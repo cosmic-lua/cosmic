@@ -1,156 +1,156 @@
 # cosmic
 
-this document specifies the design. a part marked "intended" is not
-built yet. everything else is built.
+This document specifies the design. A part marked "intended" is not
+built yet. Everything else is built.
 
 cosmic is a runtime for building correct, self-contained command-line
-software. one file holds the language runtime, the compiler and type
-checker, the formatter, the test runner, the standard library, and
-the documentation. it works offline on Linux and macOS. programs
-written for it ship the same way: one executable, built by cosmic,
-that carries everything it needs.
+software. One file holds the language runtime, the compiler and type
+checker, the formatter, the test runner, the standard library, and the
+documentation. It works offline on Linux and macOS. Programs written for
+it ship the same way: one executable, built by cosmic, that carries
+everything it needs.
 
-the language is Teal, typed Lua. the runtime is Lua 5.5 in a C core.
-the store is SQLite.
+The language is Teal, typed Lua. The runtime is Lua 5.5 in a C core. The
+store is SQLite.
 
 ## promises
 
-1. **no silent bugs.** types never lie. every fallible signature
-   admits failure, and the checker has no escape hatch. untrusted
-   data enters through a declared shape. documented behavior is
-   verified behavior: every example in a doc runs. the parsers that
-   face untrusted input are fuzzed.
-2. **efficiency.** a builder with only the binary, human or agent,
-   completes real work with less friction than on Python, Node, or
-   Go. the measure is a fresh agent given the binary and nothing
-   else, journaling what slowed it down.
-3. **self-sufficiency.** everything needed and nothing to install.
-   the same binary builds executables for every supported target,
-   offline.
+1. **No silent bugs.** Types never lie. Every fallible signature admits
+   failure, and the checker has no escape hatch. Untrusted data enters
+   through a declared shape. Documented behavior is verified behavior.
+   Every example in a doc runs. The parsers that face untrusted input
+   are fuzzed.
+2. **Efficiency.** A builder with only the binary, human or agent,
+   completes real work with less friction than on Python, Node, or Go.
+   The measure is a fresh agent given the binary and nothing else,
+   journaling what slowed it down.
+3. **Self-sufficiency.** Everything needed and nothing to install. The
+   same binary builds executables for every supported target, offline.
 
 ## principles
 
-stated once, applied everywhere. a proposal that violates one of
-these argues with the principle, not with the reviewer.
+Stated once, applied everywhere. A proposal that violates one of these
+argues with the principle, not with the reviewer.
 
-1. **size yields to consistent behavior across targets and to
-   performance.** a bigger binary is paid once per download. a
-   behavior that differs by OS is paid on every run, and so is a hot
-   path left slow to save bytes. intended: growth is named in the size
-   report, never silent.
-2. **position is the manifest.** `*_test.tl` is a test, `cmd/<name>/`
-   is a binary, and the root is the module root. whether a file can
-   be reached from outside its own directory is a question of
-   position, not of its name. a directory's own entry file is the
-   one path outside code may import. every sibling beside it is
-   reachable only from within that directory. there is no list to
-   maintain, and none to go stale.
-3. **honest returns.** `(T) | (nil, Failure)` for a value, `(true) |
-   (nil, Failure)` for an effect, two slots and nothing in a third. a
-   nil first value is the failure, so `e!` takes either, and `false`
-   is a value.
-   a [`cosmic.failure`] keeps the words, the path where there is one,
-   the errno where a system call failed, and a `kind` (`other`,
-   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`, `closed`), so a caller
-   acts on the cause and never matches the words. a call that asks
-   whether something is there returns that as a value ([`Fs.status`]'s
-   `exists`, [`Store.holds`]), not as a failure. the stdlib moves to this
-   shape a module at a time; a module not yet moved returns `T?,
-   string` and `boolean, string`, which the checks on callers hold as
-   well. intended: one operation is one function, with no twin beside
-   it that raises or that returns a classified record
-   ([`Proc.find`]'s failure carries the errno a shell's 126 and 127
-   tell apart). the raw binding table [`cosmic.sys`] is
-   the one exception to the two slots: its C calls add the errno in a
-   third slot. a stand-in that a module stores into that table in a
-   binding's place returns as the binding does. every other Teal
-   function over the table folds its values back to two. a function a
-   module exports returns one value, a failure pair, or a record. it
-   never returns a bare tuple, whose later slots a caller drops as
-   quietly as a reason. a throw or exit carries a trailing reason and
-   is exceptional by construction.
-4. **no escape hatch in the type layer.** casts are foreclosed.
-   `any` lives only where untrusted data enters, and a shape validator
-   turns it into a record.
-5. **the least tree that keeps its promises.** a module exists when
-   the tier order pulls it and it earns its place.
-6. **status comes from running the check, never from a version
-   number.** enforcement is a property of the host. intended: anything
-   that can be half-enforced reports per section as `full`,
-   `degraded`, or `skipped`. the report is what a conformance cell
-   observed, not what an ABI probe returned.
-7. **pinned bootstrap seeds; offline builds once cached.** source
-   inputs are in the repository. a fresh clone acquires the cosmic
-   release and the zig tarball that their pins name. it verifies their
-   digests and caches them. the build needs no network once both are
-   present.
-8. **docs are always right.** a disagreement between doc and code is
-   fixed in the code. every example runs or says why not. tests
-   run because they are defined. a gate's verdict is its exit code. an
+1. **Size yields to consistent behavior across targets and to
+   performance.** A bigger binary is paid once per download. A behavior
+   that differs by OS is paid on every run, and so is a hot path left
+   slow to save bytes. Intended: growth is named in the size report,
+   never silent.
+2. **Position is the manifest.** `*_test.tl` is a test, `cmd/<name>/` is
+   a binary, and the root is the module root. Whether a file can be
+   reached from outside its own directory is a question of position, not
+   of its name. A directory's own entry file is the one path outside
+   code may import. Every sibling beside it is reachable only from
+   within that directory. There is no list to maintain, and none to go
+   stale.
+3. **Honest returns.** `(T) | (nil, Failure)` for a value,
+   `(true) | (nil, Failure)` for an effect, two slots and nothing in a
+   third. A nil first value is the failure, so `e!` takes either, and
+   `false` is a value. A [`cosmic.failure`] holds the message, the path
+   where there is one, the errno where a system call failed, and a
+   `kind` (`other`, `system`, `parse`, `library`, `timeout`,
+   `cancelled`, `mismatch`, `closed`). A caller acts on the cause and
+   never matches the message text. A call that asks whether something is
+   there returns that as a value ([`Fs.status`]'s `exists`,
+   [`Store.holds`]), not as a failure. The stdlib moves to this shape
+   one module at a time. A module not yet moved returns `T?, string` and
+   `boolean, string`, which the checks on callers hold as well.
+   Intended: one operation is one function, with no twin beside it that
+   raises or returns a classified record ([`Proc.find`]'s failure
+   carries the errno a shell's 126 and 127 tell apart). The raw binding
+   table [`cosmic.sys`] is the one exception to the two slots: its C
+   calls add the errno in a third slot. A stand-in that a module stores
+   into that table in a binding's place returns as the binding does.
+   Every other Teal function over the table folds its values back to
+   two. A function a module exports returns one value, a failure pair,
+   or a record. It never returns a bare tuple, whose later slots a
+   caller drops as quietly as a reason. Raising or exiting carries a
+   trailing reason and is exceptional by construction.
+4. **No escape hatch in the type layer.** Casts are not allowed. `any`
+   lives only where untrusted data enters, and a shape validator turns
+   it into a record.
+5. **The least tree that keeps its promises.** A module exists when the
+   tier order pulls it and it earns its place.
+6. **Status comes from running the check, never from a version number.**
+   Enforcement is a property of the host. Intended: anything that can be
+   half-enforced reports per section as `full`, `degraded`, or
+   `skipped`. The report is what a conformance cell observed, not what
+   an ABI probe returned.
+7. **Pinned bootstrap seeds; offline builds once cached.** Source inputs
+   are in the repository. A fresh clone acquires the cosmic release and
+   the zig tarball that their pins name. It verifies their digests and
+   caches them. The build needs no network once both are present.
+8. **Docs are always right.** A disagreement between doc and code is
+   fixed in the code. Every example runs or says why not. Tests run
+   because they are defined. A gate's verdict is its exit code. An
    error-site hint beats a gotcha doc, and a gotcha doc beats guide
    prose.
-9. **obviously simple, correct, and essential.** a reader sees it,
-   never derives it. a line of code proves itself on sight, and a
-   sentence of prose is believed on the first read. something that is
-   merely true but needs tracing to trust has not met the bar, in
-   code or in prose. it is a thing to rewrite, not to comment further.
+9. **Obviously simple, correct, and essential.** A reader sees it, never
+   derives it. A line of code proves itself on sight, and a sentence of
+   prose is believed on the first read. Something that is merely true
+   but needs tracing to trust has not met the bar, in code or in prose.
+   It is a thing to rewrite, not to comment further.
 
 ## targets
 
-Linux on x86_64 and aarch64, statically linked against musl. macOS
-on aarch64 against libSystem. libSystem cannot be linked statically,
-but it is always present, so the one-file property holds on both.
-Windows runs the Linux binary under WSL2. Intel Macs are not a target.
-Apple has named macOS 26 the last release for them, and no runner can
-test them without Rosetta.
+Linux on x86_64 and aarch64, statically linked against musl. macOS on
+aarch64 against libSystem. libSystem cannot be linked statically, but it
+is always present, so the one-file property holds on both. Windows runs
+the Linux binary under WSL2. Intel Macs are not a target. Apple has
+named macOS 26 the last release for them, and no runner can test them
+without Rosetta.
 
-The x86_64 core is built for x86-64-v3. So the CPU needs AVX2, FMA,
-BMI1 and BMI2, F16C, LZCNT and MOVBE, and the kernel must enable AVX
-state. That is Intel Haswell (2013) or AMD Excavator (2015) or newer
-mainstream cores. It is not Atom-class or AVX-less Pentium and Celeron
-parts, which are still sold without AVX2. It buys wide vectors and
-fused multiply-add in the numeric kernels, the vector search above
-all. It needs no runtime dispatch, and leaves one core and one set of
-bytes to verify. On an older CPU the core dies with SIGILL. The
-launcher does not read the CPU's flags: that would cost every start,
-to name what only a CPU from before 2013 lacks.
+The x86_64 core is built for x86-64-v3. So the CPU needs AVX2, FMA, BMI1
+and BMI2, F16C, LZCNT and MOVBE, and the kernel must enable AVX state.
+That is Intel Haswell (2013) or AMD Excavator (2015) or newer mainstream
+cores. It is not Atom-class or AVX-less Pentium and Celeron parts, which
+are still sold without AVX2. This gives wide vectors and fused
+multiply-add in the numeric kernels, especially vector search. It needs
+no runtime dispatch, and leaves one core and one set of bytes to verify.
+On an older CPU the core dies with SIGILL. The launcher does not read
+the CPU's flags. That check would add cost to every start to report what
+only a CPU from before 2013 lacks.
 
 The aarch64 Linux core is built for Armv8.2-A with the dot-product and
 half-precision floating-point extensions. It also takes what Armv8.1-A
 brought: LSE atomics, rounding doubling multiply-add and CRC32. The CPU
 needs all of them. That is Arm Cortex-A55 and A75 (2017) or newer, and
 Neoverse N1 and newer (AWS Graviton2 and later, Ampere Altra, the Arm
-runners GitHub hosts). It is also the Raspberry Pi 5 (Cortex-A76). It
-is not Cortex-A53, A57, A72 or A73. So it is not the Raspberry Pi 3
-and 4, AWS Graviton1 or other boards from before 2017. It buys `sdot`
-for the integer kernels, native half-precision arithmetic and
+runners GitHub hosts). It is also the Raspberry Pi 5 (Cortex-A76). It is
+not Cortex-A53, A57, A72 or A73. So it is not the Raspberry Pi 3 and 4,
+AWS Graviton1 or other boards from before 2017. This gives `sdot` for
+the integer kernels, native half-precision arithmetic and
 single-instruction atomics, with no runtime dispatch. The model is the
 generic Armv8 one with those features added. So the code is not
 scheduled for one chip, and the optional cryptographic extensions stay
-off. An older CPU stops the core with SIGILL, as on x86_64. The
-aarch64 macOS core stays at Apple M1, the oldest Apple silicon Mac.
-The host tools the build runs stay at each architecture's baseline.
-Their bytes key the build's caches across runners.
+off. An older CPU stops the core with SIGILL, as on x86_64. The aarch64
+macOS core stays at Apple M1, the oldest Apple silicon Mac. The host
+tools the build runs stay at each architecture's baseline. Their bytes
+key the build's caches across runners.
 
-every release binary carries the core for all three targets, so any
-host builds any target offline with nothing fetched. each core is
-stored as one zstd frame beside a small decoder stub for its target,
-about 40% of the raw size. the POSIX launcher selects one by `uname`.
-it extracts and verifies the core, and decodes the frame with the stub
-on a cold start. it retains the artifact descriptor and executes a
-cached copy of the raw core. a program `cosmic build` writes has the
-same portable prefix and its own database suffix. `cosmic build
---host` writes the running core itself instead, with the program's
-database appended. that program starts with no launcher, and runs
-only where that core does. `cosmic pack` takes the launcher out of a
-portable program, keeping the other cores beside the host one, and
-puts it back, byte for byte.
+Every release binary carries the core for all three targets, so any host
+builds any target offline with nothing fetched. Each core is stored as
+one zstd frame beside a small decoder stub for its target, about 40% of
+the raw size. The POSIX launcher selects one by `uname`. It extracts and
+verifies the core, and decodes the frame with the stub on a cold start.
+It retains the artifact descriptor and executes a cached copy of the raw
+core. A program `cosmic build` writes has the same portable prefix and
+its own database suffix. `cosmic build --host` writes the running core
+itself instead, with the program's database appended. That program
+starts with no launcher, and runs only where that core does.
+`cosmic pack` takes the launcher out of a portable program, keeping the
+other cores beside the host one, and puts it back, byte for byte.
 
-a target exists when three things hold. zig links it. a CI lane runs
-its full suite on it. intended: the sandbox conformance matrix runs on
-it. nothing ships that nothing has run. a BSD that meets the three is
-a target. the syscall table and launcher are POSIX, so the work is the
-lane, not another executable format writer.
+A target exists when three things hold:
+
+- zig links it.
+- A CI lane runs its full suite on it.
+- Intended: the sandbox conformance matrix runs on it.
+
+Nothing ships that nothing has run. A BSD that meets these three
+conditions is a target. The syscall table and launcher are POSIX, so the
+work is the CI lane, not another executable format writer.
 
 ## the stack
 
@@ -177,1394 +177,1446 @@ kernel                               Linux; macOS
 
 ### toolchain
 
-the host language is C. Lua, SQLite, and the small libraries are the
-C they ship as. one pinned zig is the compiler and the build for the
-C core. `zig cc` cross-compiles all three targets from a Linux lane.
+The host language is C. Lua, SQLite, and the small libraries stay in the
+C they ship as. One pinned zig is the compiler and the build for the C
+core. `zig cc` cross-compiles all three targets from a Linux lane.
 `build.zig` owns the C build graph: release and checked cores, the two
-links that embed the coverage map, fixture programs, installation and
-the boot bridge. [`internal/build/vendor_libs.zig`]
-holds the vendored libraries' source lists, flags and targets.
+links that embed the coverage map, fixture programs, installation, and
+the boot bridge. [`internal/build/vendor_libs.zig`] holds the vendored
+libraries' source lists, flags, and targets.
 
-A fourth core is for WebAssembly: wasm32-wasi with wasm exceptions. Every
-portable program carries it, compressed, beside the other three, but no
-launcher starts it: `cosmic build --arch wasi-wasm32` and `cosmic pack`
-write a wasm module of it with the program's database in its memory
-([`internal/build/wasm_program.tl`]). It leaves out the C that needs a
-socket, a terminal or the kernel's sandbox, and
-in [`core/wasm/system.c`] a call of it fails with `ENOSYS`. [`internal/build/wasm.zig`]
-says what it leaves out and which flags it needs. Its cryptography is
-AWS-LC's portable C, written to take no branch or index from a secret;
-an engine that compiles wasm promises no such thing of the code it
-makes, so its timing is held to less there than in a native core.
+A fourth core is for WebAssembly: wasm32-wasi with wasm exceptions.
+Every portable program carries it, compressed, beside the other three,
+but no launcher starts it. Instead, `cosmic build --arch wasi-wasm32`
+and `cosmic pack` write a wasm module from it with the program's
+database in its memory ([`internal/build/wasm_program.tl`]). It omits
+the C code that needs a socket, a terminal, or the kernel's sandbox. In
+[`core/wasm/system.c`], calling any of those fails with `ENOSYS`.
+[`internal/build/wasm.zig`] lists what it omits and which flags it
+needs. Its cryptography is AWS-LC's portable C, written to take no
+branch or index from a secret. A wasm engine makes no such guarantee for
+the code it compiles, so timing guarantees are weaker there than in a
+native core.
 
-In a page nothing may block, so the wasm core's main function runs in a
-coroutine and a wait leaves it. `cosmic_wasm_start` and `cosmic_wasm_resume`
-return -1 while the program waits, and the host reads what it waits for from
-the record `cosmic_wasm_waiting` ([`core/wasm/entry.c`]). [`cosmic.poll`] can so
-wait in the main function and in its own tasks; in another coroutine, or
-under a call of C, it raises. A host with none of this calls `_start`, where
-a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node. A
-program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
-built in), and [`cosmic.net`] and [`cosmic.http`] open one, `tcp:<host>:<port>`
-or `tls:<host>:<port>`, where they would dial: the page says where it leads,
-and the TLS is the page's. For `tls:` there is `fetched` of
-[`core/wasm/worker_http.mjs`], which has `fetch` make the request, in a
-page and at Cloudflare. A browser hides where a redirect leads, so in a page it
-follows one to find out, and the program then goes there by its own rules. A
-request with a key or a body that is led elsewhere fails. [`Net.listen`] opens
-`listen:<host>:<port>:<backlog>`, a port of a loopback that the programs of one
-host share: they reach it by `tcp:` and a loopback address, and the page by the
-host's `connect`, so a web server runs there unchanged. Its connections know no
-peer's port or user, and close both directions or neither. `PrivateFiles` keeps files in the browser's private storage.
-`SharedFiles` puts the databases among them in shared memory, with their locks, for programs in several workers.
-A tree of files that is one database there, as on any other system, is [`cosmic.volume`]. A mounted volume takes the
-place of the file functions of `cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so that every module
-above them reads and writes it, and with none mounted those functions are the core's own.
-SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks the same functions ([`core/volume_vfs.c`]):
-a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
-that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
-A program can also answer for the files of a directory itself ([`cosmic.directory`]). They are mounted as a volume's are
-([`internal/cosmic/mounted_files.tl`]), and each call asks the program that serves on a connection of its own
-([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a port of the loopback. A stream is that connection's
-descriptor itself, so a wait on it is a wait of the system, and its server sees a reader end.
-A large program need not come whole before it starts: `cosmic pack --page`
-lays its database out in parts, what a start loads first
-([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
-SQLite reads a page of it. The order comes from the program's own import graph
-and not from a run, so nothing runs a program to pack it.
+In a browser page, nothing may block. The wasm core runs its main
+function in a coroutine and yields on a wait. `cosmic_wasm_start` and
+`cosmic_wasm_resume` return -1 while the program waits, and the host
+reads what it waits for from `cosmic_wasm_waiting`
+([`core/wasm/entry.c`]). [`cosmic.poll`] can wait this way in the main
+function and in its own tasks. In another coroutine, or under a C call,
+it raises. A host without this mechanism calls `_start`, where a wait
+blocks.
 
-A page can also offer a file whose bytes it makes when a program asks
-(`Host.offer`). To open it opens a stream, and an open, a read or a write
-pauses the program inside that call until the page answers, in any coroutine
-and under C, by JSPI (`WebAssembly.Suspending`). The whole program stands
-still meanwhile, its tasks too, and a shell hears no Ctrl-C, so a page must answer soon. A browser without
-JSPI has `Host.PAUSES` false, and its page offers no such file.
-`Host.offer_numbers` puts a directory with such a file for each port, which
-it does not list, as each opening of one is a connection.
+[`core/wasm/host.mjs`] is the host for a web worker and for Node. A
+program opens a stream by opening `/dev/url/` followed by a URL
+(WebSocket support is built in). [`cosmic.net`] and [`cosmic.http`] open
+`tcp:<host>:<port>` or `tls:<host>:<port>` where they would dial. The
+page decides where the stream leads and handles TLS. For `tls:`,
+`fetched` in [`core/wasm/worker_http.mjs`] uses `fetch` to make the
+request in a page and at Cloudflare. Because a browser hides a redirect
+target, `fetched` follows the redirect in a page to find the target, and
+the program then follows it by its own rules. A redirected request that
+carries a key or a body fails. [`Net.listen`] opens
+`listen:<host>:<port>:<backlog>`, a loopback port shared by the programs
+of one host. Programs reach it with `tcp:` and a loopback address, and
+the page reaches it through the host's `connect`, so a web server runs
+unchanged. Its connections do not report the peer's port or user, and
+they close both directions together.
 
-That host has processes too. A program asks it for one by the files under
-`/dev/process/` ([`core/wasm/process.c`]), so a host with none answers
-`ENOSYS` and the module needs no import of its own. A child is another
-instance of the core in the same worker, on another cosmic database, and it
-shares its parent's files, pipes and locks. Only one runs at a time: a
-child runs while the others wait, so nothing stops one that computes. With the
-option `workers`, in a page whose headers keep it apart from others, each has a
-worker of its own instead: it makes its calls of the host by shared memory, for
-which its thread stands still, so all go on at once, a page offers its files in
-any browser, and a signal ends one that computes. A call that the host answers
-at once takes some 3 µs, as each looks for the other's word for a moment before
-its thread sleeps, and a program reads its own database with none. The worker of
-one that ended runs the next. A signal
-ends one that waits, or wakes one that guards against it ([`cosmic/signal.tl`]), but
-for one that runs elsewhere, which it ends. A sleep in C, as SQLite's for a lock, pauses the program by JSPI, so that the lock's holder runs;
-without JSPI, or in a program that a page starts by itself (js/core.js), it lets no other run. As one that computes stops all, the page may run
-a child elsewhere (the host's `away`): the desktop gives each program of a
-shell, and each that an agent starts, a web worker and a copy of the files
-of its own, and can end it as it computes. The host joins its standard
-streams, its status and its policy to those of the start. A pipe
-takes 64 MB that nobody has read, then refuses more. A
-file has the mode it was given, as Linux keeps one for root, and nobody is
-held to it but a start, which needs a mode that lets it. A start with other credentials or a terminal is
-refused.
+`PrivateFiles` stores files in the browser's private storage.
+`SharedFiles` puts databases from those files in shared memory, along
+with their locks, so programs in separate workers can share them.
+[`cosmic.volume`] stores a tree of files in one database, both there and
+on other systems. A mounted volume replaces the file functions of
+`cosmic.sys` for its paths ([`internal/cosmic/volume_calls.tl`]), so
+every module above them reads and writes the volume. When no volume is
+mounted, those functions are the core's own. Because SQLite makes its
+file calls in C, a mounted volume provides a VFS that calls the same
+functions ([`core/volume_vfs.c`]). A database can therefore live inside
+a volume, with SQLite's locks taken on a system file beside the volume's
+own. A program started by [`cosmic.child`] mounts its parent's volumes
+from an environment variable before its main module runs.
 
-A start with a policy is held to it by the host, since each file, stream,
-program and signal is a call of the host's ([`cosmic/sandbox/page.tl`], and
-`Policy` in host.mjs). What starts from a held program has its policies too, and
-a call needs the leave of each. The host holds `path` grants of `rwxc`,
-`at_most`, `connect`, and `fork` and `fattr` of `calls`; the start refuses a
-policy with anything it cannot hold, as `isolate`, `limits` and `credential`. A
-file is held by its real path, not by its inode as on Linux. A name in
-`connect` is held as the program gives it, and where it leads is the page's, so
-a held program reaches a host only by a scheme that the page marks `direct`:
-one that follows no redirect. All programs of a host run the same core, whose
-memory is their own: a policy bounds what a program reaches, not the time and
-the memory it takes.
+A program can also serve the files of a directory itself
+([`cosmic.directory`]). They are mounted as a volume's are
+([`internal/cosmic/mounted_files.tl`]). Each call asks the serving
+program on a connection of its own
+([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a
+loopback port. A stream is that connection's own descriptor, so waiting
+on it is a wait of the system, and its server notices when a reader
+ends.
 
-`cosmic test` runs there with the same worker. A test that needs what no
-page has, as a socket, a named pipe or a signal it watches, is skipped and
-says which: either a probe finds it absent before the test starts, or the
-test fails after a call that answered `ENOSYS`, and the worker reports the
-call and what the test said ([`internal/build/test_worker.tl`]). A call that
-cosmic goes on without, as `copy_file_range`, counts only where the test's
-failure says that the call is absent.
+A large program does not need to download in full before it starts.
+`cosmic pack --page` splits its database into parts, placing what
+startup loads first ([`internal/build/page_parts.tl`]), and
+`PartedBytes` loads each part when SQLite reads a page from it. The
+order comes from the program's import graph rather than a profiling run,
+so packing never runs the program.
 
-`PrivateFiles` holds a pool of files that are open from the start, because
-the browser opens one only asynchronously and SQLite cannot wait. A log makes
-a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
-hide or notice: how many files there are and how long, an older copy of a
-file or of a part put back, and a file cut short. Other code of the same origin is trusted.
-[`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
-[`core/wasm/page_check.mjs`] runs a page of `cosmic pack --page` in Safari, Firefox and Chrome:
-cosmic checks and runs a program there, whose files are kept over a reload.
+A page can also offer a virtual file whose bytes it generates on demand
+(`Host.offer`). Opening it opens a stream. An open, read, or write
+pauses the program inside that call until the page responds, in any
+coroutine and under C, using JSPI (`WebAssembly.Suspending`). The whole
+program pauses, including its tasks, and a shell receives no Ctrl-C, so
+the page must respond quickly. In a browser without JSPI, `Host.PAUSES`
+is false and the page cannot offer such files. `Host.offer_numbers`
+provides a directory with one such file per port. It does not list those
+files, because each open starts a connection.
 
-The same host runs a web server as a Worker at Cloudflare
-([`core/wasm/worker.mjs`]). One Durable Object holds the program and gives it
-each request at the port it listens at. The program's files under `/data` are
-rows of the object's own SQLite. What the program writes waits in memory until
-the program waits or something it says goes out, and then goes in place in one
-transaction. So an answer never tells of what is not kept, a stop at any moment
-leaves the files as they were at one, and a sync costs nothing. An object that nobody asks is
-dropped from memory, with no signal, and costs nothing until the next request
-starts it: so the host sets no timer for a wait that has no end. No clock moves
-there while the thread is held, so a sleep under a call of C is over at once.
-With `COPIES` as `near` there is an object for each Cloudflare location that a
-request comes in at, made near it, and `/data` is in memory. A program in the
-Worker itself would start anew too often: a start takes more than the 10 ms of
-CPU that the free plan gives a request.
-A D1 database or a KV namespace that the Worker is given is answered at
-`https://stores.internal` ([`core/wasm/worker_stores.mjs`]) in the words of
-Cloudflare's own API, so [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
-are the same in a Worker and on a server. Each start has a new key for it, so
-an address that a visitor has the program fetch reaches no store.
-A deploy ([`cosmic.cloudflare`]) keeps no record of what it put there: a record can be lost or
-wrong, and two people have two. It asks Cloudflare each time, finds a store by
-its name, and leaves on each Worker a tag with its app and on each version the
-hash of its content. So it changes only what differs, sees what somebody changed
-or took back by hand, and never touches a Worker that is not the app's. It deletes nothing unless a line names it.
-None of this needs JSPI. [`core/wasm/worker_check.mjs`] runs it in Cloudflare's
-own runtime, and stops that while it answers.
+The host supports processes too. A program requests one through files
+under `/dev/process/` ([`core/wasm/process.c`]), so a host without
+processes returns `ENOSYS` and the module needs no extra imports. A
+child is another instance of the core in the same worker, running on
+another cosmic database and sharing its parent's files, pipes, and
+locks. Only one instance runs at a time: a child runs while the others
+wait, so nothing can preempt a busy process. With the `workers` option,
+in a page whose headers isolate it from others, each process gets its
+own worker instead. It calls the host over shared memory while its
+thread blocks. Processes then run in parallel, a page can offer files in
+any browser, and a signal can stop a busy process. A call that the host
+answers at once takes about 3 µs, because the host and the program each
+look for the other's word for a moment before their thread sleeps.
+Reading the program's own database needs no host call. When a process
+ends, its worker runs the next one. A signal stops a waiting process or
+wakes one that catches it ([`cosmic/signal.tl`]), except for a process
+running elsewhere, which it always stops.
 
-zig's bundled musl is the libc on Linux, and its libSystem stubs are
-the link target on macOS. the zig pin is therefore the libc pin. a
-file names the zig version and the sha256 of each host's tarball.
-[`bin/zig`] hands off to [`internal/build/zig.tl`]. the pinned bootstrap
-cosmic runs that file standalone to fetch zig into a cache, verify it,
-and exec it. the fetch is [`internal/build/zig_fetch.tl`]'s, run standalone in
-turn on a cache miss. so what downloads and unpacks stays out of the
-import closure of internal/build/zig.tl, which the C checks require. the fetch
-tries this project's own copy of the release first, then
-ziglang.org, retrying in rounds. the sha256 is what is trusted, so
-either will do.
-`build.zig` compares `builtin.zig_version` against the pin at
-comptime and refuses any other version by name. the `.zon` manifest's
+A sleep in C, such as SQLite waiting for a lock, pauses the program with
+JSPI, so the process that holds the lock can run. Without JSPI, or in a
+program that a page starts by itself (js/core.js), the sleep blocks all
+other processes. Because a busy process blocks all others, the page can
+run a child elsewhere with the host's `away` option. The desktop gives
+each shell program and each agent-started program its own web worker and
+copy of the files, and can stop it while it runs. The host connects its
+standard streams, exit status, and policy to the start request. A pipe
+buffers up to 64 MB of unread data before refusing writes. A file keeps
+the mode it was given, as Linux does for root. Mode bits are enforced
+only when starting a program, which requires execute permission.
+Starting a process with different credentials or a terminal is refused.
+
+When a program starts with a policy, the host enforces it because every
+file, stream, process, and signal goes through the host
+([`cosmic/sandbox/page.tl`], and `Policy` in host.mjs). Any child
+started by a restricted program inherits its policies, and every call
+must be allowed by all of them. The host enforces `path` grants
+(`rwxc`), `at_most`, `connect`, and the `fork` and `fattr` entries of
+`calls`. Starting a program fails if its policy includes anything the
+host cannot enforce, such as `isolate`, `limits`, or `credential`. Files
+are checked by real path rather than by inode as on Linux. A name in
+`connect` is checked as the program gives it, while the page decides
+where it leads. A restricted program therefore reaches a host only
+through a scheme that the page marks `direct` (one that follows no
+redirect). All programs on a host run the same core, and each has its
+own memory. A policy limits what a program can reach, not the time or
+memory it uses.
+
+`cosmic test` runs in a page too, with the same test worker code
+([`internal/build/test_worker.tl`]). A test that needs a feature absent
+from a page, such as a socket, a named pipe, or a watched signal,
+is skipped with the reason. Either a probe detects the missing feature
+before the test starts, or the test fails after a call returns `ENOSYS`,
+and the worker reports the call and the test message
+([`internal/build/test_worker.tl`]). A call that cosmic can fall back
+from, such as `copy_file_range`, triggers a skip only when the test's
+failure message says the call is absent.
+
+`PrivateFiles` keeps a pool of files open from startup because the
+browser only opens files asynchronously and SQLite cannot wait. A log
+makes multi-file changes atomic, so a closed tab or power loss leaves
+either the old state or the new. Each block is sealed with
+XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
+not hide or detect file counts, file lengths, rollback to an older copy
+of a file or block, or file truncation. Other code in the same origin is
+trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
+random points and verifies the remaining state.
+[`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
+Firefox, and Chrome, where cosmic checks and runs a program whose files
+persist across a reload.
+
+The same host runs a web server as a Cloudflare Worker
+([`core/wasm/worker.mjs`]). One Durable Object holds the program and
+forwards each request to its listening port. Files under `/data` are
+stored as rows in the object's SQLite database. Writes stay in memory
+until the program waits or sends output, and then commit in one
+transaction. A response therefore never reports unsaved data, stopping
+at any moment leaves a consistent state, and syncs cost nothing. An idle
+object is evicted from memory with no signal and costs nothing until the
+next request starts it, so the host sets no timer for an open-ended
+wait. The clock does not advance while the thread runs, so a sleep
+inside a C call returns at once. With `COPIES` set to `near`, Cloudflare
+creates an object near each location that receives requests, and `/data`
+stays in memory. Running the program directly in the Worker would
+cold-start too often, because startup takes more than the 10 ms of CPU
+time that the free plan allows per request.
+
+A D1 database or KV namespace bound to the Worker is served at
+`https://stores.internal` ([`core/wasm/worker_stores.mjs`]) using
+Cloudflare's own API format, so [`cosmic.cloudflare.d1`] and
+[`cosmic.cloudflare.kv`] work the same way in a Worker and on a server.
+Each start generates a new key for that endpoint, so a URL supplied by a
+visitor cannot reach a store. A deploy ([`cosmic.cloudflare`]) keeps no
+local state file, because local state can be lost, go stale, or diverge
+between two people. Instead, it queries Cloudflare each time, finds
+stores by name, tags each Worker with its app, and records the content
+hash on each version. It updates only what differs, detects manual
+changes or rollbacks, and never touches a Worker outside the app. It
+deletes nothing unless a line names it. None of this needs JSPI.
+[`core/wasm/worker_check.mjs`] tests this in Cloudflare's own runtime
+and stops the runtime mid-response.
+
+zig's bundled musl is the libc on Linux, and its libSystem stubs are the
+link target on macOS. The zig pin is therefore the libc pin. A file
+lists the zig version and the sha256 of each host's tarball. [`bin/zig`]
+hands off to [`internal/build/zig.tl`]. The pinned bootstrap cosmic runs
+that file standalone to fetch zig into a cache, verify it, and exec it.
+On a cache miss, it runs [`internal/build/zig_fetch.tl`] standalone to
+do the fetch. That keeps download and unpack code out of the import
+closure of internal/build/zig.tl, which the C checks require. The fetch
+tries this project's own copy of the release first, then ziglang.org,
+retrying in rounds. Because the sha256 is what is trusted, either source
+works. `build.zig` compares `builtin.zig_version` against the pin at
+comptime and refuses any other version by name. The `.zon` manifest's
 minimum-version field is not enforced for a root package, and nothing
-relies on it. CI runs the same script, so the pinned bytes are the
-only zig anything runs.
+relies on it. CI runs the same script, so nothing runs any zig other
+than the pinned bytes.
 
-the three shipped images are built ReleaseFast with `.strip = true`.
-that is what makes a build byte-identical across build paths, on ELF
-and Mach-O alike. debug info carries the absolute path, and a
-content-derived Mach-O UUID follows it.
+The three shipped images are built ReleaseFast with `.strip = true`.
+That makes a build byte-identical across build paths on both ELF and
+Mach-O. Debug info carries the absolute path, and a content-derived
+Mach-O UUID depends on it.
 
-every lane builds one more core for its own host, in ReleaseSafe with
-`sanitize_c = .full`. that is undefined-behavior checking with a
-message and a trace rather than a bare trap. this checked core is
-built for the host's shipped target, not the host's own libc: static
-musl on Linux and libSystem on macOS. so the checks run over the libc
-that ships, and its floats are the release core's. (a glibc host's
-libm chose FMA variants by the processor, and rounded a last bit
-apart.) every runner of an architecture builds its checked core for
-the same target, whichever libc the runner has. its bytes still carry
-the path it was built at (below). glibc's headers would have added
-null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
-`TODO:` above the checked core in `build.zig` for each says how a
-header the checked build force-includes would recover them.
+Every lane builds one more core for its own host, in ReleaseSafe with
+`sanitize_c = .full`. That enables undefined-behavior checking with a
+message and a stack trace instead of a bare trap. This checked core
+targets the host's shipped target rather than the host's own libc:
+static musl on Linux and libSystem on macOS. The checks therefore run
+against the shipped libc, and its floating-point results match the
+release core. (A glibc host's libm chooses FMA variants by processor and
+can round the last bit differently.) Every runner of an architecture
+builds its checked core for the same target, regardless of the runner's
+libc. Its bytes still carry the build path (see below). glibc's headers
+would add null-argument and `_FORTIFY_SOURCE` checks, which musl's
+headers lack. A `TODO:` above the checked core in `build.zig` for each
+check explains how a force-included header would recover them.
 
-`bin/zig build sanitized` stages the tree as a boot does, on the host's
-release core. the checked core then assembles the tool that embeds it, the
-build directory's `sanitized/bin/cosmic`, beside the release cores a
-boot would carry: the host's alone, or every one under
-`-Dboot-cores=all`, which CI passes. the scheduled
-runs, a manual run and main's push build that checked artifact on every platform
-leg, and verify its embedded core bytes. a train does both on
-linux-x86_64 alone. the `checked` job on linux-x86_64's host runs the
-test suite on the checked core under a 2100-second limit, with full
-undefined-behavior checking and coverage collection enabled: whole on the
-scheduled runs and a manual one, one share of four on a train that leaves the
-core's build alone ([`internal/ci/train_suites.tl`]), and not on main's push. main's
-weekly run and a manual one with `every_test` run
-every test. the others run only the tests whose sandboxed verdict does
-not stand from an earlier run ([`internal/ci/orchestration.tl`]'s
-`stands`).
+`bin/zig build sanitized` stages the tree as a boot does, using the
+host's release core. The checked core then assembles
+`sanitized/bin/cosmic` in the build directory, embedding itself beside
+the release cores a boot carries: the host's alone, or all of them under
+`-Dboot-cores=all`, which CI passes. Scheduled runs, manual runs, and
+pushes to main build that checked artifact on every platform leg and
+verify its embedded core bytes. A train does both on linux-x86_64 alone.
+The `checked` job on linux-x86_64 runs the test suite on the checked
+core under a 2100-second limit, with full undefined-behavior checking
+and coverage collection enabled. It runs the whole suite on scheduled
+and manual runs, one quarter on a train that does not touch the core's
+build ([`internal/ci/train_suites.tl`]), and nothing on a push to main.
+main's weekly run and a manual run with `every_test` run every test. The
+others run only tests whose sandboxed verdict does not stand from an
+earlier run ([`internal/ci/orchestration.tl`]'s `stands`).
 
-`bin/zig build sanitized -Daddress-sanitizer=<runtime>` builds the checked
-core with AddressSanitizer too, on x86_64 Linux. zig ships no runtime for
-it, so the core links clang's, and glibc with it. the weekly fuzz run
+`bin/zig build sanitized -Daddress-sanitizer=<runtime>` also builds the
+checked core with AddressSanitizer on x86_64 Linux. zig ships no runtime
+for it, so the core links clang's runtime and glibc. The weekly fuzz run
 uses that core, and no release takes a byte from it
-([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
-the sanitized build, is published beside the release. it waits for a
-way to distribute one fat, cross-platform debug build. being unstripped, it
-is then built at one fixed path on every runner, so no runner's path
-is in its bytes.
+([0005](decisions/0005-memory-safety-lane.md)). Intended: a
+`cosmic-debug` asset (the sanitized build) is published beside the
+release. It waits for a way to distribute one fat, cross-platform debug
+build. Because it is unstripped, every runner builds it at one fixed
+path so no runner's path appears in its bytes.
 
-the C layer is POSIX plus a declared platform seam. there is no
+The C layer is POSIX plus a declared platform seam. There is no
 signalfd, inotify, epoll, or procfs outside modules guarded as
 Linux-only.
 
 ### the line between C and Teal
 
-the core is a syscall table plus a few vendored libraries. anything
-with a policy in it is Teal, stored once in the database and shared
-by every target.
+The core is a syscall table plus a few vendored libraries. Anything with
+a policy in it is Teal, stored once in the database and shared by every
+target.
 
-native, per target:
+Native, per target:
 
-- the Lua VM and SQLite.
-- AWS-LC, which serves TLS and also hashing, HMAC, authenticated
-  encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
-  P-256 ECDSA, RSA and ML-DSA signatures.
+- The Lua VM and SQLite.
+- AWS-LC for TLS, hashing, HMAC, authenticated encryption, X25519,
+  ML-KEM, big-integer arithmetic, and Ed25519, P-256 ECDSA, RSA and
+  ML-DSA signatures.
 - sha1dc for SHA-1 with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz, bzip2, PNG, JPEG, GIF and WebP and
-  to hash CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders.
-- the core's own compressors: deflate ([`core/deflate.c`]), which writes
-  zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
+- Wuffs to read deflate, zlib, xz, bzip2, PNG, JPEG, GIF and WebP and to
+  hash CRC-32. Its C is generated from a language whose compiler proves
+  that no index leaves its bounds. It has no encoders.
+- The core's own compressors: deflate ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG; xz ([`core/xz.c`]); and bzip2
   ([`core/bzip2.c`]).
 - zstd both ways.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
-- the core's own regex engine ([`cosmic.regex`]).
+- The core's own regex engine ([`cosmic.regex`]).
 - scrypt, its own C, for passwords ([`cosmic.password`]).
-- the syscall table, the database VFS and the entry.
+- The syscall table, the database VFS and the entry.
 
-measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
-below 1.1 MB, FTS5 another 222 KB. Lua and SQLite
-together in one static binary take 1.4 MB. three carried cores were
-on the order of 6 MB per shipped binary with Mbed TLS, before any
-Teal. AWS-LC adds 2 to 3 MB to each core
-([`doc/performance/aws-lc.md`]).
-intended: the size report carries that per component.
+Measured stripped on x86_64 musl: Lua is 360 KB, SQLite with the flags
+below is 1.1 MB, and FTS5 is another 222 KB. Lua and SQLite together in
+one static binary take 1.4 MB. Three carried cores were on the order of
+6 MB per shipped binary with Mbed TLS, before any Teal. AWS-LC adds 2 to
+3 MB to each core ([`doc/performance/aws-lc.md`]). Intended: the size
+report carries that per component.
 
-the syscall table is one C function per syscall, with the same
-signature on Linux and macOS. it is written by hand in one strict
-shape in an annotated header, and each entry names its arity. there
-are two headers in the same grammar:
+The syscall table is one C function per syscall, with the same signature
+on Linux and macOS. It is written by hand in one strict shape in an
+annotated header, and each entry names its arity. There are two headers
+in the same grammar:
 
 - [`core/syscalls.h`] for the public table, [`cosmic.sys`].
 - [`core/process.h`] for the raw process table,
   [`internal.cosmic.process`]: the calls that start, feed and reap a
   child, hold a process to a sandbox, watch signals, look up accounts
-  and relaunch. only cosmic's own tree may require it. in the standard library,
-  [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
-  [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
-  starts, holds or runs a test's worker does, with
-  [`internal/build/compile_fanout.tl`]. so do tests, their fixtures and
-  their fakes.
+  and relaunch. Only cosmic's own tree may require it. In the standard
+  library, [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`],
+  [`cosmic.signal`], [`cosmic.sandbox`] and [`cosmic.http.h1`] do. In
+  internal/build, the modules that start, hold or run a test's worker
+  do, along with [`internal/build/compile_fanout.tl`]. So do tests,
+  their fixtures and their fakes.
 
-the annotation grammar is LuaCATS: `---@param`, `---@return`,
-`---@class`, `---@field`. the cosmopolitan fork's `definitions.lua`
-proved that grammar on this exact job. the Teal declaration and the
-doc row for each function are generated from its header when the core
-first runs over the tree. the generator refuses, by name, a function
-whose annotation is incomplete. it also refuses one whose parameter
-count disagrees with the arity, or whose returns are not one value or
-the fallible three. so a binding cannot exist without its type, and
-the C surface cannot grow without a diff in one of those headers. the
-tables the modules are opened with are filled from those same
-entries. each is an X-macro that [`core/syscalls.c`] expands again,
-so there is no second list to drift from them.
+The annotation grammar is LuaCATS: `---@param`, `---@return`,
+`---@class`, `---@field`. The cosmopolitan fork's `definitions.lua`
+proved that grammar on this exact job. The Teal declaration and the doc
+row for each function are generated from its header when the core first
+runs over the tree. The generator refuses, by name, a function whose
+annotation is incomplete. It also refuses one whose parameter count
+disagrees with the arity, or whose returns are not one value or the
+fallible three. A binding cannot exist without its type, and the C
+surface cannot grow without a diff in one of those headers. The module
+tables are filled from those same entries. Each entry is an X-macro that
+[`core/syscalls.c`] expands, so there is no second list to drift from
+them.
 
-argument-shape errors raise. runtime failures return plain values:
+Argument-shape errors raise. Runtime failures return plain values:
 `nil, err, errno` for a value and `false, err, errno` for an effect.
-that errno in a third slot belongs to these two tables alone. it is
-the one exception to the two slots of honest returns. a Teal function
-over a binding reads the errno where it needs one, and returns in two
-slots itself. in cosmic's own modules the build refuses a fallible
-Teal function that declares a third slot. the one exception is a
-stand-in stored into the table itself, which returns as the binding
-it replaces.
+That errno in a third slot belongs to these two tables alone. It is the
+one exception to the two slots of honest returns. A Teal function over a
+binding reads the errno where it needs one, and returns in two slots
+itself. In cosmic's own modules, the build refuses a fallible Teal
+function that declares a third slot. The one exception is a stand-in
+stored into the table itself, which returns as the binding it replaces.
 
-intended: `posix` is a reserved name of a different kind, not of
-privacy but of scope. a module lives under `cosmic.posix.` when its
-whole job is exposing a POSIX standard's own vocabulary directly:
-names and numeric codes, rather than cosmic's own abstraction over
-it. `posix.errno` and `posix.signal` are to be the first two. the
-built modules nearest them are [`cosmic.errno`] and [`cosmic.signal`],
-which are not under `cosmic.posix.`. a module that
-instead builds an abstraction on top of a standard call stays where it
-is: `fs` over `open`, `poll` over `poll(2)`.
+Intended: `posix` is a reserved name of a different kind, not of privacy
+but of scope. A module lives under `cosmic.posix.` when its whole job is
+exposing a POSIX standard's vocabulary directly: names and numeric
+codes, rather than cosmic's own abstraction over it. `posix.errno` and
+`posix.signal` are to be the first two. The built modules nearest them
+are [`cosmic.errno`] and [`cosmic.signal`], which are not under
+`cosmic.posix.`. A module that builds an abstraction on top of a
+standard call stays where it is: `fs` over `open`, `poll` over
+`poll(2)`.
 
-nothing is borrowed from the libc where semantics are observable:
-regex, DNS resolution, anything locale-shaped. musl and libSystem
-agree on `open`. they do not agree on `regcomp`'s corners or
-`getaddrinfo`'s ordering. the regex engine is the core's own C
-(core/regex.c), compiled the same on both OSes ([`cosmic.regex`]). it
-is a Pike VM: it runs every pattern in time linear in the text, so an
-untrusted pattern cannot make it backtrack for ever. musl's
-TRE-derived engine was the plan. it was not taken: it matches POSIX
-leftmost-longest, its backreferences backtrack, and it has no named
-groups. the core's engine reads RE2's syntax and matches leftmost-first,
-as Perl does, without backreferences or lookaround. DNS is a stub
-resolver in Teal ([`internal.cosmic.resolver`]), the same on every target, in place of
-each libc's `getaddrinfo`. it waits through [`cosmic.poll`], and reads
-`/etc/resolv.conf`, `/etc/nsswitch.conf` and `/etc/hosts`. on macOS configd writes that
-`resolv.conf` for the default resolver, so a server a VPN gives for one
-domain alone is not asked. a lookup that names its own servers reads
-none of that but the hosts file: the sandbox's network relay asks the servers its
-starter read once, so neither its policy nor its Seatbelt profile
-grants the rest ([`internal.cosmic.relay_start`]).
+Nothing is borrowed from the libc where semantics are observable: regex,
+DNS resolution, anything locale-shaped. musl and libSystem agree on
+`open`. They do not agree on `regcomp`'s corners or `getaddrinfo`'s
+ordering.
 
-Teal by default: filesystem policy (walk, find, atomic write), child
-processes above spawn and wait, sandbox policy over raw enforcement
-syscalls, URL, SSE, tar, the zip directory, and the whole artifact
-build. C only when two things hold. a benchmark on a real scenario
-says the Teal is too slow, and a fuzzed, vendorable C implementation
-exists.
+The regex engine is the core's own C (core/regex.c), compiled the same
+on both OSes ([`cosmic.regex`]). It is a Pike VM. It runs every pattern
+in time linear in the text, so an untrusted pattern cannot make it
+backtrack forever. The core does not use musl's TRE-derived engine
+because it matches POSIX leftmost-longest, its backreferences backtrack,
+and it has no named groups. The core's engine reads RE2's syntax and
+matches leftmost-first, as Perl does, without backreferences or
+lookaround.
 
-- DNS and HTTP are Teal, over [`cosmic.net`].
-- JSON is read by the core's own reader, written in Wuffs
-  ([`core/jsontape.wuffs`]), on the first half: every program that talks
-  to a service parses it. it reads RFC 8259, unless a caller names JSON5
-  for the one read, and keeps 64-bit integers exact. it writes tokens on
-  a tape of 16 KB, as often as a text fills it, and the core's C makes
-  the Lua values, so that no document stands beside them however large
-  the text is. it takes about the time that yyjson, a library it
-  replaced, took: 0.86 to 1.13 of it, over 13 documents.
-  [`core/shortest.c`] finds each float's shortest digits, for JSON and
-  for Lua's `tostring`.
-- The Protocol Buffers wire format moved to C on both halves. take an
-  845-byte message of a hundred fields. a decoder written by hand on the
-  Teal reader took 180 µs, and takes 35 µs on the core's. the same
-  message written field by field took 75 µs, and takes 25 µs. the bytes
-  are read in Wuffs ([`core/protobuf.wuffs`]), for the proof alone, as a
-  loop in C is about as fast: it reads inside the bytes, and each length
-  it finds fits in them. the core's own C indexes those fields, returns
-  each by its number and type ([`cosmic.protobuf`]) and writes, and what
-  it writes is held to the bytes the reference implementation writes. A
-  varint whose tenth byte holds more than the 64th bit is refused.
-- XML is read by the core's own reader, written in Wuffs
-  ([`core/xml.wuffs`]), on both halves: the text comes from anywhere, and
-  Teal would take a loop over every byte of it. it finds whole tokens. the
-  core's own C ([`core/xml.c`]) keeps the open elements and the
-  namespaces, and appends the events, all under one `lua_pcall`. it
-  replaced expat, a large library whose faults were mostly in document
-  types: the reader passes over a document type that names a file, and
-  refuses one that holds declarations. so no text can expand, and no
-  limit on expansion is needed.
-- the tokens of HTML (its tags, text and comments) are found by the
-  core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
-  from anywhere, and it is read a byte at a time by rules with some 80
-  states and 2,125 named characters. every text has tokens, so nothing
-  is refused. the tree they make is Teal's to build
-  ([`cosmic.html.tree`]), by the HTML standard's own steps, and Teal
-  says how the text after a tag is read. its limit is on work, not on
-  size or depth: those steps can take time that grows with the square
-  of the text, and a real page takes under one step a byte.
-  [`cosmic.html.markdown`] writes that tree as Markdown, in Teal: it
-  reads no bytes of the page's own syntax, and it escapes every word.
-- JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
-  on the first half alone, a pass over every byte of a large text.
-  written in Teal, the layout took 3.1 s on a 10 MB document, and a
-  `text:find('[%[{"%],:}]', i)` loop over the same text took 0.47 s,
-  nearly twice the whole layout in C, which takes 0.26 s. Teal that
-  does a token's work at each byte reads about 3 MB/s, so measure
-  before writing such a pass in Teal. the tree's JSON fuzz tests hold
-  the C to its rules ([`cosmic.json`]'s fuzz test runs the layout).
-- the lexer's common tokens ([`core/lexer.c`]) are the core's own C on
-  the first half alone, for the reason above: names, operators,
-  brackets, plain strings, decimal integers and line comments. a whole
+DNS is a stub resolver in Teal ([`internal.cosmic.resolver`]), the same
+on every target, in place of each libc's `getaddrinfo`. It waits through
+[`cosmic.poll`], and reads `/etc/resolv.conf`, `/etc/nsswitch.conf` and
+`/etc/hosts`. On macOS, configd writes that `resolv.conf` for the
+default resolver, so a server a VPN gives for one domain alone is not
+asked. A lookup that names its own servers reads only the hosts file.
+The sandbox's network relay asks the servers its starter read once, so
+neither its policy nor its Seatbelt profile grants the other files
+([`internal.cosmic.relay_start`]).
+
+Write features in Teal by default. Filesystem policy (walk, find, atomic
+write), child processes above spawn and wait, sandbox policy over raw
+enforcement syscalls, URL, SSE, tar, the zip directory, and the whole
+artifact build are all in Teal. Use C only when two conditions hold: a
+benchmark on a real scenario shows that Teal is too slow, and a fuzzed,
+vendorable C implementation exists.
+
+- DNS and HTTP are in Teal, over [`cosmic.net`].
+- The core's Wuffs reader ([`core/jsontape.wuffs`]) parses JSON on the
+  first condition: every program that talks to a service parses JSON. It
+  reads RFC 8259 by default, supports JSON5 when a caller requests it
+  for a single read, and keeps 64-bit integers exact. It writes tokens
+  to a 16 KB tape as often as the input fills it. The core's C builds
+  the Lua values from that tape, so no second copy of the document
+  stands beside those values, however large the text is. It runs in 0.86
+  to 1.13 times the time of yyjson over 13 documents. [`core/shortest.c`] finds each float's
+  shortest digits for JSON and Lua's `tostring`.
+- The Protocol Buffers wire format uses C on both conditions. On an
+  845-byte message with a hundred fields, a hand-written decoder takes
+  180 µs on the Teal reader and 35 µs on the core's reader. Writing
+  the same message field by field takes 75 µs in Teal and 25 µs in C.
+  Wuffs ([`core/protobuf.wuffs`]) reads the bytes for the bounds proof
+  alone, since a C loop is about as fast: every read stays inside the
+  input and each parsed length fits in it. The core's C indexes those
+  fields, returns each by number and type ([`cosmic.protobuf`]), and
+  encodes messages. Its output is tested against the bytes that the
+  reference implementation writes. The reader refuses a varint whose tenth byte holds more than
+  the 64th bit.
+- The core's Wuffs reader ([`core/xml.wuffs`]) parses XML on both
+  conditions: input comes from anywhere, and Teal would loop over every
+  byte. It finds whole tokens. The core's C ([`core/xml.c`]) tracks open
+  elements and namespaces and appends events, all under one `lua_pcall`.
+  The reader skips a document type that names a file and refuses one
+  that holds declarations. Because no text can expand, no expansion
+  limit is needed.
+- The core's Wuffs tokenizer ([`core/tags.wuffs`]) finds HTML tokens
+  (tags, text, and comments) on both conditions: a page comes from
+  anywhere, and tokenization reads a byte at a time across about 80
+  states and 2,125 named characters. Every input produces tokens, so the
+  tokenizer refuses nothing. Teal builds the tree ([`cosmic.html.tree`])
+  following the HTML standard's steps and tells the tokenizer how to
+  read text after a tag. Its limit is on work rather than size or depth:
+  those steps can take quadratic time, while a real page takes under one
+  step per byte. [`cosmic.html.markdown`] writes that tree as Markdown
+  in Teal. It reads no bytes of the page's syntax and escapes every
+  word.
+- JSON's fractured layout ([`Json.TextLayout`]) uses the core's C on the
+  first condition alone, because it passes over every byte of a large
+  text. On a 10 MB document, the layout takes 3.1 s in Teal and 0.26 s
+  in C. Even a `text:find('[%[{"%],:}]', i)` loop over that text takes
+  0.47 s, nearly twice the whole layout in C. Teal that does a token's
+  work at each byte runs at about 3 MB/s, so measure before writing such
+  a pass in Teal. The tree's JSON fuzz tests hold the C to its rules
+  ([`cosmic.json`]'s fuzz test runs the layout).
+- The core's C ([`core/lexer.c`]) reads the lexer's common tokens:
+  names, operators, brackets, plain strings, decimal integers, and line
+  comments. It does so on the first condition alone, for the same
+  reason. A full
   `cosmic check .` lexes each file several times. [`lang.lexer`] reads
-  every other token and makes every error. over 1.8 MB of the tree's
-  source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
-  test checks that the tokens of both tile any source.
-- the Huffman code of HTTP/2 header text is the core's own, written in
-  Wuffs ([`core/hpack.wuffs`]), for the reason above and because the
-  first half holds too: a peer writes those bytes before it signs in.
-  a connection's first 8 header fields took 69 us to read in Teal and
-  take 11 us. Teal keeps the header tables and every limit. the Wuffs
-  compiler proves each index and each sum in bounds. [`doc/c.md`] says
-  how such a file is kept.
-- the plain chunks of a chunked HTTP/1.1 body, those that need no
-  judgement, are joined by the core's own Wuffs ([`core/chunks.wuffs`]),
-  for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
-  and take 40 us. Teal reads every other chunk, makes every refusal and
-  keeps every limit.
-- the header lines of an HTTP/1.1 head that need no judgement are read in
-  Wuffs too ([`core/fields.wuffs`]), for the proof alone: C read them
+  every other token and produces every error. Over 1.8 MB of the tree's
+  source, lexing takes 159 ms in Teal and 64 ms with C. The lexer's fuzz
+  test checks that the tokens from both tile any source.
+- The core's Wuffs decoder ([`core/hpack.wuffs`]) handles the Huffman
+  code of HTTP/2 header text on both conditions: it is hot, and a peer
+  writes those bytes before signing in. Reading a connection's first 8
+  header fields takes 69 us in Teal and 11 us in Wuffs. Teal keeps the
+  header tables and every limit. The Wuffs compiler proves each index
+  and each sum in bounds. [`doc/c.md`] explains how such a file is
+  maintained.
+- The core's Wuffs code ([`core/chunks.wuffs`]) joins the plain chunks
+  of a chunked HTTP/1.1 body that need no judgement, for the same
+  reasons. Reading 64 chunks of 1 KiB takes 205 us in Teal and 40 us in
+  Wuffs. Teal reads every other chunk, makes every refusal, and keeps
+  every limit.
+- Wuffs ([`core/fields.wuffs`]) also reads the HTTP/1.1 header lines
+  that need no judgement, for the bounds proof alone, since C reads them
   about as fast. Teal reads every other line and makes every refusal.
-- git's deltas ([`core/delta.wuffs`]) are applied in Wuffs for the same
-  two reasons: a remote's pack holds one for every second object or so,
-  and nobody has checked it yet. a delta of a 60 KiB file, in 3,000
-  small steps, took 715 us in Teal and takes 42 us; a pack of 25 MB with
-  4,100 deltas took 2.5 s to index and takes 1.7 s. Teal keeps the limit
-  on a result's size and the walk from a delta to its base.
-- DNS messages are read in Wuffs ([`core/dns.wuffs`]): a name server, or
-  anyone on the network with multicast DNS, writes them. a response of
-  157 bytes with four addresses took 50 us to read in Teal and takes
-  11 us; one of 2,784 bytes with 60 took 870 us and takes 114 us. C makes
-  the tables, and Teal writes messages.
+- Wuffs ([`core/delta.wuffs`]) applies Git deltas for the same two
+  reasons: a remote pack holds one for about every second object, and
+  nobody has checked it yet. Applying a delta to a 60 KiB file in 3,000
+  small steps takes 715 us in Teal and 42 us in Wuffs. Indexing a 25 MB
+  pack with 4,100 deltas takes 2.5 s in Teal and 1.7 s with Wuffs. Teal
+  keeps the limit on a result's size and the walk from a delta to its
+  base.
+- Wuffs ([`core/dns.wuffs`]) reads DNS messages, because a name server
+  or anyone on the network with multicast DNS writes them. Reading a
+  157-byte response with four addresses takes 50 us in Teal and 11 us in
+  Wuffs. Reading a 2,784-byte response with 60 addresses takes 870 us in
+  Teal and 114 us in Wuffs. C builds the tables, and Teal writes
+  messages.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
 
 ### the lua surface
 
-the global environment holds Lua's pure libraries and nothing that
+The global environment holds Lua's pure libraries and nothing that
 reaches outside the process: `string`, `table`, `math`, `utf8`,
 `coroutine`, and the base functions minus `dofile` and `loadfile`.
-`math.floor` and `math.ceil` return an integer or raise: Lua's return a
-float where no integer equals the result. `table.sort` with a comparator
-sorts a copy and writes it back: a comparator that changes the list is
-given only what the list held, and one that raises leaves the list as it
-was.
-`package` keeps `loaded`, `preload`, and `searchers`, and the one
-searcher reads the database. `path`, `cpath`, `loadlib`, and
-`searchpath` do not exist. reading or writing one raises an error that
-says what to write instead, as the checker refuses it. so does a
-`require` of `io`, `os`, or `debug`. `io`, `os`, and `debug` are not
-globals.
+`math.floor` and `math.ceil` return an integer or raise. Standard Lua
+returns a float when no integer equals the result. `table.sort` with a
+comparator sorts a copy and writes it back. A comparator that modifies
+the list sees only what the list held, and a comparator that raises
+leaves the list as it was. `package` keeps `loaded`, `preload`, and
+`searchers`, and its single searcher reads the database. `path`,
+`cpath`, `loadlib`, and `searchpath` do not exist. Reading or writing
+any of them raises an error that says what to use instead, and the
+checker refuses them. A `require` of `io`, `os`, or `debug` does the
+same. `io`, `os`, and `debug` are not globals.
 
-files, standard streams, environment, time, and processes are
+Files, standard streams, environment, time, and processes live in
 [`cosmic.fs`], [`cosmic.env`], [`cosmic.clock`], [`cosmic.time`], and
-[`cosmic.proc`]. all of them are over the syscall table, so the same
-call behaves the same on both OSes and the sandbox has one door.
+[`cosmic.proc`]. All of them go through the syscall table, so the same
+call behaves the same on both OSes and the sandbox has one entry point.
 `print` writes through the syscall table, and `fs` writes to a stream
 without a newline. [`cosmic.errors`] exposes a traceback for error
-reporting. the coverage collector is a C hook behind a private
-binding, and `debug` itself is never opened.
+reporting. The coverage collector is a C hook behind a private binding,
+and `debug` itself is never opened.
 
-a name that is missing raises an error naming the module that replaces
-it. reading `io`, `os` or `debug` returns a stand-in table, so
-`if os then` is true. the first field used raises, naming the
-replacement for that very field, at the site that used it. `cosmic
-docs <name>` (`cosmic docs os.exit`) shows the same text.
-[`cosmic.removed`] is the one place the map from a removed name to its
-replacement lives.
+A missing name raises an error that names its replacement module.
+Reading `io`, `os`, or `debug` returns a stand-in table, so `if os then`
+is true. Using a field on that table raises at the use site and names
+the replacement for that field. `cosmic docs <name>`
+(`cosmic docs os.exit`) shows the same text. [`cosmic.removed`] holds
+the map from each removed name to its replacement.
 
-the compiler is the modules of `lang/` and the pipeline that drives
-them (below). it reaches outside the pure libraries nowhere: it opens
-no file, reads no variable and runs no code it compiles. the checker
-resolves the types of a `require` through the declarations of the
-tree it is handed. the build supplies them from the staged tree, which
-is a build reading its inputs. before the checker exists, at boot, a
-short Lua bridge, [`core/bridge.lua`], resolves `require` from the
-tree's files. the boot reads the bridge from the tree, as it reads the
+The compiler is the modules of `lang/` and the pipeline that drives them
+(below). It never reaches outside the pure libraries. It opens no file,
+reads no variable, and runs no code it compiles. The checker resolves
+the types of a `require` through the declarations of the tree it
+receives. The build supplies those declarations from the staged tree,
+which is a build reading its inputs. At boot, before the checker exists,
+a short Lua bridge ([`core/bridge.lua`]) resolves `require` from the
+tree's files. Boot reads the bridge from the tree, as it reads the
 seed's compiler.
 
 Lua is built with `LUA_USE_POSIX` on both OSes and no compatibility
-defines. so assigning an undeclared global is a compile error, and
-nothing can `dlopen`.
+defines. Assigning an undeclared global is a compile error, and nothing
+can `dlopen`.
 
-the raw C modules behind [`internal.cosmic.store`] and
-[`internal.cosmic.sqlite`] have no requireable name for anything
-outside them. the searcher hands each to its Teal wrapper,
-[`cosmic.store`] and [`cosmic.sqlite`], as the loader's second
-argument. it does so only when the wrapper is loaded, trusted, from
-the binary's own database. nothing else ever calls `require` and gets
-one back. [`internal.cosmic.errors`] is the same shape behind
-[`cosmic.errors`]. it is preloaded unconditionally rather than passed
-as an argument, since a traceback carries less risk than a raw
-database handle.
+The raw C modules behind [`internal.cosmic.store`] and
+[`internal.cosmic.sqlite`] have no requireable name for anything outside
+them. The searcher passes each to its Teal wrapper ([`cosmic.store`] and
+[`cosmic.sqlite`]) as the loader's second argument. It does so only when
+the wrapper is loaded as trusted code from the binary's own database.
+Nothing else can call `require` and get one back.
+[`internal.cosmic.errors`] has the same shape behind [`cosmic.errors`].
+It is preloaded unconditionally rather than passed as an argument,
+because a traceback carries less risk than a raw database handle.
 
-`internal` is a reserved name. a path under `internal.cosmic.` never
-satisfies an ordinary `require`, for any caller. that is stronger than
-positional privacy. it is where every raw C binding belongs that is
-not itself the public surface, not only these three. the process table
-behind [`cosmic.child`] and [`cosmic.proc`] is the same shape. so are
-the hash table behind [`cosmic.hash`] and the cipher table behind
+`internal` is a reserved name. A path under `internal.cosmic.` never
+satisfies an ordinary `require`, for any caller. That is stronger than
+positional privacy. Every raw C binding that is not part of the public
+surface belongs there, not only these three. The process table behind
+[`cosmic.child`] and [`cosmic.proc`] has the same shape, as do the hash
+table behind [`cosmic.hash`] and the cipher table behind
 [`cosmic.cipher`]. `internal` means not declared or documented for a
-program to use. it does not mean unreachable.
+program to use. It does not mean unreachable.
 
-Teal modules live there too, as `internal/cosmic/<name>.tl`: the
-machinery cosmic's own modules share and a user should not see. They
-are ordinary modules, with rows, closures and tests of their own.
-`internal.cosmic.<name>` reaches one at runtime by name, like any
-module of `cosmic.*`. but they are not documented and are no part of
-the public API. each export is still held to be used. Only cosmic's
-own `cosmic/`, `internal/build/`, `cmd/`, `test/` and tests may require one. a
-project tree's module that requires a Teal one is refused
+Teal modules live there too, as `internal/cosmic/<name>.tl`. They hold
+machinery that cosmic's own modules share and that users do not see.
+They are ordinary modules with their own rows, closures, and tests.
+`internal.cosmic.<name>` reaches one at runtime by name, like any module
+of `cosmic.*`, but they are undocumented and are not part of the public
+API. Each export must still be used. Only cosmic's own `cosmic/`,
+`internal/build/`, `cmd/`, `test/`, and tests may require one. A project
+tree's module that requires an internal Teal module is refused
 ([`internal.build.positions`]).
 
-A caller that asks `package.searchers` for a raw wrapper by hand is
-handed its raw table too. that is no escalation, since that table
-reaches nothing its wrapper does not. what keeps a raw call off the
-public surface is that nothing names it: no type, no doc row. and
-nothing the checker accepts reaches it by accident.
+A caller that queries `package.searchers` for a raw wrapper by hand
+receives its raw table too. That is not an escalation, because the raw
+table reaches nothing its wrapper does not. What keeps a raw call off
+the public surface is that nothing names it: it has no type and no doc
+row, and nothing the checker accepts reaches it by accident.
 
-[`internal.cosmic.testing`] is the one exception. its six namespace
+[`internal.cosmic.testing`] is the one exception. Its six namespace
 calls (`mount`, `umount2`, `pivot_root`, `unshare`, `setns`, `chroot`)
-are real in every core, and have no [`cosmic.sys`] wrapper, because the sandbox
-tests need them on every core. They grant nothing a program could not
-do by starting `mount` or `unshare`. the kernel, and the filter of any
-sandbox the caller is in, are what refuse them. Its `hold_waits` is real
-too, for [`cosmic.clock.testing`]: it swaps the functions that read a
-clock or wait, in the caller's own Lua state alone.
+are real in every core and have no [`cosmic.sys`] wrapper, because the
+sandbox tests need them on every core. They grant nothing a program
+could not do by starting `mount` or `unshare`. The kernel and the filter
+of any active sandbox refuse them. Its `hold_waits` is real too, for
+[`cosmic.clock.testing`]. It swaps the functions that read a clock or
+wait, in the caller's own Lua state alone.
 
 ### the database
 
-`require` reads the database and nothing else. a `.tl` on disk is
-input to the build, never to the runtime. one database holds:
+`require` reads the database and nothing else. A `.tl` file on disk is
+input to the build, never to the runtime. One database holds:
 
-- **modules**: import path, source hash, Teal source and bytecode,
-  kind (module, test, example, main), and the test or example names
-  the compile step found. the Lua tl generated on the way stays in
-  the working database: nothing that reads a shipped file loads it.
-  the bytecode is stored as `string.dump` wrote it, so a start loads
-  it without inflating it. the source is stored raw-deflated, as a
-  declaration's source is. the core loads the bytecode as it is, in
-  its searcher and in [`Store.bytecode`]. it inflates what an older
-  build stored deflated, which it tells apart by its first byte. only
-  two things read the source, and each inflates it: an uncaught
-  error's line, and [`Store.source`] (a checker typing another tree,
-  the self-rebuild reading the compiler). every [`cosmic.sqlite`]
-  handle knows `inflate(X)`, which reads the source back in a query,
-  and `chunk(X)`, which reads the bytecode, however it is stored.
-- **stubs**: the tool's alone, one per standard-library module. a stub
-  is the module's source with every function body left out, and every
-  other token it keeps where it was (internal.build.syntax_stub), raw-deflated. a
-  module that returns a record it declares keeps only the statements
-  that record's type names. so code and requires that only bodies read
-  are left out too. a project's checker reads a module's stub in place
-  of its source. that types it the same in a fraction of the time, and
-  loads fewer modules. cosmic's own build refuses a stub whose type
-  differs from its source's.
-- **places**: the tool's alone. it holds where each standard-library
-  module declares its types and their members, by dotted symbol, as
-  lines and columns of the source `modules` holds
-  (internal/build/syntax_places.tl). `cosmic lsp` resolves a go to definition
-  of a `cosmic.*` symbol in a project from it, with the module's text
-  written below the build directory.
-- **members**: the tool's alone. it holds what each standard-library
-  module declares its types to have (internal/build/syntax_members.tl), with
-  the doc comment of each member. `cosmic lsp` completes the members
-  of a `cosmic.*` type in a project from it.
-- **docs**: one row per symbol a module declares at its top level. that
-  is the module itself, each function, each record, enum or alias,
-  every field and value under it, and each documented value. a row
-  holds the symbol's kind, its declaration as the source wrote it, and
-  where it sits. it also holds its doc comment: the run of comment
-  lines directly above it, leaders stripped. every function is here,
-  documented or not, so `cosmic docs` can always say where one lives.
-  an FTS5 index, `docs_fts`, serves `cosmic docs` when the query is
-  words rather than a name. It stems its words (`porter`). it weighs a
-  word in a symbol's name above one in its signature, and that above
-  one in its prose. a query that no member matches whole falls back to
-  the members that carry some of its words.
-- **uses**: one row per place a module refers to another module's
-  symbol through a top-level require alias (`Fs.read(...)` under
-  `local Fs = require("cosmic.fs")`). it is resolved against the name
-  the other module returns. `cosmic uses Fs.read` lists them. a
-  `require` of the module is a row too, with no symbol, and `cosmic
-  uses cosmic.fs` lists those.
+- **modules**: import path, source hash, Teal source and bytecode, kind
+  (module, test, example, main), and the test or example names found
+  during compilation. The Lua tl generates stays in the working
+  database; nothing that reads a shipped file loads it. Bytecode is
+  stored as `string.dump` writes it, so startup loads it without
+  inflating it. Source is stored raw-deflated, like a declaration's
+  source. The core loads bytecode directly in its searcher and in
+  [`Store.bytecode`]. If an older build stored bytecode deflated, the
+  core detects that from its first byte and inflates it. Only two things
+  read the source, and both inflate it: an uncaught error's source line,
+  and [`Store.source`] (used by a checker typing another tree and by the
+  self-rebuild reading the compiler). Every [`cosmic.sqlite`] handle
+  provides `inflate(X)` to read source in a query and `chunk(X)` to read
+  bytecode however it is stored.
+- **stubs**: the tool's alone, one per standard-library module. A stub
+  is the module's source with every function body removed and every
+  other token kept in place (internal.build.syntax_stub), stored
+  raw-deflated. A module that returns a record it declares keeps only
+  the statements that the record's type names, so code and requires used
+  only by bodies are omitted too. A project's checker reads a module's
+  stub instead of its source. That produces the same types in a fraction
+  of the time and loads fewer modules. cosmic's own build refuses a stub
+  whose type differs from its source's.
+- **places**: the tool's alone. It records where each standard-library
+  module declares its types and their members, by dotted symbol, as line
+  and column positions in the source stored in `modules`
+  (internal/build/syntax_places.tl). `cosmic lsp` uses it to resolve
+  go-to-definition for a `cosmic.*` symbol in a project, with the
+  module's text written below the build directory.
+- **members**: the tool's alone. It holds the members that each
+  standard-library module declares on its types
+  (internal/build/syntax_members.tl), along with each member's doc
+  comment. `cosmic lsp` uses it to complete members of a `cosmic.*` type
+  in a project.
+- **docs**: one row per symbol a module declares at its top level: the
+  module itself, each function, each record, enum, or alias, every field
+  and value under it, and each documented value. A row holds the
+  symbol's kind, its declaration as written in source, and its location.
+  It also holds its doc comment, which is the run of comment lines
+  directly above it with leaders stripped. Every function is included,
+  documented or not, so `cosmic docs` can always show where it lives. An
+  FTS5 index, `docs_fts`, serves `cosmic docs` when the query is words
+  rather than a name. It stems words with `porter`, ranking a match in a
+  symbol's name above its signature, and its signature above its prose.
+  If no member matches all query words, the search falls back to members
+  that match some of them.
+- **uses**: one row per place a module refers to another module's symbol
+  through a top-level require alias (`Fs.read(...)` under
+  `local Fs = require("cosmic.fs")`). Each row resolves against the name
+  the other module returns, and `cosmic uses Fs.read` lists them. A
+  `require` of the module is also a row, with no symbol, and
+  `cosmic uses cosmic.fs` lists those.
 - **links**: one row per link in a module's comments that resolves
-  ([`internal/build/link_index.tl`]). a row holds what the link names (a
-  symbol, a file, or a heading of one) and where it is. A parse keeps
-  each link as written. it is resolved as the database is written,
-  when every module is known, from the files the build found, never from
-  the disk. `cosmic uses` lists links beside the uses, marked `link`,
-  and lists them for a file's path too. `cosmic docs` counts them on a
-  page.
-- **examples**: one row per worked example. an example is a
-  `kind = "example"` module's own top-level `function
-  Example.<name>()`. it is found the same structural way `docs` finds
-  `function Fs.read(...)`. it ships against only the module its file
-  name pairs with ([`cosmic/fs_example.tl`] ships against
-  [`cosmic.fs`]). A module's examples may be split by topic.
-  `<module>_<topic>_example.tl` pairs with the longest module or
-  declaration, not a test, that its name less `_example` starts with,
-  followed by `_`. so `cosmic/json_yaml_example.tl` ships against
-  `cosmic.json`, and `cosmic/jsonx_example.tl` against nothing.
-  `<name>` is a free label, not a symbol. which real symbol an example
-  is FOR is never decided here, nor at ship time. `cosmic docs
-  Fs.read` decides it at read time, over `examples_fts`. that is an
-  external-content FTS5 index the same shape as `docs_fts`. an example
-  calls the real function it demonstrates, so the symbol's own name is
-  already in its code. it is tokenized the same way a query for it is,
-  and a phrase match finds it. a boundary check narrows the match
-  afterward, since FTS5 splits `_`. otherwise `Fs.hex` would also
-  match an example that only ever calls `Fs.hex_sha256`. This is
-  looser than a build-time join on purpose. more than one example can
-  be FOR one symbol, in whatever order its file declares them. one
-  example that calls two functions together serves for both, and
-  neither needs to name the other. An example is documentation twice
-  over. its own doc comment, read the same way `docs` reads one, says
-  what it is for. its body says how: it compiles and runs like any
-  other test. that is one assertion mechanism for code, not a second,
-  output-diffing one that only doc guides need.
+  ([`internal/build/link_index.tl`]). A row holds what the link names (a
+  symbol, a file, or a heading in a file) and where it sits. Parsing
+  keeps each link as written. Links resolve when the database is written
+  and every module is known, using the files the build found rather than
+  the disk. `cosmic uses` lists links beside uses, marked `link`, and
+  lists them for a file's path too. `cosmic docs` counts them on a page.
+- **examples**: one row per worked example. An example is a top-level
+  `function Example.<name>()` in a `kind = "example"` module, found the
+  same structural way `docs` finds `function Fs.read(...)`. It ships
+  only with the module its file name pairs with
+  ([`cosmic/fs_example.tl`] ships with [`cosmic.fs`]). A module's
+  examples may be split by topic. `<module>_<topic>_example.tl` pairs
+  with the longest non-test module or declaration that its name without
+  `_example` starts with, followed by `_`. For example,
+  `cosmic/json_yaml_example.tl` ships with `cosmic.json`, and
+  `cosmic/jsonx_example.tl` ships with nothing. `<name>` is a free
+  label, not a symbol. Which symbol an example demonstrates is decided
+  at read time by `cosmic docs Fs.read` over `examples_fts`, an
+  external-content FTS5 index with the same shape as `docs_fts`. Because
+  an example calls the function it demonstrates, the symbol's name is
+  already in its code. Both the code and the query are tokenized the
+  same way, and a phrase match finds the symbol. A boundary check
+  narrows the match afterward because FTS5 splits on `_`; otherwise
+  `Fs.hex` would also match an example that only calls `Fs.hex_sha256`.
+  This lookup is looser than a build-time join on purpose. More than one
+  example can cover one symbol in the order its file declares them, and
+  one example that calls two functions serves both. An example is
+  documentation twice over. Its doc comment, read the same way `docs`
+  reads one, says what it is for. Its body shows how, and compiles and
+  runs like any other test. That gives code one assertion mechanism
+  rather than a second, output-diffing one that only doc guides need.
 - **payload**: for an embed-built executable, the project's static
-  files. those are the files under its own `cmd/<name>/static/`, and
-  those under `static/` that it holds none of at the same path. the
-  columns:
-  - `program` is "" in a program's database. (a projection names the
-    program a row is for.) a program that deploys Workers
-    ([`cosmic.cloudflare`]) has rows of `worker` too, the wasm module of each
-    program that its source names, by name, as zstd, and those of `cosmic`
-    for the scripts beside them.
-  - `path` is relative to that `static/`.
+  files. These are the files under its own `cmd/<name>/static/`, plus
+  any files under `static/` that do not exist at the same path in
+  `cmd/<name>/static/`. The columns:
+  - `program` is "" in a program's database (a projection names the
+    program a row is for). A program that deploys Workers
+    ([`cosmic.cloudflare`]) also has `worker` rows containing the
+    zstd-compressed wasm module of each program its source names, by
+    name, and those of `cosmic` for the scripts beside them.
+  - `path` is relative to that `static/` directory.
   - `data` is the file. `sha256` is its digest in lowercase hex, and
-    `type` its Content-Type.
-  - `gzip` is the gzip of `data` when that is worth sending, else NULL.
-  - `zstd` is its zstd at level 19 under the same rule, else NULL. the
-    rule: a compressible type, over 1 KiB, at least 10% smaller.
+    `type` is its Content-Type.
+  - `gzip` is the gzip of `data` when compression is worth sending, else
+    NULL.
+  - `zstd` is the level-19 zstd of `data` under the same rule, else
+    NULL. Compression is worth sending when the type is compressible,
+    the file is over 1 KiB, and the result is at least 10% smaller.
 
-  [`cosmic.web.static`] chooses among them by the request's
+  [`cosmic.web.static`] chooses among them using the request's
   Accept-Encoding. A program reads only its own build's payload, so no
   reader tolerates a table without `zstd`.
-- **ca_roots**: Mozilla's CA bundle, one DER certificate a row.
+- **ca_roots**: Mozilla's CA bundle, one DER certificate per row.
   [`core/trust.c`] reads it from the binary's own database alone.
 - **ca_revoked**: the certificates Mozilla's OneCRL revokes
-  (`vendor/onecrl`), by issuer and serial number or by subject and
-  key. [`core/trust.c`] refuses them anywhere in a chain.
-- **zoneinfo**: the IANA time zone database (`vendor/tzdata`), one
-  TZif file per zone name. these are the only zone rules
-  [`cosmic.time`] reads. a host's own zone files are never read, so a
-  zone name means the same rules everywhere. A boot reads the table
-  from the tree, and a Teal-only rebuild carries the running binary's
-  rows over. `cosmic build` copies it into every executable it writes.
-  It keeps a rowid, written in name order. a WITHOUT ROWID row lives
-  in an index page, where a zone file past about a kilobyte spills
-  into overflow pages, and the table would take two thirds more room.
+  (`vendor/onecrl`), by issuer and serial number or by subject and key.
+  [`core/trust.c`] refuses them anywhere in a chain.
+- **zoneinfo**: the IANA time zone database (`vendor/tzdata`), one TZif
+  file per zone name. These are the only zone rules [`cosmic.time`]
+  reads. A host's own zone files are never read, so a zone name means
+  the same rules everywhere. Boot reads the table from the tree, and a
+  Teal-only rebuild carries the running binary's rows over.
+  `cosmic build` copies it into every executable it writes. The table
+  keeps a rowid and is written in name order. A WITHOUT ROWID row lives
+  in an index page, where a zone file over about a kilobyte spills into
+  overflow pages and makes the table take two thirds more room.
 - **web_assets**: the browser-side files [`cosmic.web`] serves under
-  `/_web/` (`vendor/htmx`, `vendor/htmx-ext-sse`). each has one row,
-  with its SHA-256 and its SHA-384 as base64 (the value of an
-  `integrity` attribute), hashed at boot. A boot reads them from the
-  tree, and a Teal-only rebuild carries the running binary's rows
-  over. `cosmic build` copies them into each executable whose modules
-  require [`cosmic.web.htmx`].
-  [`Store.web_asset`] reads one.
-- **the compiler**: no row of its own. the modules of `lang/` are
-  modules of the tree like the rest. the `compiler` meta row is the
-  identity of the checker that compiled the tool. a tool older than
-  its tree compares it to decide to rebuild.
-- **decls**: every declaration the tree holds, generated or written.
-  so a checker building another tree against this binary can type
-  what it requires. Two rows are no module: `lang.prelude` and
-  `lang.stdlib`. they are the text of [`lang/prelude.d.tl`] and of
-  [`lang/stdlib.d.tl`], the globals the checker types a project
-  against ([`internal/build/checker_declarations.tl`]).
-- **catalog**: the errors a program can meet. there is one row per
+  `/_web/` (`vendor/htmx`, `vendor/htmx-ext-sse`). Each has one row with
+  its SHA-256 and base64 SHA-384 (the value of an `integrity`
+  attribute), hashed at boot. Boot reads them from the tree, and a
+  Teal-only rebuild carries the running binary's rows over.
+  `cosmic build` copies them into each executable whose modules require
+  [`cosmic.web.htmx`]. [`Store.web_asset`] reads one.
+- **the compiler**: no row of its own. The modules of `lang/` are
+  modules of the tree like the rest. The `compiler` meta row holds the
+  identity of the checker that compiled the tool. A tool older than its
+  tree compares this row to decide whether to rebuild.
+- **decls**: every declaration the tree holds, generated or written, so
+  a checker building another tree against this binary can type what it
+  requires. Two rows are not modules: `lang.prelude` and `lang.stdlib`.
+  They hold the text of [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`],
+  the globals the checker types a project against
+  ([`internal/build/checker_declarations.tl`]).
+- **catalog**: the errors a program can meet. There is one row per
   literal `return nil, ...` or `return false, ...` message under a
-  top-level function or under a function it returns, naming the
-  documented method or the top-level function. an FTS5 index over it,
-  `catalog_fts`, is where an uncaught error's message is looked up first.
-  a message no row fits that ends with one of [`cosmic.errno`]'s gets
-  what that field's comment says to check. a
-  row's own text prints as guidance. a row with none prints one line
-  naming the function the message came from and `cosmic docs
-  <symbol>`, which shows its doc comment. where functions share a
-  message, the line names three of them at most and counts the rest,
-  and leaves `cosmic docs` out. the runtime also prints the Teal line
-  the error was raised on. tl's generated Lua keeps the line numbers of
-  the Teal it came from. so the line a Lua error names is a line of the
-  module's own source, read straight out of `modules`.
+  top-level function or a function it returns, naming the documented
+  method or top-level function. An uncaught error's message is looked up
+  first in `catalog_fts`, an FTS5 index over this table. If no row
+  matches and the message ends with one of [`cosmic.errno`]'s messages,
+  the guidance comes from that field's comment. A row with its own text
+  prints that text as guidance. A row without guidance text prints one
+  line naming the function the message came from and `cosmic docs
+  <symbol>`, which shows its doc comment. Where functions share a
+  message, the line names three of them at most, counts the rest, and
+  leaves `cosmic docs` out. The runtime also prints the Teal line where
+  the error was raised. tl's generated Lua keeps the line numbers of the
+  Teal source, so the line a Lua error names is a line of the module's
+  own source, read straight from `modules`.
 
 A module has one type source. A `foo.d.tl` is the declaration of a
-module whose code is C. it says so with the line `--- @kind binding`
-in its leading comment, and has no `foo.tl`. a build refuses a
-`.d.tl` that names no kind. ([`lang/prelude.d.tl`] and
-[`lang/stdlib.d.tl`], the globals, say `--- @kind language`, which no
-other file may.) A `foo.tl` is its own declaration, its written
-record. A build refuses a `foo.d.tl` beside a `foo.tl`, naming both
-files. The declaration remains in `decls`.
+module whose code is C. It marks itself with `--- @kind binding` in its
+leading comment and has no `foo.tl`. A build refuses a `.d.tl` that
+names no kind. The globals, [`lang/prelude.d.tl`] and
+[`lang/stdlib.d.tl`], use `--- @kind language`, which no other file may
+use. A `foo.tl` is its own declaration, its written record. A build
+refuses a `foo.d.tl` beside a `foo.tl`, naming both files. The
+declaration remains in `decls`.
 
-`ca_roots`, `ca_revoked` and `zoneinfo` go stale on upstream's
-schedule, not the code's. so `cosmic pack --refresh` ([`cmd/cosmic/refresh.tl`])
-writes a copy of a binary, the tool or any executable `cosmic build`
-wrote, with any of them replaced from a newer release. the release is
-fetched from NSS (Mozilla's root store), OneCRL or PyPI, or read from
-a file. it splits the artifact at its database
-([`artifact.split`]). it replaces the rows with the same functions a
-boot fills them with, and records the release in `components`. it
-puts the database back behind the same head, byte for byte. The
-binary it reads is never written.
+`ca_roots`, `ca_revoked`, and `zoneinfo` go stale on upstream's
+schedule, not the code's. `cosmic pack --refresh`
+([`cmd/cosmic/refresh.tl`]) writes a copy of a binary (the tool or any
+executable `cosmic build` wrote) with any of those tables replaced from
+a newer release. The command fetches the release from NSS (Mozilla's
+root store), OneCRL, or PyPI, or reads it from a file. It splits the
+artifact at its database ([`artifact.split`]), replaces the rows with
+the same functions a boot uses, and records the release in `components`.
+It then puts the database back behind the same head, byte for byte. It
+never writes to the binary it reads.
 
-tables use natural keys. narrow rows use `WITHOUT ROWID`. `docs`,
-`catalog` and `examples` have the rowids FTS5 joins against.
-`ca_roots` and `zoneinfo` use rowid tables for their size. `modules`
-has a separate path index, so a name lookup need not read unrelated
-bytecode and source overflow pages. every producer inserts rows in a
-deterministic order. a rowid is not an identity across builds.
+Tables use natural keys. Narrow rows use `WITHOUT ROWID`. `docs`,
+`catalog`, and `examples` have the rowids FTS5 joins against. `ca_roots`
+and `zoneinfo` use rowid tables for their size. `modules` has a separate
+path index, so a name lookup does not read unrelated bytecode and source
+overflow pages. Every producer inserts rows in a deterministic order. A
+rowid is not an identity across builds.
 
-everything a build does on one host lives in a second database beside
-it, `build.db`, the working database. it holds:
+Everything a build does on one host lives in a second database beside
+it, `build.db`, the working database. It holds:
 
-- the tree as it was last read, staged whole before anything
-  transforms it.
-- what a stat said about each file, so an unchanged file is never read
+- the tree as it was last read, staged whole before anything transforms
+  it.
+- the stat result for each file, so an unchanged file is never read
   again.
 - one row per run, saying what was staged, read, and compiled.
 - records, meaning test verdicts and coverage.
 
-it never ships: it moves by host, and a shipped file must not.
+It never ships. It varies by host, and a shipped file must not.
 
-all three targets are little-endian 64-bit, so one bytecode column
-serves them all. a test verifies that each raw core loads it. it keeps
-line information, so a runtime error names its line. the bytecode
-header check is the safety net. target-specific bytes live only in
-manifest ranges, outside the database.
+All three targets are little-endian 64-bit, so one bytecode column
+serves them all. A test verifies that each raw core loads the bytecode.
+The bytecode keeps line information, so a runtime error names its line.
+The bytecode header check is the safety net. Target-specific bytes live
+only in manifest ranges, outside the database.
 
-the binary is a versioned portable artifact (version 3). it is a POSIX
-shell launcher, aligned stored ranges (each release core compressed,
-with the decoder stub of its target), a fixed manifest, one SQLite
-database, a sha256 of every byte ahead of it, and a fixed trailer.
+The binary is a versioned portable artifact (version 3). It contains, in
+order:
+
+- a POSIX shell launcher
+- aligned stored ranges (each release core compressed, with the decoder
+  stub of its target)
+- a fixed manifest
+- one SQLite database
+- a sha256 of every byte ahead of it
+- a fixed trailer
+
 [The portable runtime implementation
-guide](guides/internal/portable-runtime.md) follows those bytes
-through startup, project embedding, self-rebuild, and CI.
+guide](guides/internal/portable-runtime.md) follows those bytes through
+startup, project embedding, self-rebuild, and CI.
 
-the manifest is the sole authority for target/configuration, byte
-range, and sha256. each 104-byte entry has a kind: a core, or the
-decoder stub of a core. it also has a codec (raw or zstd), the stored
-range (offset, length, sha256), and the core it decodes to (length,
-sha256). the core's length and digest are its identity. the cache
-entry is named for them. the stamp, the runtime identity, a verdict's
-key and the launcher's environment hold them. a raw entry's two are
-equal. a reader of version 3 refuses versions 1 and 2 by name.
+The manifest is the sole authority for target/configuration, byte range,
+and sha256. Each 104-byte entry has a kind: a core or the decoder stub
+of a core. It also records a codec (raw or zstd), the stored range
+(offset, length, sha256), and the core it decodes to (length, sha256).
+The core's length and digest are its identity, and the cache entry is
+named for them. The stamp, the runtime identity, a verdict's key, and
+the launcher's environment hold them. For a raw entry, the stored and
+decoded length and digest are equal. A reader of version 3 refuses
+versions 1 and 2 by name.
 
-a start never reads the digest of the whole file: it would cost more
-than the start. `cosmic pack` and `cosmic bom <file>` check it before
-they copy a file or list what it holds, so a damaged database or a
-damaged core of another system is refused there and not copied on.
-`cosmic build` and [`Store.host_program`] copy parts of the program
-that runs without it: `cosmic pack` with no file tells whether that
-program is whole. the digest finds damage, not a forger, who can write
-the digest too.
+Startup never reads the digest of the whole file because that would cost
+more than starting the program. `cosmic pack` and `cosmic bom <file>`
+check the digest before copying a file or listing its contents. This
+refuses a damaged database or a damaged core for another system instead
+of copying it on. `cosmic build` and [`Store.host_program`] copy parts
+of the running program without checking the digest. Running
+`cosmic pack` with no file reports whether the running program is whole.
+The digest detects damage, not a forger, who can write the digest too.
 
-the launcher retains an open descriptor before executing the selected
-core. startup validates the complete manifest and trailer against
-that same descriptor. the runtime's VFS reads only the validated
-database range from the retained descriptor. it never reopens the
-logical pathname, so rename, unlink, and atomic replacement after
-adoption cannot mix files. the last partial range is hashed over its
-real length, never zero-padded.
+The launcher retains an open descriptor before executing the selected
+core. Startup validates the complete manifest and trailer against that
+same descriptor. The runtime's VFS reads only the validated database
+range from the retained descriptor. It never reopens the logical
+pathname, so rename, unlink, and atomic replacement after adoption
+cannot mix files. The last partial range is hashed over its real length,
+never zero-padded.
 
-a cold launch of a compressed core first cuts the stub out of the
-descriptor. the stub is the only reader that relies on the
-descriptor's offset, which is 0 until then. the launcher checks the
-stub's length and digest, and runs it as `stub <descriptor> <offset>
-<stored length> <length>`. the stub reads its range with `pread`. it
+A cold launch of a compressed core first cuts the stub out of the
+descriptor. The stub is the only reader that relies on the descriptor's
+offset, which is 0 until then. The launcher checks the stub's length and
+digest, and runs it as `stub <descriptor> <offset>
+<stored length> <length>`. The stub reads its range with `pread`. It
 accepts exactly one frame that names its content size and a checksum,
-with a window of at most 8 MiB. it writes the core only once the whole
-frame has been decoded and its checksum holds. the launcher reads its
-exit status and removes it. it checks the output's length and digest
-as it does a raw core's. the stub is private, mode 0500, in the
-validated leaf. a `noexec` cache fails there, with a diagnostic that
-names it. a program `cosmic build` writes shares the prefix, and so
-the compressed cores. the runtime's own readers never decode.
-`trusted_prefix` hashes each stored range against its stored digest.
-`trusted_core` (for `cosmic build --host` and [`Store.host_program`])
-reads the running cached core and hashes it again. `trusted_database`
-(for [`Store.own_database`]) reads the database range of the retained
-artifact, so a portable program can make a host program of itself; it
-checks no digest, as the file's own covers every byte of the file.
+with a window of at most 8 MiB. It writes the core only after decoding
+the whole frame and verifying its checksum. The launcher reads the
+stub's exit status and removes the stub. The launcher checks the
+output's length and digest, as it does for a raw core. The stub is
+private (mode 0500) in the validated leaf. A `noexec` cache fails there
+with a diagnostic that names it. A program `cosmic build` writes shares
+the prefix and its compressed cores. The runtime's own readers never
+decode. `trusted_prefix` hashes each stored range against its stored
+digest. `trusted_core` (for `cosmic build --host` and
+[`Store.host_program`]) reads the running cached core and hashes it
+again. `trusted_database` (for [`Store.own_database`]) reads the
+database range of the retained artifact so a portable program can make a
+host program of itself. It checks no digest because the file's own
+digest covers every byte of the file.
 
-the database is read-only, and the runtime never writes it. it is
-opened with `immutable=1`, so SQLite skips locks and staleness checks
-on a file no one else can change. mutable state lives in an ordinary
-file. a program that ships a dataset it updates copies it out once
-with `VACUUM INTO`. or it attaches the embedded database read-only
-beside a writable one, and queries across both.
+The database is read-only, and the runtime never writes it. The runtime
+opens it with `immutable=1`, so SQLite skips locks and staleness checks
+on a file no one else can change. Mutable state lives in an ordinary
+file. A program that ships a dataset it updates copies the dataset out
+once with `VACUUM INTO`, or attaches the embedded database read-only
+beside a writable one and queries across both.
 
-the launcher's cache leaf is untrusted until two things hold: its
-kind, owner, mode, and contents meet the cache policy, and the core's
-length and digest match the manifest. its parent directory is the
-user's trust boundary. a cold launch writes and publishes a verified
-core atomically. a warm launch checks the entry's kind, owner, mode,
-and length. it hashes the entry, unless a verified stamp beside it
-still holds. startup writes the stamp after hashing the entry. the
-stamp records the entry's size, inode, and modification and change
-seconds, once a second has passed since it last changed. so any later
-write to the entry voids it. startup trusts the same stamp, and
-otherwise hashes the core it runs from. the stamp guards against
-accidental damage, not against the entry's owner, who controls the
-cache anyway.
+The launcher's cache leaf is untrusted until two things hold: its kind,
+owner, mode, and contents meet the cache policy, and the core's length
+and digest match the manifest. Its parent directory is the user's trust
+boundary. A cold launch writes and publishes a verified core atomically.
+A warm launch checks the entry's kind, owner, mode, and length. It
+hashes the entry unless a verified stamp beside it still holds. Startup
+writes the stamp after hashing the entry, once a second has passed since
+the entry last changed. The stamp records the entry's size, inode, and
+modification and change seconds, so any later write to the entry voids
+the stamp. Startup trusts the same stamp, and otherwise hashes the core
+it runs from. The stamp guards against accidental damage, not against
+the entry's owner, who controls the cache anyway.
 
-the launcher selects the platform forms of `stat`, `ln`, and the
-SHA-256 utility. these are supported-system interfaces. they are no
-claim that POSIX specifies every invoked utility and flag. the
-launcher reserves the whole `COSMIC_PORTABLE_*` prefix for its
-descriptor handoff. startup requires the complete handoff, validates
-it, and adopts the descriptors. before Teal runs, it clears every name
-under the prefix except `COSMIC_PORTABLE_CACHE`, for both portable and
-native startup. `COSMIC_PORTABLE_CACHE` alone is public configuration.
+The launcher selects the platform forms of `stat`, `ln`, and the SHA-256
+utility. These are supported-system interfaces. They are no claim that
+POSIX specifies every invoked utility and flag. The launcher reserves
+the whole `COSMIC_PORTABLE_*` prefix for its descriptor handoff. Startup
+requires the complete handoff, validates it, and adopts the descriptors.
+Before Teal runs, startup clears every name under the prefix except
+`COSMIC_PORTABLE_CACHE`, for both portable and native startup.
+`COSMIC_PORTABLE_CACHE` alone is public configuration.
 
-ordinary artifacts have exactly three release cores (and their three
-stubs) and the core for wasm (which has no stub), and select configuration 1. the checked artifact retains
-those required release entries. it adds one raw configuration-2 core
-for the real build host, 38 to 50 MB with its debug information,
-which compression would only slow. its private launcher selects only
-that entry. a host-only boot stores every entry raw: the host's core,
-and a placeholder per other target. target/configuration/kind triples are
-unique across the manifest. system identities are unique in the
-selected configuration. the production decoder's required-release
-mask is unchanged.
+Ordinary artifacts contain exactly three release cores (with their three
+stubs) and the core for wasm (with no stub), and select configuration 1.
+The checked artifact retains those required release entries. It adds one
+raw configuration-2 core for the real build host, 38 to 50 MB with its
+debug information, which compression would only slow. Its private
+launcher selects only that entry. A host-only boot stores every entry
+raw: the host's core and a placeholder for each other target.
+Target/configuration/kind triples are unique across the manifest. System
+identities are unique in the selected configuration. The production
+decoder's required-release mask is unchanged.
 
-a project's projected module database, `cosmic.db` in its build
-directory, is read ahead of the binary's. when cosmic runs or tests a
+A project's projected module database, `cosmic.db` in its build
+directory, is read ahead of the binary's. When cosmic runs or tests a
 project, `require` resolves from the project's database first and the
-binary's second. `cosmic.*` is the exception: the binary resolves it
-first. the checker is served the same way while the project builds.
-it types a `cosmic.*` name that the project's stage does not hold
-from the source and the declarations the binary carries as rows. so a
-project imports the standard library with its types, and with nothing
-of cosmic's tree on disk. the importer refuses a project tree that
-holds a `cosmic/` directory or an import path under `cosmic.`, naming
-the path. so a project cannot shadow the standard library, by
-accident or on purpose. that is how the tool builds and tests a tree
-other than its own.
+binary's second. `cosmic.*` is the exception, and the binary resolves it
+first. The checker uses the same order while the project builds. It
+types a `cosmic.*` name that the project's stage does not hold from the
+source and declarations the binary carries as rows. This lets a project
+import the standard library with its types and with nothing of cosmic's
+tree on disk. The importer refuses a project tree that holds a `cosmic/`
+directory or an import path under `cosmic.`, naming the path. A project
+cannot shadow the standard library, by accident or on purpose. That is
+how the tool builds and tests a tree other than its own.
 
-inside cosmic's own tree, every run first compares the boot hash with
-the one the running binary carries. the boot hash is a fingerprint of
-everything the tool is made of: `internal/build/`, `core/`, `cosmic/`, `cmd/`,
-`patch/`, `lang/`, each vendored tree's `PIN`, `build.zig` and the zig
-wrapper. it leaves out the Teal tests among them, which no binary
-carries. so an edit to a test rebuilds no tool, and only a test may
-require one. a vendored tree is a function of its pin and its patch
-records, and is never edited in place. so those are its inputs, and
-the tree is not walked. on a mismatch the tool rebuilds itself, as
-below, or refuses with exit 3 when it cannot. raw cores remain build
-outputs under the build directory's `core/`. the working database
+Inside cosmic's own tree, every run first compares the boot hash with
+the one the running binary carries. The boot hash is a fingerprint of
+everything the tool is made of: `internal/build/`, `core/`, `cosmic/`,
+`cmd/`, `patch/`, `lang/`, each vendored tree's `PIN`, `build.zig`, and
+the zig wrapper. It leaves out the Teal tests, which no binary carries.
+An edit to a test rebuilds no tool, and only a test may require another
+test. A vendored tree is a function of its pin and its patch records,
+and is never edited in place. Those files are its inputs, so the
+vendored tree is not walked. On a mismatch, the tool rebuilds itself, as
+below, or refuses with exit 3 when it cannot. Raw cores remain build
+outputs under the build directory's `core/`. The working database
 carries the compiler source needed for a later database-only rebuild.
 
-sqlite is load-bearing at boot, so its sharp edges are the runtime's
-problem, and are fixed first. a typo'd or overlong parameter table
-never binds NULL silently. TEXT and BLOB are distinguishable at the
-Lua boundary. a closed handle fails the same way from every method.
-the build is single-threaded, so SQLite compiles with
-`SQLITE_THREADSAFE=0`. it compiles without extension loading, shared
-cache, double-quoted strings, or deprecated interfaces. it compiles
-with the `dbstat` virtual table, so `cosmic sql` can say what every
-table in a database costs in pages and bytes.
+SQLite is load-bearing at boot, so the runtime fixes its sharp edges
+first. A misspelled or overlong parameter table never binds NULL
+silently. TEXT and BLOB are distinguishable at the Lua boundary. A
+closed handle fails the same way from every method. The build is
+single-threaded, so SQLite compiles with `SQLITE_THREADSAFE=0`. It
+compiles without extension loading, shared cache, double-quoted strings,
+or deprecated interfaces. It compiles with the `dbstat` virtual table,
+so `cosmic sql` can report what every table in a database costs in pages
+and bytes.
 
 ### the build
 
-the build is a cosmic program reading the tree by position into the
-database: compile, check, record, embed. `build.zig` owns the C.
-`bin/zig build` first patches the vendored trees, in Teal (below).
-`zig build` then installs them under the build directory's `vendor/`,
-and produces the core for each target. `zig build boot` builds the
-host's core alone unless given `-Dboot-cores=all`, and puts a
-placeholder script where each other core goes.
+The build is a cosmic program that reads the tree by position into the
+database to compile, check, record, and embed. `build.zig` owns the C.
+`bin/zig build` first patches the vendored trees in Teal (below).
+`zig build` then installs them under the build directory's `vendor/` and
+produces the core for each target. `zig build boot` builds only the
+host's core unless given `-Dboot-cores=all`, and puts a placeholder
+script where each other core goes.
 
-a plain `bin/zig build boot` first asks git a question. is the tree's
-C the C of the pinned release? where it is, the boot takes that
-release's core, installs the patched trees and runs the bridge itself,
-with no zig ([`internal/build/seeded_boot.tl`]). a core is a function of its C
-alone, and the tool written is the same bytes either way.
+A plain `bin/zig build boot` first asks git whether the tree's C matches
+the pinned release's C. If it matches, the boot takes that release's
+core, installs the patched trees, and runs the bridge without zig
+([`internal/build/seeded_boot.tl`]). A core depends only on its C, so
+the resulting tool has the same bytes either way.
 
-`zig build boot` bridges. it runs the fresh host core over `internal/build/` to
-compile the importer, with the compiler built from the checker,
-`lang/`, in two stages (below). it writes `cosmic.db` and one portable
-[`bin/cosmic`], each in the build directory. the tool carries
-`carried.db`: that projection without the tree's own tests and
-examples, and with the docs, uses and examples of the public standard
-library alone. `cosmic test` and a lookup inside the tree read the
-rest from the projection, `cosmic.db`. a release has no use for them.
-which modules those are is a row of the database, `public_modules`.
-the projection records it, and a query of a public source asks it.
-they are the modules any module may require, by position: of the
-standard library for cosmic's own tree, and of a project for its own.
+`zig build boot` bridges. It runs the fresh host core over
+`internal/build/` to compile the importer, using the compiler built from
+the checker in `lang/` in two stages (below). It writes `cosmic.db` and
+one portable [`bin/cosmic`] in the build directory. The tool carries
+`carried.db`: that projection without the tree's own tests and examples,
+keeping only the docs, uses, and examples of the public standard
+library. `cosmic test` and lookups inside the tree read the rest from
+`cosmic.db`. A release does not need them. The `public_modules` row in
+the database lists those modules. The projection records it, and a query
+for a public source reads it. Those modules are the ones any module may
+require by position: the standard library for cosmic's own tree, and a
+project's own modules for a project.
 
-a program `cosmic build` writes carries the same of its project, for
-its users. that is the docs, uses, links and examples of the modules
-any module may require, by position, and its guides
-([`internal/build/embed.tl`]). a fresh clone and CI run `boot`. a developer
-runs `bin/cosmic build` the other hundred times a day.
+A program written by `cosmic build` carries the same information for its
+project's users: the docs, uses, links, and examples of the modules any
+module may require by position, plus its guides
+([`internal/build/embed.tl`]). A fresh clone and CI run `boot`.
+Developers run `bin/cosmic build` the rest of the time.
 
-the modules of the build:
+The modules of the build:
 
-- [`internal.build.work`] stages inputs and manages the working database.
-- [`internal.build.identity`] defines input policy, fingerprints and semantic
-  identities.
-- [`internal.build.derivation`] writes generated inputs and analysis rows, and
-  [`internal.build.parse_derive`] the rows of a parse.
+- [`internal.build.work`] stages inputs and manages the working
+  database.
+- [`internal.build.identity`] defines input policy, fingerprints, and
+  semantic identities.
+- [`internal.build.derivation`] writes generated inputs and analysis
+  rows. [`internal.build.parse_derive`] writes parse rows.
 - [`internal.build.pipeline`] defines compilation and acceptance.
-- [`internal.build.importer`] coordinates parses, compiles and cache lookups.
-  its `compile_tree` owns the shared caches through derivation,
-  identity selection and compilation. the caller controls the
+- [`internal.build.importer`] coordinates parses, compiles, and cache
+  lookups. Its `compile_tree` owns the shared caches through derivation,
+  identity selection, and compilation. The caller controls the
   transaction and publication.
-- [`internal.build.writer`] publishes deterministic projections. it fills an
-  attached in-memory schema, including its signature, inside the
-  transaction that staged and compiled the inputs. after committing,
-  it takes the publication lock and vacuums only those frozen rows
-  into the file. another build may commit while it waits, without
-  changing what it publishes.
+- [`internal.build.writer`] publishes deterministic projections. It
+  fills an attached in-memory schema, including its signature, inside
+  the transaction that staged and compiled the inputs. After committing,
+  it takes the publication lock and vacuums only those frozen rows into
+  the file. Another build may commit while it waits without changing
+  what it publishes.
 
-reporting and cache placement stay outside the compiler's semantic
+Reporting and cache placement stay outside the compiler's semantic
 closure, so changes to them do not invalidate every compile.
 
 cosmic builds itself, so the tool is also an artifact of the tree, and
-a stale tool is the bug to design against. `boot` stores two
-fingerprints in the binary it produces. one is over everything the
-tool is made of. the other is over what the C core is built from.
-every run in cosmic's own tree fingerprints the tree first.
+the build is designed to prevent a stale tool. `boot` stores two
+fingerprints in the binary it produces. One covers everything the tool
+is made of. The other covers everything the C core is built from. Every
+run in cosmic's own tree fingerprints the tree first.
 
-a run of the tree's own tool elsewhere, in a project, checks the tool
-against the checkout it was built from. it checks once a process,
-before a file run or any verb but `sql` and the bare ones
-([`internal.build.reboot.checkout_exit`]). `lsp` checks as it starts, and over
-standard input and output again before each message that stages the
-project. it goes on unchecked while another
-run holds that checkout's rebuild lock or database. a copy of the
-tool, or a tool whose checkout is gone, is checked against nothing.
+When you run the tree's own tool in another project, it checks itself
+against the checkout it was built from. It checks once per process,
+before a file run or any verb except `sql` and the bare verbs
+([`internal.build.reboot.checkout_exit`]). `lsp` checks when it starts
+and, when it serves over standard input and output, checks again before
+each message that stages the project. If another run holds that
+checkout's rebuild lock or database, the tool continues without
+checking. A copied tool, or a tool whose checkout is gone, skips this
+check.
 
-only the tree's own tool in its build directory rebuilds itself
-([`internal.build.reboot.own_tool`]). a stale release or an externally copied
-tool refuses with exit 3. when only Teal differs, the tree's tool
-compiles the tree and projects the database. it combines the database
-with the exact retained portable prefix, before re-entering the
-command. retained descriptors keep the running artifact available
-across rename and unlink. when the C core's inputs differ, only zig
-can build it. so the tree's tool runs `bin/zig build boot` and
-re-enters. under `COSMIC_AUTO_BOOT=0` it refuses with exit 3 instead.
-a rebuild or a boot that the checker refuses writes no tool, unless it
-refused only files the tool carries none of
+Only the tree's own tool in its build directory rebuilds itself
+([`internal.build.reboot.own_tool`]). A stale release or an externally
+copied tool refuses to run and exits with status 3. If only Teal files
+differ, the tree's tool compiles the tree and projects the database. It
+combines the database with the exact retained portable prefix before
+re-entering the command. Retained descriptors keep the running artifact
+available across rename and unlink. If the C core's inputs differ, only
+zig can build it, so the tree's tool runs `bin/zig build boot` and
+re-enters. Under `COSMIC_AUTO_BOOT=0`, it refuses and exits with status
+3 instead.
+
+A rebuild or boot that the checker refuses writes no tool, unless the
+checker refused only files that the tool does not carry
 ([`internal.build.refusals.uncarried_only`]): tests and test support
-(`*_test.tl`, `test/`), a script at the root, and an app under `cmd/`
-but `cmd/cosmic/` ([`internal.build.identity.apart_from_tool`]). it then says the
-refusals and writes the tool. a run of a refused file fails. a boot
-under `COSMIC_BOOT_WHOLE=1`, as each CI job's is, writes no tool from a
-tree with any refused file.
+(`*_test.tl`, `test/`), a script at the root, or an app under `cmd/`
+other than `cmd/cosmic/` ([`internal.build.identity.apart_from_tool`]).
+In that case, it reports the refusals and writes the tool, and running a
+refused file fails. Under `COSMIC_BOOT_WHOLE=1`, which every CI job
+sets, a boot writes no tool if the tree has any refused file.
 
-a run of named test files (`cosmic test x_test.tl`) compiles less of a
-tree whose compiler moved, since half of the tree is its tests. the boot
-leaves the tests out (`COSMIC_BOOT_TESTS=0`), and writes the tool a boot
-of the whole tree writes, byte for byte, since the tool carries no test.
-the run then compiles the tests it was named, and leaves the others out
-where more than [`internal.build.importer.few`] of them wait. it has
-every module that is no test, since what the tool carries and the tree
-lacks counts as a library's. both keep a test that a link names, so that
-the link is written as in the whole tree. nothing takes either for the
-whole tree. a part is written to `cosmic.part.db`, whose `meta` row
-`part` counts what it lacks, and the writer refuses it as `cosmic.db`.
-it leaves no run stamp. so the next run that needs the whole tree
-compiles the rest. `check` and `fix` always compile the whole tree,
-since they say which files the new checker refuses.
+Running named test files (`cosmic test x_test.tl`) compiles less of a
+tree after a compiler change, because half of the tree is tests. The
+boot leaves tests out (`COSMIC_BOOT_TESTS=0`) and writes the same tool
+bytes as a whole-tree boot, because the tool carries no tests. The run
+then compiles the named tests and leaves out the rest when more than
+[`internal.build.importer.few`] tests wait. It includes every non-test
+module, because anything the tool carries and the tree lacks counts as a
+library module. Both keep any test that a link names, so the link is
+written the same way as in the whole tree. Neither is mistaken for the
+whole tree. A partial build writes to `cosmic.part.db`, records the
+count of missing items in the `meta` row `part`, and leaves no run
+stamp. The writer refuses to publish it as `cosmic.db`. Because there is
+no run stamp, the next run that needs the whole tree compiles the rest.
+`check` and `fix` always compile the whole tree, because they report
+every file the new checker refuses.
 
-semantic identities keep different kinds of reuse separate:
+Semantic identities keep different kinds of reuse separate:
 
-- the compile identity ([`internal.build.code_identity`]) holds the
-  modules that decide generated code, stored analysis and acceptance,
-  the checker's among them. it also holds Lua's pin and patches and the
-  declarations of the language. module keys carry it.
-  importer coordination, diagnostic presentation and general
-  standard-library plumbing stay outside it.
-- the analyzer identity keys stored parses
-  ([`internal.build.importer.analyzer_identity`]). it holds the runtime basis,
-  and the source of every module a parse runs. those modules are found
-  by walking `require` from the derivation and the parse
-  ([`internal.build.parse_derive`]): the lexer, the parser, the readers of the
-  syntax tree and the statements that write their rows. it is not the
-  whole compiler identity. it holds nothing of the checker, which no
-  module of that walk requires. so an edit that only a compile runs
-  (internal.build.plans, lang/check/, [`internal.build.driver`]) parses nothing again.
-  an edit to the lexer or the parser parses every source again.
-- the writer identity holds the code and core image that determine a
-  projection's bytes, including its standard-library dependencies. the
+- The compile identity ([`internal.build.code_identity`]) holds the
+  modules that determine generated code, stored analysis, and
+  acceptance, including the checker. It also holds Lua's pin and patches
+  and the language declarations. Module keys carry it. Importer
+  coordination, diagnostic presentation, and general standard-library
+  plumbing stay outside it.
+- The analyzer identity keys stored parses
+  ([`internal.build.importer.analyzer_identity`]). It holds the runtime
+  basis and the source of every module a parse runs. The build finds
+  those modules by walking `require` from the derivation and the parse
+  ([`internal.build.parse_derive`]): the lexer, the parser, the syntax
+  tree readers, and the statements that write their rows. It is not the
+  whole compiler identity and holds nothing of the checker, which no
+  module in that walk requires. An edit that only a compile runs
+  (internal.build.plans, lang/check/, [`internal.build.driver`])
+  triggers no re-parsing. An edit to the lexer or parser parses every
+  source again.
+- The writer identity holds the code and core image that determine a
+  projection's bytes, including its standard-library dependencies. The
   projection records which compiler and writer produced it, so a
   self-rebuild can settle on its own code.
-- the runtime basis holds Lua's pin and patches and the declarations
-  of the language.
-  startup combines it with the validated target, configuration and
-  exact core digest, to identify the running runtime. every test
-  verdict holds that runtime identity.
+- The runtime basis holds Lua's pin and patches and the language
+  declarations. Startup combines it with the validated target,
+  configuration, and exact core digest to identify the running runtime.
+  Every test verdict holds that runtime identity.
 
-a row compiled by another compiler is never mistaken for this one's.
-a sandboxed test's key holds what the compiler made, rather than its
-identity. that is the bytecode and rows of the store of the test's
-import closure, and the harness's epoch. beside them is a digest of
-the harness's modules by their stripped bytecode. so a compiler that
-compiles the harness otherwise runs every test. and an edit to the
-importer that compiles every module as before runs again only the
+A row compiled by another compiler is never mistaken for one compiled by
+the current compiler. A sandboxed test's key holds the compiler's output
+rather than the compiler's identity: the bytecode and store rows of the
+test's import closure, plus the harness's epoch. Beside them is a digest
+of the harness's modules by their stripped bytecode. A compiler that
+compiles the harness differently runs every test. An edit to the
+importer that compiles every module to the same output re-runs only the
 tests whose closure holds or reads the compiler
 ([`internal/build/declared_key.tl`]).
 
-the C stage is hermetic and checked. `build.zig` runs with both of
-zig's caches, keyed by content, in the user's cosmic cache directory.
-they are `zig-project` and `zig-global`, under `~/.cache/cosmic` by
-default, and every checkout shares them. `COSMIC_ZIG_CACHE` and
-`COSMIC_ZIG_GLOBAL_CACHE` move them. with no cache directory at all,
-they fall back to the build directory. the build directory and those
+The C stage is hermetic and checked. `build.zig` runs with both of zig's
+caches, keyed by content, in the user's cosmic cache directory. They are
+`zig-project` and `zig-global`, under `~/.cache/cosmic` by default, and
+every checkout shares them. `COSMIC_ZIG_CACHE` and
+`COSMIC_ZIG_GLOBAL_CACHE` move them. If no cache directory is available,
+they fall back to the build directory. The build directory and those
 caches are the only things to delete.
 
-the applier's output replaces the vendor directory the core compiles
-from, whole. it is never one file beside a pristine tree, because a
-quoted `#include` finds the neighbor first, and a half-applied patch
-builds green.
+The patch applier replaces the entire vendor directory that the core
+compiles from. It never places a single patched file beside a pristine
+tree, because a quoted `#include` finds the neighboring file first and a
+half-applied patch still builds.
 
-a provenance gate in CI asserts that no bytes from outside the tree
-and the pinned zig reach any production output. four platform lanes
-independently build the complete portable product, execute those
-exact bytes, and attest its hash. the provenance join requires all
-four products and attestations to agree. zig opens a few host paths
-to probe the native target, even for a cross build. so the gate judges
-outputs, not opens.
+A provenance gate in CI asserts that no bytes from outside the tree and
+the pinned zig reach any production output. Four platform lanes
+independently build the complete portable product, execute those exact
+bytes, and attest its hash. The provenance join requires all four
+products and attestations to agree. Because zig opens a few host paths
+to probe the native target even during a cross build, the gate judges
+outputs rather than file opens.
 
-the trust chain has exactly two seeds that the tree being built did
-not build, and they are named here:
+The trust chain has exactly two seeds that the tree does not build
+itself:
 
-- the earlier cosmic release that [`internal/ci/cosmic-driver.pin`] names,
-  fetched and verified by the POSIX sh [`bin/cosmic-bootstrap`].
-- the zig tarball that [`bin/zig.pin`] verifies.
+- The earlier cosmic release named in [`internal/ci/cosmic-driver.pin`],
+  fetched and verified by the POSIX sh script [`bin/cosmic-bootstrap`].
+- The zig tarball verified by [`bin/zig.pin`].
 
-everything else is vendored or built from them.
+Everything else is vendored or built from those two seeds.
 
-[`internal/build/zig.tl`] and [`internal/build/rebuild_lock.tl`] serialize rebuilds on
-the same lock file. they take flock first, then SQLite's transaction,
-where the two lock kinds are independent. the SQLite half excludes
-older tools that take only that lock, including a checkout visited
-during a bisect. a child boot proceeds under its parent's handed lock
-only when the handoff names the same device and inode. a verb that
-only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never waits on either
-lock. where another run holds one, the verb rebuilds no tool and
-writes no projection, and reads what is there.
+[`internal/build/zig.tl`] and [`internal/build/rebuild_lock.tl`]
+serialize rebuilds on the same lock file. They take flock first and then
+SQLite's transaction lock, because the two lock kinds are independent.
+The SQLite lock excludes older tools that take only that lock, including
+checkouts visited during a bisect. A child boot proceeds under its
+parent's handed lock only when the handoff names the same device and
+inode. A read-only verb (`reads` in [`cmd/cosmic/verb_spec.tl`]) never
+waits on either lock. If another run holds a lock, the verb rebuilds no
+tool, writes no projection, and reads what is already there.
 
-[`internal/build/patch.tl`] and [`internal/build/zig_fetch.tl`] each use a persistent
-gate while sweeping scratch directories and creating a new wrapper,
-with the wrapper's owner file locked. the gate is released before
-patching or downloading. the owner lock remains held through
-publication and cleanup. a sweep removes a wrapper only after locking
-its existing owner file. wrappers without one, and PID-only
-directories, are left alone. publication moves the payload alone,
+[`internal/build/patch.tl`] and [`internal/build/zig_fetch.tl`] each use
+a persistent gate while sweeping scratch directories and creating a new
+wrapper with the wrapper's owner file locked. They release the gate
+before patching or downloading, while keeping the owner lock held
+through publication and cleanup. A sweep removes a wrapper only after
+locking its existing owner file. It leaves alone wrappers without an
+owner file and PID-only directories. Publication moves only the payload,
 keeping ownership files out of the cached product.
 
-the target build architecture is fast, incremental, and reproducible.
-a module whose key stands is read back from the working database,
-rather than compiled again. the shipped database is a projection of
-that one, written only when what it is a function of moved. a test
-whose verdict stands is not run again.
+The target build architecture is fast, incremental, and reproducible. If
+a module's key is unchanged, the build reads it back from the working
+database instead of compiling it again. The shipped database is a
+projection of the working database, written only when its inputs change.
+If a test's verdict is still valid, the test does not run again.
 
-where the kernel can, each worker runs sandboxed to its test's
-declared inputs. it does so by default on Linux. its verdict is keyed
-by those inputs:
+Where the kernel supports it, each worker runs sandboxed to its test's
+declared inputs. This is the default on Linux. The verdict key covers
+those inputs:
 
-- the closure's sources, the declared paths' contents, the declared
-  variables' values, and the declaration.
-- the modules the running program carries and the tree lacks: in a
-  project, the standard library. their declarations too, for a worker
+- The closure's sources, the contents of declared paths, the values of
+  declared variables, and the declaration itself.
+- The modules the running program carries and the tree lacks (in a
+  project, the standard library), plus their declarations for a worker
   that runs on the program's own database.
-- the core, the test harness's epoch and the worker's timeout.
-- the host's kernel, processor and user.
-- what the host has installed, only where the test declares the
-  system's own paths. no worker is given those otherwise.
+- The core, the test harness's epoch, and the worker's timeout.
+- The host's kernel, processor, and user.
+- What the host has installed, only when the test declares the system's
+  own paths. Otherwise, no worker receives those paths.
 
-the key is digested before the test runs, and none of it names where
-the tree is. verdicts are shared by that key alone, through a database
-under the cosmic cache directory. so a fresh worktree runs only what
-no checkout has already run.
+The build digests the key before the test runs, and nothing in the key
+names the tree's location. Verdicts are shared by that key alone through
+a database under the cosmic cache directory, so a fresh worktree runs
+only tests that no checkout has already run.
 
-a test reaches no network but loopback addresses of 127/8. it declares
-them, and its worker serves them offline, on a loopback of its own,
-keyed like any input. the build's analysis of [`Test.policy`] refuses
-any other host, `::1` and `localhost` among them. (`policy` checks the
-declaration's shape. the build checks its values.) a test that reads a
-link out of the tree, which no key holds, runs every time.
+A test can reach only loopback addresses in 127/8. The test declares
+those addresses, and its worker serves them offline on its own loopback,
+keyed like any other input. The build's analysis of [`Test.policy`]
+refuses any other host, including `::1` and `localhost`. (`policy`
+checks the declaration's shape, and the build checks its values.) A test
+that reads a link pointing outside the tree runs every time, because no
+key covers it.
 
-an unsandboxed run (macOS, `COSMIC_TEST_SANDBOX=0`) is keyed by
-declared inputs, as a sandboxed run is. it is also keyed by where the
-tree is, which its workers see. it trusts the declarations that a
-sandboxed run elsewhere enforces. it keeps its verdicts apart from
-sandboxed ones. it shares them only through a file that
-`COSMIC_VERDICT_CACHE` names, as CI's macOS leg does. each test that
-does run runs in a process of its own.
+An unsandboxed run (macOS, `COSMIC_TEST_SANDBOX=0`) is keyed by declared
+inputs like a sandboxed run, plus the tree's location, which its workers
+can see. It trusts the declarations that a sandboxed run enforces
+elsewhere and keeps its verdicts separate from sandboxed ones. It shares
+verdicts only through the file named by `COSMIC_VERDICT_CACHE`, as CI's
+macOS leg does. Each test that runs executes in its own process.
 
-- *incremental*: a module row is keyed by the content hash of its
-  source, the hashes of its import closure, and the compiler
-  identity. a test verdict adds three more things. the first is the
-  runtime identity. the second is a digest of the zones and CA roots
-  the running binary carries, which `cosmic pack --refresh` replaces without
-  moving that identity. the third is the inputs the test declares
-  ([`internal/build/declared_key.tl`]). an unchanged key is a stat. a changed
-  one recompiles and re-records only what depended on it.
+- *incremental*: A module row is keyed by the content hash of its
+  source, the hashes of its import closure, and the compiler identity. A
+  test verdict adds three more inputs: the runtime identity, a digest of
+  the zones and CA roots the running binary carries (which
+  `cosmic pack --refresh` replaces without changing the runtime
+  identity), and the inputs the test declares
+  ([`internal/build/declared_key.tl`]). An unchanged key requires only a
+  stat. A changed key recompiles and re-records only what depends on it.
 
-  no path is in a module's key. so every checkout of a host shares its
-  compiles through `$XDG_CACHE_HOME/cosmic/build/cache.db`
-  (`~/.cache/cosmic/build/cache.db`) ([`internal/build/shared_compiles.tl`]).
-  `COSMIC_BUILD_CACHE` moves it, and `0` turns it off. a compile is
-  keyed there by the module's key. it is also keyed by what else
-  decides whether the compile is accepted. that is cosmic's own tree
-  or not, a doc's extracted test or not, the module's file, and the
-  names the checker strips. a fresh worktree compiles only what no sibling has.
+  No path appears in a module's key, so every checkout on a host shares
+  its compiles through `$XDG_CACHE_HOME/cosmic/build/cache.db`
+  (`~/.cache/cosmic/build/cache.db`)
+  ([`internal/build/shared_compiles.tl`]). `COSMIC_BUILD_CACHE` moves
+  this cache, and `0` turns it off. Each cached compile is keyed by the
+  module's key plus the other inputs that decide acceptance: whether the
+  tree is cosmic's own tree, whether the module is a doc's extracted
+  test, the module's file, and the names the checker strips. A fresh
+  worktree compiles only what no sibling checkout has compiled.
 
-  it parses only what no sibling has, too. a source's parse is shared
-  under the analyzer that made it and the source's hash. a boot names
-  its analyzer from the tree's sources, before it parses one
-  ([`internal/build/importer.tl`]'s `tree_code`).
+  A fresh worktree also parses only what no sibling checkout has parsed.
+  A source's parse is shared under the analyzer that produced it and the
+  source's hash. A boot derives its analyzer from the tree's sources
+  before parsing any file ([`internal/build/importer.tl`]'s
+  `tree_code`).
 
-  the boot bridge's own compiles share the file too, in a table of
-  their own ([`core/bridge.lua`]). they are the compiler's, and every
-  module it loads up to [`internal.build.boot`]. they are keyed by the
+  The boot bridge's own compiles share the same cache file in a separate
+  table ([`core/bridge.lua`]). These are the compiler and every module
+  it loads up to [`internal.build.boot`]. They are keyed by the
   compiler, the core that runs it, the bridge, the headers of `core/`,
-  and each file an earlier boot read, or looked for, to compile them. a boot of a tree in which none of those has
-  changed compiles nothing in the bridge. an edit to any one of them
-  compiles it all again.
-- *fast*: compile and check run in one process, in one transaction,
-  against declarations already in the database. sometimes a build has
-  many sources to parse or modules to compile: a boot, or the first
-  build after a change to the checker. there, where the host can fork
-  and the shared compiles are on, the build makes them in copies of
-  that process. it starts one copy a processor, up to eight, and up to
-  the memory the host says it has (four where it does not say). each
-  copy holds the tree as it was read. a copy keeps what it made in a
-  file of its own, and writes nothing else. the build takes each parse
-  and each compile where it would have made one
+  and each file an earlier boot read or looked for to compile them. If
+  none of those changed, a boot compiles nothing in the bridge. An edit
+  to any one of them recompiles all of them.
+- *fast*: Compilation and checking run in one process, in one
+  transaction, against declarations already in the database. When a
+  build has many sources to parse or modules to compile (such as a boot
+  or the first build after a checker change), the build forks copies of
+  that process if the host supports fork and shared compiles are on. It
+  starts one copy per processor, up to eight, bounded by the host's
+  reported memory (or four when the host does not report memory). Each
+  copy holds the tree as read, writes its results only to its own file,
+  and writes nothing else. The build reads each parse and compile from
+  those files instead of computing them inline
   ([`internal/build/compile_fanout.tl`]).
 
-  a copy reports at once a module it cannot compile. so no copy
-  compiles what requires that module, and the build reports it while
-  the copies run. a run of a file stops at the first module the file
-  needs that does not build. once that module is settled, the run
-  tells its copies to compile no more. a copy still running after
-  fifteen minutes is ended, and the build does its work. the bytes
-  written are the same. `COSMIC_COMPILE_COPIES=1` parses and compiles
-  in the one process.
+  A copy immediately reports any module it cannot compile, so no copy
+  compiles modules that require it, and the build reports the error
+  while the copies run. Running a file stops at the first required
+  module that fails to build; once that module is settled, the run tells
+  its copies to stop compiling. If a copy is still running after fifteen
+  minutes, the build stops it and does its work. The output bytes are
+  identical. `COSMIC_COMPILE_COPIES=1` parses and compiles in the single
+  process.
 
-  `cosmic fix` copies itself the same way, to lay out, lower and check
-  the files its memo lacks. it takes each copy's results as its own. a
-  copy that does not end well leaves its files to the one process. the
-  results are the same either way.
+  `cosmic fix` forks the same way to lay out, lower, and check the files
+  missing from its memo, and collects each copy's results as its own. If
+  a copy fails, the main process handles its files. The results are the
+  same either way.
 
-  each test runs in a worker: the same core relaunched directly, never
-  through the launcher. one more worker than the processors runs at a
-  time. each has a fresh temporary directory, captured streams, and a
-  deadline. past the deadline, its whole process group is ended.
-  sometimes a sandbox holds the worker, so that all it can write is the
-  one directory it puts back between tests. there, one worker loads a
-  module once and runs each of its tests in a copy of itself (a fork),
-  one after another. so a test's process is its own, and the module's
-  load is paid once ([`doc/testing.md`], "one worker for a module's
-  tests").
+  Each test runs in a worker: the same core relaunched directly, never
+  through the launcher. The runner runs one more worker than the number
+  of processors at a time. Each worker gets a fresh temporary directory,
+  captured streams, and a deadline. Past the deadline, the runner
+  terminates the worker's entire process group. When a sandbox restricts
+  the worker to a single writable directory that it resets between
+  tests, one worker loads a module once and runs each of its tests in a
+  forked copy, one after another. Each test gets its own process, and
+  the module loads only once ([`doc/testing.md`], "one worker for a
+  module's tests").
 
-  the worker reads its import closure's store, never the working build
-  database. it reports what it read, what it hit, and its verdict over
-  a pipe. the build process alone records those results in the working
-  database. a test that exits, crashes, or hangs fails by itself. on
-  Linux the runner is a child subreaper, and it also ends what a dead
-  worker's descendants left behind.
-- *reproducible*: the shipped database is a host-neutral projection of
+  The worker reads its import closure's store, never the working build
+  database. It reports what it read, what it hit, and its verdict over a
+  pipe. Only the build process records those results in the working
+  database. A test that exits, crashes, or hangs fails on its own. On
+  Linux, the runner is a child subreaper and terminates any descendants
+  a dead worker leaves behind.
+- *reproducible*: The shipped database is a host-neutral projection of
   the working database into a fresh schema, filled in one transaction.
-  every table but those named above is `WITHOUT ROWID` on a natural
-  key, and the file is produced by `VACUUM INTO`. target identity comes
-  from the selected, validated manifest entry. it is absent from
-  database rows. `bin/zig build cores` cross-compiles every target
-  from any host. so the complete artifact, its database and both test
-  applications are byte-identical, whichever host produced them. four
-  CI platform lanes independently produce and execute the complete
-  artifact. the provenance join proves their bytes agree.
+  Every table except those named above is `WITHOUT ROWID` on a natural
+  key, and `VACUUM INTO` produces the file. Target identity comes from
+  the selected, validated manifest entry and is absent from database
+  rows. `bin/zig build cores` cross-compiles every target from any host,
+  so the complete artifact, its database, and both test applications are
+  byte-identical regardless of which host produced them. Four CI
+  platform lanes independently produce and execute the complete
+  artifact, and the provenance join proves their bytes agree.
 
-the four platform lanes are Linux x86_64, Linux aarch64 on an arm
+The four platform lanes are Linux x86_64, Linux aarch64 on an arm
 runner, macOS aarch64 on an arm Mac runner, and x86_64 Linux with
-additional offline Alpine checks. each independently builds the
-complete product, runs it, and uploads the executed bytes. the
-provenance join, in the job ci requires, compares the four products
-and their attestations.
+additional offline Alpine checks. Each lane independently builds the
+complete product, runs it, and uploads the executed bytes. The
+provenance join, in ci.yml's `ci` job, compares the four products and
+their attestations.
 
 #### what a verdict's key leaves out
 
-CI's Linux legs stand on shared verdicts of sandboxed runs. those are
-keyed by each test's declared inputs ([`internal/build/declared_key.tl`]),
-which the sandbox holds the test to. they are also keyed by the host's
-identity: its kernel, processor, user and capabilities. what the host
-has installed is keyed only for a module that declares `system` or a
-host directory. a module that declares `system` is the only one whose
-worker is given /usr, /bin, /lib and /etc. what is installed is the
-host's package database, the system it says it is, and the image
-`COSMIC_SYSTEM_ID` names. what that key still leaves out is in the
-`TODO:`s on `host_identity` and `system_identity` there, and in
-[`internal/ci/orchestration.tl`]'s `stands`.
+CI's Linux legs stand on shared verdicts of sandboxed runs. Those
+verdicts are keyed by each test's declared inputs
+([`internal/build/declared_key.tl`]), which the sandbox holds the test
+to. They are also keyed by the host's identity: its kernel, processor,
+user and capabilities. What the host has installed is keyed only for a
+module that declares `system` or a host directory. Only a module that
+declares `system` gets /usr, /bin, /lib and /etc in its worker. The
+installed state is the host's package database, the system the host says
+it is, and the image `COSMIC_SYSTEM_ID` names. What that key still
+leaves out is in the `TODO:`s on `host_identity` and `system_identity`
+in that file, and in [`internal/ci/orchestration.tl`]'s `stands`.
 
-the macOS leg has no sandbox. it stands on shared verdicts keyed the
-same way, as every unsandboxed run is, and nothing holds its workers
-to them. a Linux leg's sandbox holds the same test to them, under the
-same declaration and closure. the gap is what reads something only on
-macOS. the macOS image, beyond the sealed system volume, is named by
-`COSMIC_SYSTEM_ID`. any other unsandboxed run is keyed the same way.
-it shares nothing unless `COSMIC_VERDICT_CACHE` names a file.
+The macOS leg has no sandbox. It stands on shared verdicts keyed the
+same way as every unsandboxed run, and nothing holds its workers to
+those inputs. A Linux leg's sandbox holds the same test to those inputs,
+under the same declaration and closure. The gap is code that reads
+something only on macOS. `COSMIC_SYSTEM_ID` names the macOS image beyond
+the sealed system volume. Any other unsandboxed run is keyed the same
+way. It shares no verdicts unless `COSMIC_VERDICT_CACHE` names a file.
 
-what the declared key leaves out, each with a `TODO:` where its fix
+What the declared key leaves out, each with a `TODO:` where its fix
 goes:
 
-- *the clock*: a test whose verdict turns on the date stands on a
-  verdict reached another day. CI's scheduled run, which stands on
-  nothing, runs it weekly.
-- *what the host has installed*: for a test that declares `system`,
-  what the system's own paths hold is keyed by three things. they are
-  the package database, the system the host says it is, and the image
-  `COSMIC_SYSTEM_ID` names. it is not keyed by a walk of their files,
-  which took minutes on a fresh CI runner's image (`system_identity`).
-  so a file changed or added beneath them outside the package manager
-  is not seen, unless the host names it in `COSMIC_SYSTEM_ID`. such a
-  file is a package built from source into /usr/local, say, or a
-  container image's own layers. on macOS, nothing keys what a
-  developer's Mac installs beyond the sealed system volume. the runs
-  keyed so are CI's, whose image the variable names.
-- *the program's own modules*: a worker whose module does not declare
-  `store` is given the store of its import closure alone, at its build
-  directory's `cosmic.db`. that store is [`internal/build/closure_store.tl`]'s
-  `write`, kept under the build directory's `stores/` by the address
-  its key holds. `require` refuses the worker a module of the tree
-  outside the closure ([`internal/build/test_worker.tl`]'s `hold_requires`).
-  nothing else in the worker holds a lookup in the store to the
-  closure.
+- *the clock*: A test whose verdict depends on the date stands on a
+  verdict reached on another day. CI's scheduled run stands on nothing
+  and runs the test weekly.
+- *what the host has installed*: For a test that declares `system`, the
+  contents of the system's own paths are keyed by three things: the
+  package database, the system the host says it is, and the image
+  `COSMIC_SYSTEM_ID` names. They are not keyed by walking their files,
+  which takes minutes on a fresh CI runner's image (`system_identity`).
+  A file changed or added beneath those paths outside the package
+  manager is not seen unless the host names it in `COSMIC_SYSTEM_ID`.
+  Examples are a package built from source into /usr/local or a
+  container image's own layers. On macOS, nothing keys what a
+  developer's Mac installs beyond the sealed system volume. Only CI runs
+  are keyed this way, because `COSMIC_SYSTEM_ID` names their image.
+- *the program's own modules*: A worker whose module does not declare
+  `store` receives the store of its import closure alone, at its build
+  directory's `cosmic.db`. [`internal/build/closure_store.tl`]'s `write`
+  creates that store and keeps it under the build directory's `stores/`
+  by the address its key holds. `require` refuses the worker any module
+  of the tree outside the closure ([`internal/build/test_worker.tl`]'s
+  `hold_requires`). Nothing else in the worker restricts a store lookup
+  to the closure.
 
-  A worker whose module declares neither `store` nor `tool` also runs
-  on a sealed database of that closure, in the program's place
-  ([`internal/build/test_key.tl`]'s `sealed_for`). a `nests` module is among
-  them. so what the worker, and every process it starts, reads of the
-  program is what its key holds.
+  A worker whose module declares neither `store` nor `tool` also runs on
+  a sealed database of that closure in place of the program
+  ([`internal/build/test_key.tl`]'s `sealed_for`). A `nests` module is
+  among them. What the worker and every process it starts read from the
+  program is therefore limited to what its key holds.
 
-  That leaves ways past it. Any other worker runs the program, whose
-  own database holds every module of the tree. [`Store.bytecode`],
+  That leaves ways past the limit. Any other worker runs the program,
+  whose own database holds every module of the tree. [`Store.bytecode`],
   [`Store.source`], [`Store.requires`], [`Store.databases()`],
-  [`Store.meta`] and a searcher called by hand read it with no key to
-  hold them ([`internal/build/test_key.tl`], `seals`). some modules the program
-  carries are no module of the tree: in a project's tree, the standard
-  library's. neither mechanism holds those. the runtime's identity
-  names the core and the pins, not those modules
-  ([`internal/build/test_worker.tl`], the TODO on `refusal`). An unsandboxed run
-  narrows none of it.
+  [`Store.meta`] and a searcher called by hand read that database
+  without a key to restrict them ([`internal/build/test_key.tl`],
+  `seals`). Some modules the program carries are not modules of the
+  tree, such as the standard library's modules in a project's tree.
+  Neither mechanism restricts those. The runtime's identity names the
+  core and the pins, not those modules
+  ([`internal/build/test_worker.tl`], the TODO on `refusal`). An
+  unsandboxed run restricts none of this.
 
-the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`internal/build/declared_key.tl`]). they are AWS-LC's AES, SHA and
-carry-less multiply instructions, Wuffs' vector checksums, and the VNNI instructions of the core's own int8
-vector search. no Linux core links a libm that dispatches. every one,
-the checked core too, is static musl. the rest of /proc/cpuinfo's
-flags, its model and its microcode choose no code a test runs. keying
-them split hosted runners of one leg for nothing.
-[`internal/build/dispatched_features_test.tl`] fails when the tree comes to ask
-the processor anything else.
+The processor is permanently keyed only by the features a core uses to
+choose code (`dispatched` in [`internal/build/declared_key.tl`]). Those
+features are AWS-LC's AES, SHA and carry-less multiply instructions,
+Wuffs' vector checksums, and the VNNI instructions of the core's own
+int8 vector search. No Linux core links a libm that dispatches. Every
+Linux core, including the checked core, is static musl. The rest of
+/proc/cpuinfo's flags, its model and its microcode select no code that a
+test runs. Keying them splits hosted runners of one leg for no reason.
+[`internal/build/dispatched_features_test.tl`] fails if the tree checks
+any other processor feature.
 
-no run keys a verdict by what its test was seen to read. a sandboxed
-test that reads what it does not declare finds nothing there, and
-fails with its own error. what a declared key rests on beside the
-list above:
+No run keys a verdict by what its test was observed to read. A sandboxed
+test that reads an undeclared path finds nothing there and fails with
+its own error. A declared key also rests on these rules and inputs:
 
 - *the tree's location*, by rule ([`internal/build/key_parts.tl`], above
-  `tree_name`). a test may not turn on where the tree is, nor where the
-  program is. a worker no sandbox holds (the macOS leg, or
-  `COSMIC_TEST_SANDBOX=0`) sees the tree where it is, rather than at
-  /tree. so its key holds the tree's path whole
-  ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its checkout,
-  and the tool with it, to a path with a space
-  ([`internal/ci/place_tree.tl`]), other than /tree and a user's
-  own. so a test that breaks the rule fails where one of them breaks it.
-- *a stat's times and inode*, by rule ([`internal/build/test_key.tl`], above
-  `declared_of`). a key holds a file of the tree by its contents. so a
-  test must not depend on the times, inode, device, link count or
-  owner of a file it did not make. a test that needs them makes its
-  own files in its temporary directory, and sets them. intended: a
-  worker's hold returns fixed times and inode for a stat of the tree,
-  which takes C and a boot. nothing enforces the rule now.
-- *the binary's data tables* ([`internal/build/test_key.tl`], in its
-  `runtime_of`). a refresh changes `zoneinfo` and `ca_roots` without
-  the runtime identity. so every verdict is keyed on a digest of them
-  ([`schema.tables_digest`]). it is computed from the running binary's
-  own rows as `cosmic test` starts.
+  `tree_name`). A test must not depend on where the tree or the program
+  is located. An unsandboxed worker (the macOS leg, or
+  `COSMIC_TEST_SANDBOX=0`) sees the tree at its real path rather than at
+  /tree, so its key holds the full tree path
+  ([`internal/build/declared_key.tl`]'s [`Spec.tree`]). CI moves its
+  checkout and the tool to a path with a space
+  ([`internal/ci/place_tree.tl`]), different from both /tree and a
+  user's own path. A test that breaks the rule fails when one of those
+  paths triggers it.
+- *a stat's times and inode*, by rule ([`internal/build/test_key.tl`],
+  above `declared_of`). A key holds a file of the tree by its contents.
+  A test must not depend on the times, inode, device, link count or
+  owner of a file it did not make. A test that needs those fields makes
+  its own files in its temporary directory and sets them. Intended: a
+  worker's sandbox returns fixed times and inode for a stat of the tree,
+  which requires C changes and a boot. Nothing enforces the rule now.
+- *the binary's data tables* ([`internal/build/test_key.tl`], in
+  `runtime_of`). A refresh changes `zoneinfo` and `ca_roots` without
+  changing the runtime identity. Every verdict is therefore keyed on a
+  digest of those tables ([`schema.tables_digest`]), computed from the
+  running binary's own rows when `cosmic test` starts.
 
 #### the meta rows a key holds
 
-a program's database and a projection (`o/cosmic.db`) each carry a
-`meta` table: one row per key, written by the build. a key of a test
-that runs the program, or that declares the projection, holds these
-rows, but for the ones [`internal/build/meta_keys.tl`] leaves out. some
-rows move with any edit to the tree, not with what the program does:
-`boot_hash`, a digest of every file of the tool's trees but their
-tests, and the projection's `projected` and `projected_code`, the
-signatures of the whole projection (a tool carries `projected` only
-where an older writer wrote its database). they are
-left out whole (`tree_wide`). `built_from` names the checkout's path;
-it is left out but where it is "/tree", the root a sandboxed worker
-sees (`placed`). so an edit that moves no other row of the projection
-does not run again every test that declares `o/cosmic.db`. an edit to a
-module or a test still does: the projection holds every module's rows,
-the tests' too.
+A program's database and a projection (`o/cosmic.db`) each carry a
+`meta` table with one row per key, written by the build. The key of a
+test that runs the program or declares the projection holds these rows,
+except the ones [`internal/build/meta_keys.tl`] leaves out. Some rows
+change with any edit to the tree rather than with what the program does.
+Those rows are `boot_hash` (a digest of every file in the tool's trees
+except their tests), `projected`, and `projected_code` (the signatures
+of the whole projection). A tool carries `projected` only when an older
+writer wrote its database. These rows are left out whole (`tree_wide`).
+`built_from` names the checkout's path. It is left out except when it is
+"/tree", the root a sandboxed worker sees (`placed`). Because of this,
+an edit that changes no other row of the projection does not run every
+test that declares `o/cosmic.db` again. An edit to a module or a test
+still does, because the projection holds every module's rows, including
+the tests'.
 
-the registry names each left-out row with every module that quotes its
-name, tests and fixtures apart, and why none of those reads can turn a
-verdict. [`internal/build/declared_key.tl`] takes the rows it leaves
-out from it, for the program and the projection alike. every other row
-is held. the tree check "left-out meta readers"
-([`internal/build/tree_checks/readers.tl`]) refuses a module that quotes a
-left-out row's name and is not among its readers, and a listed reader
-that no longer quotes it. so a new reader of `boot_hash` cannot make a
-verdict turn on it unseen: the check stops it until the registry names
-it and says why, or holds the row. a read through a name the code
-computes is not seen; for the rows a worker is not always given,
-`meta_readers` (in the same file, over [`internal/build/key_parts.tl`]'s
-map) refuses one of [`Store.meta`].
+The registry lists each left-out row, every module that quotes its name
+(apart from tests and fixtures), and why none of those reads can affect
+a verdict. [`internal/build/declared_key.tl`] takes the rows it leaves
+out from that registry, for both the program and the projection. Every
+other row is held. The tree check "left-out meta readers"
+([`internal/build/tree_checks/readers.tl`]) refuses a module that quotes
+a left-out row's name without being listed as a reader. It also refuses
+a listed reader that does not quote the name. A new reader of
+`boot_hash` therefore cannot affect a verdict unseen. The check stops it
+until the registry lists the reader and states why it is safe, or until
+the key holds the row. A read through a computed name is not detected.
+For the rows a worker is not always given, `meta_readers` (in the same
+file, over [`internal/build/key_parts.tl`]'s map) refuses a read through
+[`Store.meta`].
 
-the sandbox module is built ([`cosmic.sandbox`]). `cosmic test` runs
-each worker sandboxed where the kernel can (above), so a test cannot
-reach the network by accident. it says how it holds the workers as it
-starts (`test: sandbox: ...`). CI requires the fence: where
-`COSMIC_CI_REQUIRE_SANDBOX=1`, `cosmic test` fails where no sandbox
-can hold a worker, rather than run it unsandboxed. intended: `cosmic build` and `cosmic test` fence their own
-processes with the sandbox core, so a build cannot read outside its
-tree. intended: the sandbox's conformance matrix runs on every lane
-("the sandbox", below).
+The sandbox module is built ([`cosmic.sandbox`]). `cosmic test` runs
+each worker sandboxed where the kernel supports it (above), so a test
+cannot reach the network by accident. It reports how it holds the
+workers as it starts (`test: sandbox: ...`). CI requires the sandbox:
+when `COSMIC_CI_REQUIRE_SANDBOX=1`, `cosmic test` fails if no sandbox
+can hold a worker, rather than running it unsandboxed. Intended:
+`cosmic build` and `cosmic test` fence their own processes with the
+sandbox core, so a build cannot read outside its tree. Intended: the
+sandbox's conformance matrix runs on every lane ("the sandbox", below).
 
 ### vendored sources
 
-`vendor/<name>/` holds the files the build reads from the upstream
-archive its `PIN` names, never edited. `PIN` gives the version, the
-url, the archive's sha256, and globs for which files are kept.
-[`bin/vendor`] runs [`internal/build/vendor.tl`] with `cosmic --standalone`. it
-fetches the archive with [`cosmic.http`] and verifies its sha256. where
-the `PIN` names a `signature` and its `signer`, `gpgv` must find that the
-key in `vendor/keys/` made it. it unpacks the archive with
-[`cosmic.archive`], and rewrites the tree to exactly the kept files. it needs no `curl`, `tar` or `unzip`. it runs
-from any directory, since a standalone run loads nothing of the tree
-but the one file.
-to move a tree to another release, set its `PIN`'s version, url,
-signature and strip, set its digest to zeros, and run `bin/vendor <name>`: it refuses
-the download and names the digest it got, which goes in the `PIN` once it
-is held against what upstream publishes. this works for a release asset
-too. the old digest left in place would match a cached download of the
-old release, where both files have one name.
+`vendor/<name>/` holds the unedited files that the build reads from the
+upstream archive named in its `PIN`. `PIN` gives the version, the url,
+the archive's sha256, and globs for which files are kept. [`bin/vendor`]
+runs [`internal/build/vendor.tl`] with `cosmic --standalone`. It fetches
+the archive with [`cosmic.http`] and verifies its sha256. When the `PIN`
+names a `signature` and its `signer`, `gpgv` verifies that the key in
+`vendor/keys/` made the signature. It unpacks the archive with
+[`cosmic.archive`] and rewrites the tree to exactly the kept files. It
+needs no `curl`, `tar` or `unzip`. It runs from any directory, because a
+standalone run loads nothing from the tree except that one file.
 
-`patch/<name>/` holds records. each is an exact `find`, a `replace`,
-and a `note` saying why it exists. `bin/zig build` runs
-[`internal/build/patch.tl`] standalone on the bootstrap cosmic before zig. it
-writes each patched copy whole into zig's project cache, and hands
-zig their manifest. the directory is named by a hash of the patched
-tree as written. so it is the same path from every checkout, and
-across edits to the applier or the records that write the same bytes.
-zig keys a C object by its source's path, so it compiles a vendored
-file once for all of them. a record whose anchor does not match fails
-the build by name.
+To move a tree to another release, set its `PIN`'s version, url,
+signature and strip, set its digest to zeros, and run
+`bin/vendor <name>`. The command refuses the download and prints the
+digest it received. Put that digest in the `PIN` after checking it
+against what upstream publishes. This works for a release asset too.
+Leaving the old digest in place would match a cached download of the old
+release when both files share one name.
 
-vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
-extensions, Wuffs, zstd, sha1dc, mimalloc, AWS-LC,
-Mozilla's CA bundle, the IANA time zone database's compiled
-`zoneinfo`, and tl. no library's own configure step runs:
-[`internal/build/vendor_libs.zig`] names each one's sources and
-defines.
+`patch/<name>/` holds records. Each record has an exact `find`, a
+`replace`, and a `note` saying why it exists. `bin/zig build` runs
+[`internal/build/patch.tl`] standalone on the bootstrap cosmic before
+zig. It writes each patched copy whole into zig's project cache and
+hands zig their manifest. The directory is named by a hash of the
+patched tree as written. The path is therefore the same from every
+checkout, and across edits to the applier or the records that write the
+same bytes. zig keys a C object by its source's path, so it compiles a
+vendored file once for all of them. A record whose anchor does not match
+fails the build by name.
 
-zstd's decoder is also built apart from the core, as `cosmic-unzstd`.
-it is a small static program ([`core/unzstd.c`]) for each target,
-installed in the build directory beside that target's core
+Vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
+extensions, Wuffs, zstd, sha1dc, mimalloc, AWS-LC, Mozilla's CA bundle,
+the IANA time zone database's compiled `zoneinfo`, and tl. No library's
+own configure step runs. [`internal/build/vendor_libs.zig`] lists each
+library's sources and defines.
+
+zstd's decoder is also built apart from the core, as `cosmic-unzstd`. It
+is a small static program ([`core/unzstd.c`]) for each target, installed
+in the build directory beside that target's core
 (`core/<target>/cosmic-unzstd`). It decodes one zstd frame read from a
-range of an inherited descriptor. it takes the frame's decoded length,
-so it can never write more than the length it is told. It is built at
-the architecture's baseline CPU. the macOS one carries the ad-hoc
-signature zig's linker writes, which CI verifies as it does the
-core's. Every release artifact carries it, stored raw, beside the
+range of an inherited descriptor. It takes the frame's decoded length,
+so it can never write more than the length it is told. It is built for
+the architecture's baseline CPU. The macOS binary carries the ad-hoc
+signature zig's linker writes, which CI verifies as it does the core's.
+Every release artifact carries `cosmic-unzstd`, stored raw, beside the
 compressed core it restores.
 
-each tree keeps its upstream license file (`vendor/<name>/COPYING`,
+Each tree keeps its upstream license file (`vendor/<name>/COPYING`,
 `LICENSE`, `LICENSE.md`).
 
-each PIN also names its component's SPDX license, and the notices a
-copy must travel with (`license`, `notice`). some of what the build
-links is not vendored: zig's runtime, musl, and the license the
-standard library's declarations inherit from tl. each has a record of
-the same grammar under `internal/build/bom/`. the tool's database carries them
-as a bill of materials ([`internal/build/bom.tl`]). every executable `cosmic
-build` writes carries the same rows. `cosmic bom` prints them, their
-notices, or a CycloneDX document. a pin with no license fails the
-build.
+Each PIN also names its component's SPDX license and the notices a copy
+must travel with (`license`, `notice`). Some components the build links
+are not vendored: zig's runtime, musl, and the license the standard
+library's declarations inherit from tl. Each has a record of the same
+grammar under `internal/build/bom/`. The tool's database carries them as
+a bill of materials ([`internal/build/bom.tl`]). Every executable that
+`cosmic build` writes carries the same rows. `cosmic bom` prints the
+rows, their notices, or a CycloneDX document. A PIN with no license
+fails the build.
 
 ### teal
 
-the checker and compiler are the tree's own source, `lang/`, and the
-language is cosmic's own. it reads Teal's syntax where that serves. it
+The checker and compiler are the tree's own source, `lang/`, and the
+language is cosmic's own. It reads Teal's syntax where that serves. It
 breaks with Teal where Teal or a Lua idiom costs soundness, simplicity
 or speed. `cosmic docs <code>` gives the rule behind any error the
-checker reports. there is one checker. code written for Teal's own
-checker is rewritten to this grammar by hand, by the checker's
-findings ([`doc/guides/project.md`]).
+checker reports. There is one checker. Rewrite code written for Teal's
+own checker to this grammar by hand, following the checker's findings
+([`doc/guides/project.md`]).
 
-the pieces are small modules. each decides one thing, and the rest ask
+The pieces are small modules. Each decides one thing, and the rest ask
 it:
 
 - [`lang/lexer.tl`] and [`lang/parser.tl`] read a file into the syntax
-  tree of [`lang/ast.tl`]. they recover after an error, so that one
-  file reports many. [`lang/scopes.tl`] resolves each name to its
-  binding.
-- [`lang/declarations.tl`] lowers to [`lang/types.tl`] the types a
-  file writes. it also lowers the declarations of other modules: their
-  `.d.tl`, or their own record, class, interface and enum
+  tree of [`lang/ast.tl`]. They recover after an error, so that one file
+  reports many. [`lang/scopes.tl`] resolves each name to its binding.
+- [`lang/declarations.tl`] lowers the types written in a file to the
+  types of [`lang/types.tl`]. It also lowers the declarations of other
+  modules: their `.d.tl`, or their own record, class, interface and enum
   declarations. [`lang/relation.tl`] says when one type stands for
   another, and [`lang/generics.tl`] binds a generic's parameters.
 - [`lang/check/init.tl`] types each expression and statement.
@@ -1572,155 +1624,155 @@ it:
   block, and so which narrowings survive an `if`.
   [`lang/check_codes.tl`] lists every code an error can carry.
   [`lang/truthy.tl`] holds the rules for conditions.
-- [`lang/codegen.tl`] writes the Lua, one file at a time, from the
-  tree and what the checker concluded. [`lang/fact_wraps.tl`] adds the
-  checks of a checked run (below).
-- [`internal/build/pipeline.tl`] and [`internal/build/driver.tl`] drive them over a
-  tree. each module's declarations come first, in the order its
-  requires give. then comes its body, its errors judged against the
-  markers (above), then its Lua and bytecode.
-  [`internal/build/compile_grammar.tl`] is the same for `cosmic compile` and a
-  lone file.
+- [`lang/codegen.tl`] writes the Lua, one file at a time, from the tree
+  and what the checker concludes. [`lang/fact_wraps.tl`] adds the checks
+  of a checked run (below).
+- [`internal/build/pipeline.tl`] and [`internal/build/driver.tl`] drive
+  them over a tree. Each module's declarations come first, in the order
+  its requires give. Then comes its body, with its errors judged against
+  the markers (above), and then its Lua and bytecode.
+  [`internal/build/compile_grammar.tl`] does the same for
+  `cosmic compile` and a lone file.
 
-the Lua standard library's declarations are not in the checker. they
-are [`lang/stdlib.d.tl`], the typing the checker takes without proof.
+The Lua standard library's declarations are not in the checker. They are
+in [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 [`lang/prelude.d.tl`] holds the names of the language itself (`any`,
-`thread`, `userdata`). both are written in cosmic's grammar from tl's
-declarations. the tl license travels in the bill of materials, as
-[`internal/build/bom/tl.pin`]. auditing or changing one is an edit of that file
-and touches no checker logic. the binary carries both as rows of
-`decls` ([`internal/build/checker_declarations.tl`]). so a project is typed
-against the declarations of the tool that builds it. `cosmic docs`
-does not show them. it indexes the tree's modules, and these are
-neither.
+`thread`, `userdata`). Both are written in cosmic's grammar from tl's
+declarations. The tl license travels in the bill of materials, as
+[`internal/build/bom/tl.pin`]. Auditing or changing one is an edit of
+that file and touches no checker logic. The binary carries both as rows
+of `decls` ([`internal/build/checker_declarations.tl`]), so a project is
+typed against the declarations of the tool that builds it. `cosmic docs`
+does not show them. It indexes the tree's modules, and neither file is a
+module.
 
-the boot compiles the checker once with the pinned release
-([`internal/ci/cosmic-driver.pin`]), as a seed. a `build.zig` step runs
-`bin/cosmic-bootstrap compile` over the files [`internal/build/seed.txt`]
-lists, and zig caches the Lua it writes. the bridge
-([`core/bridge.lua`]) loads that Lua as stage one. stage one compiles
-the same files again from the tree, to stage two. stage two is the
-tree's own generator applied to the tree's own source. so the tool
-never depends on the pin's emitter. stage two builds the rest of the
+The boot compiles the checker once with the pinned release
+([`internal/ci/cosmic-driver.pin`]), as a seed. A `build.zig` step runs
+`bin/cosmic-bootstrap compile` over the files
+[`internal/build/seed.txt`] lists, and zig caches the Lua it writes. The
+bridge ([`core/bridge.lua`]) loads that Lua as stage one. Stage one
+compiles the same files again from the tree, to stage two. Stage two is
+the tree's own generator applied to the tree's own source, so the tool
+never depends on the pin's emitter. Stage two builds the rest of the
 tree.
 
-the boot checks that the first stage equals the second wherever the
-generator writes what the release's does. it fails, naming the files,
-unless `lang/SEED_DIFFERS` lists them (one path a line) as declared to
-differ: a generator change ahead of the pin. a file listed that does
-not differ fails too, unless `COSMIC_BOOTSTRAP` names the seed instead
-of the pin. the sources that are not the standard library's (but the entry,
-[`internal/build/seed.tl`]) are in the compiler's identity, and so in
-every compile's key. they are also in the tool's image hash, so an
-edit to one boots the tool. a file of the standard library that the
-seed lists is not, so an edit to its code only rebuilds the tool: the
-running tool compiles the file, and the new tool writes itself once
-more.
+The boot checks that the first stage equals the second wherever the
+generator writes what the release's generator does. It fails, listing
+the files, unless `lang/SEED_DIFFERS` lists them (one path per line) as
+declared to differ because of a generator change ahead of the pin. A
+listed file that does not differ fails too, unless `COSMIC_BOOTSTRAP`
+names the seed instead of the pin. The seed sources outside the standard
+library, except the entry [`internal/build/seed.tl`], are in the
+compiler's identity, and so in every compile's key. They are also in the
+tool's image hash, so an edit to one boots the tool. A standard library
+file that the seed lists is not, so an edit to its code only rebuilds
+the tool. The running tool compiles the file, and the new tool writes
+itself once more.
 
-the grammar is Teal's, made smaller and explicit.
+The grammar is Teal's, made smaller and explicit.
 
-- a declaration is `local record R`, `local class C`, `local interface
-  I`, `local enum E` or `type X = require("m")`. an enum is of
-  strings, or `local enum E: integer` of named integers. the name of
-  an integer enum is also the table of them, with `E.of(n): E?` and
-  `E.name(v): string`. a module returns one of them, or a local
-  declared with its type.
-- `e!`, written on a name, a call or an index, is `must(e)`: the
-  value of a call that answers `T` or `nil, Failure`, or a raise with
-  the reason; on a value that may be nil, the value. It raises at nil
-  alone, so a `false` passes: `Json.decode(text)!` may be `false`.
-- an optional type is `T?`, and an optional field `name?: T`.
-  `T | nil` is refused.
-- a field is fixed unless declared `mut`. a collection parameter is a
+- A declaration is `local record R`, `local class C`,
+  `local interface I`, `local enum E` or `type X = require("m")`. An
+  enum holds strings, or `local enum E: integer` holds named integers.
+  The name of an integer enum is also the table of its values, with
+  `E.of(n): E?` and `E.name(v): string`. A module returns one of them,
+  or a local declared with its type.
+- `e!`, written on a name, a call or an index, is `must(e)`. On a call
+  that returns `T` or `nil, Failure`, it returns the value or raises
+  with the reason. On a value that may be nil, it returns the value. It
+  raises at nil alone, so `false` passes: `Json.decode(text)!` may be
+  `false`.
+- An optional type is `T?`, and an optional field `name?: T`. `T | nil`
+  is refused.
+- A field is fixed unless declared `mut`. A collection parameter is a
   view unless declared `mut {T}`.
-- there are no casts (`as`) and no `goto` but a continue. a `;` may
+- There are no casts (`as`) and no `goto` except a continue. A `;` may
   end a statement, as in Lua, and `cosmic fix` deletes it.
-- there is no `setmetatable`: a class's methods are written as
-  methods, and the compiler writes its metatable. the one exception is
-  the weak table `setmetatable({}, { __mode = "k" })`, the `mut` map
-  its place declares. the collector drops its entries when it likes,
-  so a read of it is always optional.
-- there is no `global` and no `#!` first line.
-- there is no `a and b or c` for a choice: `if ... then ... else ...
-  end` is an expression. a throwaway chunk of `cosmic -e` (or
-  `cosmic -`) is let off this one.
-- there is no call with a string argument without parentheses.
+- There is no `setmetatable`. You write a class's methods as methods,
+  and the compiler writes its metatable. The one exception is the weak
+  table `setmetatable({}, { __mode = "k" })`, which has the `mut` map
+  type its place declares. The collector drops its entries when it
+  likes, so a read of it is always optional.
+- There is no `global` and no `#!` first line.
+- There is no `a and b or c` for a choice.
+  `if ... then ... else ... end` is an expression. A throwaway chunk of
+  `cosmic -e` (or `cosmic -`) is exempt from this rule.
+- There is no call with a string argument without parentheses.
 - `pcall` is typed, and its alternatives are told apart by a test of its
-  first value. what a coroutine yields and returns is `any`,
-  and nothing is sent in: its body reads the locals around it.
+  first value. What a coroutine yields and returns is `any`, and nothing
+  is sent in: its body reads the locals around it.
 
-a call can return several lists (`(true, R) | (false, E)`,
-`(T) | (nil, E)`). its lists are told apart by a position that is
-`true` in one and `false` in the other. or they are told apart by a
-position that is `nil` in one and never nil in the other. an
-optional, `any`, a type variable with no bound, or a union with one,
-may be nil. a bounded type variable never is, `T is Some` among them.
-a test of any local of `local v, why = f()` for its truth or against
-`nil`, `true` or `false` narrows the others.
+A call can return several lists (`(true, R) | (false, E)`,
+`(T) | (nil, E)`). A position tells its lists apart when it is `true` in
+one and `false` in the other. A position also tells them apart when it
+is `nil` in one and never nil in the other. An optional, `any`, a type
+variable with no bound, or a union with one, may be nil. A bounded type
+variable is never nil, including `T is Some`. A test of any local of
+`local v, why = f()` for its truth or against `nil`, `true` or `false`
+narrows the others.
 
-such a call is no statement, and is given to no single name that
-nothing reads (`local _ = f()`, `failure_ignored`). its values are
-bound, or they are discarded on purpose with
-`local _, _ = f()`. a `<close>` local is never nil, for the same
-reason. `assert(f())` gives the values of one list: the list whose
-first value is never nil or false, where every other list's is `nil` or
-`false`. the failure a library returns is a
-[`cosmic.failure`]. it holds its message, the path it concerns and its
-errno, apart, with `tostring` for its text. a type changes only by a
-guard: `is` of a class or a tagged union, or a validator ([`cosmic.shape`]). `any` is legal only where untrusted
-data enters. `{any: any}` is the type of a table nothing is known of.
-every table is one, it is read alone and never `mut`, and each key and
-value read of it is `any`. so `v is {any: any}` tests untrusted data
-for a table, and proves nothing else.
+Such a call cannot be a statement, and cannot be assigned to a single
+unused name (`local _ = f()`, `failure_ignored`). Bind its values, or
+discard them on purpose with `local _, _ = f()`. A `<close>` local is
+never nil, for the same reason. `assert(f())` gives the values of one
+list: the list whose first value is never nil or false, where every
+other list's first value is `nil` or `false`. The failure a library
+returns is a [`cosmic.failure`]. It holds its message, the path it
+concerns and its errno separately, with `tostring` for its text. A type
+changes only by a guard: `is` of a class or a tagged union, or a
+validator ([`cosmic.shape`]). `any` is legal only where untrusted data
+enters. `{any: any}` is the type of a table nothing is known of. Every
+table is a `{any: any}`. It is read-only and never `mut`, and each key
+and value read from it is `any`. So `v is {any: any}` tests untrusted
+data for a table, and proves nothing else.
 
-two uses of a generic declaration are related by how its body uses
-each type parameter. [`lang/relation.tl`] reads that from the fields,
-methods and listed interfaces. a parameter is covariant where it is
-only read out, and contravariant where it is only taken in. it is
-invariant where it is read and written (a `mut` field, a `mut`
-collection, a map's key), or not used at all. a tag type
-such as `Tagged<Meters>` means it by its name. nothing declares
-it.
+Two uses of a generic declaration are related by how its body uses each
+type parameter. [`lang/relation.tl`] reads that from the fields, methods
+and listed interfaces. A parameter is covariant where it is only read
+out, and contravariant where it is only taken in. It is invariant where
+it is read and written (a `mut` field, a `mut` collection, a map's key),
+or not used at all. A tag type such as `Tagged<Meters>` is invariant
+because its body does not use the parameter. Nothing declares variance.
 
-the rules the checker holds, each with its own codes, are these.
+The rules the checker holds, each with its own codes, are these.
 
-- nil is its own type, in no other. an index read of a map or an
-  array may be nil, and arrays are dense.
-- a condition is a boolean or an optional.
+- Nil is its own type, in no other. An index read of a map or an array
+  may be nil, and arrays are dense.
+- A condition is a boolean or an optional.
 - `or` and `and` return what they say.
-- a local is assigned before it is read. that includes a read by a
+- A local is assigned before it is read. That includes a read by a
   function that names it and may run first.
-- a place is a local, or a path of fixed fields, `a.b.c`. a test
-  narrows a place. it stays narrowed until something drops the fact:
-  an assignment, a write that may reach it, or code that may run. a
+- A place is a local, or a path of fixed fields, `a.b.c`. A test narrows
+  a place. The place stays narrowed until something drops the fact: an
+  assignment, a write that may reach it, or code that may run. A
   function literal begins without the facts of the places that can
-  change before it runs. a local that any function assigns is never
+  change before it runs. A local that any function assigns is never
   narrowed.
-- `never` is the bottom type, the type of a call that does not
-  return. code after such a call is unreachable.
-- a function type stands for another when its parameters accept what
-  the other's do, and its returns are subtypes of the other's. a tail
-  (`T...`) in the other's returns takes any number of values. a
-  function with several overloads is a value only where a function type
-  is declared for it, which picks the first overload that fits.
-- a record, class or interface is below an interface it lists. it is
-  also below an interface whose fields it has, each of exactly the
-  type the interface declares (a function field's receiver its own),
-  `mut` and omittable alike. one that lists an interface has each field
-  of it that it leaves out (a class each but a method), and may
-  declare a fixed field, which is only read, with a type below the
-  interface's. two records,
-  or two classes, are two types, whatever their fields.
-- a table literal of named items with no type given is a record of
-  its own. its fields have the types of its values, and are `mut`
-  where the program writes them through its local. it is below a
-  declared record that is not a class, and has no methods and no
-  array part, when two things hold. each field it gives is below the
-  declared one (exactly, and `mut`, for a `mut` one). each field it
-  lacks is fixed and optional or nilable. it is also below a map
-  `{string: V}` that is not `mut`.
-- a type parameter has at most one bound, which its argument meets:
-  - an interface.
+- `never` is the bottom type, the type of a call that does not return.
+  Code after such a call is unreachable.
+- A function type stands for another when its parameters accept what the
+  other's do, and its returns are subtypes of the other's. A tail
+  (`T...`) in the other's returns takes any number of values. A function
+  with several overloads is a value only where a function type is
+  declared for it, which picks the first overload that fits.
+- A record, class or interface is below an interface it lists. It is
+  also below an interface whose fields it has, each of the exact type
+  the interface declares (with a function field's receiver as its own),
+  `mut` and omittable alike. A type that lists an interface has each
+  field of it that it leaves out (a class has each except a method), and
+  may declare a fixed field, which is read-only, with a type below the
+  interface's. Two records, or two classes, are two types, whatever
+  their fields.
+- A table literal of named items with no type given is a record of its
+  own. Its fields have the types of its values, and are `mut` where the
+  program writes them through its local. It is below a declared record
+  that is not a class, and has no methods and no array part, when two
+  things hold: each field it gives is below the declared one (exact and
+  `mut` for a `mut` field), and each field it lacks is fixed and
+  optional or nilable. It is also below a map `{string: V}` that is not
+  `mut`.
+- A type parameter has at most one bound, which its argument meets:
+  - An interface.
   - `Ordered`: a number type, a string type, or a class that declares
     `__lt` and `__le`. `<` compares its values.
   - `Numeric`: `integer` or `number`, whose arithmetic returns its own
@@ -1728,250 +1780,259 @@ the rules the checker holds, each with its own codes, are these.
   - `Key`: a type a map is keyed by.
   - `Some`: a type that is never nil.
 
-  a type parameter keys a map only where `Key` or an interface bounds
+  A type parameter keys a map only where `Key` or an interface bounds
   it.
-- a record is not a map.
-- an enum is a set of strings. it is below an enum, or a union of
-  string literal types, that holds each of its strings. (`"circle"` is
-  the type of that one string.) a union of enums is told apart by
-  `is`.
-- a test of a place against a string narrows it to that literal where
-  the test holds, and to its other strings where it fails. so a chain
-  over every string ends a function.
-- a record that is not a class is tested by `is` only where the
-  run-time Lua can tell it apart. that is as the one table a value may
-  be, by the tag of a tagged union, which `is` then reads, or by a
-  required field only that record of the union declares.
-- there is no implicit conversion. `integer` is not concatenated
-  without `tostring`, and a number does not compare with a string.
-- the error-slot discipline of the third principle
-  ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
-  return `T?, string`, or a failure record as one of their lists
-  (`(T) | (nil, Failure)`), to the checks on their callers. a statement
+- A record is not a map.
+- An enum is a set of strings. It is below an enum, or a union of string
+  literal types, that holds each of its strings. (`"circle"` is the type
+  of that one string.) A union of enums is told apart by `is`.
+- A test of a place against a string narrows the place to that literal
+  where the test holds, and to its other strings where the test fails.
+  So a chain over every string ends a function.
+- A record that is not a class is tested by `is` only where the run-time
+  Lua can tell it apart. That holds when the record is the only table a
+  value may be, when a tagged union's tag identifies it (which `is` then
+  reads), or when only that record of the union declares a required
+  field.
+- There is no implicit conversion. `integer` is not concatenated without
+  `tostring`, and a number does not compare with a string.
+- The error-slot discipline of the third principle
+  ([`internal/build/syntax_contracts.tl`]) holds the tree's functions
+  that return `T?, string`, or a failure record as one of their lists
+  (`(T) | (nil, Failure)`), to the checks on their callers. A statement
   may not drop a `Failure?` that a function returns alone.
 
-an error carries a `code`, and the places and values it is about. its
-message is written from them. each code has a row in the catalog
-([`internal/build/error_catalog.tl`]) with the rule, why the language holds it
-and the fix. so `cosmic docs <code>` shows it. a refusal of a form the
-old grammar wrote carries the fix that says how to write it now
-([`internal/build/removed_fix.tl`]). a rule that refuses more lands with its
-code and its row together.
+An error carries a `code`, and the places and values it is about. Its
+message is written from them. Each code has a row in the catalog
+([`internal/build/error_catalog.tl`]) with the rule, why the language
+holds it and the fix, which `cosmic docs <code>` shows. A refusal of a
+form the old grammar wrote carries the fix that says how to write it now
+([`internal/build/removed_fix.tl`]). A rule that refuses more lands with
+its code and its row together.
 
-the tree is held to the rules by markers. a stage of the checker may
-still make a finding in the tree. the stages are `scoped`, `declared`,
+The tree is held to the rules by markers. A stage of the checker may
+still make a finding in the tree. The stages are `scoped`, `declared`,
 `checked`, and `untyped` (for the calls whose callee the checker could
-not type). such a finding is held where it occurs, by a trailing
-comment such as `-- checked: map_field` ([`internal/build/markers.tl`]). the
-tests hold any, where they pass a wrong value on purpose, and a few files
-hold the codes [`internal/build/marked_files.tl`] names, with the reason. a
-marker in any other file is refused. a module is refused
-for a finding with no marker. a tree check fails for a marker whose
-finding is gone, and `cosmic fix` removes such a marker. a project outside the tree has no markers: every error
-refuses.
+not type). Such a finding is held where it occurs, by a trailing comment
+such as `-- checked: map_field` ([`internal/build/markers.tl`]). The
+tests hold any, where they pass a wrong value on purpose, and a few
+files hold the codes [`internal/build/marked_files.tl`] lists, with the
+reason. A marker in any other file is refused. A module is refused for a
+finding with no marker. A tree check fails for a marker whose finding is
+gone, and `cosmic fix` removes such a marker. A project outside the tree
+has no markers, so every error refuses its module.
 
-a build refuses a Teal `global` declaration in every source it holds:
-modules, tests, examples, guide examples and `.d.tl` files. the forms
-are `global x`, `global function`, `global record`, `global
-interface`, `global enum`, `global type`, and a `function f()` with no
-local `f` in scope, which writes a global. a module's compile key
-holds its kind, its source, what it names of the modules it requires
-([`internal.build.compile_reads`]), and the compiler's identity. a global reaches other modules by none of
-those. so a cached compile could stand after the module that declares
-the global changed. everything a module sees comes through a
-`require`, which the key covers. a Lua runtime trick the checker
-cannot see, `local _ENV = ...`, is refused. a file run by `cosmic
---standalone` is checked and refused on a type error. its compile is
-cached by content hash, like any compile.
+A build refuses a Teal `global` declaration in every source it holds:
+modules, tests, examples, guide examples and `.d.tl` files. The forms
+are `global x`, `global function`, `global record`, `global interface`,
+`global enum`, `global type`, and a `function f()` with no local `f` in
+scope, which writes a global. A module's compile key holds its kind, its
+source, what it names of the modules it requires
+([`internal.build.compile_reads`]), and the compiler's identity. A
+global reaches other modules by none of those, so a cached compile could
+stand after the module that declares the global changes. Everything a
+module sees comes through a `require`, which the key covers. A Lua
+runtime trick the checker cannot see, `local _ENV = ...`, is refused. A
+file run by `cosmic --standalone` is checked and refused on a type
+error. Its compile is cached by content hash, like any compile.
 
-the same holds for what a `require` names. the build reads a module's
+The same holds for what a `require` names. The build reads a module's
 dependencies from the literal names handed to `require("m")` and to
 `pcall(require, "m")`, anywhere in the file. (`pcall(require, "m")` is
-the probe for a module that may be absent.) a dependency is carried
-into a built program, held in a test's closure and covered by its
-key. a `require` whose name is computed, `require(name)` or
-`pcall(require, name)`, names no module the build can see. so the
-parser refuses it (`computed_require`). to choose between modules,
-require each by its literal name and pick from a table. this holds for
-`cosmic.*` and C modules as for a project's. a literal name that no
-database holds is no edge, and a probe of it returns false when it
-runs. a `.d.tl` file imports only with `local type T = require("m")`,
-whose name is a literal already.
+the probe for a module that may be absent.) A dependency is carried into
+a built program, held in a test's closure and covered by its key. A
+`require` whose name is computed, `require(name)` or
+`pcall(require, name)`, names no module the build can see, so the parser
+refuses it (`computed_require`). To choose between modules, require each
+by its literal name and pick from a table. This holds for `cosmic.*` and
+C modules as well as a project's modules. A literal name that no
+database holds is no edge, and a probe of it returns false when it runs.
+A `.d.tl` file imports only with `local type T = require("m")`, whose
+name is a literal already.
 
-`require` is a special form. the build reads only a direct call by its
+`require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
-pcall's first argument. a parenthesised literal counts as a literal.
-Any other use of the name is refused (`require_value`): kept in a
-variable, in parentheses, or passed to another call. so a load of a
-module the build cannot see has no spelling in checked code.
+pcall's first argument. A parenthesised literal counts as a literal. Any
+other use of the name is refused (`require_value`): kept in a variable,
+in parentheses, or passed to another call. So a load of a module the
+build cannot see has no spelling in checked code.
 
 A chunk built by `load` gets, by default, an environment of its own,
-loaded as text. it holds the base functions that share no state with
-the host (not `collectgarbage` or `warn`). it holds copies of the pure
-libraries, without `string.dump`, `math.random` and `math.randomseed`.
-so a chunk that writes into `string` changes its copy. it holds no
-`require`, `package`, `_G` or `_ENV`, and no metatable leads back to
-the globals. Method calls on strings go through the real metatable to
-the host's own `string`, which the chunk cannot change.
+loaded as text. It holds the base functions that share no state with the
+host (not `collectgarbage` or `warn`). It holds copies of the pure
+libraries, without `string.dump`, `math.random` and `math.randomseed`,
+so a chunk that writes into `string` changes its copy. It holds no
+`require`, `package`, `_G` or `_ENV`, and no metatable leads back to the
+globals. Method calls on strings go through the real metatable to the
+host's own `string`, which the chunk cannot change.
 
 Nor can the chunk spell the class forms of the compiler's Lua:
-`{ ... } @ C`, and `@v`, which reads a metatable whatever
-`__metatable` says. `load` refuses the mode that reads them. only
-[`internal.cosmic.compiled`] passes that mode, for the Lua the
-compiler writes. A program that runs a chunk needing the globals
-passes them as its environment, through [`internal.cosmic.globals`].
-only the tool and its tests may require that module. (the tree check
-`requirers` lists who does.) A module that is no test may read
-`package` only if the tree check `package_readers` names it. so the
-searchers and the table of loaded modules are no way around the
-build's edges. The type checker is a second barrier: `_G`, `_ENV` and
-`debug` have no declaration. the barrier the build relies on is the
-first.
+`{ ... } @ C`, and `@v`, which reads a metatable whatever `__metatable`
+says. `load` refuses the mode that reads them. Only
+[`internal.cosmic.compiled`] passes that mode, for the Lua the compiler
+writes. A program that runs a chunk needing the globals passes them as
+its environment, through [`internal.cosmic.globals`]. Only the tool and
+its tests may require that module. (The tree check `requirers` lists who
+does.) A non-test module may read `package` only if the tree check
+`package_readers` lists it. So the searchers and the table of loaded
+modules are no way around the build's edges. The type checker is a
+second barrier: `_G`, `_ENV` and `debug` have no declaration. The
+barrier the build relies on is the first.
 
-`: never` is a flag on a function type. a helper that only raises or
-exits declares it (`error`, [`Proc.exit`], a module's `spec_error`). a
-call of one ends its block. so code below an `if x == nil then fail()
-end` guard sees `x` narrowed. nothing infers the flag from a body. a
-declaration that returns anyway is a bug in the declaration.
+`: never` is a flag on a function type. A helper that only raises or
+exits declares it (`error`, [`Proc.exit`], a module's `spec_error`). A
+call of one ends its block, so code below an
+`if x == nil then fail() end` guard sees `x` narrowed. Nothing infers
+the flag from a body. A declaration that returns anyway is a bug in the
+declaration.
 
-a checked test run (`cosmic test --check-types`) finds where the
-checker's conclusions are false. it compiles the tree with a call of a
+A checked test run (`cosmic test --check-types`) finds where the
+checker's conclusions are false. It compiles the tree with a call of a
 hook at each read of a place a test narrowed (`if x then`, `~= nil`,
-`is`, `type()`, `assert`). the call carries the place, the kinds the
-test took out, and the classes and tags it told apart. the hook raises
-"fact violated at file:y:x" for a value the fact is false of. that
-fails the test, and is kept as a row of `type_violations`. a
-checked run also checks the kind of the value at typed parameters, and
-at the greater part of returns and of writes of a record's field
-([`lang.boundary_checks`]). the programs the checker accepts that the run
-fails are its holes, found by real runs ([`doc/testing.md`] has the
-rest). the known holes are in the [soundness
-record](guides/internal/soundness.md), each with a program. the run
-changes the Lua. so its compiler has an identity of its own
-([`internal.build.importer`]'s `checked_tool`) in every compile key. its
-projection is written aside (`cosmic.checked.db`). the tree's
+`is`, `type()`, `assert`). The call carries the place, the kinds the
+test took out, and the classes and tags it told apart. The hook raises
+"fact violated at file:y:x" for a value the fact is false of. That fails
+the test, and is kept as a row of `type_violations`. A checked run also
+checks the kind of the value at typed parameters, and at most returns
+and writes of a record's field ([`lang.boundary_checks`]). The programs
+the checker accepts that the run fails are its holes, found by real runs
+([`doc/testing.md`] has the rest). The known holes are in the [soundness
+record](guides/internal/soundness.md), each with a program. The run
+changes the Lua, so its compiler has an identity of its own
+([`internal.build.importer`]'s `checked_tool`) in every compile key. Its
+projection is written aside (`cosmic.checked.db`). The tree's
 projection, the tool and every executable `cosmic build` writes never
 carry a check.
 
-the spirit is consistent, strong, explicit typing. it is the same
-shape the languages that hold it converged on: the top type inert
-until narrowed, no casts, the escape hatch in one greppable region,
-boundaries decoded through declared shapes. a runtime-checked cast is
-closed to Teal, because Lua erases record types. so shapes construct
-their records rather than asserting them. there is no planned `cosmic
-check` verb: compilation performs checking. `cosmic fix` reads and
-checks the files it is given, and writes each Teal file in the layout
-of [`internal.build.fix.format`].
+The spirit is consistent, strong, explicit typing. It is the same shape
+the languages that hold it converged on: the top type inert until
+narrowed, no casts, the escape hatch in one greppable region, boundaries
+decoded through declared shapes. A runtime-checked cast is not possible
+in Teal because Lua erases record types, so shapes construct their
+records rather than asserting them. Compilation performs the
+checking. `cosmic check` reports what `cosmic fix` would find or change,
+and writes nothing. `cosmic fix` reads and checks the
+files it is given, and writes each Teal file in the layout of
+[`internal.build.fix.format`].
 
 ### the runtime
 
-one Lua state, one thread, coroutines over `poll`. every blocking
-binding takes a timeout, and can be driven from one event loop, which
-is Teal over the `poll` binding. [`Server.serve`] and the requests of
-[`cosmic.http`] are coroutine-driven. CPU parallelism is by process,
-through `child`.
+cosmic uses one Lua state on one thread, with coroutines over `poll`.
+Every blocking binding takes a timeout and can run from one event loop,
+written in Teal over the `poll` binding. [`Server.serve`] and
+[`cosmic.http`] requests are coroutine-driven. CPU parallelism uses
+processes, through `child`.
 
-the C layer is re-entrant, which costs discipline, not code. it has
-no static buffers, and no process-global state outside the entry.
-every binding takes its context explicitly. SQLite is opened per
-connection, and never shared across a boundary that could later be a
-thread. one state per OS thread with message passing stays open, as a
+The C layer is re-entrant, which costs discipline, not code. It has no
+static buffers and no process-global state outside the entry. Every
+binding takes its context explicitly. Each connection opens its own
+SQLite handle and never shares it across a boundary that could later be
+a thread. One state per OS thread with message passing stays open as a
 later addition that rewrites no bindings.
 
 ### tls
 
-AWS-LC, vendored whole and built by [`internal/build/vendor_libs.zig`] from
-its own source lists and its pre-generated assembly
-([`internal/build/aws_lc.zig`]), with no CMake. it serves TLS with post-quantum key exchange. cosmic pins its
-own policy (`tls_policy` and the lists beside it in [`core/tls.c`]), rather than take
-AWS-LC's defaults, which a vendor bump could change unseen. by default
-a connection takes TLS 1.3 and the hybrid ML-KEM groups only
-(`COSMIC_TLS_HYBRID_GROUPS`), so a recorded session stays closed to a
-future quantum computer; a peer with neither is refused, and the error
-names `classical = true`. that option, on a [`cosmic.http`] request or
-a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
-groups after the hybrid ones (`COSMIC_TLS_GROUPS`). the client keys its
-connection reuse on the groups and versions, so a classical request
-never shares a strict one's connection. only 256-bit ciphers are taken
-(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-256-GCM
-or ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list
-also takes static RSA, which has no forward secrecy, CBC and AES-128.
-no SHA-1 signature algorithm is offered or taken. a server takes
-its own order of groups and TLS 1.2 suites over the client's, so a
-client that lists a classical group first still gets a hybrid one where
-it offers one. a TLS 1.3 suite follows the client's order. its libcrypto
-is C. its libssl is C++,
-compiled with no exceptions, RTTI or guarded statics, so no C++
-runtime is linked.
+AWS-LC is vendored whole and built by [`internal/build/vendor_libs.zig`]
+from its own source lists and pre-generated assembly
+([`internal/build/aws_lc.zig`]), with no CMake. It provides TLS with
+post-quantum key exchange. Its libcrypto is C. Its libssl is C++,
+compiled with no exceptions, RTTI, or guarded statics, so no C++ runtime
+is linked.
 
-libcrypto serves digests and HMAC through the EVP API: MD5 and SHA-1 (named `unsafe-md5` and `unsafe-sha1`), and
-the SHA-2 and SHA-3 sizes. the library seeds its own generator from
-the OS. [`cosmic.hash`] is the Teal face of it. the raw
-[`internal.cosmic.hash`] table's `digest`, `hmac` and streaming hasher
-are the bindings. every SQLite handle knows the same functions, so a
-query hashes in place.
+cosmic pins its own policy (`tls_policy` and the lists beside it in
+[`core/tls.c`]) instead of using AWS-LC's defaults, which a vendor bump
+could change unseen. By default, a connection accepts only TLS 1.3 and
+the hybrid ML-KEM groups (`COSMIC_TLS_HYBRID_GROUPS`), so a recorded
+session stays closed to a future quantum computer. A peer with neither
+is refused, and the error names `classical = true`. Setting
+`classical = true` on a [`cosmic.http`] request or a [`cosmic.tls`]
+configuration also accepts TLS 1.2 and the classical groups after the
+hybrid ones (`COSMIC_TLS_GROUPS`). The client keys connection reuse on
+the groups and versions, so a classical request never shares a strict
+connection. Only 256-bit ciphers are accepted (`COSMIC_TLS13_CIPHERS`).
+TLS 1.2 allows only ECDHE with AES-256-GCM or ChaCha20-Poly1305
+(`COSMIC_TLS12_CIPHERS`). AWS-LC's default list also allows static RSA,
+which has no forward secrecy, as well as CBC and AES-128. No SHA-1
+signature algorithm is offered or accepted. A server uses its own order
+of groups and TLS 1.2 suites over the client's. A client that lists a
+classical group first still gets a hybrid group when it offers one. TLS
+1.3 suites follow the client's order.
 
-libcrypto serves authenticated encryption (ChaCha20-Poly1305) through
-its EVP_AEAD API. [`cosmic.cipher`] is over the raw
+libcrypto provides digests and HMAC through the EVP API: MD5 and SHA-1
+(named `unsafe-md5` and `unsafe-sha1`), and the SHA-2 and SHA-3 sizes.
+The library seeds its own generator from the OS. [`cosmic.hash`] is the
+Teal interface to it, built over the `digest`, `hmac`, and streaming
+hasher bindings in [`internal.cosmic.hash`]. Every SQLite handle
+provides the same functions, so a query can hash in place.
+
+libcrypto provides authenticated encryption (ChaCha20-Poly1305) through
+its EVP_AEAD API. [`cosmic.cipher`] wraps the raw
 [`internal.cosmic.cipher`] table. [`cosmic.key`] agrees on X25519
 secrets over the same table.
 
-the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
-`classical`) is [`cosmic.net`]'s. its client
-and server use libssl directly ([`core/tls.c`]), with session tickets
-and the session cache off, so no session resumes. this is chosen, not
-left over. measured with a P-256 certificate and X25519MLKEM768, a
-resumed TLS 1.3 handshake costs the server about 5% less than a full
-one: it skips the certificate and one signature, opens a ticket, and
-still agrees on a fresh key. tickets would add a ticket key, sealed
-with AES-128 by default, below the 256-bit suites taken, whose theft
-lets an attacker forge any client's resumption, pose as the server to
-a client that resumes, and, in TLS 1.2, read recorded sessions until
-the key rotates. a client certificate would not be checked again for
-up to 7 days, since each resumption renews the ticket. 0-RTT would add
-replayable requests. an RSA certificate, slow to sign, or an ML-DSA
-one, large to send, is the case to measure again.
+The TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with `classical`)
+comes from [`cosmic.net`]. Both client and server use libssl directly
+([`core/tls.c`]) with session tickets and the session cache disabled, so
+no session resumes. This is intentional:
 
-in the checked core, AWS-LC allocates on the counted heap
-([`core/testing_checked.c`] defines the library's `OPENSSL_memory_*`
-hooks), so a walk of every allocation failure refuses the library's
+- Measured with a P-256 certificate and X25519MLKEM768, a resumed TLS
+  1.3 handshake costs the server only about 5% less than a full one. It
+  skips the certificate and one signature, opens a ticket, and still
+  agrees on a fresh key.
+- Tickets add a ticket key, sealed with AES-128 by default, which is
+  below the 256-bit suites accepted. If stolen, that key lets an
+  attacker forge any client's resumption, pose as the server to a
+  resuming client, and read recorded TLS 1.2 sessions until the key
+  rotates.
+- With tickets, a client certificate would not be checked again for up
+  to 7 days, because each resumption renews the ticket.
+- 0-RTT would add replayable requests.
+
+An RSA certificate (slow to sign) or an ML-DSA certificate (large to
+send) is the case to measure again.
+
+In the checked core, AWS-LC allocates on the counted heap.
+[`core/testing_checked.c`] defines the library's `OPENSSL_memory_*`
+hooks, so a walk of every allocation failure refuses the library's
 allocations too.
 
 Mozilla's root bundle ships in the binary's own database, one row per
-certificate. it is identical on every machine, and only a pinned bump
-moves it. the core parses it once. a TLS connection, a proxy's
-too, verifies against the roots of the authorities that issue for most of
-the web ([`Http.minimal_roots`]), or against the whole bundle where the
-program, its build (`--roots`) or `COSMIC_CA_ROOTS` says "mozilla". `SSL_CERT_FILE` adds certificates
-for the corporate-proxy case, without making per-machine trust the
-default.
+certificate. It is identical on every machine, and only a pinned bump
+updates it. The core parses it once. By default, a TLS connection
+(including a proxy connection) verifies against the roots of the
+authorities that issue for most of the web ([`Http.minimal_roots`]). It
+verifies against the whole bundle when the program, its build
+(`--roots`), or `COSMIC_CA_ROOTS` specifies "mozilla". `SSL_CERT_FILE`
+adds certificates for corporate proxies without making per-machine trust
+the default.
 
-signatures come from AWS-LC. [`cosmic.key`] is the Teal face of them, and
-the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519, RSA
-or ML-DSA key is read once, into an opaque value that signs from then on.
-for Ed25519 that value holds the seed and its public key together, and no
-binding takes a public key to sign with: two signatures of one message
-under one seed and two public keys give the secret away.
+Signatures come from AWS-LC. [`cosmic.key`] is the Teal interface, and
+the raw [`internal.cosmic.sign`] table holds the bindings. An Ed25519,
+RSA, or ML-DSA key is read once into an opaque value that signs from
+then on. For Ed25519, that value holds the seed and its public key
+together, and no binding accepts a separate public key for signing. Two
+signatures of one message under one seed and two public keys reveal the
+secret.
 
-[`cosmic.bigint`] is arithmetic on integers of thousands of bits. it
-is over AWS-LC's BIGNUM, the one its RSA and ECC use, and the raw
-[`internal.cosmic.bigint`] table holds the bindings. Its arithmetic
-for secrets calls the library's functions that take a constant time,
-which no public header declares. [`core/bigint.c`] reads them from
-`crypto/fipsmodule/bn/internal.h`, a header of the library's sources,
-which `build.zig` puts on the include path of the core's own C.
+[`cosmic.bigint`] provides arithmetic on integers of thousands of bits.
+It uses AWS-LC's BIGNUM (the same implementation used by RSA and ECC),
+with bindings in the raw [`internal.cosmic.bigint`] table. Arithmetic on
+secrets calls AWS-LC's constant-time functions, which no public header
+declares. [`core/bigint.c`] includes them from
+`crypto/fipsmodule/bn/internal.h`, which `build.zig` adds to the core C
+include path.
 
 ### the sandbox
 
-an opt-in library and the toolchain's own fence. default-deny for
-user scripts is not promised. hard containment of a script is the
-host's job. the module makes it one call when a caller wants it
-in-process.
+The sandbox is an opt-in library and the toolchain's own fence. It does
+not promise default-deny for user scripts. Hard containment of a script
+is the host's job. The module makes sandboxing one call when a caller
+wants it in-process.
 
-[the threat model](threat_model.md) says what the sandbox promises, what
-it trusts and where it is known to fall short.
+See [the threat model](threat_model.md) for what the sandbox promises,
+what it trusts, and where it is known to fall short.
 
-the policy model is what Landlock plus seccomp on Linux and Seatbelt
+The policy model covers what Landlock plus seccomp on Linux and Seatbelt
 on macOS both enforce:
 
 - read, write, and exec under paths.
@@ -1980,113 +2041,115 @@ on macOS both enforce:
 - new processes allowed or denied.
 - inherited by children, and never liftable.
 
-on Linux, Landlock carries the path and port rules, and seccomp
-carries the rest. (today `spawn`'s `grants` hold paths. its
-`offline` namespace holds the network, the same on every kernel.)
+On Linux, Landlock enforces the path and port rules, and seccomp
+enforces the rest. Currently, `spawn`'s `grants` hold paths, and its
+`offline` namespace holds the network, the same on every kernel.
 `network none` denies `socket` for the internet families, because
-Landlock sees no UDP below ABI 10. `no new processes` denies `clone`. it
-does not deny `execve`, because that would refuse the box its own
-launch, and a self-replacing exec is not a new process. every denial
-returns one errno on both OSes, chosen once, whatever kernel
+Landlock sees no UDP below ABI 10. `no new processes` denies `clone`. It
+does not deny `execve`, because that would block the sandbox's own
+launch, and a self-replacing exec is not a new process. Every denial
+returns one errno on both OSes, chosen once, regardless of which kernel
 mechanism produced it.
 
-per-host network rules are not in the kernel's part of the core.
-Landlock's port rule has no address. so "only the proxy's port"
-reaches any host on that port, and no Landlock ABI or seccomp filter
-can close it. a policy's `{ connect = "host:port" }` grants hold
-per-host rules instead, on both OSes. a child's start runs a network
-relay that connects only to the hosts they grant ([`Child.start`]). a
-`{ credential = "NAME", host = "host" }` grant has the relay make a
-program's requests to one host itself, with a secret the program does not
-hold. for that host alone it ends the program's own TLS, with a certificate
-made for the start, and never for the host of a `connect` grant. a caller who needs
-more takes the Linux extension below, or a container.
+Per-host network rules are not in the kernel's part of the core.
+Landlock's port rule has no address, so "only the proxy's port" reaches
+any host on that port, and no Landlock ABI or seccomp filter can close
+it. A policy's `{ connect = "host:port" }` grants hold per-host rules
+instead, on both OSes. Starting a child runs a network relay that
+connects only to the granted hosts ([`Child.start`]). A
+`{ credential = "NAME", host = "host" }` grant tells the relay to send
+the program's requests to that host itself, using a secret the program
+does not hold. For that host alone, the relay terminates the program's
+TLS with a certificate made for that child start, and never for the host
+of a `connect` grant. A caller who needs more uses the Linux extensions
+below or a container.
 
-on Linux, a grant covers every file beneath its path, and Landlock
-only adds access, so no rule takes one file out of a granted
-directory. a cosmic child's core confines itself at boot to its
-policy without the `rx` its start gave the core's own file, unless the
-policy runs that file again. a host program beneath a directory its
-child is granted, such as a scratch directory, is still read through
-that grant, with the modules and database the program carries. this
-is a known limit. place a host program outside the directories its
-children are granted. on macOS the core's Seatbelt profile grants the
-core `r` at boot wherever it lies, so a child there always reads its
-own program.
+On Linux, a grant covers every file beneath its path, and Landlock only
+adds access. No rule can exclude one file from a granted directory. At
+boot, a cosmic child's core confines itself to its policy without the
+`rx` access given to the core's own file at start, unless the policy
+runs that file again. If a host program sits beneath a directory granted
+to its child, such as a scratch directory, the child can still read the
+host program along with its modules and database. This is a known limit.
+Place a host program outside the directories granted to its children. On
+macOS, the core's Seatbelt profile grants the core `r` at boot wherever
+it sits, so a child on macOS can always read its own program.
 
-Linux extensions may only deny what the core allows, never allow what
-the core denies. they are a loopback-only network namespace, seccomp
-syscall lists, a private mount namespace, and abstract socket
-scoping. the scope holds a connect or send to an abstract name, not a
-bind: a held program with no network namespace of its own may bind a
-socket pair to a free name, which takes it from a host service that
-binds it later, and learns which names are taken (core/promises.c). a
-`nest` start has no Landlock domain, so no scope. the filter lets it
-make a unix socket only in a network namespace of its own (`offline`),
-and the start refuses to hand it one that could still connect or send.
-intended: macOS reports them `skipped` by name. intended:
+Linux extensions can only deny what the core allows, never allow what
+the core denies. They are a loopback-only network namespace, seccomp
+syscall lists, a private mount namespace, and abstract socket scoping.
+The scope restricts connect or send to an abstract name, not bind. A
+confined program without its own network namespace can bind a socket
+pair to a free name, taking it from a host service that binds it later,
+and can learn which names are taken (core/promises.c). A `nest` start
+has no Landlock domain, so it has no scope. The filter lets it create a
+unix socket only in its own network namespace (`offline`), and the start
+refuses to hand it a socket that could still connect or send.
+
+Intended: macOS reports Linux extensions as `skipped` by name. Intended:
 every section reports `full`, `degraded`, or `skipped` from a
-conformance cell that ran, never from an ABI number. a Landlock ABI
-below 3 cannot restrict truncate. gVisor has no Landlock at all. a
-healthy ABI 7 has been seen to misenforce one right on one host. none
-of these is an error.
+conformance cell that ran, never from an ABI number. A Landlock ABI
+below 3 cannot restrict truncate. gVisor has no Landlock at all. A
+healthy ABI 7 has been seen to misenforce one right on one host. None of
+these is an error.
 
-intended: one conformance matrix runs under the same declared policy
-on every CI lane, and fails on any cell that differs. its cells are:
-read inside and outside, create, unlink, rename across the boundary,
-symlink escape before and after restriction, truncate, UDP under
-`none`, allowed and denied ports, bind, and a new process.
-equivalence is a test, not a claim.
+Intended: one conformance matrix runs under the same declared policy on
+every CI lane and fails on any cell that differs. Its cells are: read
+inside and outside, create, unlink, rename across the boundary, symlink
+escape before and after restriction, truncate, UDP under `none`, allowed
+and denied ports, bind, and a new process. Equivalence is a test, not a
+claim.
 
 ### the command line
 
-verbs, with a bare path meaning run: `cosmic build`, `cosmic test`,
-`cosmic fix`, `cosmic docs`. `cosmic file.tl` runs a file.
+Commands use verbs, with a bare path meaning run: `cosmic build`,
+`cosmic test`, `cosmic fix`, `cosmic docs`. `cosmic file.tl` runs a
+file.
 
-`-e` is the one-liner. `cosmic -e '<chunk>'` runs a chunk of Teal
-against the standard library, with no tree. The chunk is checked as a
-file is. so a type error exits 4, the status of code that did not
-compile, with the checker's messages, and nothing runs. the chunk
-takes the library by `require("cosmic.json")`, as a file does, with
-nothing pre-bound. it may also require the tool's own modules, which
-only the tool's one-liner may require. the words after it are its
+`-e` runs a one-liner. `cosmic -e '<chunk>'` runs a chunk of Teal
+against the standard library, with no tree. cosmic checks the chunk as
+it checks a file. A type error exits 4, the status for code that did not
+compile, prints the checker's messages, and runs nothing. The chunk
+loads the library with `require("cosmic.json")`, as a file does, with
+nothing pre-bound. It may also require the tool's own modules, which
+only the tool's one-liner may require. The words after the chunk are its
 `...`.
 
-`build` builds the tree, and writes an executable for each
-`cmd/<name>/` in it. so a library tree builds too, and a tree with
-binaries ships from the one verb. every verb takes paths to narrow
-it, with these exceptions:
+`build` builds the tree and writes an executable for each `cmd/<name>/`
+in it. A library tree builds too, and a tree with binaries ships from
+the one verb. Every verb takes paths to narrow its scope, with these
+exceptions:
 
 - `uses` takes paths after its symbol.
 - `docs` takes words to search for.
-- `sql` takes one statement, and names its database by option, since
-  a statement already says which rows it reads.
+- `sql` takes one statement and names its database by option, since a
+  statement already says which rows it reads.
 - `bom` and `pack` take a program's file.
 - `cache clean` takes the names of caches.
 - `help` takes a verb.
 
-a verb's exit code is its verdict, and its stdout is its result
-alone. its stderr says what went wrong. a run that passed ends there
-in a summary of how it went. (`test`'s summary is its result, last on
-stdout.) a file run, `--standalone` and `-e` are programs, not verbs.
-they print only what they print, and exit with what they return, or
-4 where the file did not compile. `cosmic help` prints an index with a
-line per verb. `cosmic help <verb>` prints that verb's full text and
-options. `cosmic help exit` prints the exit codes and summaries. there
-are no other stock-interpreter flags, and no argv[0] personality.
-[the command-line guide](guides/command-line.md) runs each of these.
+A verb's exit code is its verdict, and its stdout is its result alone.
+Its stderr says what went wrong. A passing run ends on stderr with a
+summary of how it went (`test` prints its summary last on stdout, as its
+result). A file run, `--standalone` and `-e` are programs, not verbs.
+They print only their own output, and exit with what they return, or 4
+when the file did not compile. `cosmic help` prints an index with a line
+per verb. `cosmic help <verb>` prints that verb's full text and options.
+`cosmic help exit` prints the exit codes and summaries. There are no
+other stock-interpreter flags and no argv[0] personality. Each of these
+runs in [the command-line guide](guides/command-line.md).
 
-from a project, `docs` and `uses` cover the project's own code and the
-public standard library. that is `cosmic.*` less `internal`, tests,
-and what a closed directory keeps to itself: what a builder reads,
-never the build that made the binary. inside cosmic's own tree they
-cover everything.
+From a project, `docs` and `uses` cover the project's own code and the
+public standard library. That is `cosmic.*` less `internal`, tests, and
+what a closed directory keeps to itself: what a builder reads, never the
+build that made the binary. Inside cosmic's own tree, they cover
+everything.
 
-`fix` rather than `format`, because there is one verb and not two. it
-parses, and applies whatever structural rewrites the lint has earned.
-it renders the result rather than splicing it, so a fix reads the same
-as source nothing touched. `cosmic check` writes nothing, and fails
-on anything `fix` would have changed.
+The verb is `fix` rather than `format`, because there is one verb and
+not two. It parses the source and applies whatever structural rewrites
+the lint has earned. It renders the result rather than splicing it, so a
+fix reads the same as untouched source. `cosmic check` writes nothing
+and fails on anything `fix` would have changed.
 
 ### the repository
 
@@ -2112,140 +2175,139 @@ doc/                prose
 bin/cosmic          the stable way to run the tree's tool, wherever the build directory is
 ```
 
-the build directory, which internal/build/paths.tl names, is outside the tree.
-it is `$XDG_CACHE_HOME/cosmic/trees/<sha256 of the canonical root>`,
-or under the absolute base that `COSMIC_BUILD_HOME` names. it holds
-cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
-lock. nothing falls back to a checkout's `o/`, which the build never
-reads.
+The build directory, which internal/build/paths.tl names, is outside the
+tree. It is
+`$XDG_CACHE_HOME/cosmic/trees/<sha256 of the canonical root>`, or under
+the absolute base that `COSMIC_BUILD_HOME` names. It holds cosmic.db,
+carried.db, build.db, stores/, bin/, core/ and the rebuild lock. Nothing
+falls back to a checkout's `o/`, which the build never reads.
 
-[`cmd/cosmic/verb_help.tl`] says how to load the help of each verb of `cosmic`
-(cmd/cosmic/help/<verb>.tl) and its place in `cosmic help`, and
-[`cmd/cosmic/verb_list.tl`] how to load its spec ([`cmd/cosmic/verb_spec.tl`]). a verb's
-code is cmd/cosmic/<verb>.tl: its command line, parsed once, and its run.
-a library the verb calls, such as internal/build/embed.tl, stays in internal/build/ and
+[`cmd/cosmic/verb_help.tl`] says how to load the help of each verb of
+`cosmic` (cmd/cosmic/help/<verb>.tl) and its place in `cosmic help`.
+[`cmd/cosmic/verb_list.tl`] says how to load its spec
+([`cmd/cosmic/verb_spec.tl`]). A verb's code is cmd/cosmic/<verb>.tl:
+its command line, parsed once, and its run. A library that the verb
+calls, such as internal/build/embed.tl, stays in internal/build/ and
 takes typed options, never argv.
 
-a module path is singular: [`cosmic.doc`], not `cosmic.docs`. a module
+A module path is singular: [`cosmic.doc`], not `cosmic.docs`. A module
 that grows past one file becomes a directory of the same name, so the
-rule reaches those directories too. a CLI verb is an exception, as in
-`cosmic docs`: a verb names an action, not a thing. intended: other
-directories singular too. today some are plural, such as doc/guides,
-doc/decisions and internal/build/reads.
+rule reaches those directories too. A CLI verb is an exception, as in
+`cosmic docs`, because a verb names an action, not a thing. Intended:
+other directories are singular too. Today some are plural, such as
+doc/guides, doc/decisions and internal/build/reads.
 
-every module path is lowercase. no name is spelled differently
-because of what it is. reachability is a question of position
-instead. a directory's own entry file is the one path outside code
-may import. every sibling beside it is reachable only from within
-that directory. [`cosmic/fs.tl`] is `require("cosmic.fs")`, public.
+Every module path is lowercase. No name is spelled differently because
+of what it is. Reachability is a question of position instead. A
+directory's own entry file is the one path outside code may import.
+Every sibling beside it is reachable only from within that directory.
+[`cosmic/fs.tl`] is `require("cosmic.fs")`, which is public.
 
-a module too large for one file becomes a directory of the same name,
-with an `init.tl` as its entry. that is the ordinary way Lua already
-resolves `require("cosmic.sandbox")` to [`cosmic/sandbox/init.tl`]. a
-sibling beside it, [`cosmic/sandbox/policy.tl`], compiles as
-[`cosmic.sandbox.policy`]. the checker refuses an import of it from any
-file outside `cosmic/sandbox/`.
-the same rule applies everywhere in the tree, not only under
-`cosmic/`. a nested directory with no `init.tl` has no entry, so
-nothing in it is reachable from outside it. a top-level directory
-with none, as `cosmic/` and `internal/build/` are, is a namespace whose every
-file is a flat module of its own.
+A module too large for one file becomes a directory of the same name,
+with an `init.tl` as its entry. That is the ordinary way Lua resolves
+`require("cosmic.sandbox")` to [`cosmic/sandbox/init.tl`]. A sibling
+beside it, [`cosmic/sandbox/policy.tl`], compiles as
+[`cosmic.sandbox.policy`]. The checker refuses an import of it from any
+file outside `cosmic/sandbox/`. The same rule applies everywhere in the
+tree, not only under `cosmic/`. A nested directory with no `init.tl` has
+no entry, so nothing in it is reachable from outside it. A top-level
+directory with no `init.tl`, such as `cosmic/` and `internal/build/`, is
+a namespace where every file is a flat module of its own.
 
-in cosmic's own tree the library (`cosmic/` and `lang/`) is the
-bottom layer: a module of it requires only the library, so the
-standard library never depends on the tool that builds it. a
-program's directory has no `init.tl`, so it is closed: `internal/build/`
-cannot require it either.
+In cosmic's own tree, the library (`cosmic/` and `lang/`) is the bottom
+layer. A library module requires only the library, so the standard
+library never depends on the tool that builds it. A program's directory
+has no `init.tl`, so it is closed. `internal/build/` cannot require it
+either.
 
-two more rules hold in every project:
+Two more rules hold in every project:
 
-- a module whose path has an `internal` directory,
-  `app/internal/store.tl`, may be required only by modules under
-  `app/`, as in Go. (a top-level `internal/` is the project's own.)
-  that rule stands in the closed-directory rule's place for the
-  module.
-- a module of a closed directory is open to every importer when the
-  doc block that opens it holds the line `--- @public`. that is how
-  [`cosmic.http.server`] and many others are open. the line
-  `--- @tree` opens it to the modules of its own tree alone, as
-  [`cosmic/relay/address.tl`] is: `cosmic docs cosmic` leaves it out, a
-  bare `cosmic docs` in the tree lists it, and a project may not
-  require it.
+- A module whose path has an `internal` directory, such as
+  `app/internal/store.tl`, may be required only by modules under `app/`,
+  as in Go. (A top-level `internal/` is the project's own.) That rule
+  replaces the closed-directory rule for the module.
+- A module of a closed directory is open to every importer when its
+  opening doc block holds the line `--- @public`. That is how
+  [`cosmic.http.server`] and many others are open. The line `--- @tree`
+  opens it to the modules of its own tree alone, as
+  [`cosmic/relay/address.tl`] is. `cosmic docs cosmic` leaves it out, a
+  bare `cosmic docs` in the tree lists it, and a project may not require
+  it.
 
-a module says in the same way, with the line `--- @computes`, that it
-only computes. it then requires only modules that say it too and an
-audited list of the C bindings, and uses no global that reaches a file,
-a process or the loader. each module answers for its own text, so the
-claim holds of all that it reaches, and [`cosmic.html`], [`cosmic.url`],
-[`cosmic.cbor`], [`cosmic.dns`] and the other readers of untrusted
-bytes are held to it. the claim is about code. a function that a caller
-passes in does what the caller's code does, and a memory fault in the C
-below is not contained: only a sandbox holds what a process may do.
-the rule is in [`internal.build.computes`].
+A module declares in the same way, with the line `--- @computes`, that
+it only computes. It then requires only modules that also declare
+`--- @computes` and an audited list of the C bindings, and uses no
+global that reaches a file, a process or the loader. Each module is
+responsible for its own text, so the claim holds for all that it
+reaches. [`cosmic.html`], [`cosmic.url`], [`cosmic.cbor`],
+[`cosmic.dns`] and the other readers of untrusted bytes are held to it.
+The claim is about code. A function that a caller passes in does what
+the caller's code does, and a memory fault in the C below is not
+contained. Only a sandbox limits what a process may do. The rule is in
+[`internal.build.computes`].
 
-test support is a file of the top-level `test/` directory. in
-cosmic's own tree, a test or test support may be required only by a
-test or test support, since the tool carries neither. a module of the
-library (`cosmic/` and `lang/`) requires only the library, so the
-library never requires the tool. one place does not fit the directory
-rule. it is a stated exception, with a `TODO:` in
+Test support is a file in the top-level `test/` directory. In cosmic's
+own tree, a test or test support may be required only by a test or test
+support, since the tool carries neither. A module of the library
+(`cosmic/` and `lang/`) requires only the library, so the library never
+requires the tool. One place does not fit the directory rule. It is a
+stated exception, with a `TODO:` in
 [`internal/build/positions.tl`]: `internal/cosmic/` is internal to the tree
-root, since the tool and its tests are the library's implementation
-too.
+root, since the tool and its tests are the library's implementation too.
 
-that is the position rule again, rather than a list to maintain. it
-names places (the binary the tool is, and the tests that check it),
-never modules. so a new file under `internal/build/`, or a new test, needs no
-entry anywhere. a project tree may hold no `cosmic`-prefixed path at
-all, unless it is cosmic's own tree. so a project can never place
-itself as a false sibling, to claim another module's private surface.
+That is the position rule again, rather than a list to maintain. It
+lists places (the binary the tool is, and the tests that check it),
+never modules. A new file under `internal/build/`, or a new test, needs
+no entry anywhere. A project tree may hold no `cosmic`-prefixed path at
+all, unless it is cosmic's own tree. A project can never place itself as
+a false sibling to claim another module's private surface.
 
-entry-point reachability is settled. whether an exported function's
-own name is capitalized by convention, `fs.Read` rather than
-`fs.read`, is a readability question. it is not yet decided, and the
-checker does not enforce it either way.
+Entry-point reachability is settled. Whether an exported function's own
+name is capitalized by convention, `fs.Read` rather than `fs.read`, is a
+readability question. It is not yet decided, and the checker does not
+enforce it either way.
 
-positional reachability is a compile-time check over statically
-written imports. it says nothing about a value already held by a
-script that walks a table's fields at runtime. that is why
-[`cosmic.sqlite`] and [`cosmic.store`] keep their own stronger
-mechanism, no requireable name at all. they keep it on top of this
-rule, rather than instead of it.
+Positional reachability is a compile-time check over statically written
+imports. It says nothing about a value already held by a script that
+walks a table's fields at runtime. That is why [`cosmic.sqlite`] and
+[`cosmic.store`] keep their own stronger mechanism: no requireable name
+at all. They keep it on top of this rule, rather than instead of it.
 
 ### the surface
 
-the tier order is a reading order for what to write, not a size
-target. a name marked intended is no module yet.
+The tier order is a reading order for what to write, not a size target.
+A name marked intended is not a module yet.
 
 - **core**: [`cosmic.fs`], [`cosmic.child`], [`cosmic.env`],
   [`cosmic.proc`], [`cosmic.hash`], [`cosmic.sqlite`], [`cosmic.json`],
-  [`cosmic.time`], [`cosmic.rand`], [`cosmic.flags`],
-  [`cosmic.string`], [`cosmic.errno`], [`cosmic.errors`],
-  [`cosmic.log`], [`cosmic.test`], [`cosmic.coverage`], [`cosmic.doc`]
-  and [`cosmic.shape`]. the checker and the syntax tree are
-  [`lang/check/init.tl`] and [`lang/ast.tl`], and the Teal compiler is the
-  rest of `lang/`. the formatter is [`internal.build.fix.format`], and embedding
-  is [`internal/build/embed.tl`].
+  [`cosmic.time`], [`cosmic.rand`], [`cosmic.flags`], [`cosmic.string`],
+  [`cosmic.errno`], [`cosmic.errors`], [`cosmic.log`], [`cosmic.test`],
+  [`cosmic.coverage`], [`cosmic.doc`] and [`cosmic.shape`]. The checker
+  and the syntax tree are [`lang/check/init.tl`] and [`lang/ast.tl`],
+  and the Teal compiler is the rest of `lang/`. The formatter is
+  [`internal.build.fix.format`], and embedding is
+  [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
-  [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
-  [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
+  [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
+  [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
-  [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
-  fetch` verb over [`cosmic.http`]. intended: `re`, `ip`, `ksuid`,
-  `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy` and
-  `literal`.
-- **later, if pulled**: namespaces and egress proxying beyond what
-  the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
-  of these, `html` is built ([`cosmic.html`]).
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
+  [`cosmic.volume`]. SSE is
+  [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
+  `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
+  `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
+  and `literal`.
+- **later, if pulled**: namespaces and egress proxying beyond what the
+  sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`. Of
+  these, `html` is built ([`cosmic.html`]).
 
-a module for a file format names a function that reads it by what the
-function takes. `read` takes a path ([`CsvFile.read`]), and stands in a
-module of its own, so that the decoder only computes. `decode` takes the
-text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
-a syntax rather than a file's format: a URL, a date, a diff.
+A module for a file format names a reading function by what the function
+takes. `read` takes a path ([`CsvFile.read`]) and stands in a module of
+its own, so that the decoder only computes. `decode` takes the text or
+bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for a
+syntax rather than a file's format: a URL, a date, a diff.
 
-the open questions are the records of [decisions/](decisions/README.md)
+The open questions are the records of [decisions/](decisions/README.md)
 with the status `proposed`.
 
 [`artifact.split`]: ../internal/build/artifact.tl

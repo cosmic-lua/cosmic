@@ -1,4 +1,4 @@
---- Holds that the shell uses the files that a program answers for ([`cosmic.directory`]), and tells what is refused.
+--- Holds that the shell uses the files that a program serves ([`cosmic.directory`]), and tells what is refused.
 
 local Directory = require("cosmic.directory")
 local Failure = require("cosmic.failure")
@@ -47,9 +47,12 @@ local function test_a_shell_uses_the_files(tmp: string)
           end,
         }
       elseif path == "ctl" then
-        return { write = function(_: string): nil, Failure
+        local function refuse(_: string): nil, Failure
           return nil, Failure.new("no such command")
-        end }
+        end
+        return { write = refuse, append = refuse }
+      elseif path == "bad" then
+        return { names = function(): nil, Failure return nil, Failure.new("no list today") end }
       elseif path == "event" or path == "over" then
         return {
           follow = function(reader: Stream.Writer)
@@ -71,6 +74,10 @@ local function test_a_shell_uses_the_files(tmp: string)
     prints("echo x > w/ctl", "sh: no such command\n1")
     prints("echo x | tee w/ctl", "x\ntee: no such command\n1")
     prints("cp copy w/ctl", "cp: w/ctl: no such command\n1")
+    prints("echo x >> w/ctl; echo $?", "sh: echo: no such command\n1\n0")
+    prints("exec 3> w/ctl; echo x >&3; exec 3>&-; echo $?", "sh: no such command\n1\n0")
+    prints("exec 3> w/ctl; echo x >&3", "sh: no such command\n1")
+    prints("ls w/bad", "ls: w/bad: no list today\n1")
     prints("{ echo x; echo y; } > w/ctl || echo refused", "sh: no such command\nrefused\n0")
   end)
 end

@@ -11,15 +11,15 @@ routes it uses.
 
 ## routes under a prefix
 
-An API is routes under a prefix, here `Web.mount("/api", ...)` returned by
-`Api.mount`. Its routes are typed routes: `json_body` reads and checks the
-body, and a refusal is an `application/problem+json` with each error's JSON
-Pointer: one for each value that does not fit, up to 100. A JSON body is read up to
-64 KiB unless the route's `input_options` say more. A handler that wants an
-error calls [`Web.abort`]; a client that asks for JSON (an `Accept` header)
-gets a problem body and a browser gets a page. An empty Lua table encodes as
-`{}`, so a list that may be empty goes through [`Json.array`] to encode as
-`[]`.
+An API is a set of routes under a prefix, here `Web.mount("/api", ...)`
+returned by `Api.mount`. Its routes are typed routes. `json_body` reads
+and checks the body, and a refusal returns `application/problem+json`
+with a JSON Pointer for each value that does not fit, up to 100. A JSON
+body is read up to 64 KiB unless the route's `input_options` allow more.
+A handler that wants an error calls [`Web.abort`]. A client that asks
+for JSON (with an `Accept` header) gets a problem body, and a browser
+gets a page. An empty Lua table encodes as `{}`, so a list that may be
+empty goes through [`Json.array`] to encode as `[]`.
 
 ```teal file=api.tl
 --- A JSON API over a list of notes, to mount in any app.
@@ -161,27 +161,27 @@ return function(): integer
 end
 ```
 
-An app that has pages as well puts the API beside them, and tells the CSRF
-middleware to leave it alone (`exempt`): no cookie authenticates a request
-to it, so a cross-site page has nothing to forge. An app that is only an
-API, like this one, has no session and no CSRF middleware at all. The
+An app that has pages as well puts the API beside them and marks it
+`exempt` in the CSRF middleware. No cookie authenticates a request to
+the API, so a cross-site page has nothing to forge. An app that is only
+an API, like this one, has no session and no CSRF middleware at all. The
 [security guide](web-security.md) covers the CSRF layer for the pages.
 
 ## cors
 
 [`cosmic.web.cors`] is for pages on another origin that call the API.
-[`Cors.middleware`] responds to a preflight, and marks the responses that
-a listed origin may read. It is not authorization: it only tells a browser
-whose scripts may read a response. It goes on the mount here, so a 404 or a 401
-from the API carries the headers too and a browser shows the problem.
-Origins match exactly on scheme, host and port; `"*"` cannot be combined
-with credentials.
+[`Cors.middleware`] responds to a preflight and marks the responses that
+a listed origin may read. It is not authorization: it only tells a
+browser whose scripts may read a response. It goes on the mount here, so
+a 404 or a 401 from the API carries the headers too and a browser shows
+the problem. Origins match exactly on scheme, host and port. `"*"`
+cannot be combined with credentials.
 
-CORS says which scripts may read a reply. It does not let a cross-site page
-post to a route behind the CSRF middleware. A page on another origin that
-sends cookie-authenticated changes to such a route must also be named in
-the CSRF middleware's `trusted_origins`; [`Cors.trusted`] makes that list
-from the CORS one, and the token is still required.
+CORS says which scripts may read a reply. It does not let a cross-site
+page post to a route behind the CSRF middleware. A page on another
+origin that sends cookie-authenticated changes to such a route must also
+be listed in the CSRF middleware's `trusted_origins`. [`Cors.trusted`]
+builds that list from the CORS list, and the token is still required.
 
 ## the tests
 

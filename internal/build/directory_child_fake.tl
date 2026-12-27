@@ -1,8 +1,12 @@
---- The child of cosmic/directory_test.tl, a main for [`Fake.build`]: "read", "write", "append" or "follow", and the file; or "upper",
---- which copies its input in capitals.
+--- The child of cosmic/directory_test.tl, a main for [`Fake.build`]: "read", "write", "append", "cancelled" (a task that is
+--- cancelled as it holds the file open), "both" (an append to a file that is read too), "many" (as many reads at once) or
+--- "follow", and the file; or "upper", which copies its input in capitals.
 
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 -- What a program must hold to have its parent's directories.
 local _ = require("cosmic.volume")
 
@@ -17,6 +21,32 @@ local function main(words: {string}): integer
   elseif verb == "append" then
     local ok, why = Fs.append(path, data)
     if ok == nil then print(tostring(why)) end
+  elseif verb == "cancelled" then
+    Poll.run(function()
+      local task = Poll.spawn(function()
+        local file <close> = assert(Fs.open_write(path))
+        assert(file:write(data))
+        local _, _ = Clock.sleep(Clock.seconds(30))
+      end)
+      assert(Clock.sleep(Clock.ms(5)))
+      task:cancel()
+    end)
+  elseif verb == "both" then
+    local fd = assert(sys.open(path, sys.O_RDWR | sys.O_APPEND))
+    assert(assert(sys.write(fd, data)) == #data)
+    print(assert(sys.pread(fd, 100, 0)))
+    assert(sys.close(fd))
+  elseif verb == "many" then
+    local got = 0
+    Poll.run(function()
+      for _ = 1, math.tointeger(tonumber(data)) or 0 do
+        local _ = Poll.spawn(function()
+          assert(Fs.read(path))
+          got = got + 1
+        end)
+      end
+    end)
+    print(got)
   elseif verb == "upper" then
     assert(Fs.stdout:write(assert(Stream.read_all(Stream.from_fd(0))):upper()))
   else

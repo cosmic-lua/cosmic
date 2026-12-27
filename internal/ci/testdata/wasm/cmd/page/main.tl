@@ -404,7 +404,7 @@ local function offered(): integer
   return 0
 end
 
---- What a child does with the files that its parent answers for.
+--- What a child does with the files that its parent serves.
 local function uses_directory(): integer
   print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. assert(Fs.read("/windows/body")))
   assert(Fs.write("/windows/body", "by a child"))

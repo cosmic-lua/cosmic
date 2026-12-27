@@ -41,14 +41,14 @@ from the error.
    why. Test for nil, or end the call with `!`, which raises with the
    reason.
 2. Run it: `cosmic count.tl notes.txt`. The checker reads the program
-   first. A program that it refuses does not run, and the exit status
-   is 4.
+   first. A program that it refuses does not run, and the exit status is 4.
 3. Read every line of the refusal. Each gives a place, a rule and a fix,
-   and has a code in brackets, such as `(nil_not_allowed)`. `cosmic docs
-   nil_not_allowed` explains that code.
-4. Fix the cause, and run it again. `cosmic check count.tl` says how
-   many of the errors `cosmic fix count.tl` mends, and `cosmic help fix`
-   which: a missing `mut`, `tostring` or `ipairs`, for example.
+   and has a code in brackets, such as `(nil_not_allowed)`.
+   `cosmic docs nil_not_allowed` explains that code.
+4. Fix the cause, and run it again. `cosmic check count.tl` reports how
+   many errors `cosmic fix count.tl` can fix. Run `cosmic help fix` to
+   see which errors it fixes, such as a missing `mut`, `tostring` or
+   `ipairs`.
 
 ```teal file=notes.txt
 one two

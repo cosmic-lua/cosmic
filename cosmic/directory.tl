@@ -1,4 +1,4 @@
---- A directory whose files a program answers for. [`Directory.serve`] puts one at a path, and the programs that this one
+--- A directory whose files a program serves. [`Directory.serve`] puts one at a path, and the programs that this one
 --- then starts, and those that they start, read and write its files with the calls that they use for any file:
 --- [`cosmic.fs`], the shell's `cat` and `>`. So a program shows what it holds as files, as `/proc` does, and needs no
 --- command or protocol of its own. It is the same on Linux, on macOS and in a web page.
@@ -26,11 +26,12 @@
 --- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
 ---   that ends before that has written nothing.
 --- - `append` is called at each write of a program that opened the file to append, as `>>` does.
+--- - A task that is cancelled still writes what it wrote so far, as its `<close>` runs.
 --- - `follow` makes the file a stream, which shows as a named pipe. It runs for each reader, whose reads wait for what
 ---   comes, and is cancelled when the reader closes it or ends.
 ---
 --- What a function fails with reaches the program that made the call: its words, or the errno where it has one. A refused
---- `write` fails the close, which [`Fs.write`] and the shell tell of.
+--- `write` or `append` fails the close, which [`Fs.write`] and the shell tell of.
 ---
 --- What differs from a disk:
 ---
@@ -219,9 +220,11 @@ end
 --- Serves a directory at `directory`, an absolute path whose parent is there, in a task of [`Poll.run`]. What is there
 --- already is hidden meanwhile. `at` says what is at a path within it, such as "today" or "2/body", and "" for the
 --- directory itself; nil where there is nothing. It is asked at each call, and `asker` holds what [`Directory.Options`]'s
---- `env` asked for. This program sees the files too.
+--- `env` asked for. This program sees the files too, but opens a stream of its own only with [`sys.O_NONBLOCK`], as it cannot
+--- write what it stands still to read.
 function Directory.serve(directory: string, at: function(path: string, asker: Directory.Asker): Directory.File?,
                          options?: Directory.Options): (Directory.Served) | (nil, Failure)
+  if not Poll.in_task() then error("directory: Directory.serve outside a task of Poll.run", 2) end
   local folder: string? = nil
   local address = Net.tcp("127.0.0.1", 0)
   if not Wasm.here then

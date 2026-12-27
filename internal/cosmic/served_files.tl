@@ -1,4 +1,4 @@
---- Internal: the files that a program answers for ([`cosmic.directory`]), as another program has them, for
+--- Internal: the files that a program serves ([`cosmic.directory`]), as another program has them, for
 --- [`./internal/cosmic/volume_calls.tl`].
 ---
 --- Each question is a connection of its own to the program that serves: a request and a reply, each a length of 8 bytes and
@@ -9,13 +9,16 @@
 --- A file is read whole as it is opened, so that all its reads are of one moment, and written whole once its last
 --- descriptor is closed.
 
+local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local type Net = require("cosmic.net")
 local Packed = require("internal.cosmic.packed")
+local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
+local Waits = require("internal.cosmic.waits")
 local Wasm = require("internal.cosmic.wasm")
 
 local type Node = MountedFiles.Node
@@ -42,7 +45,27 @@ end
 
 --- A failure as [`cosmic.sys`] has one: the words count where the errno is 0.
 local function broken(why: Failure): string, integer
+  if why.kind == "cancelled" then return refused(sys.EINTR) end
   return why.message, why.errno
+end
+
+--- Connects to a server, and waits while more programs ask than its queue holds.
+local function connected(address: Net.Address): (Net.Conn) | (nil, string, integer)
+  -- Loaded at the first question: a program that starts another may never ask one.
+  local Connects = require("cosmic.net")
+  local refusals = 0
+  while true do
+    local conn, why = Connects.connect(address)
+    if conn ~= nil then return conn end
+    if why.errno == sys.ECONNREFUSED then refusals = refusals + 1 end
+    -- macOS refuses where the queue is full, as it does where nobody listens any more.
+    if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or Wasm.here or refusals == 10) then
+      if why.kind == "cancelled" or why.errno == sys.EMFILE then return nil, broken(why) end
+      return nil, "the program that serves these files has ended", 0
+    end
+    local slept, stopped = Clock.sleep(Clock.ms(10))
+    if slept == nil then return nil, broken(stopped) end
+  end
 end
 
 --- A new file that has no place among the served ones until a rename gives its bytes to one of them.
@@ -58,6 +81,9 @@ local class Handle
   draft?: Draft
   --- Whether each write goes to the server at once, to be appended.
   live: boolean
+  --- Why such a write was refused. The close fails too, as who wrote may not have looked: the pump of a program's output
+  --- does not.
+  mut lost?: {why: string, errno: integer}
   mut text: string
   --- What was written after `text`, not yet put with it.
   mut more: mut {string}
@@ -124,13 +150,8 @@ local class ServedFiles is MountedFiles.Files
 
   --- Asks on a new connection: the reply, and the connection.
   function asked(self, request: {string}): ({string}, Net.Conn) | (nil, string, integer)
-    -- Loaded at the first question: a program that starts another may never ask one.
-    local Connects = require("cosmic.net")
-    local conn, why = Connects.connect(self.address)
-    if conn == nil then
-      if why.kind == "cancelled" then return nil, broken(why) end
-      return nil, "the program that serves these files has ended", EIO
-    end
+    local conn, why, errno = connected(self.address)
+    if conn == nil then return nil, why, errno end
     local reply: {string}? = nil
     local sent, trouble = send(conn, request)
     -- A server that refuses may not read it all.
@@ -140,12 +161,12 @@ local class ServedFiles is MountedFiles.Files
       local _, _ = conn:close()
       local cause = if sent == nil then trouble else unread end
       if cause ~= nil and cause.kind == "cancelled" then return nil, broken(cause) end
-      return nil, "the program that serves these files gave no answer", EIO
+      return nil, "the program that serves these files gave no answer", 0
     end
     return reply, conn
   end
 
-  --- What the server says, without the "ok".
+  --- What the server says, without the "ok". A change goes there from a cancelled task too, as one to a disk does.
   function ask(self, verb: Verb, path: string, data?: string): ({string}) | (nil, string, integer)
     local request = self:request(verb, path, data or "")
     local reply: {string} = {}
@@ -153,10 +174,23 @@ local class ServedFiles is MountedFiles.Files
     if answer ~= nil then
       reply = answer(request)
     else
-      local got, conn, errno = self:asked(request)
-      if got == nil then return nil, conn, errno end
-      local _, _ = conn:close()
-      reply = got
+      local why, number = "", 0
+      local function exchange()
+        local got, conn, errno = self:asked(request)
+        if got == nil then
+          why, number = conn, errno
+          return
+        end
+        local _, _ = conn:close()
+        reply = got
+      end
+      local parks = Waits.parks
+      if (verb == "write" or verb == "append") and parks ~= nil and parks() then
+        Poll.shielded(exchange)
+      else
+        exchange()
+      end
+      if #reply == 0 then return nil, why, number end
     end
     if reply[1] == "ok" then return table.move(reply, 2, #reply, 1, {}) end
     return nil, reply[2] or "refused", math.tointeger(tonumber(reply[3])) or EIO
@@ -245,8 +279,8 @@ local class ServedFiles is MountedFiles.Files
       if (how.reads and (node.mode & READS) == 0) or (how.writes and (node.mode & WRITES) == 0) then
         return nil, refused(sys.EACCES)
       end
-      live = node.live == true and how.writes and how.appends and not how.reads
-      if not live and not how.empties and (node.mode & READS) ~= 0 and (how.reads or how.writes) then
+      live = node.live == true and how.writes and how.appends and not how.empties
+      if not how.empties and (node.mode & READS) ~= 0 and (how.reads or (how.writes and not live)) then
         local said, why, errno = self:ask("read", path)
         if said == nil then return nil, why, errno end
         text = said[1] or ""
@@ -258,6 +292,7 @@ local class ServedFiles is MountedFiles.Files
       node = node,
       draft = draft,
       live = live,
+      lost = nil,
       text = text,
       more = {},
       size = #text,
@@ -269,6 +304,9 @@ local class ServedFiles is MountedFiles.Files
 
   function connect(self, node: Node, how: MountedFiles.Opening): (integer) | (nil, string, integer)
     if how.writes then return nil, refused(sys.EACCES) end
+    if self.answer ~= nil and how.waits then
+      return nil, "this program serves the stream, and cannot stand still to read it: open it with sys.O_NONBLOCK", 0
+    end
     local reply, conn, errno = self:asked(self:request("follow", node.path or "/", ""))
     if reply == nil then return nil, conn, errno end
     if reply[1] ~= "ok" then
@@ -311,6 +349,8 @@ local class ServedFiles is MountedFiles.Files
     local done, why, errno = self:settle(id)
     self.handles[id] = nil
     if not done then return false, why, errno end
+    local lost = handle.lost
+    if lost ~= nil then return false, lost.why, lost.errno end
     return true
   end
 
@@ -325,7 +365,11 @@ local class ServedFiles is MountedFiles.Files
     if handle == nil then return nil, refused(sys.EBADF) end
     if handle.live then
       local said, why, errno = self:ask("append", handle.node.path or "/", data)
-      if said == nil then return nil, why, errno end
+      if said == nil then
+        handle.lost = { why = why, errno = errno }
+        return nil, why, errno
+      end
+      handle.more[#handle.more + 1] = data
       handle.size = handle.size + #data
       return handle.size
     end
@@ -373,7 +417,7 @@ local class ServedFiles is MountedFiles.Files
     return true
   end
 
-  --- Gives the bytes of a new file to the one at `to`. No other file has another name; EXDEV, so that `mv` copies.
+  --- Gives the bytes of a new file to the one at `to`. No other file has another name; EXDEV, as between two file systems.
   function rename(self, from: string, to: string, _: boolean): (true) | (false, string, integer)
     local draft = self.drafts[from]
     if draft == nil then return false, refused(EXDEV) end

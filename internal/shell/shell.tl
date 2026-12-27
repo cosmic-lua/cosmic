@@ -793,8 +793,21 @@ local class Shell
       end
       return 0
     end)
-    for _, open in pairs(self.fds) do
-      open:drop()
+    local errors = self.fds[2]
+    for fd, open in pairs(self.fds) do
+      if fd ~= 2 then
+        open:drop()
+        if not self:keeps(open) and status == 0 then status = 1 end
+      end
+    end
+    if errors ~= nil then
+      if errors.output ~= nil then
+        self:guarded(function(): integer
+          errors.output:flush()
+          return 0
+        end)
+      end
+      errors:drop()
     end
     self.fds = {}
     return status
@@ -1090,16 +1103,20 @@ local class Shell
     for fd, before in pairs(was) do
       local open = self.fds[fd]
       self:put(fd, if before == false then nil else before end)
-      local lost = if open ~= nil then open.lost else nil end
-      if open ~= nil and lost ~= nil then
-        self:say(lost.message)
-        open.lost = nil
-        kept = false
-      end
+      if open ~= nil and not self:keeps(open) then kept = false end
     end
     if not ok then error(trouble, 0) end
     if able and not kept and status == 0 then return self:checked(1) end
     return if able then status else self:checked(1) end
+  end
+
+  --- Whether all that was written to `open`, which was let go of, is kept; it says why not.
+  function keeps(self, open: Flow.Open): boolean
+    local lost = open.lost
+    if lost == nil then return true end
+    open.lost = nil
+    self:say(lost.message)
+    return false
   end
 
   --- Has the descriptor `fd` stand for `open`, and lets go of what it stood for.
@@ -1203,14 +1220,18 @@ local class Shell
       local was: mut {integer: Flow.Open | false} = {}
       self:writes(1):flush()
       if not self:redirect(node.redirects, was) then Flow.leave(1) end
+      local kept = true
       for _, before in pairs(was) do
-        if before ~= false then before:drop() end
+        if before ~= false then
+          before:drop()
+          if not self:keeps(before) then kept = false end
+        end
       end
       for _, one in ipairs(node.assigns) do
         self:assign(one)
         self:export(one.name)
       end
-      if #argv == 1 then return 0 end
+      if #argv == 1 then return if kept then 0 else self:checked(1) end end
       local program = argv[2] or ""
       if self.builtins[program] == nil and self.applet(program) == nil and self.session.find(program, self:get("PATH") or "", self.cwd) == nil then
         local status = self:invoke(Commands.after(argv, 1), true)

@@ -15,6 +15,7 @@ local Raw = require("internal.cosmic.sqlite")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
+local Fs = require("cosmic.fs")
 
 local type Node = MountedFiles.Node
 local type Files = MountedFiles.Files
@@ -1379,16 +1380,20 @@ end
 local function handed(cwd?: string): Mounts.Handed
   local directory: string? = nil
   local system: string? = nil
+  -- Whether the directory's volume is one that another program can open.
+  local lasting = false
   if cwd ~= nil then
     local at, _, _ = place(cwd, "follow")
     if at ~= nil and at.files ~= nil then
-      directory = at.whole
+      directory, lasting = at.whole, at.files!.source ~= nil
     elseif at ~= nil then
       system = at.path
     end
   elseif inside ~= nil then
     local current, _, _ = here()
     directory = current
+    local at, _, _ = place(".", "follow")
+    lasting = at ~= nil and at.files ~= nil and at.files!.source ~= nil
   end
   -- The directory is the volume's, and the system has another beneath its name, or none. A program that knows of no volume
   -- finds itself in one where nothing can be made, rather than in one that it was not to touch.
@@ -1396,7 +1401,7 @@ local function handed(cwd?: string): Mounts.Handed
     local empty, _, _ = real.stat("/dev/fd/.")
     system = if empty ~= nil then "/dev/fd" else "/" end
   end
-  local fields: mut {string} = { directory or "" }
+  local fields: mut {string} = { if lasting then directory or "" else "" end }
   -- To mount at a name that leads through a link gives the other name too.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
@@ -1425,6 +1430,82 @@ local function handed(cwd?: string): Mounts.Handed
   return { text = Packed.pack(fields), cwd = system }
 end
 
+--- Copies the file that `fd` has open to a new file at `path` with the permission bits `mode`.
+local function copied(fd: integer, path: string, mode: integer): (true) | (nil, string, integer)
+  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
+  if to == nil then return nil, why, errno end
+  local from = 0
+  while true do
+    local data, read_why, read_errno = calls_pread(fd, 1 << 20, from)
+    if data == nil then
+      local _, _ = real.close(to)
+      return nil, read_why, read_errno
+    end
+    if data == "" then break end
+    from = from + #data
+    local rest_of = data
+    while rest_of ~= "" do
+      local wrote, write_why, write_errno = real.write(to, rest_of)
+      if wrote == nil then
+        local _, _ = real.close(to)
+        return nil, write_why, write_errno
+      end
+      rest_of = rest_of:sub(wrote + 1)
+    end
+  end
+  local shut, close_why, close_errno = real.close(to)
+  if not shut then return nil, close_why, close_errno end
+  local set, set_why, set_errno = real.chmod(path, mode)
+  if not set then return nil, set_why, set_errno end
+  return true
+end
+
+local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
+  local whole = if cwd ~= nil and path:byte(1) ~= 47 then cwd .. "/" .. path else path end
+  local at, _, _ = place(whole, "follow")
+  -- What is not there is for the start to refuse.
+  if at == nil then return nil, "", 0 end
+  local files, node = at.files, at.node
+  if files == nil then
+    -- The way there may lead through a volume, which the system cannot follow, or finds something else by.
+    local seen, _, _ = real.stat(whole)
+    local meant, _, _ = real.stat(at.path)
+    local same_file = seen ~= nil and meant ~= nil and seen.ino == meant.ino and seen.dev == meant.dev
+    if not same_file or (path:byte(1) ~= 47 and lies_within(cwd)) then
+      return { path = at.path, remove = nil }
+    end
+    return nil, "", 0
+  end
+  if node == nil then return nil, "", 0 end
+  local st = files:stat(node)
+  if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
+  local temporary = Fs.temp_dir()
+  local above, _, _ = place(temporary, "follow")
+  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
+  if directory == nil then return nil, "a copy in " .. temporary .. ": " .. why, errno end
+  local remove = function(): (true) | (nil, string)
+    local removed, remove_why, _ = real.remove_tree(directory)
+    if not removed then return nil, remove_why end
+    return true
+  end
+  -- The program may run as another user, who is to reach the copy as it reached the program.
+  local _, _ = real.chmod(directory, 0x1c9)
+  local fd, open_why, open_errno = open_node(files, at.path, node, sys.O_RDONLY, nil)
+  if fd == nil then
+    local _, _ = remove()
+    return nil, open_why, open_errno
+  end
+  local copy = directory .. "/" .. whole:match("([^/]+)/*$")!
+  local made, copy_why, copy_errno = copied(fd, copy, st.mode & 0x1ed)
+  local _, _ = sys.close(fd)
+  if made == nil then
+    local _, _ = remove()
+    return nil, copy_why, copy_errno
+  end
+  return { path = copy, remove = remove }
+end
+
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there.
 function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, string, integer)
   if #mounts == 0 then outside = system_directory() end
@@ -1451,7 +1532,7 @@ function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, stri
     mounts[#mounts + 1] = { directory = clean, resolved = whole, files = files, turn = turns }
   end
   table.sort(mounts, function(a: Mount, b: Mount): boolean return #a.directory > #b.directory end)
-  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within }
+  Mounts.now = { holds = held, same = same, rest = rest, handed = handed, within = lies_within, program = program }
   return true
 end
 

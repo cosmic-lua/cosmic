@@ -2,33 +2,38 @@
 
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-`cosmic` takes a verb, such as `test`, `check`, `fix`, `build` or `docs`, or a
-path to a file to run. The examples here run `cosmic` and show what it
-prints. The Teal ones start it through [`cosmic.child`], the way
-`cosmic test` starts its workers: [`Proc.relaunch`] names the core it runs
-on and what the launcher would hand it, so the start needs no shell.
+`cosmic` takes a verb, such as `test`, `check`, `fix`, `build` or
+`docs`, or a path to a file to run. The examples here run `cosmic` and
+show what it prints. The Teal examples start `cosmic` through
+[`cosmic.child`], the way `cosmic test` starts its workers.
+[`Proc.relaunch`] names the core it runs on and what the launcher would
+hand it, so the start needs no shell.
 
 ## a one-liner
 
-`cosmic -e '<chunk>'` runs a chunk of Teal against the standard
-library. No tree is built. The chunk is checked as a file is, but an
-unused name and a `c and x or y` are let pass, and one
-the checker refuses does not run: its messages are printed and `-e`
-exits 4, the status of code that did not compile. It takes the library by `require("cosmic.json")`, with a
-literal name, as a file does, and the tool's own modules the same way,
-but for its raw tables and its loaders, which it keeps to itself.
-It requires a module of the working directory as a file at the root of
-that tree does: `require("util")` reads `util.tl` (or `util/init.tl`),
-which is checked with the chunk. Nothing is bound for it. The words after
-the chunk are its `...`, each a `string?`, and an integer it returns is
-the exit code. A table it returns is printed as JSON, and it exits 0.
-The last expression of the chunk is what it returns, as if `return` stood
-before it: `cosmic -e 'local x = 2 ; x + 1'` exits 3. The
-last expression of a file is its value too, but a file is a module, so it
-must have a declaration: `x + 1` is refused there (`export_not_declared`,
-and `cosmic docs language` has the rule).
-A name the chunk never uses is let pass: a run is not a review, and
-`cosmic fix` still refuses it in a file.
+`cosmic -e '<chunk>'` runs a chunk of Teal against the standard library
+without building a tree. The checker checks the chunk as a file, except
+it allows unused names and `c and x or y` (a run is not a review, though
+`cosmic fix` still refuses unused names in a file). If the checker
+refuses the chunk, `-e` does not run it; `-e` prints the messages and
+exits 4, the status for code that did not compile.
+
+The chunk loads the standard library with a literal
+`require("cosmic.json")`, as a file does. It loads the tool's own
+modules the same way, except for the tool's raw tables and loaders,
+which cosmic keeps private. It requires a module from the working
+directory as a file at the root of that tree does: `require("util")`
+reads `util.tl` (or `util/init.tl`) and checks it with the chunk.
+Nothing is bound for the chunk.
+
+The words after the chunk are its `...`, each a `string?`. If the chunk
+returns an integer, `-e` uses it as the exit code. If the chunk returns
+a table, `-e` prints it as JSON and exits 0. The chunk's last expression
+is its return value, as if `return` stood before it:
+`cosmic -e 'local x = 2 ; x + 1'` exits 3. A file's last expression is
+its value too, but a file is a module and must have a declaration, so
+`x + 1` is refused there (`export_not_declared`; `cosmic docs language`
+has the rule).
 
 ```sh
 cosmic -e 'print(select("#", ...), ...)' a b
@@ -60,9 +65,10 @@ gets none.
 
 ## a file and its exit code
 
-A file that returns a function is called with the words after its name,
-and the integer it returns is the exit code. One that returns nothing
-exits 0, and [`Proc.exit`] ends a run early with a code.
+If a file returns a function, cosmic calls it with the words after the
+file name. The integer the function returns is the exit code. A file
+that returns nothing exits 0, and [`Proc.exit`] ends a run early with a
+code.
 
 ```teal file=greet.tl
 return function(argv: {string}): integer
@@ -80,35 +86,40 @@ cosmic greet.tl        # exits 2
 
 ## a script run by its name
 
-A file can be run by its own name, as a shell script is: mark it
+You can run a file by its own name, like a shell script. Mark it
 executable and make its first line `#!/usr/bin/env cosmic`. The language
-skips that line, as Lua does, so the lines after it keep their numbers in
-errors and tracebacks. Only the first line of the file, from its first
-byte, is skipped, and only when it begins `#!`; a `#!` anywhere else is a
-syntax error. The language
-server leaves the line as it is.
+skips that line, as Lua does, so the lines after it keep their numbers
+in errors and tracebacks. Only the first line, starting at the first
+byte, is skipped, and only when it begins with `#!`. A `#!` anywhere
+else is a syntax error. The language server leaves the line as it is.
 
-The file is Teal, in a file that ends in `.tl`. A `.lua` file is not run,
-and no `require` finds one: `cosmic hello.lua` says that cosmic runs
-Teal, checked, and to rename the file to `hello.tl` and run `cosmic fix`
-on it to see what the checker asks of it.
+The file is Teal, and its name ends in `.tl`. cosmic does not run `.lua`
+files, and `require` does not find them. Running `cosmic hello.lua` says
+that cosmic runs checked Teal, and tells you to rename the file to
+`hello.tl` and run `cosmic fix` on it to see what the checker asks of
+it.
 
-A file that requires only `cosmic.*` modules runs as `cosmic --standalone`
-runs it. No tree is built around it, so nothing is staged and no build
-directory is written. This holds where each `require` names its module
-with a literal string, and the file is no program's `cmd/<name>/main.tl`
-and no `_test.tl`, outside cosmic's own checkout. A file that requires a
-module of its project builds the tree, as `COSMIC_STANDALONE=0` makes any
-file do.
+A file that requires only `cosmic.*` modules runs as
+`cosmic --standalone` runs it. No tree is built around it, so nothing is
+staged and no build directory is written. This holds when all of these
+are true:
+
+- each `require` names its module with a literal string
+- the file is not a program's `cmd/<name>/main.tl`
+- the file is not a `_test.tl`
+- the file is outside cosmic's own checkout
+
+A file that requires a module of its project builds the tree. Setting
+`COSMIC_STANDALONE=0` makes any file build the tree.
 
 ## help for one verb
 
-`cosmic help` prints a short index, a line per verb. `cosmic help <verb>`
-prints that verb's usage, its summary, options and examples, then its
-full text; `--help` or `-h` anywhere on a
-verb's line, before a `--`, does the same. It prints no summary: stdout
-holds the text alone, and stderr nothing. `cosmic help exit` says
-what the exit codes and summaries mean.
+`cosmic help` prints a short index, one line per verb.
+`cosmic help <verb>` prints that verb's usage, summary, options,
+examples, and full text. Passing `--help` or `-h` anywhere on a verb's
+line before `--` does the same. Help ends with no summary line, so
+stdout holds only the help text and stderr is empty. `cosmic help exit`
+says what the exit codes and summaries mean.
 
 ```teal
 local Child = require("cosmic.child")
@@ -195,10 +206,14 @@ hi: true, bye: false
 hi
 ```
 
-`test`, `check`, `fix` and `todos list` take paths the same way. `uses` takes paths
-after its symbol. `docs` takes
-words to search for, `sql` one statement, `bom` and `pack` a file,
-`cache clean` the names of caches, and `help` a verb.
+`test`, `check`, `fix` and `todos list` take paths the same way. `uses`
+takes paths after its symbol. Other verbs take their own arguments:
+
+- `docs`: words to search for
+- `sql`: one statement
+- `bom` and `pack`: a file
+- `cache clean`: cache names
+- `help`: a verb
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`Proc.exit`]: ../../cosmic/proc.tl

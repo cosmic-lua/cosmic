@@ -1,5 +1,5 @@
 --- Internal: what [`./internal/cosmic/volume_calls.tl`] asks of the files that it puts under a directory: those of a
---- [`cosmic.volume`] ([`./internal/cosmic/volume_files.tl`]), or those that a program answers for
+--- [`cosmic.volume`] ([`./internal/cosmic/volume_files.tl`]), or those that a program serves
 --- ([`./internal/cosmic/served_files.tl`]).
 ---
 --- A path here is one within them: absolute, `/` for their root, with no empty part, `.`, `..` or slash at its end, and no

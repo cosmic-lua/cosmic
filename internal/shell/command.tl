@@ -85,6 +85,24 @@ local function closed(file: Fs.File): Failure?
   return why
 end
 
+--- An output to `file`, and what closes it. A write that failed ended its command, which said so: the close then says
+--- nothing.
+local function writing(file: Fs.File): Flow.Output, function(): Failure?
+  local told = false
+  local output = Flow.output(function(text: string): (true) | (nil, Failure)
+    local ok, why = file:write(text)
+    if ok == nil then
+      told = true
+      return nil, why
+    end
+    return true
+  end)
+  return output, function(): Failure?
+    local lost = closed(file)
+    return if told then nil else lost end
+  end
+end
+
 --- Opens the named pipe `there`, whose other end another task of this process may open: so it waits as a task does.
 local function open_fifo(path: string, flags: integer, there: sys.Stat): (Flow.Open) | (nil, Failure)
   local pipe = pipe_of(there)
@@ -165,10 +183,7 @@ local function open_file(host: Host, name: string, path: string, op: string): (F
     writers[pipe_of(found)] = (writers[pipe_of(found)] or 0) + 1
   end
   local file = Fs.from_fd(fd)
-  local function release(): Failure? return closed(file) end
-  local output = Flow.output(function(text: string): (true) | (nil, Failure)
-    return file:write(text)
-  end)
+  local output, release = writing(file)
   if op == ">" or op == ">>" or op == ">!" then return Flow.writer(output, fd, release) end
   local open = Flow.read_file(function(count: integer): (string | false) | (nil, Failure)
     return file:read(count)
@@ -496,12 +511,10 @@ local class Command
   --- Opens `name` to write from byte `seek`, and leaves what is before; what is after stays where `keeps`. It ends the
   --- command where it cannot.
   function amend(self, name: string, seek: integer, keeps: boolean): Flow.Open
-    local fd, _, errno = sys.open(self:path(name), sys.O_WRONLY | sys.O_CREAT, 0x1b6)
-    if fd == nil then self:stop(name .. ": " .. sys.errno_message(errno)) end
-    local file = Fs.from_fd(fd)
-    local open = Flow.writer(Flow.output(function(text: string): (true) | (nil, Failure)
-      return file:write(text)
-    end), fd, function(): Failure? return closed(file) end)
+    local fd, why, errno = sys.open(self:path(name), sys.O_WRONLY | sys.O_CREAT, 0x1b6)
+    if fd == nil then self:stop(name .. ": " .. Failure.of_errno(errno, why).message) end
+    local output, release = writing(Fs.from_fd(fd))
+    local open = Flow.writer(output, fd, release)
     self.opened[#self.opened + 1] = open
     local found, _ = sys.fstat(fd)
     if not keeps and found ~= nil and found.kind == "file" then

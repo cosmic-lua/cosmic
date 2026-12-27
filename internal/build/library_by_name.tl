@@ -3,8 +3,9 @@
 --- ([`internal.build.embed`], [`internal.build.test_key`]) keeps these.
 
 local record LibraryByName
-  --- Those the core requires, of any program: [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and
-  --- [`cosmic.removed`] for what a removed name became (core/surface.c). It requires [`cosmic.failure`] by name too
+  --- Those the core requires, of any program: [`cosmic.errors`] for an uncaught error's guidance (core/main.c),
+  --- [`cosmic.removed`] for what a removed name became (core/surface.c), and [`cosmic.volume`] where the program that
+  --- started it has volumes mounted (core/main.c): without that one it would have the system's files. It requires [`cosmic.failure`] by name too
   --- (core/fail.h), which the first requires.
   ASKED: {string}
 
@@ -13,7 +14,7 @@ local record LibraryByName
   RELAY: string
 end
 
-LibraryByName.ASKED = { "cosmic.errors", "cosmic.removed" }
+LibraryByName.ASKED = { "cosmic.errors", "cosmic.removed", "cosmic.volume" }
 LibraryByName.RELAY = "internal.cosmic.relay_credential_main"
 
 return LibraryByName

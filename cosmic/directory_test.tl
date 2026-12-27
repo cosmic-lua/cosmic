@@ -1,4 +1,4 @@
---- Files that a program answers for: in the program itself, and in one that it starts.
+--- Files that a program serves: in the program itself, and in one that it starts.
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
@@ -25,10 +25,12 @@ local record Held
   done: mut {string}
   events: Channel.Queue<string>
   mut readers: integer
+  --- How long the next read computes.
+  mut computes: integer
 end
 
 local function new_held(): Held
-  return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0 }
+  return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0, computes = 0 }
 end
 
 --- Waits until `count` readers have the stream.
@@ -56,6 +58,9 @@ local function files(held: Held): function(string, {string: string}): Directory.
       return {
         read = function(): string
           held.done[#held.done + 1] = "read"
+          local ends = Clock.monotonic_ns() + held.computes
+          held.computes = 0
+          while Clock.monotonic_ns() < ends do end
           return held.body
         end,
         write = function(data: string): true
@@ -178,8 +183,12 @@ end
 
 local function test_a_reader_waits_for_a_stream_and_is_missed(tmp: string)
   served(tmp, function(at: string, held: Held)
-    local first, second = assert(Fs.open_read(at .. "/1/event")), assert(Fs.open_read(at .. "/1/event"))
-    assert(sys.set_nonblocking(first.fd, true))
+    local _, still = Fs.open_read(at .. "/1/event")
+    assert(tostring(still):find("cannot stand still", 1, true) ~= nil, tostring(still))
+    local function opened(): Fs.File
+      return Fs.from_fd((assert(sys.open(at .. "/1/event", sys.O_RDONLY | sys.O_NONBLOCK))))
+    end
+    local first, second = opened(), opened()
     local lines = Stream.lines(Stream.from_fd(first.fd))
     local late = Poll.spawn(function()
       assert(Clock.sleep(Clock.ms(5)))
@@ -210,6 +219,15 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
     assert(run("write", at .. "/1/body", "by the child") == "")
     assert(run("append", at .. "/1/body", " and more") == "")
     assert(held.body == "by the child and more", held.body)
+    assert(run("cancelled", at .. "/1/body", "kept") == "")
+    assert(held.body == "kept", held.body)
+    local both = run("both", at .. "/1/body", " twice")
+    assert(both == "kept twice\n", both)
+    assert(held.body == "kept twice", held.body)
+    -- More programs ask at once than the queue holds, while this one computes.
+    held.computes = Clock.ms(200)
+    local many = run("many", at .. "/1/body", "150")
+    assert(many == "150\n", many)
     assert(run("write", at .. "/1/ctl", "bad\n"):find("no such command: bad", 1, true) ~= nil)
     -- A standard stream of any program can be one of the files.
     local input, output = assert(Fs.open_read(at .. "/1/body")), assert(Fs.open_write(at .. "/1/body"))

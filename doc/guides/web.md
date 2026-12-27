@@ -2,19 +2,20 @@
 
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-[`cosmic.web`] makes an htmx page, a JSON API, or both in one program a
-matter of a route table, a few templates and a call to [`Web.serve`]. It
-layers on [`cosmic.http.server`] and borrows Starlette's vocabulary:
-a request and a response that are plain data, routes, mounts, middleware
-as `function(Handler): Handler`, a test client, `StaticFiles`.
+With [`cosmic.web`], you build an htmx page, a JSON API, or both in one
+program using a route table, a few templates and a call to
+[`Web.serve`]. It layers on [`cosmic.http.server`] and borrows
+Starlette's vocabulary: plain-data requests and responses, routes,
+mounts, middleware as `function(Handler): Handler`, a test client and
+`StaticFiles`.
 
 This is the first of seven guides. It builds `tasks`, a small task list
-whose buttons talk to the server with htmx, from an empty directory. Each
-file below is written there. The block at the end of the guide runs the
-tests of the finished project, so what you read is what runs. The other
-guides each take one subject further, with a small project of their own,
-and can be read alone. The map at the end of this one lists them. The guide for
-a first project, `cosmic docs project`, covers the verbs this one
+whose buttons talk to the server with htmx, from an empty directory.
+Each file below goes in that directory. The block at the end of the
+guide runs the finished project's tests, so what you read is what runs.
+Each of the other guides covers one subject with its own small project
+and stands alone. The map at the end of this guide lists them. The
+first-project guide, `cosmic docs project`, covers the verbs this guide
 uses.
 
 ## the files
@@ -34,21 +35,22 @@ conventions added.
       tasks_test.tl             tests of the pages
 
 Every file under `static/` is a public asset. `cosmic build` carries
-them in the executable and [`cosmic.web.static`] serves them; run from
-source, the same code serves the directory. A project of several programs
-gives one its own files under `cmd/<name>/static/`, which that program
-alone carries, each in place of a file of the same path under `static/`. A `.tmpl` file is a typed
-template, built into a module of the same path.
+these files in the executable and [`cosmic.web.static`] serves them.
+When run from source, the same code serves the directory. In a project
+with several programs, place a program's own assets under
+`cmd/<name>/static/`. Only that program carries them, and each file
+replaces a file at the same path under `static/`. A `.tmpl` file is a
+typed template, built into a module of the same path.
 
 ## templates
 
-The compiler refuses a slot where no escaping is right, and says where and
-why. A slot in `hx-on*`, `hx-vars` or a `<script>` is refused
-in every template, with or without `{{use htmx}}`, but for a script's `src`
-(a whole `SafeResourceUrl`, as a `<link>`'s `href` takes), `nonce`
-and `integrity`; the dialect adds the
-rules for URL, selector, trigger and JSON attributes. This example checks some of
-what is refused, and prints how many of its templates the compiler turned away.
+The compiler refuses a slot where no escaping is right, and says where
+and why. A slot in `hx-on*`, `hx-vars` or a `<script>` is refused in
+every template, with or without `{{use htmx}}`. The only exceptions on
+`<script>` are `src` (a whole `SafeResourceUrl`, as a `<link>`'s `href`
+takes), `nonce` and `integrity`. `{{use htmx}}` adds rules for URL,
+selector, trigger and JSON attributes. This example checks some of what
+is refused and prints how many templates the compiler turns away.
 
 ```teal
 local Template = require("cosmic.template")
@@ -120,25 +122,27 @@ end
 return data
 ```
 
-The page, the panel on it and each row are one file. The body is the
-page; each `{{define name Type}} .. {{end}}` after it is a template of its
-own, of a record of the same module, which `| name` calls and the module
-exports beside `render`: `pages.tasks` answers `render`, `panel` and
-`row`, so a route that changes one task responds with its row alone.
+The page, the panel on it and each row live in one file. The file's body
+is the page. Each `{{define name Type}} .. {{end}}` after it is a
+template of its own for a record in the same module. Other templates
+call it with `| name`, and the module exports it beside `render`. Here,
+`pages.tasks` exports `render`, `panel` and `row`, so a route that
+changes one task responds with its row alone.
 
-`{{use htmx}}` makes the template read htmx's attributes:
-`hx-post="/tasks/{{.id}}/toggle"` is a URL with a slot after literal text,
-escaped as one path segment, and `hx-target="#task-{{.id}}"` is a
-selector, escaped as a CSS identifier. A selector slot may also stand in a
-quoted string (`[data-id='{{.id}}']`), and a whole `hx-trigger` is a value
-[`Htmx.trigger`] makes. A slot is escaped for the place it
-lands, so `{{.title}}` in the text cannot start a tag and `{{.id}}` in a
-URL cannot add a `/`. The `-}}` that ends a `{{define}}` drops the newline
-after it, so a row starts at its `<li>`. Each define is checked as a whole template is, so it
-must end where it began: a row cannot leave an attribute open for what
-follows it. The panel is the form and the list together, because the
-server responds to an `add` with the whole panel: the new row appears, and
-the form is empty again or shows what was wrong with it.
+`{{use htmx}}` makes the template check htmx's attributes.
+`hx-post="/tasks/{{.id}}/toggle"` is a URL with a slot after literal
+text, escaped as one path segment. `hx-target="#task-{{.id}}"` is a
+selector, escaped as a CSS identifier. A selector slot may also stand in
+a quoted string (`[data-id='{{.id}}']`), and a whole `hx-trigger` takes
+a value that [`Htmx.trigger`] makes. Each slot is escaped for the place
+it lands, so `{{.title}}` in text cannot start a tag and `{{.id}}` in a
+URL cannot add a `/`. The `-}}` that ends a `{{define}}` drops the
+newline after it, so a row starts at its `<li>`. Each define is checked
+as a whole template, so it must end where it began: a row cannot leave
+an attribute open for what follows it. The panel holds the form and the
+list together because the server responds to an `add` with the whole
+panel. The new row appears, and the form is empty again or shows what
+was wrong with it.
 
 ```teal file=pages/tasks.tmpl
 {{type Page from pages.data}}{{use htmx}}
@@ -191,41 +195,43 @@ shows.
 </html>
 ```
 
-A fragment too small for a file of its own can be written where it is
-used: [`Markup.html`] of [`cosmic.template.html`] takes an `html` template
-as a string literal and the value it reads as dot, and returns a
-`SafeHtml`. The build lowers the call as it compiles a `.tmpl`, checked
-the same way with `{{use htmx}}` always on, so a slot with no right
-escaping is refused at the call and a misspelled field is a type error
-there. A call given anything but a literal is refused, and a call the
-build did not lower (of three or more arguments, or through a local alias)
-raises when it runs.
+You can write a fragment too small for its own file where you use it.
+[`Markup.html`] in [`cosmic.template.html`] takes an `html` template as
+a string literal and the value it reads as dot, and returns a
+`SafeHtml`. The build lowers the call the same way it compiles a
+`.tmpl`, with `{{use htmx}}` always on. A slot with no right escaping is
+refused at the call, and a misspelled field is a type error there. A
+call given anything but a literal is refused. A call the build did not
+lower (of three or more arguments, or through a local alias) raises when
+it runs.
 
 ## routes
 
-A route is data: a method, a pattern and a handler, built by [`Web.get`],
-[`Web.post`], [`Web.delete`] and the other method constructors. A pattern
-is literal segments, `:name` for one segment and `*name` for the rest.
-The most specific route wins, whatever the order. A path is made canonical
-before any middleware sees it. The GET route responds to a HEAD, and a
-wrong method gets a 405 with `Allow`. `name` is how a route is found again:
-`app:url_for("toggle", { id = 3 })` and `req:url_for(...)` build the URL,
-escaping a parameter as a template does. A [`Web.mount`] puts routes under
-a prefix and, if it is named, prefixes theirs (`api:show`).
+A route is data: a method, a pattern and a handler, built by
+[`Web.get`], [`Web.post`], [`Web.delete`] and the other method
+constructors. A pattern uses literal segments, `:name` for one segment
+and `*name` for the rest. The most specific route wins, whatever the
+order. The app makes a path canonical before any middleware sees it. A
+GET route also responds to HEAD, and a wrong method returns a 405 with
+`Allow`. Give a route a `name` to look it up later.
+`app:url_for("toggle", { id = 3 })` and `req:url_for(...)` build the URL
+and escape each parameter as a template does. [`Web.mount`] puts routes
+under a prefix. If the mount has a name, it prefixes each route's name
+(`api:show`).
 
 A handler takes a [`Web.Request`] and returns a [`Web.Response`], the
-server's own reply record. The constructors are [`Web.html`] (which takes
-only [`Html.SafeHtml`], never a string), [`Web.json`], [`Web.text`],
-[`Web.redirect`], [`Web.empty`], [`Web.stream`], [`Web.problem`] and
-[`Web.file`] (one file the program names, with ETag, 304 and Range).
-[`Web.abort`] ends the request from anywhere with a status. A handler
-that raises any other error gets a 500, with nothing of the fault shown
-(`debug = true` shows it, in development only). A response is a
-table, so [`Web.add_header`] appends a header line, as for a second
-`Set-Cookie`.
+server's reply record. The constructors are [`Web.html`], [`Web.json`],
+[`Web.text`], [`Web.redirect`], [`Web.empty`], [`Web.stream`],
+[`Web.problem`] and [`Web.file`]. [`Web.html`] takes only
+[`Html.SafeHtml`], never a string. [`Web.file`] serves one file the
+program names, with ETag, 304 and Range. [`Web.abort`] ends the request
+from anywhere with a status. A handler that raises any other error
+returns a 500 and hides the fault (`debug = true` shows it in
+development only). A response is a table, so [`Web.add_header`] appends
+a header line, such as a second `Set-Cookie`.
 
 The store holds the tasks. One process serves every request on one
-thread, so a plain table is consistent.
+thread, so a plain table stays consistent.
 
 ```teal file=store.tl
 --- The tasks, in memory: one per process, which is all a cooperative
@@ -415,12 +421,13 @@ CSP modules do. `req.state` is an untyped table for scratch values only.
 ## htmx
 
 [`cosmic.web.htmx`] is the server's half of htmx. [`Htmx.request`] reads
-the `HX-*` headers a request carries and [`Htmx.partial`] says whether it
-wants a fragment. They are client-controlled: use them to choose what to
-show, never to decide what is allowed. [`Htmx.page`] returns the fragment for a
-fragment request and the whole page for any other, and marks both
-`Vary` on the headers that chose, so a cache keeps them apart. Here is the
-page around a fragment, with the head every page needs:
+the `HX-*` headers from a request, and [`Htmx.partial`] reports whether
+the request wants a fragment. Those headers are client-controlled: use
+them to choose what to show, never to decide what is allowed.
+[`Htmx.page`] returns the fragment for a fragment request and the whole
+page for any other. It sets `Vary` on both for the headers that chose,
+so a cache keeps them apart. Here is the page around a fragment, with
+the head every page needs:
 
 ```teal file=view.tl
 --- The page around a fragment: the layout, with the head every page needs.
@@ -494,35 +501,38 @@ do
 end
 ```
 
-A page's own script works beside htmx, and a few things trip it:
+A page's own script works beside htmx, with these constraints:
 
-- A `<script>` in swapped HTML does not run: [`Htmx.head`] turns off
-  htmx's `allowScriptTags`. Put the behavior in a static script and call
-  it from `htmx.onLoad(fn)`. htmx calls `fn` once with `body` when it has
-  taken in the page, and after a swap once for each top-level element
-  swapped in, so `fn` looks in the element it is given and everything
-  inside it (`el.querySelectorAll(sel)`).
-- [`Htmx.head`] loads htmx with `defer`, and htmx takes in the page, and
-  reads its `htmx-config`, at `DOMContentLoaded`. A `defer` script after
-  htmx's tag runs before that. Add its listeners (`htmx:configRequest`,
-  `htmx:beforeSwap`) there, as the script runs, with
-  `document.addEventListener`. A listener added later misses the page's
-  first requests, such as a `load` trigger's. `htmx.on` adds it later, at
-  `DOMContentLoaded`, after htmx's own start. Send no request
-  from there, since htmx's own defaults, not the page's configuration,
-  would still hold.
+- A `<script>` in swapped HTML does not run because [`Htmx.head`] turns
+  off htmx's `allowScriptTags`. Put the behavior in a static script and
+  call it from `htmx.onLoad(fn)`. htmx calls `fn` once with `body` when
+  it processes the page. After a swap, it calls `fn` once for each
+  top-level element swapped in. Inside `fn`, inspect the given element
+  and its descendants (`el.querySelectorAll(sel)`).
+- [`Htmx.head`] loads htmx with `defer`. htmx processes the page and
+  reads `htmx-config` at `DOMContentLoaded`. A `defer` script after
+  htmx's tag runs before that event. Add its listeners
+  (`htmx:configRequest`, `htmx:beforeSwap`) there with
+  `document.addEventListener` as the script runs. A listener added later
+  misses the page's first requests, such as a `load` trigger. `htmx.on`
+  adds a listener later, at `DOMContentLoaded`, after htmx starts. Do
+  not send a request from that `defer` script before `DOMContentLoaded`,
+  because htmx's defaults still hold instead of the page's
+  configuration.
 - An element with `hx-get` and no `hx-trigger` sends its request on a
-  click (on a change for a text-like `input`, `textarea` and `select`,
-  on a submit for a form). A request the script starts with `htmx.ajax("GET", url,
-  { source, target, swap })` needs no `hx-get` on its element. Leave it
-  out, so a click does not send the request again.
+  click. It sends on a change for a text-like `input`, `textarea` or
+  `select`, and on a submit for a form. A request the script starts with
+  `htmx.ajax("GET", url, { source, target, swap })` needs no `hx-get` on
+  its element. Leave `hx-get` out so a click does not send the request
+  again.
 - `htmx.trigger(element, name)` dispatches the event at once, but an
-  element's `hx-trigger` hears it only after htmx has taken in that
+  element's `hx-trigger` hears it only after htmx processes that
   element, at `DOMContentLoaded` or after a swap.
 - A URL that returns both a fragment and a whole page varies on the
-  headers that chose: [`Htmx.page`] marks `Vary: HX-Request,
-  HX-History-Restore-Request, HX-Boosted`. A service worker's
-  `cache.match` keeps the two apart unless it is passed `ignoreVary`.
+  headers that chose. [`Htmx.page`] sets
+  `Vary: HX-Request, HX-History-Restore-Request, HX-Boosted`. A service
+  worker's `cache.match` keeps the two apart unless you pass
+  `ignoreVary`.
 
 ## static files
 
@@ -534,22 +544,24 @@ li.done .title { text-decoration: line-through; }
 .error { color: #b00020; }
 ```
 
-[`StaticFiles.mount`] serves the project's `static/` under a prefix and
-names itself `static`; [`Dev.static`] is the same route that reads the
-directory from disk, uncached, while the app is in development. A page asks
-for a file by `app:url_for("static", { path = "app.css" })`, which gives the
-fingerprinted name `view.tl` links; [the deployment guide](web-deploy.md)
-explains the fingerprint and what a deployed program serves.
+[`StaticFiles.mount`] serves the project's `static/` directory under a
+prefix and names the route `static`. [`Dev.static`] is the same route,
+except it reads the directory from disk without caching while the app is
+in development. A page requests a file with
+`app:url_for("static", { path = "app.css" })`, which returns the
+fingerprinted name that `view.tl` links. See [the deployment
+guide](web-deploy.md) for how the fingerprint works and what a deployed
+program serves.
 
 ## the app
 
-[`Dev.app`] is [`Web.app`] with a development mode: in production it is the
-plain app. The pieces of the middleware list are stacked in order, the
-first outermost: the log, then the security headers (so errors get them
-too), the session and the CSRF check. The exception layer sits inside, so a
-500 passes out through all of it. Each piece has a guide of its own: the
-[sessions](web-sessions.md) and [security](web-security.md) guides explain
-what they do, and this app uses them as they come.
+[`Dev.app`] is [`Web.app`] with a development mode. In production it is
+the plain app. The middleware list runs from outermost to innermost: the
+log, the security headers (so errors get them too), the session and the
+CSRF check. The exception layer sits inside, so a 500 passes out through
+every middleware layer. The [sessions](web-sessions.md) and
+[security](web-security.md) guides explain those pieces, and this app
+uses them as provided.
 
 ```teal file=tasks.tl
 --- The tasks app: the pages and the middleware they share.
@@ -652,10 +664,10 @@ end
 
 ## the development loop
 
-`dev.tl` is a supervisor, [`Dev.supervise`]. It runs `cosmic app.tl`, looks at the files every
-300 ms and replaces the process, SIGTERM first, when one changed. A
-template compiles into a module, so a restart is what an edit to one
-needs.
+`dev.tl` runs [`Dev.supervise`]. It starts `cosmic app.tl`, checks the
+files every 300 ms and replaces the process (SIGTERM first) when a file
+changes. A template compiles into a module, so editing one requires a
+restart.
 
 ```teal file=dev.tl
 --- The development loop: restarts `app.tl` when a file changed.
@@ -675,47 +687,48 @@ return function(): integer
 end
 ```
 
-Run it with `TASKS_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())') cosmic dev.tl`.
-Because the supervisor sets `COSMIC_WEB_DEV=1` the app, built by
-[`Dev.app`], is in development mode:
+Run it with
+`TASKS_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())') cosmic dev.tl`.
+The supervisor sets `COSMIC_WEB_DEV=1`, which puts the [`Dev.app`] app
+in development mode:
 
 - It shows a fault's stack.
-- It serves `static/` from disk with `Cache-Control: no-store`. A program
-  run as `cosmic cmd/<name>/main.tl` lays its own `cmd/<name>/static/`
-  over it, as its built executable does. `app.tl` is no program's main,
-  and has no `cmd/<name>/static/`.
-- It adds a script to every page. The script reloads the browser when the
-  process is replaced, and swaps the stylesheets when only a `.css` file
-  changed. The script's tag carries the page's CSP nonce.
+- It serves `static/` from disk with `Cache-Control: no-store`. A
+  program run as `cosmic cmd/<name>/main.tl` overlays its own
+  `cmd/<name>/static/` on top of `static/`, as its built executable
+  does. `app.tl` is no program's main and has no `cmd/<name>/static/`.
+- It adds a script to every page. The script reloads the browser when
+  the process restarts, and swaps the stylesheets when only a `.css`
+  file changes. The script's tag carries the page's CSP nonce.
 
-An app that shows source paths to whoever asks serves the loopback only.
-[`Web.serve`] refuses a development app a listener elsewhere, a socket
-file (how a proxy reaches an app) and a `trusted_proxy`. The app responds
-only to `localhost`, `127.0.0.1` and `[::1]`, unless `trusted_hosts` names
-others, so a page on another site cannot reach it by a name that resolves
-to the loopback.
+An app that exposes source paths serves the loopback only. For a
+development app, [`Web.serve`] refuses a listener elsewhere, a socket
+file (how a proxy reaches an app) and a `trusted_proxy`. Unless
+`trusted_hosts` lists other hosts, the app responds only to `localhost`,
+`127.0.0.1` and `[::1]`. That stops a page on another site from reaching
+the app through a name that resolves to the loopback.
 
 ## testing
 
-[`Web.test_client`] calls the app in-process: no socket, a cookie jar that
-works like a browser's, and the same checks of a reply the server would
-make. `post` takes `form`, `json`, `body` and `content_type`, `headers`,
-`query` and `follow_redirects`. [`Web.with_client`] runs a test with the
-lifespan around it and an event loop, which a stream needs (`stream = true`
-leaves the body unread in `reply.stream`); [`Web.with_server`] serves the
-app on the loopback for what only a socket shows, such as the server's
-body limit.
+[`Web.test_client`] calls the app in-process with no socket, a
+browser-like cookie jar and the same reply checks that the server makes.
+`post` takes `form`, `json`, `body`, `content_type`, `headers`, `query`
+and `follow_redirects`. [`Web.with_client`] runs a test with the app's
+lifespan and an event loop, which a stream needs. Pass `stream = true`
+to leave the body unread in `reply.stream`. [`Web.with_server`] serves
+the app on the loopback for behavior that only a socket shows, such as
+the server's body limit.
 
-A test of the app does not read `static/`. A program that has a `cmd/`
-main takes `/static` from the executable's embedded files, and a test
-does not have them. So `Tasks.app` takes the files as `assets`, and the
-test gives it [`Assets.memory`]. [`Assets.directory`] reads a directory and
-[`Assets.embedded`] the executable's own.
+A test of the app does not read `static/`. A program with a `cmd/` main
+takes `/static` from the executable's embedded files, which a test does
+not have. `Tasks.app` accepts the files as `assets`, so the test passes
+[`Assets.memory`]. [`Assets.directory`] reads a directory, and
+[`Assets.embedded`] reads the executable's embedded files.
 
-The tests of the finished app go through a page for its tokens as a
-browser does, and check the 422 and the refusal of a post without a token.
-The session cookie is `Secure`, which a client sends back only as a
-browser on an https page: `scheme = "https"`.
+The tests of the finished app fetch a page for its tokens as a browser
+does. They also check the 422 response and the refusal of a post without
+a token. The session cookie is `Secure`, so the test client sends it
+back only when `scheme = "https"`, like a browser on an https page.
 
 ```teal file=tasks_test.tl
 local Assets = require("cosmic.web.assets")
