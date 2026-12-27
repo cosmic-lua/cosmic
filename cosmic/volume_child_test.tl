@@ -120,6 +120,38 @@ local function test_a_child_has_a_volume_that_lies_in_another(tmp: string)
   assert(ran.ok and Fs.read(tmp .. "/s/made") == "text")
 end
 
+--- A volume in memory is its process's own, and one of the disk mounted within it is still the child's.
+local function test_a_child_has_a_volume_within_one_in_memory(tmp: string)
+  local program = child(tmp)
+  local memory <close> = assert(Volume.memory())
+  assert(memory:mount(tmp .. "/m"))
+  assert(Fs.mkdirs(tmp .. "/m/a/b"))
+  assert(Fs.mkdirs(tmp .. "/m/c"))
+  assert(Fs.write(tmp .. "/m/a/secret", "the parent's"))
+  local one <close> = assert(Volume.open(tmp .. "/one.db"))
+  assert(one:mount(tmp .. "/m/a/b/one"))
+  local two <close> = assert(Volume.open(tmp .. "/two.db"))
+  assert(two:mount(tmp .. "/m/c/two"))
+  -- The way to this one is a link that only the parent has.
+  assert(Fs.mkdirs(tmp .. "/real"))
+  assert(Fs.symlink(tmp .. "/real", tmp .. "/m/link"))
+  local three <close> = assert(Volume.open(tmp .. "/three.db"))
+  assert(three:mount(tmp .. "/m/link/three"))
+  local function run(cwd: string, name: string): Child.Result
+    return assert(Child.run({ program, name }, { cwd = cwd, input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+  end
+  local root = assert(Fs.absolute(tmp))
+  for _, name in ipairs({ "../../../c/two/x", tmp .. "/m/a/b/one/y", root .. "/real/three/z", tmp .. "/m/link/three/w" }) do
+    local ran = run(tmp .. "/m/a/b/one", name)
+    assert(ran.ok and ran.stdout == "in " .. root .. "/m/a/b/one\ntext\n", name .. ": " .. tostring(ran.stdout) .. tostring(ran.stderr))
+  end
+  assert(Fs.read(tmp .. "/m/c/two/x") == "text" and Fs.read(tmp .. "/m/a/b/one/y") == "text")
+  assert(Fs.read(root .. "/real/three/z") == "text" and Fs.read(root .. "/real/three/w") == "text")
+  -- What leads there takes no file, which would be lost.
+  local lost = run("/", tmp .. "/m/a/lost")
+  assert(not lost.ok and tostring(lost.stderr):find("ead-only", 1, true) ~= nil, tostring(lost.stderr))
+end
+
 --- An output that a volume does not take is told.
 local function test_an_output_that_does_not_fit_is_told(tmp: string)
   local program = child(tmp)

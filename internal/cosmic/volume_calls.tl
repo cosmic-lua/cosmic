@@ -1398,7 +1398,7 @@ local function handed(cwd?: string): Mounts.Handed
   end
   local fields: mut {string} = { if lasting then directory or "" else "" end }
   local keys: mut {string} = {}
-  -- To mount at a name that leads through a link gives the other name too.
+  -- A mount at a name that leads through a link has two names, and is told once, by both.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
     if mount.directory ~= mount.resolved then linked[mount.resolved] = true end
@@ -1414,6 +1414,7 @@ local function handed(cwd?: string): Mounts.Handed
     -- One in memory is this process's own.
     if source ~= nil then
       fields[#fields + 1] = mount.directory
+      fields[#fields + 1] = mount.resolved
       fields[#fields + 1] = source
       fields[#fields + 1] = (if mount.files.snapshot ~= nil then tostring(mount.files.snapshot) else "" end)
       local key = mount.files.key
