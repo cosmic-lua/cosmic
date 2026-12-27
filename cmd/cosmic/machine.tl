@@ -72,13 +72,11 @@ local function live_in(file: string): (true) | (nil, Failure)
   if volume == nil then return nil, unopened end
   local mounted, why = volume:mount(HOME)
   if not mounted then return nil, why end
-  if Env.read("COSMIC_BUILD_HOME") == nil then
-    -- What is built can be made again, and is started from there: it stays out of the volume.
-    local builds, _ = Fs.cache_dir("trees", { make = false })
-    if builds ~= nil then assert(sys.setenv("COSMIC_BUILD_HOME", builds)) end
-  end
-  -- A program of the system does not see the volume, and would run beside it: the machine has its own alone.
-  assert(sys.setenv("PATH", HOME .. "/bin"))
+  -- What can be made again stays out of the volume, as the start of a program for every platform keeps a file there that
+  -- the system runs.
+  local cache, _ = Fs.program_cache_dir("cosmic", { make = false })
+  if cache ~= nil then assert(sys.setenv("XDG_CACHE_HOME", Fs.dirname(cache))) end
+  assert(sys.setenv("PATH", HOME .. "/bin:" .. (Env.read("PATH") or "")))
   assert(sys.setenv("HOME", HOME))
   assert(sys.setenv("PWD", HOME))
   local there, chdir_why, errno = sys.chdir(HOME)

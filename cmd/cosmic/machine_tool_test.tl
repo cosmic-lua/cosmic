@@ -89,12 +89,14 @@ end
 local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
   do
     local client <close> = machine(tmp, "disk.db")
-    client:ask({ id = "sh", start = { words = { "sh", "-c", "pwd; mkdir -p bin p/cmd/made; cat > p/cmd/made/main.tl; cd p && cosmic build --host cmd/made -o ~/bin" } } })
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "pwd; mkdir -p bin p/cmd/made; cat > p/cmd/made/main.tl; cd p && cosmic build --host cmd/made -o ~/bin; cd; git init r && ls -A r" } } })
     client:types("sh", 'local Fs = require("cosmic.fs")\nreturn function(): integer assert(Fs.write("wrote", "by it")) return 0 end\n')
     client:ask({ id = "sh", eof = true })
     local built = client:status("sh")
     assert(built == 0, client.said["sh:2"])
     assert(client.said["sh:1"]!:sub(1, 9) == "/machine\n")
+    -- That is `cosmic git`: the system's would write to the system's directory.
+    assert(client.said["sh:1"]!:sub(-6) == "\n.git\n", client.said["sh:1"])
   end
   assert(Fs.stat(tmp .. "/p") == nil)
   local client <close> = machine(tmp, "disk.db")
