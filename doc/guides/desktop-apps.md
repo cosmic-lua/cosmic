@@ -288,8 +288,8 @@ does not take the place of the one that runs. There is no list of rules
 for windows and no table of keys: what you want to happen is Teal.
 
 - `/dev/events` gives a line of JSON for each thing that happens. Its
-  `what` is `opened`, `closed`, `front`, `placed`, `resized`, `key`, `ended`, `file`
-  or `agent`.
+  `what` is `opened`, `closed`, `front`, `placed`, `resized`, `key`, `ended`, `file`,
+  `agent` or `selection`.
 - `/dev/keys` takes the keys that the program asks for, a name on each line:
   `ctrl+alt+left`, `alt+h`, `f5`. `alt` is Option, and `meta` is Cmd. They are the
   program's until it closes the file, and each press is an event `key`. A letter
