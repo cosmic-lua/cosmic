@@ -558,8 +558,8 @@ local class VolumeFiles
   --- Writes all of the file `id` to the empty file `fd` of the system.
   function copy(self, id: integer, fd: integer): (true) | (nil, string, integer)
     local base = id << PIECE_BITS
-    -- One statement, so what it reads is of one moment. A zero as the last byte comes first and gives the file its size: the
-    -- pieces go over it, and one that is missing is a hole.
+    -- One statement, so what it reads is of one moment. A zero as the last byte comes first, as SQLite runs the parts of a
+    -- UNION ALL in order, and gives the file its size: the pieces go over it, and one that is missing is a hole.
     local put, why = self.db:write_rows(fd,
       "SELECT size - 1, x'00' FROM file WHERE id = ?1 AND size > 0 UNION ALL SELECT (id - ?2) * ?4, bytes FROM piece WHERE id BETWEEN ?2 AND ?3",
       { id, base, base + (1 << PIECE_BITS) - 1, PIECE })

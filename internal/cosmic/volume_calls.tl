@@ -1426,7 +1426,7 @@ local LOCKED <const> = 0x1c9
 local function sweep(temporary: string)
   local found, _, _ = real.readdir(temporary)
   for name in pairs(found or {}) do
-    if name:match("^cosmic%-program%-%w+$") ~= nil then
+    if name:match("^cosmic%-program%-%w%w%w%w%w%w$") ~= nil then
       local path = temporary .. "/" .. name
       local st, _, _ = real.lstat(path)
       if st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() and (st.mode & 0x1ff) == LOCKED then
@@ -1477,7 +1477,7 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
   if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
   local temporary = Fs.temp_dir()
   local above, _, _ = place(temporary, "follow")
-  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  temporary = if above == nil or above.files ~= nil then "/tmp" else above.path end
   sweep(temporary)
   local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
   if directory == nil then return nil, "a copy in " .. temporary .. ": " .. why, errno end

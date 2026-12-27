@@ -28,7 +28,7 @@
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
 ---   parent, and the same current directory. One that lies in a volume runs from a copy on the disk, whose path it is told, and which
 ---   goes once the parent has waited for the program or closed it. Where the parent was killed, it goes with the next such start
----   after the program's end. A volume in
+---   after the program's end: the program has a descriptor more, 10 or the next that is free, which keeps the copy. A volume in
 ---   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
 ---   policy holds has no volumes, and does not start in a directory of one.

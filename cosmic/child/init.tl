@@ -4712,8 +4712,8 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     if made ~= nil then
       copy, path = made, made.path
       if made.lock ~= nil then
-        -- Past the numbers that programs use by habit.
-        local number = 99
+        -- Past those a script names, which have one digit.
+        local number = 10
         while (extra or {})[number] ~= nil do number = number + 1 end
         local more: mut {integer:integer} = { [number] = made.lock }
         for given_number, fd in pairs(extra or {}) do
