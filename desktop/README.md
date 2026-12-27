@@ -135,10 +135,10 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
 - One piece of the text in the window in front is lit, so that a remark has a place with nothing selected ([`light.js`]). A scroll moves the light: it is on the first line at the top, on the
   last at the end, and a third of the way down between them. In a text too short to scroll the wheel or a finger moves it by itself. A press has it jump there, in the size that it has, and
   a press on it takes less: the block, the line, which is a sentence in prose, the name or the word, and then the block again. The microphone and Comment take what is lit where nothing is selected;
-  Open goes by the name under the press. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
+  Open goes by the name under the press. On a phone their buttons stand at the foot of the window for whatever is lit, and else beside what was pressed. Run is not there for a line of prose. At the end of a terminal or a chat, where new text comes, nothing is lit until a scroll or a press, and a tap in a terminal is for the keyboard there.
   [`cmd/cosmic/tabos/pieces.tl`] says what the pieces are: a block is lines with none empty between them, 8 at most, a paragraph, an item of a list, a row of a table, or a command with its output.
   `open.tl` can name more, by a pattern each, take the place of these or take them away. In an editor nothing is lit: a press on what is selected there selects the next larger piece
-  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`] and [`tests/sizes.cjs`] test it.
+  ([`sizes.js`]). A page in a frame has none of this. [`tests/light.cjs`], [`tests/lightphone.cjs`] and [`tests/sizes.cjs`] test it.
 - [`marks.js`] is the pen: the button in a title bar, the one in the corner of the sky, or `open pen`. The person draws and types over a
   window or the whole desktop, and all of it is one SVG file, `marks.svg`. A mark on a window has its id as `data-window` and
   moves with it; one on its text has `data-scroll` too, and scrolls with it, but does not follow words that go to another line as the window
@@ -157,7 +157,7 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   [`tests/voice.cjs`] plays the worker, and [`tests/voice-chip.cjs`] measures the real one, by hand.
 - `cosmic agent key github` signs in by the code of cosmic's GitHub App ([`cosmic.agent.github_sign_in`]). github.com lets no page read its
   answers, so the Worker of [`sign_in/relay.tl`] passes them on; it holds no secret and keeps nothing. The token lasts 8 hours, and the tab's own program makes the next one
-  when a `git` needs it. [`tests/git.cjs`] tests this.
+  when one is needed. A program holds a word in place of it, which becomes the token on the way to api.github.com alone. [`tests/git.cjs`] tests this.
 - "Sign in with OpenRouter" in a chat with no key opens that site beside the desktop, and asks for the code it shows. The key
   made of it goes to the store as a typed one does.
 - Several agents work at once, each in a chat (`open agent`) with sessions of its own, as two programs
@@ -236,8 +236,8 @@ peer (`--origin` names this page). The relay sees only what WireGuard encrypted.
 tunnel where a peer's `AllowedIPs` holds its address, then to the exit node. The names and addresses of a tailnet that
 the tab is on go to it alone, and those of the config's `DNS` domains to the tunnel alone. A tunnel that takes most
 addresses is one for everything: while it is not up, nothing goes another way, until `cosmic wireguard down`. Not so are
-the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and `git` with a GitHub
-token: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
+the hosts of agents' models, what an agent's programs fetch from the public, which never reach the tunnel, and api.github.com with the
+sign-in: those go by the browser. The config and the token lie with the node's keys, where no program reads them.
 [`tests/wireguard.cjs`] tests it.
 
 [`_redirects`]: ../cmd/cosmic/static/desktop/_redirects
@@ -323,6 +323,7 @@ token: those go by the browser. The config and the token lie with the node's key
 [`tests/git.cjs`]: tests/git.cjs
 [`tests/layout.cjs`]: tests/layout.cjs
 [`tests/light.cjs`]: tests/light.cjs
+[`tests/lightphone.cjs`]: tests/lightphone.cjs
 [`tests/marks.cjs`]: tests/marks.cjs
 [`tests/meant.cjs`]: tests/meant.cjs
 [`tests/measure.cjs`]: tests/measure.cjs

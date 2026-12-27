@@ -156,7 +156,7 @@ local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   local remote = remote_at(run.to, url)
   if pushes and remote.github ~= nil and run.to.token == "" then
     run.complain("GitHub takes a push only with a token: " .. (if run.to.api then
-      "type `cosmic agent key github` to sign in, for the git commands of your terminal"
+      "`cosmic agent key github` signs in"
       else "set GITHUB_TOKEN (`cosmic help git` says which token)" end))
     return nil
   end
