@@ -42,6 +42,18 @@
 ---   does: `cosmic docs --json Fs.read Fs.write | cosmic sql "SELECT
 ---   symbol, line FROM docs WHERE kind = 'function'" docs=- --as ndjson`.
 ---
+--- A website:
+---
+--- - `--book` prints one JSON object that holds the documentation of this
+---   cosmic whole, and nothing of a project's. `pages` has a page for each
+---   module, guide, verb and code of the checker, by its address on a site
+---   (`docs/cosmic.csv`, `guides/sql`, `help/test`, `errors/nil_not_allowed`),
+---   and a list of each kind (`docs`). A page has a title, an `about` of one
+---   sentence and its Markdown, whose links are those addresses after a `/`.
+--- - `names` says at which address each name is, `version` which cosmic it is
+---   of, and `programs` has the examples that run in a browser, by name. The
+---   Markdown links each at `/try/<name>`.
+---
 --- What a doc is:
 ---
 --- - A doc is the run of comment lines directly above a declaration, a
@@ -82,10 +94,12 @@ local command: Flags.Command = {
     { line = "cosmic.fs", about = "a module" },
     { line = "command-line", about = "a guide" },
     { line = "read a file", about = "search by words" },
+    { line = "--book", about = "every page, as JSON" },
     { line = "skill", about = "a SKILL.md for an agent that writes cosmic programs" },
   },
   spec = {
     ["--brief"] = { about = "print a line a function (its signature and first sentence), or a line a module with no q, not the page" },
+    ["--book"] = { about = "print all of it, for every name, as one JSON object that a website can be made of" },
     ["--json"] = { about = "print one JSON object per entry found (ndjson), not the page" },
   },
 }

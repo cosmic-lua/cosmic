@@ -1,22 +1,15 @@
 --- The pages to read ([`cmd.cosmic.pages`]), as the cosmic that runs this makes them of its own database.
 
-local Array = require("cosmic.array")
-local Highlight = require("cosmic.highlight")
+local DocsBook = require("cmd.cosmic.docs_book")
 local Pages = require("cmd.cosmic.pages")
-local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
 -- The database of the tool, which the grant asks for.
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
 
-local function book_of(): Pages.Book
-  local databases = Store.databases()
-  return assert(Pages.read(Array.at(databases, #databases)))
-end
-
 --- Every address on a page, and every name, leads to a page, and to a heading that is on it.
 local function test_every_address_leads_somewhere()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local ids: mut {string: {string: boolean}} = {}
   local html: mut {string: string} = {}
   for address in pairs(book.pages) do
@@ -58,7 +51,7 @@ local function test_every_address_leads_somewhere()
 end
 
 local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local function holds(path: string, parts: {string})
     local file = assert(Pages.file(book, path), path)
     for _, part in ipairs(parts) do
@@ -78,15 +71,11 @@ local function test_a_module_a_code_a_guide_and_a_verb_have_a_page()
   -- The value of an enum may have a dot in it.
   holds("docs/cosmic.archive.md", { '- `"tar.gz"`', '- `"zip"`' })
   assert(book.pages["errors/any_use"]!.markdown:find("[`cosmic.shape`](/docs/cosmic.shape)", 1, true) ~= nil)
-  assert(book.names["Flags.Spool"] == "docs/cosmic.flags#Spool", "another name of a type leads to the type")
-  assert(book.names["Csv.Options.delimiter"] == "docs/cosmic.csv#Csv.Options")
-  assert(book.names["Csv.decode"] == "docs/cosmic.csv#Csv.decode" and book.names["csv"] == "docs/cosmic.csv")
-  assert(book.names["nil_not_allowed"] == "errors/nil_not_allowed" and book.names["cosmic test"] == "help/test")
 end
 
 --- The program of an example has an address, and a link beside it that opens it, but for one that no browser runs.
 local function test_an_example_can_be_tried()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local program = assert(Pages.found(book, "try/cosmic.csv.decode.txt"))
   assert(program.data:find('^local Csv = require%("cosmic.csv"%)\n\nlocal records') ~= nil, program.data)
   local text = book.pages["docs/cosmic.csv"]!.markdown
@@ -97,7 +86,7 @@ end
 
 --- A name with no page is answered with the list of its kind, and any other path is not of the pages.
 local function test_a_name_with_no_page()
-  local book = book_of()
+  local book = assert(DocsBook.own())
   local list = assert(Pages.found(book, "docs/Csv.decode"))
   assert(list.lost == true and list.data == assert(Pages.found(book, "docs")).data)
   assert(assert(Pages.found(book, "docs/cosmic.csv")).lost == nil)
@@ -107,34 +96,5 @@ local function test_a_name_with_no_page()
   for _, path in ipairs({ "", "docsx", "doc/x", "app.js", "guide.md", "your/docs", "try/x" }) do
     assert(not Pages.holds(path), path)
     assert(Pages.found(book, path) == nil, path)
-  end
-end
-
---- A program of a page is what its example runs: each string and comment of more than one line is as it is there.
-local function test_an_example_keeps_its_strings()
-  local databases = Store.databases()
-  local rows = assert(Array.at(databases, #databases):rows("SELECT module, name, source FROM examples"))
-  local book, several = book_of(), 0
-  for _, row in ipairs(rows) do
-    local page = book.pages["docs/" .. row:text(1)]
-    if page ~= nil then
-      local source = row:text(3)
-      for _, span in ipairs(Highlight.spans(source, "teal")) do
-        local held = source:sub(span.offset, span.offset + span.length - 1)
-        if held:find("\n", 1, true) ~= nil then
-          several = several + 1
-          assert(page.markdown:find(held, 1, true) ~= nil, row:text(1) .. " " .. row:text(2) .. " has not:\n" .. held)
-        end
-      end
-    end
-  end
-  assert(several > 10, "some examples have such strings: " .. tostring(several))
-end
-
---- What a list says of a page ends with a sentence, not with a dot in its code.
-local function test_a_page_is_told_in_a_sentence()
-  for address, page in pairs(book_of().pages) do
-    local _, marks = page.about:gsub("`", "")
-    assert(marks % 2 == 0, address .. ": " .. page.about)
   end
 end

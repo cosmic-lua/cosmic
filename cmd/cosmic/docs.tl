@@ -3,6 +3,8 @@
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
 local String = require("cosmic.string")
+local type Flags = require("cosmic.flags")
+local type Json = require("cosmic.json")
 local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
 local logger = require("internal.build.logger")
@@ -39,6 +41,26 @@ function docs_verb.stale_note(verb: string, built: boolean, trouble: string, sou
   return from .. " (" .. why .. ")"
 end
 
+--- `cosmic docs --book`: prints [`DocsBook.read`] of this cosmic as one line of JSON.
+local function printed_book(parsed: Flags.Parsed): integer
+  local bare = require("internal.build.bare")
+  local function complain(line: string) log:complain("docs: " .. line) end
+  if #parsed.words > 0 or parsed.set["--json"] == true or parsed.set["--brief"] == true then
+    return require("cosmic.flags").refuser(require("cmd.cosmic.help.docs"), "cosmic docs", complain)("--book prints every page, and takes nothing else")
+  end
+  -- It loads the help of every verb, which no other use of this module is to pay for.
+  local book, why = require("cmd.cosmic.docs_book").own()
+  if book == nil then
+    complain(tostring(why))
+    return bare.undone
+  end
+  local pages: mut {string: Json.Value} = {}
+  for address, page in pairs(book.pages) do
+    pages[address] = { title = page.title, about = page.about, markdown = page.markdown }
+  end
+  return bare.print_json(bare.out, complain, { version = book.version, names = book.names, programs = book.programs, pages = pages })
+end
+
 --- `cosmic docs <words...>`: prints what [`Doc.answer`] says of the
 --- words, then its summary on stderr; fails when a word finds nothing.
 --- With `--json` it prints [`Doc.records`] instead.
@@ -48,6 +70,7 @@ local function run(read: verb_spec.Read): integer
   if exit ~= nil then
     return exit
   end
+  if parsed.set["--book"] == true then return printed_book(parsed) end
   local built, build_trouble = require("internal.build.rebuild").here("docs")
   local started = Clock.monotonic_ns()
   local sources = docs.databases()
@@ -94,7 +117,7 @@ docs_verb.spec = {
   name = "docs",
   summarizes_failure = true,
   guide = "looking up a symbol and where it is used",
-  tests = { "internal.build.docs_test" },
+  tests = { "internal.build.docs_test", "cmd.cosmic.docs_book_tool_test" },
   parsed = run,
   bare = false,
   reads = true,
