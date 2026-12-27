@@ -73,10 +73,10 @@ const fs=require('fs'),{start}=require('./agent.cjs');
     await put('later.txt','abc');await wait(500);
     await wait(500);const [ms,seen]=await p.evaluate(()=>{const began=performance.now();tab.open('files');const w=tab.desk.windows().find(w=>w.name==='Files');return [performance.now()-began,w.body.innerText];});
     ok('it shows at once, as the files are now',/later\.txt/.test(seen),seen);console.log(`one that runs already shows after ${ms.toFixed(0)} ms`);
-    await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D"'));await wait(3500);ok('the person\'s own is not run before they open it',await ready()===0,await ready());
-    await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);
+    await w.locator('.close').click();await there();await wait(500);await put('apps/files.tl',was.replace('title = "Files"','title = "D", key = function(_: string) end'));await wait(3500);ok('the person\'s own runs before too',await until(ready,x=>x===1)===1,await ready());
+    await type('open files');ok('and is the one that opens',await until(()=>window(/^D$/).count(),x=>x===1)===1);ok('and has the keys',await until(()=>window(/^D$/).evaluate(x=>x.contains(document.activeElement)),x=>x));
   }
-  // The machines, which what the tab knows stands in for here. The desktop's own window runs its commands, and nobody else's does.
+  // The machines, which what the tab knows stands in for here. It runs its commands, and so does the person's own.
   const m=window(/^Machines$/),ran=want=>until(()=>p.evaluate(()=>self.went.join('|')),x=>want.test(x)),told=async want=>{await p.evaluate(()=>tab.open('log'));return until(()=>window(/^Log$/).textContent(),x=>want.test(x));};
   const shown=want=>until(()=>m.locator('.app').textContent().catch(()=>''),x=>want.test(x)),again=async()=>{if(phone)await p.evaluate(()=>tab.open('machines'));};
   await p.evaluate(()=>{self.went=[];const line=tab.front().constructor.prototype,{enter}=line;line.enter=function(line){if(/^cosmic tail/.test(line))self.went.push(line);else return enter.call(this,line);};});
@@ -85,7 +85,7 @@ const fs=require('fs'),{start}=require('./agent.cjs');
    tab.desk.machines=async()=>({joined:true,exit:'',machines:[one('nas'),one('away',{online:false,open:''}),one('out',{exit:'offered',line:'cosmic tailscale up --exit-node=out'}),{name:'odd',about:'a site of the tailnet',online:true,exit:'',line:'',open:''}]});tab.open('machines');});
   const seeing=await shown(/nas/);await shot('machines');ok('the machines show, at once',/nas100\.64\.0\.7  linux  meOpenaway.*Use as exit.*odda site of the tailnet/.test(seeing),seeing);
   await m.getByRole('button',{name:'Use as exit'}).click();ok('a press takes the exit node',/exit-node=out$/.test(await ran(/exit/)),await ran(/exit/));
-  await again();await m.getByRole('button',{name:'Open'}).first().click();ok('its site opens, and nobody is asked',/nas/.test(await until(()=>p.locator('.window.front .tools input').inputValue().catch(()=>''),x=>/nas/.test(x)))&&await p.locator('#ask').isHidden());
+  await again();await m.getByRole('button',{name:'Open'}).first().click();await p.click('#ask .yes[aria-disabled=false]');ok('its site opens, once the person lets it',/nas/.test(await until(()=>p.locator('.window.front .tools input').inputValue().catch(()=>''),x=>/nas/.test(x)))&&await p.locator('#ask').isHidden());
   // Off the tailnet the exit node stays until a press ends it, which shows before the next look of the window's own.
   const off=exit=>p.evaluate(exit=>{tab.desk.machines=async()=>({joined:false,exit,machines:[]});},exit);
   await off('out');await p.evaluate(()=>tab.open('machines'));await shown(/^outthe exit node/);await off('');const pressed=Date.now();await m.getByRole('button',{name:'Stop as exit'}).click();
@@ -93,9 +93,9 @@ const fs=require('fs'),{start}=require('./agent.cjs');
   await p.evaluate(()=>{tab.desk.machines=async()=>({joined:true,exit:'',machines:[{name:'out',online:true,open:'',exit:'offered',line:'cosmic tailscale up --exit-node=out'}]});});
   await put('apps/machines.tl',fs.readFileSync(require('path').join(__dirname,'../apps/machines.tl'),'utf8').replace('title = "Machines"','title = "M2"'));
   const mine=window(/^M2$/);await until(()=>mine.count(),x=>x===1);if(phone)await p.evaluate(()=>tab.open('machines'));await mine.getByRole('button',{name:'Use as exit'}).click();
-  ok("the person's own runs no command, and says so",/type cosmic tailscale up --exit-node=out in a terminal/.test(await told(/in a terminal/))&&await p.evaluate(()=>self.went.length)===2,await p.evaluate(()=>self.went));
+  await until(()=>p.evaluate(()=>self.went.length),x=>x===3);ok("the person's own runs it too",await p.evaluate(()=>self.went.length)===3,await p.evaluate(()=>self.went));
   // The log is one too: a new line shows at once, above the others, and an agent reads the same.
-  await p.evaluate(()=>{tab.open('log');});const l=window(/^Log$/);await shows(l,/in a terminal/);const at=Date.now();await p.evaluate(()=>tab.kernel.hand().act('app',{name:'log'}));
+  await p.evaluate(()=>{tab.open('log');});const l=window(/^Log$/);await l.waitFor();const at=Date.now();await p.evaluate(()=>tab.kernel.hand().act('app',{name:'log'}));
   const top=await until(()=>l.locator('.ui-text').first().textContent(),x=>/read the app log/.test(x));ok('a new line of the log shows at once',/read the app log/.test(top)&&Date.now()-at<30000,[top,Date.now()-at]);
   const logged=await p.evaluate(async()=>(await tab.kernel.hand().act('log',{})).lines.at(-1));ok('an agent reads the log',/\d/.test(logged.at)&&/read the app log/.test(logged.text),logged);await shot('log');
   console.log(n+' checks');await ctx.close();process.exit();

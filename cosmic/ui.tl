@@ -590,6 +590,9 @@ local opened: mut {Opened} = {}
 
 --- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
 --- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
+--- It also takes what the desktop's own apps do: `cosmic tailscale up`, with `--exit-node=NAME` or not; `exit:`, which leaves the exit node; `run:`,
+--- which runs the file of its window; `key:openrouter`, which has the person type a key; `undo:FILE`; and, for the chat that the app
+--- follows, `judged:N` and `unnote:ID`.
 function Ui.open(what: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
 end

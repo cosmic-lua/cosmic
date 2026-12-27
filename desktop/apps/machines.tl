@@ -1,6 +1,5 @@
 --- The machines of your tailnet. This window is the desktop's own; as apps/machines.tl among your files it is yours, and yours is
---- what `open machines` shows: type `edit apps/machines.tl`, change it, and save. Remove that file, and this one is back. The commands that
---- this one runs with [`Ui.open`] are for the desktop's own window alone: yours says in the log what to type.
+--- what `open machines` shows: type `edit apps/machines.tl`, change it, and save. Remove that file, and this one is back.
 local Json = require("cosmic.json")
 local Ui = require("cosmic.ui")
 
