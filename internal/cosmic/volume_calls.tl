@@ -1455,8 +1455,11 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
   if at == nil then return nil, "", 0 end
   local files, node = at.files, at.node
   if files == nil then
-    -- A link of a volume may lead out of it, which the system cannot follow.
-    if lies_within(whole:match("^(.*)/[^/]*$") or ".") then
+    -- The way there may lead through a volume, which the system cannot follow, or finds something else by.
+    local seen, _, _ = real.stat(whole)
+    local meant, _, _ = real.stat(at.path)
+    local same_file = seen ~= nil and meant ~= nil and seen.ino == meant.ino and seen.dev == meant.dev
+    if not same_file or (path:byte(1) ~= 47 and lies_within(cwd)) then
       return { path = at.path, remove = nil }
     end
     return nil, "", 0
