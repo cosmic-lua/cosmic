@@ -1,4 +1,5 @@
 #include "sqlite.h"
+#include "sealed_vfs.h"
 #include "volume_vfs.h"
 
 #include <ctype.h>
@@ -24,6 +25,8 @@
 #include "vector.h"
 
 #define HANDLE_TYPE "cosmic.sqlite.handle"
+/* What a connection opened with a key holds until it closes. */
+#define SEALER_KEY "cosmic.sealer"
 #define STATEMENT_TYPE "cosmic.sqlite.statement"
 #define NULL_KEY "cosmic.sqlite.NULL"
 
@@ -945,6 +948,9 @@ static int sqlite_open_result (lua_State *L) {
   int immutable = lua_toboolean(L, 3);
   int create = lua_isnoneornil(L, 4) || lua_toboolean(L, 4);
   int defensive = lua_isnoneornil(L, 5) || lua_toboolean(L, 5);
+  size_t key_len = 0;
+  const char *key = luaL_optlstring(L, 6, NULL, &key_len);
+  luaL_argcheck(L, key == NULL || key_len == COSMIC_SEAL_KEY, 6, "a key is 32 bytes");
   if (writable && immutable) {
     return luaL_error(L, "sqlite: a database cannot be both writable and immutable");
   }
@@ -974,7 +980,24 @@ static int sqlite_open_result (lua_State *L) {
    * lies past that header, where only core/vfs.c's offset reaches it.
    * TODO: refuse it here too, through the same check, if a portable
    * artifact ever begins with its database. */
-  int rc = sqlite3_open_v2(name, &h->db, flags, NULL);
+  struct cosmic_sealer *sealer = NULL;
+  if (key != NULL) {
+    sealer = cosmic_sealer_new((const uint8_t *)key, NULL);
+    if (sealer == NULL) return luaL_error(L, "sqlite: out of memory");
+  }
+  int rc = sqlite3_open_v2(name, &h->db, flags, sealer != NULL ? cosmic_sealer_name(sealer) : NULL);
+  /* Only the look for a sealed head fails an open so. */
+  const char *why = sealer == NULL && rc == SQLITE_NOTADB ? "the database is encrypted, and no key was given" : NULL;
+  if (sealer != NULL) {
+    if (cosmic_sealer_refusal(sealer) == COSMIC_SEALED_OTHER_KEY) why = "the database is encrypted with another key";
+    if (cosmic_sealer_refusal(sealer) == COSMIC_SEALED_PLAIN) why = "the file is not an encrypted database, and a key was given";
+    /* The connection lets go of it as it closes, and SQLite at once where it
+     * cannot keep it. */
+    if (h->db == NULL) cosmic_sealer_release(sealer);
+    else if (sqlite3_set_clientdata(h->db, SEALER_KEY, sealer, cosmic_sealer_release) != SQLITE_OK && rc == SQLITE_OK)
+      rc = SQLITE_NOMEM;
+    if (rc == SQLITE_OK) rc = cosmic_sealed_room(h->db, true);
+  }
   /* SQLite opens any file, and refuses one that is no database at its first
    * read. The read is made here for a file that looks like none, with no
    * busy handler yet, so it waits at no lock; what else it meets is left
@@ -994,7 +1017,11 @@ static int sqlite_open_result (lua_State *L) {
   if (rc == SQLITE_OK) rc = cosmic_sqlite_functions(h->db);
   if (rc == SQLITE_OK && !defensive)
     rc = sqlite3_db_config(h->db, SQLITE_DBCONFIG_DEFENSIVE, 0, (int *)NULL);
-  push_outcome(L, h->db, rc, NULL, 1);
+  push_outcome(L, why != NULL ? NULL : h->db, rc, NULL, 1);
+  if (why != NULL) {
+    lua_pushstring(L, why);
+    lua_setfield(L, -2, "reason");
+  }
   if (rc == SQLITE_OK) {
     lua_pushvalue(L, handle_index);
     lua_setfield(L, -2, "handle");
@@ -1958,10 +1985,28 @@ static void push_row (lua_State *L, struct statement *s, int metatable) {
   lua_setmetatable(L, -2);
 }
 
+/* Steps `s`, a `VACUUM INTO`, so that its copy is sealed under `key`.
+ * SQLite opens the copy by the VFS that has the name of the connection's own,
+ * so for this one step the key's has that name. */
+static int step_sealed (struct statement *s, const uint8_t *key) {
+  sqlite3_vfs *own = NULL;
+  int rc = sqlite3_file_control(s->db, "main", SQLITE_FCNTL_VFS_POINTER, (void *)&own);
+  if (rc != SQLITE_OK) return rc;
+  struct cosmic_sealer *sealer = cosmic_sealer_new(key, own->zName);
+  if (sealer == NULL) return SQLITE_NOMEM;
+  bool plain = sqlite3_get_clientdata(s->db, SEALER_KEY) == NULL;
+  if (plain) rc = cosmic_sealed_room(s->db, true);
+  if (rc == SQLITE_OK) rc = sqlite3_step(s->stmt);
+  if (plain) (void)cosmic_sealed_room(s->db, false);
+  cosmic_sealer_release(sealer);
+  return rc;
+}
+
 /* Steps `s` once, in a call that has begun its wait: SQLITE_ROW or
  * SQLITE_DONE, with nothing pushed or allocated, or any other code, with
- * the failure pushed as push_outcome makes it. */
-static int stepped (lua_State *L, struct statement *s) {
+ * the failure pushed as push_outcome makes it. `key` is NULL but for a copy
+ * to seal ([`step_sealed`]). */
+static int stepped (lua_State *L, struct statement *s, const uint8_t *key) {
   struct handle *h = s->owner;
   if (s->rowed || !s->parkable) h->parks = false;
   /* A step on in a run's rows starts no transaction and waits for none. */
@@ -1969,7 +2014,7 @@ static int stepped (lua_State *L, struct statement *s) {
     push_outcome(L, NULL, SQLITE_BUSY, h, 0);
     return SQLITE_BUSY;
   }
-  int rc = sqlite3_step(s->stmt);
+  int rc = key != NULL ? step_sealed(s, key) : sqlite3_step(s->stmt);
   settle(h, s, rc);
   if (rc == SQLITE_ROW) {
     s->rowed = true;
@@ -1981,13 +2026,16 @@ static int stepped (lua_State *L, struct statement *s) {
   return rc;
 }
 
-/* step_result(blocks): "row" or "done", with nothing allocated, or the
- * failure as push_outcome makes it. */
+/* step_result(blocks, key): "row" or "done", with nothing allocated, or the
+ * failure as push_outcome makes it. `key` seals the copy of a `VACUUM INTO`. */
 static int statement_step_result (lua_State *L) {
   struct statement *s = checked_statement(L);
-  lua_settop(L, 2);
+  lua_settop(L, 3);
+  size_t length = 0;
+  const char *key = luaL_optlstring(L, 3, NULL, &length);
+  luaL_argcheck(L, key == NULL || length == COSMIC_SEAL_KEY, 3, "a key is 32 bytes");
   begin_parkable_wait(L, s->owner, 2);
-  int rc = stepped(L, s);
+  int rc = stepped(L, s, (const uint8_t *)key);
   if (rc == SQLITE_ROW || rc == SQLITE_DONE)
     lua_pushvalue(L, lua_upvalueindex(rc == SQLITE_ROW ? 6 : 7));
   return 1;
@@ -2000,7 +2048,7 @@ static int statement_step_row (lua_State *L) {
   lua_settop(L, 3);
   luaL_checktype(L, 3, LUA_TTABLE);
   begin_parkable_wait(L, s->owner, 2);
-  int rc = stepped(L, s);
+  int rc = stepped(L, s, NULL);
   if (rc == SQLITE_ROW) {
     lua_pushvalue(L, lua_upvalueindex(6));
     push_row(L, s, 3);
@@ -2026,7 +2074,7 @@ static int statement_rows_result (lua_State *L) {
   begin_parkable_wait(L, s->owner, 2);
   lua_Integer n = 0;
   int rc;
-  while ((rc = stepped(L, s)) == SQLITE_ROW) {
+  while ((rc = stepped(L, s, NULL)) == SQLITE_ROW) {
     push_row(L, s, 3);
     lua_rawseti(L, 5, ++n);
     /* The first step may have met a lock and gone on without it: left
@@ -2146,6 +2194,7 @@ static const luaL_Reg module[] = {
 
 int cosmic_open_sqlite (lua_State *L) {
   sqlite3_initialize();
+  cosmic_sealed_watch();
   make_type(L, HANDLE_TYPE, handle_methods, handle_gc, &handle_key);
   make_type(L, STATEMENT_TYPE, statement_methods, statement_finalize, &statement_key);
   luaL_newlib(L, module);
