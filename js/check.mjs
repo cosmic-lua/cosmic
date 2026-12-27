@@ -182,6 +182,9 @@ const tests = {
     const mine = new Error('mine'), uncaught = new Promise(done => process.once('uncaughtException', done));
     await Net.with_loopback(() => { throw mine; }, async port => { const conn = await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await conn.read(); await conn.close(); });
     assert.equal(await uncaught, mine); assert.equal(Codec.hex('a'), '61');
+    // The server ends while the function has not.
+    await Net.with_loopback(() => new Promise(() => {}), async port => { await Net.dial('127.0.0.1', port, {timeout_ns: 5e9}); await after(5); }); assert.equal(Codec.hex('a'), '61');
+    for (const thrown of [0, null]) await assert.rejects(Http.get('http://peer/', {timeout_ns: 5e9, dial: () => { throw thrown; }}), error => 'cause' in error && error.cause === thrown);
   },
   async 'the functions of the page that nothing holds are let go'() {
     v8.setFlagsFromString('--expose-gc'); let held = 0; const gc = vm.runInNewContext('gc'), count = new FinalizationRegistry(() => { held--; });

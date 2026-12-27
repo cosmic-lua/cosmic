@@ -217,6 +217,7 @@ local WITHOUT <const>: {string: string} = {
   ["Stream.Lines:each"] = "it ends in the same way after the last line and at a failure: `next` raises",
   ["Net.listener_from"] = "a page has no descriptors", ["Net.receive_listeners"] = "a page has no descriptors",
   ["Tailnet.Node:dial_duplex"] = "its reads wait, and those of `cosmic.stream` give no promise: `dial` does the same",
+  ["Tailnet.Options.sock"] = "a page can make none",
   ["Stream.from_fd"] = "a page has no descriptors", ["Stream.to_fd"] = "a page has no descriptors",
   ["Sqlite.Query:each"] = "it ends in the same way after the last row and at a failure: `next` raises",
   ["Json.decode"] = NULLS, ["Json.decode_object"] = NULLS, ["Json.decode_array"] = NULLS, ["Json.decode_lines"] = NULLS, ["Json.line_reader"] = NULLS,
@@ -728,7 +729,10 @@ local function resolve_declared(reader: Reader, declared: Declared): (Type) | (n
   for _, member in ipairs(node.members) do
     if member.kind == "FieldDecl" then
       local of, why = Forms.resolve(reader, member.type, declared.source, declared)
-      if of ~= nil then
+      local without = WITHOUT[full .. "." .. member.name.name]
+      if without ~= nil then
+        reader.left[#reader.left + 1] = { name = full .. "." .. member.name.name, why = without }
+      elseif of ~= nil then
         local field: Field = { name = member.name.name, type = if member.omittable then optional(reader, of, false) else of end, doc = words(member.doc) }
         fields[#fields + 1] = field
       elseif member.omittable then

@@ -128,9 +128,10 @@ function Answer.lent(id: integer): Answer.Lent
   return lent
 end
 
---- Calls the function `lent` of JavaScript with what `given` holds, and gives what reads its answer. Raises what it threw.
+--- Calls the function `lent` of JavaScript with what `given` holds, and gives what reads its answer. Raises what it threw. `tells` is of one that
+--- gives nothing.
 --- @entry the glue that [`js.glue`] writes
-function Answer.ask(lent: Answer.Lent, given: {string}): Wire.Reader
+function Answer.ask(lent: Answer.Lent, given: {string}, tells: boolean): Wire.Reader
   -- Asked before the call is sent, as nothing would then wait for its answer.
   if not Poll.in_task() then
     error("a function of JavaScript cannot be called from here")
@@ -154,7 +155,13 @@ function Answer.ask(lent: Answer.Lent, given: {string}): Wire.Reader
       Messages.take(text)
     else
       local ok, why = one.arrived:wait()
-      if ok == nil then error(tostring(why), 0) end
+      if ok == nil then
+        -- A task of the library that was only telling the page something, as a node that closes: what it raised, nobody would take.
+        if tells and calling[coroutine.running()] == nil then
+          return Wire.reader(string.pack("<I4", 0))
+        end
+        error(tostring(why), 0)
+      end
     end
   end
 end

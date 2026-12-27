@@ -7,7 +7,7 @@ const INTEGRITY = '@INTEGRITY@', GIVEN = 0xFFFFFFFF, WAITS = 2 ** 31, MOST = 1 <
 
 /** Why cosmic refused: `kind` as a Failure of cosmic has it, or `raised` for a mistake of the caller. */
 export class CosmicError extends Error {
-  constructor(message, kind, call, cause) { super(message, cause && {cause}); Object.assign(this, {name: 'CosmicError', kind, call}); }
+  constructor(message, kind, call, how) { super(message, how); Object.assign(this, {name: 'CosmicError', kind, call}); }
 }
 
 // What a call sends grows here, for each call anew: a getter or an iterator of the caller may itself call cosmic.
@@ -285,9 +285,9 @@ function lend(all) {
       if (broken) throw broken;
       let words = 'a function of the page threw';
       try { words = lenient.decode(encoder.encode(String(error?.message ?? error).slice(0, 500))) || words; } catch { /* It has no words. */ }
-      if (by) by.thrown = {error, words};
       // A task of the library called it, as to log: no call would throw this, and it would end the program.
       if (of === 0 && one?.gives.length === 0) { queueMicrotask(() => { throw error; }); post(message(GIVEN, () => { put.count(id); put.byte(0); })); return; }
+      if (by) by.thrown = {error, words};
       sent = message(GIVEN, () => { put.count(id); put.byte(1); put.text(words); });
     }
     post(sent);
@@ -346,8 +346,8 @@ function given(all, one, gives) {
   } finally { if (!holds) for (const id of mine) lent.delete(id); }
   const words = lenient.decode(all.subarray(9)), cut = words.indexOf('\0');
   // What the page threw goes on to whoever made the call: as it was, or as the cause of what cosmic made of it.
-  const thrown = one.thrown && words.includes(one.thrown.words) ? one.thrown.error : undefined;
-  if (all[4] === 2 && thrown !== undefined) throw thrown;
+  const thrown = one.thrown && words.includes(one.thrown.words) ? {cause: one.thrown.error} : undefined;
+  if (all[4] === 2 && thrown) throw thrown.cause;
   throw all[4] === 1 ? new CosmicError(words.slice(cut + 1), words.slice(0, cut), name, thrown) : new CosmicError(words.split('\n')[0].replace(/^\S+:\d+: /, ''), 'raised', name);
 }
 /** What puts the arguments of a call, and notes the functions that it lends: one that the page calls from within another has its own. */
@@ -369,7 +369,11 @@ export async function wait(number, name, takes, gives, values) {
   let all;
   try {
     all = await new Promise((over, fail) => { Object.assign(one, {over, fail}); send(number + WAITS, puts(takes, values, one), one); drive(); });
-  } finally { if (!all) for (const id of one.mine) lent.delete(id); }
+  } finally {
+    // The functions that it was given know it, and may be there for long.
+    one.values = one.over = one.fail = undefined;
+    if (!all) for (const id of one.mine) lent.delete(id);
+  }
   return given(all, one, gives);
 }
 

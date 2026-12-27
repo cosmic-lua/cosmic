@@ -28,7 +28,7 @@ const signature = key.sign('message');
 - a function of the page may be given where cosmic takes one, and may itself call
   cosmic. it may be async where the call that takes it gives a promise. what it throws
   comes out of the call as it was, or as the `cause` of the error where cosmic says what failed by it.
-  where no call waits for it, as for `log` of a node, it is an uncaught error of the page.
+  where no call waits for it, as for `log` of a node or `serve` of [`Net.with_loopback`], it is an uncaught error of the page.
 - a direct call that has to wait, as for the rest of a response that [`Stream.read_all`]
   is given, throws. the response's own `read` gives a promise.
 - one import works in a page or in a worker, each with a cosmic of its own.
@@ -98,5 +98,6 @@ and whose CORS policy lets every site read it.
 [`js/page.tl`]: page.tl
 [`js/publish.tl`]: publish.tl
 [`js/types.tl`]: types.tl
+[`Net.with_loopback`]: ../cosmic/net.tl
 [`Stream.lines`]: ../cosmic/stream.tl
 [`Stream.read_all`]: ../cosmic/stream.tl

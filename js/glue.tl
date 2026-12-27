@@ -124,7 +124,7 @@ local function read_function(lines: mut {string}, t: Types.Type)
     for i, param in ipairs(calls.params) do
       writes(lines, param.type, ("p%d"):format(i), "    ", "given")
     end
-    add("    local back = Answer.ask(lent, given)")
+    add(("    local back = Answer.ask(lent, given, %s)"):format(tostring(#calls.results == 0)))
     for i, result in ipairs(calls.results) do
       add(("    local v%d = %s"):format(i, reads(result, "back")))
     end
