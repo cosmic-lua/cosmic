@@ -51,7 +51,7 @@ local record Auth
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
   --- The variables that hold a secret of the agent's: the API's
-  --- credentials, OpenAI's key, OpenRouter's and GitHub's token.
+  --- credentials, the keys of OpenAI, OpenRouter and Google, and GitHub's token.
   SECRETS: {string}
 
   --- What [`Auth.hand`] hands a child: its environment without the secrets, and the descriptor that holds them.
@@ -73,7 +73,7 @@ Auth.KEYS_VARIABLE = "COSMIC_AGENT_KEYS_FD"
 Auth.KEYS_FD = 200
 
 Auth.SECRETS = { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_IDENTITY_TOKEN", "OPENAI_API_KEY",
-  "OPENROUTER_API_KEY", "GITHUB_TOKEN" }
+  "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN" }
 
 Auth.now_ns = Clock.now_ns
 
@@ -126,14 +126,14 @@ local function fixed(headers: {string: string}): Auth.Sign
   end
 end
 
---- What signs requests with the key in `variable`, sent as a bearer token; nil and why where `env` reads none. `docs` is
---- the module that says more.
-function Auth.bearer(env: function(string): string?, variable: string, docs: string): (Auth.Sign) | (nil, Failure)
+--- What signs requests with the key in `variable`, sent alone in `header`, or with none as a bearer token; nil and why
+--- where `env` reads none. `docs` is the module that says more.
+function Auth.keyed(env: function(string): string?, variable: string, docs: string, header?: string): (Auth.Sign) | (nil, Failure)
   local key = env(variable)
   if key == nil or key == "" then
     return nil, Failure.new("no credential: set " .. variable .. " (cosmic docs " .. docs .. ")")
   end
-  return fixed({ authorization = "Bearer " .. key })
+  return fixed(if header ~= nil then { [header] = key } else { authorization = "Bearer " .. key } end)
 end
 
 --- The headers of a JSON request that `signed`, what a [`Auth.Sign`] gave, signs: a table of its own.

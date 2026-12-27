@@ -132,7 +132,7 @@ end
 Anthropic.provider = {
   name = "anthropic",
   base_url = "https://api.anthropic.com",
-  path = "/v1/messages",
+  path = function(_: string): string return "/v1/messages" end,
   betas = BETAS,
   warms = true,
   diagnoses = true,

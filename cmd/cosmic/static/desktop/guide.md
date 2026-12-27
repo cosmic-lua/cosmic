@@ -211,7 +211,7 @@ grep -l '"online":true' /net/peers/*/status
 cat /net/listen/8000
 ```
 
-Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
+Set a key of OpenRouter, or `anthropic`, `openai` or `gemini` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
 cosmic agent key openrouter

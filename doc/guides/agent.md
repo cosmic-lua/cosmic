@@ -55,8 +55,8 @@ export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 Or let the agent keep it: `cosmic agent key anthropic` asks for the key,
 does not show it, and writes it to a file that you alone can read and that
 the agent's sandboxed tools cannot. `cosmic agent key` says which keys are set, and
-`cosmic agent key anthropic --clear` forgets one. It takes `openai` and
-`openrouter` too. `cosmic agent key github` signs in to GitHub with a
+`cosmic agent key anthropic --clear` forgets one. It takes `openai`,
+`gemini` and `openrouter` too. `cosmic agent key github` signs in to GitHub with a
 code, so that the agent can push branches and open pull requests as you where
 cosmic's GitHub App is installed; `--app ID` takes an App of yours instead, by
 its client id, with device flow on. A key in the
@@ -65,7 +65,7 @@ key, the agent stops before it sends anything, and exits 5:
 
 ```text
 $ cosmic agent ask 'hi'
-cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth); or OPENAI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key
+cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables (cosmic docs cosmic.agent.auth); or OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY; or keep a key with cosmic agent key
 ```
 
 `cosmic docs cosmic.agent.auth` lists the other ways to sign in: an
@@ -81,6 +81,16 @@ export OPENAI_API_KEY="$(cat ~/.config/openai/key)"
 cosmic agent ask --model luna 'hi'
 ```
 
+To use Google's Gemini models, make a key at
+https://aistudio.google.com/apikey and export it as `GEMINI_API_KEY`.
+`--model` is `carbon`, `neon`, `helium` (the default there) or `lite`, or
+a full name:
+
+```text
+export GEMINI_API_KEY="$(cat ~/.config/gemini/key)"
+cosmic agent ask --model lite 'hi'
+```
+
 To use OpenRouter, make a key at https://openrouter.ai/keys,
 export it as `OPENROUTER_API_KEY`, and name a model with its maker and name:
 
@@ -90,9 +100,9 @@ cosmic agent ask --model anthropic/claude-haiku-5.5 'hi'
 ```
 
 The model's name selects the provider: one with a slash is OpenRouter's.
-`--provider anthropic|openai|openrouter` or `COSMIC_AGENT_PROVIDER` sets
-it outright. With no model named, the first of Anthropic, OpenAI and
-OpenRouter whose key is set answers, and a line says which. Each key goes to its
+`--provider anthropic|openai|gemini|openrouter` or `COSMIC_AGENT_PROVIDER` sets
+it outright. With no model named, the first of Anthropic, OpenAI, Google
+and OpenRouter whose key is set answers, and a line says which. Each key goes to its
 own provider alone.
 
 To ask another model from now on, choose it by a name that `--model` takes. With no

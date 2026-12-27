@@ -196,7 +196,7 @@ local STEPS <const>: {Step} = {
   { name = "guide", door = true, words = "All of this is one file, and it runs on your computer, too.", line = "open guide home", by = { "^open guide" } },
   { name = "git", door = true, words = "What others wrote can live here, too. You can send it back changed.", line = "git clone https://github.com/octocat/Hello-World",
     by = { "^git clone", "^cosmic git clone" }, after = "It is yours to change. cd goes in, and git diff shows what you did." },
-  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic or OpenAI.", line = "cosmic agent key openrouter", by = { "^cosmic agent key %l" },
+  { name = "agent", door = true, words = "Someone here writes programs: an AI agent. They work with a key of yours, for OpenRouter, Anthropic, OpenAI or Google.", line = "cosmic agent key openrouter", by = { "^cosmic agent key %l" },
     when = function(now: Now): boolean return not now.model end, did = function(now: Now): boolean
       return now.model
     end,
@@ -308,9 +308,9 @@ local SCENES <const>: {string: Scene} = {
   ["wireguard-client"] = { title = "cosmic as your WireGuard client", first = "",
     motd = "This tab can join a WireGuard network.\n\nDrop its config here, such as home.conf. On a machine that reaches its Endpoint, run:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["prompt"] = { title = "cosmic as your prompt", first = "agent",
-    motd = "This prompt takes commands, and plain words for an agent.\n\nThe agent needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
+    motd = "This prompt takes commands, and plain words for an agent.\n\nThe agent needs a key first: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, openai or gemini)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
   ["agent"] = { title = "cosmic as your agent", first = "agent",
-    motd = "An AI agent works here, with a key of yours.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, or openai)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
+    motd = "An AI agent works here, with a key of yours.\n\nType: \27]8;;type:\acosmic agent key openrouter\27]8;;\a (or anthropic, openai or gemini)\n\nType \27]8;;type:\ahint\27]8;;\a for a tour, or \27]8;;type:\ahelp\27]8;;\a for the commands.\n\n" },
 }
 
 --- The scene of an address whose name `name` is no one's yet. Whoever made the link chose the name: it is shown as the title, and only

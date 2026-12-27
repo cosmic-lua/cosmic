@@ -7,6 +7,7 @@ local sys = require("cosmic.sys")
 
 Test.policy{}
 
+local GEMINI <const> = "AIzaSy0123456789_-abc"
 local OPENAI <const> = "sk-proj-0123456789abcdef"
 local CLAUDE <const> = "sk-ant-api03-0123456789"
 
@@ -52,7 +53,8 @@ local function test_a_credential_of_the_environment_comes_first(tmp: string)
 end
 
 local function test_a_key_of_another_provider_is_refused()
-  assert(Keys.fault("openai", OPENAI) == nil and Keys.fault("anthropic", CLAUDE) == nil and
+  assert(Keys.fault("openai", OPENAI) == nil and Keys.fault("gemini", GEMINI) == nil and
+      Keys.fault("gemini", "AQ.Ab8_0123456789-x") == nil and Keys.fault("gemini", OPENAI) ~= nil and Keys.fault("anthropic", CLAUDE) == nil and
       Keys.fault("openrouter", "sk-or-v1-0123456789") == nil)
   for key, provider in pairs({ [CLAUDE] = "openai", ["sk-or-v1-0123456789"] = "openai", [OPENAI] = "anthropic",
       ["sk-or-short"] = "openrouter", ["sk-ant-0123456789 0123"] = "anthropic" }) do
