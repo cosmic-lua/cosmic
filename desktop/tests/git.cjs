@@ -58,6 +58,10 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  for(const [method,path,by] of [['GET','/user',{}],['DELETE','/repos/owner/repo/git/refs/heads/x',{inside:true,agent:{}}]]){
   await t.p.evaluate(([method,path,by])=>new Promise(done=>tab.kernel.fetched({host:'api.github.com',port:443,...by},{method,path,headers:[['authorization','token github-token-kept-by-this-tab']]},undefined,m=>{if(m.why||m.end)done();},new AbortController().signal)),[method,path,by]);
   assert.equal(asked.at(-1),`${method} https://api.github.com${path} token ${TOKEN}`);}
+ // It follows GitHub where a repository has a new name, a request that changes something too; another host is asked about, and sent no such request again.
+ const led=await t.p.evaluate(async()=>{const real=window.fetch,calls=[],said=[];window.fetch=async(url,how)=>{calls.push(`${how.method} ${new URL(url).host} ${how.redirect} ${how.body?.length}`);return how.redirect==='manual'?{type:'opaqueredirect'}:new Response('ok');};
+  try{for(const host of ['api.github.com','leads.example'])await new Promise(done=>tab.kernel.fetched({host,port:443,leads:async()=>{}},{method:'POST',path:'/repos/old/name/git/refs',headers:[['authorization',host==='api.github.com'?'Bearer github-token-kept-by-this-tab':'Bearer other']]},new Uint8Array(3),m=>{if(m.why||m.end){said.push(m.why??'answered');done();}},new AbortController().signal));}finally{window.fetch=real;}return {calls,said};});
+ assert.deepEqual(led.calls,['POST api.github.com manual 3','POST api.github.com follow 3','POST leads.example manual 3']);assert(led.said[0]==='answered'&&/name the address/.test(led.said[1]),led.said);
  // It goes nowhere else.
  const before=asked.length;
  const held=await t.p.evaluate(async()=>{const out=[],ask=(host,method,path)=>new Promise(done=>tab.kernel.fetched({host,port:443,agent:false},{method,path,headers:[['authorization','Bearer github-token-kept-by-this-tab']]},new Uint8Array(),m=>{if(m.why||m.end)done(m.why??'answered');},new AbortController().signal));
