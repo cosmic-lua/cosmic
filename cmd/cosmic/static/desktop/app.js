@@ -394,9 +394,9 @@ function stamp() {
 }
 /** The terminal of the person's that was opened first, if there is one. */
 const first_terminal = () => [...windows.values()].find(w => w.terminal && !w.agent);
-/** Tells the person `said` in a terminal, or once there is one. */
+/** Tells the person `said` in a terminal, once the windows are back: a new one where there is none. */
 let untold = '';
-function tells(said) { const w = first_terminal(); if (w) w.terminal.say(said, 'hint'); else untold += said; }
+function tells(said) { if (begun) (first_terminal() ?? shellWindow()).terminal.say(said, 'hint'); else untold += said; }
 /** Tells the person what the store put aside. */
 function put_aside(said) { if (said) { note(said.trim()); tells(said); } }
 let deciding = null;
@@ -446,8 +446,8 @@ async function desktop(make) {
   navigator.storage.persist?.().catch(() => {});
   Measure.reached('story'); await lingered; Measure.reached('lingered'); await back(); heaven.open(hurry); if (!ASKS && !TRY) localStorage['galaxy.seen'] = 'yes';
   painted().catch(error => note(error.message));
-  if (scene.back) tells(scene.back);
-  begun = true; bare_desk();
+  if (scene.back) first_terminal()?.terminal.say(scene.back, 'hint');
+  begun = true; bare_desk(); if (untold) tells(untold);
   // With no terminal there is no prompt that says when the start is over.
   if (!first_terminal()) { measures(); keyed = (await cosmic('hello')).models.length > 0; }
   setInterval(() => keep_shape().catch(error => note(error.message)), 2000);
@@ -805,12 +805,12 @@ function tags(w, value) { w.chosen = {...w.chosen, tag: value}; return tagged(w)
 /** Runs `line`, a command of the row of `w`, or of the desktop's own menu where that is null, or opens the file of the settings. It reads what stands in the editor, so that is saved first. */
 async function does_command(w, line) {
   if (line === 'Settings') return void await edit(w ? `/dev/windows/${w.id}/settings` : DEFAULTS, undefined, true);
+  if (w?.unsaved && w.saves) await w.saves();
   const folder = w ? folder_of({w}) : '~', [, name] = /^open (\S+)$/.exec(line) ?? [];
   // What opens a window or an app needs no terminal. As at a prompt, `open terminal` is one more.
   if (WINDOWS.has(name)) return open(name === 'terminal' ? 'another' : name);
   const app = name && await tab.meant(name, folder);
   if (app && !app.ruled && is_app(app.to)) return void await opened(app.to);
-  if (w?.unsaved && w.saves) await w.saves();
   await runs_line(line, folder, w);
 }
 /** Has the person type the commands of `w` in the place of the row. Enter keeps them, and Escape leaves them as they were. */
@@ -928,7 +928,7 @@ function shellWindow(another = false, was, agent = null) {
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   let number = 1; while (windows.has('terminal ' + number)) number++;
   const name = number === 1 ? 'Terminal' : `Terminal ${number}`, w = show('terminal ' + number, name, 760, 480, {id: was?.id});
-  const terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
+  const alone = !agent && !first_terminal(), terminal = w.terminal = new Terminal(w.body); terminal.window = w.id;
   const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
@@ -938,8 +938,7 @@ function shellWindow(another = false, was, agent = null) {
   if (agent) terminal.print('This terminal is the agent\'s. The agent reads all that is here, and what runs here may do no more than the agent.\n\n', 'hello'); else terminal.ran = ran;
   if (number === 1) w.node.classList.add('first');
   terminal.readies.push(measures);
-  if (was) { terminal.back(was); if (was.ran) terminal.print('cosmic: the program that ran here has ended\n', 'hint'); } else if (number === 1 && !agent) terminal.print(scene.motd, 'hello');
-  if (untold && !agent) { terminal.print(untold, 'hint'); untold = ''; }
+  if (was) { terminal.back(was); if (was.ran) terminal.print('cosmic: the program that ran here has ended\n', 'hint'); } else if (alone) terminal.print(scene.motd, 'hello');
   w.gone = () => { if (w.chat) { asker.over(); w.chat.shut(); } shell.stop(); };
   if (!agent) worded(w);
   shell.start(() => w.shut());
@@ -1035,7 +1034,8 @@ const stands = ({terminal}) => { const at = (terminal.prompt.textContent || term
  *  stands at the prompt. */
 async function runs_line(words, folder, like) {
   const free = w => w?.terminal?.idle && !w.agent && !w.terminal.input.value, old = free(like) ? like : stack().find(free), w = old ?? shellWindow(true), {terminal} = w;
-  const at = stands(w), {line, runs} = await cosmic('line', {words, folder, at});
+  // A new one stands at home, before its shell says so.
+  const at = old ? stands(w) : '~', {line, runs} = await cosmic('line', {words, folder, at});
   if (!line) throw new Error('that is no line of the shell');
   // Another line, or the person, may have come first.
   if (old ? !(free(w) && stands(w) === at) : terminal.input.value) return runs_line(words, folder, like);
@@ -1161,7 +1161,7 @@ function talked(w, {number, titled}) {
   };
   Object.defineProperty(seen, 'chat', {get: () => w.chat}); w.seen = seen;
   return {
-    models: async () => { w.lists?.(); return (await cosmic('hello')).models; }, load: voice.load, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
+    models: async () => { w.lists?.(); const {models} = await cosmic('hello'); keyed = models.length > 0; return models; }, load: voice.load, front: id => { const at = [...windows.values()].find(w => w.id === id); if (at) front(at); }, working, answers: model => w.answers?.(model),
     reports: () => tab.reports(), report: report_judge,
     undo: path => kernel.undo(path), asked: text => { if (number) (text ? kernel.write(asks, encoder.encode(text)) : kernel.bytes(asks).then(there => there && kernel.remove(asks))).catch(error => note(error.message)); },
     question: async () => { if (!number) return null; await kernel.saving; try { return JSON.parse(decoder.decode(await kernel.bytes(asks) ?? encoder.encode('null'))); } catch { return null; } },
