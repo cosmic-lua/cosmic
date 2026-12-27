@@ -1416,8 +1416,8 @@ local function copied(fd: integer, path: string): (true) | (nil, string, integer
       rest_of = rest_of:sub(wrote + 1)
     end
   end
-  local closed, close_why, close_errno = real.close(to)
-  if not closed then return nil, close_why, close_errno end
+  local shut, close_why, close_errno = real.close(to)
+  if not shut then return nil, close_why, close_errno end
   return true
 end
 
