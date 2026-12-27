@@ -26,6 +26,7 @@ import {DEVICE, home_of, loses, sessions_of, shapes, too_long} from './shape.js'
 import {dropping, raster} from './drop.js';
 import {commenting, noted} from './comment.js';
 import {sizing} from './sizes.js';
+import {lighting} from './light.js';
 import {finding} from './find.js';
 import {FILE as MARKS, marking} from './marks.js';
 import {pictured} from './picture.js';
@@ -1045,7 +1046,7 @@ async function rule() {
       try { if (await program.done) wrong ||= 'it failed'; else wrong = ''; } finally { clearTimeout(late); hand.end(); }
     }
     if (run !== rules_run) return;
-    if (!wrong) { await cosmic('rules', {text: said}); has_rules = !!said; }
+    if (!wrong) { await cosmic('rules', {text: said}); has_rules = !!said; light.anew(); }
   } catch (error) { wrong = error.message; }
   if (wrong) note(`${RULES}: ${wrong.trim()}`);
 }
@@ -1106,7 +1107,8 @@ function notes_shown() {
 }
 /** Where what is selected in a window was written: the folder of its file, or that of the line that printed it. */
 const folder_of = ({w, folder}) => folder ?? (w.terminal ? stands(w) : /^[^/].*\//.test(w.path ?? '') ? '~/' + w.path.replace(/\/[^/]*$/, '') : '~');
-const {show: offered_at, remarks, chosen: selected_now} = commenting({
+const {show: offered_at, remarks, chosen: selected_now, look: pressed} = commenting({
+  lit: () => light.lit(),
   holds: node => [...windows.values()].find(w => w.node.contains(node)), bare,
   may: remarked, talks: w => { const all = talks_on(w).map(w => ({id: w.id, title: bare(w.name ?? w.heading())})); return all.length ? all : [{id: '', title: 'A new chat'}]; },
   adds: (id, one) => { const w = id ? talks_on().find(w => w.id === id) : talk_on() ?? chat(); if (!w) throw new Error('That chat is closed: choose who gets it.'); w.chat.adds(one); return w.id; },
@@ -1117,7 +1119,9 @@ const {show: offered_at, remarks, chosen: selected_now} = commenting({
   },
   runs: got => { runs_line(got.raw, folder_of(got), got.w).catch(error => note(error.message)); },
 });
-sizing($('desk'), async texts => { await ruled(); return cosmic('sizes', texts); });
+const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
+sizing($('desk'), sized);
+const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
   read: async () => decoder.decode(await kernel.bytes(MARKS) ?? new Uint8Array()), cosmic: ask => cosmic('marks', {width: $('desk').clientWidth, height: $('desk').clientHeight, ...ask}),
@@ -1547,4 +1551,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {whole: tab, report_judge, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {whole: tab, lit: light.lit, report_judge, edit, locked: tab.locked, leave_open: tab.leave_open, ask_for_invite: tab.ask_for_invite, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};

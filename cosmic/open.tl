@@ -19,12 +19,13 @@
 --- runs or says them. `open` in a terminal tells the command, for the person to enter. In a `command`, write `$1` without quotes: it is
 --- one word, with the quotes that it needs, and a rule does not fit where that word would begin with `-`, as an option does.
 ---
---- [`Open.run`] also takes sizes, which say what a press on selected text goes through: each one selects the next larger piece around it, and after the largest the
---- word again. The desktop has Word, Name, Text, Command, Sentence, Line and Block by itself. A size of yours with one of these names takes its place,
---- and one whose `match` is empty takes it away. A size of yours is looked for within 8 KB of the press:
+--- [`Open.run`] also takes sizes, the pieces that a text has. The desktop lights one Block of the text in front, and a press on it takes less: the next smaller piece at that
+--- place. In an editor a press on selected text takes more, and after the largest piece the word again. The desktop has Word, Name, Text, Command, Sentence, Line and
+--- Block by itself. A size of yours with one of these names takes its place, and one whose `match` is empty takes it away, but for Block, as something is always lit. A size of
+--- yours is looked for within 8 KB of the press, and a Block in about 16 KB of text at a time:
 ---
 ---     Open.run({}, {
----       { name = "Function", match = [[(?ms)^local function .*?^end$]] },
+---       { name = "Block", match = [[(?ms)^local function .*?^end$]] },
 ---       { name = "Sentence", match = "" },
 ---     })
 ---
@@ -59,7 +60,7 @@ local record Open
 
   --- A piece of a text that a press on what is selected can select.
   record Size
-    --- what it is called, to replace it
+    --- what it is called, to replace it: a Block is what is lit
     name: string
     --- the pattern of the piece, which may take several lines. Where it has a group, the first one is the piece. White space at the ends is left out, but for the start of a line.
     match: string
