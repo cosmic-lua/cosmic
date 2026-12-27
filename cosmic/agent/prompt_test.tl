@@ -165,9 +165,6 @@ local function test_the_prompt_is_exactly_its_sections()
   assert(where == "<cwd>\n/w/a\n</cwd>\n\n<mcp_servers>\n" .. where:sub(at, stop + #"until cursor == nil") ..
       "- gh: GitHub tools\n- plain\n</mcp_servers>", where)
   assert(Prompt.where("/w/a", {}) == "<cwd>\n/w/a\n</cwd>")
-  -- What held as the session began follows what a server is for.
-  local began = Prompt.where("/w/a", { { name = "gh", description = "GitHub tools", at_start = "two\nissues" }, { name = "plain", at_start = "up" } })
-  assert(began:find("- gh: GitHub tools two issues\n- plain: up\n", 1, true) ~= nil, began)
   -- An agent given a set of servers names them there by default.
   local s = Agent.new({ sign = agent_fixture.keyed("k"), cwd = "/w/a", mcp = AgentMcp.new(servers, "/w/a") })
   assert(s.where == where and s.system:find("mcp_servers", 1, true) == nil, s.where)

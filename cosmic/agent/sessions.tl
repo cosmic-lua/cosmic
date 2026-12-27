@@ -14,8 +14,7 @@
 --- model's thinking and the tool results included.
 ---
 ---     sessions      id, cwd, started (Unix time), model (the last used),
----                   restarts and ended (of the last turn), at_start (what
----                   its MCP servers said as it began, by name, in JSON)
+---                   restarts and ended (of the last turn)
 ---     messages      session, seq (from 1), message (JSON), at (when it came,
 ---                   Unix ms), model (of a reply)
 ---     outputs       id, session, tool, input (JSON), text (the whole
@@ -111,8 +110,6 @@ local record Sessions
     restarts: integer
     --- Whether its last turn ended for good.
     ended: boolean
-    --- What each of its MCP servers said of itself as it began, by the server's name.
-    at_start: {string: string}
   end
 
   --- One piece of a message: a block of text, the model's thinking, a tool call or a tool's result.
@@ -293,11 +290,6 @@ DROP TABLE replied;
 --- Version 8 adds no table: a message may be the mark of a clear, which a cosmic that does not know it would send.
 local CLEARS <const> = "SELECT 1"
 
---- What version 9 adds: what the MCP servers said as a session began, which it is told each time it goes on.
-local AT_START <const> = [[
-ALTER TABLE sessions ADD COLUMN at_start TEXT NOT NULL DEFAULT '{}';
-]]
-
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -379,7 +371,7 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS, AT_START })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, DROP_KEPT, PUSHED, SUMMARY, ALLOWED, CAME, CLEARS })
   if migrated == nil then return refused(migrate_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -388,26 +380,23 @@ function Sessions.open(path: string): (Sqlite.Handle) | (nil, Failure)
   return db
 end
 
---- A new session in `cwd` with `model`, begun at `seconds` (Unix time), whose MCP servers said `at_start`:
+--- A new session in `cwd` with `model`, begun at `seconds` (Unix time):
 --- its id, or nil and why.
-function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer, at_start?: {string: string}):
-    (integer) | (nil, Failure)
-  local told, told_why = Json.encode(at_start or {})
-  if told == nil then return nil, told_why end
-  local ok, why = db:run("INSERT INTO sessions (cwd, started, model, at_start) VALUES (?1, ?2, ?3, ?4)",
-    { { text = cwd }, { integer = seconds }, { text = model }, { text = told } })
+function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer): (integer) | (nil, Failure)
+  local ok, why = db:run("INSERT INTO sessions (cwd, started, model) VALUES (?1, ?2, ?3)",
+    { { text = cwd }, { integer = seconds }, { text = model } })
   if not ok then return nil, why end
   return db:last_insert_rowid()
 end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time), that holds all session `from` kept: its
---- messages, its tools' outputs (so a turn it left unfinished settles as it would), the branches it pushed, what its MCP servers said
---- as it began, and whether its last turn ended; its id, or nil and why. All or none, in one transaction.
+--- messages, its tools' outputs (so a turn it left unfinished settles as it would), the branches it pushed, and whether
+--- its last turn ended; its id, or nil and why. All or none, in one transaction.
 function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer): (integer) | (nil, Failure)
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, at_start)
-      SELECT ?2, ?3, ?4, ended, at_start FROM sessions WHERE id = ?1]],
+    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended)
+      SELECT ?2, ?3, ?4, ended FROM sessions WHERE id = ?1]],
       { { integer = from }, { text = cwd }, { integer = seconds }, { text = model } })
     if not ok then return nil, why end
     if db:changes() == 0 then
@@ -521,7 +510,7 @@ end
 --- Session `id`, its messages in order: or nil and why, where there is
 --- no such session.
 function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil, Failure)
-  local found, why = db:rows("SELECT model, restarts, ended, at_start FROM sessions WHERE id = ?1",
+  local found, why = db:rows("SELECT model, restarts, ended FROM sessions WHERE id = ?1",
     { { integer = id } })
   if found == nil then return nil, why end
   local row = found[1]
@@ -535,13 +524,7 @@ function Sessions.load(db: Sqlite.Handle, id: integer): (Sessions.Loaded) | (nil
     if m == nil then return nil, Failure.within(bad, "session " .. tostring(id)) end
     out[#out + 1] = m
   end
-  local at_start: mut {string: string} = {}
-  local told, told_why = Json.decode_object(row:text(4))
-  if told == nil then return nil, Failure.within(told_why, "session " .. tostring(id)) end
-  for name, said in pairs(told) do
-    if said is string then at_start[name] = said end
-  end
-  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0, at_start = at_start }
+  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }
 end
 
 --- When session `id` was started, in Unix seconds, or false where it is not there. An id is given again once its session is deleted, so

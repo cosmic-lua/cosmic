@@ -126,17 +126,15 @@ local function seen_from(path: string, cwd: string): string
 end
 
 --- What follows the system prompt of a session in `cwd`, past its cache
---- mark: the working directory and each of `servers` (its name, what
---- it is for and what held as the session began, which a snippet calls by `require("mcp.<name>")`), which the
+--- mark: the working directory and each of `servers` (its name and what
+--- it is for, which a snippet calls by `require("mcp.<name>")`), which the
 --- system prompt leaves out so that it is the same in every directory and
 --- for every set of servers.
 function Prompt.where(cwd: string, servers?: {AgentMcp.Server}): string
   local named: mut {Data.Server} = {}
   for _, server in ipairs(servers or {}) do
-    local said: mut {string} = {}
-    if server.description ~= nil then said[1] = server.description end
-    if server.at_start ~= nil then said[#said + 1] = server.at_start end
-    named[#named + 1] = { name = server.name, about = if #said > 0 then (table.concat(said, " "):gsub("%s+", " ")) else nil end }
+    local about = server.description
+    named[#named + 1] = { name = server.name, about = if about ~= nil then (about:gsub("%s+", " ")) else nil end }
   end
   return WhereText.render({ cwd = cwd, servers = if #named > 0 then named else nil end })
 end
