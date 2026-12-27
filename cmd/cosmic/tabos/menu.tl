@@ -8,6 +8,8 @@ local record Menu
   record Item
     text: string
     line: string
+    --- whether it is words for the agent, whose text has a star before it.
+    words: boolean
   end
 end
 
@@ -16,25 +18,25 @@ local WINDOWS <const> = { "terminal", "chat", "agent", "files", "search", "machi
 --- The files of the person's that take the place of a part of the desktop, which shows nothing without a file.
 local PARTS <const> = { edit = true, view = true }
 
---- The rows, where `defaults` is the person's file of settings and `paths` are the files there are. First come the commands of the desktop's own
+--- The rows, where `defaults` is the person's file of settings and `paths` are the files there are, in a page that runs `programs`. First come the commands of the desktop's own
 --- setting `tag`, then the desktop's windows, then the person's apps.
-function Menu.items(defaults: string, paths: {string}): {Menu.Item}
+function Menu.items(defaults: string, paths: {string}, programs: string): {Menu.Item}
   local items: mut {Menu.Item} = {}
   local there: mut {string: boolean} = {}
-  local function add(text: string, line: string)
+  local function add(text: string, line: string, words: boolean)
     if there[line] == true then return end
     there[line] = true
-    items[#items + 1] = { text = text, line = line }
+    items[#items + 1] = { text = text, line = line, words = words }
   end
   for _, one in ipairs(Settings.defaults(defaults, { "desktop" })) do
     if one.name == "tag" then
-      for _, line in ipairs(Line.row(one.value)) do
-        add(line, line)
+      for _, piece in ipairs(Line.pieces(Line.row(one.value), programs, "~", paths)) do
+        add(if piece.words then "✦ " .. piece.line else piece.line end, piece.line, piece.words)
       end
     end
   end
   for _, name in ipairs(WINDOWS) do
-    add(name, "open " .. name)
+    add(name, "open " .. name, false)
   end
   local names: mut {string} = {}
   for _, path in ipairs(paths) do
@@ -45,7 +47,7 @@ function Menu.items(defaults: string, paths: {string}): {Menu.Item}
   end
   table.sort(names)
   for _, name in ipairs(names) do
-    add(name, "open " .. name)
+    add(name, "open " .. name, false)
   end
   return items
 end

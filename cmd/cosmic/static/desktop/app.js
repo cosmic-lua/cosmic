@@ -11,7 +11,7 @@ import {LOOK, PLAIN, asking, base, covered, dress, variables} from './look.js';
 import {Lock} from './lock.js';
 import {about, desks, first, fresh, hold, leave, named as addressed, names as address, remove, tidy} from './desks.js';
 import {Agent, Asker, Hosts, named, plainly, quoted} from './agent.js';
-import {Shell, WINDOWS} from './shell.js';
+import {PAGE, Shell, WINDOWS} from './shell.js';
 import {Chat} from './chat.js';
 import {Talk} from './prompt.js';
 import {Terminal, bare} from './terminal.js';
@@ -795,12 +795,6 @@ async function does_command(w, line) {
   if (app && !app.ruled && is_app(app.to)) return void await opened(app.to);
   await runs_line(line, folder, w);
 }
-/** Whether the first terminal's shell takes `line`, of such a row, for words to the agent, as it does at its prompt, once it is there. Null where it does not say. */
-async function for_agent(line) {
-  const terminal = first_terminal()?.terminal; if (!terminal) return null;
-  if (!terminal.began) await new Promise(done => terminal.readies.push(done));
-  return (await terminal.shell.asks({line, whose: true, replies: false}).catch(() => null))?.agent ?? null;
-}
 const DEFAULTS = '.config/cosmic/settings';
 /** Brings the file `path` to the front: the editor where it is a plain text that is edited already, or else what shows it. */
 async function visit(path, agent, at) {
@@ -1121,12 +1115,12 @@ const {show: offered_at, remarks, writes: written, leaves: unwritten, chosen: se
 const sized = async texts => { await ruled(); return cosmic('sizes', texts); };
 sizing($('desk'), sized);
 const light = lighting($('desk'), {front: in_front, pieces: async ask => { await ruled(); return cosmic('lit', ask); }, less: sized, pressed});
-const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, '')}), for_agent, chosen: selected_now, runs: does_command,
-  gets: () => { const to = wrote_last(); return {to, name: to ? named(to) : 'A new chat'}; }, says: (w, words, about, to) => {
+const tags = tagging($('desk'), {cosmic, note, changed: reread, row: w => ({names: names_of(w), chosen: w.chosen ?? {}, file: w.path?.replace(/^.*\//, ''), folder: folder_of({w}), programs: PAGE.join(' ')}), chosen: selected_now, runs: does_command,
+  gets: () => { const to = wrote_last(); return {to, name: to ? named(to) : 'A new chat', notes: to?.chat.notes.length ?? 0}; }, says: (w, words, about, to) => {
     if (to && !to.node.isConnected) throw new Error('That chat is closed.');
     offered_at(null);
     // "Make this shorter" is about the window, where nothing in it is meant.
-    says_in(to, about ? remark_on(about, words) : w === to ? words : `${words}\n\n(From the tag of window ${w.id}, ${bare(w.path ?? w.heading())}.)`);
+    says_in(to ?? new_chat(), about ? remark_on(about, words) : w === to ? words : `${words}\n\n(From the tag of window ${w.id}, ${named(w)}.)`);
   }});
 const pen = marking({
   desk: $('desk'), windows: stack, title: w => bare(w.name ?? w.heading()), note, write: text => text ? kernel.write(MARKS, encoder.encode(text)) : kernel.remove(MARKS),
@@ -1559,7 +1553,7 @@ function begin() { landing ??= land().catch(stopped).finally(() => { landing = n
 // Another desktop comes with a page of its own. What the page writes in the address itself is no such event.
 addEventListener('hashchange', () => { if (addressed()) location.reload(); });
 /** What the menu of the desktop holds (cmd/cosmic/tabos/menu.tl), and what a press there does. */
-const started = {items: async () => (await cosmic('menu')).items, does: ({line}) => { does_command(null, line).catch(error => note(error.message)); }};
+const started = {items: async () => (await cosmic('menu', {programs: PAGE.join(' ')})).items, does: ({line, words}) => { (words ? says_in(wrote_last() ?? new_chat(), line) : does_command(null, line)).catch(error => note(error.message)); }};
 phone($('desk'), {all: () => [...windows.values()], front, ...started}); menu($('desk'), {...started, ready: () => begun && $('gate').hidden && !asking()}); taps($('desk'), {front: in_front, ruled: () => has_rules, offer: async tapped => { await ruled(); return cosmic('tap', tapped); }, remark: w => remarked(w) ? line => remarks({words: bare(line), from: `in the terminal of window ${w.id}`, w}) : null}); follow($('desk'), (node, spot) => follows([...windows.values()].find(w => w.node.contains(node)), spot).catch(error => note(error.message))); speaks($('desk'), {chosen: selected_now, gets: about => { const to = hearer(about); return {w: to, name: to ? named(to) : 'Your last chat'}; }, say: says_to_agent}); begin();
 
 dropping({

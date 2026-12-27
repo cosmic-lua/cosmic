@@ -1,6 +1,7 @@
 --- How the word before the cursor may go on: the shell's commands, its variables, and the files.
 
 local Applets = require("internal.shell.applets")
+local Builtins = require("internal.shell.builtins")
 local Fs = require("cosmic.fs")
 local type Shells = require("internal.shell.shell")
 local Machine = require("internal.shell.machine")
@@ -85,6 +86,24 @@ function Complete.commands(shell: Shells.Shell, programs: boolean): {string: boo
   return names
 end
 
+--- The words that begin more than one command.
+local RESERVED <const> = "if then else elif fi for while until do done case esac select function time in"
+
+--- The names that each shell of a page runs something by, where the page runs `programs`, a space between two.
+function Complete.everywhere(programs: string): {string: boolean}
+  local names: mut {string: boolean} = { help = true }
+  for name in pairs(Builtins.table) do
+    names[name] = true
+  end
+  for name in pairs(Applets.table) do
+    names[name] = true
+  end
+  for name in (programs .. " " .. RESERVED):gmatch("%S+") do
+    names[name] = true
+  end
+  return names
+end
+
 --- What says whether a line typed at the prompt of `shell` is words for an agent; `replies` where one spoke last, and
 --- `programs` those of `PATH` where they are known.
 function Complete.whose(shell: Shells.Shell, replies: boolean, programs?: {string: boolean}): function(line: string): boolean
@@ -101,7 +120,7 @@ function Complete.whose(shell: Shells.Shell, replies: boolean, programs?: {strin
   for name in pairs(shell.aliases) do
     own[name] = true
   end
-  for name in ("if then else elif fi for while until do done case esac select function time in"):gmatch("%a+") do
+  for name in RESERVED:gmatch("%a+") do
     names[name] = true
   end
   local place: Whose.Place = {

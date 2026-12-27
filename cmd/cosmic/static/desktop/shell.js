@@ -13,7 +13,7 @@ const USAGE = {
   comment: '[WORDS]... <FILE', cosmic: 'VERB', desk: 'CALL [NAME=VALUE]... | CALL JSON', edit: 'FILE[:LINE]', hint: '', install: '',
   open: 'FILE[:LINE] | URL | agent | chat | files | guide | log | machines | pen | search | terminal', send: '[WINDOW]', tell: 'WINDOW WORDS...',
 };
-const PAGE = Object.keys(USAGE), usage = name => `usage: ${name} ${USAGE[name]}`.trim() + '\n';
+export const PAGE = Object.keys(USAGE), usage = name => `usage: ${name} ${USAGE[name]}`.trim() + '\n';
 /** Why a line is refused, whose usage follows it: status 2. */
 const refused = why => Object.assign(new Error(why), {refused: true});
 

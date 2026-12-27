@@ -7,26 +7,21 @@ export const TAG = {name: 'tag', value: ''};
 /** A row that changed takes no press for this long: it may have been meant for what stood there before. */
 const NEW_MS = 500, STAR = '✦ ';
 
-/** `row(w)` says what the row of `w` is made for, {names, chosen, file}, and `changed(w)` hears of a new one. `for_agent(line)` is whether a piece is words for the agent, or null where nobody can say yet.
- *  `runs(w, line)` runs a command, and `says(w, words, about, to)` gives words of the tag of `w` to `to`, a chat of `gets()`, {to, name}, with `chosen()`, what is selected or lit. */
-export function tagging(desk, {cosmic, note, changed, row: made_for, for_agent, chosen, runs, gets, says}) {
-  /** What the buttons of `w` do, {line, words}, by the window: `words` where it is for the agent. */
-  const pieces = new WeakMap(), whose = new Map(), fails = error => note(error.message);
+/** `row(w)` says what the row of `w` is made for, {names, chosen} and what cmd/cosmic/tabos/line.tl asks for, and `changed(w)` hears of a new one.
+ *  `runs(w, line)` runs a command, and `says(w, words, about, to)` gives words of the tag of `w` to `to`, a chat of `gets()`, {to, name, notes}, `notes` how many remarks wait there and go too, with `chosen()`, what is selected or lit. */
+export function tagging(desk, {cosmic, note, changed, row: made_for, chosen, runs, gets, says}) {
+  /** What the buttons of `w` do, {line, words}, by the window: `words` where it is for the agent, as line.tl says. */
+  const pieces = new WeakMap(), fails = error => note(error.message);
   const label = ({line, words}) => words ? STAR + line : line;
   /** Reads the tag of `w` again, and shows its row, each piece as a button that says just what it does. */
   async function reads(w) {
-    const mine = w.tagging = (w.tagging ?? 0) + 1, {names, chosen: set, file} = made_for(w), {changes} = await cosmic('settings', {list: [TAG], names, chosen: set}), tag = changes[0]?.value ?? '';
-    const {commands} = tag ? await cosmic('row', {tag, file}) : {commands: []};
+    const mine = w.tagging = (w.tagging ?? 0) + 1, {names, chosen: set, ...about} = made_for(w), {changes} = await cosmic('settings', {list: [TAG], names, chosen: set}), tag = changes[0]?.value ?? '';
+    const found = tag ? (await cosmic('row', {tag, ...about})).pieces : [];
     if (mine !== w.tagging) return;
-    w.tag = tag; draws(w, commands);
-    // A piece is a command until the shell, which may only start, says that it is words.
-    const asked = commands.filter(line => line !== 'Settings' && !line.startsWith(STAR) && !whose.has(line));
-    if (!asked.length) return;
-    await Promise.all(asked.map(async line => { const said = await for_agent(line); if (said !== null) whose.set(line, said); }));
-    if (mine === w.tagging) draws(w, commands);
+    w.tag = tag; draws(w, found);
   }
-  function draws(w, commands) {
-    const all = commands.map(line => line.startsWith(STAR) ? {line: line.slice(STAR.length).trim(), words: true} : {line, words: whose.get(line) === true}); pieces.set(w, all);
+  function draws(w, all) {
+    pieces.set(w, all);
     const row = w.node.querySelector('.tags') ?? el('div', null, {className: 'tags'});
     // What the person types there stays, and so does a row that is the same.
     if (row.querySelector('input') || (all.length && all.map(label).join('\n') === [...row.children].map(one => one.textContent).join('\n'))) return;
@@ -86,9 +81,9 @@ function listing(desk, {pieces, does, fails, chosen, gets, FIELD, HINT, keeps}) 
     /** A press on what opens the list has begun, which may drop the selection. */
     meets: () => { seen = chosen(); },
     opens(of) {
-      const mine = ++begun, all = pieces.get(of) ?? [], to_agent = all.some(({words}) => words), met = seen ?? chosen(), {to, name} = gets();
+      const mine = ++begun, all = pieces.get(of) ?? [], to_agent = all.some(({words}) => words), met = seen ?? chosen(), {to, name, notes} = gets();
       w = of; seen = null; tells(null);
-      rows.hidden = false; form.hidden = true; who.hidden = !to_agent; who.textContent = to_agent ? `${name} gets what you send.` : '';
+      rows.hidden = false; form.hidden = true; who.hidden = !to_agent; who.textContent = to_agent ? `${name} gets what you send${notes ? `, with the ${notes === 1 ? 'note' : `${notes} notes`} that wait there` : ''}.` : '';
       rows.replaceChildren(...all.map(one => make('p', {}, make('button', {className: 'to', onclick: () => { if (performance.now() - since < NEW_MS) return; begun++; node.hidePopover(); does(of, one, about, to).catch(fails); }}, make('span', {}, one.line), make('small', {}, one.words ? 'Send' : one.line === 'Settings' ? 'Open' : 'Run')))),
         make('p', {className: 'new'}, make('button', {textContent: 'Change these', onclick: changes})));
       // The second tap of a double tap on the line is for no row.

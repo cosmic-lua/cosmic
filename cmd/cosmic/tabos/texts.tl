@@ -16,6 +16,17 @@ local type Ask = {string: Json.Value}
 --- What new windows begin with, and the model of `cosmic agent`: the lines of [`cosmic.settings`].
 local DEFAULTS <const> = ".config/cosmic/settings"
 
+--- The paths of the files of the desktop.
+local function paths_of(files: Home.Files): ({string}) | (nil, Failure)
+  local list, why = files:list()
+  if list == nil then return nil, why end
+  local paths: mut {string} = {}
+  for i, f in ipairs(list) do
+    paths[i] = f.path
+  end
+  return paths
+end
+
 --- What the page of a type and a body, its bytes in base64, says.
 local function said(_files: Home.Files, ask: Ask): (Ask) | (nil, Failure)
   local kind, body = ask["type"], ask["body"]
@@ -161,21 +172,24 @@ Texts.DOES = {
     local line = require("cmd.cosmic.tabos.line").of(text, folder, at)
     return if line ~= nil then { line = line.text, runs = line.runs } else {} end
   end,
-  row = function(_files, ask): (Ask) | (nil, Failure)
-    local commands = require("cmd.cosmic.tabos.line").row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
-    return { commands = Json.array(commands) }
-  end,
-  menu = function(files, _ask): (Ask) | (nil, Failure)
-    local list, why = files:list()
-    if list == nil then return nil, why end
-    local paths: mut {string} = {}
-    for i, f in ipairs(list) do
-      paths[i] = f.path
+  row = function(files, ask): (Ask) | (nil, Failure)
+    local Line = require("cmd.cosmic.tabos.line")
+    local paths, why = paths_of(files)
+    if paths == nil then return nil, why end
+    local pieces: mut {Json.Value} = {}
+    local commands = Line.row(Json.string_of(ask["tag"]) or "", Json.string_of(ask["file"]))
+    for i, one in ipairs(Line.pieces(commands, Json.string_of(ask["programs"]) or "", Json.string_of(ask["folder"]) or "~", paths)) do
+      pieces[i] = { line = one.line, words = one.words }
     end
+    return { pieces = Json.array(pieces) }
+  end,
+  menu = function(files, ask): (Ask) | (nil, Failure)
+    local paths, why = paths_of(files)
+    if paths == nil then return nil, why end
     local found = files:read(DEFAULTS)
     local items: mut {Json.Value} = {}
-    for i, item in ipairs(require("cmd.cosmic.tabos.menu").items(if found ~= nil then found else "" end, paths)) do
-      items[i] = { text = item.text, line = item.line }
+    for i, item in ipairs(require("cmd.cosmic.tabos.menu").items(if found ~= nil then found else "" end, paths, Json.string_of(ask["programs"]) or "")) do
+      items[i] = { text = item.text, line = item.line, words = item.words }
     end
     return { items = Json.array(items) }
   end,
