@@ -25,7 +25,7 @@ const D='local d = require("mcp.desktop")\nlocal Fs = require("cosmic.fs")\n';
  one=await seen(play.shown.at(-1),[[.25,50/one.size[1]]]);ok('and the rest is scrolled',near(one.at[0],[250,250,0]),one);
  // Any other window, and the whole desktop, with the marks of the pen.
  const here=what=>p.evaluate(what=>{const box=document.querySelector(what).getBoundingClientRect();return [box.x,box.y,box.width,box.height];},what),put=(name,text)=>p.evaluate(([name,text])=>tab.kernel.write(name,new TextEncoder().encode(text)),[name,text]);
-  const main=await p.evaluate(()=>tab.desk.windows().find(w=>w.main).id);
+  const main=await p.evaluate(()=>tab.desk.windows().find(w=>w.key==="terminal 1").id);
  await put('marks.svg','<svg xmlns="http://www.w3.org/2000/svg"><g data-window="'+main+'"><rect x="100" y="100" width="60" height="60" fill="#ff0000"/></g><rect x="4" y="4" width="20" height="20" fill="#00ff00"/></svg>');
  await t.type('echo a line');await t.idle();
  got=await run(D+'Host.show(d.picture({window="'+main+'"}))\nHost.show(d.picture())');

@@ -17,7 +17,7 @@ await t.type('cosmic repl');await p.waitForTimeout(3000);await t.type('{ name = 
 hold(await p.evaluate(()=>document.querySelectorAll('.term .c6, .term .c2').length)===2,'the values are in color');
 await p.locator('.live .entry').last().fill('local a = ');await p.evaluate(()=>tab.front().name(['dropped.txt']));
 hold(await p.evaluate(()=>{const f=[...document.querySelectorAll('.live .entry')].at(-1);return f.value==='local a = dropped.txt '&&f.parentNode.querySelector('.colors').textContent===f.value;}),'a name put in the line shows');
-await p.keyboard.press('Control+c');await p.waitForTimeout(500);await p.keyboard.press('Control+d');await p.waitForTimeout(800);
+await p.keyboard.press('Control+c');await p.waitForTimeout(500);
 hold(await p.evaluate(()=>![...document.querySelectorAll('.live .entry')].at(-1).classList.contains('colored')),'the shell is plain');
 hold(/^false\s+true\s+false\s/m.test(await t.run('TERM=dumb cosmic -e \'print(require("cosmic.proc").color(1))\'; cosmic -e \'print(require("cosmic.proc").color(1))\'; cosmic -e \'print(require("cosmic.proc").color(1))\' | cat',9000)),'what is not drawn is plain');
 console.log('good');await t.ctx.close();})().catch(error=>{console.log('ERR',error.message);process.exit(1);});

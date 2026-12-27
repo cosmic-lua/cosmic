@@ -221,29 +221,32 @@ export function shapes({cosmic, kernel, tab, note, name, frames: {windows, place
     tries ||= 1 + Number((await tab.secret('trying')).value);
     await tab.secret('trying', String(tries));
   }
-  /** Opens the windows as they were, or a terminal alone. Gives the one that was on top, and whether the desktop was open by another name before. */
+  /** Opens the windows as they were, also where there was none. A desktop that is new, or of which something is left out now, has a terminal. Gives the
+   *  one that was on top, if any, and whether the desktop was open by another name before. */
   async function comes() {
-    let was = {all: []}, top;
+    let was = {all: []}, top, count = -1;
     const skip = which => { skipped.push(...was.all.filter(which)); was.all = was.all.filter(one => !which(one)); };
     try {
-      was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
+      const {value} = await tab.secret('desk');
+      if (value) { was = JSON.parse(value); count = was.all.length; }
       was.all = was.all.filter(one => typeof one?.key === 'string' && Array.isArray(one.at) && one.at.length === 4);
       for (const {key, app, page, id} of was.all) if (id) { used.add(id); if (app) expected.set('app ' + app, id); else if (!/^(terminal|site) /.test(key)) expected.set(key, id); }
       // A page or a picture that stops the tab would do so at every start: where the last two did not end their first
       // seconds, only terminals and what was not saved come back.
       if (Number((await tab.secret('trying')).value) >= 2) skip(one => !one.text && !one.draft && !/^chat/.test(one.key));
       await trying().catch(error => note(error.message));
-    } catch (error) { note(error.message); was = {all: []}; }
+    } catch (error) { note(error.message); was = {all: []}; count = -1; }
     closed_read = reads_closed(new Set(was.all.concat(skipped).map(one => one.id))).catch(error => note(error.message));
     was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
     if (PLAIN) skip(one => one.app);
-    const main = was.all.find(({key}) => key === 'terminal 1'), {control, tunnel} = await cosmic('hello');
-    if (main) top = again(main); else opens.own('terminal');
-    for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control || tunnel.wanted) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
+    const main = was.all.find(({key}) => key === 'terminal 1') ?? was.all.find(({key}) => key.startsWith('terminal ')), {control, tunnel} = await cosmic('hello');
+    const first = main ? again(main) : null;
+    if (!main && was.all.length !== count) opens.own('terminal');
+    for (const one of was.all) if (one === main) top = first; else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control || tunnel.wanted) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
     show_devices();
     // The tunnel may have come up meanwhile, and told so before there was a window that waits.
     if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
-    return {top: top ?? windows.get('terminal 1'), renamed: !!main && was.name !== name};
+    return {top: top ?? stack()[0], renamed: count >= 0 && was.name !== name};
   }
   return {closed, closed_read: () => closed_read, contents, reopened, removes, puts_by, keep_shape, reopen, leave_sites, free, comes, trying, placing: () => placing, tries: () => tries};
 }

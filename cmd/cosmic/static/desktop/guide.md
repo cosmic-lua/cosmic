@@ -278,6 +278,14 @@ echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
 echo '*.tl: tag cosmic check $file; cosmic test $file' >> ~/.config/cosmic/settings
 ```
 
+`open` with the name of a window or an app, such as `open files`, opens that at once, and needs no terminal. The desktop has a `tag` too: press beside the windows, and a menu opens that
+begins with those commands and goes on with the windows and your apps. On a phone the menu is below the list of windows. You may close every window, the last terminal
+too; the menu brings one back:
+
+```sh
+echo 'desktop: tag cosmic desktop status; Settings' >> ~/.config/cosmic/settings
+```
+
 A line in the same file has the windows stand in columns that share the whole desktop, whatever is in them. A window that you drag goes to the
 column where you let go of it. `layout free` leaves them where you put them:
 
