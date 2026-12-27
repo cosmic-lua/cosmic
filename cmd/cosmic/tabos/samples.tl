@@ -1,5 +1,5 @@
 --- The files of a first visit: the stars, the program that draws them, one that someone never finished, and one that keeps
---- notes. desktop/runs.mjs reads them here too.
+--- notes.
 local SAMPLES <const>: {string: string} = {
   ["stars.csv"] = [==[
 name,constellation,hours,degrees,magnitude

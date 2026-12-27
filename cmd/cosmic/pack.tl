@@ -18,6 +18,7 @@ local Proc = require("cosmic.proc")
 local Defer = require("cosmic.defer")
 local artifact = require("internal.build.artifact")
 local embed = require("internal.build.embed")
+local PageParts = require("internal.build.page_parts")
 local refresh = require("cmd.cosmic.refresh")
 local type raw_store = require("internal.cosmic.store")
 local clock = require("internal.build.clock")
@@ -204,8 +205,9 @@ end
 --- The scripts that run a wasm program in a page, which this cosmic carries.
 local SCRIPTS <const>: {string} = { "host.mjs", "worker_http.mjs" }
 
---- Writes in the folder `dir` what a page of the web needs to run the program `bytes`: how many files, or nil and why not.
-function pack.page(bytes: string, dir: string): integer?, string
+--- Writes in the folder `dir` what a page of the web needs to run the program `bytes`, whose start loads the modules
+--- `first` beside its main one ([`internal.build.page_parts`]): a line for a person, or nil and why not.
+function pack.page(bytes: string, dir: string, first: {string}): string?, string
   local split, split_trouble = artifact.split(bytes)
   if split == nil then return nil, split_trouble end
   if split.host then
@@ -213,7 +215,12 @@ function pack.page(bytes: string, dir: string): integer?, string
   end
   local core, coreless = artifact.core_of(split.head, artifact.wasm_system, decode)
   if core == nil then return nil, coreless end
-  local files: mut {string: string} = { ["core.wasm"] = core.bytes, ["program.db"] = split.database, ["launcher.bin"] = split.head }
+  local laid, unlaid = PageParts.lay(split.database, first)
+  if laid == nil then return nil, unlaid end
+  local files: mut {string: string} = { ["core.wasm"] = core.bytes, ["launcher.bin"] = split.head }
+  for name, data in pairs(laid.files) do
+    files["program/" .. name] = data
+  end
   local databases = Store.databases()
   local own = Array.at(databases, #databases)
   for _, name in ipairs(SCRIPTS) do
@@ -223,15 +230,23 @@ function pack.page(bytes: string, dir: string): integer?, string
     if row == nil then return nil, "this cosmic carries no " .. name end
     files[name] = row:bytes(1)
   end
-  local made, unmade = Fs.mkdirs(dir)
+  local made, unmade = Fs.mkdirs(dir .. "/program")
   if made == nil then return nil, tostring(unmade) end
-  local count = 0
   for name, data in pairs(files) do
     local wrote, why = Fs.write(dir .. "/" .. name, data)
     if wrote == nil then return nil, tostring(why) end
-    count = count + 1
   end
-  return count, ""
+  -- The parts that an earlier, longer program left there are none of this one.
+  local there, unlisted = Fs.list(dir .. "/program")
+  if there == nil then return nil, tostring(unlisted) end
+  for _, name in ipairs(there) do
+    local number = math.tointeger(tonumber(name:match("^(%d+)%.wasm$") or ""))
+    if number ~= nil and number >= laid.parts then
+      local gone, kept = Fs.remove(dir .. "/program/" .. name)
+      if gone == nil then return nil, tostring(kept) end
+    end
+  end
+  return ("the program in %s, of which a start waits for %d"):format(plural.count(laid.parts, "part"), laid.start), ""
 end
 
 --- The system this cosmic runs on, by its own core's identity, as the
@@ -337,6 +352,9 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if page ~= nil and (out ~= nil or changes) then
     return refuse("--page writes a folder and changes nothing: pack the change with -o first")
   end
+  if page == nil and parsed.values["--first"] ~= nil then
+    return refuse("--first names what a page waits for, and goes with --page")
+  end
   if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
@@ -374,10 +392,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
   local whole, damage = artifact.intact(bytes)
   if whole == nil then return fail(path .. ": " .. damage) end
   if page ~= nil then
-    local count, trouble = pack.page(bytes, page)
-    if count == nil then return fail(path .. ": " .. trouble) end
+    local said, trouble = pack.page(bytes, page, split_list(parsed.values["--first"]))
+    if said == nil then return fail(path .. ": " .. trouble) end
     log:say(page)
-    local _, _ = logger.summary("pack", "wrote " .. plural.count(count, "file") .. " for a page, " .. clock.took(started))
+    local _, _ = logger.summary("pack", said .. ", " .. clock.took(started))
     return 0
   end
   if out == nil then

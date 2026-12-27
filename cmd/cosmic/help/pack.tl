@@ -1,5 +1,5 @@
 --- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts]
---- [--arch system] [--rebase] [--refresh datasets] [--page dir]`: shows what a cosmic binary carries, or writes a
+--- [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules]]`: shows what a cosmic binary carries, or writes a
 --- copy that carries other parts. The file is this cosmic by default, or
 --- any program `cosmic build` wrote; `-` reads it from standard input,
 --- and `-o -` writes the copy to standard output.
@@ -80,17 +80,28 @@
 --- carries the core for `wasi-wasm32`; `--with launcher` makes one of a host
 --- program that keeps its launcher. The files are:
 ---
---- - `core.wasm`, the core, and `program.db`, the database it runs. Programs
----   of one cosmic have the same core, so a page loads it once for all.
---- - `host.mjs`, the script that runs them in a web worker (its `Host`), and
----   `worker_http.mjs`. The `fetched` of that one takes the program's https
+--- - `core.wasm`, the core. Programs of one cosmic have the same, so a page
+---   loads it once for all.
+--- - `program/`, the database it runs, in parts of 256 KiB: `0.wasm` and on,
+---   which are no modules but have the type of file that web hosts compress,
+---   and `index.json`, which says how they lie and how many a start waits for.
+--- - `host.mjs`, the script that runs them in a web worker. Its
+---   `loadProgram(url)` loads the core and those parts from the folder's
+---   address, and the others behind them, for its `Host`.
+--- - `worker_http.mjs`, whose `fetched` takes the program's https
 ---   to the browser's `fetch`: `new Host({schemes: {tls: fetched}})`. A site
 ---   answers it as it lets other pages read it (CORS). Its `Incoming` and
 ---   `lines` read and write the HTTP/1.1 of a connection.
 --- - `launcher.bin`, all that lies before the database in the portable
 ---   program, for a page that gives its visitor the program as a file.
 ---
---- It goes with no other option: write a changed copy with `-o` first.
+--- The first parts hold the main module and what it requires as it loads.
+--- `--first <modules>`, a list split by commas, adds others, with what they
+--- require: those that a function of the program requires, where most starts
+--- come to it. A module that is not there yet is loaded when it is required,
+--- so the list changes how soon a program runs, not what it does.
+---
+--- `--page` goes with no other option: write a changed copy with `-o` first.
 ---
 --- It checks every byte of the file against the digest the file carries
 --- first, and refuses a damaged one, whichever part the damage is in. With
@@ -105,7 +116,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules]]",
   examples = {
     { line = "", about = "the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "a host program that keeps the rest" },
@@ -121,6 +132,7 @@ local command: Flags.Command = {
     ["--arch"] = { value = "system", about = "for a host program: the system whose core runs (default: the file's own, " ..
         "or this one's for a portable file)" },
     ["--page"] = { value = "dir", about = "write here what a web page needs to run the program" },
+    ["--first"] = { value = "modules", about = "with --page: load these modules before a start too" },
     ["--rebase"] = { about = "carry this cosmic's launcher and cores, with the file's program" },
     ["--bom"] = { value = "kind", moved = "`cosmic bom <list|licenses|cyclonedx> <file>` shows a file's components" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
