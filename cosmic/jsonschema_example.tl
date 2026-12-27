@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.jsonschema`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.jsonschema`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test. See doc/design.md's `examples` table.
 
 local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")

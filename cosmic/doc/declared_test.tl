@@ -46,7 +46,7 @@ function Shop.Price:close() end
 return Money
 ]]
 
---- The lines `name` is declared on, `first-last` each, as [`Doc.source`] finds them in `path`.
+--- Returns the line ranges (`first-last`) where [`Doc.source`] finds `name` in `path`.
 local function places(name: string, path: string): string
   local out: mut {string} = {}
   for _, at in ipairs(assert(Doc.source(name, { path }))) do
@@ -71,8 +71,8 @@ local function test_a_declaration_is_given_whole(tmp: string)
   assert(at.text:sub(1, 19) == "--- Cents as text.\n" and at.text:sub(-4) == "\nend", at.text)
 end
 
---- A long string is part of what holds it, and what looks like a declaration in it is none; a one-line function may
---- have a comment after its `end`.
+--- A long string belongs to its enclosing declaration, and text inside it is not a declaration. A one-line function
+--- may have a comment after its `end`.
 local function test_a_long_string_neither_ends_nor_declares(tmp: string)
   local path = tmp .. "/text.tl"
   assert(Fs.write(path, "local TEXT <const> = [==[\nlocal function in_text()\nend\n]] \n]==]\n\n" ..
@@ -87,7 +87,8 @@ local function test_a_long_string_neither_ends_nor_declares(tmp: string)
   end
 end
 
---- A name with another owner names those of its last part; a file that is not there and a name that is none say so.
+--- A missing qualified name lists declarations with the same last part. A missing file and an invalid declaration
+--- name each fail with an error.
 local function test_what_is_not_found_is_told(tmp: string)
   local path = tmp .. "/money.tl"
   assert(Fs.write(path, MONEY))

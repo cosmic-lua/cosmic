@@ -74,9 +74,8 @@ function Example.encode()
   print(tsv == "a\tb,c\r\n") -- true
 end
 
---- [`encode_field`] writes one field, quoted only where a reader would misread
---- it; `quote_empty` quotes the empty one, which `encode` does for a record's
---- only field.
+--- [`encode_field`] writes one field, quoting it only where a reader would misread it. `quote_empty` quotes an empty
+--- field, as `encode` does for a record's only field.
 function Example.encode_field()
   assert(Csv.encode_field("Smith, Ann") == '"Smith, Ann"')
   assert(Csv.encode_field("Ann") == "Ann")

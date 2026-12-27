@@ -9,46 +9,43 @@
 local record TerminalText
   --- How `escape` writes what it finds.
   record Options
-    --- Write a backslash as `\\`, and tab, newline and return as `\t`,
-    --- `\n` and `\r`, so the escaped text can be read back; any other
-    --- control byte is `\xHH` either way. Overrides `keep_tab_newline`.
+    --- Writes a backslash as `\\`, and tab, newline and return as `\t`, `\n` and `\r`, so the escaped text can be
+    --- read back. Any other control byte is `\xHH` either way. Overrides `keep_tab_newline`.
     named?: boolean
-    --- Leave a tab and a newline as they are, escaping every other
-    --- control byte (a header line, whose lines the caller joins with
-    --- newlines, keeps its tabs). `fetch` uses it, so a carriage return
-    --- is what it escapes.
+    --- Leaves tabs and newlines as they are and escapes every other control byte. A header line joined with newlines
+    --- keeps its tabs. `fetch` uses this option so carriage returns are escaped.
     keep_tab_newline?: boolean
-    --- Escape too each byte that is not part of valid UTF-8, and the
-    --- bytes of each C1 control (U+0080 to U+009F, which a UTF-8
-    --- terminal obeys) and of each invisible format character that
-    --- reorders or hides text ([`TerminalText.spoofing`]): text another party
-    --- chose, as a tailnet peer's name, then passes only as characters
-    --- a terminal prints in the order they are written.
+    --- Also escapes each byte outside valid UTF-8, each C1 control (U+0080 to U+009F, which a UTF-8 terminal obeys)
+    --- and each invisible format character that reorders or hides text ([`TerminalText.spoofing`]). Text another
+    --- party chose, such as a tailnet peer's name, then passes only as characters a terminal prints in the order they
+    --- are written.
     strict_utf8?: boolean
   end
 end
 
---- Whether code point `c` is a C1 control or a format character that
---- reorders or hides the text around it, or carries text of its own that
---- nobody sees: a soft hyphen (U+00AD), the Arabic letter mark (U+061C),
---- the Mongolian vowel separator (U+180E), a zero-width space, joiner or
---- mark (U+200B to U+200F), a line or paragraph separator or a bidi
---- embedding or override (U+2028 to U+202E), a word joiner, an invisible
---- operator, a bidi isolate or a deprecated format character (U+2060 to
---- U+206F), the byte order mark (U+FEFF), an interlinear annotation mark
---- (U+FFF9 to U+FFFB) or a tag (U+E0000 to U+E007F). A peer could otherwise
---- show a name that reads as another's. A variation selector passes, though a
---- row of them can hide bytes: emoji and Chinese and Japanese names hold
---- them.
+--- Returns true if code point `c` is a C1 control or one of these format characters that reorder, hide or carry
+--- invisible text:
+---
+--- - a soft hyphen (U+00AD)
+--- - the Arabic letter mark (U+061C)
+--- - the Mongolian vowel separator (U+180E)
+--- - a zero-width space, joiner or mark (U+200B to U+200F)
+--- - a line or paragraph separator, or a bidi embedding or override (U+2028 to U+202E)
+--- - a word joiner, invisible operator, bidi isolate or deprecated format character (U+2060 to U+206F)
+--- - the byte order mark (U+FEFF)
+--- - an interlinear annotation mark (U+FFF9 to U+FFFB)
+--- - a tag (U+E0000 to U+E007F)
+---
+--- Without this check, a peer could show a name that reads as another's. Variation selectors pass even though a run
+--- of them can hide bytes, because emoji and Chinese and Japanese names use them.
 function TerminalText.spoofing(c: integer): boolean
   return (c >= 0x80 and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or
     (c >= 0x2060 and c <= 0x206F) or (c >= 0xFFF9 and c <= 0xFFFB) or (c >= 0xE0000 and c <= 0xE007F) or
     c == 0xAD or c == 0x061C or c == 0x180E or c == 0xFEFF
 end
 
---- `text` with each byte from 0x80 on as `\xHH`, unless it starts a
---- valid UTF-8 character that is not [`TerminalText.spoofing`], which passes
---- whole. An escaped character comes out as one escape per byte.
+--- Returns `text` with each byte from 0x80 on written as `\xHH`, unless it starts a valid UTF-8 character that is not
+--- [`TerminalText.spoofing`]. Such characters pass whole. An escaped character becomes one escape per byte.
 local function strict_utf8(text: string): string
   local out: mut {string} = {}
   local i = 1
@@ -74,13 +71,10 @@ local function strict_utf8(text: string): string
   end
 end
 
---- `text` with each byte a terminal would act on -- 0x00 through 0x1f
---- and 0x7f -- as `\xHH`, so a name, a cell or a header never moves the
---- terminal or starts a line of its own. Bytes from 0x80 on, valid UTF-8
---- or not, pass through as they are unless `options.strict_utf8`.
---- `options` chooses the spellings of backslash, tab, newline and return. `text`
---- is the text to make safe to print. `options`: `named`, `keep_tab_newline` and
---- `strict_utf8`; all off when nil.
+--- Returns `text` with each byte a terminal would act on (0x00 through 0x1f and 0x7f) escaped as `\xHH`, so a name,
+--- cell or header never moves the terminal or starts a line of its own. Bytes from 0x80 on, valid UTF-8 or not, pass
+--- through unchanged unless `options.strict_utf8` is set. `options` selects `named`, `keep_tab_newline` and
+--- `strict_utf8` (all off when nil) to control how backslash, tab, newline and return are spelled.
 function TerminalText.escape(text: string, options?: TerminalText.Options): string
   local named = options ~= nil and options.named == true
   local keep_tab_newline = options ~= nil and options.keep_tab_newline == true
@@ -103,8 +97,9 @@ function TerminalText.escape(text: string, options?: TerminalText.Options): stri
   return strict_utf8(safe)
 end
 
---- `text`, lines a person reads, with what a terminal would act on escaped: every control byte but tab and newline, and
---- what [`TerminalText.escape`] finds with `strict_utf8`. Text already escaped comes out as it is.
+--- Returns `text` with everything a terminal would act on escaped, keeping tabs and newlines for lines a person
+--- reads. Escapes every other control byte and everything [`TerminalText.escape`] escapes with `strict_utf8`.
+--- Already-escaped text passes through unchanged.
 function TerminalText.lines(text: string): string
   -- Most lines hold none of it, and are not copied.
   if text:find("[\0-\8\11-\31\127-\255]") == nil then return text end

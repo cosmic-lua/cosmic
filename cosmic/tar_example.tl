@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.tar`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.tar`], shown by `cosmic docs` under the symbol each demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")

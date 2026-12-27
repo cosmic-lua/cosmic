@@ -1,27 +1,21 @@
---- A streaming tar reader and writer: ustar, GNU long name/link (`L`/`K`),
---- and pax extended headers (`x` per-entry, `g` global). Entries are
---- walked forward only, one at a time; an entry not read with `open`
---- is skipped automatically when the next one is asked for -- by
---- seeking, when the underlying Reader can `skip`. Neither side
---- buffers a whole archive: a body is read or written in chunks, so an
---- archive far larger than memory streams through in bounded space.
---- Compression, when there is any, wraps the underlying
---- [`Stream.Reader`]/[`Stream.Writer`] before it reaches this module --
---- see [`cosmic.archive`].
+--- A streaming tar reader and writer supporting ustar, GNU long name/link (`L`/`K`), and pax extended headers (`x`
+--- per-entry, `g` global). Entries are read forward only, one at a time. An entry not read with `open` is skipped
+--- automatically when the next entry is requested, by seeking when the underlying Reader supports `skip`. Neither
+--- side buffers a whole archive: bodies are read or written in chunks, so an archive far larger than memory streams
+--- in bounded space. Compression, if any, wraps the underlying [`Stream.Reader`] or [`Stream.Writer`] before it
+--- reaches this module (see [`cosmic.archive`]).
 ---
---- What a header says of the entries after it is bounded, since a few
---- kilobytes of a compressed archive can hold a great deal of it. Refused
---- are more than 1 MiB of long-name and pax headers before one entry, and a
---- pax global header that names a `path` or `linkpath`, which would be
---- every entry's.
+--- Header metadata is bounded because a few kilobytes of a compressed archive can expand into a large amount of it.
+--- The reader refuses more than 1 MiB of long-name and pax headers before one entry, and refuses a pax global header
+--- that sets `path` or `linkpath` (which would apply to every entry).
 
 local type Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 
---- The raw hash table, [`cosmic.hash`]'s too, for `byte_sum`: a header's checksum
---- is no hash and the C sum keeps the bytes off the Lua loop.
+--- The raw hash module (also used by [`cosmic.hash`]) for `byte_sum`: a header's checksum is not a hash, and the C
+--- sum avoids a Lua loop over the bytes.
 
 local sums = require("internal.cosmic.hash")
 local text_raw = require("internal.cosmic.text")
@@ -49,16 +43,14 @@ local record Tar
     --- The header's typeflag byte, for telling apart what `kind`
     --- lumps together as "other".
     typeflag: string
-    --- This entry's body, as a Stream.Reader bounded to its size. Valid only
-    --- until the next [`Reader.next`] call; reading it afterwards
-    --- fails, and so does opening it twice.
+    --- Returns this entry's body as a Stream.Reader bounded to its size. It is valid only until the next
+    --- [`Reader.next`] call. Reading it afterwards fails, and opening an entry twice fails.
     open: function(Entry): (Stream.Reader) | (nil, Failure)
   end
 
   interface Reader is Stream.ArchiveReader
-    --- The next entry, or `false` once the archive's two zero blocks
-    --- are reached (or the stream simply ends there), or nil and a
-    --- Failure. A failure is sticky: every later call returns it again.
+    --- Returns the next entry, `false` when the archive's two zero blocks are reached (or the stream ends there), or
+    --- nil and a Failure. A failure is sticky: every later call returns it again.
     next: function(Reader): (Entry | false) | (nil, Failure)
     --- Closes the Stream.Reader this one reads from.
     close: function(Reader): (true) | (nil, Failure)
@@ -75,14 +67,10 @@ local record Tar
   --- later call, `close` included, returns that failure: a half-written
   --- archive is never committed. A call after `close` fails too.
   interface Writer is Stream.ArchiveWriter
-    --- Adds a regular file at `path` with `data` as its body. Refuses a
-    --- path ending in `/`, which tar reads as a directory. A
-    --- [`Stream.Reader`] body needs `opts.size`, since a tar header
-    --- states a size before its body, and is read to that many bytes,
-    --- which it then requires; a string body must match `opts.size`
-    --- when that is given. A `size` that is no integer, or is negative,
-    --- raises. The reader is not closed. Returns `true`, or nil
-    --- and a Failure.
+    --- Adds a regular file at `path` with `data` as its body. Refuses a path ending in `/`, which tar reads as a
+    --- directory. A [`Stream.Reader`] body requires `opts.size` because a tar header states the size before the body.
+    --- The reader must yield exactly that many bytes. A string body must match `opts.size` when given. Raises if
+    --- `size` is negative or not an integer. Does not close the reader. Returns `true`, or nil and a Failure.
     add_file: function(self: Writer, path: string, data: Codec.Bytes | Stream.Reader, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.
@@ -98,19 +86,15 @@ local record Tar
   end
 end
 
--- A Reader or Writer here is made as cosmic/stream.tl's "How an object of
--- this module is made" says: a record of its own per kind, implementing
--- the public interface it is returned as, with its methods on that record
--- and its state in fields. The one exception is an entry's `open`, which
--- needs the reader that made it: it is a closure of that reader, shared
--- by all its entries through their metatable, so that an entry stays the
--- one table of the fields its public record declares.
+-- Each Reader or Writer follows cosmic/stream.tl's "How an object of this module is made": one record per kind,
+-- implementing its public interface, with its methods on the record and its state in fields. The one exception is an
+-- entry's `open`, which needs the reader that created it. It is a closure over that reader, shared by all its entries
+-- through their metatable, so each entry stays a plain table with only the fields its public record declares.
 
 local BLOCK <const> = 512
 
---- What a function of this module returns when it refuses what it
---- read or was asked: nil and a Failure of `why` under the module's
---- name. A failure it met (a read's, a write's) is passed on as it is.
+--- Returns nil and a Failure of `why` under the module's name when this module refuses what it read or was asked.
+--- Read and write failures pass through unchanged.
 local refuse <const> = Failure.refuser("tar")
 
 --- The most of an entry's body read at once, as [`cosmic.stream`] reads.
@@ -126,16 +110,11 @@ local SPECIAL_BODY_LIMIT <const> = 1 << 20
 -- shared header field encoding/decoding
 ------------------------------------------------------------------
 
---- A numeric header field: usual NUL/space-padded octal text, or a
---- GNU base-256 field (its first byte's high bit set) for a value too
---- large for octal text to hold, or negative (a pre-1970 mtime, say).
---- The field, taken as a whole, is a two's-complement integer: the
---- first byte's second-highest bit is its sign, sign-extended before
---- the rest of the bytes are folded in, so a negative value decodes
---- to a small negative number rather than a huge positive one.
---- For a base-256 value an integer cannot hold (a 12-byte field holds 95
---- bits) it returns nil, for the header to be refused, as GNU tar does,
---- rather than read as whatever its low 64 bits say.
+--- Decodes a numeric header field, either NUL/space-padded octal text or a GNU base-256 field. A base-256 field sets
+--- the high bit of its first byte for values too large for octal or negative values (such as a pre-1970 mtime). The
+--- whole field is a two's-complement integer: the second-highest bit of the first byte is its sign, sign-extended
+--- before folding in the remaining bytes. Returns nil when a base-256 value does not fit in an integer (a 12-byte
+--- field holds 95 bits). The header is then refused, as GNU tar does, rather than read from its low 64 bits.
 local function numeric(field: string): integer?
   if #field > 0 and (String.byte_at(field, 1) & 0x80) ~= 0 then
     local lead = String.byte_at(field, 1)
@@ -155,12 +134,9 @@ local function numeric(field: string): integer?
   return math.tointeger(tonumber(digits, 8)) or 0
 end
 
---- `numeric` of the `len`-byte field at `off` in `block`. The usual
---- field -- octal digits, perhaps space-padded, ending in a NUL or a
---- space -- goes straight to `tonumber`; anything else (a base-256
---- field, digits right up to the field's end, NUL padding before the
---- terminator) takes `numeric`'s slower, general path, and returns
---- nil as it does.
+--- Decodes the `len`-byte numeric field at `off` in `block`, like `numeric`. Usual fields (octal digits, optionally
+--- space-padded, ending in a NUL or space) go straight to `tonumber`. Other fields (base-256, digits filling the
+--- field, or NUL padding before the terminator) fall back to `numeric` and return nil on the same errors.
 local function numeric_at(block: string, off: integer, len: integer): integer?
   local stop = off + len - 2
   local last = block:byte(stop + 1)
@@ -197,9 +173,8 @@ end
 -- reading
 ------------------------------------------------------------------
 
---- One 512-byte block; false at a clean end of stream before any of it
---- arrived; or nil and a Failure: `raw`'s own, or this module's for a
---- short read that never reaches a full block.
+--- Reads one 512-byte block. Returns false at a clean end of stream before any bytes arrive. Returns nil and `raw`'s
+--- Failure on a read error, or this module's Failure on a short read.
 local function read_block_or_eof(raw: Stream.Reader): (string | false) | (nil, Failure)
   local block, trouble = Stream.read_up_to(raw, BLOCK)
   if block == nil then return nil, trouble end
@@ -216,9 +191,8 @@ local function padding_of(size: integer): integer
   return (BLOCK - (size % BLOCK)) % BLOCK
 end
 
---- Reads `size` raw bytes and the padding after them, up to the next
---- block boundary, for an `L`/`K`/`x`/`g` special entry's own body, where
---- the ones since the last entry held `before` bytes.
+--- Reads `size` raw bytes and trailing padding to the next block boundary for an `L`/`K`/`x`/`g` special entry's
+--- body. `before` is the total bytes already read from special bodies since the last regular entry.
 local function read_special_body(raw: Stream.Reader, size: integer, before: integer): (string) | (nil, Failure)
   if size < 0 or size > SPECIAL_BODY_LIMIT - before then
     return refuse("a long-name or pax header body of " .. String.counted(size, "byte") ..
@@ -232,9 +206,8 @@ local function read_special_body(raw: Stream.Reader, size: integer, before: inte
   return data
 end
 
---- The refusal of `text`, which `what` names, when it holds a NUL
---- byte: every system call would take it as the end of the string and
---- never see the rest. "" when it holds none.
+--- Returns a refusal message naming `what` if `text` holds a NUL byte, or "" otherwise. System calls treat a NUL byte
+--- as the end of the string and ignore the rest.
 local function nul_refusal(text: string, what: string): string
   if text:find("\0", 1, true) == nil then return "" end
   return "tar: NUL byte " .. what
@@ -252,17 +225,12 @@ end
 --- some 20.
 local NUMBER_LIMIT <const> = 128
 
---- What the `key=value` records of a pax extended header's body say of the
---- keys [`apply_pax`] reads, the last record of a key standing. Every
---- `GNU.sparse.*` key is one valueless `GNU.sparse.` marker, so global
---- (`g`) headers, which last for the reader's lifetime, retain a handful of
---- values however many distinct keys an archive sends. Each entry after a
---- global header reads its values again, so nothing long may stay: a number
---- of more than [`NUMBER_LIMIT`] bytes is refused, and so, in a header that
---- is `for_all` entries, is a `path` or `linkpath`, which would give every
---- entry one name. A `path` or `linkpath` that holds a NUL byte is
---- refused too, and so is a header with a malformed record. A record with
---- an empty value takes back what an earlier header says of its key.
+--- Parses the `key=value` records in a pax extended header body for the keys [`apply_pax`] reads. The last record for
+--- a key wins, and an empty value cancels what an earlier header set for that key. Every `GNU.sparse.*` key becomes
+--- one valueless `GNU.sparse.` marker, so global (`g`) headers keep only a handful of keys for the reader's lifetime.
+--- Each entry after a global header reads its values again, so numbers over [`NUMBER_LIMIT`] bytes are refused. When
+--- `for_all` is true, `path` and `linkpath` are also refused because they would give every entry the same name.
+--- Malformed records and `path` or `linkpath` values with a NUL byte are refused too.
 local function parse_pax(body: string, for_all: boolean): ({string:string}) | (nil, Failure)
   local out = text_raw.pax_fields(body)
   if out == nil then return refuse("malformed pax record") end
@@ -298,7 +266,7 @@ local record Fields
   mut sparse: boolean
 end
 
---- Puts the records `fields` over what `f` says, but for those with a key that `later` holds too.
+--- Applies `fields` to `f`, skipping keys that `later` also holds.
 local function apply_pax(fields: {string:string}, f: Fields, later?: {string:string}): (true) | (nil, Failure)
   for key, value in pairs(fields) do
     if later ~= nil and later[key] ~= nil then
@@ -343,12 +311,10 @@ end
 --- How much a reader asks of its underlying Reader at a time.
 local READ_AHEAD <const> = 1 << 16
 
---- A Reader over another that asks it for `READ_AHEAD` bytes at a
---- time, so that walking an archive of small entries costs one read
---- of the underlying Reader per 64 KiB rather than a read per header,
---- a read per body and a seek per padding. A read at least that big
---- with nothing held goes straight through, and a skip past what is
---- held goes to the underlying Reader's own skip.
+--- A Reader that reads `READ_AHEAD` bytes at a time from an underlying Reader. Walking an archive of small entries
+--- then costs one read per 64 KiB rather than a read per header, a read per body and a seek per padding. A read of at
+--- least `READ_AHEAD` bytes with nothing buffered goes straight through. A skip past the buffered bytes uses the
+--- underlying Reader's own skip.
 local class BufferedReader is Stream.Reader
   raw: Stream.Reader
   mut buf: string
@@ -444,9 +410,8 @@ local class ReadEntry is Tar.Entry
   function open(self): (Stream.Reader) | (nil, Failure)
     local r = self.reader
     if self ~= r.current then return refuse("entry is no longer current") end
-    -- A second `open` on the same entry would share `left` and
-    -- `pending_skip` with the first and read wherever that one
-    -- left off, silently -- refuse it.
+    -- A second `open` on the same entry would share `left` and `pending_skip` with the first and silently read from
+    -- where it left off.
     if r.opened then return refuse("entry already opened once") end
     r.opened = true
     local body: BodyReader = {
@@ -456,8 +421,7 @@ local class ReadEntry is Tar.Entry
   end
 end
 
---- The numeric fields of a header from its byte 101 on -- mode, uid, gid,
---- size and mtime -- each as its text and the byte that ends it.
+--- The numeric header fields from byte 101 on (mode, uid, gid, size and mtime), each as its text and trailing byte.
 local NUMBERS <const> = "c7Bc7Bc7Bc11Bc11B"
 
 --- The number of the field `text` and its last byte `last`. As
@@ -470,12 +434,9 @@ local function numeric_cut(text: string, last: integer): integer?
   return numeric(text .. string.char(last))
 end
 
---- The entry of the regular header `block`, whose checksum has been
---- checked. `long_name` and `long_link` are those of the `L` and `K`
---- headers before it, and the pax records of every `g` header so far and
---- of an `x` header before it (`pax_local`) are applied over what the
---- block says, the entry's own last. Nil and a Failure when a field is
---- refused.
+--- Parses a regular header `block` whose checksum has already been checked. `long_name` and `long_link` come from
+--- preceding `L` and `K` headers. Pax records from earlier `g` headers and a preceding `x` header (`pax_local`)
+--- override the block, with `pax_local` applied last. Returns nil and a Failure if a field is refused.
 local function parse_header(self: EntryReader, block: string, typeflag: string, long_name: string?,
                             long_link: string?, pax_local: {string:string}?): (ReadEntry) | (nil, Failure)
   local name = long_name
@@ -542,15 +503,14 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
   return entry
 end
 
---- Keeps `why` as the reader's failure, which every later `next`
---- returns, and returns it.
+--- Stores `why` on the reader so every later `next` returns it, then returns nil and `why`.
 local function fail(self: EntryReader, why: Failure): nil, Failure
   self.failed = why
   return nil, why
 end
 
---- What `next` returns at the end of the archive: false, or a refusal where a long-name or pax header came last and the
---- header of the entry it is about is `missing`.
+--- Ends the archive for `next`. Returns false, or fails when `missing` is true because a long-name or pax header had
+--- no following entry header.
 local function at_end(self: EntryReader, missing: boolean): (false) | (nil, Failure)
   if missing then
     return fail(self, Failure.new("tar: the archive ends between an entry's headers"))
@@ -731,9 +691,8 @@ local function build_header(name: string, prefix: string, typeflag: string, size
   return block:sub(1, 148) .. checksum .. block:sub(157)
 end
 
---- One pax record: its own decimal length, a space, `key=value`, and
---- a newline -- with the length counting itself, computed by the usual
---- fixed-point search.
+--- Formats one pax record: its decimal length, a space, `key=value`, and a newline. The length includes itself and is
+--- computed by a fixed-point search.
 local function pax_record(key: string, value: string): string
   local body = " " .. key .. "=" .. value .. "\n"
   local len = #body + 1

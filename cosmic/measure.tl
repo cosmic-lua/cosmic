@@ -1,30 +1,35 @@
---- What a program does and how long that takes, kept in a SQLite file: what is slow, how often, and what failed. Nothing is
---- measured until [`Measure.begin`] is called, or the program is run with `COSMIC_MEASURE=<file>`:
+--- Records what a program does and how long each operation takes in a SQLite file: what is slow, how often it runs,
+--- and what fails. Nothing is measured until you call [`Measure.begin`] or run the program with
+--- `COSMIC_MEASURE=<file>`:
 ---
 ---     COSMIC_MEASURE=measures.db cosmic app.tl
 ---     cosmic sql 'SELECT * FROM summary ORDER BY total DESC' measures.db
 ---
---- From then on the library tells of its own work, with nothing more in the program:
+--- From then on, the library records its own work with no extra code in the program:
 ---
---- - "request": each request of [`cosmic.http`] until its headers are there, by host;
---- - "serve": each request that a [`cosmic.web`] app answers, by method and route;
---- - "sql": each statement of [`cosmic.sqlite`] until its last row is read, by its SQL, so give values as parameters, which stay out.
----   What [`Sqlite.Handle.exec`] runs is "exec";
---- - "child": each [`Child.run`], by the program's name.
+--- - "request": each [`cosmic.http`] request until its headers arrive, grouped by host.
+--- - "serve": each request a [`cosmic.web`] app handles, grouped by method and route.
+--- - "sql": each [`cosmic.sqlite`] statement until its last row is read, grouped by its SQL (pass values as
+---   parameters so they stay out of the name). What [`Sqlite.Handle.exec`] runs is recorded as "exec".
+--- - "child": each [`Child.run`], grouped by the program's name.
 ---
---- [`Measure.span`] times a part of the program's own, and [`Measure.event`] notes that something happened.
+--- [`Measure.span`] times a part of your program, and [`Measure.event`] records that something happened.
 ---
---- The file has two tables and a view, with times in ms. `summary(kind, name, count, failed, mean, half_under, most_under, most,
---- total)` has each kind of work: half of the calls took less than `half_under`, and 95% less than `most_under`, which are powers of
---- two. `event(id, start, at, kind, name, ms, more)` has what happened, and each call that took 50 ms or more; `at` is in ms
---- since 1970, `more` a JSON object, and `start` the `id` of the event "start" of that run of the program. `time` has what `summary` adds
---- up, by start and hour. Each table keeps its newest 20,000 rows, and `time` its newest hour whole.
+--- The file has two tables and a view, with times in ms:
 ---
---- What was measured is written at most once a second, with the next call that is measured, and as the program ends. A program
---- that a signal ends may lose what waited.
+--- - `summary(kind, name, count, failed, mean, half_under, most_under, most, total)` summarizes each kind of work.
+---   Half of the calls take less than `half_under` and 95% take less than `most_under`; both are powers of two.
+--- - `event(id, start, at, kind, name, ms, more)` holds recorded events and every call that takes 50 ms or more. `at`
+---   is in ms since 1970, `more` is a JSON object, and `start` is the `id` of the "start" event for that run.
+--- - `time` holds the per-start, per-hour data that `summary` aggregates.
 ---
---- In the desktop of `cosmic desktop`, each program of the person's is measured so from its start, into the desktop's own measures:
---- `desk measure`.
+--- Each table keeps its newest 20,000 rows, and `time` keeps its newest hour whole.
+---
+--- Measurements are written at most once a second, on the next measured call, and when the program ends. A program
+--- stopped by a signal may lose buffered measurements.
+---
+--- In `cosmic desktop`, each user program is measured from its start into the desktop's own measures
+--- (`desk measure`).
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
@@ -33,31 +38,31 @@ local Measured = require("internal.cosmic.measured")
 local type Tables = require("internal.cosmic.measure_tables")
 local source_run = require("internal.cosmic.source_run")
 
---- How long what was measured waits to be written, how many events wait, and how long the name of one is.
+--- Flush interval, maximum buffered events, and maximum name length.
 local EVERY <const>, WAITING_MOST <const>, NAME_MOST <const> = Clock.seconds(1), 1000, 200
---- How many names a run has, and how many bytes the JSON of what is known of an event.
+--- Maximum distinct names per run, and maximum JSON byte length for an event's extra data.
 local NAMES_MOST <const>, MORE_MOST <const> = 1000, 1000
---- What takes this many ms is an event of its own.
+--- Calls taking at least this many ms are also recorded as events.
 local SLOW_MS <const> = 50
---- After so many writes the oldest rows go.
+--- Trim the oldest rows after this many writes.
 local TRIMMED_EVERY <const> = 100
 
---- What keeps the measures.
+--- Stores measurements.
 local record Keeper
-  --- Keeps `events` and `times`, or says that it cannot now. It lets no other task run, but for the `last` time, when it waits a
-  --- moment for another process that writes.
+  --- Writes `events` and `times`, returning false if it cannot right now. Does not yield to other tasks, except when
+  --- `last` is true and it waits briefly for another writing process.
   put: function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
   shut: function()
 end
 
---- The file that a desktop takes the measures of its programs from (cmd/cosmic/static/desktop/program.js), and keeps them itself.
+--- Path where the desktop reads and stores its programs' measurements (cmd/cosmic/static/desktop/program.js).
 local DESKTOP <const> = "/dev/measure"
 
---- Hands the measures to the desktop that the program runs in, a line of JSON for each count and event.
+--- Returns a keeper that sends measurements to the host desktop as one JSON line per count and event.
 local function to_desktop(): Keeper
   return {
     put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, _: boolean): boolean
-      -- A start waits for neither.
+      -- Loaded here so startup does not wait on cosmic.fs or cosmic.json.
       local Fs, Encoder = require("cosmic.fs"), require("cosmic.json")
       local lines: mut {string} = {}
       for _, one in pairs(times) do
@@ -75,7 +80,7 @@ local function to_desktop(): Keeper
   }
 end
 
---- Keeps the measures in the SQLite file `path`, as a start of their own.
+--- Returns a keeper that stores measurements in the SQLite file `path` under a new "start" event.
 local function in_file(path: string): (Keeper) | (nil, Failure)
   local Kept = require("internal.cosmic.measure_tables")
   local db, why = Kept.open(path, false)
@@ -86,7 +91,7 @@ local function in_file(path: string): (Keeper) | (nil, Failure)
     local _, _ = db:close()
     return nil, why2
   end
-  -- A write waits for no other process: what it has goes with the next.
+  -- Do not wait on other processes: a skipped write goes out with the next flush.
   db:busy_timeout(0)
   local writes = -1
   return {
@@ -111,21 +116,21 @@ local function in_file(path: string): (Keeper) | (nil, Failure)
   }
 end
 
---- What is measured, and not yet written.
+--- Buffered measurements not yet written.
 local class Waiting
   keeper: Keeper
   mut events: mut {Tables.Event}
   mut times: mut {string: Tables.Bucket}
   mut wrote: integer
-  --- The names so far, which are kept short of a limit.
+  --- Distinct names seen so far, capped at the limit.
   names: mut {string: boolean}
   mut named: integer
 
-  --- Writes it. What cannot be written waits for the next time.
+  --- Writes buffered measurements. Anything that cannot be written stays buffered for the next write.
   function write(self, last: boolean)
     self.wrote = Clock.monotonic_ns()
     if #self.events == 0 and next(self.times) == nil then return end
-    -- This is no work of the program's, and no other task runs until it is done.
+    -- Do not measure the flush itself; no other task runs until it finishes.
     local tell = Measured.tell
     Measured.tell = nil
     if self.keeper.put(self.events, self.times, last) then
@@ -134,16 +139,17 @@ local class Waiting
     if not last then Measured.tell = tell end
   end
 
-  --- Writes it once it has waited long enough.
+  --- Writes buffered measurements once enough time has passed.
   function soon(self)
     if Clock.monotonic_ns() - self.wrote > EVERY then self:write(false) end
   end
 
-  --- The name that `name` is kept by: no longer than NAME_MOST, and "other" where there are too many, as for SQL with values in it.
+  --- Returns the stored form of `name`: at most NAME_MOST bytes, or "other" if there are too many distinct names
+  --- (such as SQL with inline values).
   function short(self, name: string): string
     if self.names[name] ~= nil then return name end
     local cut = name:sub(1, NAME_MOST)
-    -- No half of a character.
+    -- Do not split a character.
     while #cut > 0 and utf8.len(cut) == nil and #cut > NAME_MOST - 4 and #name > NAME_MOST do
       cut = cut:sub(1, -2)
     end
@@ -157,14 +163,14 @@ local class Waiting
     return cut
   end
 
-  --- Notes an event.
+  --- Records an event.
   function event(self, kind: string, name: string, ms: number?, more: {string: Json.Value})
     if #self.events >= WAITING_MOST then return end
     local one: Tables.Event = { at = Clock.now_ns() // 1000000, kind = kind, name = name, ms = ms, more = more }
     self.events[#self.events + 1] = one
   end
 
-  --- Notes that `name` began at `began` and has ended.
+  --- Records that `name` started at `began` and has finished.
   function tell(self, kind: string, name: string, began: integer, failed: boolean)
     local now = Clock.monotonic_ns()
     local ms = (now - began) / 1000000
@@ -186,7 +192,7 @@ local class Waiting
     self:soon()
   end
 
-  --- The program ends.
+  --- Flushes remaining measurements when the program ends.
   function __gc(self)
     if Measured.flush ~= nil then self:write(true) end
   end
@@ -198,13 +204,13 @@ end
 
 local state: State = {}
 
---- A part of the program that is timed: see [`Measure.span`].
+--- A timed section of the program. See [`Measure.span`].
 local class Span
-  --- Internal: what it is, and when it began. No caller reads or writes them.
+  --- Internal: span name and start time. Callers do not read or write these fields.
   name: string
   --- Internal: see `name`.
   began: integer
-  --- Whether what it did failed: set it before the span ends.
+  --- Whether the timed work failed. Set this before the span ends.
   mut failed: boolean
 
   function __close(self)
@@ -217,10 +223,10 @@ local record Measure
   type Span = Span
 end
 
---- Measures the program from here on, and keeps that in the SQLite file `path`, which is made where there is none and may have the
---- measures of earlier runs, or of other processes that run now. Without a path it is the file that the variable
---- `COSMIC_MEASURE` names, and nothing is measured where that is not set. Fails where the file cannot be written, or holds something
---- else. Called again, it goes on in the other file.
+--- Starts measuring the program and writes to the SQLite file `path`. Creates the file if it does not exist; the file
+--- may already hold measurements from earlier runs or concurrent processes. Without `path`, uses the file in
+--- `COSMIC_MEASURE`, and measures nothing if that variable is unset. Fails if the file cannot be written or holds
+--- something else. Calling it again switches to the new file.
 ---
 ---     local Measure = require("cosmic.measure")
 ---     Measure.begin("measures.db")!
@@ -245,20 +251,20 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   return true
 end
 
---- Writes what was measured, and measures no more.
+--- Flushes buffered measurements and stops measuring.
 function Measure.stop()
   local kept = state.kept
   if kept == nil then return end
-  -- It may wait, and others run then: they are measured no more.
+  -- Clear hooks first: the final write may wait and let other tasks run, which must not be measured.
   Measured.tell, Measured.flush, state.kept = nil, nil, nil
   kept:write(true)
   kept.keeper.shut()
-  -- What could not be written is lost with its file.
+  -- Discard anything that could not be written now that the file is closed.
   kept.events, kept.times = {}, {}
 end
 
---- Times a part of the program, which ends as the `<close>` local that holds it goes out of scope. Give one name to all
---- calls of one kind of work: `span("parse")`, and not the name of the file that is parsed.
+--- Times a section of the program until the `<close>` local holding the span goes out of scope. Use one name for all
+--- calls of the same kind of work: `span("parse")`, not the name of the file being parsed.
 ---
 ---     do
 ---       local _ <close> = Measure.span("parse")
@@ -268,7 +274,7 @@ function Measure.span(name: string): Span
   return { name = name, began = Clock.monotonic_ns(), failed = false }
 end
 
---- Notes that `name` happened, with what is known of it, in 1,000 bytes of JSON at most.
+--- Records that `name` happened, with optional `more` data of at most 1,000 bytes as JSON.
 ---
 ---     Measure.event("signed in", { first = true })
 function Measure.event(name: string, more?: {string: string | number | boolean})
@@ -278,7 +284,7 @@ function Measure.event(name: string, more?: {string: string | number | boolean})
   for key, value in pairs(more or {}) do
     held[key] = value
   end
-  -- What is no JSON is left out here, or nothing beside it would be kept.
+  -- Drop non-JSON or oversized data here so it does not fail the write of other buffered data.
   local said, _ = require("cosmic.json").encode(held)
   kept:event("event", kept:short(name), nil, if said ~= nil and #said <= MORE_MOST then held else {} end)
   kept:soon()

@@ -1,6 +1,6 @@
---- Settings as a text that a person or a program can read and write: a line for each, with its name, its value and, behind
---- a ` # `, what it may be. The desktop that `cosmic desktop` serves shows those of each window so, in the file
---- `/dev/windows/ID/settings`, and an app has some of its own with [`cosmic.ui`]'s `settings`.
+--- Settings in a text format that people and programs can read and write. Each line holds a setting's name, its
+--- value, and the allowed values after ` # `. `cosmic desktop` exposes each window's settings in
+--- `/dev/windows/ID/settings`, and an app declares its own with [`cosmic.ui`]'s `settings`.
 ---
 ---     local Settings = require("cosmic.settings")
 ---     local list: {Settings.Setting} = {
@@ -12,10 +12,10 @@
 ---       print(one.name, one.value)
 ---     end
 ---
---- A text sets what its lines name, and the other settings stay as they are.
+--- A text updates only the settings its lines name. Other settings stay unchanged.
 ---
---- What new windows begin with is in one file of the person's, `~/.config/cosmic/settings`, whose lines begin with what they are
---- for: a kind of window, or the name of a file or an app, in which `*` stands for any text. The model of `cosmic agent model` is there too:
+--- Defaults for new windows live in `~/.config/cosmic/settings`. Each line starts with a target: a window kind, a
+--- file name, or an app name, where `*` matches any text. `cosmic agent model` stores its model there too:
 ---
 ---     agent: model haiku
 ---     *.md: wrap off
@@ -26,39 +26,39 @@
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
 
---- The most choices that a line names.
+--- Maximum choices listed on one line.
 local SHOWN_MOST <const> = 8
 
---- The most bytes of a value.
+--- Maximum length of a value in bytes.
 local VALUE_MOST <const> = 200
 
 local record Settings
-  --- One that there is. With neither `choices` nor `least` and `most`, any text of one line is a value.
+  --- A single setting. When `choices`, `least`, and `most` are all omitted, any single-line text is a valid value.
   record Setting
     --- a word
     name: string
-    --- what it is now
+    --- The current value.
     value: string
-    --- what it may be, where that is one of some words
+    --- Allowed values, when the setting takes a fixed set of words.
     choices?: {string}
-    --- where it is a whole number, no less than this
+    --- Minimum allowed value, for an integer setting.
     least?: integer
-    --- and no more than this
+    --- Maximum allowed value, for an integer setting.
     most?: integer
-    --- what lists the choices, for a setting with more than a line can name
+    --- Where to find the full list of choices, when there are too many to list on one line.
     lists?: string
   end
 
-  --- What a line sets.
+  --- A change to one setting.
   record Change
-    --- the name of the setting
+    --- The setting name.
     name: string
-    --- what it is to be, which it can be
+    --- The new value.
     value: string
   end
 end
 
---- What `setting` may be, in words.
+--- Formats the allowed values of `setting` as text.
 local function allowed(setting: Settings.Setting): string
   local choices = setting.choices
   if choices ~= nil then
@@ -77,7 +77,7 @@ local function allowed(setting: Settings.Setting): string
   return ""
 end
 
---- Why `value` is none of `setting`, or nil where it is one.
+--- Returns an error message if `value` is invalid for `setting`, or nil if it is valid.
 local function fault(setting: Settings.Setting, value: string): string?
   local choices = setting.choices
   if choices ~= nil then
@@ -100,15 +100,16 @@ local function fault(setting: Settings.Setting, value: string): string?
   return nil
 end
 
---- `line` without its comment, which a `#` with space on both sides begins: so `#ff0000` is a value.
+--- Returns `line` without its trailing comment. A comment starts with `#` surrounded by spaces, so `#ff0000` stays a
+--- value.
 local function said(line: string): string
   local bare = (line .. " "):gsub("%s#%s.*$", "")
   return String.trim(bare)
 end
 
---- `text` on one line, without what would begin a comment.
+--- Returns `text` flattened to one line with any comment delimiter removed.
 local function plain(text: string): string
-  -- A name stands before it, and maybe a comment after it.
+  -- Pad with spaces because a name precedes the value and a comment may follow it.
   local line = " " .. text:gsub("%c+", " ") .. " "
   while line:find("%s#%s") ~= nil do
     line = line:gsub("%s#%s", " ")
@@ -116,12 +117,13 @@ local function plain(text: string): string
   return String.trim(line)
 end
 
---- Whether a line can begin with `name`.
+--- Returns whether `name` is a valid setting name at the start of a line.
 local function is_word(name: string): boolean
   return name:find("^%w[%w_.%-]*$") ~= nil
 end
 
---- The settings of `list` as a text, one on each line. One whose name is no word of letters, digits, `_`, `.` and `-` is left out.
+--- Formats `list` as text, one setting per line. Omits any setting whose name is not a word made of letters, digits,
+--- `_`, `.`, and `-`.
 function Settings.text(list: {Settings.Setting}): string
   local wide = 0
   for _, one in ipairs(list) do
@@ -140,9 +142,9 @@ function Settings.text(list: {Settings.Setting}): string
   return table.concat(lines)
 end
 
---- What becomes of the settings of `list` where each of `wanted` is set: those that are to be another, in the order of `list`. Of two for the same
---- setting the later one counts. Nil and a [`Failure`] with the place in `wanted` as its line where one names no setting of `list`, or a value that
---- it cannot have: then nothing is to be set.
+--- Validates `wanted` against `list` and returns the settings whose values change, in the order of `list`. When
+--- `wanted` sets the same setting twice, the later entry wins. If any entry names an unknown setting or an invalid
+--- value, returns nil and a [`Failure`] with the entry's index in `wanted` as its line, and nothing is set.
 function Settings.set(list: {Settings.Setting}, wanted: {Settings.Change}): ({Settings.Change}) | (nil, Failure)
   local names: mut {string} = {}
   local now, values: mut {string: Settings.Setting}, mut {string: string} = {}, {}
@@ -158,7 +160,7 @@ function Settings.set(list: {Settings.Setting}, wanted: {Settings.Change}): ({Se
       local there = if #names == 0 then "there are none" else "there is " .. String.listed(names) end
       return nil, Failure.at("no setting has the name " .. String.cut(one.name, 40) .. ": " .. there, at)
     end
-    -- The one that it has is no fault of whoever writes it back.
+    -- Do not reject a setting's current value when it is written back unchanged.
     local wrong = if one.value ~= plain(setting.value) then fault(setting, one.value) else nil end
     if wrong ~= nil then return nil, Failure.at(wrong, at) end
     values[one.name] = one.value
@@ -173,8 +175,8 @@ function Settings.set(list: {Settings.Setting}, wanted: {Settings.Change}): ({Se
   return changes
 end
 
---- What the lines of `text` set among the settings of `list`, as [`Settings.set`] says. An empty line and one that begins with `#` set
---- nothing. The [`Failure`] has the line of `text`.
+--- Parses `text` and returns the changes to `list`, following the rules of [`Settings.set`]. Empty lines and lines
+--- starting with `#` are ignored. On failure, the [`Failure`] reports the line number in `text`.
 function Settings.changes(list: {Settings.Setting}, text: string): ({Settings.Change}) | (nil, Failure)
   local wanted: mut {Settings.Change} = {}
   local places: mut {integer} = {}
@@ -192,15 +194,16 @@ function Settings.changes(list: {Settings.Setting}, text: string): ({Settings.Ch
   return changes
 end
 
---- What a line of the defaults says: what it is for, a name and a value.
+--- Parses a defaults line into its target, setting name, and value.
 local function parts(line: string): (string, string, string)
   local whose, name, value = said(line):match("^([^#:%s][^:]-)%s*:%s*([^%s#]%S*)%s*(.*)$")
   if whose == nil or name == nil or value == nil then return "", "", "" end
   return whose, name, value
 end
 
---- What the lines of `text` give to whatever has one of the names `names`, as `{ "editor", "notes.md" }`. Where two lines give the same
---- setting, the later one counts. Whether a window has such a setting is for [`Settings.changes`] to say.
+--- Returns the default changes from `text` whose target matches any entry in `names`, such as
+--- `{ "editor", "notes.md" }`. When two matching lines set the same setting, the later line wins.
+--- [`Settings.changes`] checks whether a window supports each setting.
 function Settings.defaults(text: string, names: {string}): {Settings.Change}
   local found: mut {Settings.Change} = {}
   for line in String.lines(text) do
@@ -221,8 +224,8 @@ function Settings.defaults(text: string, names: {string}): {Settings.Change}
   return found
 end
 
---- The value that the lines of `text` give to the setting `name` of just what `whose` names, by no `*`: what [`Settings.keep`] wrote. Nil where
---- there is none.
+--- Returns the value that `text` gives to setting `name` for the exact target `whose` (without `*` matching), as
+--- written by [`Settings.keep`]. Returns nil if no line matches.
 function Settings.kept(text: string, whose: string, name: string): string?
   local found: string? = nil
   for line in String.lines(text) do
@@ -232,8 +235,8 @@ function Settings.kept(text: string, whose: string, name: string): string?
   return found
 end
 
---- `text` with a line that gives `value` as the setting `name` to what `whose` names, in the place of the one there was, or with none
---- where `value` is nil. All its other lines stay as they are, and so does the comment of this one.
+--- Returns `text` with the line for target `whose` and setting `name` set to `value`, or removed when `value` is nil.
+--- Other lines and any trailing comment on the updated line stay unchanged.
 function Settings.keep(text: string, whose: string, name: string, value?: string): string
   local lines: mut {string} = {}
   local wanted = if value ~= nil then whose .. ": " .. name .. " " .. plain(value) else nil end

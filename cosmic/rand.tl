@@ -1,31 +1,21 @@
---- Seeded pseudorandom numbers. A source made from a seed draws the same
---- sequence on every run, and on every target for `int`, `float` and
---- `bytes`, so a run that depends on chance can be replayed by naming
---- its seed; `normal` and `gamma` (and their bulk forms) agree across
---- targets only as far as their `log` (and for `gamma` `pow`) do. The generator is xoshiro256**,
---- its state filled from the seed by splitmix64. It is not cryptographic: never derive a key, token or
---- nonce from it; draw those from [`Rand.entropy`].
+--- Seeded pseudorandom numbers. A source made from a seed draws the same sequence on every run, so you can replay a
+--- run that depends on chance by naming its seed. `int`, `float` and `bytes` agree on every target. `normal`, `gamma`
+--- and their bulk forms agree across targets only as far as the target's `log` (and `pow` for `gamma`) agree. The
+--- generator is xoshiro256**, with state filled from the seed by splitmix64. It is not cryptographic. Never derive a
+--- key, token or nonce from it. Draw those from [`Rand.entropy`].
 ---
---- - [`Rand.new`] makes a seeded [`Rand.Source`], whose `int`, `float`,
----   `bytes`, `normal` and `gamma` draw from it: use one for shuffles,
----   simulations and tests that must replay. Its `floats`, `normals` and
----   `gammas` draw many values at once, in the C core, to the same
----   sequence: use them where a run needs thousands of draws.
---- - [`Rand.uniform`], [`Rand.normal`] and [`Rand.gamma`] are the
----   samplers behind [`Source:int`], `normal` and `gamma`, each taking any
----   function that draws 64 random bits: use them to draw from another
----   bit source, such as [`Rand.entropy`].
---- - [`Rand.entropy`] draws unguessable bytes from the operating system:
----   use it for keys, tokens and nonces.
---- - [`Rand.uuid`] draws a UUID from that entropy, as text: use it for an
----   identifier. [`Rand.uuid_of`] writes sixteen bytes a caller holds as
----   one, and [`Rand.uuid_maker`] draws from an entropy source and a clock
----   the caller names.
+--- - [`Rand.new`] makes a seeded [`Rand.Source`] with `int`, `float`, `bytes`, `normal` and `gamma`. Use it for
+---   shuffles, simulations and tests that must replay. Its `floats`, `normals` and `gammas` draw many values at once
+---   in the C core with the same sequence. Use them when a run needs thousands of draws.
+--- - [`Rand.uniform`], [`Rand.normal`] and [`Rand.gamma`] are the samplers behind [`Source:int`], `normal` and
+---   `gamma`. Each takes a function that draws 64 random bits, so you can draw from another bit source such as
+---   [`Rand.entropy`].
+--- - [`Rand.entropy`] draws unguessable bytes from the operating system. Use it for keys, tokens and nonces.
+--- - [`Rand.uuid`] draws a UUID as text from that entropy. Use it for an identifier. [`Rand.uuid_of`] formats sixteen
+---   caller-supplied bytes as a UUID, and [`Rand.uuid_maker`] draws from a caller-supplied entropy source and clock.
 ---
----     local dice = Rand.new(2026)
----     local roll = dice:int(1, 6)
----     local token = assert(Rand.entropy(16))
----     local id = assert(Rand.uuid())
+---     local dice = Rand.new(2026) local roll = dice:int(1, 6) local token = assert(Rand.entropy(16)) local id =
+---     assert(Rand.uuid())
 
 local Clock = require("cosmic.clock")
 local type Codec = require("cosmic.codec")
@@ -105,14 +95,11 @@ local function mask_for(n: integer): integer
   return m
 end
 
---- An integer drawn uniformly from `min` through `max`, both included,
---- from `draw`, a function returning 64 random bits as a Lua integer
---- (any bit pattern). By rejection: a draw is masked to the width of the
---- range and kept only when within it, so no value is likelier than
---- another, as modulo would make it. `draw` is called once per attempt,
---- at least once even when `min` equals `max`. Raises when `min` is
---- greater than `max`. It is the sampler of [`Source:int`], exported so a
---- caller with another bit source (the operating system's entropy) shares it.
+--- Returns an integer drawn uniformly from `min` through `max`, both included. `draw` must return 64 random bits as a
+--- Lua integer (any bit pattern). Uses rejection sampling: each draw is masked to the width of the range and kept
+--- only when within it, avoiding the bias of modulo. Calls `draw` once per attempt, and at least once even when `min`
+--- equals `max`. Raises when `min` is greater than `max`. This is the sampler behind [`Source:int`], exported for use
+--- with another bit source such as operating system entropy.
 function Rand.uniform(draw: function(): integer, min: integer, max: integer): integer
   if min > max then
     error(("rand: int(%d, %d): min is greater than max"):format(min, max), 2)
@@ -215,30 +202,24 @@ local function check_count(name: string, level: integer, count: integer)
   end
 end
 
---- A float drawn from the normal distribution of mean `mean` (default 0)
---- and standard deviation `stddev` (default 1), by Marsaglia's polar
---- method, from `draw`, a function returning 64 random bits as a Lua
---- integer (any bit pattern). `draw` is called twice per attempt, and an
---- attempt is kept about 78.5% of the time. Raises when either parameter
---- is not finite or `stddev` is negative; a `stddev` of 0 gives `mean`.
---- It is the sampler of [`Source:normal`], exported so a caller with
---- another bit source (the operating system's entropy) shares it. Its
---- value goes through the target's `log`.
+--- Returns a float from the normal distribution with mean `mean` (default 0) and standard deviation `stddev` (default
+--- 1), using Marsaglia's polar method. `draw` returns 64 random bits as a Lua integer (any bit pattern). `draw` is
+--- called twice per attempt, and an attempt is kept about 78.5% of the time. Raises when `mean` or `stddev` is not
+--- finite, or when `stddev` is negative. A `stddev` of 0 returns `mean`. This is the sampler of [`Source:normal`],
+--- exported so a caller with another bit source (the operating system's entropy) can share it. Its value goes through
+--- the target's `log`.
 function Rand.normal(draw: function(): integer, mean?: number, stddev?: number): number
   local m, sd = mean or 0.0, stddev or 1.0
   check_normal("normal", 2, m, sd)
   return m + sd * standard_normal(draw)
 end
 
---- A float drawn from the gamma distribution of shape `shape` and scale
---- `scale` (default 1), whose mean is `shape * scale`, by Marsaglia and
---- Tsang's method, from `draw`, a function returning 64 random bits as a
---- Lua integer (any bit pattern). Raises unless both parameters are
---- finite and positive. It is the sampler of [`Source:gamma`], exported so
---- a caller with another bit source (the operating system's entropy)
---- shares it. Its value goes through the target's `log` and, for a shape
---- below 1, `pow`. A shape far below 1 can underflow a draw to 0, and a
---- large `shape * scale` can overflow one to infinity.
+--- Returns a float from the gamma distribution with shape `shape` and scale `scale` (default 1), using Marsaglia and
+--- Tsang's method. Its mean is `shape * scale`. `draw` returns 64 random bits as a Lua integer (any bit pattern).
+--- Raises unless both `shape` and `scale` are finite and positive. This is the sampler of [`Source:gamma`], exported
+--- so a caller with another bit source (the operating system's entropy) can share it. Its value goes through the
+--- target's `log` and, for a shape below 1, `pow`. A shape far below 1 can underflow a draw to 0, and a large
+--- `shape * scale` can overflow one to infinity.
 function Rand.gamma(draw: function(): integer, shape: number, scale?: number): number
   local k, theta = shape, scale or 1.0
   check_gamma("gamma", 2, k, theta)
@@ -294,11 +275,9 @@ function Rand.new(seed: integer): Rand.Source
   }
 end
 
---- `count` bytes from the operating system's entropy source
---- (`getentropy`, as `/dev/urandom` serves), fit for a key, token or
---- nonce: unlike a [`Source`], never the same twice and never replayable.
---- Raises when `count` is negative or past 1 MiB. Returns the bytes, or
---- nil and why none were drawn.
+--- Returns `count` bytes from the operating system's entropy source (`getentropy`, as `/dev/urandom` serves), or nil
+--- and why none were drawn. The bytes are fit for a key, token or nonce: unlike a [`Source`], they are never the same
+--- twice and never replayable. Raises when `count` is negative or past 1 MiB.
 function Rand.entropy(count: integer): (Codec.Bytes) | (nil, Failure)
   local bytes, trouble = sys.entropy(count)
   if bytes == nil then
@@ -307,15 +286,12 @@ function Rand.entropy(count: integer): (Codec.Bytes) | (nil, Failure)
   return bytes
 end
 
---- `bytes`, which must be sixteen, as a UUID in its canonical text:
---- lower-case hexadecimal in groups of 8, 4, 4, 4 and 12 digits with a
---- hyphen between, 36 characters. With no `version` every bit is written
---- as given. With one, from 1 through 8, the four version bits and the
---- two variant bits (RFC 9562's `10`) are set first and the other 122
---- kept, so sixteen bytes of a seeded [`Source`] give an identifier a
---- test can replay, and the first sixteen of a hash a name-based one.
---- Raises when `bytes` is not sixteen bytes or `version` is out of range.
---- `version` is the version to mark the bytes with, none when nil.
+--- Returns `bytes` as a UUID in its canonical text: 36 characters of lower-case hexadecimal in groups of 8, 4, 4, 4
+--- and 12 digits separated by hyphens. When `version` is nil, every bit is written as given. When `version` is 1
+--- through 8, the four version bits and the two variant bits (RFC 9562's `10`) are set first, and the other 122 bits
+--- are kept. This lets sixteen bytes from a seeded [`Source`] produce an identifier a test can replay, and the first
+--- sixteen bytes of a hash produce a name-based one. Raises when `bytes` is not sixteen bytes or `version` is out of
+--- range.
 function Rand.uuid_of(bytes: Codec.Bytes, version?: integer): string
   if #bytes ~= 16 then
     error(("rand: uuid_of: bytes is of length %d, not 16"):format(#bytes), 2)
@@ -332,18 +308,14 @@ function Rand.uuid_of(bytes: Codec.Bytes, version?: integer): string
     low >> 48, low & 0xffffffffffff)
 end
 
---- A function that draws UUIDs as [`Rand.uuid`] does, from `entropy`
---- (default [`Rand.entropy`]) and, for version 7, the wall clock `now_ns`
---- in nanoseconds (default [`cosmic.clock.now_ns`]). Each maker orders
---- its own version 7 values and no other maker's. Name both to pin a
---- test's values, or `entropy` to draw from a pool.
+--- Returns a function that draws UUIDs as [`Rand.uuid`] does, from `entropy` (default [`Rand.entropy`]) and, for
+--- version 7, the wall clock `now_ns` in nanoseconds (default [`cosmic.clock.now_ns`]). Each maker orders its own
+--- version 7 values and no other maker's. Pass both to pin a test's values, or `entropy` to draw from a pool.
 ---
---- `entropy` is asked for 16 bytes for a version 4 value and 8 for a
---- version 7 one, and returns as [`Rand.entropy`] does. When it returns
---- nil and a [`Failure`], the draw returns nil and that same Failure. When it
---- returns a string of another length, the draw returns nil and says so.
---- An error it raises is not caught. A version 7 draw reads the clock
---- first, and asks for no bytes when it refuses the reading.
+--- `entropy` is asked for 16 bytes for a version 4 value and 8 for a version 7 one, and returns as [`Rand.entropy`]
+--- does. When it returns nil and a [`Failure`], the draw returns nil and that same Failure. When it returns a string
+--- of another length, the draw returns nil and says so. An error it raises is not caught. A version 7 draw reads the
+--- clock first, and asks for no bytes when it refuses the reading.
 function Rand.uuid_maker(
     entropy?: function(count: integer): (Codec.Bytes) | (nil, Failure),
     now_ns?: function(): integer
@@ -391,23 +363,18 @@ end
 
 local draw_uuid = Rand.uuid_maker()
 
---- A UUID (RFC 9562) drawn from the operating system's entropy, in its
---- canonical text: 36 characters, lower-case hexadecimal in groups of 8,
---- 4, 4, 4 and 12 digits, as `f81d4fae-7dec-41d0-a765-00a0c91e6bf6`.
+--- Returns a UUID (RFC 9562) drawn from the operating system's entropy, in its canonical text: 36 characters of
+--- lower-case hexadecimal in groups of 8, 4, 4, 4 and 12 digits, as `f81d4fae-7dec-41d0-a765-00a0c91e6bf6`.
 ---
---- Version 4, the default, is 122 bits of entropy: fit for an identifier
---- nobody can guess. Version 7 opens with the wall clock, 48 bits of Unix
---- milliseconds and then 12 bits of the clock's fraction of the
---- millisecond (the RFC's method 3), and ends in 62 bits of entropy.
---- Version 7 values compare as text in the order this process drew them:
---- one that would not sort after the one before, in the same 4096th of a
---- millisecond or after the clock stepped back, takes the previous
---- timestamp plus one 4096th. Two processes are ordered only as far as
---- their clocks are, and a version 7 value tells its reader when it was
---- drawn.
+--- Version 4, the default, is 122 bits of entropy, fit for an identifier nobody can guess. Version 7 opens with the
+--- wall clock (48 bits of Unix milliseconds and 12 bits of the clock's fraction of the millisecond, the RFC's method 3)
+--- and ends in 62 bits of entropy. Version 7 values compare as text in the order this process drew them. If a value
+--- would not sort after the previous one (in the same 4096th of a millisecond or after the clock stepped back), it
+--- takes the previous timestamp plus one 4096th. Two processes are ordered only as far as their clocks are, and a
+--- version 7 value tells its reader when it was drawn.
 ---
---- Nil and a [`Failure`] when the entropy source fails or, for version 7, the
---- clock reads before 1970. Raises when `version` is neither 4 nor 7.
+--- Returns nil and a [`Failure`] when the entropy source fails or, for version 7, the clock reads before 1970. Raises
+--- when `version` is neither 4 nor 7.
 function Rand.uuid(version?: integer): (string) | (nil, Failure)
   if version ~= nil and version ~= 4 and version ~= 7 then
     error(("rand: uuid(%d): the version is 4 or 7"):format(version), 2)

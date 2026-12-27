@@ -1,22 +1,18 @@
---- Pull and push byte streams: the small abstraction `tar`, `zip` and
---- `archive` are built on, so they can walk an archive or a compressed
---- body in bounded memory, one chunk at a time, without caring whether
---- the bytes come from a string, a descriptor, or a decompressor.
+--- Pull and push byte streams. `tar`, `zip`, and `archive` build on this abstraction to walk an archive or compressed
+--- body in bounded memory, one chunk at a time, whether the bytes come from a string, a descriptor, or a
+--- decompressor.
 ---
---- A Reader's `read` returns a non-empty chunk of at most `max_bytes` bytes
---- -- or, when `max_bytes` is omitted, of whatever size suits that Reader
---- (the rest of a string, 64 KiB of a file) -- or `false` at end of
---- file, or nil and a [`Failure`]. A failure is sticky: every later
---- `read` returns the same failure rather than a spurious end of file.
---- A Writer's `write` takes one chunk at a time; `close` commits what
---- was written, `abort` discards it where that means anything (a
---- [`Stream.create`] file is never renamed into place), and a `write`
---- after either fails. `write`, `close`, `abort`, `skip` and `sync`
---- return `true`, or nil and a [`Failure`]. Every constructor here
---- gives `close` (and each Writer `abort`), even where it does nothing,
---- and each is safe to call more than once, so a caller never has to
---- ask which kind it holds. [`Stream.lines`] reads a Reader a line at
---- a time.
+--- A Reader's `read` returns a non-empty chunk of at most `max_bytes` bytes, `false` at end of file, or nil and a
+--- [`Failure`]. When `max_bytes` is omitted, `read` returns a chunk of whatever size suits that Reader (the rest of a
+--- string, or 64 KiB of a file). Failures are sticky: every later `read` returns the same failure rather than a
+--- spurious end of file.
+---
+--- A Writer's `write` takes one chunk at a time. `close` commits what was written, and `abort` discards it where
+--- applicable (a [`Stream.create`] file is never renamed into place). Calling `write` after `close` or `abort` fails.
+---
+--- `write`, `close`, `abort`, `skip`, and `sync` return `true`, or nil and a [`Failure`]. Every constructor provides
+--- `close` (and every Writer provides `abort`), even when it is a no-op. Both are safe to call more than once, so a
+--- caller never needs to check which kind of stream it holds. [`Stream.lines`] reads a Reader a line at a time.
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
@@ -30,18 +26,16 @@ local sys = require("cosmic.sys")
 
 local record Stream
   interface Reader
-    --- The next chunk of at most `max_bytes` bytes, `false` at the end,
-    --- or nil and a [`Failure`]; see the module's description. A
-    --- `max_bytes` below 1 raises in every Reader of this module, rather
-    --- than read as the end of the stream.
+    --- Returns the next chunk of at most `max_bytes` bytes, `false` at the end, or nil and a [`Failure`]. See the
+    --- module's description. A `max_bytes` below 1 raises in every Reader of this module instead of being read as the
+    --- end of the stream.
     read: function(Reader, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     --- Releases what the Reader holds. Safe to call more than once.
     close: function(Reader): (true) | (nil, Failure)
 
-    --- Present only on a Reader that can move forward without reading
-    --- (one over a regular file): skips `n` bytes, failing when that
-    --- would pass the end of the file. A caller checks for it and
-    --- falls back to reading and discarding.
+    --- Skips `n` bytes, failing if that would pass the end of the file. Present only on a Reader that can move
+    --- forward without reading (such as one over a regular file). A caller checks for it and falls back to reading
+    --- and discarding.
     skip?: function(Reader, n: integer): (true) | (nil, Failure)
   end
 
@@ -59,126 +53,96 @@ local record Stream
     "both"
   end
 
-  --- A connection read and written both ways, such as a [`Net.Conn`] or
-  --- a [`cosmic.netstack`] stack's: what a module that only carries
-  --- bytes between connections takes, without requiring the network.
+  --- A connection read and written both ways, such as a [`Net.Conn`] or a connection from a [`cosmic.netstack`]
+  --- stack. A module that only carries bytes between connections takes a Duplex without requiring the network.
   interface Duplex is Reader, Writer
-    --- How long each later read and write waits, in nanoseconds; nil
-    --- for no limit.
+    --- Sets how long each later read and write waits, in nanoseconds. Pass nil for no limit.
     set_timeout: function(Duplex, timeout_ns: integer?)
-    --- Ends one direction of the connection, or both: true, or nil
-    --- and why.
+    --- Ends one direction of the connection, or both. Returns true, or nil and a failure.
     shutdown: function(Duplex, how: Shutdown): (true) | (nil, Failure)
   end
 
-  --- How [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor
-  --- that has nothing to read or no room to write. One in non-blocking
-  --- mode is waited for through [`Poll.wait`], so in a task of
-  --- [`Poll.run`] the other tasks run meanwhile. `timeout_ns` and
-  --- `wait` need `nonblocking`: a blocking descriptor cannot be
-  --- waited on in pieces, so asking for either raises.
+  --- Options for how [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor that has nothing to read or no
+  --- room to write. A non-blocking descriptor waits through [`Poll.wait`], so other tasks in [`Poll.run`] run
+  --- meanwhile. `timeout_ns` and `wait` need `nonblocking`. Asking for either on a blocking descriptor raises,
+  --- because a blocking descriptor cannot be waited on in pieces.
   record FdOptions
-    --- That the descriptor is in non-blocking mode (the caller set
-    --- `O_NONBLOCK`), so that a wait for it can be bounded.
+    --- Whether the descriptor is in non-blocking mode (the caller set `O_NONBLOCK`), so a wait for it can be bounded.
     nonblocking?: boolean
-    --- The longest one `read` or one `write` waits in all, in
-    --- nanoseconds, from its call; nil for no limit. A call that runs
-    --- out of it fails with a [`Failure`] of kind "timeout", and the
-    --- stream stays
-    --- usable: a read took nothing, and a write says how much it wrote
-    --- (`written` of [`Stream.FdWriter`]). A value outside what [`Poll.checked_ns`]
-    --- allows raises.
+    --- The total time in nanoseconds that one `read` or `write` may wait from when it is called, or nil for no limit.
+    --- If time runs out, the call fails with a [`Failure`] of kind "timeout" and the stream stays usable. A timed-out
+    --- read took nothing, and a timed-out write reports how much it wrote through `written` on [`Stream.FdWriter`]. A
+    --- value outside what [`Poll.checked_ns`] allows raises.
     timeout_ns?: integer
-    --- Waits in place of [`Poll.wait`], for a caller that waits on more
-    --- than this descriptor (a supervisor servicing other pipes
-    --- meanwhile). It is called with the descriptor, the events wanted
-    --- ([`sys.POLLIN`] or [`sys.POLLOUT`]) and the time left in
-    --- nanoseconds, nil for no limit, and returns true once the
-    --- descriptor may be ready (the read or write tries again, and
-    --- waits again if it was not), or nil and a [`Failure`]: one of kind
-    --- "timeout" or "cancelled" that no system call gave
-    --- ([`Failure.timeout`], [`Failure.cancelled`],
-    --- [`Failure.of_words`] of a wait's words) ends the call and leaves
-    --- the stream usable, any other ends the stream for good, each
-    --- returned as it is.
+    --- Waits in place of [`Poll.wait`], for a caller that waits on more than this descriptor (such as a supervisor
+    --- servicing other pipes meanwhile). Called with the descriptor, the events wanted ([`sys.POLLIN`] or
+    --- [`sys.POLLOUT`]), and the time left in nanoseconds (or nil for no limit). Returns true once the descriptor may
+    --- be ready; the read or write tries again and waits again if it was not. Otherwise returns nil and a
+    --- [`Failure`], which is returned as is. A failure of kind "timeout" or "cancelled" that no system call gave
+    --- ([`Failure.timeout`], [`Failure.cancelled`], or [`Failure.of_words`] of a wait's words) ends the call and
+    --- leaves the stream usable. Any other failure ends the stream for good.
     wait?: function(integer, integer, integer?): (true) | (nil, Failure)
   end
 
   --- What [`Stream.to_fd`] returns: a Writer that counts what the
   --- descriptor took.
   interface FdWriter is Writer
-    --- How many bytes the descriptor has taken from this Writer in all,
-    --- those of a write that then failed included: after a write that
-    --- fails with kind "timeout", the difference from before it is
-    --- how much of that write went, and `data:sub(went + 1)` what is
-    --- left to write.
+    --- Returns the total number of bytes the descriptor has taken from this Writer, including bytes from a write that
+    --- later failed. After a write fails with kind "timeout", the difference from before the call is how much went,
+    --- and `data:sub(went + 1)` is what is left to write.
     written: function(FdWriter): integer
   end
 
   --- An in-memory Writer that also hands back everything written to it.
   interface Collector is Writer
-    --- Everything written so far.
+    --- Returns everything written so far.
     result: function(Collector): Codec.Bytes
   end
 
   --- A Writer that digests everything written to it.
   interface Hashing is Writer
-    --- The raw digest of everything written so far, or nil and why
-    --- the hasher could not finish; the Writer takes no more writes
-    --- afterward, and asking again returns the same.
+    --- Returns the raw digest of everything written so far, or nil and a failure if the hasher could not finish. The
+    --- Writer takes no more writes afterward, and later calls return the same result.
     digest: function(Hashing): (Codec.Bytes) | (nil, Failure)
   end
 
   --- What [`Stream.transform_writer`] takes beyond its two arguments.
   record TransformWriterOptions
-    --- How many writes' output to hold back; 0 or nil for none. With
-    --- `hold = n`, the output of a `write` reaches the underlying
-    --- Writer only once `n` later writes have been transformed without
-    --- failing, or at `close`, which commits all that is held with the
-    --- codec's last output and writes nothing of it when the codec
-    --- refuses. So a stream of at most `n` writes that the codec
-    --- refuses writes nothing at all, and a longer one may have
-    --- written the output of every write but its last `n`.
+    --- Number of writes whose output is held back, or 0 or nil for none. With `hold = n`, the output of a `write`
+    --- reaches the underlying Writer only after `n` later writes are transformed without failing, or at `close`. On
+    --- `close`, all held output is written with the codec's final output; if the codec fails, none of the held output
+    --- is written. A stream of at most `n` writes that the codec rejects writes nothing at all. A longer stream may
+    --- have written the output of every write except its last `n`.
     ---
-    --- The guarantee is in the caller's writes, not in bytes: a caller
-    --- that wants a window of input bytes held back must chunk its
-    --- writes to that size (as `cosmic codec` does with
-    --- [`Stream.read_up_to`]), since a short write holds as much of the
-    --- window as a long one. A write's output is held whole, whatever
-    --- it expands to and whether or not it is empty.
+    --- The limit counts caller writes, not bytes. A caller that wants a byte window held back must chunk its writes
+    --- to that size (as `cosmic codec` does with [`Stream.read_up_to`]), because a short write uses one slot just
+    --- like a long one. A write's output is held whole, whatever size it expands to and even if it is empty.
     ---
-    --- An empty write differs: with `hold` it is skipped, no write and
-    --- the codec not called, whereas without `hold` `write("")` still
-    --- calls `update("")`. A negative `hold` raises.
+    --- Empty writes behave differently when `hold` is set: `write("")` is skipped without calling the codec, whereas
+    --- without `hold` it still calls `update("")`. A negative `hold` raises.
     hold?: integer
   end
 
   --- The lines of a Reader, one at a time: see [`Stream.lines`].
   interface Lines
-    --- The next line, without its "\n"; `false` after the last; nil and
-    --- a [`Failure`] when the Reader failed or a line ran past the
-    --- limit, the same again on every later read. A read the Reader
-    --- ends with a Failure of kind "timeout" or "cancelled" returns nil
-    --- and that, and leaves the lines usable: the part of a line read so far
-    --- is kept for the next read.
+    --- Returns the next line without its "\n", `false` after the last line, or nil and a [`Failure`] if the Reader
+    --- fails or a line exceeds the limit. Later reads return the same failure. If the Reader fails with kind
+    --- "timeout" or "cancelled", `next` returns nil and that failure and leaves the lines usable. Any partial line
+    --- read so far is kept for the next read.
     next: function(Lines): (string | false) | (nil, Failure)
-    --- An iterator for a `for` loop over the lines still to come. It
-    --- ends at the last one, at a failure, or at a timeout or a cancel,
-    --- which `failure` then says.
+    --- Returns an iterator for a `for` loop over the remaining lines. The loop ends at the last line, a failure, a
+    --- timeout, or a cancellation. Call `failure` afterward to check why it ended.
     each: function(Lines): function(): string?
-    --- Why the lines ended early, or nil when they have not: after an
-    --- `each` loop, nil means every line was read. After a read that
-    --- timed out or was cancelled it says so, until a later read gives
-    --- a line or the end.
+    --- Returns why the lines ended early, or nil if they have not. After an `each` loop, nil means every line was
+    --- read. After a read that timed out or was cancelled, this returns that failure until a later read returns a
+    --- line or the end.
     failure: function(Lines): Failure?
-    --- The rest of the stream as a Reader, for a protocol that turns
-    --- from lines to bytes (a head, then a body): the bytes these lines
-    --- read ahead past the last line given, then whatever the Reader
-    --- has after them. Closing it closes the Reader, as
-    --- [`Stream.prepend`]'s does. It ends the lines: a later `next`,
-    --- `each` or `rest` raises, since a line read past it would take
-    --- bytes the Reader had already given. After a failure it returns
-    --- that failure on every read, and after the end, the end.
+    --- Returns the rest of the stream as a Reader, for protocols that switch from lines to bytes (a head, then a
+    --- body). It yields the bytes already read ahead past the last line, then whatever the underlying Reader has
+    --- after them. Closing the returned Reader closes the underlying Reader, as [`Stream.prepend`] does. Calling
+    --- `rest` ends the lines. A later `next`, `each` or `rest` raises, because reading another line would take bytes
+    --- the Reader already gave. After a failure, every read returns that failure. After the end, every read returns
+    --- the end.
     rest: function(Lines): Reader
   end
 
@@ -188,16 +152,14 @@ local record Stream
     --- Writes `data` to the Writer, failing as `fail` does when it
     --- cannot.
     put: function(Sticky, data: Codec.Bytes): (true) | (nil, Failure)
-    --- Keeps `trouble` as the failure (words become a [`Failure`], or
-    --- "<name>: write failed" when they are ""), and aborts the Writer,
-    --- the first time; nil and the failure kept, every time.
+    --- Records `trouble` as the failure and aborts the Writer on the first call. A string becomes a [`Failure`], or
+    --- "<name>: write failed" when it is "". Always returns nil and the recorded failure.
     fail: function(Sticky, trouble: string | Failure): (true) | (nil, Failure)
-    --- True while more may be written; nil and the failure, or
-    --- "<name>: the writer is closed" once `close` or `abort` ran.
+    --- Returns true while more may be written. Otherwise returns nil and the recorded failure, or "<name>: the writer
+    --- is closed" once `close` or `abort` has run.
     usable: function(Sticky): (true) | (nil, Failure)
-    --- Puts `trailer` and closes the Writer, once: nil and the
-    --- failure kept when there is one, and true when it is already
-    --- closed.
+    --- Puts `trailer` and closes the Writer once. Returns nil and the recorded failure if one exists, or true if the
+    --- Writer is already closed.
     close: function(Sticky, trailer: Codec.Bytes): (true) | (nil, Failure)
     --- Aborts the Writer unless it is closed or failed already.
     abort: function(Sticky): (true) | (nil, Failure)
@@ -227,12 +189,12 @@ local record Stream
   --- `update("")` while [`pending()`] returns true, before it feeds more
   --- input or calls `finish`.
   interface Transform
-    --- Feeds a chunk; the output that is ready, possibly "", at most
-    --- `max_bytes` bytes of it where the Transform holds output back.
+    --- Feeds a chunk and returns the output that is ready, possibly "". Returns at most `max_bytes` bytes when the
+    --- Transform holds output back.
     update: function(Transform, chunk: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
-    --- Ends the input; what is left.
+    --- Ends the input and returns what is left.
     finish: function(Transform): (Codec.Bytes) | (nil, Failure)
-    --- Whether `update("")` has more to give.
+    --- Returns whether `update("")` has more output to give.
     pending: function(Transform): boolean
   end
 
@@ -270,10 +232,9 @@ local record Stream
     mtime: integer
     --- A symlink's or hardlink's target; "" otherwise.
     linkpath: string
-    --- The entry's body. Read it before asking for the next entry: a
-    --- tar body cannot be read after that, and no body can be read once
-    --- the reader is closed. An entry from [`Archive.list`] cannot be
-    --- opened at all.
+    --- Returns a reader for the entry's body. Read it before asking for the next entry. A tar body cannot be read
+    --- after that, and no body can be read once the reader is closed. An entry from [`Archive.list`] cannot be
+    --- opened.
     open: function(ArchiveEntry): (Reader) | (nil, Failure)
   end
 
@@ -281,10 +242,9 @@ local record Stream
   --- [`cosmic.tar`]'s and [`cosmic.zip`]'s readers are, and what
   --- [`Archive.open`] returns.
   interface ArchiveReader
-    --- The next entry, `false` at the end, or nil and a Failure. For
-    --- a compressed tar, the end also runs the decompressor to the end
-    --- of its stream, so a truncated or corrupt one fails here rather
-    --- than passing as a complete archive.
+    --- Returns the next entry, `false` at the end, or nil and a Failure. For a compressed tar, reaching the end also
+    --- runs the decompressor to the end of its stream, so a truncated or corrupt stream fails here instead of passing
+    --- as a complete archive.
     next: function(ArchiveReader): (ArchiveEntry | false) | (nil, Failure)
     --- Closes the file or stream the archive is read from.
     close: function(ArchiveReader): (true) | (nil, Failure)
@@ -299,31 +259,24 @@ local record Stream
     "zstd"
   end
 
-  --- What [`ArchiveWriter`] may be told about an entry. Every field is
-  --- optional. A format reads the fields it has a use for and leaves the
-  --- rest: a tar has no `method`, and a zip has no use for the size of a
-  --- string body. A zip's options, [`Zip.EntryOptions`], are this type,
-  --- so a zip writer is an [`ArchiveWriter`] taking what any is told.
+  --- Options for an entry in [`ArchiveWriter`]. Every field is optional. A format uses the fields it supports and
+  --- ignores the rest: a tar has no `method`, and a zip ignores the size of a string body. [`Zip.EntryOptions`] is
+  --- this type, so a zip writer is an [`ArchiveWriter`] and accepts the same options.
   record EntryOptions
     --- The permission bits (the low 12 are written). Defaults to 0644
     --- for a file, 0755 for a directory and 0777 for a symlink.
     mode?: integer
-    --- Modification time in Unix epoch seconds; defaults to the archive's
-    --- own zero, which is 0 for a tar and 1980-01-01 for a zip. Ignored
-    --- (that zero) when the writer is `deterministic`. A zip holds a time
-    --- from 1970 to 2038 to the second, in UTC, in an extra field. For
-    --- any other time, and for a reader that knows no such field, it has
-    --- a DOS date and time, here in UTC too: they count two seconds, and
-    --- a time outside 1980 through 2107 becomes the nearer end of that.
+    --- Modification time in Unix epoch seconds. Defaults to the archive's zero: 0 for a tar and 1980-01-01 for a zip.
+    --- When the writer is `deterministic`, it ignores this field and uses that zero. A zip stores a time from 1970 to
+    --- 2038 to the second in UTC in an extra field. For other times, or for readers that ignore the extra field, a
+    --- zip also stores a DOS date and time in UTC. DOS times step by two seconds, and a time outside 1980 through
+    --- 2107 clamps to the nearer end.
     mtime?: integer
-    --- The body's size, for a file whose body is a [`Stream.Reader`]: required
-    --- by a tar, whose header states it before the body, and optional
-    --- for a zip, which ignores it for a string, whose length is its
-    --- size. A zip entry whose size is known to reach 2 GiB must say so,
-    --- since its local header has to announce zip64 before any of the
-    --- body is read. When given, the body must turn out exactly this
-    --- long, or the write fails. One that is no integer, or is negative,
-    --- raises, whatever the body.
+    --- The body's size for a [`Stream.Reader`] body. Required by a tar, because its header states the size before the
+    --- body. Optional for a zip, and ignored for a string body (whose length is its size). A zip entry known to reach
+    --- 2 GiB must set `size`, because its local header must announce zip64 before reading the body. When `size` is
+    --- set, the body must be that exact length or the write fails. A non-integer or negative `size` raises, whatever
+    --- the body.
     size?: integer
     --- "deflate" (the default), "store" or "zstd". Only a zip's
     --- [`add_file`] reads it: a directory and a symlink are stored, and
@@ -331,12 +284,9 @@ local record Stream
     method?: EntryMethod
   end
 
-  --- The writer a tar or a zip gives: [`cosmic.tar`]'s and
-  --- [`cosmic.zip`]'s writers are one, so a caller that packs a tree
-  --- writes it once. Once any call fails, the underlying [`Stream.Writer`] is
-  --- aborted and every later call, `close` included, returns that
-  --- failure: a half-written archive is never committed. A call after
-  --- `close` fails too.
+  --- The common writer interface implemented by [`cosmic.tar`] and [`cosmic.zip`], so code that packs a tree works
+  --- with both. Once any call fails, the underlying [`Stream.Writer`] is aborted and every later call, including
+  --- `close`, returns that failure, so a half-written archive is never committed. A call after `close` fails too.
   interface ArchiveWriter
     --- Adds a regular file at `path` with `data` as its body. A
     --- [`Stream.Reader`] body is read to `opts.size` bytes (to its end, when
@@ -445,10 +395,8 @@ local class FromStringReader is Stream.Reader
   end
 end
 
---- A Reader over bytes already in memory. With `chunk`, no read returns
---- more than `chunk` bytes, whatever its `max_bytes`: a test of a reader
---- that takes a [`Stream.Reader`] hands it its input a few bytes at a
---- time, as a socket or a pipe would.
+--- Returns a Reader over bytes already in memory. With `chunk`, no read returns more than `chunk` bytes, whatever its
+--- `max_bytes`. This lets a test feed a [`Stream.Reader`] consumer a few bytes at a time, like a socket or pipe.
 ---
 ---     local r = Stream.from_string("abcdef", 4)
 ---     assert(r:read() == "abcd" and r:read() == "ef" and r:read() == false)
@@ -462,8 +410,8 @@ function Stream.from_string(s: Codec.Bytes, chunk?: integer): Stream.Reader
   return r
 end
 
---- `opts` as [`Stream.from_fd`] and [`Stream.to_fd`] take them, checked,
---- raising at `level` above the caller of this function's caller.
+--- Validates `opts` for [`Stream.from_fd`] and [`Stream.to_fd`], raising at `level` above the caller of this
+--- function's caller.
 local function fd_options(opts: Stream.FdOptions?, level: integer): Stream.FdOptions
   if opts == nil then return {} end
   Poll.checked_ns(opts.timeout_ns, "stream", "timeout_ns", level + 1)
@@ -501,8 +449,7 @@ end
 
 local class FdReader is Stream.Reader
   fd: integer
-  -- Whether the descriptor is closed with the Reader, once and at the
-  -- end of the file or at `close`, whichever comes first.
+  -- Whether the Reader closes the descriptor once, at end of file or at `close`, whichever comes first.
   owned: boolean
   mut released: boolean
   opts: Stream.FdOptions
@@ -555,9 +502,8 @@ local class FdReader is Stream.Reader
   end
 end
 
--- Only a regular file can seek, so only its Reader has a `skip` (a pipe or
--- socket reads and discards, which a caller tests for): it is set as a field
--- of that Reader, not put on the shared methods.
+-- Only a regular file can seek, so `skip` is set as a field on its Reader rather than as a shared method. A pipe or
+-- socket reads and discards instead, which a caller tests for.
 local function file_skip(self: FdReader, n: integer): (true) | (nil, Failure)
   local failed = self.failed
   if failed then return nil, failed end
@@ -575,9 +521,8 @@ local function file_skip(self: FdReader, n: integer): (true) | (nil, Failure)
     self.failed = failure
     return nil, failure
   end
-  -- lseek happily moves past the end; the size says whether that
-  -- skipped bytes the file never had. It is asked for again only
-  -- when the one from opening says so, in case the file grew.
+  -- lseek can move past the end of the file, so the cached size checks whether the skip went past the end. Re-stat
+  -- only when that check fails, in case the file grew.
   local size = assert(self.size)
   if at > size then
     local now, _ = sys.fstat(self.fd)
@@ -604,16 +549,13 @@ local function make_fd_reader(fd: integer, owned: boolean, opts: Stream.FdOption
   return r
 end
 
---- A Reader over an already-open descriptor. The descriptor is not
---- closed at end of file or by `close`; use [`Stream.open`] for a
---- Reader that owns the file it reads. Over a regular file the Reader
---- can `skip`.
+--- Returns a Reader over an already-open descriptor. The descriptor is not closed at end of file or by `close`; use
+--- [`Stream.open`] for a Reader that owns the file it reads. Over a regular file, the Reader can `skip`.
 ---
---- A read that finds nothing on a descriptor in non-blocking mode waits
---- for data, as [`Stream.FdOptions`] says, and where `opts.nonblocking` says
---- that it is in that mode, `opts.timeout_ns` bounds that wait: the read then fails with a
---- [`Failure`] of kind "timeout", and may be called again. A deadline or a cancelled
---- task is the one failure that is not sticky.
+--- On a non-blocking descriptor (`opts.nonblocking`), a read that finds no data waits for data as
+--- [`Stream.FdOptions`] describes, bounded by `opts.timeout_ns`. If the wait times out, the read fails with a
+--- [`Failure`] of kind "timeout" and may be called again. A deadline or a cancelled task is the only failure that is
+--- not sticky.
 ---
 ---     local r = Stream.from_fd(fd, { nonblocking = true, timeout_ns = Clock.ms(50) })
 ---     local chunk, why = r:read()
@@ -622,9 +564,8 @@ function Stream.from_fd(fd: integer, opts?: Stream.FdOptions): Stream.Reader
   return make_fd_reader(fd, false, fd_options(opts, 2))
 end
 
---- A Reader over a file at `path`, which it closes at end of file or
---- at `close`, whichever comes first. Over a regular file it can
---- `skip`. A file it cannot open gives [`Fs.open_read`]'s Failure, its
+--- Returns a Reader over the file at `path`, closing it at end of file or at `close`, whichever comes first. Over a
+--- regular file, the Reader can `skip`. If the file cannot be opened, returns [`Fs.open_read`]'s Failure with its
 --- errno and path kept.
 function Stream.open(path: string): (Stream.Reader) | (nil, Failure)
   local file, trouble = Fs.open_read(path)
@@ -633,13 +574,10 @@ function Stream.open(path: string): (Stream.Reader) | (nil, Failure)
   return make_fd_reader(file:release(), true, {})
 end
 
--- One step of the codec: its next batch of output (possibly ""), or
--- nil and the codec's Failure or the source's own. A decoder hands back a bounded batch per call
--- and says `pending` while it still holds input it has not
--- expanded; that is drained with `update("")` before any more input
--- goes in, so memory stays bounded however far the input expands.
--- `finish` runs once, at the end of the source, when nothing is
--- pending, and so returns only the codec's small tail.
+-- Runs one step of the codec and returns its next batch of output (possibly ""), or nil and a Failure from the codec
+-- or the source. A decoder returns a bounded batch per call and reports `pending` while it still holds unexpanded
+-- input. Draining that with `update("")` before reading more input keeps memory bounded however far the input
+-- expands. `finish` runs once at end of source when nothing is pending, so it returns only the codec's small tail.
 local function step(self: TransformReader): (string) | (nil, Failure)
   local codec = self.codec
   if codec:pending() then return codec:update("") end
@@ -659,12 +597,9 @@ end
 local class TransformReader is Stream.Reader
   source: Stream.Reader
   codec: Stream.Transform
-  -- `batch` holds the codec's last batch of output, and `at` is how
-  -- far into it this reader has already given out -- an offset rather
-  -- than shrinking `batch` on every read, since a codec can hand
-  -- back megabytes at once and a caller that reads in small pieces
-  -- (a tar header at a time, say) would otherwise re-copy the whole
-  -- remaining batch on every read.
+  -- `batch` holds the codec's last batch of output, and `at` is the offset of the next unread byte. Keeping an offset
+  -- avoids shrinking `batch` on every read. A codec can return megabytes at once, and a caller reading small pieces
+  -- (such as a tar header at a time) would otherwise copy the remaining batch on every read.
   mut batch: string
   mut at: integer
   mut at_eof: boolean
@@ -711,12 +646,10 @@ local class TransformReader is Stream.Reader
   end
 end
 
---- A Reader that pipes another Reader through a [`Stream.Transform`]:
---- `reader`'s chunks go through `codec:update`, and `codec:finish` is
---- called once, at `reader`'s end of file, for whatever the codec was
---- still holding. A codec error, or a `reader` Failure other than a
---- "timeout" or "cancelled" one, ends it, stickily. A `reader` Failure
---- comes back as it is. Closing it closes `reader`.
+--- Returns a Reader that pipes `reader` through `codec` ([`Stream.Transform`]). Each chunk from `reader` goes through
+--- `codec:update`, and `codec:finish` runs once at `reader`'s end of file for whatever `codec` is still holding. A
+--- codec error, or a `reader` Failure other than "timeout" or "cancelled", ends the Reader stickily. The Reader
+--- returns any `reader` Failure unchanged. Closing the Reader closes `reader`.
 function Stream.transform(reader: Stream.Reader, codec: Stream.Transform): Stream.Reader
   local r: TransformReader = { source = reader, codec = codec, batch = "", at = 1,
     at_eof = false, finished = false, failed = nil, closed = false, skip = nil }
@@ -747,9 +680,8 @@ local class LimitReader is Stream.Reader
   end
 end
 
---- A Reader that yields at most `n` bytes of `reader`, then ends,
---- however much `reader` still has. Closing it does not close `reader`,
---- since the usual reason for a limit is more of `reader` still to come.
+--- Returns a Reader that yields at most `n` bytes from `reader` and then ends, no matter how much `reader` still has.
+--- Closing the Reader does not close `reader`, because more data usually remains in `reader`.
 function Stream.limit(reader: Stream.Reader, n: integer): Stream.Reader
   local r: LimitReader = { source = reader, left = n, closed = false, skip = nil }
   return r
@@ -782,22 +714,19 @@ local class PrependReader is Stream.Reader
   end
 end
 
---- A Reader that yields `prefix` first and then whatever `reader` has:
---- bytes already read from `reader` put back, so a caller can look at the
---- start of a stream (to tell its format) without losing them. Closing it
---- closes `reader`. It cannot `skip`.
+--- Returns a Reader that yields `prefix` first and then the rest of `reader`. Use this to put back bytes already read
+--- from `reader`, so a caller can inspect the start of a stream (for example, to detect its format) without losing
+--- them. Closing the Reader closes `reader`. The Reader does not support `skip`.
 function Stream.prepend(prefix: Codec.Bytes, reader: Stream.Reader): Stream.Reader
   local r: PrependReader = { prefix = prefix, source = reader, at = 1,
     closed = false, skip = nil }
   return r
 end
 
---- Reads up to `n` bytes: all of them, or what is left when the stream
---- ends first. So "" is a clean end of the stream and fewer than `n`
---- bytes are a truncated one; nil and the Reader's own Failure, its kind
---- kept, when `reader` fails, with the bytes already read dropped: a
---- "timeout" of a non-blocking [`Stream.from_fd`] stays one, and a read
---- after it does not resume this one.
+--- Reads up to `n` bytes, or what is left if the stream ends first. An empty string "" means a clean end of the
+--- stream, and fewer than `n` bytes mean a truncated stream. If `reader` fails, this returns nil and `reader`'s own
+--- Failure with its kind kept, dropping any bytes already read. A "timeout" from a non-blocking [`Stream.from_fd`]
+--- stays a "timeout", and a later read does not resume this one.
 ---
 ---     local head = assert(Stream.read_up_to(reader, 4))
 ---     if #head < 4 then print("shorter than a header") end
@@ -823,9 +752,8 @@ function Stream.read_up_to(reader: Stream.Reader, n: integer): (Codec.Bytes) | (
   return table.concat(parts)
 end
 
---- Reads exactly `n` bytes, or nil and a Failure when the stream ends
---- first or `reader` fails (the Reader's own Failure, as
---- [`Stream.read_up_to`] gives it).
+--- Reads and returns exactly `n` bytes. Returns nil and a Failure if the stream ends first or `reader` fails; on a
+--- `reader` failure, it returns the Reader's own Failure, as [`Stream.read_up_to`] does.
 function Stream.read_exact(reader: Stream.Reader, n: integer): (Codec.Bytes) | (nil, Failure)
   local data, trouble = Stream.read_up_to(reader, n)
   if data == nil then return nil, trouble end
@@ -856,10 +784,9 @@ function Stream.skip(reader: Stream.Reader, n: integer): (true) | (nil, Failure)
   return true
 end
 
---- Reads a Reader to its end of file and returns everything as one
---- string, or nil and the Reader's own Failure, its kind kept. For
---- bounded, whole-file cases; a streaming caller reads [`Reader.read`]
---- in a loop instead, or `copy`s to a Writer.
+--- Reads `reader` to its end of file and returns all bytes as one string. If `reader` fails, returns nil and the
+--- Reader's own Failure with its kind kept. Use this for bounded, whole-file reads; a streaming caller calls
+--- [`Reader.read`] in a loop or uses `copy` to a Writer.
 function Stream.read_all(reader: Stream.Reader): (Codec.Bytes) | (nil, Failure)
   local parts: mut {string} = {}
   while true do
@@ -873,12 +800,11 @@ function Stream.read_all(reader: Stream.Reader): (Codec.Bytes) | (nil, Failure)
   end
 end
 
---- Reads a Reader to its end when that is at most `n` (0 or more) bytes away, and
---- says whether it went on past them: the stream's bytes and `false`,
---- or its first `n` bytes and `true`. It reads at most the one byte past
---- `n` that tells the two apart, which is dropped with a longer stream's
---- rest. Nil and the Reader's own Failure when `reader` fails, as
---- [`Stream.read_up_to`] gives it. `reader` is not closed.
+--- Reads `reader` to its end if at most `n` (0 or more) bytes remain, and reports whether the stream went past `n`.
+--- Returns all bytes and `false` if the stream ends within `n` bytes, or the first `n` bytes and `true` if it is
+--- longer. It reads at most one byte past `n` to tell the two apart, and drops that byte along with the rest of a
+--- longer stream. If `reader` fails, returns nil and the Reader's own Failure, as [`Stream.read_up_to`] does. Does
+--- not close `reader`.
 ---
 ---     local body, over = assert(Stream.read_at_most(reader, 1024))
 ---     if over then print("longer than 1024 bytes") end
@@ -948,10 +874,9 @@ local class StickyWriter is Stream.Sticky
   end
 end
 
---- The sticky failure [`cosmic.tar`] and [`cosmic.zip`] keep over the
---- Writer an archive goes to: the first write that fails aborts `w`,
---- and every later write, `close` included, returns that failure;
---- `name` prefixes the messages it makes itself.
+--- Returns a sticky Writer wrapper over `w`, as used by [`cosmic.tar`] and [`cosmic.zip`]. The first failing write
+--- aborts `w`, and every later write (including `close`) returns that same failure. `name` prefixes any failure
+--- messages the wrapper creates itself.
 function Stream.sticky(w: Stream.Writer, name: string): Stream.Sticky
   local s: StickyWriter = { writer = w, name = name, closed = false, failed = nil }
   return s
@@ -961,8 +886,8 @@ local default_line_limit <const> = 1 << 20
 
 local rested <const> = "stream: these lines ended at `rest`; read the Reader it gave"
 
--- What `rest` gives once the Reader has nothing more to read through:
--- `why` on every read, or the end with none, and the Reader closed on close.
+-- Returned by `rest` when the source Reader has nothing left to read. Every read returns `why` (or end of file if
+-- `why` is nil), and `close` closes the source Reader.
 local class SpentReader is Stream.Reader
   source: Stream.Reader
   why?: Failure
@@ -997,10 +922,8 @@ end
 local class LineReader is Stream.Lines
   source: Stream.Reader
   limit: integer
-  -- `chunk` is the last one read, given out from `at`; `parts` holds
-  -- the pieces of a line no chunk has ended yet, `held` bytes of them,
-  -- joined once its "\n" comes, so a line spread over many small
-  -- chunks costs linear time.
+  -- `chunk` is the last chunk read, consumed from offset `at`. `parts` holds pieces of a line whose "\n" has not
+  -- arrived yet (`held` bytes total); joining them once "\n" arrives keeps multi-chunk lines linear.
   mut chunk: string
   mut at: integer
   mut parts: mut {string}
@@ -1008,7 +931,7 @@ local class LineReader is Stream.Lines
   mut ended: boolean
   -- What every read returns once it is set: the Reader's own failure, its kind kept.
   mut failed?: Failure
-  -- Why the last read stopped short and may be made again: a timeout or a cancel; nil after one that did not.
+  -- A timeout or cancel failure from the last read, which may be retried. Nil after a read that did not pause.
   mut paused?: Failure
   -- Set once `rest` has given the stream away.
   mut rested: boolean
@@ -1067,8 +990,8 @@ local class LineReader is Stream.Lines
   function each(self): function(): string?
     if self.rested then error(rested, 2) end
     return function(): string?
-      -- A line the chunk in hand ends, with nothing held from before it, is cut here without a call of `next`:
-      -- most lines are such, and the call cost a third of a line's time.
+      -- Fast path: when the current chunk contains "\n" and nothing is held from earlier chunks, slice the line here
+      -- without calling `next`. Most lines hit this path, and avoiding the call saves a third of the time per line.
       if self.held == 0 and self.failed == nil and not self.rested then
         local chunk, at = self.chunk, self.at
         local newline = chunk:find("\n", at, true)
@@ -1104,22 +1027,16 @@ local class LineReader is Stream.Lines
   end
 end
 
---- The lines of `reader`, read a chunk at a time: each piece of it
---- ending in "\n", without the "\n", and the piece after the last "\n"
---- when that is not empty, so "a\nb\n" and "a\nb" are both two lines.
---- A "\r" before the "\n" stays on its line, as [`String.lines`] keeps
---- it; unlike [`String.lines`], text ending in "\n" has no empty last
---- line, and "" has no lines at all. A line longer than
---- `max_bytes` bytes (1 MiB by default) fails rather than grow without
---- bound; a `max_bytes` under 1 raises.
---- `reader` is not closed.
+--- Returns the lines of `reader`, read a chunk at a time. Each line ends at "\n" (with "\n" stripped), and a
+--- non-empty trailing piece after the last "\n" is also a line, so "a\nb\n" and "a\nb" both yield two lines. A "\r"
+--- before "\n" stays on the line, as in [`String.lines`]. Unlike [`String.lines`], text ending in "\n" has no empty
+--- last line, and "" has no lines. A line longer than `max_bytes` bytes (1 MiB by default) fails rather than growing
+--- without bound. A `max_bytes` under 1 raises. Does not close `reader`.
 ---
---- The lines read `reader` ahead, a chunk at a time, and hold what they
---- read past the last line given: `reader` itself has moved past it. A
---- protocol that turns from lines to bytes (a head, then a body of a
---- stated length) reads the bytes from [`Lines.rest`], never from
---- `reader`, where a body already read ahead would never come and a
---- read for it would wait for good.
+--- The line reader reads `reader` ahead a chunk at a time and holds bytes past the last line returned, so `reader`
+--- has already moved past them. A protocol that switches from lines to bytes (such as headers followed by a body of
+--- known length) reads the bytes from [`Lines.rest`], never from `reader`. Bytes already read ahead would not appear
+--- on `reader`, and a read on `reader` would wait forever.
 ---
 ---     local reader = assert(Stream.open("log.txt"))
 ---     local lines = Stream.lines(reader)
@@ -1137,12 +1054,10 @@ function Stream.lines(reader: Stream.Reader, max_bytes?: integer): Stream.Lines
   return lines
 end
 
---- Copies `reader` to `writer` until `reader`'s end of file, and
---- returns how many bytes went across. Closes neither side: on failure
---- the caller decides whether to `abort` `writer` or `close` it. To
---- cap a copy, copy `Stream.limit(reader, max_bytes + 1)` and compare the
---- count with `max_bytes`, which tells a source that ends at it from one
---- that goes on past it.
+--- Copies `reader` to `writer` until `reader`'s end of file and returns the number of bytes copied. Closes neither
+--- side, so on failure the caller decides whether to `abort` or `close` `writer`. To cap a copy, copy
+--- `Stream.limit(reader, max_bytes + 1)` and compare the count with `max_bytes`; a count above `max_bytes` means the
+--- source had more data.
 function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | (nil, Failure)
   local total = 0
   while true do
@@ -1155,11 +1070,9 @@ function Stream.copy(reader: Stream.Reader, writer: Stream.Writer): (integer) | 
   end
 end
 
---- Copies exactly `n` bytes of `reader` to `writer`, and no more of
---- `reader` than that: for a body whose size a header states and a
---- reader that holds more after it. Returns `true`, or nil and a
---- Failure: a `reader` that ends before `n` bytes (its size was not the
---- stated one), or fails, or a `writer` that does. Closes neither side.
+--- Copies exactly `n` bytes from `reader` to `writer`, without reading past `n` bytes. Use this for a body whose size
+--- a header states when more data follows in `reader`. Returns `true`, or nil and a Failure if `reader` ends before
+--- `n` bytes, `reader` fails, or `writer` fails. Closes neither side.
 ---
 ---     local ok, why = Stream.copy_n(reader, writer, size)
 ---     if not ok then writer:abort() end
@@ -1263,13 +1176,10 @@ function Stream.to_fd(fd: integer, opts?: Stream.FdOptions): Stream.FdWriter
   return w
 end
 
---- A Writer over a file at `path`: bytes go to a temporary neighbor,
---- which is renamed onto `path` only when `close` succeeds, so a
---- reader of `path` never sees a partial write. A write or close
---- failure, or `abort`, leaves `path` untouched and removes the
---- temporary file. A failure names `path`, never the temporary file.
---- This is [`Fs.create`], which says more of the file, and its Failure
---- is Fs.create's, its errno kept.
+--- Returns a Writer for a file at `path`. Bytes go to a temporary file in the same directory, renamed onto `path`
+--- only when `close` succeeds, so a reader of `path` never sees a partial write. A write or close failure, or
+--- `abort`, leaves `path` untouched and removes the temporary file. Any failure names `path`, never the temporary
+--- file. Calls [`Fs.create`] (which describes the file options) and returns its Failure with its errno kept.
 function Stream.create(path: string, mode?: integer): (Stream.FileWriter) | (nil, Failure)
   return Fs.create(path, mode)
 end
@@ -1302,10 +1212,9 @@ local class CollectWriter is Stream.Collector
   end
 end
 
---- A Writer that keeps everything written to it in memory, for a
---- caller building a small archive body it will hand elsewhere (a
---- request body, say) rather than write straight to a file. `abort`
---- drops what it holds, unless `close` came first.
+--- Returns a Writer that keeps all written bytes in memory. Use this when building a small body to pass elsewhere
+--- (such as a request body) rather than writing to a file. `abort` drops the buffered bytes unless `close` was called
+--- first.
 function Stream.collect(): Stream.Collector
   local c: CollectWriter = { parts = {}, closed = false }
   return c
@@ -1355,12 +1264,10 @@ local function hasher_for(algorithm: Hash.Algorithm, key?: string): (Hash.Hasher
   return Hash.hmac_hasher(algorithm, key)
 end
 
---- A Writer that digests what is written to it under `algorithm`,
---- for checking a body against a published digest as it streams past
---- -- `tee` it beside the Writer the body is really going to. Given a
---- `key`, it is the HMAC under that key ([`Hash.hmac_hasher`]) that
---- `digest` returns, not the plain digest. Returns the Writer, or nil and
---- a Failure when the digest cannot start; raises on an unknown algorithm.
+--- Returns a Writer that digests everything written to it under `algorithm`. Pair it with `tee` beside the
+--- destination Writer to check a body against a published digest as it streams. When `key` is given, `digest` returns
+--- the HMAC under `key` ([`Hash.hmac_hasher`]) instead of the plain digest. Returns nil and a Failure if the digest
+--- cannot start, and raises on an unknown algorithm.
 function Stream.hashing(algorithm: Hash.Algorithm, key?: Codec.Bytes): (Stream.Hashing) | (nil, Failure)
   local hasher, why = hasher_for(algorithm, key)
   if hasher == nil then return nil, why end
@@ -1393,8 +1300,7 @@ local class TeeWriter is Stream.Writer
   end
 end
 
---- A Writer that passes every chunk to both `a` and `b`, in that
---- order; `close` and `abort` go to both too.
+--- Returns a Writer that passes every chunk to `a` and then to `b`. `close` and `abort` also go to both.
 function Stream.tee(a: Stream.Writer, b: Stream.Writer): Stream.Writer
   local w: TeeWriter = { first = a, second = b }
   return w
@@ -1496,22 +1402,18 @@ local class TransformWriter is Stream.Writer
   end
 end
 
---- A Writer that pipes each chunk written to it through a
---- [`Stream.Transform`] before passing it to `writer`; `close` flushes the codec's
---- last bytes with `codec:finish` and then closes `writer`, or aborts
---- `writer` when the codec or a write fails. `abort` aborts `writer`
---- without finishing the codec. A decoder's held output is drained
---- (`update("")` while [`pending()`]) after each write and before
---- `finish`, so each write to `writer` stays bounded however far the
---- input expands. That bound holds only without `hold`: with it, a
---- write's drained output is held and written whole, and `close`
---- commits everything held and the codec's last output in one write.
+--- Returns a Writer that pipes each written chunk through a [`Stream.Transform`] before passing it to `writer`.
+--- `close` flushes the codec's last bytes with `codec:finish` and closes `writer`, or aborts `writer` if the codec or
+--- a write fails. `abort` aborts `writer` without finishing the codec.
 ---
---- `opts.hold = n` holds back the output of the last `n` writes, so a
---- refusal that comes before `n` more writes have gone through leaves
---- `writer` untouched; see [`Stream.TransformWriterOptions`]. A codec
---- that fails (an invalid character at one write, a truncated stream at
---- `close`) then takes back what it would have let out:
+--- After each write and before `finish`, the writer drains a decoder's held output (`update("")` while
+--- [`pending()`]). This keeps each write to `writer` bounded however far the input expands. That bound holds only
+--- without `hold`. With `hold`, each write's drained output is held and written whole, and `close` writes everything
+--- held together with the codec's last output in one write.
+---
+--- `opts.hold = n` holds back the output of the last `n` writes, so a refusal before `n` more writes go through
+--- leaves `writer` untouched (see [`Stream.TransformWriterOptions`]). A codec that fails (an invalid character at one
+--- write, or a truncated stream at `close`) then takes back what it would have let out:
 ---
 ---     local w = Stream.transform_writer(out, decoder, { hold = 1 })
 ---     assert(w:write(first_chunk))   -- nothing reaches `out` yet
@@ -1527,13 +1429,10 @@ function Stream.transform_writer(writer: Stream.Writer, codec: Stream.Transform,
   return w
 end
 
---- Drives `t` over the whole of `data` and returns everything it
---- produces: `t:update(data)`, `update("")` while `t` holds output
---- back, then `t:finish()`. Output that would pass `max_bytes`, when
---- given, fails naming the bound, so a small input a decoder expands
---- greatly cannot fill memory; a `max_bytes` under 0
---- raises. `t` is finished by it, or left unfinished by a
---- failure, and is not reused. A failure of `t` is returned as it is.
+--- Drives `t` over all of `data` and returns everything it produces: `t:update(data)`, `update("")` while `t` holds
+--- output back, then `t:finish()`. If `max_bytes` is given and the output exceeds it, the call fails and names the
+--- bound, so a small input that expands greatly cannot fill memory. A `max_bytes` below 0 raises. This call finishes
+--- `t` on success or leaves it unfinished on failure. Do not reuse `t`. Any failure from `t` is returned as it is.
 ---
 ---     local gz = assert(Compress.encoder("gzip"))
 ---     local packed = assert(Stream.run(gz, text))

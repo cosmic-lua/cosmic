@@ -1,56 +1,42 @@
---- Markdown to HTML that is safe to put in a page: text a model or a user
---- wrote, made into markup with no way for it to run script.
+--- Converts Markdown to HTML that is safe to put in a page. Text from a model or a user becomes markup with no way to
+--- run scripts.
 ---
 ---     local Html = require("cosmic.html")
 ---     local Markdown = require("cosmic.markdown")
 ---     Html.raw(Markdown.html("a **bold** claim")) -- "<p>a <strong>bold</strong> claim</p>\n"
 ---
---- The result is an [`Html.SafeHtml`], so a template takes it as it is and
---- a plain string cannot stand in for it. It is safe by construction, not
---- by a filter run afterwards:
+--- The result is an [`Html.SafeHtml`], so a template takes it as it is and a plain string cannot stand in for it. It
+--- is safe by construction, not by a filter run afterwards:
 ---
---- - Raw HTML in the text is text, but for `<details>` (below). `<script>`
----   shows as `&lt;script&gt;`; an entity such as `&lt;` is shown as typed,
----   not decoded.
---- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and
----   relative URLs pass, and anything else (`javascript:`, `data:`) becomes
----   `about:invalid`.
---- - An image is never loaded: `![alt](url)` is a link whose text is the
----   alt text, so a reply cannot make a page fetch from a host it picked.
---- - A fenced block's language reaches the page only as a `language-` class
----   of letters, digits and `_+#.-`.
---- - No inline style or event attribute is ever written, so a strict
----   Content-Security-Policy holds.
+--- - Raw HTML is treated as plain text, except `<details>` (below). `<script>` becomes `&lt;script&gt;`. An entity
+---   such as `&lt;` stays as typed, not decoded.
+--- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and relative URLs pass, and anything else
+---   (`javascript:`, `data:`) becomes `about:invalid`.
+--- - An image is never loaded: `![alt](url)` is a link whose text is the alt text, so a reply cannot make a page
+---   fetch from a host it picked.
+--- - A fenced block's language reaches the page only as a `language-` class of letters, digits and `_+#.-`.
+--- - No inline style or event attribute is ever written, so a strict Content-Security-Policy holds.
 ---
 --- The dialect is the part of CommonMark and GFM that model output uses:
 ---
---- - Blocks: paragraphs, ATX and setext headings, fenced and indented code,
----   block quotes, bullet and numbered lists (nested by indent), thematic
----   breaks and tables with alignment.
---- - A part that is folded: a line `<details>` or `<details open>`, then
----   `<summary>text</summary>` on that line or the next, blocks, and a line
----   `</details>`. The summary is no Markdown, and its `&lt;`, `&gt;` and
----   `&amp;` are read. A part that does not close is text.
---- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike,
----   backslash escapes, hard breaks, `[text](url "title")` links and
----   `<https://...>` autolinks.
---- - A time as RFC 3339 writes it, with its zone (`2026-12-25T18:11:05-08:00`),
----   is a `<time>`, for a page to show in its own way. Not so in code, in a
----   link's text or as a part of a longer word.
---- - Left out: link reference definitions, other raw HTML, entities, bare URLs
----   and e-mail addresses turned into links, task-list boxes, footnotes,
----   and "lazy" lines (a line of a quote or an item needs its `>` or its
----   indent).
---- - Other than in CommonMark: a link with no text shows its URL, the outer
----   of two links is the link, and next to emphasis only an ASCII character
----   counts as a space or as punctuation. A tab among the spaces and
----   `>` that start a line is spaces, in code too.
+--- - Blocks: paragraphs, ATX and setext headings, fenced and indented code, block quotes, bullet and numbered lists
+---   (nested by indent), thematic breaks and tables with alignment.
+--- - Folded sections: a `<details>` or `<details open>` line, then `<summary>text</summary>` on that line or the
+---   next, body blocks, and a `</details>` line. The summary is plain text (not Markdown), with `&lt;`, `&gt;` and
+---   `&amp;` decoded. An unclosed section stays plain text.
+--- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike, backslash escapes, hard breaks,
+---   `[text](url "title")` links and `<https://...>` autolinks.
+--- - RFC 3339 timestamps with a time zone (`2026-12-25T18:11:05-08:00`) become `<time>` elements, so the page can
+---   format them. Timestamps inside code, link text or a longer word stay plain text.
+--- - Left out: link reference definitions, other raw HTML, entities, bare URLs and e-mail addresses turned into
+---   links, task-list boxes, footnotes, and "lazy" lines (a line of a quote or an item needs its `>` or its indent).
+--- - Differences from CommonMark: an empty-text link shows its URL, the outer of two nested links wins, and next to
+---   emphasis only ASCII characters count as spaces or punctuation. Leading tabs among spaces and `>` are expanded to
+---   spaces, including in code.
 ---
---- Work is linear in the text: a link, a code span or an emphasis that does
---- not close costs a bounded scan, and blocks, and images in a link's
---- text, nest at most 16 deep, then stay text. A table's row with fewer cells
---- than its header gets empty ones, up to 20,000 in a document; past that it
---- stays short.
+--- Work is linear in the input length. An unclosed link, code span or emphasis costs a bounded scan. Blocks and
+--- images inside link text nest at most 16 deep; deeper ones stay plain text. A table row with fewer cells than its
+--- header gets empty cells, up to 20,000 per document. Past that limit, short rows stay short.
 --- @computes
 
 local Html = require("cosmic.html")
@@ -59,30 +45,30 @@ local Slots = require("cosmic.template.slots")
 local record Markdown
 end
 
---- The deepest nesting of quotes and lists, and of images in a link's text: past it, a `>`, a marker or a `[` is
---- text.
+--- Maximum nesting depth for quotes, lists, and images in link text. Past this limit, `>`, list markers, and `[` stay
+--- plain text.
 local MAX_DEPTH <const> = 16
 
---- The most bytes of a link's text, and of its URL or title, read before the link is given up on.
+--- Maximum bytes scanned for a link's text, URL or title before giving up on the link.
 local MAX_PART <const> = 2000
 
---- The most links that may fail to close in one run of inline text before `[` is text.
+--- Maximum unclosed links allowed in one inline text run before remaining `[` characters stay plain text.
 local MAX_FAILS <const> = 64
 
---- The most delimiter runs of emphasis looked back over to find an opener.
+--- Maximum emphasis delimiter runs searched backwards to find a matching opener.
 local MAX_LOOKBACK <const> = 64
 
---- The most empty cells written in a document's tables for rows shorter than their headers: past it a short row
---- stays short, which HTML allows. Each costs the text nothing, so n columns over n short rows would make n * n.
+--- Maximum empty cells added to short table rows in a document. Past this limit, short rows stay short, which HTML
+--- allows. Each empty cell costs no input bytes, so n columns over n short rows would generate n * n cells.
 local MAX_PADDING <const> = 20000
 
---- The empty cells a document's tables may still be given.
+--- Remaining budget of empty cells that tables in a document may add.
 local record Padding
   mut left: integer
 end
 
---- A run of emphasis characters, which may open or close emphasis; the
---- finished text between two is a plain string.
+--- A run of emphasis characters that may open or close emphasis. Finished text between runs is stored as a plain
+--- string.
 local record Delimiter
   ch: string
   mut n: integer
@@ -93,9 +79,9 @@ local record Delimiter
   after: mut {string}
 end
 
---- Where each whole run of backticks in a text starts, by its length, in order: read once, so a code span's
---- closer is found without reading the text again. A search starts just past a whole run or in other text, so
---- its closer is always a whole run.
+--- Start positions of each whole backtick run in a text, grouped by length in order. Computed once so finding a code
+--- span's closer does not rescan the text. A search starts past a whole run or in non-backtick text, so its closer is
+--- always a whole run.
 local type Runs = mut {integer: mut {integer}}
 
 local function runs_of(text: string): Runs
@@ -112,7 +98,7 @@ local function runs_of(text: string): Runs
   return runs
 end
 
---- Where the first whole run of exactly `n` backticks at or after `from` starts, or nil.
+--- Returns the start position of the first whole run of `n` backticks at or after `from`, or nil.
 local function next_run(runs: Runs, n: integer, from: integer): integer?
   local starts = runs[n]
   if starts == nil then return nil end
@@ -151,12 +137,12 @@ local record Marker
   rest: string
 end
 
--- Text escaped for its place as a template's slots are, with no safe value made for each run.
+-- Escapes text using the same helpers as template slots, without wrapping each piece in a safe value.
 local esc: function(s: string): string = Slots.plain
 local esc_attr: function(s: string): string = Slots.attr
 local href: function(url: string): string = Slots.url
 
---- Line `i` of `lines`, "" past the end: a loop that checks `i` first reads it.
+--- Returns line `i` of `lines`, or "" past the end, for loops that check `i` first.
 local function at(lines: {string}, i: integer): string
   return lines[i] or ""
 end
@@ -187,7 +173,7 @@ local function is_space(b: integer?): boolean
   return b == nil or b == 32 or (b >= 9 and b <= 13)
 end
 
---- A backslash escape of ASCII punctuation, taken out of `s`.
+--- Removes backslash escapes before ASCII punctuation in `s`.
 local function unescape(s: string): string
   local out = s:gsub("\\([%p])", "%1")
   return out
@@ -196,7 +182,8 @@ end
 --- An autolink, `<https://...>`, and its URL.
 local AUTOLINK <const> = "^<(%a[%w+.-]+:[^%s<>]*)>"
 
---- The link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` are `text`'s backtick runs.
+--- Returns the link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` holds `text`'s backtick
+--- runs.
 local function scan_link(text: string, open: integer, runs: Runs): Link?
   local depth = 1
   local p = open + 1
@@ -214,7 +201,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
       if closer == nil then
         p = p + n
       elseif closer + n - 1 > limit then
-        -- The span closes past what is read of a label: the link is given up on, the span left to close.
+        -- The code span closes past the label scan limit, so give up on the link and let the span close normally.
         return nil
       else
         p = closer + n
@@ -294,7 +281,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   return { label = label, dest = unescape(dest), title = unescape(title), stop = after + 1 }
 end
 
---- The bytes `from` to `to` of `all`, in which nothing is markup, as HTML with each time in it a `<time>`.
+--- Returns bytes `from` to `to` of `all` as HTML, wrapping each timestamp in `<time>`. The slice contains no markup.
 local function timed(all: string, from_byte: integer, to: integer): string
   local text = all:sub(from_byte, to)
   if text:find("%dT%d") == nil then return esc(text) end
@@ -309,7 +296,7 @@ local function timed(all: string, from_byte: integer, to: integer): string
     if zone == nil then
       _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
     end
-    -- One that is part of a longer word, as a file's name or a URL, is that word's.
+    -- Ignore timestamps that are part of a longer word, such as a file name or URL.
     local start = from_byte + first - 1
     local before = all:sub(math.max(1, start - 4), start - 1)
     local after = if zone ~= nil then all:sub(from_byte + zone, from_byte + zone + 3) else "" end
@@ -324,9 +311,9 @@ local function timed(all: string, from_byte: integer, to: integer): string
   return table.concat(out) .. esc(text:sub(pos))
 end
 
---- The HTML of one run of inline text (no block structure in it). `in_link` is true inside a link's text,
---- where another link may not open and an image is only its text. `depth` is how many links' texts hold it: at
---- `MAX_DEPTH` a `[` is text.
+--- Converts one run of inline text (with no block structure) to HTML. When `in_link` is true, nested links do not
+--- open and images render as their text only. `depth` is the link nesting depth; at `MAX_DEPTH`, `[` stays plain
+--- text.
 local function inline(text: string, in_link: boolean, depth: integer): string
   local nodes: mut {string | Delimiter} = {}
   local pos = 1
@@ -491,7 +478,7 @@ local function inline(text: string, in_link: boolean, depth: integer): string
   return table.concat(out)
 end
 
---- `l` with the tabs among the spaces and `>` that start it as spaces, to 4-column stops.
+--- Expands leading tabs among spaces and `>` in `l` to spaces, at 4-column stops.
 local function detab(l: string): string
   local lead = l:match("^[ \t>]+")
   if lead == nil or lead:find("\t", 1, true) == nil then return l end
@@ -535,14 +522,14 @@ local function is_thematic(l: string): boolean
   return #squeezed >= 3 and squeezed:find("^%" .. c .. "+$") ~= nil
 end
 
---- The ATX heading of `l`, or nil.
+--- Parses an ATX heading from `l`, or returns nil.
 local function atx(l: string): Heading?
   if indent(l) > 3 then return nil end
   local hashes, rest = l:match("^ *(#+)(.*)$")
   if hashes == nil or rest == nil or #hashes > 6 then return nil end
   if rest ~= "" and rest:find("^[ \t]") == nil then return nil end
   local text = trim(rest)
-  -- A closing run of `#` goes when it is all the text or follows a blank.
+  -- Strip a closing run of `#` if it is the whole text or follows a space or tab.
   local stop = #text
   while text:byte(stop) == 35 do stop = stop - 1 end
   if stop == 0 or (stop < #text and text:find("^[ \t]", stop) ~= nil) then
@@ -577,10 +564,10 @@ local function marker(l: string): Marker?
   local after = s:sub(#mark + 1)
   local gap = after:match("^[ \t]*") or ""
   if gap:find("\t", 1, true) ~= nil then
-    -- A tab after the marker stops at the next 4-column stop, counted from the start of `l`: the line's at the
-    -- top level, but inside a quote or an item the start of its text.
-    -- TODO: count from the line's own start inside a quote or an item, so `- -\tfoo` gives its inner item the
-    -- width CommonMark does (a column offset carried through Walk.blocks and list()).
+    -- A tab after the marker expands to the next 4-column stop from the start of `l` (the line start at the top
+    -- level, or the text start inside a quote or list item). TODO: count from the line's own start inside a quote or
+    -- list item, so `- -\tfoo` gives its inner item the CommonMark width (carrying a column offset through
+    -- Walk.blocks and list()).
     local col = ind + #mark
     for i = 1, #gap do
       if gap:byte(i) == 9 then col = col + 4 - col % 4 else col = col + 1 end
@@ -628,7 +615,7 @@ local function split_cells(l: string): {string}
   return cells
 end
 
---- The alignment of each column of a table's delimiter row, or nil where `l` is not one.
+--- Returns the column alignments for a table delimiter row `l`, or nil if `l` is not one.
 local function table_aligns(l: string): {string}?
   if l:find("|", 1, true) == nil or l:find("^[%s|:%-]+$") == nil then return nil end
   local aligns: mut {string} = {}
@@ -647,7 +634,7 @@ local function code_class(info: string): string
   return ' class="language-' .. lang .. '"'
 end
 
---- A paragraph's inline HTML: it has a `<p>` unless it is in a tight list's item.
+--- A paragraph's inline HTML. Wrapped in `<p>` unless it is in a tight list item.
 local record Paragraph
   text: string
 end
@@ -655,7 +642,7 @@ end
 local record Walk
 end
 
---- Whether line `l` may start a block in the middle of a paragraph.
+--- Returns true if line `l` can start a block in the middle of a paragraph.
 local function interrupts(l: string): boolean
   if is_blank(l) or atx(l) ~= nil or open_fence(l) ~= nil or is_thematic(l) or quote_body(l) ~= nil then
     return true
@@ -664,7 +651,7 @@ local function interrupts(l: string): boolean
   return m ~= nil and m.rest ~= "" and (m.bullet or m.num == 1)
 end
 
---- The list that begins at line `i` with marker `m`: its HTML and the next line.
+--- Returns the HTML for the list starting at line `i` with marker `m`, and the next line index.
 local function list(lines: {string}, first: integer, depth: integer, start: Marker, padding: Padding): string, integer
   local items: mut {{string | Paragraph}} = {}
   local loose = false
@@ -694,7 +681,7 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
     end
     local blocks, apart = Walk.blocks(body, depth + 1, padding)
     items[#items + 1] = blocks
-    -- A blank line inside one block of an item, such as a list in it, leaves this list tight.
+    -- A blank line inside a nested block of an item, such as a sublist, leaves this list tight.
     if apart then loose = true end
     local nm = if i <= n and not is_thematic(at(lines, i)) then marker(at(lines, i)) else nil end
     if nm == nil or nm.bullet ~= m.bullet or nm.ch ~= m.ch then break end
@@ -712,12 +699,13 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
   return table.concat(out), i
 end
 
---- `text` of a summary, with the entities in it that a writer needs for any text.
+--- Returns summary `text` with less-than, greater-than, and ampersand HTML entities decoded.
 local function plain(text: string): string
   return (text:gsub("&(%a+);", { lt = "<", gt = ">", amp = "&" }))
 end
 
---- What stands behind the `<details>` that `l` begins with, and whether it is open; nil where `l` begins no folded part.
+--- Returns the text after `<details>` on line `l` and whether it has `open`, or nil if `l` does not start a folded
+--- section.
 local function folds(l: string): string?, boolean
   local how, rest = l:match("^ ? ? ?<details( ?[a-z]*)>[ \t]*(.-)[ \t]*$")
   if rest == nil or (how ~= "" and how ~= " open") then return nil, false end
@@ -725,8 +713,8 @@ local function folds(l: string): string?, boolean
   return rest, how ~= ""
 end
 
---- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither,
---- nor is one in a list's item, whose blocks are walked by themselves.
+--- Maps each line index that starts a folded section to its matching `</details>` line index. Lines inside fenced
+--- code or list items are skipped; list item blocks are walked separately.
 local function folded(lines: {string}): {integer: integer}
   local ends: mut {integer: integer} = {}
   local open: mut {integer} = {}
@@ -752,7 +740,7 @@ local function folded(lines: {string}): {integer: integer}
   return ends
 end
 
---- The HTML of `blocks`, those of a tight list's item or others.
+--- Joins `blocks` into HTML, omitting `<p>` tags around paragraphs when `tight` is true.
 function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
   local out: mut {string} = {}
   for _, block in ipairs(blocks) do
@@ -765,8 +753,8 @@ function Walk.html(blocks: {string | Paragraph}, tight: boolean): string
   return table.concat(out)
 end
 
---- The blocks of the lines of a document or of a container's body, whose tables draw on the document's `padding`, and
---- whether a blank line stands between two of them.
+--- Parses `lines` of a document or container body into blocks, using `padding` for table cell limits. Returns the
+--- blocks and whether a blank line separates any two of them.
 function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string | Paragraph}, boolean
   local out: mut {string | Paragraph} = {}
   local apart = false
@@ -904,13 +892,15 @@ function Walk.blocks(lines: {string}, depth: integer, padding: Padding): {string
   return out, apart
 end
 
---- `text` with a NUL made U+FFFD and each line break (`\r\n` or `\r`) a `\n`; `text` itself, uncopied, where it has none.
+--- Replaces NUL bytes with U+FFFD and `\r\n` or `\r` line breaks with `\n`. Returns `text` unchanged without copying
+--- if it has none.
 local function cleaned(text: string): string
   if text:find("[%z\r]") == nil then return text end
   return (text:gsub("%z", "\u{FFFD}"):gsub("\r\n?", "\n"))
 end
 
---- The lines of `text`, one to a line break (`\n`, `\r\n` or `\r`), with a NUL made U+FFFD and leading tabs made spaces.
+--- Splits `text` into lines on `\n`, `\r\n` or `\r`, replacing NUL bytes with U+FFFD and expanding leading tabs to
+--- spaces.
 local function lines_of(text: string): {string}
   local clean = cleaned(text)
   local lines: mut {string} = {}
@@ -921,18 +911,16 @@ local function lines_of(text: string): {string}
   return lines
 end
 
---- `text` as HTML blocks, safe to put in a page as it is.
+--- Converts UTF-8 Markdown `text` to HTML blocks that are safe to put in a page.
 ---
---- Each block ends with a newline. Nothing in `text` can add an element,
---- an attribute or a script the dialect does not make (see the module's
---- text). The work is linear in `#text`. `text`: Markdown, UTF-8.
+--- Each block ends with a newline. Nothing in `text` can add an element, attribute or script outside the dialect (see
+--- the module doc). Work is linear in `#text`.
 function Markdown.html(text: string): Html.SafeHtml
   return Html.trust(Walk.html(Walk.blocks(lines_of(text), 0, { left = MAX_PADDING }), false))
 end
 
---- `text` as inline HTML alone, with no `<p>` and no block: for a title, a
---- label or one line of a table. A `#` or a `>` at its start is text.
---- Line breaks in `text` stay line breaks. `text`: Markdown, UTF-8.
+--- Renders UTF-8 Markdown `text` as inline HTML, with no `<p>` or block elements, for a title, a label or one line of
+--- a table. A `#` or `>` at the start of `text` is plain text. Line breaks in `text` stay line breaks.
 function Markdown.inline(text: string): Html.SafeHtml
   return Html.trust(inline(trim(cleaned(text)), false, 0))
 end

@@ -8,25 +8,19 @@
 ---       Svg.translate(60, 40, Svg.circle(0, 0, 20, { fill = "#e8907f" })))
 ---     local html = Svg.html(picture)
 ---
---- A node is an element, its name, attributes and what it holds, or a
---- group of nodes written one after another ([`Svg.all`]), which an
---- element takes in place of one child: a list made by a loop, or
---- [`Svg.none`] where there is nothing to draw. An attribute's value is a
---- string or a number, a number written as [`Svg.num`] writes it.
---- Attributes are written in name order, so the same tree is the same
---- text, and an element with nothing in it is written with an end tag
---- (`<circle ...></circle>`), which both HTML and XML read.
+--- A node is either an element (with a name, attributes and children) or a group of nodes written in order
+--- ([`Svg.all`]). An element accepts a group in place of a single child, such as a list from a loop or [`Svg.none`]
+--- when there is nothing to draw. An attribute's value is a string or a number formatted with [`Svg.num`]. Attributes
+--- are written in name order, so identical trees produce identical text. An empty element is written with an end tag
+--- (`<circle ...></circle>`), which both HTML and XML accept.
 ---
---- Text and attribute values are escaped as they are written, and a
---- byte that is no UTF-8, or a character XML cannot hold (a control one,
---- U+FFFE or U+FFFF), is written as U+FFFD. A name (of an element or an attribute) that is no
---- XML name raises, as does a number that is not finite: both are the
---- program's mistake, and neither can be written.
+--- Text and attribute values are escaped as they are written. Invalid UTF-8 bytes and characters XML cannot hold
+--- (control characters, U+FFFE and U+FFFF) are written as U+FFFD. An invalid XML element or attribute name raises,
+--- and so does a non-finite number. Both are program errors and cannot be written.
 ---
---- Names and what they mean are the program's: an attribute such as
---- `href` or `onload`, or an element such as `<script>`, acts as it
---- would in any page, so a value from outside goes only where it is
---- shown, never where it is run or followed unchecked.
+--- Names and their meanings belong to the program. An attribute such as `href` or `onload`, or an element such as
+--- `<script>`, acts as it would in any page. Put external values only where they are displayed, never where they are
+--- run or followed unchecked.
 --- @public
 
 local raw = require("internal.cosmic.xml")
@@ -54,9 +48,8 @@ end
 
 local NAME <const> = "^[%a_][%w_.:-]*$"
 
---- `x` as text: an integer below 1e15 with no point, else the fewest
---- digits (of 15 to 17, as C's `%g` writes them) that read back as `x`.
---- Raises for a number that is not finite.
+--- Returns `x` as text: an integer below 1e15 with no decimal point, or the fewest digits (15 to 17, as C's `%g`
+--- writes them) that read back as `x`. Raises if `x` is not finite.
 function Svg.num(x: number): string
   if x ~= x or x == math.huge or x == -math.huge then
     error("svg: " .. tostring(x) .. " is not a number an attribute can hold", 2)
@@ -71,10 +64,9 @@ function Svg.num(x: number): string
   return ("%.17g"):format(x)
 end
 
---- `pattern` with each `{}` in it the next of `...`: a number as
---- [`Svg.num`] writes it, a string as it is. For path data and
---- transforms: `Svg.f("M{} {} L{} {}", x, y, x + 10, y)`. Raises when
---- the count of values is not the count of `{}`.
+--- Returns `pattern` with each `{}` replaced by the next value in `...`. Numbers are formatted with [`Svg.num`], and
+--- strings are inserted as is. For path data and transforms: `Svg.f("M{} {} L{} {}", x, y, x + 10, y)`. Raises if the
+--- number of values does not match the number of `{}`.
 function Svg.f(pattern: string, ...: Svg.Value): string
   local args = table.pack(...)
   local _, holes = pattern:gsub("{}", "")
@@ -91,8 +83,7 @@ function Svg.f(pattern: string, ...: Svg.Value): string
   end))
 end
 
---- The element `name` with `attrs` and the nodes of `...` in it. Raises
---- for a name that is no XML name.
+--- Returns the element `name` with `attrs` and child nodes `...`. Raises if `name` is not a valid XML name.
 function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   if name:find(NAME) == nil then
     error("svg: " .. string.format("%q", name) .. " is not an element name", 2)
@@ -108,7 +99,7 @@ function Svg.el(name: string, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.N
   return { name = name, attrs = own, kids = kids }
 end
 
---- The nodes of `list` as one node, written one after another.
+--- Returns a group node that writes the nodes of `list` in order.
 function Svg.all(list: {Svg.Node}): Svg.Node
   local kids: mut {Svg.Node} = {}
   for _, kid in ipairs(list) do
@@ -117,13 +108,12 @@ function Svg.all(list: {Svg.Node}): Svg.Node
   return { name = "", attrs = {}, kids = kids }
 end
 
---- A group of nothing: what an element is given where there is nothing
---- to draw.
+--- Returns an empty group node, for places where there is nothing to draw.
 function Svg.none(): Svg.Node
   return Svg.all({})
 end
 
---- `f` of each of `list` and its place in it (from 1), as [`Svg.all`].
+--- Calls `f` on each item of `list` and its 1-based index, and returns the results combined with [`Svg.all`].
 function Svg.map<T>(list: {T}, f: function(T, integer): Svg.Node): Svg.Node
   local out: mut {Svg.Node} = {}
   for i, v in ipairs(list) do
@@ -133,18 +123,17 @@ function Svg.map<T>(list: {T}, f: function(T, integer): Svg.Node): Svg.Node
   return Svg.all(out)
 end
 
---- A `<g>` with `attrs` around `...`. Returns the group element.
+--- Returns a `<g>` element with `attrs` and child nodes `...`.
 function Svg.g(attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   return Svg.el("g", attrs, ...)
 end
 
---- `...` moved by (x, y): a `<g transform="translate(x y)">`. Returns
---- the group element.
+--- Returns a `<g transform="translate(x y)">` element around `...`, moving them by (x, y).
 function Svg.translate(x: number, y: number, ...: Svg.Node): Svg.Node
   return Svg.el("g", { transform = Svg.f("translate({} {})", x, y) }, ...)
 end
 
---- `attrs` and `more` in one table, `more` over `attrs`.
+--- Returns a new table with `attrs` and `more`, where `more` overrides `attrs`.
 local function merged(attrs: {string: Svg.Value}, more: {string: Svg.Value}?): {string: Svg.Value}
   local out: mut {string: Svg.Value} = {}
   for k, v in pairs(attrs) do
@@ -156,46 +145,40 @@ local function merged(attrs: {string: Svg.Value}, more: {string: Svg.Value}?): {
   return out
 end
 
---- A `<rect>` at (x, y), `w` by `h`, with `more` attributes (`fill`,
---- `rx`, ...).
+--- Returns a `<rect>` element at (x, y) with width `w`, height `h`, and `more` attributes (`fill`, `rx`, ...).
 function Svg.rect(x: number, y: number, w: number, h: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("rect", merged({ x = x, y = y, width = w, height = h }, more))
 end
 
---- A `<circle>` about (cx, cy) of radius `r`, with `more` attributes.
+--- Returns a `<circle>` element centered at (cx, cy) with radius `r` and `more` attributes.
 function Svg.circle(cx: number, cy: number, r: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("circle", merged({ cx = cx, cy = cy, r = r }, more))
 end
 
---- An `<ellipse>`: a circle stretched, `rx` across and `ry` down from
---- its middle (cx, cy), with `more` attributes.
+--- Returns an `<ellipse>` element centered at (cx, cy) with radii `rx` and `ry`, and `more` attributes.
 function Svg.ellipse(cx: number, cy: number, rx: number, ry: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("ellipse", merged({ cx = cx, cy = cy, rx = rx, ry = ry }, more))
 end
 
---- A `<line>` from (x1, y1) to (x2, y2), with `more` attributes
---- (`stroke`, ...).
+--- Returns a `<line>` element from (x1, y1) to (x2, y2) with `more` attributes (`stroke`, ...).
 function Svg.line(x1: number, y1: number, x2: number, y2: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("line", merged({ x1 = x1, y1 = y1, x2 = x2, y2 = y2 }, more))
 end
 
---- A `<path>` along `d` (path data, as [`Svg.f`] makes it), with `more`
---- attributes.
+--- Returns a `<path>` element with path data `d` (such as from [`Svg.f`]) and `more` attributes.
 function Svg.path(d: string, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("path", merged({ d = d }, more))
 end
 
---- A `<text>` at (x, y) saying `words`, with `more` attributes. `y` is
---- that of the baseline.
+--- Returns a `<text>` element at (x, y) containing `words`, with `more` attributes. `y` is the baseline.
 function Svg.text(x: number, y: number, words: string, more?: {string: Svg.Value}): Svg.Node
   local node = Svg.el("text", merged({ x = x, y = y }, more))
   node.text = words
   return node
 end
 
---- The `<svg>` element of a picture `width` by `height`, its `viewBox`
---- the same, with `attrs` (over these, a `viewBox` of its own say) and
---- `...` in it.
+--- Returns an `<svg>` element with `width`, `height`, a matching `viewBox`, and child nodes `...`. `attrs` overrides
+--- these defaults (for example, a custom `viewBox`).
 function Svg.svg(width: number, height: number, attrs?: {string: Svg.Value}, ...: Svg.Node): Svg.Node
   local base: {string: Svg.Value} = { xmlns = "http://www.w3.org/2000/svg", width = width, height = height,
     viewBox = Svg.f("0 0 {} {}", width, height) }
@@ -204,8 +187,7 @@ end
 
 local CONTROL <const> = "[\0-\8\11\12\14-\31]"
 
---- `s` with each byte that is no UTF-8, and each character XML
---- cannot hold, as U+FFFD.
+--- Returns `s` with each invalid UTF-8 byte and each XML-disallowed character replaced by U+FFFD.
 local function clean(s: string): string
   if raw.carried(s) then return s end
   local out: mut {string} = {}
@@ -264,17 +246,16 @@ local function write(node: Svg.Node, o: mut {string})
   o[#o + 1] = "</" .. node.name .. ">"
 end
 
---- `node` written as text. Raises for a name that is no XML name, a
---- number that is not finite, or a group given text or attributes.
+--- Returns `node` rendered as SVG text. Raises if a name is not a valid XML name, a number is not finite, or a group
+--- has text or attributes.
 function Svg.render(node: Svg.Node): string
   local out: mut {string} = {}
   write(node, out)
   return table.concat(out)
 end
 
---- `node` written as text, as HTML a page can hold: an `<svg>` element in
---- HTML is SVG, and every text and value in it was escaped (what names
---- do is the program's, as the module says).
+--- Returns `node` rendered as safe HTML. An `<svg>` element in HTML is SVG, and every text node and attribute value
+--- is escaped; element and attribute names remain the caller's responsibility.
 function Svg.html(node: Svg.Node): Html.SafeHtml
   return Html.trust(Svg.render(node))
 end

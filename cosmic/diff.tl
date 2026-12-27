@@ -5,16 +5,13 @@
 ---     local text = Diff.unified(hunks, { old_name = "a/f.txt", new_name = "b/f.txt" })
 ---     -- "--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
 ---
---- The script is a shortest one (Myers, in linear space) unless the texts
---- share so little that finding it would take long: after `opts.cost`
---- passes (200 unless given) a part of the work is split at the furthest
---- point reached, as GNU diff and git's xdiff do. That keeps unrelated
---- texts of 20,000 mostly distinct lines to about 100 milliseconds, at the price of a few
---- percent more changed lines than the shortest script.
+--- The edit script is a shortest one (Myers, in linear space) unless the texts share too little to find it quickly.
+--- After `opts.cost` passes (200 by default), a part of the work is split at the furthest point reached, as GNU diff
+--- and git's xdiff do. That keeps unrelated texts of 20,000 mostly distinct lines to about 100 milliseconds, at the
+--- cost of a few percent more changed lines than the shortest script.
 ---
---- A line is its bytes up to and including `\n`; a last line with no `\n`
---- differs from the same line with one, and is shown as `\ No newline at
---- end of file`. A `\r` is part of a line.
+--- A line is its bytes up to and including `\n`. A last line with no `\n` differs from the same line with one, and is
+--- shown as `\ No newline at end of file`. A `\r` is part of a line.
 
 local Failure = require("cosmic.failure")
 
@@ -39,8 +36,8 @@ local record Diff
     no_newline?: boolean
   end
 
-  --- A run of changes with the lines around them. `old_start` and `new_start` count from 1; for a hunk that holds
-  --- no old (new) line the start is the line before it, as unified diff writes it.
+  --- A run of changes with the lines around them. `old_start` and `new_start` count from 1. When a hunk holds no old
+  --- (or new) lines, that start is the line before the hunk, as unified diff writes it.
   record Hunk
     --- The first old line the hunk covers.
     old_start: integer
@@ -77,7 +74,7 @@ local record Diff
     "modify"
     --- The file is new: the old side is `/dev/null`.
     "create"
-    --- The file goes: the new side is `/dev/null`.
+    --- The file is deleted: the new side is `/dev/null`.
     "delete"
     --- The file moves, with or without edits (git's `rename from` and `rename to`).
     "rename"
@@ -110,9 +107,9 @@ local record Diff
 
   --- What [`Diff.apply`] takes.
   record ApplyOptions
-    --- Context lines at each end of a hunk that may differ, 0 unless given. Most is 2, as in GNU patch.
+    --- Context lines at each end of a hunk that may differ, 0 unless given. At most 2, as in GNU patch.
     fuzz?: integer
-    --- Undo the hunks instead of doing them.
+    --- Undo the hunks instead of applying them.
     reverse?: boolean
   end
 
@@ -122,7 +119,7 @@ local record Diff
     index: integer
     --- How many lines from where its header says it sits: positive is later in the text.
     offset: integer
-    --- How many context lines at each end it took to match, 0 for an exact match.
+    --- Context lines ignored at each end to match, 0 for an exact match.
     fuzz: integer
   end
 
@@ -177,7 +174,7 @@ end
 local DEFAULT_CONTEXT <const> = 3
 local DEFAULT_COST <const> = 200
 
---- `text` as lines with their `\n` kept, and whether the last had none.
+--- Returns `text` as lines with their `\n` kept, and whether the last line has none.
 local function split(text: string): ({string}, boolean)
   local out: mut {string} = {}
   local at = 1
@@ -194,7 +191,7 @@ local function split(text: string): ({string}, boolean)
   return out, false
 end
 
---- The integer behind each line of `a` and of `b`, equal for equal lines.
+--- Assigns an integer to each line of `a` and `b`, equal for equal lines.
 local function numbered(a: {string}, b: {string}): ({integer}, {integer})
   local seen: mut {string: integer} = {}
   local next_id = 0
@@ -216,9 +213,8 @@ local function numbered(a: {string}, b: {string}): ({integer}, {integer})
   return x, y
 end
 
---- Marks the lines of `x` and `y` that a diff of the two removes or adds, in `removed` and
---- `added`. The work runs on a list of parts instead of by recursion, so that texts that split badly cannot
---- exhaust the stack.
+--- Marks lines removed from `x` in `removed` and lines added in `y` in `added`. Uses a work list instead of recursion
+--- so badly split texts cannot exhaust the stack.
 local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {integer: boolean},
                     added: mut {integer: boolean})
   local forward: mut {integer: integer} = {}
@@ -330,7 +326,7 @@ local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {int
   end
 end
 
---- The hunks that turn `old` into `new`, none where they are equal. `opts` is [`Diff.Options`].
+--- Returns the hunks that turn `old` into `new`, empty when they are equal. `opts` is [`Diff.Options`].
 ---
 ---     local hunks = Diff.lines("one\ntwo\n", "one\n2\n")
 ---     -- hunks[1].lines: " one", "-two", "+2"
@@ -349,7 +345,7 @@ function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
   context = math.min(context, #a + #b)
   -- Lines keep their `\n`, so a last line with none differs from the same line with one.
   local x, y = numbered(a, b)
-  -- A line the other text lacks is a change whatever else is chosen, so only the lines both texts hold are searched.
+  -- A line missing from the other text is always a change, so search only lines present in both texts.
   local in_x: mut {integer: boolean} = {}
   local in_y: mut {integer: boolean} = {}
   for _, v in ipairs(x) do
@@ -413,8 +409,8 @@ function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
     hunks[#hunks + 1] = { old_start = old_start, old_count = h.old_count, new_start = new_start,
       new_count = h.new_count, lines = h.lines }
   end
-  -- The hunk a change at `(i, j)` joins: the open one when fewer than twice `context` lines separate them, else a
-  -- new one that begins with the last `context` lines seen.
+  -- Returns the hunk a change at `(i, j)` joins: the open one when at most twice `context` lines separate them, or a
+  -- new one starting with the last `context` lines seen.
   local function changing(): Open
     local h = current
     if h ~= nil and pending <= 2 * context then
@@ -459,14 +455,14 @@ function Diff.lines(old: string, new: string, opts?: Diff.Options): {Diff.Hunk}
   return hunks
 end
 
---- The range of a hunk header: `start`, then `,count` unless the count is 1.
+--- Formats a hunk header range: `start`, followed by `,count` unless `count` is 1.
 local function range(start: integer, count: integer): string
   if count == 1 then return tostring(start) end
   return tostring(start) .. "," .. tostring(count)
 end
 
---- `hunks` as unified diff text: the `---` and `+++` lines, then each hunk under its `@@` header. No hunks return
---- the empty string. `names` is [`Diff.Names`].
+--- Returns `hunks` as unified diff text: the `---` and `+++` lines, then each hunk under its `@@` header. Returns the
+--- empty string when `hunks` is empty. `names` is [`Diff.Names`].
 ---
 ---     local text = Diff.unified(Diff.lines("a\n", "b\n"))
 ---     -- "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n"
@@ -487,7 +483,7 @@ function Diff.unified(hunks: {Diff.Hunk}, names?: Diff.Names): string
   return table.concat(out)
 end
 
---- `hunks` as the patch that undoes them: added lines become deleted ones and the two ranges swap.
+--- Returns the hunks that undo `hunks`: added lines become deleted lines and the two ranges swap.
 ---
 ---     local back = Diff.reverse(Diff.lines("a\n", "b\n"))
 ---     -- one hunk: -1 +1, lines "-b", "+a"
@@ -534,9 +530,8 @@ local record NamePair
   new: string
 end
 
---- The name in the double quotes `rest` starts with, as git quotes one with unusual bytes (escapes as in C, a byte in
---- three octal digits), and what follows them. Nil for one that is not closed, or that has another escape or a zero
---- byte.
+--- Reads a git-quoted name at the start of `rest` (C escapes and three-digit octal bytes) and returns the name and
+--- trailing text. Returns nil if the quotes are unclosed or contain an unknown escape or a zero byte.
 local function unquoted(rest: string): Unquoted?
   local out: mut {string} = {}
   local at = 2
@@ -556,8 +551,8 @@ local function unquoted(rest: string): Unquoted?
   end
 end
 
---- The name a header line has in `rest`, with `strip` leading components dropped: in double quotes, or the text up to a
---- tab. Nil where the quotes are malformed.
+--- Reads the file name from header text `rest` (in double quotes, or up to a tab) and drops `strip` leading path
+--- components. Returns nil if the quotes are malformed.
 local function patch_name(rest: string, strip: integer): HeaderName?
   local name = rest:match("^([^\t]*)") or rest
   if rest:sub(1, 1) == '"' then
@@ -576,7 +571,7 @@ local function patch_name(rest: string, strip: integer): HeaderName?
   return { name = name }
 end
 
---- The two names in `rest` of a `diff --git` line: nil where nothing tells where the first ends.
+--- Splits the two names in `rest` from a `diff --git` line. Returns nil if the boundary between them is ambiguous.
 local function name_pair(rest: string): NamePair?
   if rest:sub(1, 1) == '"' then
     local read = unquoted(rest)
@@ -594,10 +589,10 @@ local function name_pair(rest: string): NamePair?
   return nil
 end
 
---- The patch in `text`: one [`Diff.Entry`] for each `---`/`+++` pair or `diff --git` header, in order. Reads
---- unified diff and git's extended headers (new and deleted files, renames, copies, modes). Text between files,
---- such as a commit message, is skipped. A hunk that does not match its counts, a binary patch, and a file name
---- in malformed quotes fail. `opts` is [`Diff.ParseOptions`].
+--- Parses the patch in `text` into one [`Diff.Entry`] per `---`/`+++` pair or `diff --git` header, in order. Reads
+--- unified diff and git's extended headers (new and deleted files, renames, copies, modes). Skips text between files,
+--- such as a commit message. Fails on a hunk that does not match its counts, a binary patch, or a file name with
+--- malformed quotes. `opts` is [`Diff.ParseOptions`].
 ---
 ---     local files = assert(Diff.parse("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+y\n", { strip = 1 }))
 ---     -- files[1].new_name == "f", files[1].hunks[1].lines: "-x", "+y"
@@ -706,7 +701,7 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
       end
       d.hunks[#d.hunks + 1] = { old_start = old_start, old_count = old_count, new_start = new_start,
         new_count = new_count, lines = hlines }
-      -- A line that reads as part of the hunk, after the lines its header counts, is a header that lies.
+      -- A line that looks like part of the hunk after its counted lines means the header counts are wrong.
       if at <= #lines then
         local next_line = head(at)
         local sigil = next_line:sub(1, 1)
@@ -732,7 +727,7 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
         if v ~= nil then d.old_mode = v end
         v = line:match("^new mode (%d+)$")
         if v ~= nil then d.new_mode = v end
-        -- Git writes these names with no `a/` or `b/`, so one component less is dropped.
+        -- Git writes these names without `a/` or `b/`, so drop one fewer component.
         local keep = math.max(strip - 1, 0)
         for _, key in ipairs({ "rename from", "rename to", "copy from", "copy to" }) do
           local name = line:match("^" .. key .. " (.+)$")
@@ -760,7 +755,7 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
   return files
 end
 
---- A hunk's old-side lines and new-side lines as text with their `\n`, and how many context lines open and close it.
+--- Returns a hunk's old and new lines with their `\n`, and the counts of leading and trailing context lines.
 local function sides(h: Diff.Hunk): ({string}, {string}, integer, integer)
   local olds: mut {string} = {}
   local news: mut {string} = {}
@@ -781,11 +776,11 @@ local function sides(h: Diff.Hunk): ({string}, {string}, integer, integer)
   return olds, news, lead, trail
 end
 
---- How far from where it is expected every hunk is looked for.
+--- How far from its expected position every hunk is searched.
 local NEAR <const> = 100
 
---- The most work [`Diff.apply`] does before it looks no further than [`NEAR`] lines: a line tried or compared is 1.
---- A hunk that fits nowhere is tried at every line, so many of them would take hunks times lines.
+--- Maximum line checks [`Diff.apply`] does before limiting searches to [`NEAR`] lines; each line tried or compared
+--- counts as 1. A hunk that fits nowhere is tried at every line, so many such hunks would take hunks times lines.
 local MAX_SEARCH <const> = 2000000
 
 --- What is left of [`MAX_SEARCH`].
@@ -793,7 +788,8 @@ local record Search
   mut left: integer
 end
 
---- Whether the lines after the first `at` of `lines` are `want`; each line compared is taken off `search`.
+--- Returns whether the lines after the first `at` in `lines` match `want` from `from` to `upto`, subtracting each
+--- compared line from `search`.
 local function matches(lines: {string}, at: integer, want: {string}, from: integer, upto: integer,
                        search: Search): boolean
   for k = from, upto do
@@ -810,19 +806,19 @@ local record Spot
   news: {string}
 end
 
---- `old` with `hunks` applied, or the hunks it could not place. Each hunk is looked for where its header says,
---- then at growing distances from there (after the last hunk it placed), and if `opts.fuzz` allows, again with that
---- many context lines at each end ignored. A file changes whole or not at all: with one reject, `text` is nil.
---- Matching is exact, so a line with no final newline differs from one with it. `opts` is [`Diff.ApplyOptions`].
+--- Applies `hunks` to `old` and returns the result or the rejected hunks. Searches for each hunk at its header
+--- position, then at growing distances after the last placed hunk. If `opts.fuzz` allows, retries with up to that
+--- many context lines ignored at each end. A file changes whole or not at all: any reject leaves `text` nil. Matching
+--- is exact, so a line without a final newline differs from one with it. `opts` is [`Diff.ApplyOptions`].
 ---
---- One call tries and compares 2,000,000 lines, over all its hunks and each amount of fuzz, so that hunks that fit
---- nowhere take bounded time. After that a hunk is looked for no more than 100 lines from where it is expected, and
---- the message of its reject says so.
+--- One call tries and compares at most 2,000,000 lines across all hunks and fuzz levels, so unplaceable hunks take
+--- bounded time. After that limit, searches stay within 100 lines of the expected position, and any reject message
+--- notes this.
 ---
 ---     local result = Diff.apply("a\nb\nc\n", Diff.lines("a\nb\nc\n", "a\nB\nc\n"))
 ---     -- result.text == "a\nB\nc\n"; result.placed[1].offset == 0
 ---
---- `hunks` is what [`Diff.lines`] or [`Diff.parse`] gave, in order of position. Returns the new text, or what was
+--- `hunks` is what [`Diff.lines`] or [`Diff.parse`] returned, in order of position. Returns the new text, or what was
 --- placed and what was not.
 function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): Diff.Applied
   local max_fuzz = (opts and opts.fuzz) or 0
@@ -913,14 +909,14 @@ local record Change
   lines: mut {string}
 end
 
---- The line of a hunk as the text holds it.
+--- Returns the hunk line as it appears in the text.
 local function raw(line: Diff.Line): string
   if line.no_newline == true then return line.text end
   return line.text .. "\n"
 end
 
---- A change that may still move: its lines are those of `lines` from `first` to `last`, so that a move of one line takes
---- one off an end and puts it at the other, however many there are.
+--- A change that may still move. Its lines span `first` to `last` in `lines`, so shifting by one line moves an
+--- element from one end to the other regardless of length.
 local record Moving
   mut from: integer
   mut to: integer
@@ -929,8 +925,8 @@ local record Moving
   mut last: integer
 end
 
---- Moves `c` up over the lines of `base` that are the same as those at its end, to the line `least` at most: where it only
---- adds lines or only removes some, that does not change what it makes of the text. Any other change stays.
+--- Moves `c` up over lines of `base` matching its end, no further than line `least`. Only pure additions or pure
+--- removals move, since shifting them does not change the resulting text. Other changes stay in place.
 local function raise(base: {string}, c: Moving, least: integer)
   local adds, removes = c.last >= c.first, c.to > c.from
   if adds and removes then return end
@@ -945,7 +941,7 @@ local function raise(base: {string}, c: Moving, least: integer)
   end
 end
 
---- Moves `c` down as [`raise`] moves it up, to before the line `most` at most.
+--- Moves `c` down as [`raise`] moves it up, no further than before line `most`.
 local function lower(base: {string}, c: Moving, most: integer)
   local adds, removes = c.last >= c.first, c.to > c.from
   if adds and removes then return end
@@ -960,7 +956,8 @@ local function lower(base: {string}, c: Moving, most: integer)
   end
 end
 
---- `before` and `after`, which begins where `before` ends, as one change. The shorter is copied to the longer.
+--- Combines `before` and `after` (which begins where `before` ends) into one change, copying the shorter into the
+--- longer.
 local function joined(before: Moving, after: Moving): Moving
   if before.last - before.first < after.last - after.first then
     for i = before.last, before.first, -1 do
@@ -978,10 +975,10 @@ local function joined(before: Moving, after: Moving): Moving
   return before
 end
 
---- The changes that turn `base` into `side`, in order. Where a change could stand at several places (one more of two equal
---- lines, one less), a diff picks one by what is around it. So each is moved up as far as it goes, where it joins the
---- change it meets, and then down as far as it goes, as git does it: an edit that both sides make is then at one place on
---- both, unless the changes around it hold it at two.
+--- Returns the changes that turn `base` into `side`, in order. When a change could sit at several places (such as
+--- adding or removing one of two equal lines), a diff's choice depends on surrounding lines. Each change moves up as
+--- far as it can, joining any change it meets, then down as far as it can, as git does. That places an identical edit
+--- from both sides at the same spot unless surrounding changes hold them apart.
 local function changes(base: string, lines: {string}, side: string): {Change}
   local found: mut {Moving} = {}
   for _, h in ipairs(Diff.lines(base, side, { context = 0 })) do
@@ -1021,19 +1018,19 @@ local function changes(base: string, lines: {string}, side: string): {Change}
   return out
 end
 
---- Whether a change ends in a line with no `\n`, so that nothing may be written right after it.
+--- Returns whether `c` ends in a line with no `\n`, so nothing may be written right after it.
 local function unended(c: Change): boolean
   local last = c.lines[#c.lines]
   return last ~= nil and last:sub(-1) ~= "\n"
 end
 
---- Whether two changes touch the same base lines, begin at the same point, or meet where the first ends unended.
+--- Whether two changes touch the same base lines, begin at the same point, or meet where the first is unended.
 local function overlap(a: Change, b: Change): boolean
   return a.from == b.from or (a.from < b.to and b.from < a.to) or (a.to == b.from and unended(a)) or
     (b.to == a.from and unended(b))
 end
 
---- `base[from, to)` appended to `out`.
+--- Appends `base[from, to)` to `out`.
 local function copy(out: mut {string}, base: {string}, from: integer, to: integer)
   for k = from, to - 1 do
     local line = assert(base[k])
@@ -1041,7 +1038,7 @@ local function copy(out: mut {string}, base: {string}, from: integer, to: intege
   end
 end
 
---- The lines of `base[from, to)` as `group` leaves them.
+--- Returns the lines of `base[from, to)` after applying `group`.
 local function render(base: {string}, group: {Change}, from: integer, to: integer): {string}
   local out: mut {string} = {}
   local at = from
@@ -1068,9 +1065,9 @@ local function append_ended(out: mut {string}, lines: {string})
   end
 end
 
---- Merges `ours` and `theirs`, two changes of `base`: a change only one side makes is kept; a change both make
---- the same way is made once; a place both change in different ways is a conflict, written out as `diff3 -m`
---- does. Two changes that only touch (one ends on the line where the other starts) are not a conflict.
+--- Merges `ours` and `theirs`, two changes to `base`. Keeps a change made by only one side, and keeps an identical
+--- change made by both sides once. A region both sides change differently is a conflict, written as `diff3 -m` does.
+--- Two changes that only touch (one ends on the line where the other starts) are not a conflict.
 ---
 ---     local merged = Diff.merge("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
 ---     -- "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n", with one conflict

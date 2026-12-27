@@ -1,17 +1,17 @@
---- What a database says about a symbol: the lookup, the search and the pages behind `cosmic docs` and `cosmic
---- uses`, read off the `docs`, `uses`, `links` and `examples` tables a build writes. The tool asks it of its own
---- databases and a project's; a program built with `cosmic build` carries its project's public rows and may ask
---- it of those.
+--- Looks up symbols, searches documentation, and renders pages for `cosmic docs` and `cosmic uses` from the `docs`,
+--- `uses`, `links`, and `examples` tables a build writes. The tool queries its own databases and a project's
+--- databases. A program built with `cosmic build` carries its project's public rows and can query those.
 ---
---- A caller lists its databases in a [`Doc.view`], in the order they are read, and asks the view: [`Doc.lookup`]
---- for what a query names, [`Doc.render`] for an entry's page, [`Doc.answer`] for the page of some words whole,
---- [`Doc.uses`] for where a symbol is referred to.
+--- A caller passes its databases to [`Doc.view`] in read order, then queries the view:
+--- - [`Doc.lookup`] finds what a query names.
+--- - [`Doc.render`] renders an entry's page.
+--- - [`Doc.answer`] renders the full page for a query.
+--- - [`Doc.uses`] finds where a symbol is referenced.
 ---
---- A query is a symbol first -- [`Fs.read`], `read`, [`cosmic.fs`] -- and
---- words to search the documentation for when no symbol is called that.
---- A qualified name that names nothing (Proc.which) resolves to what
---- its qualifier offers, and a search ranks first the functions whose
---- documentation names its first word as what they stand in for.
+--- A query is treated as a symbol first ([`Fs.read`], `read`, [`cosmic.fs`]). If no symbol matches, the query
+--- searches the documentation. A qualified name that matches nothing (Proc.which) resolves to what its qualifier
+--- offers. Search ranks functions first when their documentation names the query's first word as what they stand in
+--- for.
 
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -70,7 +70,8 @@ local uses = Members.uses
 local record Doc
   --- What [`Doc.records`] is told of the view.
   record RecordsOptions
-    --- The view is of the last build, the tree not building as it stands: each entry says so.
+    --- Whether the view is from the last build because the tree does not currently build. When true, each entry notes
+    --- this.
     stale?: boolean
   end
 
@@ -89,19 +90,17 @@ local record Doc
   type Source = Types.Source
 end
 
---- Whether `db` holds documentation at all: what a caller asks of a database before it lists it among a view's,
---- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read. A test's store withholds its
---- documentation where the test does not declare `store_text` ([`Test.policy`]), and this raises on one.
+--- Returns whether `db` holds any documentation. Callers check this before adding a database to a view, because an
+--- undocumented database finds nothing. Returns nil and a [`Failure`] if `db` cannot be read. Raises on a test's
+--- store when the test does not declare `store_text` ([`Test.policy`]).
 function Doc.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   return Search.documented(db)
 end
 
---- Resolves module ownership once for a docs command or direct caller.
---- Membership comes from `modules`, even when the owning database has
---- no documentation for that module, and from `decls` -- [`cosmic.sys`]
---- is only a declaration -- where it does: a database that copied a
---- declaration without its documentation must not hide the one that
---- documents it. `public` is which databases, by index, are public
+--- Resolves module ownership once for a docs command or direct caller. Membership comes from `modules`, even when the
+--- owning database has no documentation for that module. It also comes from `decls` (for example, [`cosmic.sys`] is
+--- only a declaration) when that database has documentation, so a database that copied a declaration without its
+--- documentation does not hide the one that documents it. `public` marks which databases, by index, are public
 --- sources.
 function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | (nil, Failure)
   local scope: mut {integer: boolean} = {}
@@ -128,22 +127,25 @@ function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | 
     use_counts = {}, link_counts = {}, value_records = {}, public_modules = {}, commands = {} }
 end
 
---- Returns the documentation of the project's last build as a `cmd/<name>/main.tl` run from its source would
---- carry it built ([`internal.build.embed`]), in place of `db`, the store's connection to that build. The run names the
---- program and the build ([`internal.cosmic.source_run`]'s `main` and `projection`). What it carries: the docs of
---- each module it carries that any module may require, or that sits under its own `cmd/<name>/` (the main, a
---- test, an example and one under `internal/` aside), and the guides, its own in place of the project's of the
---- same name. A module it carries is one its main requires, directly or not, one under its own `cmd/<name>/`, or
---- the one it names as its pages (`pages`), documented wherever it sits, as its build carries it.
+--- Returns a connection to the project's last build scoped to the documentation that `cmd/<name>/main.tl` would carry
+--- when built ([`internal.build.embed`]), in place of `db` (the store's connection to that build). The run supplies
+--- the program and build through [`internal.cosmic.source_run`]'s `main` and `projection`.
 ---
---- The store's connections only read, so this opens one of its own to the build and fills, in its `temp`
---- schema, a `public_modules` and a `docs` of those rows, an `examples` of the examples of those modules and a
---- `catalog` of the rows of every module it carries, as its build carries them, each with the stored table's
---- indexes; and the index of each (`docs_fts`, `examples_fts`, `catalog_fts`) and the words `docs_words` of that
---- `docs`, as the program's build makes them of the rows it carries ([`internal.build.schema`]'s `rebuild`), so a word
---- is searched, ranked and put right among them alone. They stand in for the stored ones in every statement here
---- that does not name its schema. `db` itself for any other run, and for a database that does not hold the main
---- (the tool's own). Nil and why where the build cannot be read so.
+--- A carried module is one that `main` requires (directly or indirectly), one under `cmd/<name>/`, or the module
+--- named by `pages` (documented wherever it sits). Carried documentation includes:
+--- - the docs of each carried module that any module may require or that sits under `cmd/<name>/`, excluding main,
+---   tests, examples, and `internal/`, and
+--- - the guides, with the program's own guides replacing project guides of the same name.
+---
+--- Because the store's connections are read-only, this function opens its own connection to the build and populates
+--- its `temp` schema with `public_modules`, `docs`, `examples` for those modules, and `catalog` for every carried
+--- module, each with the stored table's indexes. It also builds `docs_fts`, `examples_fts`, `catalog_fts`, and
+--- `docs_words` from those rows as [`internal.build.schema`]'s `rebuild` does, so search, ranking, and spelling
+--- suggestions use only the carried rows. These `temp` tables shadow the stored ones in every statement that does not
+--- name a schema.
+---
+--- Returns `db` unchanged for any other run or when `db` does not hold `main` (such as the tool's own database).
+--- Returns nil and a failure if the build cannot be read.
 local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Handle) | (nil, Failure)
   local main = source_run.main
   local projection = source_run.projection
@@ -153,7 +155,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Hand
   local held, held_trouble = db:rows("SELECT 1 FROM main.modules WHERE path = ?1", { text(main) })
   if held == nil then return nil, held_trouble end
   if #held == 0 then return db end
-  -- Opened by its path, as the store attached it: a build that replaced the file since is read in its place.
+  -- Open by path, as the store attached it. If a newer build replaced the file, this reads the new file.
   local opened, open_trouble = Sqlite.open(projection)
   if opened == nil then return nil, open_trouble end
   local function failed(trouble: Failure): (Sqlite.Handle) | (nil, Failure)
@@ -162,9 +164,8 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Hand
   end
   local own = "cmd." .. name .. "."
   local own_guides = own .. "doc.guides."
-  -- The module the program names as its pages, which its build carries for being named
-  -- ([`internal.build.pages_named`]) where it is the project's, and none a program would not carry for its own:
-  -- the rule [`embed.database`] holds a build to, which a change to one changes in both.
+  -- The module the program names as its pages ([`internal.build.pages_named`]). A build carries it when it belongs to
+  -- the project and is not excluded from this program. This matches [`embed.database`]; keep both rules in sync.
   local paged = "(m.path = " .. Sqlite.literal(pages or "") .. " AND m.kind = 'module' AND " ..
     "instr('/' || m.file, '/internal/') = 0 AND (m.path NOT GLOB 'cmd.*' OR substr(m.path, 1, " .. tostring(#own) ..
     ") = " .. Sqlite.literal(own) .. "))"
@@ -224,34 +225,34 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Hand
       end
     end
   end
-  -- The examples of the modules it documents, and the catalog of every module it carries, as its build carries
-  -- them ([`internal.build.embed`]'s `copy_documentation`, and its catalog of the modules it carries).
+  -- Copy examples for documented modules and catalog entries for carried modules, matching [`internal.build.embed`]'s
+  -- `copy_documentation` and catalog.
   statements[#statements + 1] = "INSERT INTO temp.examples SELECT * FROM main.examples " ..
     "WHERE module IN (SELECT path FROM temp.public_modules) ORDER BY id"
   statements[#statements + 1] = "INSERT INTO temp.catalog SELECT * FROM main.catalog " ..
     "WHERE module IN (SELECT path FROM temp.carried) ORDER BY id"
-  -- The rows the program carries: those of each module it documents, its own guides' own rows under the guide's
-  -- name, and the project's guides' own rows it has none of its own in place of.
+  -- Copy the doc rows the program carries: rows for each documented module, the program's own guide rows under the
+  -- guide's name, and project guide rows that the program does not override.
   statements[#statements + 1] = "INSERT INTO temp.docs (" .. table.concat(names, ", ") .. ") SELECT " ..
     table.concat(selected, ", ") .. " FROM main.docs d WHERE d.module IN (SELECT path FROM temp.public_modules) OR " ..
     "(d.symbol = '' AND substr(d.module, 1, " .. tostring(#own_guides) .. ") = " .. Sqlite.literal(own_guides) ..
     " AND instr(substr(d.module, " .. tostring(#own_guides + 1) .. "), '.') = 0) OR (d.symbol = '' AND " ..
     symbols.guide_module("d.module") .. " AND NOT EXISTS (SELECT 1 FROM main.docs o WHERE o.symbol = '' AND " ..
     "o.module = " .. Sqlite.literal(own_guides) .. " || substr(d.module, 12))) ORDER BY d.id"
-  -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of what is declared
-  -- under it, as its build carries them ([`internal.build.embed`]'s `copy_documentation`).
+  -- Also copy doc rows for types that a documented module aliases from a private module, and any declarations under
+  -- them, matching [`internal.build.embed`]'s `copy_documentation`.
   statements[#statements + 1] = "INSERT INTO temp.docs (" .. table.concat(names, ", ") .. ") SELECT " ..
     table.concat(names, ", ") .. " FROM main.docs d WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND d.id IN (" ..
     symbols.named_types("main.", "p.module IN (SELECT path FROM temp.public_modules)") .. ") ORDER BY d.id"
-  -- The index of each and the words of those rows: each stored index made again in `temp`, where its content
-  -- table is the one above, and the words counted as [`internal.build.schema`]'s `rebuild` counts them, unstemmed.
+  -- Recreate each search index in `temp` against the tables above, and count unstemmed words the same way
+  -- [`internal.build.schema`]'s `rebuild` does.
   for _, row in ipairs(indexes) do
     local index_name = row:text(1)
     local sql = row:text(2)
     if index_name ~= "docs_words" then
       statements[#statements + 1] = (sql:gsub("^CREATE VIRTUAL TABLE ", "CREATE VIRTUAL TABLE temp.", 1))
       if index_name == "docs_fts" then
-        -- Each text as a reader sees it, as [`internal.build.schema`]'s `rebuild` indexes it.
+        -- Index each text as a reader sees it, matching [`internal.build.schema`]'s `rebuild`.
         statements[#statements + 1] = "INSERT INTO temp.docs_fts (rowid, symbol, signature, text) SELECT id, " ..
           "symbol, signature, " .. link_text.untagged_sql("text") .. " FROM temp.docs ORDER BY id"
       else
@@ -283,19 +284,17 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): (Sqlite.Hand
   return opened
 end
 
---- A view of a program's own documentation, for the program to show its users: `databases` are its
---- store's, each a public source, so only the modules any module may require are found. The standard library's
---- show nothing, a program's users being asked about the program: neither a `cosmic.*` module nor a guide
---- the tool carries, which is a guide's row in a database that documents the standard library without the
---- guide's module. A test's store, which declares `store_text`, holds its tree's public guides as modules, so
---- there they are found as they are in the built program. So the built
---- program reads what `cosmic build` put in it, and the same program run from its source by the tool
---- reads the project's last build, which the tool's store holds beside its own. A database that
---- holds no documentation is left out. `program` is what its user types to run it, which the hints of a page
---- name, and `commands` are its commands, as [`Doc.Command`] says. Nil and a [`Failure`] when a database cannot be read;
---- raises on a test's store that withholds the documentation, naming `store_text`. A `cmd/<name>/main.tl` run
---- from its source finds what it would find built ([`scope_to_program`]), `pages` the module its commands' pages are
---- read from ([`Flags.Documented`]), which a build carries for being named.
+--- Returns a view of a program's own documentation for its users. Each database in `databases` is treated as a public
+--- source, so only publicly requireable modules are visible. Databases with no documentation are skipped. Standard
+--- library docs are hidden: neither `cosmic.*` modules nor tool-carried guides appear. A tool-carried guide is a
+--- guide row in a database that documents the standard library without holding the guide's module. A test store
+--- declaring `store_text` holds its tree's public guides as modules, so they appear as in a built program. Thus a
+--- built program reads what `cosmic build` embedded, and a program run from source reads the project's last build
+--- from the tool's store. For `cmd/<name>/main.tl` run from source, [`scope_to_program`] restricts the view to match
+--- the built program. `program` is the command name users type to run it, used in page hints. `commands` lists its
+--- commands ([`Doc.Command`]). `pages` is the module holding its command pages ([`Flags.Documented`]), which a build
+--- carries because it is named. Returns nil and a [`Failure`] if a database cannot be read. Raises, naming
+--- `store_text`, when a test store withholds documentation.
 function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Doc.Command},
                      pages?: string): (Doc.View) | (nil, Failure)
   local documented: mut {Sqlite.Handle} = {}
@@ -320,9 +319,10 @@ function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Do
   if view == nil then
     return nil, trouble
   end
-  -- The databases that document the standard library, by index: the tool's own, and a test's store, which holds
-  -- the library's rows its closure requires beside its tree's. Of the guides each holds, by index, those whose
-  -- module it holds too: a tree's own guides are modules of it, where the tool carries only their rows.
+  -- `of_library` marks databases (by index) that document the standard library: the tool's own database and test
+  -- stores, which hold required library rows beside the tree's rows. `own_guides` tracks guides (by database index)
+  -- whose module is also stored in that database: a tree's own guides have modules, while the tool carries only their
+  -- doc rows.
   local of_library: mut {integer: boolean} = {}
   local own_guides: mut {integer: {string: boolean}} = {}
   for index, db in ipairs(documented) do
@@ -358,10 +358,9 @@ function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Do
     value_records = {}, public_modules = {}, commands = commands or {}, program = program }
 end
 
---- The text of the guide `name` of `view`'s documentation, `doc/guides/<name>.md`, as a reader is shown it
---- ([`Doc.shown`]): what follows its title. A guide under `doc/guides/internal/`, or one the view does not cover
---- (the tool's, in [`Doc.program`]'s view), is none. False where there is none; nil and a [`Failure`]
---- when a database cannot be read.
+--- Returns the body of guide `name` (`doc/guides/<name>.md`) from `view`, formatted with [`Doc.shown`] (everything
+--- after its title). Returns false if the guide does not exist, is under `doc/guides/internal/`, or is outside `view`
+--- (such as a tool guide in [`Doc.program`]). Returns nil and a [`Failure`] if a database cannot be read.
 function Doc.guide(view: Doc.View, name: string): (string | false) | (nil, Failure)
   local module = "doc.guides." .. name
   local owner = view.owners[module]
@@ -380,10 +379,10 @@ function Doc.guide(view: Doc.View, name: string): (string | false) | (nil, Failu
   return Doc.shown(row:text(1))
 end
 
---- What `query` names, as [`lookup_names`] finds it, and ahead of it the row of the code of the checker it is, when it is
---- one (`not_assignable`): the rule behind the code, then the symbols that share its name (the enum member of [`Codes.Code`]),
---- which stay reachable. A query that only searches (nothing is named exactly) finds the code's row alone. A program's
---- own view ([`Doc.program`]) finds no code.
+--- Returns what `query` names via [`lookup_names`]. If `query` matches a checker code (such as `not_assignable`), its
+--- rule row comes first, followed by any symbols sharing that name (such as the [`Codes.Code`] enum member). If
+--- nothing matches `query` exactly, only the code's row is returned. A [`Doc.program`] view does not match checker
+--- codes.
 function Doc.lookup(view: Doc.View, query: string): (Doc.Lookup) | (nil, Failure)
   local rule, rule_trouble = coded(view, query)
   if rule == nil then
@@ -405,17 +404,16 @@ function Doc.lookup(view: Doc.View, query: string): (Doc.Lookup) | (nil, Failure
   return ruled
 end
 
---- Whether `entry` is a guide that opens with front matter: a file for another program to read, as an agent reads a
---- SKILL.md, which is printed as it is written.
+--- Returns whether `entry` is a guide starting with front matter. Such files are meant for another program (such as
+--- an agent reading a SKILL.md) and are printed as written.
 local function written(entry: Entry): boolean
   return entry.symbol == "" and symbols.is_public_guide(entry.module) and entry.text:sub(1, 4) == "---\n"
 end
 
---- Every module `view` holds, by name, with the first sentence of its
---- documentation ("" for one it does not document) -- no test or
---- example, which a reader never calls. `cosmic docs` asked nothing lists
---- them in its own order, less some ([`Doc.answer`]). Each `closed` is "": the list `cosmic docs` prints
---- judges it ([`marked`]), which no other reader of the index pays for.
+--- Returns every module in `view` by name with the first sentence of its documentation ("" if undocumented). Tests
+--- and examples are omitted because readers never call them. With no arguments, `cosmic docs` lists a subset in its
+--- own order ([`Doc.answer`]). Each `closed` field is ""; only `cosmic docs` computes it ([`marked`]) so other
+--- callers do not pay that cost.
 function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
   local found, trouble = across(view, modules_of, entry_module)
   if found == nil then
@@ -442,12 +440,10 @@ function Doc.index(view: Doc.View): ({Doc.Summary}) | (nil, Failure)
   return out
 end
 
---- Every one of `names` that names a symbol exactly, or a module in full
---- (its own row), in one query per database rather than one lookup per
---- name -- built for a caller that needs several known symbols in one
---- command, such as `cosmic help` reading every verb's module. `#names == 0` finds nothing without
---- querying. A name absent from the result was not found; this never
---- fails for that, only for real trouble reading a database.
+--- Returns entries for every name in `names` that matches a symbol or a module's own row by full name. Runs one query
+--- per database instead of one per name, for callers that need several known symbols at once (such as `cosmic help`
+--- reading every verb's module). When `#names == 0`, returns an empty table without querying. Missing names are
+--- omitted; fails only when a database cannot be read.
 function Doc.named_all(view: Doc.View, names: {string}): ({Doc.Entry}) | (nil, Failure)
   if #names == 0 then
     return {}
@@ -466,14 +462,11 @@ function Doc.named_all(view: Doc.View, names: {string}): ({Doc.Entry}) | (nil, F
   return found
 end
 
---- What `query` names exactly, by the rule [`Doc.lookup`] applies to
---- an exact query: the public modules a bare lowercase name ends
---- (only those, when there are any), else every row `named` finds,
---- else the module the index lists under that whole name, else the
---- member of a type an alias stands for ([`Sqlite.Handle.close`], whose
---- row is the aliased record's), else a module's member written in
---- full ([`cosmic.fs.read`]). It neither searches nor counts uses, so it
---- is cheap to ask once per name.
+--- Returns what `query` names exactly, using the exact-match rules of [`Doc.lookup`]. First it checks public modules
+--- ending in a bare lowercase `query`, stopping if any match. Next it tries rows found by `named`, then a module
+--- listed in the index under that full name. Finally it tries a member of an aliased type ([`Sqlite.Handle.close`],
+--- whose row belongs to the aliased record), then a module member written in full ([`cosmic.fs.read`]). It neither
+--- searches nor counts uses, so it is cheap to call once per name.
 function Doc.exact(view: Doc.View, query: string): ({Doc.Entry}) | (nil, Failure)
   if query:match("^%l[%w_%-]*$") ~= nil then
     local modules, modules_trouble = across(view,
@@ -510,31 +503,30 @@ function Doc.exact(view: Doc.View, query: string): ({Doc.Entry}) | (nil, Failure
   return Members.in_full(view, query)
 end
 
---- Every place across `databases` that refers to what `query` names,
---- in file and line order: one per line for each thing it names there.
---- A module's member, written in full ([`cosmic.fs.read`]) or from the
---- module's last name ([`Fs.read`]), is found as [`Doc.lookup`] finds
---- it, and its uses and links are those of that module's member alone.
+--- Returns every place across `databases` that refers to what `query` names, in file and line order. Each line has
+--- one entry for each item it names there. A module member, written in full ([`cosmic.fs.read`]) or from the module's
+--- last name ([`Fs.read`]), resolves as [`Doc.lookup`] finds it. Its uses and links include only that module's
+--- member.
 function Doc.uses(view: Doc.View, query: string): ({Doc.Use}) | (nil, Failure)
   return uses(view, query)
 end
 
---- The exported functions of the tree's own modules that no code outside their own file uses, tests and any `main`
---- (the launcher's) left out, and any whose doc has a line `@entry <who calls it>` (called from outside the tree's
---- typed code), each marked with whether its own file or a test uses it: what could be local, or dropped. A link to
---- one is no use.
+--- Returns exported functions in the tree's own modules that no code outside their own file uses. Omits tests, `main`
+--- (the launcher's entry point), and functions whose doc includes `@entry <who calls it>` (called from outside the
+--- tree's typed code). Each result marks whether its own file or a test uses it, showing what can become local or be
+--- removed. A doc link does not count as a use.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
   local found, trouble = Usage.unused_across(view)
   if found == nil then return nil, trouble end
   return found
 end
 
---- Each declaration of `name` in the Teal files `paths`, with the comment above it, as the files hold it now: it reads
---- the files alone, no database, so a declaration no build has seen is found too, and one that is private. `name` is a
---- function, a method, a type or a file's own variable, whole ([`Shell.Hit`]) or by its last part (`Hit`).
---- None where nothing declares it; where only others of its last part are declared, a failure that names them. It goes
---- by the layout `cosmic fix` gives a file: a declaration ends at the first `end` of its own indent. A record's field, a
---- function assigned to a field and the second name of a `local a, b` are no declarations here.
+--- Returns each declaration of `name` in the Teal files `paths`, with its leading comment, read directly from disk.
+--- Because it does not use a database, it finds private declarations and declarations no build has seen. `name` may
+--- be a function, method, type, or file-level variable, written in full ([`Shell.Hit`]) or by its last part (`Hit`).
+--- Returns an empty list if nothing declares `name`. If only other declarations share its last part, fails and lists
+--- them. Declarations are parsed using `cosmic fix` layout: a block ends at the first `end` at the same indent.
+--- Record fields, functions assigned to fields, and the second name in `local a, b` are not declarations here.
 ---
 ---     for _, at in ipairs(assert(Doc.source("Doc.source", { "cosmic/doc/init.tl" }))) do
 ---       print(at.path .. ":" .. tostring(at.first), at.text)
@@ -543,8 +535,9 @@ function Doc.source(name: string, paths: {string}): (mut {Doc.Source}) | (nil, F
   return Declared.source(name, paths)
 end
 
---- The exported functions that take a parameter named `word`, as their signatures write it: what a module named for a
---- word (`cosmic.path`) may have meant is the module most of them are in ([`Fs.basename`] takes a `path`).
+--- Returns exported functions whose signature has a parameter named `word`. This helps locate the module a concept
+--- belongs to when a module name does not exist (for example, `cosmic.path` may mean the module where functions like
+--- [`Fs.basename`] take a `path`).
 function Doc.taking(view: Doc.View, word: string): ({Doc.Taking}) | (nil, Failure)
   local found, trouble = across(view, function(db: Sqlite.Handle, public: boolean): ({Taking}) | (nil, Failure)
     return taking_of(db, public, word)
@@ -553,10 +546,9 @@ function Doc.taking(view: Doc.View, word: string): ({Doc.Taking}) | (nil, Failur
   return found
 end
 
---- One entry, as `cosmic docs` prints it: where it is, its signature,
---- its documentation indented under that, and how many places use it.
---- A module's row lists the symbols it declares instead of a signature.
---- Nil and a [`Failure`] when a database cannot be read.
+--- Formats `entry` as `cosmic docs` prints it: location, signature, indented documentation, and use count. For a
+--- module row, lists the symbols it declares instead of a signature. Returns nil and a [`Failure`] if a database
+--- cannot be read.
 function Doc.render(view: Doc.View, entry: Doc.Entry): ({string}) | (nil, Failure)
   return render(view, entry)
 end
@@ -571,20 +563,17 @@ local SHOWN_WHOLE <const> = 5
 --- How long the note after a listed entry's heading runs.
 local LISTED_NOTE <const> = 80
 
---- Whether `word` is written as a qualified name ([`Fs.read`],
---- [`cosmic.fs`], `Lid:open`) rather than as a word of prose: several of
---- them are looked up one by one, where bare words are searched for
---- together, since a bare word often names something exactly too
---- ("find", "path").
+--- Returns whether `word` is a qualified name ([`Fs.read`], [`cosmic.fs`], `Lid:open`) rather than prose. Multiple
+--- qualified names are looked up one by one, while bare words are searched together because bare words often match
+--- symbols too ("find", "path").
 local function qualified(word: string): boolean
   return word:match("^[%a_][%w_]*[.:][%a_][%w_.:]*$") ~= nil and
     word:find("[.:][.:]") == nil and word:match("[.:]$") == nil
 end
 
---- The lines `found`, what `query` looked up, prints as: every entry
---- whole when the query names it; else a line saying they only relate,
---- the first [`SHOWN_WHOLE`] whole, and the rest a line each. A guide
---- that is [`written`] for another program is its text alone.
+--- Formats `found` (the result of `query`) as lines. Exact matches are shown in full; search results start with a
+--- note that they only relate, followed by the first [`SHOWN_WHOLE`] entries in full and the rest one line each. A
+--- guide [`written`] for another program returns its text alone.
 local function page(view: View, found: Lookup,
                     query: string): ({string}) | (nil, Failure)
   local lines: mut {string} = {}
@@ -642,8 +631,8 @@ local function page(view: View, found: Lookup,
   return lines
 end
 
---- The modules of `index` a line each, aligned, with the first sentence
---- of each, cut to [`NOTE_LIMIT`] bytes, so that the standard library's list fits in the 30,000 bytes an agent's shell shows of a command.
+--- Formats `index` with one aligned module per line and its first sentence truncated to [`NOTE_LIMIT`] bytes. This
+--- keeps the standard library list within the 30,000 bytes an agent's shell shows for a command.
 local function index_lines(index: {Summary}): mut {string}
   local width = 0
   for _, summary in ipairs(index) do
@@ -664,10 +653,9 @@ local function index_lines(index: {Summary}): mut {string}
   return lines
 end
 
---- The queries `cosmic docs <words...>` looks up, each as
---- [`Doc.lookup`] resolves it: every word alone when there are several
---- and each is a qualified name, else the words together. Nil for no words or
---- `cosmic` alone, for which [`Doc.answer`] lists the modules.
+--- Returns the queries `cosmic docs <words...>` passes to [`Doc.lookup`]. When multiple words are all qualified
+--- names, returns each word separately; otherwise joins them into one query. Returns nil for no words or `cosmic`
+--- alone, which causes [`Doc.answer`] to list modules.
 function Doc.asked(words: {string}): {string}?
   local query = table.concat(words, " ")
   if query == "" or query == "cosmic" or query == "cosmic." then
@@ -684,8 +672,8 @@ function Doc.asked(words: {string}): {string}?
   return words
 end
 
---- The queries `words` ask of `view`, as [`Doc.asked`] names them; a program's view has no list of the standard
---- library, so `cosmic` is a word to it like any other.
+--- Returns the queries `words` ask of `view`, using [`Doc.asked`]. Because a program's view has no standard library
+--- list, it treats `cosmic` as an ordinary query.
 local function asked_of(view: View, words: {string}): {string}?
   local asked = Doc.asked(words)
   local query = table.concat(words, " ")
@@ -695,9 +683,9 @@ local function asked_of(view: View, words: {string}): {string}?
   return asked
 end
 
---- `index` with each `closed` judged (the view's `marks`), for a module of a database of the tree's own only: a public
---- source's module (the standard library a project builds with) is no module of the tree, and the rule refuses no
---- require of it.
+--- Returns `index` with each `closed` field set by the view's `marks`, for modules in the tree's own databases only.
+--- A public source's module (the standard library a project builds with) is not a tree module. The rule never refuses
+--- a require of it.
 local function marked(view: View, index: {Summary}): {Summary}
   local by_owner: mut {integer: {string: string}} = {}
   local out: mut {Summary} = {}
@@ -718,13 +706,11 @@ local function marked(view: View, index: {Summary}): {Summary}
   return out
 end
 
---- The modules `cosmic docs <words...>` lists when [`Doc.asked`] names no
---- query. For no words these are the tree's own modules, then those of a
---- public source: the library a project builds with, less the pages of
---- the tool's verbs ([`symbols.is_tool_page`]), which no project
---- requires. For `cosmic` they are the standard library's modules and
---- guides. Nil and why when a database cannot be read; a mark that cannot be judged
---- is left off.
+--- Returns the modules `cosmic docs <words...>` lists when [`Doc.asked`] names no query. For no words, it returns the
+--- tree's own modules, then those of a public source (the library a project builds with), except the tool's verb
+--- pages ([`symbols.is_tool_page`]), which no project requires. For `cosmic`, it returns the standard library's
+--- modules and guides. Returns nil and a failure when a database cannot be read. A mark that cannot be judged is left
+--- off.
 local function modules_asked(view: View, words: {string}): ({Summary}) | (nil, Failure)
   local index, trouble = Doc.index(view)
   if index == nil then
@@ -755,17 +741,16 @@ local function modules_asked(view: View, words: {string}): ({Summary}) | (nil, F
   return library
 end
 
---- What `cosmic docs <words...>` prints, short of its summary:
---- - no words: every module ([`Doc.index`]), the tree's own first, less
----   the pages of the tool's verbs outside cosmic's own tree;
---- - `cosmic` (or `cosmic.`) alone: the standard library's modules and
----   guides, which no search for the word could list in a page;
---- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]):
----   each looked up in turn, as it would be alone;
---- - else the words together, as one query to [`Doc.lookup`]: a
----   symbol, a module or words to search for. A search names at most
----   [`SHOWN_WHOLE`] entries whole.
---- Nil and a [`Failure`] when a database cannot be read.
+--- Returns what `cosmic docs <words...>` prints, short of its summary:
+--- - no words: every module ([`Doc.index`]), the tree's own first, without the tool's verb pages outside cosmic's own
+---   tree.
+--- - `cosmic` (or `cosmic.`) alone: the standard library's modules and guides, which no search for the word could
+---   list in a page.
+--- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]): each is looked up in turn, as it would be
+---   alone.
+--- - otherwise: the words together as one query to [`Doc.lookup`] (a symbol, a module or words to search for). A
+---   search lists at most [`SHOWN_WHOLE`] entries whole. Returns nil and a [`Failure`] when a database cannot be
+---   read.
 function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   local query = table.concat(words, " ")
   local asked = asked_of(view, words)
@@ -837,13 +822,12 @@ local BRIEF_SIGNATURE <const> = 90
 --- How long the note on a line of [`Doc.brief`] runs.
 local BRIEF_NOTE <const> = 100
 
---- What a search for `words` finds, a line each and no page: `Module.name(signature) -- first sentence`, for each
---- function the query names or the search relates to, in the order [`Doc.lookup`] gives, leaving out the modules'
---- tests and examples. For a name that several modules share ("walk"), or a word to search for, which a page of each
---- would show whole and at length. A field of a function's type is listed where its module hands it out itself, or
---- where it is a method. No words list the modules [`Doc.answer`] does. `found` is false when there is no
---- line; `said` counts them.
---- Nil and a [`Failure`] when a database cannot be read.
+--- Returns what a search for `words` finds as one line per function, with no full page:
+--- `Module.name(signature) -- first sentence`. Results keep the order from [`Doc.lookup`] and leave out tests and
+--- examples. Use this for a name that several modules share ("walk") or a search word, where full pages would be too
+--- long. A field of a function type is listed when its module exposes it directly or when it is a method. With no
+--- words, this lists the same modules as [`Doc.answer`]. `found` is false when there are no lines, and `said` counts
+--- the lines. Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   if table.concat(words, " ") == "" then
     local index, trouble = modules_asked(view, words)
@@ -855,7 +839,7 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
     end
     return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
   end
-  -- Several by_name names are each looked up as alone, as [`Doc.answer`] does; other words are one query.
+  -- Qualified names are each looked up alone, as [`Doc.answer`] does. Other words form one query.
   local by_name = #words > 1
   for _, word in ipairs(words) do
     if word:find(".", 1, true) == nil then by_name = false end
@@ -898,9 +882,9 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
 end
 
---- The lines of a [`Doc.brief`] answer as text to print, and a last line naming the first function's whole page
---- (`(print(Host.docs("Fs.walk")) shows one whole)`), or nil where no line names a function: modules alone, which
---- their page shows better. For the agent's Host.docs, whose snippet prints it.
+--- Returns the lines of a [`Doc.brief`] answer as text, with a final line naming the first function's full page
+--- (`(print(Host.docs("Fs.walk")) shows one whole)`). Returns nil when no line names a function (such as a module
+--- list, which a module page shows better). Used by the agent's Host.docs snippet.
 function Doc.listing(brief: Doc.Answer): string?
   local first: string? = nil
   for _, line in ipairs(brief.lines) do
@@ -911,11 +895,11 @@ function Doc.listing(brief: Doc.Answer): string?
   return table.concat(brief.lines, "\n") .. "\n(print(Host.docs(" .. Json.quote(first) .. ")) shows one whole)"
 end
 
---- The page of the one module `query` names, cut to what a caller picks from: the first paragraph of its docs, a line for
---- each call it offers (its signature and the start of its note), and the names of its types. The notes are cut, then
---- left out, so that the page takes at most `most` bytes; where the signatures alone take more, only the calls' names are
---- given. For the agent's Host.docs, whose output is cut past a few KB. False where `query` names no module, or one that
---- offers no call, such as a guide; nil and a [`Failure`] when a database cannot be read.
+--- Returns a compact page for the module `query` names, sized for the agent's Host.docs whose output is cut past a
+--- few KB. It includes the first paragraph of the module's docs, one line per call (signature and start of its note),
+--- and the names of its types. To stay within `most` bytes, notes are shortened and then omitted. If the signatures
+--- alone exceed `most`, only the call names are shown. Returns false when `query` names no module or a module with no
+--- calls, such as a guide. Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.compact(view: Doc.View, query: string, most: integer): (string | false) | (nil, Failure)
   local found, why = Doc.lookup(view, query)
   if found == nil then return nil, why end
@@ -927,8 +911,8 @@ function Doc.compact(view: Doc.View, query: string, most: integer): (string | fa
   return compact(view, entry, most)
 end
 
---- What `cosmic docs` prints for `query` (words), as text: [`Doc.answer`]'s lines joined. Nil and a [`Failure`] that
---- says what to do where `query` holds no word, nothing is found, or a database cannot be read.
+--- Returns what `cosmic docs` prints for `query` as a single string by joining the lines of [`Doc.answer`]. Returns
+--- nil and a [`Failure`] saying what to do when `query` has no words, nothing is found, or a database cannot be read.
 function Doc.text(view: Doc.View, query: string): (string) | (nil, Failure)
   local words: mut {string} = {}
   for word in query:gmatch("%S+") do
@@ -943,9 +927,10 @@ function Doc.text(view: Doc.View, query: string): (string) | (nil, Failure)
   return table.concat(answer.lines, "\n")
 end
 
---- A line for each `cosmic.<name>` module of `index` that `skip` does not name (by `name`), as a list to pick a module
---- from: `cosmic.<name>: ` and the start of what it is for, its first clause past a few words and at most about 60
---- bytes. Some hold more under them ([`cosmic.web.csrf`]), which a lookup of the module names. One string, a line each.
+--- Returns one string with a line for each `cosmic.<name>` module in `index` that `skip` does not exclude (keyed by
+--- `name`). Each line has the form `cosmic.<name>: ` followed by the first clause of the module's summary (past a few
+--- words and at most about 60 bytes). Some modules contain submodules (such as [`cosmic.web.csrf`]), which a lookup
+--- of the module lists.
 function Doc.library(index: {Doc.Summary}, skip?: {string: boolean}): string
   local out: mut {string} = {}
   for _, summary in ipairs(index) do
@@ -967,26 +952,19 @@ function Doc.library(index: {Doc.Summary}, skip?: {string: boolean}): string
   return table.concat(out, "\n")
 end
 
---- The entries of `cosmic docs --json <words...>`, which it prints as a JSON
---- object a line, for what the page of [`Doc.answer`] shows, every
---- entry and not the first few, in its order:
---- - an entry [`Doc.lookup`] finds for each query [`Doc.asked`] names:
----   `query`, `exact` (whether the query names the entry, and it does not
----   stand in for a name it did), `module`, `symbol` (as the page names it:
----   [`Fs.read`], `doc.guides.x#heading`; "" for a module), `kind`, `signature`
----   and `text`, with `file` and `line` where it has them (a guide's
----   section or a code entry has no line, and the key is absent), and `verb`
----   (the command `cosmic <query>`, which the page points to) on the last
----   module entry of a query that names one, and `respelled` (the query as
----   it was searched for) where a misspelled word of it was taken for the
----   nearest the documentation holds;
---- - no words, or `cosmic`, name no query: each module the page lists, as
----   `kind` "module", with its `text` the first sentence, and `closed`
----   ([`Doc.Summary`]) where not every module may require it.
---- A query that finds nothing has no line. Each object carries `stale`, true,
---- where `opts.stale` is set: the lookup reads the last build, the tree not
---- building as it stands. Nil and a [`Failure`] when a database
---- cannot be read; `found` is false when a query found nothing.
+--- Returns the entries for `cosmic docs --json <words...>`, which prints one JSON object per line. Unlike
+--- [`Doc.answer`], it returns every entry in order rather than only the first few:
+--- - For each query [`Doc.asked`] returns, each entry from [`Doc.lookup`] has `query`, `exact` (whether the query
+---   names the entry itself rather than standing in for one), `module`, `symbol` (as the page displays it, such as
+---   [`Fs.read`] or `doc.guides.x#heading`, or "" for a module), `kind`, `signature` and `text`. It includes `file`
+---   and `line` when present (a guide section or a code entry has no line, so the key is absent). It includes `verb`
+---   (the `cosmic <query>` command the page points to) on the last module entry of a query that names one. It
+---   includes `respelled` (the searched query) when a misspelled word was replaced with the nearest documented word.
+--- - When there are no words or only `cosmic` (no query): each module the page lists, with `kind` "module", `text`
+---   set to its first sentence, and `closed` ([`Doc.Summary`]) when not every module may require it. A query that
+---   finds nothing produces no entry. Each object has `stale` set to true when `opts.stale` is set, meaning the
+---   lookup reads the last build because the tree does not currently build. Returns nil and a [`Failure`] when a
+---   database cannot be read. `found` is false when a query finds nothing.
 function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions): (Doc.Records) | (nil, Failure)
   local stale = opts ~= nil and opts.stale == true
   local entries: mut {Types.Record} = {}
@@ -1040,10 +1018,10 @@ function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions)
   return { entries = entries, found = all }
 end
 
---- The row that documents `module`'s member `name`: a field of the record the module returns, or a function it
---- offers; else, where the module's own row does not say what it returns (a module with no doc comment of its
---- own has none), the field or function of that name its file declares, the least nested first. False
---- where the view holds no such member; nil and a [`Failure`] when a database cannot be read.
+--- Returns the row documenting member `name` of `module`: a field of the record the module returns, or a function it
+--- offers. If the module's own row does not state what it returns (a module with no doc comment has none), it returns
+--- the least-nested field or function of that name declared in its file. Returns false when the view holds no such
+--- member, or nil and a [`Failure`] when a database cannot be read.
 function Doc.member(view: Doc.View, module: string, name: string): (Doc.Entry | false) | (nil, Failure)
   local found, trouble = member_of(view, module, name)
   if found == nil then
@@ -1071,7 +1049,7 @@ function Doc.member(view: Doc.View, module: string, name: string): (Doc.Entry | 
   return first
 end
 
---- `comment`, a doc comment, as a reader is shown it: a link as its code span alone.
+--- Returns doc comment `comment` as shown to a reader, with each link reduced to its code span.
 function Doc.shown(comment: string): string
   return String.trim(link_text.unlinked(comment))
 end

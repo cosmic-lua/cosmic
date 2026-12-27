@@ -5,8 +5,8 @@ local Failure = require("cosmic.failure")
 local Measured = require("internal.cosmic.measured")
 local sys = require("cosmic.sys")
 
--- `relaunch` lives in the raw process table, under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why.
+-- `relaunch` lives in the raw process table under the reserved `internal.cosmic.` namespace. See cosmic/store.tl for
+-- why.
 local type raw_process = require("internal.cosmic.process")
 
 local raw = require("internal.cosmic.process")
@@ -19,9 +19,8 @@ local record Proc
   --- The message of [`Proc.user`]'s failure for a name no account has.
   NO_ACCOUNT: string
 
-  --- The message of [`Proc.relaunch`]'s failure for a native start: a
-  --- core run with no artifact, a database or a host program to start
-  --- again.
+  --- The message of [`Proc.relaunch`]'s failure for a native start: a core run with no artifact, database, or host
+  --- program to start again.
   NO_ARTIFACT: string
 
   --- What [`Proc.exec`] reads.
@@ -45,11 +44,10 @@ local record Proc
     --- The working directory this process started in, for the child's
     --- [`Child.Options.cwd`]; nil where it could not be read then.
     cwd?: string
-    --- Under a source run (`cosmic <file.tl>`), the file's absolute path;
-    --- nil in any other process: a built program, `-e`, `--standalone`, a
-    --- test. `argv` starts cosmic itself, so a child given `argv` and its own
-    --- words runs a verb of cosmic's; one given `argv`, then `script`, then
-    --- its words and `cwd` runs this program again (see [`Proc.relaunch`]).
+    --- Under a source run (`cosmic <file.tl>`), the file's absolute path. Nil in any other process: a built program,
+    --- `-e`, `--standalone`, or a test. Because `argv` starts cosmic itself, a child given `argv` and its own
+    --- arguments runs a cosmic verb. A child given `argv`, `script`, its own arguments, and `cwd` runs this program
+    --- again (see [`Proc.relaunch`]).
     script?: string
     --- The artifact this process runs (`argv` is its core, `--artifact`
     --- and this path); nil for any other start.
@@ -91,9 +89,9 @@ function Proc.pid(): integer
   return sys.getpid()
 end
 
---- Whether no process `pid` runs: `kill(pid, 0)` failed with `ESRCH`. A process this one may not signal (`EPERM`) runs, so
---- it is not gone; a pid the system gave again to another process is not gone either. Nil and a [`Failure`] where the
---- system does not say.
+--- Returns true when no process `pid` runs (`kill(pid, 0)` fails with `ESRCH`). A process this one may not signal
+--- (`EPERM`) still runs, so it is not gone. A pid the system reused for another process is not gone either. Returns
+--- nil and a [`Failure`] when the system does not say.
 function Proc.gone(pid: integer): (boolean) | (nil, Failure)
   local alive, _, errno = sys.kill(pid, 0)
   if alive or errno == sys.EPERM then return false end
@@ -101,9 +99,8 @@ function Proc.gone(pid: integer): (boolean) | (nil, Failure)
   return nil, Failure.system(errno)
 end
 
---- The logical path that directly relaunches this program. A portable program
---- returns its artifact path rather than the private cached native core.
---- Nil and a [`Failure`] where the path cannot be read.
+--- Returns the logical path that directly relaunches this program. A portable program returns its artifact path
+--- rather than the private cached native core. Returns nil and a [`Failure`] when the path cannot be read.
 function Proc.executable(): (string) | (nil, Failure)
   local path, trouble = sys.executable()
   if path == nil then
@@ -112,15 +109,11 @@ function Proc.executable(): (string) | (nil, Failure)
   return path
 end
 
---- Looks up an explicitly named account, returning its uid, primary gid
---- and home, or nil and a [`Failure`]: of kind "other" and the message
---- [`Proc.NO_ACCOUNT`] for a name no account has, or of kind "system"
---- with the lookup's errno where it failed. Empty names and NUL bytes
---- raise.
---- This consults the host's account service in the calling process, so
---- resolve names before entering a sandbox or starting a child. The
---- caller buffer grows up to 1 MiB; that limits neither libc's own
---- allocation nor the time a directory service may take.
+--- Looks up the account `name` and returns its uid, primary gid and home. Returns nil and a [`Failure`] of kind
+--- "other" with message [`Proc.NO_ACCOUNT`] when no account has that name, or of kind "system" with the lookup's
+--- errno when the lookup fails. Empty names and NUL bytes raise. The lookup consults the host's account service in
+--- the calling process, so resolve names before entering a sandbox or starting a child. The caller buffer grows up to
+--- 1 MiB. That limits neither libc's own allocation nor the time a directory service may take.
 function Proc.user(name: string): (Proc.User) | (nil, Failure)
   local user, _, errno = raw.user(name)
   if user ~= nil then return user end
@@ -128,11 +121,9 @@ function Proc.user(name: string): (Proc.User) | (nil, Failure)
   return nil, Failure.system(errno, name)
 end
 
---- How many processors this process may run on, at least one: on Linux
---- the processors of its CPU affinity (what `nproc` prints, so a run under
---- `taskset -c 0,1` or in a container's cpuset counts two), elsewhere those
---- online. The natural bound on how many children to run at once for
---- CPU-bound work.
+--- Returns how many processors this process may run on, at least one. On Linux, this is its CPU affinity (what
+--- `nproc` prints, so a run under `taskset -c 0,1` or in a container's cpuset counts two). Elsewhere, it is the
+--- online processors. This is the natural bound on how many children to run at once for CPU-bound work.
 function Proc.cpu_count(): integer
   return sys.cpu_count()
 end
@@ -171,34 +162,24 @@ local function started(): (Proc.Relaunch) | (nil, Failure)
   }
 end
 
---- How to start this same program again exactly: the same native core,
---- artifact, and database this process runs, executed directly with the
---- private startup contract its launcher would give it, so the child
---- skips the launcher and cannot land on another core -- a checked build
---- relaunches as a checked build. A host program is executed again as it
---- is: `argv` is just its path, and `env` and `fds` are empty. A core run
---- against a database (`core --database <path>`) is started again on that
---- database: `argv` is the core, `--database` and the database's absolute
---- path, and `fds` hands the child the descriptor this process reads that
---- database through, which `env` names, so a child stays on the file this
---- process checked and never opens the path again. Append the
---- child's own arguments to `argv`, add `env` to its environment, and
---- pass `fds` to [`Child.start`]; [`Proc.relaunch_command`] does all of
---- that. Returns nil and a [`Failure`] when this process cannot start
---- again: one of errno `ENOSYS`, worded [`Proc.NO_ARTIFACT`], for a native
---- start, a core run with no artifact, which a caller may take for the
---- absence it is, and one of another errno where its executable or core
---- cannot be reopened, which is a defect.
+--- Returns how to start this same program again directly: the same native core, artifact, and database this process
+--- runs. The child gets the private startup contract its launcher would give it, so it skips the launcher and cannot
+--- land on another core. A checked build relaunches as a checked build. A host program runs again as it is: `argv`
+--- holds only its path, and `env` and `fds` are empty. A core run against a database (`core --database <path>`)
+--- starts again on that database. Its `argv` holds the core, `--database`, and the database's absolute path. Its
+--- `fds` hands the child the descriptor this process reads that database through, and `env` names it, so the child
+--- stays on the file this process checked and never opens the path again. Append the child's own arguments to `argv`,
+--- add `env` to its environment, and pass `fds` to [`Child.start`]. [`Proc.relaunch_command`] does all of that.
+--- Returns nil and a [`Failure`] when this process cannot start again. Errno `ENOSYS` with message
+--- [`Proc.NO_ARTIFACT`] marks a native start (a core run with no artifact), which a caller may treat as absent. Any
+--- other errno means the executable or core cannot be reopened, which is a defect.
 ---
---- Under a source run (`cosmic <file.tl>`) the program is cosmic: `argv`
---- starts cosmic, as a script that drives cosmic's verbs needs, and
---- `script` names the file. To run the script again, put `script` after
---- `argv` and before the child's own arguments, and start the child in
---- `cwd`: a file run builds the working directory's tree when that is
---- not `/` and holds the file, else the file's own directory, so a child started elsewhere
---- builds another tree, where the project's modules may not be. Each such
---- child checks the tree and runs the source as it is when the child
---- starts.
+--- Under a source run (`cosmic <file.tl>`), the program is cosmic: `argv` starts cosmic, as a script that drives
+--- cosmic's verbs needs, and `script` names the file. To run the script again, put `script` after `argv` and before
+--- the child's own arguments, and start the child in `cwd`. A file run builds the working directory's tree when that
+--- directory is not `/` and holds the file; otherwise it builds the file's own directory. A child started elsewhere
+--- builds another tree, where the project's modules may not be. Each such child checks the tree and runs the source
+--- as it is when the child starts.
 function Proc.relaunch(): (Proc.Relaunch) | (nil, Failure)
   local relaunch = cached.relaunch
   if relaunch == nil then
@@ -217,34 +198,27 @@ function Proc.relaunch(): (Proc.Relaunch) | (nil, Failure)
   return relaunch
 end
 
---- The command line, environment, descriptors and directory that start
---- this same program again with `words` after it, past its launcher
---- ([`Proc.relaunch`]): the relaunch's `argv`, then under a source run its
---- `script`, then `words`. With `script` false a source run's script is
---- left out, and the command starts cosmic itself, whose verbs a script
---- drives (a script that starts this program for a verb would otherwise
---- start itself).
+--- Returns the command line, environment, descriptors and directory that start this same program again with `words`
+--- after it, past its launcher ([`Proc.relaunch`]). The command line is the relaunch's `argv`, then under a source
+--- run its `script`, then `words`. When `script` is false, a source run's script is left out and the command starts
+--- cosmic itself, whose verbs a script drives (otherwise a script starting this program for a verb would start
+--- itself).
 ---
---- The environment is a copy of `env` or, where it is nil, of the whole of
---- this process's (a child given none inherits them, and nothing can be
---- added to an inherited environment), with the relaunch's added. The
---- descriptors are a copy of `fds` with the relaunch's beside them, as
---- [`Child.Options.fds`] takes them; `fds` naming a number the relaunch
---- hands the child its artifact, core or database as raises. The
---- directory is the relaunch's `cwd` where the script leads the words, so
---- the child runs the same file in the same tree, and nil otherwise.
+--- The environment is a copy of `env` with the relaunch's entries added. When `env` is nil, it copies this process's
+--- full environment instead, because a child given no environment inherits it and nothing can be added to an
+--- inherited environment. The descriptors are a copy of `fds` with the relaunch's descriptors added, as
+--- [`Child.Options.fds`] takes them. Passing a number in `fds` that the relaunch uses for its artifact, core or
+--- database raises. The directory is the relaunch's `cwd` when the script leads `words`, so the child runs the same
+--- file in the same tree, and nil otherwise.
 ---
---- With `held` true the command is the one a start under a policy takes,
---- which relaunches the program itself ([`Child.start`]): the command line
---- leads with [`Proc.executable`], the environment is nil (the policy's
---- `env` and `set_env` are the child's whole environment, so an `env`
---- beside it raises), and the descriptors are a copy of `fds` alone.
+--- When `held` is true, the command is shaped for a start under a policy, which relaunches the program itself
+--- ([`Child.start`]). The command line leads with [`Proc.executable`], the environment is nil, and the descriptors
+--- are a copy of `fds` alone. Because the policy's `env` and `set_env` are the child's whole environment, passing
+--- `env` with `held` true raises.
 ---
---- Returns nil and [`Proc.relaunch`]'s [`Failure`] where this program
---- cannot start again. One is [`Proc.NO_ARTIFACT`]: a core with no
---- artifact or database runs only a tree's `--boot`, so its path and
---- `words` would start no program, and a caller that can do the work in
---- this process does it here.
+--- Returns nil and [`Proc.relaunch`]'s [`Failure`] when this program cannot start again. One such failure is
+--- [`Proc.NO_ARTIFACT`]: a core with no artifact or database runs only a tree's `--boot`, so its path and `words`
+--- would start no program. A caller that can do the work in this process does it here.
 function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {integer:integer | string},
                                script?: boolean, held?: boolean): ({string}, {string:string}?, {integer:integer | string}, string?) | (nil, Failure)
   if held == true and env ~= nil then
@@ -298,18 +272,14 @@ end
 -- The search list `find` uses when PATH is unset, as execvp does.
 local DEFAULT_PATH <const> = "/bin:/usr/bin"
 
---- Where a shell's `which` or `command -v` finds the program `name`:
---- itself when it holds a slash, otherwise the first executable regular
---- file in `path`, a colon-separated list that defaults to PATH (or
---- /bin:/usr/bin when PATH is unset). Empty entries search the working
---- directory; relative entries give relative results. A slash-containing
---- name is resolved without checking that it exists or can execute.
+--- Returns the path where a shell's `which` or `command -v` finds `name`. When `name` holds a slash, it returns
+--- `name` without checking that the file exists or can execute. Otherwise it returns the first executable regular
+--- file in `path`, a colon-separated list that defaults to PATH (or /bin:/usr/bin when PATH is unset). Empty entries
+--- search the working directory, and relative entries give relative results.
 ---
---- With no executable match it returns nil and a system [`Failure`], as
---- a shell's 127 and 126 tell apart: `EACCES` about the first regular
---- file this process cannot execute, else `ENOENT` about `name`. A
---- directory or a path that cannot be inspected is not a candidate. An
---- empty name raises.
+--- With no executable match, it returns nil and a system [`Failure`], as a shell's 127 and 126 tell apart: `EACCES`
+--- for the first regular file this process cannot execute, or `ENOENT` for `name`. A directory or a path that cannot
+--- be inspected is not a candidate. An empty name raises.
 ---
 ---     local git, why = Proc.find("git")
 ---     if git == nil and why.errno == sys.ENOENT then print("no git") end
@@ -351,10 +321,10 @@ end
 local DRAWS <const>: {string: boolean} = { ghostty = true, WezTerm = true, ["iTerm.app"] = true, WarpTerminal = true,
   cosmic = true }
 
---- Whether a stream is a terminal that draws pictures: what [`Image.text`]
---- makes. It is one that the environment names as kitty, Ghostty, iTerm2,
---- WezTerm, Konsole, Warp or the terminal of cosmic's own desktop. False for
---- any other, inside tmux, screen or Zellij, and where the terminal's name did not come along, as over most ssh connections.
+--- Returns whether a stream is a terminal that draws pictures (what [`Image.text`] makes): kitty, Ghostty, iTerm2,
+--- WezTerm, Konsole, Warp or the terminal of cosmic's own desktop, as named by the environment. Returns false for any
+--- other terminal, inside tmux, screen or Zellij, or when the terminal's name is absent, as over most ssh
+--- connections.
 function Proc.draws(fd: integer): boolean
   if not sys.isatty(fd) then return false end
   local term = Env.get("TERM") or ""
@@ -377,13 +347,10 @@ function Proc.color(fd: integer): boolean
   return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
 end
 
---- Replaces this process with the program `argv[1]` names, run with
---- `argv` -- its first element the path, and the program's own name --
---- and `opts.env` as its whole environment, by default this process's
---- own; the process id stays the same. As [`Child.start`] takes
---- `argv` and `opts.env`. No shell is involved, and no `PATH` is
---- searched. It returns only when it fails, with a [`Failure`] about the
---- path.
+--- Replaces this process with the program named by `argv[1]`, keeping the same process id. `argv` and `opts.env` work
+--- as in [`Child.start`]: `argv[1]` is both the path and the program's own name, and `opts.env` is the whole
+--- environment (defaulting to this process's own). No shell is involved, and no `PATH` is searched. Returns only when
+--- it fails, with a [`Failure`] about the path.
 function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local path = argv[1]
   if path == nil then error("proc: argv is empty", 2) end

@@ -9,36 +9,27 @@
 ---
 --- `cosmic qr <text>` does the same from a shell (`cosmic help qr`).
 ---
---- What it makes: versions 1 to 40 (21 to 177 modules a side), the
---- smallest that holds the text; any of the four error correction
---- levels; and the mask of the lowest penalty, scored as the standard
---- says, unless one is named. The text is put in byte mode, one segment,
---- as its bytes. UTF-8 is carried as it is, with no ECI header: the
---- standard's default for byte mode is ISO-8859-1, but phone cameras
---- and the common readers take valid UTF-8 as UTF-8. Numeric,
---- alphanumeric and kanji modes, ECI, structured append and Micro QR are
---- not made, so a code of digits alone is a little larger than one a
---- mode-switching encoder would make.
+--- Encoding supports versions 1 to 40 (21 to 177 modules per side) and picks the smallest version that holds the
+--- text. It supports all four error correction levels and picks the mask with the lowest penalty under the standard,
+--- unless a mask is given. The text is encoded as a single byte-mode segment. UTF-8 is stored directly with no ECI
+--- header: the standard defaults byte mode to ISO-8859-1, but phone cameras and common readers interpret valid UTF-8
+--- as UTF-8. Numeric, alphanumeric and kanji modes, ECI, structured append and Micro QR are not produced, so a
+--- digits-only code is slightly larger than one from a mode-switching encoder.
 ---
---- The most a code holds is 2953 bytes at level L, 2331 at M, 1663 at Q
---- and 1273 at H (version 40). More than that, or more than a version a
---- caller allows, is refused with nil and a Failure. A mask outside 0 to 7, a
---- version outside 1 to 40 or a quiet zone or scale out of range is the
---- caller's mistake, and raises.
+--- A code holds at most 2953 bytes at level L, 2331 at M, 1663 at Q and 1273 at H (version 40). Input that exceeds
+--- this limit, or exceeds the caller's allowed version, returns nil and a Failure. A mask outside 0 to 7, a version
+--- outside 1 to 40, or a quiet zone or scale out of range raises.
 ---
---- [`Qr.decode_text`] reads back the SVG and text this draws, and [`Qr.decode`]
---- a grid of modules, from any encoder: numeric, alphanumeric, byte and
---- ECI segments. Kanji, structured append, FNC1 and Micro QR are refused,
---- and so is an image: a photo or a screenshot is no grid.
+--- [`Qr.decode_text`] reads back the SVG and terminal text that this module draws. [`Qr.decode`] reads a grid of
+--- modules from any encoder, supporting numeric, alphanumeric, byte and ECI segments. Kanji, structured append, FNC1
+--- and Micro QR are refused. Images such as photos or screenshots are also refused, because they are not module
+--- grids.
 ---
---- A reader needs dark modules on a light ground, with a light quiet
---- zone around the code: four modules wide by the standard, and many
---- readers take less.
+--- A reader needs dark modules on a light background, with a light quiet zone around the code. The standard specifies
+--- four modules wide, though many readers accept less.
 ---
---- It makes the same code, module for module, as Project Nayuki's QR
---- Code generator, whose algorithm it follows, given the text as one
---- byte segment at the same level, without raising the level, and with
---- the same mask or none named.
+--- This module follows Project Nayuki's QR Code generator algorithm. It produces the same code, module for module,
+--- given the text as one byte segment at the same level without raising the level, and with the same mask or none.
 --- @computes
 
 local raw_xml = require("internal.cosmic.xml")
@@ -55,56 +46,47 @@ local record Qr
     "H"
   end
 
-  --- What [`Qr.encode`] may be told.
+  --- Options for [`Qr.encode`].
   record Options
     --- The error correction level (default `"M"`).
     level?: Qr.Level
-    --- The mask, 0 to 7, in place of the one of the lowest penalty.
+    --- The mask (0 to 7) to use instead of the lowest-penalty mask.
     mask?: integer
-    --- The largest version to use (default 40), to keep a code small
-    --- enough to read where it is shown: text that needs a larger one is
-    --- refused.
+    --- The largest version to use (default 40), keeping the code small enough to read where it is shown. Text that
+    --- needs a larger version is refused.
     max_version?: integer
   end
 
-  --- What [`Qr.text`] may be told.
+  --- Options for [`Qr.text`].
   record TextOptions
     --- The light border around the code, in modules (default 4, the
     --- standard's; 0 to 16).
     quiet?: integer
-    --- Draw the dark modules with the characters, in place of the light
-    --- ones and the quiet zone. Leave it off for a terminal of light text
-    --- on a dark ground, the common case: the characters then show the
-    --- light modules, and the terminal's ground shows the dark ones. Set
-    --- it for a terminal of dark text on a light ground, and for paper;
-    --- `color` is clear on either.
+    --- Draws the dark modules with characters instead of the light modules and quiet zone. Leave this off for light
+    --- text on a dark background, the common case, so characters show the light modules and the terminal's background
+    --- shows the dark ones. Set it for dark text on a light background or for paper. `color` is clear on either.
     invert?: boolean
-    --- ASCII alone, for a terminal or a font without block characters:
-    --- each module is two characters, `##` or two spaces, and each row a
-    --- line, so the code is twice as tall in lines.
+    --- Uses ASCII only, for terminals or fonts without block characters. Each module is two characters (`##` or two
+    --- spaces) and each row is one line, so the code is twice as tall in lines.
     ascii?: boolean
-    --- Paint each line with ANSI escapes, black on a bright white ground,
-    --- so the code shows dark on light whatever the terminal's colours:
-    --- the characters draw the dark modules and `invert` is not read.
-    --- [`Qr.decode_text`] reads it back, escapes and all. Leave it off for a
-    --- pipe or a file that is not shown on a terminal.
+    --- Paints each line with ANSI escapes (black on bright white) so the code shows dark on light regardless of the
+    --- terminal's colours. Characters draw the dark modules and `invert` is ignored. [`Qr.decode_text`] reads it
+    --- back, escapes and all. Leave this off for a pipe or a file not shown on a terminal.
     color?: boolean
   end
 
-  --- What [`Qr.svg`] may be told. The image is deterministic: the same
-  --- code and options give the same bytes.
+  --- Options for [`Qr.svg`]. The image is deterministic: the same code and options give the same bytes.
   record SvgOptions
     --- The light border around the code, in modules (default 4, the
     --- standard's; 0 to 16).
     quiet?: integer
-    --- The pixels a module takes in the image's `width` and `height`
-    --- (default 8; 1 to 1000). The image scales without blurring either
-    --- way: its `viewBox` is a unit a module.
+    --- The pixels per module in the image's `width` and `height` (default 8; 1 to 1000). The image scales without
+    --- blurring either way because its `viewBox` uses one unit per module.
     scale?: integer
     --- The SVG paint of the dark modules (default `"#000"`).
     dark?: string
-    --- The SVG paint of the ground (default `"#fff"`); `"none"` leaves
-    --- the ground out, transparent. A reader still needs it light.
+    --- The SVG paint of the background (default `"#fff"`). `"none"` omits the background so it is transparent; a
+    --- reader still needs a light background.
     light?: string
     --- What the image shows, for a screen reader: an SVG `<title>`
     --- and `aria-label`. None when nil.
@@ -116,8 +98,7 @@ local record Qr
   record Code
     --- 1 to 40; `size` is `version * 4 + 17`.
     version: integer
-    --- The modules a side, without the quiet zone: what to size a
-    --- drawing by. [`Qr.size`] adds a quiet zone.
+    --- The modules per side, without the quiet zone, used to size a drawing. [`Qr.size`] adds a quiet zone.
     size: integer
     --- The error correction level it was drawn at.
     level: Qr.Level
@@ -130,18 +111,16 @@ local record Qr
 
   --- What [`Qr.decode`] and [`Qr.decode_text`] return for a code they read.
   record Decoded
-    --- The bytes the code holds, its segments' text joined: byte
-    --- segments as their bytes (UTF-8 stays UTF-8), and numeric and
-    --- alphanumeric ones as their characters. An ECI header is skipped,
-    --- so its bytes are not converted.
+    --- The bytes the code holds, with all segments joined. Byte segments keep their raw bytes (UTF-8 stays UTF-8),
+    --- and numeric and alphanumeric segments become their characters. An ECI header is skipped, so its bytes are not
+    --- converted.
     text: string
     --- The code as read, before any module was mended: its version,
     --- level, mask and modules.
     code: Qr.Code
-    --- How many codewords error correction mended: 0 for a clean code.
-    --- A code spoiled well past what its level mends is refused all but
-    --- always, but Reed-Solomon can mend it into another valid block, so
-    --- a text read from a badly damaged code is not certain.
+    --- The number of codewords mended by error correction (0 for a clean code). A code damaged well past what its
+    --- level mends is almost always refused. However, Reed-Solomon can mend it into another valid block, so text read
+    --- from a badly damaged code is not certain.
     corrected: integer
   end
 end
@@ -205,7 +184,7 @@ local function byte_at(b: Bytes, i: integer): integer
   return b.at[i] or 0
 end
 
---- The product of `x` and `y` in GF(2^8) modulo x^8 + x^4 + x^3 + x^2 + 1.
+--- Returns the product of `x` and `y` in GF(2^8) modulo x^8 + x^4 + x^3 + x^2 + 1.
 local function multiply(x: integer, y: integer): integer
   local z = 0
   for i = 7, 0, -1 do
@@ -215,8 +194,8 @@ local function multiply(x: integer, y: integer): integer
   return z
 end
 
---- GF(2^8)'s powers of 2 from 0 to 509, so a sum of two logarithms
---- indexes it without a modulo, and the logarithms of 1 to 255.
+--- GF(2^8) lookup tables: powers of 2 from 0 to 509 (so a sum of two logarithms indexes `exp` without a modulo) and
+--- logarithms of 1 to 255.
 local record Field
   exp: {integer: integer}
   log: {integer: integer}
@@ -242,14 +221,15 @@ local GF <const> = field()
 local function gexp(i: integer): integer return GF.exp[i] or 0 end
 local function glog(x: integer): integer return GF.log[x] or 0 end
 
---- The product of `x` and `y` in GF(2^8) by the tables: what the codec calls per codeword, where [`multiply`] takes eight steps.
+--- Returns the product of `x` and `y` in GF(2^8) using the lookup tables. The codec calls this per codeword instead
+--- of [`multiply`], which takes eight steps.
 local function times(x: integer, y: integer): integer
   if x == 0 or y == 0 then return 0 end
   return GF.exp[(GF.log[x] or 0) + (GF.log[y] or 0)] or 0
 end
 
---- The Reed-Solomon generator of `degree`, without its leading 1: the
---- product of (x - 2^i) for i from 0 to `degree` less 1.
+--- Returns the Reed-Solomon generator of `degree` without its leading 1: the product of (x - 2^i) for i from 0 to
+--- `degree` - 1.
 local function divisor(degree: integer): Bytes
   local result = bytes(degree)
   result.at[degree] = 1
@@ -264,7 +244,7 @@ local function divisor(degree: integer): Bytes
   return result
 end
 
---- The error correction codewords of `data` for the generator `div`.
+--- Returns the error correction codewords of `data` for the generator `div`.
 local function remainder(data: Bytes, div: Bytes): Bytes
   local result = bytes(div.n)
   for k = 1, data.n do
@@ -280,7 +260,7 @@ local function remainder(data: Bytes, div: Bytes): Bytes
   return result
 end
 
---- How many modules of a code of `version` hold data and error correction.
+--- Returns how many modules of `version` hold data and error correction.
 local function raw_modules(version: integer): integer
   local result = (16 * version + 128) * version + 64
   if version >= 2 then
@@ -295,12 +275,12 @@ local function data_codewords(version: integer, s: Shape): integer
   return raw_modules(version) // 8 - (s.ecc[version] or 0) * (s.blocks[version] or 0)
 end
 
---- The bits of byte mode's character count at `version`.
+--- Returns the bit length of byte mode's character count at `version`.
 local function count_bits(version: integer): integer
   return if version <= 9 then 8 else 16 end
 end
 
---- Where the alignment patterns of `version` are centred, on either axis.
+--- Returns the centre coordinates of the alignment patterns of `version` on either axis.
 local function alignments(version: integer, size: integer): {integer}
   if version == 1 then return {} end
   local count = version // 7 + 2
@@ -332,8 +312,7 @@ local function is_fixed(g: Grid, x: integer, y: integer): boolean
   return g.fixed[y * g.size + x] == true
 end
 
---- The format information, the level and the mask with their BCH(15, 5)
---- check and XORed with 101010000010010, drawn twice.
+--- Draws the format information twice: the level and mask with their BCH(15, 5) check, XORed with 101010000010010.
 local function format_bits(g: Grid, s: Shape, mask: integer)
   local data = (s.format << 3) | mask
   local rem = data
@@ -360,8 +339,7 @@ local function format_bits(g: Grid, s: Shape, mask: integer)
   set(g, 8, g.size - 8, true)
 end
 
---- The version information of a version 7 or later, with its BCH(18, 6)
---- check, drawn twice.
+--- Draws the version information twice for version 7 or later, with its BCH(18, 6) check.
 local function version_bits(g: Grid, version: integer)
   if version < 7 then return end
   local rem = version
@@ -412,9 +390,8 @@ local function function_patterns(g: Grid, version: integer, s: Shape)
   version_bits(g, version)
 end
 
---- `data`'s bits into the modules no pattern holds, in two-column strips
---- from the right, zigzagging up and down, skipping the vertical timing
---- column. The remainder bits stay light.
+--- Writes `data`'s bits into the non-pattern modules in two-column strips from the right, zigzagging up and down and
+--- skipping the vertical timing column. The remainder bits stay light.
 local function codewords(g: Grid, data: Bytes)
   local i = 0
   local total = data.n * 8
@@ -461,18 +438,16 @@ local function apply_mask(g: Grid, mask: integer)
   end
 end
 
---- How many finder-like patterns end at a light run of `a` modules, 0 to
---- 2, given the six runs before it, the nearest first.
+--- Returns how many finder-like patterns (0 to 2) end at a light run of `a` modules, given the six preceding runs
+--- with the nearest first.
 local function finders(a: integer, b: integer, c: integer, d: integer, e: integer, f: integer, g: integer): integer
   if b == 0 or c ~= b or d ~= b * 3 or e ~= b or f ~= b then return 0 end
   return (if a >= b * 4 and g >= b then 1 else 0 end) + (if g >= b * 4 and a >= b then 1 else 0 end)
 end
 
---- The penalty of the code as it stands, by the standard's four rules:
---- runs of five or more, two by two blocks, the 1:1:3:1:1 finder-like
---- pattern with four light modules on a side (the quiet zone counting as
---- light), and the balance of dark and light. It is found for each of the
---- eight masks, so it reads the modules in place.
+--- Returns the penalty score of `g` under the standard's four rules: runs of five or more, two by two blocks, the
+--- 1:1:3:1:1 finder-like pattern with four light modules on a side (counting the quiet zone as light), and the
+--- balance of dark and light. It reads the modules in place because it runs for each of the eight masks.
 local function penalty(g: Grid): integer
   local n = g.size
   local modules = g.dark
@@ -481,9 +456,8 @@ local function penalty(g: Grid): integer
     local step = if pass == 1 then 1 else n end
     for a = 0, n - 1 do
       local i = if pass == 1 then a * n else a end
-      -- The last six runs of the line, the newest first. The first run of
-      -- a line is light, of no modules where it begins dark, and has the
-      -- quiet zone before it.
+      -- The last six runs of the line, newest first. The first run is light and has the quiet zone before it. If the
+      -- line starts dark, that run has no modules.
       local h1, h2, h3, h4, h5, h6 = 0, 0, 0, 0, 0, 0
       local colour, run, quiet = false, 0, n
       for _ = 1, n do
@@ -529,8 +503,7 @@ local function penalty(g: Grid): integer
   return score + k * 10
 end
 
---- `data` split into blocks, each followed by its error correction, and
---- the blocks' codewords interleaved.
+--- Splits `data` into blocks, appends each block's error correction, and interleaves the blocks' codewords.
 local function interleave(data: Bytes, version: integer, s: Shape): Bytes
   local blocks_n, ecc_len = s.blocks[version] or 1, s.ecc[version] or 0
   local raw = raw_modules(version) // 8
@@ -572,7 +545,7 @@ local function interleave(data: Bytes, version: integer, s: Shape): Bytes
   return all
 end
 
--- Qr.encode, its failure in words.
+-- Encodes `text` and returns any failure message as a string.
 local function encode_text(text: string, opts?: Qr.Options): Qr.Code?, string
   local level: Qr.Level = (opts and opts.level) or "M"
   local s = shape(level)
@@ -640,23 +613,22 @@ local function encode_text(text: string, opts?: Qr.Options): Qr.Code?, string
   return { version = version, size = size, level = level, mask = mask, modules = g.dark }, ""
 end
 
---- The QR code of `text`'s bytes, or nil and a Failure where no
---- allowed version holds them at the level.
+--- Returns the QR code for `text`'s bytes, or nil and a Failure if no allowed version holds them at the chosen level.
 function Qr.encode(text: string, opts?: Qr.Options): (Qr.Code) | (nil, Failure)
   local value, why = encode_text(text, opts)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- Whether the module at `x`, `y` of `code` (from the top left, at 0)
---- is dark. One outside the code is light, as its quiet zone is.
+--- Returns whether the module at `x`, `y` of `code` (0-based from the top left) is dark. Modules outside the code are
+--- light, matching the quiet zone.
 function Qr.dark(code: Qr.Code, x: integer, y: integer): boolean
   if x < 0 or y < 0 or x >= code.size or y >= code.size then return false end
   return code.modules[y * code.size + x] == true
 end
 
---- `value`, which must be an integer from `lo` to `hi`, or `default`
---- where nil; a caller's mistake raises.
+--- Returns `value` if it is an integer from `lo` to `hi`, or `default` when nil. Raises if `value` is not an integer
+--- or is out of range.
 local function bounded(value: integer?, default: integer, lo: integer, hi: integer, what: string): integer
   if value == nil then return default end
   if math.type(value) ~= "integer" or value < lo or value > hi then
@@ -665,28 +637,25 @@ local function bounded(value: integer?, default: integer, lo: integer, hi: integ
   return value
 end
 
---- The modules a side of `code` with a quiet zone of `quiet` modules
---- around it (default 4; 0 to 16, or it raises): the side of what
---- [`Qr.svg`] and [`Qr.text`] draw, in modules. [`Qr.text`] draws a module
---- a character wide, or two with `ascii`.
+--- Returns the side length of `code` in modules, including a `quiet` module border on each side (0 to 16, default 4;
+--- raises otherwise). This is the side length that [`Qr.svg`] and [`Qr.text`] draw. [`Qr.text`] draws each module one
+--- character wide, or two with `ascii`.
 function Qr.size(code: Qr.Code, quiet?: integer): integer
   return code.size + 2 * bounded(quiet, 4, 0, 16, "a quiet zone")
 end
 
 -- The half blocks by what each half of a cell shows: ink above, ink below.
 local HALVES <const>: {string} = { " ", "\u{2584}", "\u{2580}", "\u{2588}" }
--- What `color` puts around each line: black on bright white, then the
--- terminal's own colours again before the newline, so no ground runs on.
+-- What `color` puts around each line: black on bright white, then a reset before the newline so the background does
+-- not bleed past the line.
 local PAINT <const> = "\27[30;107m"
 local UNPAINT <const> = "\27[0m"
 
---- `code` as text for a terminal, each line ended by a newline. Each
---- character holds two rows of modules, with the half blocks `▀`, `▄`
---- and `█` and a space, so the code is about square in most fonts; a
---- last row alone has nothing below it. The quiet zone is drawn too.
---- Without `invert`, the characters show the light modules, for a dark
---- terminal ([`Qr.TextOptions`] says which to choose); with `color`,
---- they show the dark modules on a ground the escapes paint.
+--- Returns `code` as terminal text with each line ended by a newline, including the quiet zone. Each character holds
+--- two rows of modules using the half blocks `▀`, `▄`, `█` and a space, so the code is roughly square in most
+--- fonts. A last row alone has nothing below it. Without `invert`, characters show the light modules for a dark
+--- terminal ([`Qr.TextOptions`] explains the options). With `color`, characters show the dark modules on a background
+--- painted by escapes.
 function Qr.text(code: Qr.Code, opts?: Qr.TextOptions): string
   local quiet = bounded(opts and opts.quiet, 4, 0, 16, "a quiet zone")
   local color = opts ~= nil and opts.color == true
@@ -694,7 +663,7 @@ function Qr.text(code: Qr.Code, opts?: Qr.TextOptions): string
   local before = if color then PAINT else "" end
   local after = if color then UNPAINT else "" end
   local side = Qr.size(code, quiet)
-  -- Whether a module of the drawing, quiet zone and all, takes ink.
+  -- Returns whether a module of the drawing (including the quiet zone) takes ink.
   local function ink(x: integer, y: integer): boolean
     if y >= side then return false end
     return Qr.dark(code, x - quiet, y - quiet) == invert
@@ -720,11 +689,9 @@ function Qr.text(code: Qr.Code, opts?: Qr.TextOptions): string
   return table.concat(lines)
 end
 
---- `code` as an SVG image with its quiet zone, `width` and `height` in
---- pixels and a `viewBox` of a unit a module, so it shows at a size a
---- reader can take and scales without blurring. The dark modules are one
---- path, a rectangle for each run of them in a row, drawn with crisp
---- edges. Each paint and the title are escaped for where they go.
+--- Returns `code` as an SVG image with its quiet zone. It sets `width` and `height` in pixels and a `viewBox` of one
+--- unit per module, so it displays at a readable size and scales without blurring. The dark modules form one path of
+--- crisp-edged rectangles, one per run in a row. Each paint and the title are escaped for where they appear.
 function Qr.svg(code: Qr.Code, opts?: Qr.SvgOptions): string
   local quiet = bounded(opts and opts.quiet, 4, 0, 16, "a quiet zone")
   local scale = bounded(opts and opts.scale, 8, 1, 1000, "a scale")
@@ -775,8 +742,7 @@ local function gdiv(a: integer, b: integer): integer
   return gexp(glog(a) + 255 - glog(b))
 end
 
---- The value at `x` of the polynomial with coefficients `p` from the
---- constant at 0 up to degree `n`.
+--- Returns the value at `x` of the polynomial with coefficients `p`, from the constant term at 0 up to degree `n`.
 local function poly_at(p: {integer: integer}, n: integer, x: integer): integer
   local y = 0
   for i = n, 0, -1 do
@@ -785,9 +751,8 @@ local function poly_at(p: {integer: integer}, n: integer, x: integer): integer
   return y
 end
 
---- The syndromes of the codeword `c` (bytes 1 to `n`, the first the
---- highest power) for the code's `nsym` roots 2^0 to 2^(nsym - 1), by
---- index from 0; and whether all are 0.
+--- Returns the syndromes of codeword `c` (bytes 1 to `n`, highest power first) for the `nsym` roots 2^0 to 2^(nsym -
+--- 1), indexed from 0, and whether all are 0.
 local function syndromes(c: Bytes, nsym: integer): {integer: integer}, boolean
   local s: mut {integer: integer} = {}
   local clean = true
@@ -802,9 +767,8 @@ local function syndromes(c: Bytes, nsym: integer): {integer: integer}, boolean
   return s, clean
 end
 
---- Mends the codeword `c` in place, by Berlekamp-Massey, Chien's search
---- and Forney's formula: how many bytes it changed, or nil where the
---- errors are more than its `nsym` error correction bytes can mend.
+--- Mends codeword `c` in place using Berlekamp-Massey, Chien's search and Forney's formula. Returns how many bytes it
+--- changed, or nil if there are more errors than `nsym` error correction bytes can mend.
 local function mend(c: Bytes, nsym: integer): integer?
   local s, clean = syndromes(c, nsym)
   if clean then return 0 end
@@ -894,9 +858,8 @@ local record Format
   mask: integer
 end
 
---- The level and mask of `g`'s format information, read from both
---- copies and taken as the valid word nearest either, within the three
---- bit errors its code mends; nil where none is that near.
+--- Returns the level and mask from both copies of `g`'s format information. It picks the valid word nearest either
+--- copy within the three bit errors the code mends, or returns nil if none is that near.
 local function read_format(g: Grid): Format?
   local function bit(x: integer, y: integer, i: integer): integer
     return if is_dark(g, x, y) then 1 << i else 0 end
@@ -933,9 +896,8 @@ local record Opened
   mended: integer
 end
 
---- The data codewords of `all`, the codewords as read: undoes
---- [`interleave`], mending each block, and how many codewords it mended;
---- nil and why where a block has more errors than it can mend.
+--- Undoes [`interleave`] on `all`, the codewords as read, and mends each block. Returns the data codewords and how
+--- many were mended. Returns nil and a reason if a block has more errors than it can mend.
 local function deinterleave(all: Bytes, version: integer, s: Shape): Opened?, string
   local blocks_n, ecc_len = s.blocks[version] or 1, s.ecc[version] or 0
   local raw = raw_modules(version) // 8
@@ -1112,9 +1074,8 @@ local function any_dark(rows: {{boolean}}): boolean
   return false
 end
 
---- The rows of `rows` that hold a dark module, trimmed of the light
---- border around them: the side and the dark modules by `y * side + x`,
---- or nil and why. `flip` reads light for dark.
+--- Trims the light border from `rows` and returns the side length and the dark modules keyed by `y * side + x`, or
+--- nil and a reason. When `flip` is true, light modules are read as dark.
 local function trimmed(rows: {{boolean}}, flip: boolean): integer?, {integer: boolean}, string
   local top, bottom, left, right = math.maxinteger, -1, math.maxinteger, -1
   for y, row in ipairs(rows) do
@@ -1156,11 +1117,9 @@ local function decode_text(rows: {{boolean}}): Qr.Decoded?, string
   return nil, why
 end
 
---- Reads a code from its modules, `rows[y][x]` true where dark, from the
---- top left at 1: a quiet zone around it is skipped, as light, and a
---- code drawn light on dark is read too. It mends what the code's error
---- correction can. Nil and a Failure where the modules are no code,
---- or more of it is lost than its level mends.
+--- Reads a code from `rows`, where `rows[y][x]` is true for a dark module, starting at 1 in the top left. It skips a
+--- light quiet zone around the code and also reads codes drawn light on dark. It mends what the code's error
+--- correction can. Returns nil and a Failure if the modules are not a code or more is lost than its level mends.
 ---
 ---     local code = assert(Qr.encode("hello"))
 ---     print(assert(Qr.decode(Qr.rows(code))).text)  -- hello
@@ -1170,9 +1129,8 @@ function Qr.decode(rows: {{boolean}}): (Qr.Decoded) | (nil, Failure)
   return value
 end
 
---- `code`'s modules as rows, `rows[y][x]` true where dark, from the top
---- left at 1, with a light quiet zone of `quiet` modules (default 4; 0
---- to 16) around them: what [`Qr.decode`] reads.
+--- Returns `code`'s modules as rows, the format [`Qr.decode`] reads. `rows[y][x]` is true where dark, starting at 1
+--- in the top left, with a light quiet zone of `quiet` modules (default 4, range 0 to 16) around the code.
 function Qr.rows(code: Qr.Code, quiet?: integer): {{boolean}}
   local q = bounded(quiet, 4, 0, 16, "a quiet zone")
   local side = Qr.size(code, q)
@@ -1193,11 +1151,9 @@ local INK_ABOVE <const>: {string: boolean} = { [" "] = false, ["\u{2580}"] = tru
 local INK_BELOW <const>: {string: boolean} = { [" "] = false, ["\u{2580}"] = false, ["\u{2584}"] = true,
   ["\u{2588}"] = true }
 
---- The ink of `drawing`, text [`Qr.text`] drew, as rows; nil and why.
---- What copying it from a terminal, a page or a message adds is taken
---- back out: terminal escapes, no-break spaces for spaces, CRLF, blank
---- lines around it, spaces at the ends of lines, and an indent of spaces
---- and tabs its lines share.
+--- Returns the ink of `drawing` (text [`Qr.text`] drew) as rows, or nil and a reason. It removes what copying from a
+--- terminal, page or message adds: terminal escapes, no-break spaces (replaced with spaces), CRLF, surrounding blank
+--- lines, trailing spaces, and any leading indent of spaces and tabs shared by all lines.
 local function text_ink(drawing: string): {{boolean}}?, string
   local plain = (drawing:gsub("\27%[[%d;:?]*%a", ""):gsub("\u{a0}", " "))
   local lines: mut {string} = {}
@@ -1340,12 +1296,10 @@ local function read_text(drawing: string): Qr.Decoded?, string
   return decode_text(rows)
 end
 
---- Reads the code in `drawing`: an SVG [`Qr.svg`] drew, or text
---- [`Qr.text`] drew, half blocks or ASCII, inverted, in colour or
---- neither, with any quiet zone, indented or not. It reads those
---- drawings, not images: an SVG from another program, or a photo, is
---- refused. Nil and a Failure where it is neither, or
---- [`Qr.decode`] cannot read the code.
+--- Reads the code in `drawing`, which must be an SVG from [`Qr.svg`] or text from [`Qr.text`]. For text, it accepts
+--- half blocks or ASCII, inverted or normal, with or without color, with any quiet zone, and with or without
+--- indentation. It refuses SVGs from other programs and images such as photos. Returns nil and a Failure if `drawing`
+--- is not one of those drawings or [`Qr.decode`] cannot read the code.
 ---
 ---     local code = assert(Qr.encode("https://example.com/"))
 ---     print(assert(Qr.decode_text(Qr.text(code))).text)  -- https://example.com/

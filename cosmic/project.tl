@@ -1,10 +1,8 @@
---- Where cosmic keeps what it builds for a project: its build
---- directory, which a project's tests name `o` (`o/cosmic.db`, a grant
---- of `o/...` in [`Test.policy`]). It lies outside the project's sources,
---- under the absolute base `COSMIC_BUILD_HOME` names, or
---- `$XDG_CACHE_HOME/cosmic/trees` (`$HOME/.cache/cosmic/trees` without
---- it), in a directory of the project's own: every link to a root names
---- that root's, and no two roots share one, under one base or not.
+--- Where cosmic keeps what it builds for a project: its build directory, which a project's tests name `o`
+--- (`o/cosmic.db`, a grant of `o/...` in [`Test.policy`]). It lies outside the project's sources, under the absolute
+--- base `COSMIC_BUILD_HOME` names, or `$XDG_CACHE_HOME/cosmic/trees` (`$HOME/.cache/cosmic/trees` without it). Each
+--- project root gets its own directory: every link to a root names that root's directory, and no two roots share a
+--- directory, under one base or not.
 ---
 ---     local location = assert(Project.directory("."))
 ---     assert(location.none == "", location.none)
@@ -23,18 +21,16 @@ local record Project
     --- The absolute path of the build directory; "" where `none` says
     --- why there is none.
     directory: string
-    --- Why there can be no build directory for this root here, where
-    --- that is no configuration to fix: there is no cache directory to
-    --- put it in and COSMIC_BUILD_HOME is not set, or it would be inside
-    --- the root. "" where there is one.
+    --- Why this root has no build directory when no configuration is wrong: either no cache directory exists and
+    --- COSMIC_BUILD_HOME is not set, or the build directory would be inside the root. "" when a build directory
+    --- exists.
     none: string
   end
 end
 
---- `path` with its links resolved, or, where it does not exist yet, its
---- nearest existing ancestor's so resolved with the rest appended: a base
---- that is still to be made names the same directory from every working
---- directory and through every link to it.
+--- Returns `path` with its links resolved. If `path` does not exist yet, resolves its nearest existing ancestor and
+--- appends the rest. A base that does not exist yet then names the same directory from every working directory and
+--- through every link.
 local function named(path: string): string?, string
   local found, trouble = sys.realpath(path)
   if found ~= nil then return found, "" end
@@ -50,9 +46,8 @@ local function named(path: string): string?, string
   return (if resolved == "/" then "" else resolved end) .. "/" .. name, ""
 end
 
---- Whether the directory at `path`, where there is one, is one to keep
---- builds in: this user's and writable by no one else, since a later run
---- executes the tool kept there.
+--- Returns whether the directory at `path`, if it exists, is safe to hold builds: owned by this user and writable by
+--- no one else, since a later run executes the tool kept there.
 local function trusted(path: string): boolean, string
   local st, trouble, errno = sys.stat(path)
   if st == nil then
@@ -65,14 +60,11 @@ local function trusted(path: string): boolean, string
   return true, ""
 end
 
---- The absolute path of the build directory of the project at `root`,
---- named without making it or anything above it; it may not be there
---- yet. `environment` is the variables to read (`COSMIC_BUILD_HOME`,
---- `XDG_CACHE_HOME`, `HOME`), by default the process's own. Where there
---- is no cache directory to put it in, or it would be inside `root`, the
---- location's `none` says so. Nil and why, something to fix, where
---- `root` is no directory, COSMIC_BUILD_HOME is set but not absolute, or
---- the base or the directory is not this user's alone.
+--- Returns the build directory location for the project at `root` without creating it or its parent directories; the
+--- directory may not exist yet. `environment` supplies the variables to read (`COSMIC_BUILD_HOME`, `XDG_CACHE_HOME`,
+--- `HOME`), defaulting to the process environment. If no cache directory exists or the build directory would be
+--- inside `root`, `none` explains why. Returns nil and a Failure when there is a problem to fix: `root` is not a
+--- directory, COSMIC_BUILD_HOME is set but not absolute, or the base or build directory is not this user's alone.
 function Project.directory(root: string, environment?: {string:string}):
     (Project.Location) | (nil, Failure)
   if root == "" then return nil, Failure.new("project root is empty") end

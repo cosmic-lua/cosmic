@@ -1,62 +1,41 @@
---- SRP-6a, the Secure Remote Password protocol: a client proves that it
---- knows a password to a server that holds only a verifier of it, and
---- both arrive at a key nobody listening can compute. The password never
---- crosses the wire, and what does cross gives a listener nothing to
---- try guesses against. That holds against a classical listener only:
---- SRP rests on discrete logarithms, so a future quantum computer that
---- holds a recording can recover a party's secret exponent from its
---- public value and then test password guesses offline.
+--- SRP-6a (Secure Remote Password) lets a client prove it knows a password to a server that holds only a verifier.
+--- Both sides derive a shared key that no listener can compute. The password never crosses the wire, and the
+--- exchanged messages give a listener nothing to guess against. That holds against a classical listener only. SRP
+--- rests on discrete logarithms, so a future quantum computer with a recording can recover a party's secret exponent
+--- from its public value and test password guesses offline.
 ---
---- - [`Srp.verifier`] is what a server stores for an identity, in place
----   of the password.
---- - [`Srp.client`] is the client's side of one login and [`Srp.server`]
----   the server's. Each has a public value to send, and proves the key
----   to the other.
---- - [`Srp.Parameters`] names the group, the hash and the hashing
----   [`Srp.Rules`]. Both sides must use the same three: nothing in the
----   protocol negotiates them.
+--- - [`Srp.verifier`] computes what a server stores for an identity in place of the password.
+--- - [`Srp.client`] is the client's side of one login and [`Srp.server`] is the server's. Each has a public value to
+---   send and proves the key to the other.
+--- - [`Srp.Parameters`] holds the group, the hash and the hashing [`Srp.Rules`]. Both sides must use the same three.
+---   Nothing in the protocol negotiates them.
 ---
----     local parameters: Srp.Parameters = { group = Srp.group_3072, hash = "sha512", rules = "rfc5054" }
----     local client = Srp.client(parameters, "alice", "password123")
----     local server = Srp.server(parameters, "alice", salt, verifier)
----     local login = assert(client:prove(salt, server.public))
----     local accepted = assert(server:verify(client.public, login.proof))
----     assert(client:verify(accepted.proof) and login.key == accepted.key)
+---     local parameters: Srp.Parameters = { group = Srp.group_3072, hash = "sha512", rules = "rfc5054" } local client =
+---     Srp.client(parameters, "alice", "password123") local server = Srp.server(parameters, "alice", salt, verifier)
+---     local login = assert(client:prove(salt, server.public)) local accepted = assert(server:verify(client.public,
+---     login.proof)) assert(client:verify(accepted.proof) and login.key == accepted.key)
 ---
---- A login is four messages. The client sends its identity and
---- `client.public`. The server sends the identity's salt and
---- `server.public`. The client sends its proof, and the server, once it
---- has checked that, sends its own.
+--- A login is four messages. The client sends its identity and `client.public`. The server sends the identity's salt
+--- and `server.public`. The client sends its proof. After checking it, the server sends its own proof.
 ---
---- Numbers (a prime, a public value, a verifier) are big-endian byte
---- strings, as in [`cosmic.bigint`]. One that a function here returns is
---- as wide as the group's prime, zero bytes on the left. One that a peer
---- sent may have any number of leading zero bytes. An identity, a
---- password and a salt are bytes, hashed as given: a caller that takes
---- text from a person settles its encoding and normal form first.
+--- Numbers (a prime, a public value, a verifier) are big-endian byte strings, as in [`cosmic.bigint`]. Returned
+--- numbers are left-padded with zero bytes to the width of the group's prime. Numbers from a peer may have any number
+--- of leading zero bytes. An identity, a password and a salt are bytes, hashed as given. If you take text from a
+--- person, settle its encoding and normal form first.
 ---
---- What a correct program can meet returns nil and a Failure: a peer's public
---- value that is not a number from 1 to the prime less 1, a scrambling
---- value of zero, a proof that is wrong. An argument that is the
---- caller's own mistake raises (a group whose prime is even or, unless
---- [`Srp.Parameters`] allows it, under 2048 bits, a secret of no
---- bytes), and so does the system's entropy source failing.
+--- Expected runtime failures return nil and a Failure. These include a peer's public value outside 1 to the prime
+--- less 1, a zero scrambling value, and a wrong proof. Caller mistakes raise: an even prime, a prime under 2048 bits
+--- unless [`Srp.Parameters`] allows it, or an empty secret. A failure of the system's entropy source also raises.
 ---
---- Secrets and time. All the arithmetic on a secret goes through
---- [`cosmic.bigint`]'s functions for secrets, at widths the parameters
---- fix: the powers of a secret base or to a secret exponent, the public
---- values among them, the products with the verifier, the
---- sum and the difference modulo the prime, and the client's exponent
---- `a + u*x`. Their time depends on lengths alone ([`cosmic.bigint`]'s
---- doc says what that claim rests on). A server checks a verifier's
---- range in the same way, and a secret is checked for zero with
---- [`Hash.equal`].
+--- Secrets and timing. All arithmetic on a secret uses [`cosmic.bigint`]'s secret functions at widths fixed by the
+--- parameters. This covers powers with a secret base or exponent (including public values), products with the
+--- verifier, sums and differences modulo the prime, and the client's exponent `a + u*x`. Their runtime depends on
+--- lengths alone (see [`cosmic.bigint`] for what that claim rests on). A server checks a verifier's range the same
+--- way, and checks a secret for zero with [`Hash.equal`].
 ---
---- One thing still shows: the shared number is hashed without its
---- leading zero bytes, as the hashing rules require, so its length
---- shows, and so does the time of taking those bytes off. Proofs are
---- compared with [`Hash.equal`]. Nothing wipes a password, a secret or
---- a key: they are ordinary strings.
+--- One thing still shows: the shared number is hashed without its leading zero bytes, as the hashing rules require.
+--- Both its length and the time to strip those bytes show. Proofs are compared with [`Hash.equal`]. Nothing wipes a
+--- password, a secret or a key. They are ordinary strings.
 
 local Bigint = require("cosmic.bigint")
 local Codec = require("cosmic.codec")
@@ -126,11 +105,9 @@ local record Srp
     hash: Hash.Algorithm | Digest
     --- Which of the two ways of hashing the peer follows.
     rules: Rules
-    --- Whether a prime under 2048 bits is taken (false): for RFC 5054's
-    --- test vectors, or a peer that dictates such a group. Discrete
-    --- logarithms modulo a prime that small are within reach of a
-    --- well-funded attacker, who then tries guesses against what a
-    --- login sent as against a verifier.
+    --- Whether to allow a prime under 2048 bits (default false), for RFC 5054's test vectors or a peer that dictates
+    --- such a group. Discrete logarithms modulo a prime that small are within reach of a well-funded attacker, who
+    --- can then test guesses against a login's messages just as against a verifier.
     small_group?: boolean
   end
 
@@ -151,18 +128,15 @@ local record Srp
     --- `A`, to send to the server.
     public: Codec.Bytes
 
-    --- The session, given the salt and public value the server sent.
-    --- nil and a [`Failure`] when `server_public` is not a number from 1
-    --- to the prime less 1, or when the scrambling value `u` is zero.
-    --- A public value of zero modulo the prime, or a `u` of zero, would
-    --- let a server that does not know the verifier choose the key, and
-    --- no honest server sends a number that is not below the prime.
-    --- Give up the login then: `verify` checks no earlier session.
+    --- Returns the session, given the salt and public value the server sent. Returns nil and a [`Failure`] when
+    --- `server_public` is not a number from 1 to the prime less 1, or when the scrambling value `u` is zero. A public
+    --- value of zero modulo the prime, or a `u` of zero, would let a server that does not know the verifier choose
+    --- the key. No honest server sends a number that is not below the prime. Give up the login then: `verify` checks
+    --- no earlier session.
     prove: function(self: Client, salt: Codec.Bytes, server_public: Codec.Bytes): (Session) | (nil, Failure)
 
-    --- Whether `server_proof` is the proof of the session `prove`
-    --- returned, which only a server holding the verifier can send.
-    --- Raises when `prove` has returned no session.
+    --- Returns whether `server_proof` is the proof of the session `prove` returned. Only a server holding the
+    --- verifier can send that proof. Raises when `prove` has returned no session.
     verify: function(self: Client, server_proof: Codec.Bytes): boolean
   end
 
@@ -171,15 +145,12 @@ local record Srp
     --- `B`, to send to the client with the salt.
     public: Codec.Bytes
 
-    --- The session, given the public value and the proof the client
-    --- sent: its `proof` is the reply that shows the client
-    --- the server holds the verifier. nil and a [`Failure`] when `client_proof`
-    --- is wrong, which is what a wrong password looks like, when
-    --- `client_public` is not a number from 1 to the prime less 1, or
-    --- when `u` is zero. A client that failed gets a reply with nothing
-    --- computed from the key, or it could try passwords against the
-    --- reply at leisure. Each proof tests one guess at the password:
-    --- the caller limits how many an identity gets.
+    --- Returns the session, given the public value and proof the client sent. Its `proof` is the reply that shows the
+    --- client the server holds the verifier. Returns nil and a [`Failure`] when `client_proof` is wrong (which is
+    --- what a wrong password looks like), when `client_public` is not a number from 1 to the prime less 1, or when
+    --- `u` is zero. A client that failed gets a reply with nothing computed from the key, or it could try passwords
+    --- against the reply offline. Each proof tests one guess at the password: the caller limits how many an identity
+    --- gets.
     verify: function(self: Server, client_public: Codec.Bytes, client_proof: Codec.Bytes): (Session) | (nil, Failure)
   end
 
@@ -201,12 +172,11 @@ local record Srp
   group_8192: Group
 end
 
---- How many bytes a secret exponent drawn here is: 512 bits, twice the
---- 256 that RFC 5054 asks for at least.
+--- Length in bytes of a generated secret exponent: 512 bits, twice the 256-bit minimum of RFC 5054.
 local secret_length <const> = 64
 
---- The most bytes of a secret a caller passes, so that the client's
---- exponent `a + u*x` stays an exponent [`Bigint.secret_powmod`] takes.
+--- Maximum byte length of a caller-supplied secret, so the client's exponent `a + u*x` stays within what
+--- [`Bigint.secret_powmod`] accepts.
 local secret_most <const> = 512
 
 --- The fewest bytes of a prime taken without `small_group`: 2048 bits.
@@ -442,12 +412,10 @@ local function proofs(suite: Suite, identity: string, salt: string, client_publi
   return key, client_proof, digest(client_public .. client_proof .. key)
 end
 
---- The verifier `v` of a password: what a server stores for `identity`,
---- beside `salt`, when the password is set. It is not the password, but
---- whoever reads it can try guesses against it at the speed of two
---- hashes and an exponentiation, so keep it as a password hash is kept.
---- `salt` is bytes drawn for this identity, `Rand.entropy(16)` of
---- [`cosmic.rand`]. Raises on a group it cannot compute with.
+--- Returns the verifier `v` of a password, which a server stores for `identity` beside `salt` when the password is
+--- set. It is not the password, but anyone who reads it can test guesses at the speed of two hashes and an
+--- exponentiation. Protect it like a password hash. `salt` is bytes drawn for this identity, such as
+--- `Rand.entropy(16)` from [`cosmic.rand`]. Raises on a group it cannot compute with.
 ---
 ---     local salt = assert(Rand.entropy(16))
 ---     local verifier = Srp.verifier(parameters, "alice", "password123", salt)
@@ -456,11 +424,9 @@ function Srp.verifier(parameters: Srp.Parameters, identity: string, password: st
   return Bigint.reveal(Bigint.secret_powmod(suite.generator, private_key(suite, identity, password, salt), suite.prime))
 end
 
---- The client's side of one login as `identity`. `secret` is the
---- private exponent `a`, for a test that must replay: absent, it is 64
---- bytes from [`Rand.entropy`], fresh for each login, which is what a
---- program wants. Raises on a group it cannot compute with, and on a
---- `secret` that is zero, of no bytes or of more than 512.
+--- Returns the client's side of one login as `identity`. Pass `secret` (the private exponent `a`) only for a test
+--- that must replay. Omit it to draw 64 fresh bytes from [`Rand.entropy`] for each login. Raises on a group it cannot
+--- compute with, or on a `secret` that is zero, empty, or longer than 512 bytes.
 function Srp.client(parameters: Srp.Parameters, identity: string, password: string, secret?: Codec.Bytes): Srp.Client
   local suite = suite_of(parameters, 2)
   local exponent = exponent_of(secret, 2)
@@ -498,13 +464,10 @@ function Srp.client(parameters: Srp.Parameters, identity: string, password: stri
   }
 end
 
---- The server's side of one login as `identity`, whose stored `salt`
---- and `verifier` ([`Srp.verifier`]) it is given. `secret` is the
---- private exponent `b`, for a test that must replay, as
---- [`Srp.client`]'s is. Raises on a group it cannot compute with, on a
---- `verifier` that is not a number from 1 to the prime less 1, and on a
---- `secret` as [`Srp.client`] does or one whose public value would be
---- zero.
+--- Returns the server's side of one login as `identity`, given its stored `salt` and `verifier` ([`Srp.verifier`]).
+--- `secret` is the private exponent `b`, for a test that must replay, as in [`Srp.client`]. Raises on a group it
+--- cannot compute with, on a `verifier` that is not a number from 1 to the prime less 1, or on a `secret` that
+--- [`Srp.client`] refuses or whose public value is zero.
 function Srp.server(parameters: Srp.Parameters, identity: string, salt: Codec.Bytes, verifier: Codec.Bytes,
                     secret?: Codec.Bytes): Srp.Server
   local suite = suite_of(parameters, 2)

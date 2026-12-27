@@ -1,7 +1,6 @@
---- Worked examples for [`cosmic.tls`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table. The certificates are
---- testdata/tls's, issued by a CA of its own.
+--- Worked examples for [`cosmic.tls`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test (see the `examples` table in doc/design.md). The certificates are from testdata/tls,
+--- issued by their own CA.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -32,7 +31,7 @@ function Example.client()
     tls = Tls.certs(Tls.static({ pair() })),
     timeout_ns = Clock.seconds(5),
     serve = function(conn: Net.Conn)
-      -- The first read or write shakes hands, so a client that turned away is met here.
+      -- The first read or write runs the handshake, so a client that refused the connection fails here.
       local wrote, why = conn:write("hello\n")
       if not wrote then print("a client left: " .. tostring(why)) end
     end,
@@ -61,9 +60,8 @@ function Example.leaf()
   assert(leaf.not_before_ns < leaf.not_after_ns)
 end
 
---- Certificates that a source obtains, as a server's `tls` holds them. The
---- server loads them as it starts, and again at `renews_at`, before they end;
---- here a call of `load` stands in for the start.
+--- Certificates obtained from a source for a server's `tls`. The server loads them at startup and renews them at
+--- `renews_at`, before they expire. Here, calling `load` stands in for startup.
 function Example.certs()
   local asked = 0
   local certs = Tls.certs(function(_min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)

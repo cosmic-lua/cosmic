@@ -1,10 +1,6 @@
---- What every OAuth 2.0 client of cosmic does the same way: random
---- state, PKCE (RFC 7636), the GET of a metadata document, the POST of
---- a form to a token endpoint, and the read of its reply (RFC 6749
---- section 5). The grant itself (an
---- authorization code, a device code, a refresh token, a JWT) stays
---- with the client that asks for it: [`cosmic.mcp.oauth`],
---- [`Web.oidc`], [`cosmic.github_device`] and
+--- Shared OAuth 2.0 client operations: random state, PKCE (RFC 7636), fetching a metadata document, posting a form to
+--- a token endpoint, and reading its reply (RFC 6749 section 5). The grant itself (authorization code, device code,
+--- refresh token, or JWT) stays with the caller: [`cosmic.mcp.oauth`], [`Web.oidc`], [`cosmic.github_device`] and
 --- [`cosmic.agent.auth`].
 ---
 ---     local pkce = assert(Oauth.pkce())
@@ -44,10 +40,10 @@ local record Oauth
     challenge: string
   end
 
-  --- What sends a request: [`Http.request`] is one. A test hands its own.
+  --- Function that sends a request, such as [`Http.request`]. Tests can supply their own.
   type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
-  --- How [`Oauth.document`] asks.
+  --- Options for [`Oauth.document`].
   record GetOptions
     --- How long the request may take.
     timeout_ns: integer
@@ -63,21 +59,19 @@ local record Oauth
     object?: {string: Json.Value}
   end
 
-  --- How [`Oauth.post`] sends the form.
+  --- Options for [`Oauth.post`].
   record PostOptions
     --- How long the request may take.
     timeout_ns: integer
-    --- The client's ID: in the form, or in the Basic credentials where
-    --- `client_secret` is set. Nil sends neither.
+    --- The client's ID, sent in the form or in Basic credentials when `client_secret` is set. Nil sends neither.
     client_id?: string
     --- The client's secret, sent with `client_id` as HTTP Basic
     --- credentials (RFC 6749 section 2.3.1). Nil for a public client.
     client_secret?: string
-    --- Sends `client_id` and `client_secret` in the form instead
-    --- (`client_secret_post`), for a server that takes no Basic ones.
-    --- False by default.
+    --- Sends `client_id` and `client_secret` in the form instead (`client_secret_post`), for servers that do not
+    --- accept Basic credentials. False by default.
     secret_in_form?: boolean
-    --- The most bytes of the reply taken (64 KiB).
+    --- Maximum reply size in bytes (default 64 KiB).
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
     request?: Request
@@ -94,61 +88,56 @@ local record Oauth
     --- `Bearer`, where the reply says; a reply that names another
     --- type is refused.
     token_type?: string
-    --- Seconds the access token lasts, from the reply: nil where it
-    --- does not say, or says a number that is not a whole one above 0,
-    --- and 2^32 (136 years) where it says more.
+    --- Seconds the access token lasts. Nil if the reply omits it or gives a value that is not a whole number above 0,
+    --- and capped at 2^32 (136 years).
     expires_in_seconds?: integer
     --- The refresh token, where the reply gave one.
     refresh_token?: string
     --- Seconds the refresh token lasts, where the reply says
     --- (`refresh_token_expires_in`, as GitHub sends).
     refresh_expires_in_seconds?: integer
-    --- The scopes granted, where the reply names them.
+    --- The scopes granted, where the reply lists them.
     scopes?: {string}
     --- The ID token of an OpenID Connect reply.
     id_token?: string
   end
 end
 
---- The most bytes of a document [`Oauth.document`] takes, and of a token
---- endpoint's reply [`Oauth.post`] takes by default.
+--- Maximum bytes [`Oauth.document`] reads, and the default limit for [`Oauth.post`] replies.
 local MAX_BYTES <const> = 64 * 1024
---- The longest life of a token, in seconds: a time now and this one, in
---- nanoseconds, add up to an integer.
+--- Maximum token lifetime, in seconds: current time plus this duration, in nanoseconds, still fits in an integer.
 local LONGEST_LIFE <const> = 1 << 32
 
 local refuse <const> = Failure.refuser("oauth")
 
---- `count` random bytes as base64url: a `state`, a `nonce`, a verifier.
+--- Returns `count` random bytes encoded as base64url, for a `state`, `nonce`, or verifier.
 function Oauth.random(count: integer): (string) | (nil, Failure)
   local bytes, why = Rand.entropy(count)
   if bytes == nil then return nil, Failure.within(why, "oauth") end
   return Codec.base64url(bytes)
 end
 
---- The S256 challenge of `verifier`: base64url of its SHA-256.
+--- Returns the S256 challenge of `verifier`: base64url of its SHA-256.
 function Oauth.challenge(verifier: string): string
   return Codec.base64url(Hash.sha256(verifier))
 end
 
---- A new PKCE pair.
+--- Returns a new PKCE pair.
 function Oauth.pkce(): (Oauth.Pkce) | (nil, Failure)
   local verifier, why = Oauth.random(32)
   if verifier == nil then return nil, why end
   return { verifier = verifier, challenge = Oauth.challenge(verifier) }
 end
 
---- How an OAuth error (RFC 6749 sections 4.1.2.1 and 5.2) reads in a
---- message: the code `error`, then `description` in brackets, each
---- quoted and cut short, as a server wrote them.
+--- Formats an OAuth error (RFC 6749 sections 4.1.2.1 and 5.2) for a message: the `error` code, then `description` in
+--- parentheses, each quoted and cut short as sent by the server.
 function Oauth.refusal(error_code: string, description?: string): string
   return clip(error_code, 100) .. (if description ~= nil then " (" .. clip(description, 200) .. ")" else "" end)
 end
 
---- The JSON document at `url`, such as an authorization server's
---- metadata (RFC 8414) or its keys: at most 64 KiB, and no redirect is
---- followed. Nil and why where there is no reply, or one of status 200
---- holds no JSON object; what another status means is the caller's to say.
+--- Fetches the JSON document at `url`, such as an authorization server's metadata (RFC 8414) or its keys. Reads at
+--- most 64 KiB and does not follow redirects. Returns nil and a failure if there is no reply or a 200 reply holds no
+--- JSON object. Other statuses are returned for the caller to interpret.
 function Oauth.document(url: string, opts: Oauth.GetOptions): (Oauth.Document) | (nil, Failure)
   local send: Oauth.Request = opts.request or Http.request
   local got, why = send("GET", url, { timeout_ns = opts.timeout_ns, follow = false, max_bytes = MAX_BYTES,
@@ -160,9 +149,8 @@ function Oauth.document(url: string, opts: Oauth.GetOptions): (Oauth.Document) |
   return { status = 200, object = object }
 end
 
---- Posts `form` to the token endpoint `url`, form-encoded, with the
---- client's credentials as `opts` says: the reply, whatever its
---- status, or why there is none. No redirect is followed.
+--- Posts `form` (form-encoded) to the token endpoint `url` with the client credentials from `opts`, without following
+--- redirects. Returns the reply regardless of status, or nil and a failure if no reply arrives.
 function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
   local pairs_: mut {Url.Pair} = {}
   for _, pair in ipairs(form) do
@@ -192,19 +180,16 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   return got
 end
 
---- The `error` code of a token endpoint's reply `got`, where it holds
---- one (RFC 6749 section 5.2): GitHub's device flow answers 200 with
---- `authorization_pending` while it waits.
+--- Returns the `error` code from a token endpoint reply `got`, if present (RFC 6749 section 5.2). For example,
+--- GitHub's device flow replies 200 with `authorization_pending` while waiting.
 function Oauth.error_of(got: Http.Reply): string?
   local object = Json.decode_object(got.body)
   if object == nil then return nil end
   return Json.string_of(object["error"])
 end
 
---- The tokens a token endpoint's reply `got` grants, or why it grants
---- none: a status that is not 200, an `error`, a body that is not a
---- JSON object, no `access_token`, or a `token_type` that is not
---- Bearer.
+--- Returns the tokens granted by a token endpoint reply `got`. Fails if the status is not 200, the body is not a JSON
+--- object, `error` is present, `access_token` is missing, or `token_type` is not Bearer.
 function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   local object, bad = Json.decode_object(got.body)
   local err = if object ~= nil then Json.string_of(object["error"]) else nil end

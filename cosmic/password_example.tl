@@ -10,8 +10,7 @@ local Web = require("cosmic.web")
 
 local record Example end
 
---- What a sign-up keeps: a text of its own for each account, though two
---- people choose one password.
+--- What a sign-up stores: a distinct hash for each account, even when two people choose the same password.
 function Example.hash()
   local kept = assert(Password.hash("correct horse"))
   print(kept:sub(1, 22)) -- $scrypt$ln=15,r=8,p=3$
@@ -19,9 +18,8 @@ function Example.hash()
   assert(kept ~= assert(Password.hash("correct horse")))
 end
 
---- A login. A name no account has costs the time of one that has, and a
---- wrong guess is counted before the hash is made, so that guesses sent
---- at once do not all see the count from before.
+--- A login. An unknown account name takes the same time as a known one. A wrong guess is counted before hashing, so
+--- concurrent guesses do not all see the earlier count.
 function Example.verify()
   local accounts: {string: string} = { ada = assert(Password.hash("correct horse")) }
   local guesses = Attempts.limiter{ limit = 2, window_ns = Clock.minutes(1) }

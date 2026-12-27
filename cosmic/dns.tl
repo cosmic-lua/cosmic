@@ -1,30 +1,31 @@
---- DNS messages (RFC 1035): bytes in and records out, and back. This is the codec alone. It opens no socket and
---- looks nothing up: [`cosmic.net.resolve`] asks the system's resolver for a host's addresses, and this module is
---- for a program that speaks DNS itself, such as a server, a test's stand-in for one, or multicast DNS.
+--- DNS messages (RFC 1035): bytes in, records out, and back. This module is the codec alone. It opens no sockets and
+--- performs no lookups. Use [`cosmic.net.resolve`] to ask the system's resolver for a host's addresses. Use this
+--- module when a program speaks DNS itself, such as a server, a test stand-in for a server, or multicast DNS.
 ---
---- [`Dns.decode`] reads a message and [`Dns.encode`] writes one. [`Dns.query`] makes the message that asks one
---- question and [`Dns.reply`] the empty response to a query.
+--- [`Dns.decode`] reads a message and [`Dns.encode`] writes one. [`Dns.query`] builds a message that asks one
+--- question, and [`Dns.reply`] builds an empty response to a query.
 ---
---- A name is text: its labels joined by dots, with no dot at the end, and `.` alone for the root. A label is 1 to
---- 63 bytes of any value, so the text escapes what would not read back, as a master file does (RFC 1035 section
---- 5.1): `\.` is a dot inside a label, `\\` a backslash, and `\DDD` the byte of that decimal value, written for the
---- control bytes (0 to 31 and 127). Every other byte stands for itself, so a label of UTF-8 reads as its text. The
---- text of a name reads back as the same labels, whatever their bytes. [`Dns.labels`] and [`Dns.name`] go between
---- the text and the labels. Nothing here changes the case of a name or reads Punycode: names that differ only in
---- the case of ASCII letters are the same name to DNS, and comparing them is the caller's.
+--- A name is text: its labels joined by dots, with no trailing dot, and `.` alone for the root. A label holds 1 to 63
+--- bytes of any value. The text escapes bytes that would not read back, as a master file does (RFC 1035 section 5.1).
+--- `\.` is a dot inside a label, `\\` is a backslash, and `\DDD` is the byte of that decimal value for control bytes
+--- (0 to 31 and 127). Every other byte stands for itself, so a UTF-8 label reads as text. A name's text always reads
+--- back as the same labels, whatever their bytes. [`Dns.labels`] and [`Dns.name`] convert between text and labels.
+--- This module does not change the case of a name or read Punycode. Names that differ only in ASCII letter case are
+--- the same name in DNS, so comparing them is up to the caller.
 ---
---- A record of the internet class holds the data of its type in a field: `address` for A and AAAA, `target` for
---- NS, CNAME and PTR, `svcb` for SVCB and HTTPS, and `mx`, `txt`, `srv`, `soa` and `caa`. A record of another type or
---- class has `rdata` alone, the bytes of its data. [`Dns.attributes`] reads the strings of a TXT record as the keys and values of DNS-SD.
+--- An internet-class record stores its typed data in a dedicated field: `address` for A and AAAA, `target` for NS,
+--- CNAME and PTR, `svcb` for SVCB and HTTPS, and `mx`, `txt`, `srv`, `soa` and `caa` for their matching types. A
+--- record of any other type or class has only `rdata`, the raw bytes of its data. [`Dns.attributes`] reads the
+--- strings of a TXT record as DNS-SD keys and values.
 ---
---- [`Dns.decode`] takes bytes from anywhere. It never raises and reads no byte outside the message. A compression
---- pointer leads only to an earlier place than the labels before it, past the header, and a name follows 127 of
---- them at most, so no name loops. A header that counts more questions and records than the bytes could hold is
---- refused before any is read. It is strict: a name over 255 bytes, a record whose data is not the shape of its
---- type, or bytes after the last record refuse the whole message, with nil and why.
+--- [`Dns.decode`] accepts untrusted bytes. It never raises and never reads outside the message. A compression pointer
+--- must point past the header and before the current labels, and a name follows at most 127 pointers, so no name can
+--- loop. If the header counts more questions and records than the bytes can hold, decoding fails before reading any.
+--- Decoding is strict. It returns nil and a failure for a name over 255 bytes, a record whose data does not match its
+--- type, or bytes after the last record.
 ---
---- [`Dns.encode`] writes every name in full, with no compression, so a message it writes may be longer than the
---- one that was read.
+--- [`Dns.encode`] writes every name in full with no compression, so the encoded message may be longer than the one
+--- that was read.
 --- @computes
 
 local DnsMessage = require("internal.cosmic.dns_message")
@@ -81,7 +82,7 @@ local record Dns
   SVCB: integer
   --- The type of an endpoint of an `https` or `http` origin, with the data of an SVCB record (RFC 9460).
   HTTPS: integer
-  --- The type a question asks every record with.
+  --- The query type that asks for all records of a name.
   ANY: integer
   --- The type of a property of the certificate authorities that may issue for a name (RFC 8659).
   CAA: integer
@@ -104,29 +105,30 @@ Dns.ANY = 255
 Dns.CAA = 257
 Dns.IN = 1
 
---- The bytes RFC 1035 allows a whole name on the wire, the length byte of each label and of the root counted.
+--- Maximum bytes for a name on the wire (RFC 1035), including each label's length byte and the root byte.
 local MAX_NAME <const> = 255
 
---- The bytes one label holds: a length byte's two top bits say what follows is no label.
+--- Maximum bytes in one label. The top two bits of a length byte mark that what follows is not a label.
 local MAX_LABEL <const> = 63
 
 --- The bytes a message holds over TCP, where two bytes give its length.
 local MAX_MESSAGE <const> = 65535
 
---- What a byte that would not read back is written as in the text of a name.
+--- Escape sequences for bytes in a name that would not read back directly.
 local escapes: mut {string: string} = { ["."] = "\\.", ["\\"] = "\\\\" }
 for byte = 0, 31 do
   escapes[string.char(byte)] = ("\\%03d"):format(byte)
 end
 escapes["\x7f"] = "\\127"
 
---- `label` as it stands in the text of a name.
+--- Returns `label` escaped for use in name text.
 local function escaped(label: string): string
   return (label:gsub("[%c.\\]", escapes))
 end
 
---- The text of the name whose labels are `labels`, each of any bytes, or nil and why: a label is empty or over
---- 63 bytes, or the name is over 255 bytes on the wire. No labels are the root, `.`.
+--- Returns the name text formed from `labels`, where each label may contain any bytes. An empty list returns the
+--- root, `.`. Returns nil and a failure if any label is empty or over 63 bytes, or if the name exceeds 255 bytes on
+--- the wire.
 function Dns.name(labels: {string}): (string) | (nil, Failure)
   local parts: mut {string} = {}
   local size = 1
@@ -147,10 +149,14 @@ function Dns.name(labels: {string}): (string) | (nil, Failure)
   return table.concat(parts, ".")
 end
 
---- The labels of the name `name`, each as its bytes with no escape, or nil and why: a label is empty or over 63
---- bytes, the name is over 255 bytes on the wire, or a backslash ends the text or has digits after it that are
---- not the three of a byte's value, `\000` to `\255`. A backslash before a character that is no digit gives that
---- character, and a dot at the end changes nothing. The root, `.` or the empty text, has no labels.
+--- Returns the unescaped byte labels of `name`. The root (`.` or the empty string) returns an empty list, and a
+--- trailing dot is ignored. A backslash before a non-digit gives that character.
+---
+--- Returns nil and a failure if:
+--- - a label is empty or over 63 bytes,
+--- - the name exceeds 255 bytes on the wire,
+--- - a backslash ends the text, or
+--- - digits after a backslash are not three digits from `\000` to `\255`.
 function Dns.labels(name: string): ({string}) | (nil, Failure)
   local labels: mut {string} = {}
   if name == "" or name == "." then return labels end
@@ -203,11 +209,11 @@ function Dns.labels(name: string): ({string}) | (nil, Failure)
   return labels
 end
 
---- The strings of a TXT record read as the keys and values of DNS-SD (RFC 6763 section 6): each string is a key,
---- an `=` and a value of any bytes. Keys are in lower case, since their case means nothing. Of a key given twice
---- the first stands, as the RFC has it. A string with no `=` is a key whose value is "", which a string that ends
---- in `=` gives too: a caller that must tell them apart reads `txt`. A string with no key, empty or starting with
---- `=`, is left out.
+--- Returns the strings of a TXT record parsed as DNS-SD keys and values (RFC 6763 section 6). Each string is a key,
+--- `=`, and a value of any bytes. Keys are converted to lower case because DNS-SD keys are case-insensitive. If a key
+--- appears more than once, the first value wins, as the RFC requires. A string with no `=` and a string ending in `=`
+--- both give the value ""; read `txt` directly if you must tell them apart. Empty strings and strings starting with
+--- `=` have no key and are ignored.
 function Dns.attributes(txt: {Codec.Bytes}): {string: Codec.Bytes}
   local out: mut {string: Codec.Bytes} = {}
   for _, text in ipairs(txt) do
@@ -220,7 +226,8 @@ function Dns.attributes(txt: {Codec.Bytes}): {string: Codec.Bytes}
   return out
 end
 
---- `name` as it is on the wire, each label after its length and the root's zero last, or nil and why.
+--- Returns `name` in wire format (each label prefixed by its length, ending with the root's zero byte), or nil and a
+--- failure.
 local function wire_name(name: string): (string) | (nil, Failure)
   local labels, why = Dns.labels(name)
   if labels == nil then return nil, why end
@@ -232,46 +239,50 @@ local function wire_name(name: string): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- The bytes of the address `text` as a string, or nil where it is not an address of `size` bytes
---- ([`Ip.address`]: an IPv4 address of four decimal numbers of 0 to 255, none with a zero before it, or an IPv6
---- one).
+--- Returns the `size` bytes of IP address `text` as a string, or nil if `text` is not a valid address of that size.
+--- Parsing uses [`Ip.address`] (IPv4 as four decimal numbers from 0 to 255 with no leading zeros, or IPv6).
 local function address_bytes(text: string, size: integer): string?
   local bytes = Ip.address(text)
   if bytes == nil or #bytes ~= size then return nil end
   return string.char(table.unpack(bytes))
 end
 
---- The message in the bytes `data`, which may come from anywhere, or nil and why: the bytes end early, the header
---- counts more than they hold, a name is malformed, the data of a record of the internet class is not the shape
---- of its type, or bytes follow the last record. It never raises. Every record has its `rdata`, and the field of
---- its type where the module doc lists one.
+--- Decodes a DNS message from `data`, which may be untrusted bytes. Never raises. Every decoded record has `rdata`,
+--- plus the typed field listed in the module doc when applicable.
+---
+--- Returns nil and a failure if:
+--- - `data` ends early,
+--- - the header counts more items than `data` can hold,
+--- - a name is malformed,
+--- - an internet-class record's data does not match its type, or
+--- - bytes follow the last record.
 function Dns.decode(data: Codec.Bytes): (Dns.Message) | (nil, Failure)
   local message, why = raw.decode(data)
   if message == nil then return nil, Failure.new("dns: " .. why) end
   return message
 end
 
---- Whether `value` is a number of `bits` bits.
+--- Returns true if `value` fits in an unsigned `bits`-bit integer.
 local function fits(value: integer, bits: integer): boolean
   return value >= 0 and (value >> bits) == 0
 end
 
---- `mask` where `set`, else no bit.
+--- Returns `mask` if `set` is true, else no bit.
 local function bit(set: boolean, mask: integer): integer
   return if set then mask else 0 end
 end
 
---- `value` as two bytes, the high one first.
+--- Returns `value` as two bytes, high byte first.
 local function b16(value: integer): string
   return string.char((value >> 8) & 0xff, value & 0xff)
 end
 
---- `value` as four bytes, the high one first.
+--- Returns `value` as four bytes, high byte first.
 local function b32(value: integer): string
   return b16(value >> 16) .. b16(value)
 end
 
---- The `rdata` of `record`, or nil and why.
+--- Returns the `rdata` of `record`, or nil and a failure if it is absent.
 local function raw_rdata(record: Dns.Record): (string) | (nil, Failure)
   local rdata = record.rdata
   if rdata == nil then
@@ -281,8 +292,8 @@ local function raw_rdata(record: Dns.Record): (string) | (nil, Failure)
   return rdata
 end
 
---- The value of a hint that gives `addresses`, each of `size` bytes, or nil where there is none or one is no such
---- address.
+--- Returns the concatenated `size`-byte wire addresses for `addresses`, or nil if the list is empty or any address is
+--- invalid.
 local function hint_bytes(addresses: {string}, size: integer): string?
   local parts: mut {string} = {}
   for i, address in ipairs(addresses) do
@@ -303,12 +314,12 @@ local IPV4HINT <const> = 4
 local ECH <const> = 5
 local IPV6HINT <const> = 6
 
---- Why a param of an SVCB record is refused, by its name.
+--- Returns a failure reporting that SVCB parameter `param` is malformed.
 local function misshapen(param: string): Failure
   return Failure.new(("dns: the %s of an SVCB or HTTPS record has the wrong shape"):format(param))
 end
 
---- `svcb` on the wire, its params in the order of their keys, or nil and why.
+--- Returns `svcb` in wire format with its parameters ordered by key, or nil and a failure.
 local function wire_svcb(svcb: Dns.Svcb): (string) | (nil, Failure)
   if not fits(svcb.priority, 16) then
     return nil, Failure.new("dns: the priority of an SVCB or HTTPS record is not 0 to 65535")
@@ -378,8 +389,8 @@ local function wire_svcb(svcb: Dns.Svcb): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- The data of `record` on the wire: that of the field of its type where it is of the internet class and has
---- the field, else its `rdata`; or nil and why.
+--- Returns the wire-format data for `record`, or nil and a failure. Uses the typed field for an internet-class record
+--- that sets it, and `rdata` otherwise.
 local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   local rtype = record.type
   local address, target, mx, txt, srv, soa, caa, svcb = record.address, record.target, record.mx, record.txt,
@@ -445,7 +456,7 @@ local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   return raw_rdata(record)
 end
 
---- `record` on the wire, or nil and why.
+--- Returns `record` in wire format, or nil and a failure.
 local function wire_record(record: Dns.Record): (string) | (nil, Failure)
   local name, why = wire_name(record.name)
   if name == nil then return nil, why end
@@ -463,19 +474,24 @@ local function wire_record(record: Dns.Record): (string) | (nil, Failure)
     b32(record.ttl_seconds) .. b16(#rdata) .. rdata
 end
 
---- A section of a message under the name a refusal gives it.
+--- A message section paired with the name used in failure messages.
 local record Section
   what: string
   records: {Dns.Record}
 end
 
---- `message` as bytes, or nil and why: a number does not fit its field, a name is no name, an address is no
---- address of its record's type, a string of a TXT record is over 255 bytes, a param of an SVCB or HTTPS record is
---- not as [`Dns.Svcb`] says (a list with nothing in it, or `mandatory` out of order), a record has neither the
---- field of its type nor `rdata`, or the whole is over 65535 bytes. A record of the internet class is written from the
---- field of its type where it has one, whatever its `rdata` says, so a decoded record with a field changed is
---- written as changed; any other record is written from `rdata` as it is. Names are written in full, with no
---- compression.
+--- Encodes `message` as wire-format bytes. For an internet-class record that sets its typed field, encoding uses that
+--- field and ignores `rdata`, so edits to a decoded record take effect. All other records are written from `rdata` as
+--- given. Names are written in full with no compression.
+---
+--- Returns nil and a failure if:
+--- - a number does not fit its field,
+--- - a name is invalid,
+--- - an address does not match its record's type,
+--- - a TXT record string exceeds 255 bytes,
+--- - an SVCB or HTTPS parameter breaks [`Dns.Svcb`] rules (such as an empty list or `mandatory` out of order),
+--- - a record has neither its typed field nor `rdata`, or
+--- - the encoded message exceeds 65535 bytes.
 function Dns.encode(message: Dns.Message): (Codec.Bytes) | (nil, Failure)
   if not fits(message.id, 16) then return nil, Failure.new("dns: the id is not 0 to 65535") end
   if not fits(message.opcode, 4) then return nil, Failure.new("dns: the opcode is not 0 to 15") end
@@ -528,9 +544,9 @@ function Dns.encode(message: Dns.Message): (Codec.Bytes) | (nil, Failure)
   return out
 end
 
---- The query that asks for the records of type `rtype` and the internet class at `name`, with the identifier
---- `id` and recursion desired, as a resolver's client sends it. Multicast DNS sends an `id` of 0; a query sent to a
---- server needs one that cannot be guessed, since the id is how its response is told from a forged one.
+--- Returns a query for records of type `rtype` and the internet class at `name`, with identifier `id` and recursion
+--- desired, as a resolver client sends it. Multicast DNS uses an `id` of 0. A query to a server needs an
+--- unpredictable `id` to distinguish its response from a forged one.
 function Dns.query(name: string, rtype: integer, id: integer): Dns.Message
   return {
     id = id,
@@ -550,8 +566,8 @@ function Dns.query(name: string, rtype: integer, id: integer): Dns.Message
   }
 end
 
---- The response to `query` with nothing in it yet: its id, opcode, its recursion-desired and checking-disabled
---- bits and its questions repeated, in a list of its own, with no error and no records. A server fills in the rest with a spread:
+--- Returns an empty response to `query` with no error and no records. It copies the id, opcode, recursion-desired and
+--- checking-disabled bits, and the questions in a new list. A server fills in the rest with a spread:
 --- `{ ...Dns.reply(query), authoritative = true, answers = records }`.
 function Dns.reply(query: Dns.Message): Dns.Message
   return {

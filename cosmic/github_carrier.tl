@@ -1,32 +1,26 @@
---- A GitHub repository's objects and refs over its REST API, for
---- [`cosmic.git`] to clone, fetch and push where git's own protocol is out
---- of reach. A browser is such a place: api.github.com answers a page of
---- any site, and github.com's git endpoints answer none.
+--- Serves a GitHub repository's objects and refs over the GitHub REST API, so [`cosmic.git`] can clone, fetch and
+--- push where git's own protocol is out of reach. A browser is one such place: api.github.com responds to pages from
+--- any site, while github.com's git endpoints do not.
 ---
 ---     local repo = assert(Github.repository("https://github.com/owner/name"))
 ---     local carrier = GithubCarrier.new(token, repo, { timeout_ns = Clock.seconds(30) })
 ---     local clone = assert(Git.clone(repo.url, "name",
 ---       { carrier = carrier, depth = 1, timeout_ns = Clock.seconds(30) }))
 ---
---- What comes is what git would bring: the API tells a commit and a tree
---- field by field, their bytes are made again here, and each is refused
---- unless its hash is the one asked for. A file's bytes come from
---- raw.githubusercontent.com where the repository is public, which
---- counts against no limit of the API. The texts of a private one come
---- from the GraphQL API, many in one request. What neither gives, or
---- gives wrong, comes from the REST API, a file in each request.
+--- The carrier reconstructs the same objects that git would fetch. The API returns commits and trees field by field,
+--- the carrier rebuilds their raw bytes, and it rejects any object whose hash does not match the requested hash. For
+--- public repositories, file bytes come from raw.githubusercontent.com, which does not count against API rate limits.
+--- For private repositories, text files come in batches from the GraphQL API. Any file that neither source provides
+--- or returns accurately comes from the REST API, one file per request.
 ---
---- A push makes the same objects on GitHub, holds each to the same hash,
---- and moves the branch last and only forward, so a push that stops half
---- way changes no branch.
+--- A push creates the same objects on GitHub, verifies each hash, and updates the branch last and only forward. A
+--- push that stops halfway leaves the branch unchanged.
 ---
---- It has limits git does not. GitHub answers 60 requests an hour without
---- a token, and a clone takes four and one for each commit past the first.
---- One fetch brings at most [`GithubCarrier.MOST_COMMITS`] commits and 1 GiB of files. Tags are not told, and
---- a branch is not made to go back or removed. A commit with an `encoding` or a
---- `mergetag` cannot be made again from what the API tells, nor a tree with a
---- name that is not UTF-8: a fetch that needs one is refused. So is a push of
---- a signed commit, and one to a repository with no commit.
+--- The carrier has limits that git does not. Without a token, GitHub allows 60 requests an hour. A clone takes four
+--- requests plus one for each commit after the first. One fetch retrieves at most [`GithubCarrier.MOST_COMMITS`]
+--- commits and 1 GiB of files. Tags are not listed, and branches cannot be rewound or deleted. A commit with an
+--- `encoding` or `mergetag`, or a tree with a non-UTF-8 name, cannot be rebuilt from the API, so any fetch that needs
+--- one fails. Pushing a signed commit or pushing to a repository with no commits also fails.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -44,13 +38,13 @@ local record GithubCarrier
   --- The most commits one fetch brings.
   MOST_COMMITS: integer
 
-  --- What [`GithubCarrier.new`] takes.
+  --- Options for [`GithubCarrier.new`].
   record Options
     --- How long each request may take.
     timeout_ns: integer
-    --- Sends a request to the API or for a file: [`Http.request`] when nil. A test hands its own.
+    --- Request function for API calls and file downloads. Defaults to [`Http.request`]. Tests can pass their own.
     request?: Github.Request
-    --- Told how many files have come, and of how many, as each comes.
+    --- Called as each file arrives with the number of files received and the total.
     progress?: function(done: integer, of: integer)
   end
 end
@@ -63,13 +57,15 @@ local refuse <const> = Failure.refuser("github")
 local REPLY_MOST <const> = 150 * 1024 * 1024
 --- The most bytes of files one fetch brings, as over git's own protocol.
 local FILES_MOST <const> = 1 << 30
---- The longest commit message to try with two zones that differ, some 7000 hashes of it.
+--- The longest commit message to try with two differing time zones (about 7000 hashes).
 local MESSAGE_MOST <const> = 64 * 1024
---- How many files are asked for at once: of the host of public files, and of the API, which slows who asks for many.
+--- Maximum concurrent file requests: to the public file host, and to the API (which slows callers that send many at
+--- once).
 local RAW_AT_ONCE <const>, API_AT_ONCE <const> = 64, 16
---- How many files one request for texts names, how long one of them and all of them are at most, and how many such requests go at once.
+--- Limits for batched text requests: files per request, max bytes per file, max total bytes per request, and max
+--- concurrent requests.
 local TEXTS_MOST <const>, TEXT_MOST <const>, TEXTS_BYTES <const>, TEXTS_AT_ONCE <const> = 100, 256 * 1024, 1024 * 1024, 8
---- The most branches read, 100 to a page.
+--- Maximum pages of branches to read, at 100 per page.
 local REF_PAGES <const> = 50
 --- Where the files of public repositories are.
 local RAW <const> = "https://raw.githubusercontent.com"
@@ -111,10 +107,9 @@ local function person_of(value: Json.Value?): string?
   return name .. " <" .. email .. "> " .. tostring(ns // 1000000000)
 end
 
---- The bytes of the commit `oid`, of which GitHub told `fields`: those
---- that hash to it. A signed commit's are the text that was signed, with
---- the signature put back. Of any other the API leaves out the zone of each
---- time and whether the message ends in a newline, so each is tried.
+--- Rebuilds the raw bytes of commit `oid` from GitHub's `fields`, matching its hash. For a signed commit, this
+--- restores the signature to the signed payload. For an unsigned commit, the API omits the time zones and whether the
+--- message ends in a newline, so each combination is tried.
 local function commit_bytes(oid: string, fields: {string: Json.Value}): string?
   local signed = Json.object_of(fields["verification"]) or {}
   local payload, signature = Json.string_of(signed["payload"]), Json.string_of(signed["signature"])
@@ -163,7 +158,7 @@ end
 
 --- One entry of a tree as the API lists it.
 local record Entry
-  --- Its path from the top of the tree asked for.
+  --- Path from the top of the requested tree.
   path: string
   --- `100644`, `040000` for a tree.
   mode: string
@@ -173,7 +168,7 @@ local record Entry
   size: integer
 end
 
---- A file to bring, and one commit and path it is at.
+--- A file to fetch, with a commit and path where it appears.
 local record File
   oid: string
   commit: string
@@ -181,7 +176,7 @@ local record File
   size: integer
 end
 
---- The bytes of the tree whose entries are `entries`, `path` their name alone.
+--- Returns the tree bytes for `entries`. Each entry's `path` must be its name alone.
 local function tree_bytes(entries: {Entry}): string
   local sorted: mut {Entry} = { table.unpack(entries) }
   local function key(e: Entry): string
@@ -190,14 +185,14 @@ local function tree_bytes(entries: {Entry}): string
   table.sort(sorted, function(a: Entry, b: Entry): boolean return key(a) < key(b) end)
   local parts: mut {string} = {}
   for _, e in ipairs(sorted) do
-    -- [`entries_of`] took 40 hex digits alone.
+    -- [`entries_of`] accepts only 40 hex digits.
     local part = e.mode:gsub("^0+", "") .. " " .. e.path .. "\0" .. Codec.unhex(e.oid)!
     parts[#parts + 1] = part
   end
   return table.concat(parts)
 end
 
---- The entries a trees reply lists, and whether GitHub cut the list short.
+--- Returns the entries listed in a trees reply, and whether GitHub truncated the list.
 local function entries_of(reply: Json.Value): ({Entry}, boolean) | (nil, Failure)
   local object = Json.object_of(reply) or {}
   local listed = Json.array_of(object["tree"])
@@ -219,10 +214,10 @@ local class Carrier is Git.Carrier
   token: string
   repo: Github.Repository
   opts: GithubCarrier.Options
-  --- Whether the repository is public, once [`about`] asked.
+  --- Whether the repository is public, set by [`about`].
   mut public?: boolean
   mut default?: string
-  --- What GitHub told of a commit, by its oid.
+  --- Cached commit objects from GitHub, keyed by oid.
   mut told: mut {string: {string: Json.Value}}
 
   function options(self): Github.Options
@@ -242,7 +237,7 @@ local class Carrier is Git.Carrier
     return nil, why
   end
 
-  --- Asks for the repository itself, once.
+  --- Fetches the repository metadata once.
   function about(self): (true) | (nil, Failure)
     if self.public ~= nil then return true end
     local got, why = self:get("")
@@ -260,7 +255,7 @@ local class Carrier is Git.Carrier
     for page = 1, REF_PAGES do
       local got, gtrouble = self:get("git/matching-refs/heads?per_page=100&page=" .. tostring(page))
       if got == nil then
-        -- GitHub's words for a repository with no commit.
+        -- GitHub returns this status for a repository with no commits.
         if gtrouble.code == 409 then break end
         return nil, gtrouble
       end
@@ -274,14 +269,14 @@ local class Carrier is Git.Carrier
         if refs[name] == nil then before = before + 1 end
         refs[name] = oid
       end
-      -- A page that tells nothing new is a host that does not page.
+      -- A page with no new refs means the host does not paginate.
       if #listed < 100 or before == 0 then break end
     end
     local default = self.default
     return { refs = refs, head = if default ~= nil then "refs/heads/" .. default else nil end }
   end
 
-  --- What GitHub tells of the commit `oid`.
+  --- Returns the GitHub commit object for `oid`.
   function commit(self, oid: string): ({string: Json.Value}) | (nil, Failure)
     local known = self.told[oid]
     if known ~= nil then return known end
@@ -293,7 +288,7 @@ local class Carrier is Git.Carrier
     return object
   end
 
-  --- Learns up to 100 commits, `oid` and its ancestors, with one request.
+  --- Fetches up to 100 commits (`oid` and its ancestors) in one request.
   function learn(self, oid: string): (true) | (nil, Failure)
     local got, why = self:get("commits?per_page=100&sha=" .. oid)
     if got == nil then return nil, why end
@@ -313,9 +308,8 @@ local class Carrier is Git.Carrier
     return true
   end
 
-  --- Hands on each tree under the tree `oid` the store lacks, and
-  --- each file it lacks to `files`. `at` is the commit's oid and the path
-  --- of the tree in it, with a `/` at its end where there is one.
+  --- Fetches each tree under `oid` that the store lacks, and appends each missing file to `files`. `at` is the
+  --- commit's oid and the tree's path in it, with a trailing `/` when non-empty.
   function trees(self, oid: string, commit: string, at: string, wanted: Git.Wanted, seen: mut {string:boolean},
                  files: mut {File}, depth: integer): (true) | (nil, Failure)
     if seen[oid] == true or wanted.has(oid) then return true end
@@ -370,7 +364,7 @@ local class Carrier is Git.Carrier
     return true
   end
 
-  --- The bytes of `file` from the host of public files, or nil where they are not what its oid names.
+  --- Returns the bytes of `file` from the public raw-file host, or nil if the content does not match its oid.
   function raw_file(self, file: File): string?
     local path = file.path:gsub("[^/]+", function(part: string): string
       return Url.escape(part)
@@ -384,7 +378,7 @@ local class Carrier is Git.Carrier
     return if got ~= nil and name_of("blob", got.body) == file.oid then got.body else nil end
   end
 
-  --- The bytes of `file` from the API: refused unless they are what its oid names.
+  --- Returns the bytes of `file` from the API. Fails if the content does not match its oid.
   function api_file(self, file: File): (string) | (nil, Failure)
     local got, why = self:get("git/blobs/" .. file.oid)
     if got == nil then return nil, why end
@@ -398,8 +392,8 @@ local class Carrier is Git.Carrier
     return data
   end
 
-  --- What GitHub's GraphQL API tells of the texts of `files`, by their place in the list, in one request; nil where it tells none.
-  --- A binary file has none there, and a long one is cut.
+  --- Returns the text of `files` from GitHub's GraphQL API in one request, indexed by position in `files`, or nil if
+  --- none is returned. Binary files have no entry, and long files are truncated.
   function texts(self, files: {File}): {integer: string}?
     local asked: mut {string} = {}
     for i, file in ipairs(files) do
@@ -425,8 +419,9 @@ local class Carrier is Git.Carrier
     return out
   end
 
-  --- Brings `files`, by the way that brings most at once and then what it left by the next: many texts in one
-  --- request, which takes a token; one file in each of the host of public files; and one in each of the API.
+  --- Fetches `files` in order from fastest to slowest, falling back for any files that remain. It requests multiple
+  --- texts in one request (requires a token), then one file per request from the public file host, and finally one
+  --- file per request from the API.
   function all_files(self, files: {File}, wanted: Git.Wanted): (true) | (nil, Failure)
     local done, bytes = 0, 0
     local failed: Failure? = nil
@@ -441,7 +436,7 @@ local class Carrier is Git.Carrier
       done = done + 1
       if progress ~= nil then progress(done, #files) end
     end
-    --- Does `work` for each number up to `count`, `at_once` of them at a time, until one fails.
+    --- Calls `work` for each index up to `count`, running up to `at_once` at a time until one fails.
     local function each(count: integer, at_once: integer, work: function(i: integer))
       local next_one = 1
       Poll.within(function()
@@ -464,7 +459,7 @@ local class Carrier is Git.Carrier
     end
 
     local left = files
-    -- Measured on 6,000 files: one in each request of the file host is as fast as this for public ones.
+    -- Measured on 6,000 files: one request per file to the file host is as fast as this for public repositories.
     if self.public ~= true and self.token ~= "" and self.repo.host == "github.com" then
       local missed: mut {File} = {}
       local lists: mut {mut {File}} = {}
@@ -483,7 +478,8 @@ local class Carrier is Git.Carrier
         size = size + file.size
       end
       lists[#lists + 1] = list
-      -- One that fails is asked once more, and after some in a row that failed twice the others are not asked.
+      -- A failed batch is retried once. After several consecutive batches fail twice, the remaining batches are
+      -- skipped.
       local refused = 0
       each(#lists, TEXTS_AT_ONCE, function(i: integer)
         local some = lists[i]!
@@ -502,10 +498,11 @@ local class Carrier is Git.Carrier
       left = missed
     end
     if self.public == true and self.repo.host == "github.com" then
-      -- Twice, as a connection that breaks takes with it all that were asked for, and without a token the API answers few.
+      -- Runs two passes: a dropped connection fails all in-flight requests, and without a token the API allows few
+      -- requests.
       for _, at_once in ipairs({ RAW_AT_ONCE, API_AT_ONCE }) do
         local missed: mut {File} = {}
-        -- How many it did not give, one after the other: a host that gives none is not asked for all.
+        -- Consecutive failures: stops requesting remaining files if the host returns none.
         local refused = 0
         each(#left, at_once, function(i: integer)
           local file = left[i]!
@@ -601,8 +598,7 @@ local class Carrier is Git.Carrier
     return { cut = cut, uncut = uncut }
   end
 
-  --- Sends `body` to `path` of the repository, and refuses an answer that
-  --- names another object than `oid`, where given.
+  --- Sends `body` to `path` in the repository. Fails if `oid` is given and the reply names a different object.
   function put(self, method: string, path: string, body: {string: Json.Value}, want: integer, oid?: string):
       (true) | (nil, Failure)
     local text, etrouble = Json.encode(body)
@@ -632,7 +628,7 @@ local class Carrier is Git.Carrier
     return true
   end
 
-  --- Makes the commit `c` on GitHub.
+  --- Creates commit `c` on GitHub.
   function put_commit(self, repo: Git.Repo, oid: string): (true) | (nil, Failure)
     local c, why = repo:commit_info(oid)
     if c == nil then return nil, why end
@@ -661,7 +657,7 @@ local class Carrier is Git.Carrier
       author = who(c.author), committer = who(c.committer) }, 201, oid)
   end
 
-  --- Makes the tree `oid` on GitHub, after those of `lacks` beneath it.
+  --- Creates tree `oid` on GitHub after creating any missing trees under it from `lacks`.
   function put_tree(self, repo: Git.Repo, oid: string, lacks: mut {string:boolean}): (true) | (nil, Failure)
     if lacks[oid] ~= true then return true end
     lacks[oid] = false
@@ -701,7 +697,7 @@ local class Carrier is Git.Carrier
       local ok, why = self:put_tree(repo, oid, lacks)
       if not ok then return nil, why end
     end
-    -- A commit after its parents: `oids` may hold them the other way round.
+    -- Create each commit after its parents, as `oids` may list them in reverse order.
     local waiting: mut {string:boolean} = {}
     for _, oid in ipairs(commits) do
       waiting[oid] = true
@@ -732,14 +728,13 @@ local class Carrier is Git.Carrier
     local name = update.ref:gsub("^refs/", ""):gsub("[^/]+", function(part: string): string
       return Url.escape(part)
     end)
-    -- Without `force` GitHub refuses a move that is not forward, so what another pushed meanwhile stays.
+    -- Without `force`, GitHub refuses a non-fast-forward update, preserving concurrent pushes.
     return self:put("PATCH", "git/refs/" .. name, { sha = update.new, force = false }, 200)
   end
 end
 
---- What carries a clone, a fetch or a push of `repo` over GitHub's API,
---- with `token`: `""` for a public repository to read. The token goes to
---- the API's host alone.
+--- Returns a carrier that clones, fetches, or pushes `repo` over GitHub's API using `token` (pass `""` to read a
+--- public repository). The token is sent only to the API host.
 function GithubCarrier.new(token: string, repo: Github.Repository, opts: GithubCarrier.Options): Git.Carrier
   local carrier: Carrier = { token = token, repo = repo, opts = opts, public = nil, default = nil, told = {} }
   return carrier

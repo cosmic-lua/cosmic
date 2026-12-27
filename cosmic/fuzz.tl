@@ -1,67 +1,48 @@
---- Seeded, shrinking property fuzzing for the parsers that face untrusted
---- bytes. A property names a generator, which builds one input from a
---- [`Source`]'s draws, and a check that must hold for every input. `run`
---- draws `FUZZ_ITERS` inputs (64 by default; a `cost` divides a larger count) from `FUZZ_SEED` (1 by
---- default), so the same seed reaches the same input at the same
---- iteration on every host. A check that returns false or raises fails
---- the run; so does one that spends more VM instructions than its budget,
---- which is how a parser that stops terminating is attributed to its
---- input instead of hanging the suite.
+--- Seeded, shrinking property fuzzing for parsers that face untrusted bytes. A property names a generator, which
+--- builds one input from a [`Source`]'s draws, and a check that must hold for every input. `run` draws `FUZZ_ITERS`
+--- inputs (64 by default, with `cost` dividing a larger count) from `FUZZ_SEED` (1 by default). The same seed reaches
+--- the same input at the same iteration on every host. A check fails the run if it returns false, raises, or exceeds
+--- its VM instruction budget. The budget attributes a non-terminating parser to its input instead of hanging the
+--- suite.
 ---
---- `FUZZ_SECONDS` bounds the seconds a property spends drawing and checking
---- inputs, not counting its corpus. Once the property has drawn 64 inputs and
---- used up the seconds, it draws no more: it prints a line starting
---- "fuzz stopped: " saying how many inputs it drew of those asked for, which
---- `cosmic test` lists at the end of the run even when the test passes, and
---- holds its labels to the inputs drawn. A property may always draw 64
---- inputs, however long they take. The limit is for a deep run (cosmic's nightly fuzz
---- workflow, say) over properties whose every input costs a tenth of a second or
---- more, where `FUZZ_ITERS=10000` would take hours. It never fails a property
---- by itself, and the inputs drawn are the first ones of the seed.
+--- `FUZZ_SECONDS` bounds the seconds a property spends drawing and checking inputs, not counting its corpus. Once the
+--- property has drawn 64 inputs and used up those seconds, it draws no more. It prints a line starting "fuzz stopped:
+--- " showing how many requested inputs it drew, and limits its labels to those inputs. `cosmic test` lists that line
+--- at the end of the run even when the test passes. A property may always draw 64 inputs, however long they take.
+--- This limit is for deep runs (such as cosmic's nightly fuzz workflow) over properties where each input costs a
+--- tenth of a second or more and `FUZZ_ITERS=10000` would take hours. Reaching the limit never fails a property, and
+--- the inputs drawn are the first ones of the seed.
 ---
---- A failing input is shrunk before it is reported: the draws that built
---- it are cut and lowered for as long as the input they build still
---- fails, so the report names a small case rather than the first one
---- found. The report gives the seed, the iteration, the input's own
---- case (`FUZZ_CASE`, which checks that one input alone), and the input
---- in hex, and keeps the input in a file. Shrinking stops after 3 seconds,
---- or once the property's `FUZZ_SECONDS` are over where that is later, and the smallest input so far is
---- reported, so that a slow check's failure is told before the test's
---- deadline. A check that fails an input
---- and then holds for it is reported flaky rather than shrunk.
+--- Before reporting a failing input, `run` shrinks it. It cuts and lowers the draws that built the input while it
+--- still fails, so the report gives a small case rather than the first one found. The report gives the seed, the
+--- iteration, the input's own case (`FUZZ_CASE`, which checks that one input alone), and the input in hex. It also
+--- keeps the input in a file. Shrinking stops after 3 seconds, or when the property's `FUZZ_SECONDS` ends if that is
+--- later. It then reports the smallest input found so far so a slow check reports its failure before the test's
+--- deadline. A check that fails an input and then holds for it is reported as flaky rather than shrunk.
 ---
---- Crash containment is the test runner's: every test runs in a worker
---- process of its own under a deadline. Before each check `run` writes
---- the input about to be checked into the test's own directory, which
---- the runner keeps, so a check that crashes the process in C, or hangs
---- inside one C call where the budget cannot reach, leaves the input
---- that did it behind; `run` names that file in what it prints, which
---- the runner shows for a failing test.
+--- The test runner contains crashes by running every test in its own worker process under a deadline. Before each
+--- check, `run` writes the input to the test's own directory, which the runner keeps. If a check crashes in C or
+--- hangs inside a C call where the budget cannot reach, that file still holds the input. `run` prints the file's
+--- path, and the runner shows that output for a failing test.
 ---
---- A failure found once is kept for good in the property's corpus, a
---- directory of inputs under `testdata/fuzz/` (from the directory the
---- tests run in, the tree's root under `cosmic test`) that `run` checks before
---- it draws anything: the report says how to copy the shrunk input
---- there, so a fixed bug stays fixed whatever seed a later run draws.
+--- You can keep a found failure permanently in the property's corpus, a directory of inputs under `testdata/fuzz/`
+--- (relative to the test working directory, which is the tree's root under `cosmic test`). `run` checks the corpus
+--- before it draws any input. The report tells you how to copy the shrunk input there, so a fixed bug stays fixed
+--- regardless of the seed a later run draws.
 ---
---- On the checked core, a property's `starved` runs on each input the
---- check holds for, drawn or of the corpus, with its allocations cut short
---- at a point drawn from the input's case, so the code that handles a
---- refused allocation is fuzzed too: it must return what an unstarved run
---- returns, or say that memory ran out. `run` prints how many runs were
---- starved and how many a refusal ended.
+--- On the checked core, a property's `starved` runs on each drawn or corpus input that the check holds for. Its
+--- allocations are cut short at a point drawn from the input's case, which fuzzes the code that handles a refused
+--- allocation. It must return what an unstarved run returns, or say that memory ran out. `run` prints how many runs
+--- were starved and how many ended with a refusal.
 ---
---- A check can `label` what an input reached ("opened", "read a
---- body"); `run` prints how many inputs reached each label, and a
---- property that `requires` a label fails when no input reached it, so
---- a generator whose inputs all stop at the first refusal is found out
---- rather than passing while it checks nothing; one whose `shares`
---- names a label fails when too few did, so one whose inputs mostly
---- stop there is found out too.
+--- A check can call `label` to mark what an input reached ("opened", "read a body"). `run` prints how many inputs
+--- reached each label. A property that `requires` a label fails when no input reaches it, which catches a generator
+--- whose inputs all stop at the first refusal instead of passing while checking nothing. A property whose `shares`
+--- names a label fails when too few inputs reach it, catching a generator whose inputs mostly stop there.
 ---
---- A project fuzzes its own parser from a `fuzz_*` function, which a plain
---- `cosmic test` checks at a few inputs and `cosmic test --fuzz-deep` at
---- many, in any test file (`parse_fuzz_test.tl`, say, beside `parse_test.tl`):
+--- To fuzz a parser, add a `fuzz_*` function to any test file (for example, `parse_fuzz_test.tl` beside
+--- `parse_test.tl`). A plain `cosmic test` checks it with a few inputs, and `cosmic test --fuzz-deep` checks it with
+--- many:
 ---
 --- ```teal
 --- local Fuzz = require("cosmic.fuzz")
@@ -93,11 +74,9 @@ local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Globals = require("internal.cosmic.globals")
 
---- The instruction budget, handed to this module only when it loads from
---- the binary's own tree (core/store.c's `raw_modules`). It shares the
---- VM's one hook with coverage collection, so it holds under `cosmic test`.
---- Loaded any other way there is none, and a check that never ends is
---- ended by the test runner's deadline instead.
+--- The instruction budget, handed to this module only when it loads from the binary's own tree (core/store.c's
+--- `raw_modules`). It shares the VM's one hook with coverage collection, so it holds under `cosmic test`. When loaded
+--- any other way, there is no budget and the test runner's deadline ends a check that does not finish.
 local extra: any = select(2, ...) -- checked: any_use
 local type Arm = function(count?: integer)
 local arm: Arm?
@@ -117,46 +96,43 @@ local DEFAULT_ITERS <const> = 64
 --- stop: the default count, which `requires` and `shares` are held to.
 local MIN_BUDGETED <const> = DEFAULT_ITERS
 
---- What the line a stopped run prints starts with; `cosmic test` lists the
---- properties that printed it even when their tests pass
---- (internal/build/test_report.tl's `stopped_prefix`).
+--- Prefix of the line a stopped run prints. `cosmic test` lists the properties that printed it even when their tests
+--- pass (internal/build/test_report.tl's `stopped_prefix`).
 local STOPPED_PREFIX <const> = "fuzz stopped: "
 
---- What the line a property prints under `FUZZ_CASE` (not under a `case` of its own) starts with: "checked <slug>" where
---- the case names it, "skipped <slug>" where it names another. `cosmic test` fails a run under `FUZZ_CASE` in which no
---- property checked it (internal/build/test_report.tl's `case_prefix`).
+--- Prefix of the line a property prints under `FUZZ_CASE` (not under its own `case`): "checked <slug>" when the case
+--- names this property, or "skipped <slug>" when it names another. `cosmic test` fails a `FUZZ_CASE` run if no
+--- property checked the case (internal/build/test_report.tl's `case_prefix`).
 local CASE_PREFIX <const> = "fuzz case: "
 
---- VM instructions one check may spend: seconds of work even under
---- coverage, far past what one parse of a small input should need.
+--- VM instructions one check may spend: seconds of work even under coverage, far past what one parse of a small input
+--- needs.
 local DEFAULT_BUDGET <const> = 50000000
 
---- How many times the budget a checked run (`cosmic test --check-types`)
---- allows: the code it compiles spends instructions on its checks, the
---- hook call at each narrowed read and typed boundary, that the budget is
---- not meant to count. The "wide" corpus input of core/sqlite_functions_fuzz_test.tl's
---- rtree property (40 rows) spends over 50M with them and under 100M.
+--- Budget multiplier for a checked run (`cosmic test --check-types`). Checked code spends extra instructions on its
+--- type checks (the hook call at each narrowed read and typed boundary), which the budget is not meant to count. The
+--- "wide" corpus input of core/sqlite_functions_fuzz_test.tl's rtree property (40 rows) spends over 50M instructions
+--- with them and under 100M.
 local CHECKED_BUDGET_FACTOR <const> = 4
 
---- Reads the hook a checked run defines as a global, which a chunk reads,
---- since it is no field of the checker's `_G`.
+--- Reads the hook global that a checked run defines, through a chunk, because it is not a field of the checker's
+--- `_G`.
 local read_hook = assert(load("return __cosmic_tc", "=fuzz", "t", Globals.table()))
 
 --- How many candidate inputs shrinking may check before it reports the
 --- smallest failing one found so far.
 local SHRINK_TRIES <const> = 2000
 
---- How many seconds it may take over them, unless the property's seconds
---- to draw in leave more: well under a test's deadline (10 s by default),
---- since a test ended there reports no input at all.
+--- Maximum seconds shrinking may spend, unless the property's own drawing time budget leaves more. This stays well
+--- under a test's deadline (10 s by default), because a test killed by its deadline reports no input at all.
 local SHRINK_SECONDS <const> = 3
 
 --- The most bytes of a failing input a report spells out in hex; the
 --- file it is kept in holds all of it.
 local SHOWN_BYTES <const> = 512
 
---- The most bytes of a failing input a report shows where its kept copy goes when the test ends: there the report
---- is all that is left of it.
+--- Maximum bytes of a failing input shown in the report when the kept copy is removed at the end of the test, leaving
+--- only the report.
 local WHOLE_BYTES <const> = 4096
 
 --- Where a property's corpus is, by default: one directory per
@@ -177,13 +153,12 @@ local record Fuzz
   --- draw, so a failing input can be replayed from its draws, and shrunk
   --- by replaying smaller ones.
   record Source
-    --- An integer from `min` through `max`, both included. Raises when
-    --- `min` is greater than `max`.
+    --- Returns an integer from `min` through `max`, both included. Raises when `min` is greater than `max`.
     int: function(Source, min: integer, max: integer): integer
   end
 
-  --- What a property that did not hold says of why, for a person to read. It is a verdict on the input, not the
-  --- failure of a call, so it is words and no [`cosmic.failure`].
+  --- Human-readable reason why a property did not hold. It is a verdict on the input rather than the failure of a
+  --- call, so it is a plain string instead of a [`cosmic.failure`].
   type Reason = string
 
   --- One property to fuzz.
@@ -193,43 +168,36 @@ local record Fuzz
     --- Builds one input from the source's draws. Deterministic: the same
     --- draws build the same input.
     gen: function(Source): string
-    --- True when the property holds for `input`, or false and what
-    --- failed. A raise fails it the same way.
+    --- Returns true when the property holds for `input`, or false and what failed. A raise fails the check the same
+    --- way.
     check: function(input: string): boolean, Reason
     --- The directory the input under test is kept in: a test's own
     --- temporary directory. Nothing is kept without one.
     dir?: string
-    --- Work to run on an input with its allocations cut short, on the
-    --- checked core: the input's own code under test, such as the decode
-    --- the check calls, returning what it found as lines of text, each
-    --- result or refusal its own line. After `check` holds for an input,
-    --- `run` runs this once to learn what it returns and how many
-    --- allocations it makes, then again with the first n of them granted,
-    --- Lua's and the core's C heap's ([`testing.fail_allocations`]), and
-    --- either the one after them or every one after them refused. For a
-    --- drawn input, n and which are drawn from its case; a corpus input is
-    --- starved at 16 points spread over its allocations, both ways. The
-    --- starved run must return what the first did, but that a line may
-    --- say memory ran out instead (and, when every later allocation was
-    --- refused too, the lines after it are free), or raise that memory ran
-    --- out; and `check` must hold again after it, as a refusal that left
-    --- shared state broken would make it not. When every allocation after
-    --- the n-th is refused, what the work raises after it handles the
-    --- refusal is itself refused, and reads as memory running out: the
-    --- runs that refuse one are those that see it. A crash in C is the
-    --- sanitizer's to report. Any other core skips it.
+    --- Code to run on an input with its allocations cut short, on the checked core. It runs the code under test (such
+    --- as the decode that `check` calls) and returns its findings as lines of text, one result or refusal per line.
+    ---
+    --- After `check` holds for an input, `run` calls this once to record its output and allocation count. It then
+    --- runs it again with the first n allocations granted across Lua and the core's C heap
+    --- ([`testing.fail_allocations`]), refusing either the next allocation alone or every allocation after n. For a
+    --- drawn input, n and the refusal mode come from its case. A corpus input is starved at 16 points spread over its
+    --- allocations, in both modes.
+    ---
+    --- The starved run must either raise that memory ran out, or return the first run's output with any line allowed
+    --- to say memory ran out instead. When every later allocation is refused, lines after that refusal are
+    --- unconstrained. `check` must also hold again afterward, so a refusal cannot leave shared state broken. When
+    --- every allocation after the n-th is refused, any error the work raises after handling the refusal is itself
+    --- refused and reads as memory running out; the runs that refuse a single allocation catch those raises. The
+    --- sanitizer reports a crash in C. Any other core skips this field.
     starved?: function(input: string): string
     --- Iterations, in place of `FUZZ_ITERS`.
     iters?: integer
-    --- How many ordinary inputs one of this property's costs, 1 by default:
-    --- `FUZZ_ITERS` is divided by it, though not to fewer than the default 64.
-    --- For a property whose 300 inputs, which CI's gating suites ask for, take
-    --- some seconds. It lowers no count that `FUZZ_SECONDS` ends first.
+    --- Relative cost of one input compared to an ordinary property, 1 by default. `FUZZ_ITERS` is divided by this
+    --- value, down to a minimum of the default 64. Use this for a property whose 300 inputs (the count CI's gating
+    --- suites ask for) take several seconds. It has no effect when `FUZZ_SECONDS` ends the run first.
     cost?: integer
-    --- The most iterations `FUZZ_ITERS` may ask for, for a property whose
-    --- every input costs a process or a file the size of a core: a deep
-    --- run raises every other property's count, and this one's only to
-    --- here.
+    --- Maximum iterations `FUZZ_ITERS` may request, for a property whose inputs each cost a process or a core-sized
+    --- file. A deep run raises other properties' counts, while capping this one here.
     max_iters?: integer
     --- VM instructions one check may spend.
     budget?: integer
@@ -237,38 +205,29 @@ local record Fuzz
     --- `FUZZ_SECONDS` (none by default); see the module doc. Not held
     --- before 64 inputs have been drawn.
     seconds?: integer
-    --- The directory of inputs checked before any is drawn: failures
-    --- found before, kept so they stay fixed. `testdata/fuzz/` and the
-    --- property's name, slugged, by default; one that does not exist
-    --- holds nothing.
+    --- Directory of saved failure inputs checked before any new input is drawn, so fixed bugs stay fixed. Defaults to
+    --- `testdata/fuzz/` plus the property's slugged name. A missing directory is treated as empty.
     corpus?: string
-    --- One input to check in place of a run, as a report's `reproduce`
-    --- line names it: `<property>:<case seed>`. `FUZZ_CASE` sets it for
-    --- every property run, so it is for the one test file a report
-    --- names: a property whose name it does not match checks nothing,
-    --- its corpus included.
+    --- One input to check instead of a full run, in the `<property>:<case seed>` format from a report's `reproduce`
+    --- line. `FUZZ_CASE` sets this for every property in a run, so use it with the single test file named in the
+    --- report. A property whose name does not match checks nothing, including its corpus.
     case?: string
     --- Labels (see `label`) at least one drawn input must reach, or the
     --- run fails: what the property is meant to exercise. Not held when
     --- `FUZZ_ITERS` asks for fewer inputs than the default 64, as
     --- reproducing one failure does.
     requires?: {string}
-    --- The least share of the drawn inputs, above 0 and at most 1, that
-    --- must reach each label named, held when `requires` is: for a
-    --- property whose generator could come to reach what it exists to
-    --- exercise rarely rather than never. Set it well under the share
-    --- a run reaches, so that another seed does not fall under it by
-    --- chance.
+    --- Minimum share of drawn inputs (above 0 and at most 1) that must reach each named label. Checked whenever
+    --- `requires` is, for a property whose generator could reach its target rarely instead of never. Set each share
+    --- well below the share a run reaches, so another seed does not fall below it by chance.
     shares?: {string: number}
   end
 end
 
 local type Draw = shrink.Draw
 
---- A source over `values` that records what it hands out into `draws`.
---- A value outside the range asked for is clamped to its lower end, and
---- a draw past the end of `values` is its lower end, so any list of
---- integers replays to some input.
+--- Returns a source over `values` that records each draw in `draws`. A value outside the requested range, or a draw
+--- past the end of `values`, returns the range's lower end. That ensures any list of integers replays to an input.
 local function replaying(values: {integer}, draws: mut {Draw}): Fuzz.Source
   local replayed: integer = 0
   return {
@@ -317,12 +276,10 @@ local record Counting
 end
 
 local counting: Counting = {}
---- Records that the input under check reached `name`: an outcome worth
---- counting ("opened", "refused at the header", "read a body"). `run`
---- prints how many inputs reached each label and fails a property that
---- `requires` one no input reached, or whose `shares` names one fewer
---- than that share of its inputs reached. Outside `run`'s drawn inputs it
---- does nothing.
+--- Records that the input under check reached `name`, an outcome worth counting ("opened", "refused at the header",
+--- "read a body"). `run` prints how many inputs reached each label. It fails a property if no input reached a label
+--- in `requires`, or if fewer than the required share of inputs reached a label in `shares`. Outside `run`'s drawn
+--- inputs, it does nothing.
 function Fuzz.label(name: string)
   local reached = counting.reached
   if reached ~= nil then reached[name] = true end
@@ -370,15 +327,12 @@ local function lines_of(text: string): {string}
   return out
 end
 
---- Why a starved run's text `got` is not one the unstarved run's `want`
---- allows, or nil when it is, compared line by line. A line may differ
---- where it says that memory ran out and its unstarved line does not.
---- When every allocation after the refused one was refused too, the
---- lines after the first such line may differ as they will. When only
---- that one was, a later line must be the same or say that memory ran
---- out, though the lines may end early: a refusal may end what was being
---- read. A starved function writes one line for each step that could go
---- on after a refusal, so that a step after it is held to its result.
+--- Compares a starved run's `got` against the unstarved run's `want`, line by line. Returns the reason `got` is not
+--- allowed, or nil when it is. A line may differ if `got` says memory ran out and `want` does not. When every
+--- allocation after the first refusal is also refused, lines after that first out-of-memory line may differ freely.
+--- When only one allocation is refused, later lines must match `want` or say memory ran out. Even then, `got` may end
+--- early because a refusal can stop what was being read. A starved function writes one line per step that can
+--- continue after a refusal, so each later step is still checked against its unstarved result.
 local function starved_differs(got: string, want: string, once: boolean): string?
   if got == want then return nil end
   local got_lines, want_lines = lines_of(got), lines_of(want)
@@ -400,27 +354,25 @@ local function starved_differs(got: string, want: string, once: boolean): string
   return nil
 end
 
---- How a starved run of an input is cut short: after which share of the
---- allocations an unstarved run of it makes, in 2^-30ths, and whether
---- only that one allocation is refused or every one after it too.
+--- How a starved run of an input is cut short. `share` is the fraction of the unstarved run's allocations to allow
+--- first, in 2^-30ths. `once` is whether to refuse only that allocation or every allocation after it.
 local record Starve
   share: integer
   once: boolean
 end
 
---- The [`Starve`] of the input `case` names, from a source of its own so
---- the input's draws are the same with it or without.
+--- Returns the [`Starve`] for `case`, drawn from its own source so the input's draws stay the same with or without
+--- starving.
 local function starve_of(case: integer): Starve
   local rng = Rand.new(case ~ 0x73746172766564)
   return { share = rng:int(0, 1 << 30), once = rng:int(0, 1) == 1 }
 end
 
---- At how many shares of its allocations each corpus input is starved,
---- each both ways.
+--- Number of allocation shares at which each corpus input is starved, both ways.
 local CORPUS_STARVES <const> = 16
 
---- What starved runs a property has made: how many, how many had an
---- allocation refused, and how many a refusal ended with a raise.
+--- Counts of starved runs for a property: total runs, runs with a refused allocation, and runs where a refusal caused
+--- a raise.
 local record Starving
   mut runs: integer
   mut refused: integer
@@ -460,10 +412,9 @@ local record Verdict
   by_starving: boolean
 end
 
---- [`attempt`] of `check`, then, on the checked core, of `starved` cut
---- short as `starve` says and of `check` again: what an input of a
---- property with `starved` must hold to. `by_starving` is true when
---- the starved run or the check after it failed, not the first check.
+--- Runs [`attempt`] on `check`. On the checked core, when `p.starved` is set, also runs `starved` cut short according
+--- to `starve` and then `check` again. Sets `by_starving` to true when the starved run or the second check fails, not
+--- the first check.
 local function attempt_all(p: Fuzz.Property, input: string, budget: integer, starve: Starve): Verdict
   local held, why = attempt(p.check, input, budget)
   local starved = p.starved
@@ -542,9 +493,8 @@ local function shown(input: string, most?: integer): string
   return hex
 end
 
---- Raises the report of a corpus input that failed its property, which the
---- check of the input hands to `assert`, so a failure is the one raised and
---- an input that held is a call to it made.
+--- Raises the failure report for a corpus input. The caller passes this call to `assert`, so a passing input records
+--- an assertion and a failing input raises this report.
 local function corpus_failed(p: Fuzz.Property, path: string, why: string, input: string): boolean
   error(("fuzz %s: corpus input %s: %s\n  input (hex, %s): %s"):
       format(p.name, path, why, String.counted(#input, "byte"), shown(input)), 0)
@@ -592,8 +542,8 @@ local function check_corpus(p: Fuzz.Property, budget: integer, kept: string?): i
   for _, path in ipairs(corpus_paths(p)) do
     local input = corpus_input(p, path)
     if kept ~= nil then local _, _ = Fs.write(kept, input) end
-    -- A kept input is starved at a spread of points, in both ways: the
-    -- one that failed when it was found among them, or near it.
+    -- Starve each kept input at a spread of points, both ways, so the point that failed when it was found is among
+    -- them or near one.
     local starves: {Starve} = { { share = 0, once = false } }
     if p.starved ~= nil and CHECKED then
       local spread: mut {Starve} = {}
@@ -640,15 +590,12 @@ local function build(gen: function(Fuzz.Source): string, values: {integer}): str
   return input, draws
 end
 
---- [`build`] for a candidate of shrinking, under `budget`: the input it
---- builds and its draws, or nil when the generator spent the budget on it.
---- A replay gives a draw past the end of its list the low end of its
---- range, so a generator that loops until a draw is not the low end (a
---- `while src:int(1, 3) == 1 do`) never ends on a list cut short, and
---- grows without bound; the candidate is then no failing input, and the
---- shrink goes on. A generator must stop at the low end of a draw (see
---- [`Fuzz.more`]), but this is what keeps one that does not from taking
---- the machine. A generator that raises otherwise raises here as before.
+--- Runs [`build`] on a shrink candidate under `budget`. Returns the input and its draws, or nil if the generator
+--- exceeds `budget`. Replaying past the end of `values` returns each range's lower end. A generator that loops on the
+--- lower end (such as `while src:int(1, 3) == 1 do`) never terminates on a shortened list and grows without bound.
+--- Stopping it with `budget` treats the candidate as non-failing so shrinking continues. A generator must stop at the
+--- lower end (see [`Fuzz.more`]), but this limit keeps a buggy generator from exhausting the machine. Any other error
+--- from the generator raises as usual.
 local record Built
   mut input?: string
   mut draws: {Draw}
@@ -673,10 +620,8 @@ local function build_within(gen: function(Fuzz.Source): string, values: {integer
   return made.input, made.draws
 end
 
---- The one input a case names -- `p.case`, else `FUZZ_CASE` -- as the
---- property's slug and the seed of the source that drew it, as a report
---- prints them. Nil when neither is set; raises when one is set to
---- anything else, so a typo is never a silent full run.
+--- Parses the single case named by `p.case` or `FUZZ_CASE` into the property's slug and case seed, as a report prints
+--- them. Returns nil when neither is set. Raises if either is malformed, so a typo never causes a silent full run.
 local function named_case(p: Fuzz.Property): string?, integer?
   local text = p.case or (Env.read("FUZZ_CASE") or "")
   if text == "" then return nil, nil end
@@ -740,8 +685,8 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
     print(("fuzz %s: seed=%d iters=%d; the input under test is kept at %s%s"):
         format(p.name, seed, iters, kept, if goes then ", which is removed when the test ends" else "" end))
   end
-  -- Where the kept input is, for a report: nowhere once a directory that goes with its test is gone, where the
-  -- report shows up to WHOLE_BYTES of it instead.
+  -- Describes where the kept input lives for a report. When the directory disappears with the test, the report shows
+  -- up to WHOLE_BYTES of the input instead.
   local shown_most: integer? = if goes then WHOLE_BYTES else nil end
   local function where_kept(): string
     if kept == nil then return "not kept: the property names no dir" end
@@ -803,9 +748,8 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
     for name in pairs(mine) do
       counts[name] = (counts[name] or 0) + 1
     end
-    -- Raises the report of an input that failed, after shrinking it; the
-    -- check of the input hands it to `assert` below, so an input that held
-    -- is a call to `assert` made, and a failure is the report raised.
+    -- Shrinks a failing input and raises its failure report. The caller passes this call to `assert`, so a passing
+    -- input records an assertion and a failing input raises this report.
     local function failure(): boolean
       local reason = why
       -- A check that fails an input once and holds for it the next time
@@ -832,8 +776,8 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
         local candidate_verdict = attempt_all(p, candidate, budget, starve)
         return not candidate_verdict.held and candidate_verdict.by_starving, used
       end
-      -- What the seconds to draw in leave, where that is longer: together they stay within the deadline that a
-      -- run given FUZZ_SECONDS has where none is named, ten times those.
+      -- Give shrinking at least SHRINK_SECONDS, or whatever remains of FUZZ_SECONDS if longer. Together, drawing and
+      -- shrinking stay within the default deadline for a run with FUZZ_SECONDS (ten times those seconds).
       local shrink_began = Clock.monotonic_ns()
       local shrink_until = math.max(shrink_began + Clock.seconds(SHRINK_SECONDS), began_ns + Clock.seconds(seconds))
       local shrunk = shrink.shrink(draws, fails, SHRINK_TRIES, function(): boolean
@@ -913,14 +857,12 @@ local function run(p: Fuzz.Property, given_dir?: string): integer
   return iters
 end
 
---- Checks every `.input` file in the property's corpus, then draws
---- `p.iters` (or `FUZZ_ITERS`) inputs from `FUZZ_SEED` and checks each,
---- raising a report on the first that fails (after shrinking it), when
---- no drawn input reached a label the property requires, or when fewer
---- than a label's share in `p.shares` did. Raises at once on a share
---- outside (0, 1]. Returns how many drawn inputs were checked. `dir` is the directory the input under test is kept in
---- where `p.dir` names none. Where that directory is under `FUZZ_DIR_GOES`, which goes when the test ends (the test
---- worker names its own tmpfs there), a report shows more of a failing input, as it is all that is left of it.
+--- Checks every `.input` file in the property's corpus, then draws `p.iters` (or `FUZZ_ITERS`) inputs from
+--- `FUZZ_SEED` and checks each. Raises at once if a share in `p.shares` is outside (0, 1]. Raises a report on the
+--- first failing input (after shrinking it). Also raises if no drawn input reaches a required label, or if fewer than
+--- the required share of inputs reach a label in `p.shares`. Returns the number of drawn inputs checked. `dir` is
+--- where the input under test is kept when `p.dir` is unset. When that directory is under `FUZZ_DIR_GOES`, it goes
+--- when the test ends (the test worker puts its own tmpfs there), so the report shows more of a failing input.
 function Fuzz.run(p: Fuzz.Property, dir?: string): integer
   -- A check may run a property of its own: its labels are its own, and
   -- the enclosing input's count again once it is done.
@@ -932,8 +874,8 @@ function Fuzz.run(p: Fuzz.Property, dir?: string): integer
   return n
 end
 
---- What a test file's `fuzz_*` function returns: `p`, for the test runner to check at `FUZZ_ITERS` inputs, a plain
---- `cosmic test`'s few or `cosmic test --fuzz-deep`'s many.
+--- Returns a target wrapping `p`, for a test file's `fuzz_*` function to return. The test runner checks `p` at
+--- `FUZZ_ITERS` inputs: a few under `cosmic test`, or many under `cosmic test --fuzz-deep`.
 ---
 ---     local function fuzz_parse_is_total(): Fuzz.Target
 ---       return Fuzz.target({ name = "parse total", gen = gen, check = check })
@@ -942,8 +884,9 @@ function Fuzz.target(p: Fuzz.Property): Fuzz.Target
   return { properties = { p } }
 end
 
---- What a test file's `fuzz_*` function returns for the properties `ps` it builds alike, one for each of a list (each
---- codec, each reader): the test runner checks each in order, as [`Fuzz.target`]'s one. Raises for an empty list.
+--- Returns a target wrapping `ps`, for a test file's `fuzz_*` function to return when it builds several properties
+--- alike (for example, one per codec or reader). The test runner checks each property in order, like [`Fuzz.target`].
+--- Raises if `ps` is empty.
 ---
 ---     local function fuzz_each_codec_is_total(): Fuzz.Target
 ---       local ps: mut {Fuzz.Property} = {}
@@ -961,9 +904,9 @@ function Fuzz.targets(ps: {Fuzz.Property}): Fuzz.Target
   return { properties = held }
 end
 
---- Checks the properties `value` holds, a [`Fuzz.Target`] that a `fuzz_*` function returned, in order, as
---- [`Fuzz.run`] does, keeping the input under test in `dir` where a property names no directory of its own: the inputs
---- they drew, together. Raises when `value` is no target. The test runner's call of a `fuzz_*` function.
+--- Checks each property in `value` (a [`Fuzz.Target`] from a `fuzz_*` function) in order, as [`Fuzz.run`] does. Keeps
+--- the input under test in `dir` when a property names no directory of its own. Returns the total number of inputs
+--- drawn, and raises if `value` is not a target. The test runner calls this for each `fuzz_*` function.
 function Fuzz.run_target(value: any, dir: string): integer
   if not (value is Target) then
     error("a fuzz_* function returns a Fuzz.Target, made by Fuzz.target(property) or Fuzz.targets(properties), " ..
@@ -976,12 +919,10 @@ function Fuzz.run_target(value: any, dir: string): integer
   return n
 end
 
---- The inputs a run of `target` checks, for another body of its file to
---- use: a bench that times the module on them, say. They are the
---- property's corpus, in name order, then `n` drawn as `run` draws them
---- from `seed` (`FUZZ_SEED`, else 1), so the drawn ones are the inputs a
---- run checks at iterations 1 through `n`. Raises when the corpus cannot
---- be read, the generator raises, or `target` holds more than one property.
+--- Returns the inputs a run of `target` checks, for reuse elsewhere in the file (for example, in a benchmark). The
+--- list starts with the property's corpus in name order. Next come `n` inputs drawn as `run` draws them from `seed`
+--- (`FUZZ_SEED`, else 1), matching iterations 1 through `n`. Raises if the corpus cannot be read, the generator
+--- raises, or `target` holds more than one property.
 ---
 ---     local function bench_decode_drawn(b: Bench.B)
 ---       local inputs = Fuzz.inputs(fuzz_decode_is_total(), 256)
@@ -1007,10 +948,8 @@ function Fuzz.inputs(target: Fuzz.Target, n: integer, seed?: integer): {string}
   return inputs
 end
 
---- Checks one input directly, under the same budget as `run`: what
---- reproducing a kept input needs. `p` is the property; its generator
---- is not used. Returns true when the property held, or false and what
---- failed.
+--- Checks `input` directly against property `p` under the same budget as `run`, without calling `p`'s generator, to
+--- reproduce a kept input. Returns true if the property holds, or false and the failure reason.
 function Fuzz.replay(p: Fuzz.Property, input: string): boolean, Fuzz.Reason
   return attempt(p.check, input, p.budget or DEFAULT_BUDGET)
 end
@@ -1020,21 +959,17 @@ function Fuzz.pick<T>(src: Fuzz.Source, choices: {T}): T
   return Array.at(choices, src:int(1, #choices))
 end
 
---- Whether a generator holding `have` elements of a collection of at
---- most `max` draws one more: a draw of its own before each element,
---- whose low end stops. A count drawn up front would tie every element
---- to it, so no element but the last could be cut; with a draw before
---- each, cutting an element is cutting two adjacent draws, and lowering
---- one to its low end cuts every element after it -- both of which
---- shrinking tries. The count is geometric: before the cap its mean is
---- `max` / 2 (at least 1), and the cap takes it lower (17 for a `max` of
---- 40). Returns true to draw another element.
+--- Reports whether a generator holding `have` elements of at most `max` draws another element. It makes a draw before
+--- each element and stops at the low end. Drawing a count up front would tie every element to it, so shrinking could
+--- only cut the last element. With a draw before each element, shrinking can cut an element by removing two adjacent
+--- draws, or drop all following elements by lowering a draw to its low end. The count is geometric: uncapped its mean
+--- is `max` / 2 (at least 1), and the cap lowers it (17 for a `max` of 40).
 function Fuzz.more(src: Fuzz.Source, have: integer, max: integer): boolean
   if have >= max then return false end
   return src:int(0, math.max(1, (max + 1) // 2)) ~= 0
 end
 
---- Up to `max` arbitrary bytes, each after a `more` draw.
+--- Returns up to `max` arbitrary bytes, each after a `more` draw.
 function Fuzz.bytes(src: Fuzz.Source, max: integer): string
   local out: mut {string} = {}
   while Fuzz.more(src, #out, max) do out[#out + 1] = string.char(src:int(0, 255)) end
@@ -1045,11 +980,9 @@ end
 --- decimal digits' neighbors, path separators, and padding.
 local SPECIAL <const> = { 0, 1, 0x7f, 0x80, 0xff, 0x20, 0x2f, 0x2e, 0x30, 0x37, 0x38, 0x39, 0x5c }
 
---- Up to `max_edits` edits of `sample`, drawn one at a time: a byte
---- replaced (by any byte or one of the bytes parsers single out), a
---- bit flipped, a byte inserted or deleted, a run duplicated, or the
---- tail cut. No edits leaves `sample` as it was, which is what a
---- property that also holds for well-formed input wants some of.
+--- Applies up to `max_edits` edits to `sample`, drawn one at a time: replacing a byte (with any byte or a byte
+--- parsers single out), flipping a bit, inserting or deleting a byte, duplicating a run, or cutting the tail. Zero
+--- edits leaves `sample` unchanged, which exercises properties that also hold for well-formed input.
 function Fuzz.mutate(src: Fuzz.Source, sample: string, max_edits: integer): string
   local s = sample
   local edits = 0
@@ -1083,9 +1016,8 @@ function Fuzz.mutate(src: Fuzz.Source, sample: string, max_edits: integer): stri
   return s
 end
 
---- Packs `fields` into one input, for a property whose generator draws
---- a structure (entries, say) and whose check builds from it: shrinking
---- then works on the structure's draws, not on bytes a writer made.
+--- Packs `fields` into one input for a property whose generator draws a structure (such as entries) and whose check
+--- builds from it. Shrinking then works on the structure's draws rather than on bytes a writer made.
 function Fuzz.pack(fields: {string}): string
   local parts: mut {string} = {}
   for i, f in ipairs(fields) do
@@ -1094,7 +1026,7 @@ function Fuzz.pack(fields: {string}): string
   return table.concat(parts)
 end
 
---- The fields `pack` packed into `input`.
+--- Returns the fields `pack` packed into `input`.
 function Fuzz.unpack(input: string): {string}
   local out: mut {string} = {}
   local at = 1

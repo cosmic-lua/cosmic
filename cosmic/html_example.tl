@@ -13,10 +13,8 @@ function Example.escape()
   assert(Html.raw(shown) == "&lt;script&gt;alert(&#39;x&#39;) &amp; more&lt;/script&gt;")
 end
 
---- An attribute value is made by a function of its own, for a quoted
---- attribute: the types keep it from being put in element content, and
---- a string from being put in either. `trust_attr` is the door for a
---- value the program wrote.
+--- A quoted attribute value uses its own function. The types prevent putting an attribute value in element content,
+--- or a plain string in either. Use `trust_attr` for a value the program wrote.
 function Example.escape_attr()
   local title: Html.SafeAttr = Html.escape_attr('say "hi" & leave')
   print(Html.raw_attr(title)) -- say &quot;hi&quot; &amp; leave
@@ -54,9 +52,8 @@ function Example.escape_css_attr()
   assert(Html.raw_attr(target) == "x\\2c \\20 body")
 end
 
---- JSON for an attribute such as `hx-vals` is encoded by `json`, and a
---- value that cannot be JSON is refused. Its text is escaped for an
---- attribute where the page puts it in one.
+--- `json` encodes JSON for an attribute such as `hx-vals`, and refuses a value that cannot be JSON. The page escapes
+--- the text when placing it in an attribute.
 function Example.json()
   local vals = (assert(Html.json({ id = 7 })))
   print(Html.raw_json(vals)) -- {"id":7}
@@ -67,8 +64,8 @@ function Example.json()
   assert(Html.raw_json((assert(Html.json_text('[1, 2]')))) == "[1, 2]")
 end
 
---- `concat` joins pieces in one pass; `trust` is the one door that
---- does not escape, for markup the program wrote.
+--- `concat` joins pieces in one pass. `trust` is the only function that does not escape, for markup the program
+--- wrote.
 function Example.concat()
   local items: mut {Html.SafeHtml} = {}
   for _, name in ipairs({ "Fish & Chips", "Bread <3" }) do

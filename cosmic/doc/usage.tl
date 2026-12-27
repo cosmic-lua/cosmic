@@ -1,4 +1,5 @@
---- The uses and links of a view's databases, counted and read of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Counts and reads uses and links from a view's databases for [`cosmic.doc`]. Call [`cosmic.doc`] instead; this
+--- module is separate only to keep [`cosmic.doc`] smaller.
 
 local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -28,8 +29,7 @@ local record Usage
   type View = View
 end
 
---- Whether `db` holds the `catalog` and the index over it: a database built before the codes of the checker were written to
---- it lacks them.
+--- Returns whether `db` holds `catalog` and its index. A database without checker codes lacks them.
 local function has_catalog(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('catalog', 'catalog_fts')")
@@ -41,10 +41,10 @@ local function has_catalog(db: Sqlite.Handle): (boolean) | (nil, Failure)
   return held
 end
 
---- The entries of the catalog rows of kind `code` ([`internal.build.error_catalog`]) that `where` selects, from the first database
---- that holds any: the rule behind a code of the checker, its reason and its fix, in the text of the row. None in a
---- program's own view ([`Doc.program`]): its users are asked about the program, not the checker the tool documents,
---- so it finds no code, built or run from its source.
+--- Returns entries for the catalog rows of kind `code` ([`internal.build.error_catalog`]) that `where` selects, from
+--- the first database that holds any. Each row's text gives the rule behind a checker code, its reason and its fix. A
+--- program's own view ([`Doc.program`]) returns none, whether built or run from source, because it documents the
+--- program rather than the checker.
 local function coded_entries(view: View, join: string, where: string, binds: {Sqlite.Value},
                              limit: integer): (mut {Entry}) | (nil, Failure)
   if view.program ~= nil then
@@ -72,7 +72,7 @@ local function coded_entries(view: View, join: string, where: string, binds: {Sq
   return {}
 end
 
---- The code `query` names exactly (`not_assignable`): its row of the catalog.
+--- Returns the catalog row for the code that `query` names exactly (such as `not_assignable`).
 function Usage.coded(view: View, query: string): ({Entry}) | (nil, Failure)
   if query:match("^%l[%l%d_]*$") == nil then
     return {}
@@ -80,7 +80,7 @@ function Usage.coded(view: View, query: string): ({Entry}) | (nil, Failure)
   return coded_entries(view, "", "c.symbol = ?1", { text(query) }, 1)
 end
 
---- The rows of codes whose rule, reason or fix carries every word of `query`, best match first.
+--- Returns the catalog rows of codes whose rule, reason or fix contains every word of `query`, best match first.
 function Usage.coded_words(view: View, query: string): (mut {Entry}) | (nil, Failure)
   local fts = fts_query(query)
   if fts == "" then
@@ -89,15 +89,11 @@ function Usage.coded_words(view: View, query: string): (mut {Entry}) | (nil, Fai
   return coded_entries(view, "JOIN catalog_fts ON catalog_fts.rowid = c.id", "catalog_fts MATCH ?1", { text(fts) }, 10)
 end
 
---- The places that refer to what `query` names, by the rule
---- [`symbols.used_where`] keeps: the uses, then the links. A module's
---- name finds each `require` of it (a use whose `symbol` is "") and each
---- link to it, and a bare lowercase name those of each module it is the
---- last name of (`fs` for [`cosmic.fs`]). A link also
---- matches a query that is a file's path from the root, alone or with
---- `#` and a heading's anchor (`doc/writing.md#every-example-runs`). A
---- path alone finds the links to its headings too. A public source has no link to a file of its own
---- tree.
+--- Returns the places that refer to `query` under [`symbols.used_where`], uses first and then links. A module name
+--- matches each `require` of it (a use whose `symbol` is "") and each link to it. A bare lowercase name matches any
+--- module whose last segment is that name (`fs` for [`cosmic.fs`]). A link also matches a file path from the root,
+--- alone or with `#` and a heading anchor (`doc/writing.md#every-example-runs`). A path alone matches links to its
+--- headings too. A public source has no links to files in its own tree.
 function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): ({Use}) | (nil, Failure)
   local bare: Sqlite.Value = { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end }
   local rows, trouble = db:rows(
@@ -150,17 +146,20 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): ({Use
   return out
 end
 
---- A function no code outside its file uses, and the name `uses` and `docs` have for it (`format`), where
---- [`Unused.symbol`] is the one its module declares it by (`Money.format`).
+--- A function used by no code outside its file, paired with its name in `uses` and `docs` (`format`).
+--- [`Unused.symbol`] holds the name its module declares (`Money.format`).
 local record Candidate
   name: string
   unused: Unused
 end
 
---- The exported functions of `db`'s own modules that no code outside their file uses, a test's left out: a module
---- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, no `main`,
---- which the launcher calls, and none whose doc has a line `@entry <who calls it>`: a function called from outside the
---- tree's typed code (by name from an agent's snippet, from code the build emits, or from Lua that loads it).
+--- Returns the exported functions in `db`'s own modules that no code outside their file uses. A link does not count
+--- as a use. Excludes:
+--- - test modules (names ending in `_test`)
+--- - public sources, whose callers live elsewhere
+--- - `main`, which the launcher calls
+--- - functions whose doc has an `@entry <who calls it>` line (called from outside the tree's typed code, such as by
+---   name from an agent's snippet, from generated build code or from Lua that loads it)
 local function unused_of(db: Sqlite.Handle, public: boolean): ({Candidate}) | (nil, Failure)
   if public then return {} end
   local rows, trouble = db:rows(
@@ -184,11 +183,9 @@ local function unused_of(db: Sqlite.Handle, public: boolean): ({Candidate}) | (n
   return out
 end
 
---- Whether the database at `index` of `view` covers `module`: the
---- first that holds it, or, for "" -- a Markdown, C or Zig file's link,
---- which names no module -- the first that is not
---- a public source, the tree's own projection, as only a tree's own
---- build indexes its files.
+--- Returns whether the database at `index` in `view` covers `module`. For a named module, this is the first database
+--- that holds it. For "" (a link from a Markdown, C or Zig file, which has no module), this is the first non-public
+--- database (the tree's own projection), because only a tree's own build indexes its files.
 local function answers_for(view: View, index: integer, module: string): boolean
   if module == "" then
     for at = 1, #view.databases do
@@ -199,17 +196,17 @@ local function answers_for(view: View, index: integer, module: string): boolean
   return view.owners[module] == index
 end
 
---- Whether the database at `index` of `view` covers a link that `from_module` makes to `module`: it covers the caller
---- ([`answers_for`]), or it keeps the last good rows of `module`, which no other database has a link to.
+--- Returns whether the database at `index` in `view` covers a link from `from_module` to `module`. It does if it
+--- covers the caller ([`answers_for`]), or if it keeps the last good rows of `module`, which no other database links
+--- to.
 local function answers_for_link(view: View, index: integer, from_module: string, module: string): boolean
   local kept = view.kept
   return answers_for(view, index, from_module) or
     (kept ~= nil and kept[index] == true and module ~= "" and view.owners[module] == index)
 end
 
---- One lookup over `databases`, in order, with a module found in an
---- earlier database hiding it in every later one. `linked_module` is the module an
---- item links to, "" for an item that is no link.
+--- Runs `look` across `databases` in order, with a module found in an earlier database hiding it in every later one.
+--- `linked_module` returns the module an item links to, or "" if the item is not a link.
 function Usage.across<T>(view: View,
                          look: function(Sqlite.Handle, boolean): ({T}) | (nil, Failure),
                          module_of: function(T): string,
@@ -244,19 +241,19 @@ function Usage.calling_module(use: Use): string
   return use.from_module
 end
 
---- The module `use` links to, "" for a use that is no link.
+--- Returns the module `use` links to, or "" if `use` is not a link.
 function Usage.linked_module(use: Use): string
   return if use.link then use.module else "" end
 end
 
---- The functions [`unused_of`] finds in each database of `view`, less those that a module of another uses: one
---- the build lacks, whose last good rows are in a database of their own ([`View.kept`]).
+--- Returns the functions [`unused_of`] finds in each database of `view`, minus those used by a module in another
+--- database (a module missing from the build whose last good rows are kept in [`View.kept`]).
 function Usage.unused_across(view: View): ({Unused}) | (nil, Failure)
   local found, trouble = Usage.across(view, unused_of, function(c: Candidate): string
     return c.unused.module
   end)
   if found == nil then return nil, trouble end
-  -- By the function's module and name: whether a module that is no test uses it.
+  -- Keyed by module and function name: whether a non-test module uses it.
   local used: mut {string: boolean} = {}
   for index, db in ipairs(view.databases) do
     if view.kept ~= nil and view.kept[index] == true then
@@ -283,16 +280,15 @@ function Usage.unused_across(view: View): ({Unused}) | (nil, Failure)
   return out
 end
 
---- The database `owner` stands for: an owner is the index of a database
---- [`Doc.view`] listed, so it always has one.
+--- Returns the database for `owner`. An owner is an index into the databases [`Doc.view`] listed, so it always
+--- resolves to one.
 function Usage.database_of(view: View, owner: integer): Sqlite.Handle
   return (assert(view.databases[owner], "an owner is the index of one of the view's databases"))
 end
 local database_of = Usage.database_of
 
---- Whether `module` is one the database that owns it records as public
---- ([`symbols.public_modules`]): what a public source covers. A
---- database that cannot say records none.
+--- Returns whether the database that owns `module` records it as public ([`symbols.public_modules`]). These are the
+--- modules a public source covers. A database that cannot say records none.
 function Usage.is_public(view: View, module: string): boolean
   local owner = view.owners[module]
   if owner == nil then
@@ -308,18 +304,16 @@ function Usage.is_public(view: View, module: string): boolean
 end
 local is_public = Usage.is_public
 
---- Whether `module` is the standard library's and public: one of the
---- `cosmic.*` namespace, which no project may define, that the database
---- that owns it records as public. A project's own public modules are
---- not the library's.
+--- Returns whether `module` is a public standard library module. It must be in the `cosmic.*` namespace, which no
+--- project may define, and recorded as public by its owning database. A project's own public modules are not the
+--- library's.
 function Usage.is_library(view: View, module: string): boolean
   return symbols.is_library_module(module) and is_public(view, module)
 end
 
---- The record `module`'s value is typed as when the module returns a
---- name that is not that record (`local module: Module`), as its own
---- row records it ([`alias_members.value_record`]); false when it returns
---- its record by name, or has no row of its own.
+--- Returns the record that `module`'s value is typed as, read from its own row ([`alias_members.value_record`]). This
+--- applies when the module returns a name other than that record (`local module: Module`). Returns false when the
+--- module returns its record by name or has no row of its own.
 function Usage.value_record(db: Sqlite.Handle, module: string): (string | false) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT signature FROM docs WHERE module = ?1 AND symbol = '' AND kind = 'module' " ..
@@ -336,10 +330,9 @@ function Usage.value_record(db: Sqlite.Handle, module: string): (string | false)
 end
 local value_record = Usage.value_record
 
---- The name `entry` is used by, as a use of it is recorded, when that
---- differs from its symbol: `order` for cmd.cosmic.cli's `Module.order`,
---- a member of the record the module's value is typed as. False when the
---- two are one, or nil and why when the owning database cannot be read.
+--- Returns the name `entry` is recorded under when that differs from its symbol. For example, cmd.cosmic.cli's
+--- `Module.order` is recorded as `order`, because it is a member of the record the module's value is typed as.
+--- Returns false when the two match, or nil and a failure when the owning database cannot be read.
 function Usage.used_as(view: View, entry: Entry): (string | false) | (nil, Failure)
   local owner = view.owners[entry.module]
   if owner == nil or entry.symbol == "" then
@@ -366,11 +359,9 @@ local function use_key(module: string, symbol: string): string
   return module .. "\n" .. symbol
 end
 
---- How many places refer to `module`/`symbol`, across `view.databases`.
---- A use counts only if the database is not a public source or both ends are
---- public modules, the caller no `cosmic` verb's help page (as
---- [`symbols.public_callers`] leaves them out), and only when that database owns the calling module; see
---- `across`. Each pair is computed once and cached on `view`, since both a
+--- Counts how many places refer to `module`/`symbol` across `view.databases`. A use counts only when that database
+--- owns the calling module (see `across`). It skips `cosmic` verb help pages, as [`symbols.public_callers`] does. For
+--- a public source, both ends must be public modules. Each pair is computed once and cached on `view`, because both a
 --- module listing and symbol rendering can request it in one command.
 local function count_uses(view: View, module: string,
                           symbol: string): (integer) | (nil, Failure)
@@ -413,9 +404,8 @@ local function count_uses(view: View, module: string,
   return total
 end
 
---- How many links name `module`/`symbol`, across `view.databases`,
---- counted as [`count_uses`] counts uses, and cached on `view` the same
---- way.
+--- Counts how many links name `module`/`symbol` across `view.databases`, using the same rules and `view` cache as
+--- [`count_uses`].
 local function count_links(view: View, module: string,
                            symbol: string): (integer) | (nil, Failure)
   local key = use_key(module, symbol)
@@ -484,12 +474,12 @@ function Usage.effective_counts(view: View, entries: {Entry}): (true) | (nil, Fa
   return true
 end
 
---- What a reader types to ask `view`'s documentation: the tool's `cosmic docs`, or the program's own.
+--- Returns the command a reader runs for `view`'s documentation: `cosmic docs` for the tool, or the program's own.
 function Usage.docs_command(view: View): string
   return (view.program or "cosmic") .. " docs"
 end
 
---- The command of `view` that `entry` documents, or nil.
+--- Returns the command in `view` that `entry` documents, or nil.
 function Usage.command_of(view: View, entry: Entry): Command?
   for _, command in ipairs(view.commands) do
     if command.module == entry.module and command.symbol == entry.symbol then

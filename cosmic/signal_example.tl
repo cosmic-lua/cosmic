@@ -1,7 +1,6 @@
---- Worked examples for [`cosmic.signal`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table. The signal each sends to its
---- own process stands in for a Ctrl-C or a `kill`.
+--- Worked examples for [`cosmic.signal`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test (see doc/design.md's `examples` table). The signal each sends to its own process
+--- stands in for Ctrl-C or `kill`.
 
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
@@ -11,9 +10,9 @@ local sys = require("cosmic.sys")
 local record Example
 end
 
---- A loop that stops at a signal after a whole step, not in the middle
---- of one; a wait in a step, as on a child or a socket, may end early. `release` gives the signal back without delivering it, so the
---- program ends its own way; closing the guard would deliver it.
+--- A loop that stops at a signal after a whole step, not in the middle of one. A wait inside a step, such as on a
+--- child or a socket, may end early. `release` returns the signal without delivering it, so the program ends its own
+--- way. Closing the guard would deliver it.
 function Example.guard()
   local guard <close> = assert(Signal.guard())
   local steps = 0

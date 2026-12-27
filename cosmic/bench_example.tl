@@ -1,7 +1,6 @@
---- Worked examples for [`cosmic.bench`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table. The timings are
---- written here, so what each prints is the same on every host.
+--- Worked examples for [`cosmic.bench`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table. The timings are written here, so what
+--- each prints is the same on every host.
 
 local Bench = require("cosmic.bench")
 local Json = require("cosmic.json")

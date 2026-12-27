@@ -1,9 +1,12 @@
---- The machine's own Tailscale node, through tailscaled's LocalAPI: who
---- a tailnet address belongs to, the node's status and preferences, a
---- TLS certificate for its `ts.net` name, a ping across the tailnet,
---- files sent and received with Taildrop, the daemon's stream of
---- events, and a site put up through Serve or Funnel for as long as
---- the program runs ([`Client.serve`]).
+--- Accesses the machine's own Tailscale node through tailscaled's LocalAPI. It supports:
+---
+--- - identifying who owns a tailnet address
+--- - reading the node's status and preferences
+--- - requesting a TLS certificate for the node's `ts.net` name
+--- - pinging across the tailnet
+--- - sending and receiving files with Taildrop
+--- - streaming the daemon's events
+--- - publishing a site through Serve or Funnel while the program runs ([`Client.serve`])
 ---
 ---     local Tailscale = require("cosmic.tailscale")
 ---     local ts = assert(Tailscale.connect())
@@ -13,36 +16,25 @@
 ---     local status = assert(ts:status())
 ---     print(status.self!.dns_name, #status.peers)
 ---
---- [`Tailscale.connect`] finds the daemon but keeps no connection open:
---- each call is one HTTP request to it, so a daemon that is down or
---- restarts fails that call, never the client. Every response is checked against the
---- shape this module declares and handed back as a record with
---- snake_case fields, so a reply the daemon changed fails with the path
---- of the field that does not fit rather than as a nil read far away.
---- [`Client.get`] and [`Client.request`] reach any other endpoint, as
---- bytes.
+--- [`Tailscale.connect`] locates the daemon without keeping a connection open. Each call sends one HTTP request, so a
+--- stopped or restarting daemon fails only that call, never the client. Every response is validated against this
+--- module's declared shape and returned as a record with snake_case fields. If the daemon changes a reply, the call
+--- fails with the path of the mismatched field instead of a distant nil read. [`Client.get`] and [`Client.request`]
+--- reach any other endpoint as raw bytes.
 ---
---- A call waits for the daemon as [`cosmic.net`] waits: in a task of
---- [`Poll.run`], as a server's handler runs, the other tasks go on
---- meanwhile, so a whois per request stalls no other connection, and
---- a task that waits for the next of [`Client.watch`]'s events stalls
---- none either.
+--- Calls wait for the daemon the same way [`cosmic.net`] does. Inside a [`Poll.run`] task, other tasks keep running
+--- while a call waits. A whois per request stalls no other connection, and waiting for [`Client.watch`] events stalls
+--- nothing either.
 ---
---- What a call may do is the daemon's choice, not this module's. On
---- Linux the socket is open to every local user, and a request that
---- changes something, or asks for a certificate, needs root or the
---- daemon's operator (`tailscale set --operator=$USER`); the daemon
---- responds with 403 otherwise, and the call fails with its message.
+--- The daemon, not this module, decides what a call may do. On Linux, the socket is open to every local user, but
+--- changing state or requesting a certificate requires root or the daemon's operator
+--- (`tailscale set --operator=$USER`). Otherwise the daemon returns 403 and the call fails with its message.
 ---
---- On macOS the app's daemon listens at a port of 127.0.0.1 and takes a
---- request only with its same-user proof, a token in a file of the app's
---- that this module reads ([`Tailscale.connect`] says where). The token
---- is the user's whole LocalAPI: whatever the `tailscale` command run as
---- that user may do, such as changing preferences, logging out, sending
---- and taking files, and getting the node's certificate and its key. A
---- program that can read the file, or is handed a [`Client`] or the
---- token, holds that power; one kept from it is granted neither the
---- file nor the port.
+--- On macOS, the app's daemon listens on a 127.0.0.1 port and requires a same-user proof token from an app file
+--- ([`Tailscale.connect`] says where). That token grants the user's full LocalAPI access, matching the `tailscale`
+--- command: changing preferences, logging out, sending and receiving files, and fetching the node's certificate and
+--- key. Any program that can read the file, or receives a [`Client`] or the token, holds that power; a program kept
+--- from it is granted neither the file nor the port.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -231,22 +223,18 @@ local record Endpoint
   via: Net.Address
   --- The same-user proof a port asks for.
   token?: string
-  --- The users one of whom must own the daemon's end of each
-  --- connection, checked before anything is sent; nil for no check. An
-  --- app's proof port and a socket under /tmp, which
-  --- [`Tailscale.connect`] found itself, are checked: another local user
-  --- could listen there first. For the standalone app's port on macOS 27,
-  --- which names no owner, `app` answers instead.
+  --- User IDs allowed to own the daemon's end of each connection, checked before sending anything; nil skips the
+  --- check. [`Tailscale.connect`] checks an app's proof port and sockets under /tmp, because another local user could
+  --- listen there first. On macOS 27, which reports no owner for the standalone app's port, `app` is checked instead.
   owners?: {integer}
-  --- True for the port of macOS's standalone app, whose system extension
-  --- answers for it, if it still runs, where the kernel names no owner.
+  --- True for macOS's standalone app port, whose running system extension is responsible for it when the kernel
+  --- reports no owner.
   app?: boolean
 end
 
---- A connection to `endpoint` within `timeout_ns` (nil for no limit),
---- or why not: where the endpoint names its `owners`, one whose far end
---- is another user's is refused before anything is sent to it, the
---- token above all.
+--- Opens a connection to `endpoint` within `timeout_ns` (nil for no limit), or returns nil and a failure. When
+--- `endpoint` sets `owners`, a connection owned by another user is refused before anything (especially the token) is
+--- sent.
 local function dialed(endpoint: Endpoint, timeout_ns: integer?): (Net.Conn) | (nil, Failure)
   local conn, why = Net.connect(endpoint.via, { timeout_ns = timeout_ns })
   if conn == nil then return nil, Failure.within(why, "tailscale") end
@@ -311,20 +299,18 @@ local record WhoIs
   user: User
   --- Whether `node` is tagged, so that `user` is no person.
   tagged: boolean
-  --- The capabilities the policy's grants give the peer here, each
-  --- name (`example.com/cap/admin`) to the JSON values the grants
-  --- attach, one a grant, decoded. A name is present, with an empty
-  --- list, when a grant names it with no value.
+  --- The capabilities the policy's grants give the peer on this node. Each name (`example.com/cap/admin`) maps to the
+  --- decoded JSON values the grants attach, one per grant. A name is present with an empty list when a grant gives it
+  --- with no value.
   caps: {string: {Json.Value}}
   --- Whether `node` is this node itself. Any process on this machine
   --- (a proxy, or a Serve or Funnel forward to a tailnet address)
   --- connects from the node's own address, so `user`, its owner, is
   --- not who asked.
   own: boolean
-  --- The public key ([`Client.self_key`]) of the node that was asked, read
-  --- after it answered: another than one read earlier where the daemon has
-  --- joined another tailnet since, whose peer this may be. Nil for a
-  --- whois that no daemon answered.
+  --- The public key ([`Client.self_key`]) of the queried node, read after the reply. It differs from a key read
+  --- earlier if the daemon joined another tailnet in between, in which case this peer may belong to that tailnet. Nil
+  --- if no daemon replied.
   self_key?: string
 end
 
@@ -362,7 +348,7 @@ local record CertPair
   key: string
 end
 
---- Which path [`Client.ping`] sends.
+--- Which path [`Client.ping`] uses.
 local enum PingKind
   --- Through the WireGuard tunnel, as a peer's traffic goes (the default).
   "disco"
@@ -374,7 +360,7 @@ local enum PingKind
   "peerapi"
 end
 
---- What [`Client.ping`] returns when the peer replied.
+--- What [`Client.ping`] returns when the peer replies.
 local record Ping
   --- The round trip, in nanoseconds.
   latency_ns: integer
@@ -417,18 +403,15 @@ end
 
 --- What [`Client.waiting_files`] takes.
 local record WaitingOptions
-  --- How long to wait for a file when none waits yet, in nanoseconds,
-  --- rounded up to whole seconds: an empty list once it has passed. Nil
-  --- or 0 asks once.
+  --- How long to wait for a file when none is waiting, in nanoseconds, rounded up to whole seconds. The call returns
+  --- an empty list once that time passes. Nil or 0 checks once.
   wait_ns?: integer
 end
 
 --- What [`Client.send_file`] and [`Client.open_file`] take.
 local record FileOptions
-  --- How long each wait for the daemon may take, in nanoseconds: to
-  --- take the next bytes, or to send its reply; the client's
-  --- `timeout_ns` by default. A transfer takes as long as it takes, so
-  --- long as bytes move.
+  --- How long each wait for the daemon may take, in nanoseconds, to accept the next bytes or send its reply. Defaults
+  --- to the client's `timeout_ns`. A transfer continues as long as bytes keep moving.
   timeout_ns?: integer
 end
 
@@ -475,17 +458,14 @@ local record WatchOptions
   engine?: boolean
 end
 
---- What [`Client.serve`] puts up: a web server the daemon runs on a port
---- of the node's tailnet name, over HTTPS with the node's `ts.net`
---- certificate, which passes every request on to a local server.
+--- What [`Client.serve`] exposes: an HTTPS server the daemon runs on a port of the node's tailnet name using its
+--- `ts.net` certificate. The daemon forwards every request to a local server.
 ---
---- The site is open to every peer the tailnet's policy lets reach the
---- port, and with `funnel` to anyone on the internet. Each request
---- reaches the local server as the daemon's own machine would, so a
---- service that trusts local callers is opened to them: check who asks in
---- the service itself where it matters. The daemon sets `X-Forwarded-For`
---- to the address a request came from, which [`Client.whois`] names, and
---- `Tailscale-Funnel-Request: ?1` on one Funnel brought.
+--- The site is open to every peer the tailnet's policy lets reach the port, and with `funnel` to anyone on the
+--- internet. Each request reaches the local server from the daemon's own machine, exposing any service that trusts
+--- local callers. Check the caller in the service itself where it matters. The daemon sets `X-Forwarded-For` to the
+--- request's source address, which [`Client.whois`] identifies, and sets `Tailscale-Funnel-Request: ?1` on Funnel
+--- requests.
 local record ServeSpec
   --- The URL of the local server: `http://127.0.0.1:8080`,
   --- `https+insecure://...` to skip checking its certificate, or
@@ -494,9 +474,8 @@ local record ServeSpec
   proxy: string
   --- The port of the node's name: 443 by default.
   port?: integer
-  --- Open the site to the internet as well (Funnel): ports 443, 8443
-  --- and 10000 only, and only where the tailnet's policy lets the
-  --- node.
+  --- Open the site to the internet as well (Funnel). Only ports 443, 8443 and 10000 are allowed, and only when the
+  --- tailnet's policy permits the node.
   funnel?: boolean
   --- The name the site takes requests at: the node's first certificate
   --- name by default, else its MagicDNS name.
@@ -555,12 +534,9 @@ local function node_of(wire: WireNode): Node
   }
 end
 
---- Whether `name` is a file name a daemon may hand out or be handed:
---- one path element, not `.` or `..`, with no control byte or backslash,
---- and not ending in `.partial` or `.deleted`, which the daemon keeps for
---- its own. The daemon's own check is stricter still; this one is made
---- here too, so that a caller that writes a name under a directory never
---- leaves it.
+--- Whether `name` is a file name the daemon may accept or return: one path element, not `.` or `..`, with no control
+--- byte or backslash, and not ending in `.partial` or `.deleted`, which the daemon reserves. The daemon's own check
+--- is stricter, but checking here ensures a caller writing under a directory cannot escape it.
 local function file_name_ok(name: string): boolean
   if name == "" or name == "." or name == ".." then return false end
   if name:match("%.partial$") ~= nil or name:match("%.deleted$") ~= nil then return false end
@@ -732,13 +708,11 @@ local record Ask
   most?: integer
 end
 
---- The daemon's reply: its status and headers, and its body as it
---- arrives over the connection it holds. A wait here is [`cosmic.net`]'s,
---- so in a task of [`Poll.run`] the other tasks run meanwhile. Its
---- failures are a read's, as the connection gives them, or the refusal of
---- a reply it cannot read.
+--- The daemon's reply: its status, its headers, and its body as it arrives over the connection. Waits use
+--- [`cosmic.net`], so other tasks in [`Poll.run`] run meanwhile. Reads fail with connection errors or when the reply
+--- itself cannot be read.
 local class Reply is Stream.Reader
-  --- The status; 0 until [`head`] read it.
+  --- The status; 0 until [`head`] reads it.
   mut status: integer
   --- The headers, by name in lowercase.
   mut headers: {string: string}
@@ -766,9 +740,9 @@ local class Reply is Stream.Reader
   --- Not offered: the reply is read in order.
   skip?: function(Reply, integer): (true) | (nil, Failure)
 
-  --- Internal: the reply's next step: fed from `chunk` while the last
-  --- took no `more`, even past its end (where a message that ended there
-  --- is `done`), else from the connection's next bytes.
+  --- Internal: returns the reply's next step. Feeds from `chunk` while the previous step did not return `more`, even
+  --- past the end of `chunk` (where a finished message is `done`); otherwise reads the next bytes from the
+  --- connection.
   function step(self): (Message.Step) | (nil, Failure)
     local held = self.refused
     if held ~= nil then return nil, held end
@@ -811,9 +785,8 @@ local class Reply is Stream.Reader
     end
   end
 
-  --- The next bytes of the body, at most `max_bytes` (what the daemon
-  --- sent, by default); `false` at its end, or nil and a [`Failure`],
-  --- also where the connection ends before the body does.
+  --- Returns the next bytes of the body, at most `max_bytes` (what the daemon sent, by default). Returns `false` at
+  --- the end of the body, or nil and a [`Failure`] on error, including when the connection ends before the body does.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("the reply is closed") end
     if max_bytes ~= nil and max_bytes < 1 then
@@ -850,11 +823,9 @@ local class Reply is Stream.Reader
   end
 end
 
---- Sends `ask` to `endpoint`, and returns the reply once its head is
---- read, whatever its status, or why there is none. It speaks HTTP/1.1
---- over a connection of its own, which the reply holds, rather than
---- through [`cosmic.http`], which cannot check who listens before it
---- sends the token.
+--- Sends `ask` to `endpoint` and returns the reply once its head is read, regardless of status, or nil and a failure.
+--- Speaks HTTP/1.1 over its own connection (held by the reply) instead of [`cosmic.http`], because [`cosmic.http`]
+--- cannot check who is listening before sending the token.
 local function exchange(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   local headers: mut {string: string} = {
     ["Host"] = HOST,
@@ -923,7 +894,7 @@ local function exchange(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   return reply
 end
 
---- Why the daemon refused `path`, from the text of its reply.
+--- Returns why the daemon refused `path`, from the text of its reply.
 local function refusal(path: string, status: integer, text: string): string
   local said = text:gsub("%s+$", "")
   -- Some endpoints refuse with `{"error": "..."}`, others with text.
@@ -934,13 +905,13 @@ local function refusal(path: string, status: integer, text: string): string
   return "tailscale: " .. (path:match("^[^?]*") or path) .. ": " .. said
 end
 
---- The reply to `ask`, its body yet to be read, or why it is no 2xx.
+--- Sends `ask` to `endpoint` and returns the reply with its body unread. Fails if the request fails or the status is
+--- not 2xx.
 local function opened(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   local reply, why = exchange(endpoint, ask)
   if reply == nil then return nil, why end
   if reply.status < 300 then return reply end
-  -- What came of the reason is kept where the reply is cut short: a
-  -- daemon that refuses an upload may close on it.
+  -- Keep the partial reason if the reply is cut short. A daemon that refuses an upload may close the connection.
   local said = ""
   while #said < 4096 do
     local piece, _ = reply:read(4096 - #said)
@@ -953,15 +924,15 @@ local function opened(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   return nil, Failure.new(refusal(ask.path, reply.status, said))
 end
 
---- An [`Ask.limit`] that holds each wait to `wait_ns`, 0 for no limit.
+--- Returns an [`Ask.limit`] that limits each wait to `wait_ns` (0 for no limit).
 local function each(wait_ns: integer): function(replying: boolean): integer?
   return function(_: boolean): integer?
     return if wait_ns == 0 then nil else wait_ns end
   end
 end
 
---- `method` sent to `path` at `endpoint`, with `extra` headers, and the
---- whole reply, within `timeout_ns` (0 for no limit) in all.
+--- Sends `method` to `path` at `endpoint` with `extra` headers and returns the whole reply, within `timeout_ns` (0
+--- for no limit) in all.
 local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
                     extra?: {string: string}): (Http.Reply) | (nil, Failure)
   local deadline = Clock.deadline(if timeout_ns == 0 then nil else timeout_ns end)
@@ -974,7 +945,7 @@ local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, pat
   return { status = reply.status, body = text, headers = reply.headers }
 end
 
---- `path`'s body, as [`sent`] has it, or why it is not one of a 2xx.
+--- Returns `path`'s reply body via [`sent`], or the refusal reason when the status is not 2xx.
 local function ok(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
                   extra?: {string: string}): Answer
   local got, why = sent(endpoint, timeout_ns, method, path, body, extra)
@@ -988,7 +959,7 @@ end
 --- Why a status that names no node of the daemon's own is refused.
 local NAMELESS <const> = "tailscale: status: the daemon names no node of its own"
 
---- Which node the daemon at `endpoint` is, and its version.
+--- Returns the daemon's own node at `endpoint` and its version.
 local function me_of(endpoint: Endpoint, timeout_ns: integer): (WireMe) | (nil, Failure)
   local mine = ok(endpoint, timeout_ns, "GET", "/localapi/v0/status?peers=false")
   local text = mine.body
@@ -1021,8 +992,7 @@ local function check_spec(spec: ServeSpec)
   end
 end
 
---- What [`Client.serve`] files for `spec` at `domain` and `port`, as the
---- daemon's JSON reads it.
+--- Returns the daemon JSON configuration that [`Client.serve`] files for `spec` at `domain` and `port`.
 local function foreground_of(spec: ServeSpec, domain: string, port: integer): {string: Json.Value}
   local host = domain .. ":" .. tostring(port)
   local config: mut {string: Json.Value} = {
@@ -1033,8 +1003,7 @@ local function foreground_of(spec: ServeSpec, domain: string, port: integer): {s
   return config
 end
 
---- The ports `config` (the daemon's JSON, or one of its foreground
---- entries) serves, by number.
+--- Returns the port numbers that `config` (the daemon's JSON or one of its foreground entries) serves.
 local function ports_of(config: {string: Json.Value}): {integer: boolean}
   local ports: mut {integer: boolean} = {}
   local tcp, _ = Json.to_object(config["TCP"])
@@ -1056,9 +1025,8 @@ local class FileReader is Stream.Reader
   --- Not offered: a file is read in order.
   skip?: function(FileReader, integer): (true) | (nil, Failure)
 
-  --- The next bytes of the file, at most `max_bytes` (64 KiB by
-  --- default); `false` at its end, or nil and a [`Failure`]. A
-  --- connection that ends before `size` bytes fails it.
+  --- Returns the next bytes of the file, at most `max_bytes` (64 KiB by default), `false` at the end, or nil and a
+  --- [`Failure`]. Fails if the connection ends before `size` bytes.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("tailscale: read's max_bytes must be positive", 2)
@@ -1078,8 +1046,7 @@ local class FileReader is Stream.Reader
   end
 end
 
---- The events of [`Client.watch`], one a read: a line of JSON an
---- event. A class, so a `<close>` local holds one.
+--- The events from [`Client.watch`], read one JSON line at a time. A class, so a `<close>` local holds one.
 local class Events
   --- Internal: the reply's body. No caller reads it.
   body: Stream.Reader
@@ -1088,9 +1055,8 @@ local class Events
   --- Internal: set by `close`.
   mut closed: boolean
 
-  --- The next event; `false` at the stream's end, which is the
-  --- daemon's, or nil and a Failure. Waits until one comes, as
-  --- [`cosmic.net`] waits.
+  --- Returns the next event, `false` when the daemon ends the stream, or nil and a Failure. Waits until an event
+  --- arrives, as [`cosmic.net`] waits.
   function next(self): (Notify | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("tailscale: the events are closed") end
     while true do
@@ -1116,9 +1082,8 @@ local class Events
   end
 end
 
---- The events at `endpoint` that `mask` asks for, as [`Client.watch`]
---- returns them: the connection is made, and the request sent, within
---- `timeout_ns`; the reply, and each event, may take as long as they do.
+--- Returns the events at `endpoint` selected by `mask`, as [`Client.watch`] returns them. Connecting and sending the
+--- request must finish within `timeout_ns`. Reading the reply and each event has no time limit.
 local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): (Events) | (nil, Failure)
   local sending = each(timeout_ns)
   local reply, why = opened(endpoint, { method = "GET", path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask),
@@ -1130,12 +1095,12 @@ local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): (Eve
   return events
 end
 
---- The events of the stream [`Client.serve`] files under: the daemon's
---- state first, which names the stream, and no private key in any.
+--- The event mask for the stream [`Client.serve`] files under: initial state (which names the stream) without private
+--- keys.
 local SERVE_MASK <const> = 2 | 16
 
---- What [`Client.serve`] put up, for as long as it holds the stream it
---- filed it under. A class, so a `<close>` local holds one.
+--- An active Serve configuration from [`Client.serve`], kept alive while this handle holds its stream open. A class,
+--- so a `<close>` local holds one.
 local class Serving
   --- The stream's name, under which the configuration is filed.
   session: string
@@ -1164,8 +1129,8 @@ local class Client is Types.Source
   --- Internal: how long a call may take.
   timeout_ns: integer
 
-  --- `method` sent to `path` of the LocalAPI (`/localapi/v0/status`),
-  --- with `body` when given, and the whole reply, whatever its status.
+  --- Sends `method` to `path` on the LocalAPI (`/localapi/v0/status`), with `body` if given, and returns the whole
+  --- reply regardless of status.
   ---
   ---     local got = assert(ts:request("GET", "/localapi/v0/derpmap"))
   function request(self, method: string, path: string, body?: string): (Http.Reply) | (nil, Failure)
@@ -1175,33 +1140,27 @@ local class Client is Types.Source
     return got
   end
 
-  --- A GET of `path`, as [`Client.request`] sends it.
+  --- Sends a GET request to `path` using [`Client.request`].
   function get(self, path: string): (Http.Reply) | (nil, Failure)
     return self:request("GET", path)
   end
 
-  --- Who `address` is: an IP address of the tailnet, alone or with a
-  --- port (`100.101.102.103:443`, `[fd7a:115c:a1e0::1]:443`), as a
-  --- server sees a connection's far end. The result's `caps` are the
-  --- grants that apply to the peer on this node, so a server reads its
-  --- own permissions there:
+  --- Returns who is at `address`: a tailnet IP address, alone or with a port (`100.101.102.103:443`,
+  --- `[fd7a:115c:a1e0::1]:443`), as a server sees a connection's far end. The result's `caps` are the grants that
+  --- apply to the peer on this node, so a server reads its own permissions there:
   ---
   ---     local who, why = ts:whois(peer)
   ---     if who == nil then error(tostring(why)) end
   ---     if who == false or who.caps["example.com/cap/admin"] == nil then return forbidden() end
   ---
-  --- It is false where the daemon knows no node at the address, as for
-  --- one off the tailnet, and nil and a Failure where the daemon cannot
-  --- be asked or its response cannot be read. A result whose `own` is
-  --- true names this node itself: some process on this machine
-  --- connected, and the owner in `user` is not who asked.
+  --- Returns false if the daemon knows no node at the address, such as an address off the tailnet. Returns nil and a
+  --- Failure if the daemon cannot be reached or its response cannot be read. A result whose `own` is true identifies
+  --- this node itself: a process on this machine connected, and the owner in `user` is not who asked.
   ---
-  --- With `service` (`svc:hub`), `caps` are the grants that apply to the
-  --- peer at that Tailscale Service this node hosts, not at the node: a
-  --- grant whose `dst` is the Service shows only there. A daemon older
-  --- than 1.100 ignores the ask and answers with the node's grants, so
-  --- such a daemon is a Failure instead. Raises where `service` is not
-  --- `svc:` and a DNS label.
+  --- With `service` (`svc:hub`), `caps` are the grants for the peer at that Tailscale Service on this node, not at
+  --- the node itself. A grant whose `dst` is the Service appears only there. A daemon older than 1.100 ignores
+  --- `service` and returns the node's grants, so the call fails on older daemons. Raises if `service` is not `svc:`
+  --- and a DNS label.
   function whois(self, address: string, service?: string): (WhoIs | false) | (nil, Failure)
     local target = "/localapi/v0/whois?addr=" .. Url.escape(address)
     if service ~= nil then
@@ -1241,12 +1200,10 @@ local class Client is Types.Source
     return whois_of(wire, own, me.PublicKey)
   end
 
-  --- The public key this node holds on its tailnet (`nodekey:...`):
-  --- another one where the daemon joins another tailnet, or this one
-  --- anew, and what [`Client.whois`] said before holds no more. A node's
-  --- `stable_id` does not tell that, since a control server of one's own
-  --- may count from 1, as another does. Nil and a Failure where the
-  --- daemon cannot be asked, or has no node of its own (logged out).
+  --- Returns the public key this node holds on its tailnet (`nodekey:...`). The key changes if the daemon joins
+  --- another tailnet or rejoins this one, which invalidates earlier [`Client.whois`] results. A node's `stable_id`
+  --- does not detect that, because two self-hosted control servers can both number nodes from 1. Returns nil and a
+  --- Failure if the daemon cannot be reached or has no node of its own (logged out).
   ---
   ---     local before = assert(ts:self_key())
   function self_key(self): (string) | (nil, Failure)
@@ -1258,7 +1215,7 @@ local class Client is Types.Source
     return held
   end
 
-  --- The node's status and its peers' (`tailscale status`).
+  --- Returns the node's status and its peers' status (`tailscale status`).
   function status(self): (Status) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/status")
     local text = answer.body
@@ -1268,7 +1225,7 @@ local class Client is Types.Source
     return status_of(wire)
   end
 
-  --- The node's preferences (`tailscale debug prefs`).
+  --- Returns the node's preferences (`tailscale debug prefs`).
   function prefs(self): (Prefs) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/prefs")
     local text = answer.body
@@ -1278,12 +1235,10 @@ local class Client is Types.Source
     return prefs_of(wire)
   end
 
-  --- A certificate for `domain`, one of [`Status.cert_domains`], and its
-  --- key, from Let's Encrypt through the daemon, which keeps them and
-  --- renews them a third of their life before they expire: a second call
-  --- returns the one it holds. The first call for a name may take a
-  --- minute while the CA checks it. It needs HTTPS enabled for the
-  --- tailnet, and a caller the daemon lets have certificates.
+  --- Returns a certificate and key for `domain` (one of [`Status.cert_domains`]) from Let's Encrypt through the
+  --- daemon. The daemon caches the pair and renews it a third of its lifetime before expiry, so a second call returns
+  --- the cached pair. The first call for a name may take a minute while the CA checks it. Requires HTTPS enabled on
+  --- the tailnet and a caller permitted by the daemon to fetch certificates.
   ---
   ---     local pair = assert(ts:cert(assert(status.cert_domains[1])))
   function cert(self, domain: string, opts?: CertOptions): (CertPair) | (nil, Failure)
@@ -1308,13 +1263,10 @@ local class Client is Types.Source
     return pair
   end
 
-  --- The certificate of `domain`, one of [`Status.cert_domains`], kept
-  --- current for a server's `tls` ([`cosmic.tls`]): each load is a
-  --- [`cert`], asking for leaves valid as long as the renewal needs, so
-  --- the daemon renews its own first where it would not have yet. With
-  --- no `domain`, each load takes the node's first name of
-  --- [`Status.cert_domains`]. Nothing is asked of the daemon until a
-  --- server starts, or [`Tls.Certs.load`] is called.
+  --- Returns a certificate loader for `domain` (one of [`Status.cert_domains`]), kept current for a server's `tls`
+  --- ([`cosmic.tls`]). Each load calls [`cert`] and asks for a leaf valid long enough for renewal, so the daemon
+  --- renews early when needed. Without `domain`, each load uses the first name in [`Status.cert_domains`]. Nothing
+  --- contacts the daemon until a server starts or [`Tls.Certs.load`] is called.
   ---
   ---     assert(Server.serve{ listeners = { Net.tcp(address, 443) }, tls = ts:certs(), handle = handle })
   function certs(self, domain?: string, opts?: Tls.CertsOptions): Tls.Certs
@@ -1334,9 +1286,8 @@ local class Client is Types.Source
     end, opts)
   end
 
-  --- How long a ping to the node at `address` takes over the tailnet,
-  --- by the path `kind` names ("disco" by default). A peer that does not
-  --- reply fails it, with the daemon's reason.
+  --- Pings the node at `address` over the tailnet using `kind` ("disco" by default) and returns the timing. Fails
+  --- with the daemon's reason if the peer does not reply.
   function ping(self, address: string, kind?: PingKind): (Ping) | (nil, Failure)
     local query = Url.encode_query({
       { name = "ip", value = address },
@@ -1363,8 +1314,8 @@ local class Client is Types.Source
     }
   end
 
-  --- The peers Taildrop can send a file to ([`Client.send_file`]), by
-  --- node name. A node the daemon may not send files from lists none.
+  --- Returns the peers that Taildrop can send a file to ([`Client.send_file`]), sorted by node name. Returns an empty
+  --- list if the daemon is not allowed to send files from this node.
   function file_targets(self): ({FileTarget}) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/file-targets")
     local text = answer.body
@@ -1384,11 +1335,9 @@ local class Client is Types.Source
     return targets
   end
 
-  --- Sends `size` bytes of `body` to the node whose stable id is `to`
-  --- ([`FileTarget.node`]), as the file `name`, with Taildrop: the peer
-  --- keeps it until its user takes it. The bytes stream as `body` reads
-  --- them, so a file need not fit in memory, and `body` must hold `size`
-  --- bytes exactly. True once the peer has it all.
+  --- Sends `size` bytes of `body` as the file `name` to the node with stable ID `to` ([`FileTarget.node`]) using
+  --- Taildrop. The peer keeps the file until its user takes it. Bytes stream from `body` so the file need not fit in
+  --- memory, and `body` must provide `size` bytes exactly. Returns true once the peer receives all bytes.
   ---
   ---     local size = assert(Fs.stat("report.pdf")).size
   ---     local file = assert(Stream.open("report.pdf"))
@@ -1414,9 +1363,8 @@ local class Client is Types.Source
     return true
   end
 
-  --- The files sent to this node that wait to be taken, received whole,
-  --- by name. With `opts.wait_ns`, a call that finds none waits that
-  --- long for one to arrive.
+  --- Returns the complete files waiting to be taken on this node, sorted by name. With `opts.wait_ns`, waits up to
+  --- that long for a file to arrive if none are waiting.
   function waiting_files(self, opts?: WaitingOptions): ({WaitingFile}) | (nil, Failure)
     local o: WaitingOptions = opts or {}
     local wait = o.wait_ns or 0
@@ -1442,9 +1390,8 @@ local class Client is Types.Source
     return files
   end
 
-  --- The bytes of the waiting file `name`, read as they arrive: the
-  --- reader holds a connection to the daemon until it is closed. The
-  --- file waits on until [`Client.delete_file`].
+  --- Opens the waiting file `name` and returns a reader that streams its bytes as they arrive. The reader holds a
+  --- connection to the daemon until closed. The file remains on the daemon until removed with [`Client.delete_file`].
   ---
   ---     local file <close> = assert(ts:open_file("report.pdf"))
   ---     local out = assert(Stream.create("report.pdf"))
@@ -1483,9 +1430,8 @@ local class Client is Types.Source
     return true
   end
 
-  --- The daemon's events as they happen (the IPN bus), first those
-  --- `opts` asks for. A stream that is open holds a connection to the
-  --- daemon; a daemon that restarts ends it.
+  --- Streams the daemon's events (the IPN bus) as they happen, starting with any initial events requested in `opts`.
+  --- An open stream holds a connection to the daemon and ends if the daemon restarts.
   ---
   ---     local events <close> = assert(ts:watch())
   ---     while true do
@@ -1504,17 +1450,13 @@ local class Client is Types.Source
     return events
   end
 
-  --- Puts up `spec` through the daemon's Serve, and Funnel where it
-  --- asks for that: the daemon terminates TLS with the node's `ts.net`
-  --- certificate and passes each request on. The configuration is the
-  --- program's own, filed in the daemon as a foreground one (as
-  --- `tailscale serve` without `--bg` files its own) under a stream of
-  --- [`Client.watch`] that the result holds. The daemon drops it when
-  --- that stream ends, which [`Serving.close`] does, and so does the
-  --- program's exit, however it ends; it never changes what the node
-  --- serves for others, and fails where they already serve its port. A
-  --- daemon that restarts drops it too, and the program is not told.
-  --- Raises on a spec it cannot file, before it asks the daemon.
+  --- Publishes `spec` through the daemon's Serve, and Funnel if requested. The daemon terminates TLS with the node's
+  --- `ts.net` certificate and forwards each request. The configuration belongs to this program and is filed in the
+  --- foreground (like `tailscale serve` without `--bg`) under a [`Client.watch`] stream held by the result. The
+  --- daemon drops the configuration when that stream ends, either through [`Serving.close`] or when the program exits
+  --- for any reason. This call never changes what the node serves for others, and fails if another configuration
+  --- already uses its port. A daemon restart also drops the configuration without notifying the program. Raises on an
+  --- invalid `spec` before contacting the daemon.
   ---
   ---     local served <close> = assert(ts:serve({ proxy = "http://127.0.0.1:8080", funnel = true }))
   ---     print(served.url) -- https://box.tail1234.ts.net/
@@ -1634,33 +1576,28 @@ local record Tailscale
     port?: integer
     --- The token that port asks for, the same-user proof.
     token?: string
-    --- True to refuse, at each call, a daemon whose listener is neither
-    --- root's nor this user's, before anything is sent to it. Without
-    --- `socket` or `port`, [`Tailscale.connect`] checks what it finds
-    --- itself where another local user could listen first: an App Store
-    --- app's proof port must be this user's, the standalone app's root's,
-    --- and a socket under /tmp root's or this user's.
+    --- If true, each call refuses a daemon whose listener belongs to neither root nor this user, before sending
+    --- anything. Without `socket` or `port`, [`Tailscale.connect`] checks what it finds whenever another local user
+    --- could listen first. An App Store app's proof port must belong to this user, and the standalone app's must
+    --- belong to root. A socket under /tmp must belong to root or this user.
     owned?: boolean
-    --- How long a call may take, in nanoseconds; 10 seconds by default.
-    --- [`Client.watch`] takes it to connect and send, and no limit after.
+    --- How long a call may take, in nanoseconds. The default is 10 seconds. [`Client.watch`] uses it to connect and
+    --- send, with no limit after.
     timeout_ns?: integer
   end
 end
 
---- Whether `name` may be the name of a file sent with Taildrop: one
---- path element, not `.` or `..`, with no control byte or backslash, and
---- not ending in `.partial` or `.deleted`. [`Client.send_file`] refuses
---- any other, as [`Client.waiting_files`] does one the daemon lists.
+--- Returns whether `name` is valid for a file sent with Taildrop: one path element, not `.` or `..`, with no control
+--- byte or backslash, and not ending in `.partial` or `.deleted`. [`Client.send_file`] refuses any other name, and
+--- [`Client.waiting_files`] refuses any other name the daemon lists.
 function Tailscale.file_name_ok(name: string): boolean
   return file_name_ok(name)
 end
 
---- `who` as one line of JSON in the daemon's own form, which
---- [`Tailscale.whois_decode`] reads back: how a process that holds the
---- tailnet tells another, a sandboxed child, who a peer is
---- ([`cosmic.net.passage`]). `own` is not carried: a whois of this node
---- itself names no peer, so send none. Nor is `self_key`, since what
---- reads it asks no daemon.
+--- Returns `who` as one line of JSON in the daemon's format, which [`Tailscale.whois_decode`] reads back. A process
+--- with tailnet access uses this to tell another process, such as a sandboxed child, who a peer is
+--- ([`cosmic.net.passage`]). `own` is omitted because a whois of this node itself is not a peer, so do not send one.
+--- `self_key` is also omitted because the reader does not query a daemon.
 function Tailscale.whois_encode(who: WhoIs): string
   local node, user = who.node, who.user
   local caps: mut {string: Json.Value} = {}
@@ -1687,9 +1624,8 @@ function Tailscale.whois_encode(who: WhoIs): string
   }))
 end
 
---- The whois `text` holds, as [`Tailscale.whois_encode`] writes it and
---- the daemon answers it, its `own` false; nil and why where it holds
---- none.
+--- Returns the whois decoded from `text`, in the format [`Tailscale.whois_encode`] writes and the daemon returns,
+--- with `own` set to false. Returns nil and a failure if `text` is invalid.
 function Tailscale.whois_decode(text: string): (WhoIs) | (nil, Failure)
   local wire, bad = WHOIS:decode_into(text, { null_value = Json.null })
   if wire == nil then return nil, Failure.new("tailscale: whois: " .. tostring(bad)) end
@@ -1702,11 +1638,10 @@ local record Proof
   held: boolean
 end
 
---- `port` of 127.0.0.1 as a proof, where something listens there, and
---- whether `owner` (the app's user) listens: a proof file outlives the
---- app that wrote it, until the app starts again, and another local user
---- may bind its port meanwhile. Each call checks the listener again
---- ([`dialed`]), since it may change between calls.
+--- Returns a proof for `port` on 127.0.0.1 if something is listening there, recording whether `owner` (the app's
+--- user) holds the port. A proof file outlives the app that wrote it until the app starts again, so another local
+--- user may bind the port meanwhile. Each call checks the listener again ([`dialed`]) because it may change between
+--- calls.
 local function listening(port: integer, token: string, owner: integer, app: boolean): Proof?
   if port < 1 or port > 65535 then return nil end
   local via = Net.tcp("127.0.0.1", port)
@@ -1719,9 +1654,9 @@ local function listening(port: integer, token: string, owner: integer, app: bool
   return { endpoint = endpoint, held = conn ~= nil }
 end
 
---- The same-user proof of macOS's standalone app, which its system
---- extension writes under /Library/Tailscale: `ipnport`, a link whose
---- target is the port, and `sameuserproof-<port>`, the token.
+--- Returns the same-user proof for macOS's standalone app. Its system extension writes two files under
+--- /Library/Tailscale: `ipnport`, a symlink whose target is the port, and `sameuserproof-<port>`, which holds the
+--- token.
 local function macsys_proof(): Proof?
   local port_text, _ = Fs.readlink("/Library/Tailscale/ipnport")
   local port = math.tointeger(tonumber(port_text or ""))
@@ -1734,10 +1669,9 @@ local function macsys_proof(): Proof?
   return listening(port, token, 0, true)
 end
 
---- The same-user proof of macOS's App Store app: a file named
---- `sameuserproof-<port>-<token>` in the app's group container, which
---- only the user who runs the app can list. The first whose port is
---- listening wins.
+--- Returns the same-user proof for macOS's App Store app from a file named `sameuserproof-<port>-<token>` in the
+--- app's group container, which only the user who runs the app can list. The first proof whose port is listening
+--- wins.
 local function app_store_proof(): Proof?
   local home = Env.get("HOME")
   if home == nil or home == "" then return nil end
@@ -1749,7 +1683,7 @@ local function app_store_proof(): Proof?
     sorted[#sorted + 1] = name
   end
   table.sort(sorted)
-  -- A proof whose port another user holds, kept should none be held.
+  -- A proof whose port another user holds, kept if no held proof is found.
   local refused: Proof? = nil
   for _, name in ipairs(sorted) do
     if name:sub(-#"io.tailscale.ipn.macos") == "io.tailscale.ipn.macos" then
@@ -1769,27 +1703,25 @@ local function app_store_proof(): Proof?
   return refused
 end
 
---- Whether `path` is no link, and owned by root or this process's user.
+--- Returns whether `path` is not a link and is owned by root or this process's user.
 local function owned(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind == "link" then return false end
   return st.uid == 0 or st.uid == sys.geteuid()
 end
 
---- Whether `path` is a directory, no link, that only root or this
---- process's user can write in: a socket file in one under /tmp (QNAP's)
---- is the daemon's, not one another user planted there first.
+--- Returns whether `path` is a directory, not a link, that only root or this process's user can write to. This
+--- ensures a socket file under /tmp (QNAP's) belongs to the daemon and was not planted by another user.
 local function owned_dir(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "dir" or not owned(path) then return false end
   return (st.mode & 0x12) == 0
 end
 
---- Where tailscaled listens by default under `root` ("" for /), looked
---- for as its `paths.DefaultTailscaledSocket` does: on a Synology (DSM
---- 7's, then 6's), QNAP or gokrazy, that system's socket file; then the
---- first of the platform's usual socket files that exists, else the
---- first, which a call then fails to reach, naming it.
+--- Returns the default tailscaled socket path under `root` ("" for /), matching `paths.DefaultTailscaledSocket`. On
+--- Synology (DSM 7, then DSM 6), QNAP, or gokrazy, it returns that system's socket path. Otherwise it returns the
+--- first usual platform socket that exists, or the first candidate if none exists (so a later call fails and names
+--- it).
 local function default_socket(darwin: boolean, root: string): string
   local function there(path: string): boolean
     local status, _ = Fs.status(root .. path)
@@ -1829,14 +1761,12 @@ local function on_darwin(): boolean
   return names ~= nil and names.sysname == "Darwin"
 end
 
---- The socket file [`Tailscale.connect`] takes where it is given none
---- and, on macOS, finds no app's proof: where tailscaled listens by
---- default here. On a Synology or gokrazy that system's; on a QNAP
---- `/tmp/tailscale/tailscaled.sock` only where that directory and socket
---- are root's (or this user's), no link, and no one else's to write in;
---- else `/var/run/tailscale/tailscaled.sock`, or `/run/tailscale/` where
---- only that exists. On macOS `/var/run/tailscaled.socket`. `root` looks
---- under another directory, as a test does: "" (the default) for `/`.
+--- Returns the default tailscaled socket path that [`Tailscale.connect`] uses when given no socket and, on macOS,
+--- when no app proof is found. On Synology or gokrazy, it returns that system's socket path. On QNAP, it returns
+--- `/tmp/tailscale/tailscaled.sock` only if that directory and socket are owned by root or this user, are not links,
+--- and cannot be written by anyone else. Otherwise it returns `/var/run/tailscale/tailscaled.sock`, or the path under
+--- `/run/tailscale/` if only that exists. On macOS, it returns `/var/run/tailscaled.socket`. `root` searches under
+--- another directory (useful in tests); the default is "" for `/`.
 function Tailscale.default_socket(root?: string): string
   return default_socket(on_darwin(), root or "")
 end
@@ -1851,22 +1781,20 @@ local function unix_endpoint(path: string, checked: boolean): Endpoint
   return { via = Net.unix(path), owners = root_or_me(checked) }
 end
 
---- A client of the machine's tailscaled. With no `opts` it takes, on
---- macOS, the app's same-user proof (the App Store app's, then the
---- standalone app's) and else the open-source daemon's socket; elsewhere
---- the socket [`Tailscale.default_socket`] names. An app proof is taken
---- only while its port listens, one whose port the app's own user holds
---- first (this user for the App Store app, root for the standalone one);
---- each call checks that again, as it does for a socket under /tmp, and
---- refuses another user's listener before it sends anything
---- ([`Tailscale.Daemon.owned`]). So under sudo the App Store app's proof
---- is refused. macOS 27 does not say who holds a port: there the
---- standalone app's proof is taken while the system extension that wrote
---- it runs, and any other port that is checked is refused. `opts.socket` names the socket instead, and `opts.port`
---- a port of 127.0.0.1, with `opts.token` its proof. No connection is
---- kept open: a daemon that is not there fails the first call.
---- Raises on options of the wrong shape: both `socket` and `port`, a
---- `token` without `port`, or a port or timeout out of range.
+--- Returns a client for the machine's tailscaled. With no `opts`, on macOS it uses the app's same-user proof (App
+--- Store first, then standalone), or else the open-source daemon's socket. Elsewhere it uses the socket from
+--- [`Tailscale.default_socket`].
+---
+--- An app proof is used only while its port is listening. A proof whose port is held by the app's own user comes
+--- first (this user for the App Store app, root for the standalone app). Each call checks the owner again, as it does
+--- for a socket under /tmp, and refuses another user's listener before sending anything ([`Tailscale.Daemon.owned`]).
+--- Because of this, under sudo the App Store app's proof is refused. macOS 27 does not report who holds a port.
+--- There, the standalone app's proof is used while the system extension that wrote it is running, and any other
+--- checked port is refused.
+---
+--- `opts.socket` selects the socket path instead. `opts.port` selects a port on 127.0.0.1, with `opts.token` as its
+--- proof. No connection is kept open, so a missing daemon fails the first call. Raises on invalid options: both
+--- `socket` and `port`, a `token` without `port`, or a port or timeout out of range.
 ---
 ---     local ts = assert(Tailscale.connect({ socket = "/tmp/ts/tailscaled.sock" }))
 function Tailscale.connect(opts?: Tailscale.Daemon): (Client) | (nil, Failure)
@@ -1888,8 +1816,8 @@ function Tailscale.connect(opts?: Tailscale.Daemon): (Client) | (nil, Failure)
     endpoint = { via = Net.tcp("127.0.0.1", port), token = o.token, owners = root_or_me(o.owned == true) }
   else
     local darwin = on_darwin()
-    -- A proof whose port the app's user holds wins; else one whose port
-    -- another holds, so each call fails saying so; else the socket.
+    -- Prefer a proof whose port the app's user holds. Otherwise keep a proof held by another user so each call fails
+    -- with that reason, or fall back to the socket.
     local store = if darwin then app_store_proof() else nil end
     local macsys = if darwin then macsys_proof() else nil end
     local proof: Proof? = store or macsys

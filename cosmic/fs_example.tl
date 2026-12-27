@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.fs`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.fs`], shown by `cosmic docs` under each symbol and run by `cosmic test` like any
+--- other test. See the `examples` table in doc/design.md.
 
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -30,8 +29,7 @@ function Example.read()
   assert(Fs.remove_tree(dir))
 end
 
---- A file too large to hold is read in pieces: `read` gives the next
---- bytes, and `false` at the end.
+--- A file too large to hold is read in pieces: `read` returns the next bytes, and `false` at the end.
 function Example.open_read()
   local dir = assert(Fs.mkdtemp("cosmic-fs-example-"))
   local path = dir .. "/note"
@@ -103,10 +101,9 @@ function Example.chmod()
   assert(Fs.remove_tree(dir))
 end
 
---- A file written under a temporary name and renamed onto its path
---- when `close` succeeds, so a reader never sees half of it: `abort`
---- (or a failure) leaves the path as it was. `sync` first makes the
---- bytes durable before the rename can reach the disk.
+--- Writes a file under a temporary name and renames it onto its path when `close` succeeds, so a reader never sees
+--- half of it. `abort` or a failure leaves the path unchanged. Calling `sync` first makes the bytes durable before
+--- the rename reaches disk.
 function Example.create()
   local dir = assert(Fs.mkdtemp("cosmic-fs-example-"))
   local path = dir .. "/record"
@@ -170,10 +167,9 @@ function Example.scratch()
   assert(Fs.remove_tree(parent))
 end
 
---- Where a program keeps its data, and its cache: a directory named for
---- it under `XDG_DATA_HOME` (`~/.local/share`) and under `XDG_CACHE_HOME`
---- (`~/.cache`), each made 0700 and refused where another user could
---- have put what it holds. `environment` stands in for the process's own.
+--- Returns a program's data directory under `XDG_DATA_HOME` (`~/.local/share`) and cache directory under
+--- `XDG_CACHE_HOME` (`~/.cache`). Each directory is created with mode 0700 and refused if another user could have
+--- placed its contents. `environment` overrides the process environment.
 function Example.data_dir()
   local home = assert(Fs.mkdtemp("cosmic-fs-example-"))
   local data = assert(Fs.data_dir("ledger", { environment = { HOME = home } }))

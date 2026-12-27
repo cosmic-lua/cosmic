@@ -1,27 +1,27 @@
---- A cosmic machine: programs that a client starts and speaks with by messages, wherever the machine runs. This is the
---- kernel of one. [`Machine.serve`] reads requests from one stream and writes what happens to another, a JSON object a
---- line, so a client needs no more than a pipe: the program `cosmic machine` has its standard streams for them, in a web
---- page as in a terminal.
+--- A cosmic machine runs programs that a client starts and speaks with by messages, wherever the machine runs. This
+--- module is the kernel of one. [`Machine.serve`] reads requests from one stream and writes events to another, one
+--- JSON object per line, so a client needs only a pipe. The program `cosmic machine` uses its standard streams for
+--- them, in a web page as in a terminal.
 ---
---- A program is `cosmic` with words: `{"check", "a.tl"}` or `{"sh", "-i"}`, a shell, which starts others by itself. The
---- client names each by an `id` of its own, and may use the name again once that one has ended.
+--- A program is `cosmic` with words, such as `{"check", "a.tl"}` or `{"sh", "-i"}` for a shell that starts other
+--- programs itself. The client gives each program an `id`, and may reuse that `id` once the program has ended.
 ---
---- A request ([`Machine.Request`]) has the `id` and one thing to do:
+--- A request ([`Machine.Request`]) has the `id` and one action:
 ---
 ---     {"id": "1", "start": {"words": ["sh", "-i"], "terminal": true}}
 ---     {"id": "1", "input": "bHMK"}
 ---     {"id": "1", "signal": 2}
 ---     {"id": "1", "eof": true}
 ---
---- and an event ([`Machine.Event`]) has the `id` and one thing that happened, the last of a program its `exit`:
+--- and an event ([`Machine.Event`]) has the `id` and one thing that happened, ending with the program's `exit`:
 ---
 ---     {"id": "1", "output": "YS50bAo=", "fd": 1}
 ---     {"id": "1", "exit": 0}
 ---     {"id": "1", "error": "start names no program"}
 ---
---- Bytes are base64, as a program may write any. The programs run in the directory of the machine and with its
---- environment. All of them end with it, but for what a shell of this computer left in the background, and it ends where
---- its requests do.
+--- Bytes are base64-encoded, because a program may write any byte. Programs run in the machine's directory and with
+--- its environment. The machine ends when its request stream ends. All running programs end with the machine, except
+--- processes left in the background by a shell on this computer.
 
 local Channel = require("cosmic.channel")
 local Child = require("cosmic.child")
@@ -48,8 +48,8 @@ local record Machine
     terminal?: boolean
   end
 
-  --- What a client asks of the program `id`: one of the other fields is there. What is asked of a program that has
-  --- ended is passed over, as the client may not have heard of that yet.
+  --- What a client asks of the program `id`; one of the other fields is set. Requests for a program that has ended
+  --- are ignored, because the client may not know it has ended yet.
   record Request
     --- The client's name for the program.
     id: string
@@ -59,7 +59,7 @@ local record Machine
     input?: string
     --- Ends its standard input.
     eof?: boolean
-    --- The number of a signal to send it, and what it runs in the foreground: 2 for Ctrl-C.
+    --- The number of a signal to send to the program and its foreground process, such as 2 for Ctrl-C.
     signal?: integer
   end
 
@@ -71,32 +71,35 @@ local record Machine
     output?: string
     --- Where it wrote them: 1 for the standard output, 2 for the standard error.
     fd?: integer
-    --- It has ended, with this status; 128 and the number of the signal that ended it.
+    --- The exit status when the program ends, or 128 plus the number of the signal that ended it.
     exit?: integer
-    --- Why a request was refused. Where that was a start, the `exit` of the program follows, but for one whose `id` runs.
+    --- Why a request was refused. When a start request is refused, the program's `exit` follows, except when a
+    --- program with that `id` is already running.
     error?: string
   end
 end
 
 local REQUEST <const> = Shape.record_of("Machine.Request")
 
---- How many bytes of a program wait for a client that does not read, at each output, beside what is on its way: a program
---- that floods it is held back, and a signal shows soon.
+--- Maximum bytes buffered per output for a client that stops reading, beyond what is already in flight. This holds
+--- back a flooding program so a signal takes effect soon.
 local AHEAD <const> = 1 << 16
 
---- The status of a program that could not be started, as a shell has it.
+--- The exit status of a program that cannot start, as in a shell.
 local CANNOT_START <const> = 126
 
---- A program that runs.
+--- A running program.
 local record Running
   child: Child.Handle
-  --- What it is still to read. It holds all that comes, so that a signal passes a program that does not read.
+  --- Input waiting for the program to read. It buffers all incoming data so a signal still reaches a program that
+  --- does not read.
   input: Channel.Queue<string>
-  --- What tells of it, to its end.
+  --- The task that reports the program's events until it ends.
   mut telling?: Poll.Task
 end
 
---- What `asks` answers, with what it raises as a failure too: a client's mistake ends no machine.
+--- Calls `asks` and returns its result, turning any raised error into a failure so a client mistake does not stop the
+--- machine.
 local function tried(asks: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
   local troubles: mut {Failure} = {}
   local ran, raised = pcall(function()
@@ -111,21 +114,21 @@ end
 
 local class Kernel
   output: Stream.Writer
-  --- Held while a line goes out.
+  --- Held while writing an output line.
   turn: Poll.Lock
   running: mut {string: Running}
-  --- What tells of the last request that was refused, after those before it.
+  --- The task that reports the last refused request, after earlier ones.
   mut refusing?: Poll.Task
 
   function tell(self, event: Machine.Event)
     local text = assert(Json.encode_any(event))
     if self.turn:acquire() == nil then return end
     local _ <close> = Defer.new(function() self.turn:release() end)
-    -- A client that has gone ends the requests too.
+    -- A disconnected client ends the request stream too.
     local _, _ = self.output:write(text .. "\n")
   end
 
-  --- Tells what the program `id` writes to `fd`, to its end.
+  --- Reports everything program `id` writes to `fd` until the stream ends.
   function follow(self, id: string, fd: integer, stream: Stream.Reader)
     while true do
       local bytes = stream:read()
@@ -134,7 +137,7 @@ local class Kernel
     end
   end
 
-  --- Tells why a request was refused, with no wait: requests are read meanwhile.
+  --- Reports why a request was refused without blocking, so incoming requests keep being read.
   function refuse(self, id: string, why: Failure, exit?: integer)
     self.refusing = Poll.spawn(function()
       self:tell({ id = id, error = why.message })
@@ -162,7 +165,7 @@ local class Kernel
     return true
   end
 
-  --- Feeds the program, tells what it writes and at last how it ended.
+  --- Feeds input to the program, reports its output, and reports how it exits.
   function attend(self, id: string, one: Running)
     local child <close> = one.child
     local feeding = Poll.spawn(function()
@@ -215,7 +218,7 @@ local class Kernel
       if bytes == nil then return nil, why end
       if one ~= nil then local _, _ = one.input:send(bytes) end
     elseif signal ~= nil then
-      -- One that has just ended hears none.
+      -- A program that has just ended receives no signal.
       if one ~= nil then
         return tried(function(): (true) | (nil, Failure)
           local _, _ = one.child:stop(signal)
@@ -229,18 +232,19 @@ local class Kernel
   end
 end
 
---- Waits until `task`, where there is one, has ended.
+--- Waits until `task` ends, if it is not nil.
 local function ended(task?: Poll.Task)
   if task ~= nil then
     local _, _ = task:join()
   end
 end
 
---- Serves the machine to the client that writes requests to `input` and reads events from `output`, until `input` ends;
---- then ends what still runs, and returns once all is told. Nil and a [`Failure`] where `input` fails, as it does in a
---- task of [`Poll.run`] that is cancelled. A read of
---- `input` that finds nothing must wait by [`Poll.wait`], as one of a descriptor in non-blocking mode does: the programs
---- are heard meanwhile. So must a write to `output` that finds no room.
+--- Serves requests from `input` and writes events to `output` until `input` ends. It then stops all running programs
+--- and returns once every event is written. Returns nil and a [`Failure`] if `input` fails, such as when a
+--- [`Poll.run`] task is cancelled.
+---
+--- A read from `input` with no data ready must wait with [`Poll.wait`], as a non-blocking descriptor does, so running
+--- programs are read meanwhile. A write to `output` with no room must wait the same way.
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
