@@ -214,6 +214,9 @@ for windows and no table of keys: what you want to happen is Teal.
   letter is then named by its place on a US keyboard. Some keys the browser keeps,
   such as Cmd-T, and a site or a drawn page that you typed in last has them all.
 - `/dev/windows/ID/ctl` tells where a window is, and takes `place` and `front`.
+- `/dev/clipboard` is the clipboard of the person's computer. A text that is
+  written there is copied when the file is closed. A read gives
+  what they copied last.
 
 This one shares the desktop between the windows, side by side. The arrows left
 and right, with Ctrl and Option, go to the window at that side:
