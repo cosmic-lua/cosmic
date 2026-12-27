@@ -210,13 +210,22 @@ local function test_directories_that_lead_to_a_volume_and_links_of_the_disk(tmp:
     return volume_files.placeholder(empty.files.db, 1)
   end)
   local own <close> = assert(Volume.memory())
-  assert(own:mount(tmp .. "/ln/q"))
-  assert(Fs.write(tmp .. "/ln/q/new", "") and Fs.read(real .. "/q/new") == "")
   local before = assert(sys.getcwd())
+  assert(sys.chdir(tmp .. "/ln/q"))
+  assert(own:mount(tmp .. "/ln/q"))
+  assert(sys.getcwd() == real .. "/q")
+  assert(Fs.write("here", "") and Fs.read(real .. "/q/here") == "")
+  assert(Fs.write(tmp .. "/ln/q/new", "") and Fs.read(real .. "/q/new") == "")
   assert(sys.chdir(real .. "/link"))
   assert(sys.getcwd() == real .. "/link")
   assert(Fs.write("in/relative", "") and Fs.read(real .. "/link/in/relative") == "")
   assert(sys.chdir(before))
+  -- One that was given by two names is not lost to a third.
+  assert(Fs.mkdirs(real .. "/way"))
+  assert(Fs.symlink("way", real .. "/other"))
+  volume_calls.adopt(given.files, real .. "/way/v", real .. "/elsewhere/v")
+  local refused, why = own:mount(real .. "/other/v")
+  assert(not refused and why.errno == volume_files.EBUSY)
 end
 
 --- An output that a volume does not take is told.

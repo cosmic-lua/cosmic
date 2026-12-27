@@ -1549,17 +1549,22 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
     if mount.directory == clean and mount.files.locked then locked = mount.files end
   end
   for _, mount in ipairs(before) do
-    local here_too = mount.directory == clean or mount.resolved == clean or mount.resolved == whole
+    local here_too = mount.directory == clean or mount.resolved == clean or
+      mount.directory == whole or mount.resolved == whole
     if here_too and mount.files ~= locked and not mount.files.placeholder then
       return nil, refused(volume_files.EBUSY)
     end
   end
+  -- Who is in the one that goes is then in the new one.
+  local entered = false
   for _, mount in ipairs(before) do
     if mount.directory == clean or mount.directory == whole then
+      entered = entered or (inside ~= nil and inside!.mount.files == mount.files)
       local _ = VolumeCalls.unmount(mount.files, mount.directory)
     end
   end
   VolumeCalls.adopt(files, clean, whole)
+  if entered then local _, _, _ = calls_chdir(whole) end
   return true
 end
 
