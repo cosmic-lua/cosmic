@@ -83,8 +83,10 @@
 --- - `core.wasm`, the core, and `program.db`, the database it runs. Programs
 ---   of one cosmic have the same core, so a page loads it once for all.
 --- - `host.mjs`, the script that runs them in a web worker (its `Host`), and
----   `worker_http.mjs`, whose `Incoming` and `lines` read and write the
----   HTTP/1.1 of a program's connections.
+---   `worker_http.mjs`. The `fetched` of that one takes the program's https
+---   to the browser's `fetch`: `new Host({schemes: {tls: fetched}})`. A site
+---   answers it as it lets other pages read it (CORS). Its `Incoming` and
+---   `lines` read and write the HTTP/1.1 of a connection.
 --- - `launcher.bin`, all that lies before the database in the portable
 ---   program, for a page that gives its visitor the program as a file.
 ---
