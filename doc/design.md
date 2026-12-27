@@ -239,7 +239,10 @@ from an environment variable before its main module runs.
 
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
-the log and the journal, as it goes to disk, bound to its place.
+the log and the journal, as it goes to disk, bound to its place. A
+volume passes its key on and knows no more of it. A child gets the keys
+of its parent's volumes through a pipe, because others can read an
+environment.
 
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what
