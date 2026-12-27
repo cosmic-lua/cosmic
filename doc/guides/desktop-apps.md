@@ -278,7 +278,8 @@ the app spent in SQLite.
 
 `desktop.tl`, beside `apps`, is a program with no window. It starts with the
 desktop, and again when you save it, and may run for as long as the desktop is
-open. What it prints, and why it ended, is in the Log. There is no list of rules
+open. What it prints, and why it ended, is in the Log. One that does not check
+does not take the place of the one that runs. There is no list of rules
 for windows and no table of keys: what you want to happen is Teal.
 
 - `/dev/events` gives a line of JSON for each thing that happens. Its
