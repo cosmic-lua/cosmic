@@ -16,12 +16,14 @@
 
 /** How long a program that the page runs elsewhere may go on once nobody reads what it prints. */
 const UNREAD_MS = 1000;
-const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
+const E = {OK: 0, ADDRINUSE: 3, ADDRNOTAVAIL: 4, AGAIN: 6, BADF: 8, BUSY: 10, CANCELED: 11, CHILD: 12, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INTR: 27, INVAL: 28, IO: 29, ISDIR: 31, LOOP: 32, NOENT: 44,
   NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOEXEC: 45, ACCES: 2, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PERM: 63, PIPE: 64, ROFS: 69, SPIPE: 70, SRCH: 71, XDEV: 75};
 /** WASI's rights to a file, the most bytes a name may have, and the highest descriptor. */
 const READS = 2n, WRITES = 64n, ALLOCATES = 256n, SIZES = 1n << 22n, NAME_MOST = 255, DESCRIPTOR_MOST = 65535;
 const KIND = {device: 2, dir: 3, file: 4, stream: 6, link: 7};
 const LINKS_MOST = 40;
+/** SIGNAL_STAMP_UNIT of core/process.h. */
+const STAMP_UNIT = 64;
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
 const POLL_IN = 1, POLL_OUT = 2;
 // What WASI calls O_NONBLOCK; and the bit of a mode that says a named pipe (core/wasm/compat.h).
@@ -153,8 +155,9 @@ webSocket.direct = true; // a WebSocket follows no redirect
 
 /** One end of a pipe between two programs, closed with its last descriptor (`holders`): what is written to a pipe that none
  *  reads is refused, and what is read of one that none writes ends. A program that waits for room is told of none past
- *  `PIPE_MOST`, but a write is taken past it, up to `UNREAD_MOST`: most programs write with no wait, and their reader runs
- *  only while they wait. */
+ *  `PIPE_MOST`, and a write past it pauses the program until there is room, but for one that asked not to wait, which is
+ *  refused. Where the browser can pause none, the write is taken, up to `UNREAD_MOST`: most programs write with no wait, and
+ *  their reader runs only while they wait. */
 class PipeEnd {
   constructor(shared, pipe, side) { Object.assign(this, {shared, pipe, side, kind: 'stream', open: true, failed: 0, holders: 0}); }
   get unread() { return this.pipe.unread; }
@@ -1024,6 +1027,14 @@ export class Host {
     }
     return status;
   }
+  /** Hands `signal` to a guard of the program ([`cosmic.signal`]), or says that none holds it. `stamp` counts them as core/spawn.c does. */
+  guards(signal) {
+    if (!this.signals || ![1, 2, 15].includes(signal)) return false;
+    this.stamp = (Math.floor((this.stamp ?? 0) / STAMP_UNIT) + 1) * STAMP_UNIT + signal;
+    this.signals.push(new Uint8Array([signal]));
+    this.breaks('once');
+    return true;
+  }
   /** Ends the program where it waits, by the signal `signal`. */
   stop(signal) {
     this.stopped = Object.assign(new Exit(-1), {signal});
@@ -1171,11 +1182,20 @@ export class Host {
         if (all.length === 0) refuse(E.PERM);
         // Those a program ignores unless it asks for them: SIGCHLD, SIGCONT, SIGURG and SIGWINCH.
         if (signal !== 0 && ![17, 18, 23, 28].includes(signal)) for (const {host} of all) {
+          if (host?.guards(signal)) continue;
           if (host === this) throw Object.assign(new Exit(-1), {signal});
           host?.stop(signal);
         }
         return says('');
       }
+      // The signals that a guard of the program holds, while this is open: a byte wakes who waits, and `stamp` says what came.
+      case 'signals': {
+        const signals = this.signals = new Stream(this);
+        signals.open = true;
+        signals.close = () => { if (this.signals === signals) this.signals = null; };
+        return signals;
+      }
+      case 'stamp': return says(String(this.stamp ?? 0));
       case 'pipe': {
         if (words[0] === 'writer') {
           const pipe = shared.pipe ?? refuse(E.INVAL);
@@ -1219,6 +1239,8 @@ export class Host {
     const view = this.view, fds = view.getUint32(record, true), count = view.getUint32(record + 4, true);
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
+    // A signal that a guard holds ends a wait for descriptors, as poll(2)'s, and no sleep, which has none.
+    const came = this.stamp, woken = () => fds !== 0 && this.stamp !== came;
     const until = timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6;
     // What cannot be written or made now is refused where the program next asks for it.
     for (const {store} of this.mounts) {
@@ -1226,7 +1248,7 @@ export class Host {
     }
     await turn();
     for (;;) {
-      if (this.stopped || moved() || this.ready(list)) return;
+      if (this.stopped || moved() || woken() || this.ready(list)) return;
       let left = until - performance.now();
       if (left <= 0) return;
       // Nothing tells of a socket that has sent its bytes, so that is asked for.
@@ -1249,11 +1271,12 @@ export class Host {
     while (!this.stopped && !this.broken && !ready()) await new Promise(resolve => { this.wake = resolve; });
     this.wake = null; this.pausing = false;
     if (this.stopped) throw this.stopped;
+    if (this.broken === 'once') { this.broken = false; refuse(E.CANCELED); }
     if (this.broken) refuse(E.CANCELED);
   }
   /** Has the call that the program is paused in fail, as for a Ctrl-C, which the program itself cannot hear then, and those
-   *  that it makes before it waits in `Poll` again, where it hears it. */
-  breaks() { if (!this.pausing) return; this.broken = true; this.wake?.(); }
+   *  that it makes before it waits in `Poll` again, where it hears it: with `how` 'once' that call alone. */
+  breaks(how = true) { if (!this.pausing) return; this.broken = how; this.wake?.(); }
   /** Puts a file at `path` that the page answers, where the browser can pause a program: each opening of it opens the stream
    *  `url`, with `?r`, `?w` or `?rw` for what it is opened for. A read waits for bytes, and a write until `unsent()` of the
    *  handler is 0, of which the page tells by `shared.changed()`. One that `lingers`, whose bytes may be long in coming, is told
@@ -1465,7 +1488,7 @@ export class Host {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         this.bytes(at, 24).fill(0);
         this.view.setUint8(at, KIND[open.kind]);
-        this.view.setUint16(at + 2, open.kind === 'stream' && !open.offered ? NONBLOCK : open.flags ?? 0, true);
+        this.view.setUint16(at + 2, open.kind === 'stream' && !open.offered && !open.side ? NONBLOCK : open.flags ?? 0, true);
         // No seek or tell of a device, which is how wasi-libc knows a terminal.
         u64(at + 8, open.kind === 'device' && open.number ? 0x1fffffdb : 0x1fffffff);
         u64(at + 16, 0x1fffffff);
@@ -1508,7 +1531,12 @@ export class Host {
       fd_write: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, this.parts(list, count, part => { if (open.number) this.out(open.number, part.slice()); return part.length; }));
-        if (open.kind === 'stream') u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        const write = () => u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
+        if (open.side === 'writer' && !open.writable()) {
+          if (open.flags & NONBLOCK) refuse(E.AGAIN);
+          if (Host.PAUSES) return this.paused(() => open.writable()).then(write, error => { throw error.errno ? new Refusal(E.INTR) : error; });
+        }
+        if (open.kind === 'stream') write();
         if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
         if (open.kind === 'stream') return;
         const {node} = this.file(fd, WRITES);

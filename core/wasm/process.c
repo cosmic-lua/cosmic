@@ -3,8 +3,8 @@
  * runs a program of its own (core/wasm/host.mjs). WASI has no such calls, and
  * an import of our own would shut the module out of every other host, so each
  * is a file the host has at /dev/process/: a host with none refuses with
- * ENOSYS. A child runs while its parent waits, so no signal reaches one in
- * the middle of its work, and it runs in this program's own user. The host
+ * ENOSYS. One runs while the others wait, so a signal reaches a program
+ * where it waits, and it runs in this program's own user. The host
  * holds it to a sandbox's `page`; any other sandbox, credentials and a
  * terminal are refused. */
 
@@ -38,7 +38,7 @@ static int ask (const char *what, int flags) {
     errno = ENAMETOOLONG;
     return -1;
   }
-  int fd = (open)(path, flags);
+  int fd = (open)(path, flags, 0);
   if (fd < 0 && errno == ENOENT) errno = ENOSYS;
   return fd;
 }
@@ -100,6 +100,20 @@ int fchmodat (int dir, const char *name, mode_t mode, int flags) {
   if (result != 0) close(fd);
   errno = number;
   return result;
+}
+
+int cosmic_wasm_signals (void) {
+  int before = errno, fd = ask("signals", O_RDONLY | O_NONBLOCK);
+  errno = before;
+  return fd;
+}
+
+long long cosmic_wasm_signal_stamp (void) {
+  int before = errno;
+  char text[32];
+  long long stamp = answer(ask("stamp", O_RDONLY), text, sizeof text) > 0 ? atoll(text) : 0;
+  errno = before;
+  return stamp;
 }
 
 /* This instance's number among its host's; 1 where the host has none. */
@@ -323,8 +337,8 @@ int cosmic_sys_kill (lua_State *L) {
   lua_Integer pid = luaL_checkinteger(L, 1), number = luaL_checkinteger(L, 2);
   if (pid == 0 || pid < -INT_MAX || pid > INT_MAX) return luaL_argerror(L, 1, "pid is out of range");
   if (number < 0 || number > 64) return luaL_argerror(L, 2, "signal is out of range");
-  /* A signal this process waits for would not reach it, but end it. */
-  if (pid == getpid() && number != 0 && cosmic_wasm_signal_wanted((int)number)) return cosmic_fail_effect(L, ENOSYS);
+  /* A signal this process watches would not reach it, but end it. */
+  if (pid == getpid() && cosmic_wasm_signal_watched((int)number)) return cosmic_fail_effect(L, ENOSYS);
   char what[64];
   snprintf(what, sizeof what, "kill:%lld:%lld", (long long)pid, (long long)number);
   if (tell(what) != 0) return cosmic_fail_effect(L, errno == ENOSYS ? ESRCH : errno);
