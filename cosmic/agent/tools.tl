@@ -926,11 +926,12 @@ function Tools.unknown(tools: {Tools.Tool}, name: string): string
 end
 
 --- What the first of `tools` named `name` answers for `input` in `context`; a name none of them has is an
---- error result that lists the names offered ([`Tools.unknown`]).
+--- error result that lists the names offered ([`Tools.unknown`]), and what a tool raises is one too.
 function Tools.dispatch(tools: {Tools.Tool}, name: string, input: Tools.Object, context: Tools.Context): Tools.Result
   local t = Tools.find(tools, name)
   if t == nil then return fail(Tools.unknown(tools, name)) end
-  return t.run(input, context)
+  local ran, result = pcall(t.run, input, context)
+  return if ran then result else fail(name .. " raised: " .. tostring(result)) end
 end
 
 --- Runs the tool of [`Tools.all`] named `name` on `input` in `context`;

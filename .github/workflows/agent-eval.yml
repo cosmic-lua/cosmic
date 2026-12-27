@@ -94,9 +94,11 @@
 
         {uses: "./.github/actions/cosmic-driver"},
 
+        # The first run of bin/cosmic boots the tool (eval/steps.tl). A runner's
+        # steps run with umask 0, which it refuses for its build directory.
         {
           name: "build the tool and lay the fixture",
-          run: "sh .github/scripts/agent-eval.sh prepare",
+          run: "umask 022 && bin/cosmic eval/steps.tl prepare",
         },
 
         # `exec`, here and below: a cancel or a limit signals the step's
@@ -104,7 +106,7 @@
         {
           name: "run the round",
           "timeout-minutes": 75,
-          run: "exec cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh round",
+          run: "umask 022 && exec cosmic-ci identity-run -- bin/cosmic eval/steps.tl round",
           env: {
             EVAL_TASKS: "${{ inputs.tasks }}",
             EVAL_REPS: "${{ inputs.reps }}",
@@ -114,7 +116,7 @@
         {
           name: "record the guide's transcripts",
           "timeout-minutes": 15,
-          run: "exec cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh guide",
+          run: "umask 022 && exec cosmic-ci identity-run -- bin/cosmic eval/steps.tl guide",
         },
 
         # Whatever the steps above came to, a cancel and a limit reached
@@ -122,7 +124,8 @@
         {
           name: "gather the results",
           if: "always()",
-          run: "sh .github/scripts/agent-eval.sh gather",
+          env: {COSMIC_AUTO_BOOT: "0"}, # where the boot failed, there is nothing to gather
+          run: "umask 022 && bin/cosmic eval/steps.tl gather",
         },
 
         {
@@ -197,24 +200,27 @@
           },
         },
 
+        # The boot takes the compiles restored above. The round does not name
+        # them: its runs are to compile what they change.
         {
           name: "lay the tasks and prove their graders",
           id: "prepare",
           "timeout-minutes": 60,
-          run: "sh .github/scripts/agent-eval.sh tree-prepare",
+          run: "umask 022 && mkdir -p -m 0700 \"$RUNNER_TEMP/build-cache\" && COSMIC_BUILD_CACHE=\"$RUNNER_TEMP/build-cache/cache.db\" bin/cosmic eval/steps.tl tree-prepare",
         },
 
         {
           name: "run the round",
           if: "steps.prepare.outputs.idle != 'true'",
           "timeout-minutes": 280,
-          run: "exec cosmic-ci identity-run -- bin/cosmic eval/signer.tl -- sh .github/scripts/agent-eval.sh tree-round",
+          run: "umask 022 && exec cosmic-ci identity-run -- bin/cosmic eval/signer.tl -- bin/cosmic eval/steps.tl tree-round",
         },
 
         {
           name: "gather the results",
           if: "always()",
-          run: "sh .github/scripts/agent-eval.sh tree-gather",
+          env: {COSMIC_AUTO_BOOT: "0"},
+          run: "umask 022 && bin/cosmic eval/steps.tl tree-gather",
         },
 
         {

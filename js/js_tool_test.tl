@@ -90,6 +90,32 @@ local function test_an_object_is_also_its_interfaces_and_the_same_name_in_two_mo
   assert(times == 1)
 end
 
+local function test_a_module_that_waits_gives_promises_and_takes_functions_that_do()
+  local pages = Page.write(Types.read({ "cosmic.http", "cosmic.net", "cosmic.stream", "cosmic.tailnet" }, Types.TYPES))
+  local http, stream, tailnet = pages["http"], pages["stream"], pages["tailnet"]
+  assert(http ~= nil and stream ~= nil and tailnet ~= nil)
+  holds(http.types, "fetch(url: Data, opts?: Http.FetchOptions): Promise<Http.Reply>;")
+  holds(http.types, "dial?: (host: string, port: number) => Net.Conn | Promise<Net.Conn>;")
+  -- It is a reader to cosmic, but its `read` is no reader's to TypeScript.
+  holds(http.types, "interface Response extends AsyncDisposable {")
+  holds(http.js, "static is = [\"Http.Response\", \"Stream.Reader\"];")
+  holds(tailnet.types, "\"new\"(opts: Tailnet.Options): Promise<Tailnet.Node>;")
+  holds(tailnet.types, "dial(host: Data, port: number | bigint, opts?: Netstack.DialOptions): Promise<Net.Conn>;")
+  holds(tailnet.js, "class Tailnet_Node extends Waiting {")
+  holds(stream.types, "read(max_bytes?: number | bigint): Uint8Array | null;")
+end
+
+local function test_a_field_that_may_change_is_set_and_records_are_told_apart_by_their_kind()
+  local agent = Page.write(Types.read(Types.MODULES, Types.TYPES))["agent"]
+  assert(agent ~= nil)
+  holds(agent.types, "get model(): string;")
+  holds(agent.types, "set model(value: Data);")
+  holds(agent.types, "set on(value: ((event: Agent.Event) => void | Promise<void>) | null);")
+  holds(agent.types, "provider?: Provider.Provider;")
+  -- Its methods are fields too, and stay.
+  assert(agent.types:find("set prompt(", 1, true) == nil)
+end
+
 local function test_what_a_doc_calls_internal_does_not_cross()
   local library = Types.read({ "cosmic.key" })
   local names: mut {string} = {}
@@ -114,8 +140,8 @@ local function test_what_cannot_cross_is_left_out_with_a_reason()
 end
 
 local function test_the_glue_of_every_module_passes_the_checker(tmp: string)
-  local library = Types.read(Types.MODULES)
-  assert(#library.modules == #Types.MODULES)
+  local library = Types.read(Types.MODULES, Types.TYPES)
+  assert(#library.modules == #Types.MODULES + #Types.TYPES)
   local files: mut {string: string} = {}
   for _, path in ipairs(Glue.TAKES) do
     files[path] = assert(Fs.read(path))

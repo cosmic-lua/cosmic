@@ -418,7 +418,7 @@
           run: "cosmic-ci merge-base",
         },
         # The C of the core's Wuffs parsers, where the commit changed one, its
-        # C or the pin of Wuffs since that base, is what the compiler makes
+        # C or what makes it since that base, is what the compiler makes
         # (doc/c.md). Here, on the host, whose image has the Go that needs;
         # no build runs the compiler.
         {
@@ -427,7 +427,7 @@
           "working-directory": ".",
           shell: "sh",
           env: {BASE: "${{ steps.merge-base.outputs.sha }}"},
-          run: "sh .github/scripts/wuffs-parsers.sh \"$BASE\"",
+          run: "bin/wuffs-parsers --check \"$BASE\"",
         },
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
