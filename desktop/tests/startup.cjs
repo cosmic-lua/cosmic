@@ -42,4 +42,6 @@ await p.evaluate(()=>tab.kernel.remove('desktop.tl'));await until(runs,0);await 
 // From the shell they are held as long as the file is open.
 await t.run('echo alt+j > /dev/keys');await p.keyboard.press('Alt+j');await p.waitForTimeout(200);assert.equal((await told()).length,count);
 assert.match(await t.run('echo alt+nothing > /dev/keys'),/is no key/);assert.match(await t.run('cat /dev/keys'),/only written/);
+// A task goes on while another reads the events.
+await file('desktop.tl','local Clock = require("cosmic.clock")\nlocal Fs = require("cosmic.fs")\nlocal Poll = require("cosmic.poll")\nPoll.run(function()\n  Poll.spawn(function() for i = 1, 3 do print("tick", i) Clock.sleep(Clock.ms(100))! end end)\n  local events <close> = Fs.open_read("/dev/events")!\n  while events:read(1000)! ~= false do end\nend)\n');await until(async()=>(await log('tick')).length,3);
 await t.ctx.close();console.log('ok');})().catch(e=>{console.log('FAIL',e);process.exit(1);});
