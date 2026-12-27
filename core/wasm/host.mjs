@@ -246,8 +246,127 @@ export class Policy {
   }
 }
 
+/** What each call is given, for a program in a worker of its own: `n` a number and `N` one of 64 bits; `s` the place and length of bytes that
+ *  go in, and `b` of those that come back; a number the size of what comes back at one place; `w` and `r` a list of parts and how many, which go in
+ *  or come back; `p` what poll_oneoff is given. A call that is not here is one that no host has. */
+const SHAPES = {wait: [], fd_close: ['n'], fd_renumber: ['n', 'n'], fd_fdstat_get: ['n', 24], fd_fdstat_set_flags: ['n', 'n'], fd_sync: ['n'], fd_datasync: ['n'],
+  fd_advise: ['n', 'N', 'N', 'n'], fd_allocate: ['n', 'N', 'N'], fd_filestat_get: ['n', 64], fd_filestat_set_size: ['n', 'N'], fd_filestat_set_times: ['n', 'N', 'N', 'n'],
+  path_filestat_set_times: ['n', 'n', 's', 'N', 'N', 'n'], fd_prestat_get: ['n', 8], fd_prestat_dir_name: ['n', 'b'], fd_seek: ['n', 'N', 'n', 8], fd_tell: ['n', 8],
+  fd_read: ['n', 'r', 4], fd_pread: ['n', 'r', 'N', 4], fd_write: ['n', 'w', 4], fd_pwrite: ['n', 'w', 'N', 4], fd_readdir: ['n', 'b', 'N', 4],
+  path_open: ['n', 'n', 's', 'n', 'N', 'N', 'n', 4], path_filestat_get: ['n', 'n', 's', 64], path_create_directory: ['n', 's'], path_remove_directory: ['n', 's'],
+  path_unlink_file: ['n', 's'], path_rename: ['n', 's', 'n', 's'], path_symlink: ['s', 'n', 's'], path_readlink: ['n', 's', 'b', 4], poll_oneoff: ['p']};
+/** How many bytes go with one call at most, and what stands beside them: a longer read or write is done in part. */
+const CALL_MOST = 1 << 20, CALL_BESIDE = 1 << 16;
+
+/** A program's worker, which runs this function's text alone. The program's calls go to its host: the bytes that they name are laid out in memory that
+ *  both share, and the thread stands still until the host has answered. */
+function seat() {
+  let shapes, names, flags, words, bytes, memory, origin;
+  const now = () => performance.now() + performance.timeOrigin - origin, idle = new Int32Array(new SharedArrayBuffer(4));
+  const heap = () => new Uint8Array(memory.buffer), u32 = (at, value) => new DataView(memory.buffer).setUint32(at, value, true);
+  const u64 = (at, value) => new DataView(memory.buffer).setBigUint64(at, BigInt(value), true);
+  /** Has the host do `name`: what goes in is before `middle`, and what comes back after it up to `end`. */
+  const asked = (name, values, middle, end) => {
+    values.forEach((value, i) => { words[i] = BigInt(value); });
+    flags[1] = 0; flags[2] = middle; flags[3] = end; flags[4] = names.indexOf(name);
+    Atomics.store(flags, 0, 1);
+    postMessage(0);
+    while (Atomics.load(flags, 0) === 1) Atomics.wait(flags, 0, 1);
+    return flags[1];
+  };
+  const call = (name, given) => {
+    const from = heap(), view = new DataView(memory.buffer), values = [], outs = [];
+    let used = 0, i = 0, read = null;
+    const room = size => { const at = used; used += (size + 7) & ~7; return at; };
+    const put = (at, size) => { const to = room(size); bytes.set(from.subarray(at, at + size), to); return to; };
+    /** Leaves room for `size` bytes that come back to `to`. */
+    const back = (size, to, more) => { outs.push({size, to, at: values.length, more}); values.push(0); };
+    for (const kind of shapes[name]) {
+      const word = given[i++], one = Number(word) >>> 0;
+      if (kind === 'n' || kind === 'N') values.push(word);
+      else if (kind === 's') { const size = given[i++] >>> 0; if (size > bytes.length / 4) return 37; values.push(put(one, size), size); }
+      else if (kind === 'b') { const size = Math.min(given[i++] >>> 0, 1 << 20); back(size, one); values.push(size); }
+      else if (kind === 'p') { const to = given[1] >>> 0, count = given[2]; values.push(put(one, 48 * count)); back(32 * count, to); values.push(count); back(4, given[3] >>> 0); }
+      else if (kind === 'w' || kind === 'r') {
+        const parts = [], count = given[i++], list = room(8);
+        let size = 0;
+        for (let part = 0; part < count; part++) {
+          const at = view.getUint32(one + 8 * part, true), length = Math.min(view.getUint32(one + 8 * part + 4, true), (1 << 20) - size);
+          if (length) parts.push([at, length]);
+          size += length;
+        }
+        values.push(list, size ? 1 : 0);
+        const listed = at => new Uint32Array(bytes.buffer, bytes.byteOffset + list, 2).set([at, size]);
+        if (kind === 'r') { read = {parts, list, size, listed}; continue; }
+        let to = room(size);
+        listed(to);
+        for (const [at, length] of parts) { bytes.set(from.subarray(at, at + length), to); to += length; }
+      } else back(kind, one);
+    }
+    const middle = used;
+    for (const out of outs) values[out.at] = out.from = room(out.size);
+    if (read) read.listed(read.from = room(read.size));
+    const errno = asked(name, values, middle, used);
+    if (errno) return errno;
+    for (const {size, to, from: at} of outs) from.set(bytes.subarray(at, at + size), to);
+    if (read) {
+      let {from: at} = read, left = new DataView(memory.buffer).getUint32(outs[0].to, true);
+      for (const [to, length] of read.parts) { const part = Math.min(length, left); from.set(bytes.subarray(at, at + part), to); at += part; left -= part; }
+    }
+    return 0;
+  };
+  /** A sleep holds this thread alone. What is asked of descriptors too looks at them again and again, as only a sleep that cannot give the thread back does. */
+  const poll = (list, to, count, at) => {
+    const view = new DataView(memory.buffer);
+    let until = Infinity, others = false;
+    for (let one = list; one < list + 48 * count; one += 48) {
+      if (view.getUint8(one + 8) !== 0) { others = true; continue; }
+      const given = Number(view.getBigUint64(one + 24, true)) / 1e6, away = view.getUint32(one + 16, true) === 0 ? origin : 0;
+      until = Math.min(until, view.getUint16(one + 40, true) & 1 ? given - away : now() + given);
+    }
+    for (;;) {
+      const left = until - now();
+      if (!others && left > 0) Atomics.wait(idle, 0, 0, left);
+      const errno = call('poll_oneoff', [list, to, count, at]);
+      if (errno || !others || until - now() <= 0 || new DataView(memory.buffer).getUint32(at, true) !== 1 || heap()[to + 10] !== 0) return errno;
+      Atomics.wait(idle, 0, 0, Math.min(5, until - now()));
+    }
+  };
+  const run = async ({module, args, env}) => {
+    const sizes = list => (count, size) => { u32(count, list.length); u32(size, list.reduce((sum, one) => sum + one.length, 0)); return 0; };
+    const copy = list => (at, to) => { for (const one of list) { u32(at, to); heap().set(one, to); at += 4; to += one.length; } return 0; };
+    const own = {args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env), sched_yield: () => 0, fd_advise: () => 0,
+      clock_res_get: (clock, at) => { u64(at, 1000); return 0; },
+      clock_time_get: (clock, precision, at) => { u64(at, clock === 0 ? BigInt(Math.floor(origin)) * 1000000n + BigInt(Math.round((origin % 1 + now()) * 1e6)) : BigInt(Math.round(now() * 1e6))); return 0; },
+      random_get: (at, length) => { for (let i = 0; i < length; i += 65536) crypto.getRandomValues(heap().subarray(at + i, at + Math.min(i + 65536, length))); return 0; },
+      proc_exit: status => { throw {exit: status}; }, poll_oneoff: poll};
+    const calls = new Proxy(own, {get: (own, name) => own[name] ?? (shapes[name] ? (...given) => call(name, given) : () => 52)});
+    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: calls});
+    memory = exports.memory;
+    let status = exports.cosmic_wasm_start();
+    while (status === -1) {
+      // The record of what it waits for, with its list after it.
+      const record = exports.cosmic_wasm_waiting.value, view = new DataView(memory.buffer), list = view.getUint32(record, true), size = 8 * view.getUint32(record + 4, true);
+      bytes.set(heap().subarray(record, record + 16));
+      bytes.set(heap().subarray(list, list + size), 16);
+      new Uint32Array(bytes.buffer, bytes.byteOffset, 1)[0] = list ? 16 : 0;
+      asked('wait', [], 16 + size, 16 + size);
+      status = exports.cosmic_wasm_resume();
+    }
+    return status;
+  };
+  globalThis.onmessage = ({data}) => {
+    ({shapes, origin} = data);
+    names = Object.keys(shapes);
+    flags = new Int32Array(data.shared, 0, 8); words = new BigInt64Array(data.shared, 32, 12); bytes = new Uint8Array(data.shared, 128);
+    run(data).then(exit => postMessage({exit}), error => postMessage(error.exit === undefined ? {error: String(error.stack ?? error)} : {exit: error.exit}));
+  };
+}
+/** A worker that runs `text`. */
+const worker = text => new Worker(URL.createObjectURL(new Blob([text], {type: 'text/javascript'})));
+
 /** The programs of one page or worker, which share its files: each is an instance of its own, and one runs while the
- *  others wait. */
+ *  others wait, but where each has a worker. */
 class Processes {
   constructor() { Object.assign(this, {next: 2, table: new Map(), nodes: new Nodes(), mounts: [], inodes: 2 ** 40 + Math.floor(Math.random() * 2 ** 52), pipe: null, ports: new Map(), lives: new Set()}); }
   changed() { for (const one of this.table.values()) one.host?.changed(); }
@@ -807,9 +926,12 @@ export class Host {
    *  one does. A program that is held reaches a host only by a scheme whose function has `direct` set: it leads to the host and port
    *  that `url` names and, with `held` true, to no other, as by a redirect. Where `named` is false then, only a `*` grants the host, which gives no machine
    *  of a private network: a function that reaches one refuses it. `policies` are those of one that holds it. `away` may have the page run
-   *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). */
-  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null} = {}) {
+   *  what this program starts somewhere else, such as in a worker of its own ([`Host.leave`]). With `workers`, true or what makes a worker of the text of its
+   *  script, each program runs in one: all go on at once, and one that computes ends by a signal. That needs `SharedArrayBuffer`, which a page has where
+   *  its headers keep it apart (`crossOriginIsolated`). */
+  constructor({args = ['cosmic'], env = {}, files = {}, out = () => {}, schemes = {}, policies = [], away = null, workers = false} = {}) {
     Object.assign(this, {args, env, out, away, policies, schemes: {ws: webSocket, wss: webSocket, ...schemes}, shared: new Processes(), pid: 1, group: 1});
+    if (workers) this.shared.worker = typeof workers === 'function' ? workers : worker;
     this.shared.table.set(1, {pid: 1, group: 1, parent: 0, bound: false, host: this, status: null});
     for (const path of ['/', '/dev', '/tmp']) this.nodes.set(path, this.node('dir', null, memoryFiles));
     for (const name of ['null', 'zero']) this.nodes.set('/dev/' + name, Object.assign(this.node('device', null, memoryFiles, 0o666), {name}));
@@ -904,6 +1026,7 @@ export class Host {
       for (const {host} of [...this.shared.table.values()]) if (host !== this) host?.stop(9);
       // Each closes what it has open before the page may close its files.
       await Promise.all(this.shared.lives);
+      this.shared.spare?.terminate();
       for (const {store} of this.mounts) {
         try { store.commit?.(); } catch { throw new Error('the last bytes written to private files could not be kept: the storage refused them'); }
       }
@@ -982,7 +1105,45 @@ export class Host {
     this.shared.ended(this.shared.table.get(this.pid), code, signal);
     if (first) throw first;
   }
+  /** Runs `module` in a worker, and does what it asks for. */
+  async seated(module) {
+    const {shared} = this, made = () => shared.worker(`(${seat})()`), held = shared.spare ?? made(), memory = new SharedArrayBuffer(128 + CALL_MOST + CALL_BESIDE);
+    // One is ready for the next program, as a worker takes a while to start.
+    shared.spare = made();
+    const flags = new Int32Array(memory, 0, 8), words = new BigInt64Array(memory, 32, 12), theirs = new Uint8Array(memory, 128), ours = new Uint8Array(theirs.length);
+    const calls = this.calls(), names = Object.keys(SHAPES), list = all => all.map(word => encoder.encode(word + '\0'));
+    this.memory = {buffer: ours.buffer};
+    try {
+      return await new Promise((done, failed) => {
+        this.unseat = failed;
+        const answer = errno => {
+          theirs.set(ours.subarray(flags[2], flags[3]), flags[2]);
+          flags[1] = errno;
+          Atomics.store(flags, 0, 0);
+          Atomics.notify(flags, 0);
+        };
+        held.onerror = error => failed(new Error(error.message));
+        held.onmessage = ({data}) => {
+          if (data.exit !== undefined) return done(data.exit);
+          if (data.error) return failed(new Error(data.error));
+          if (this.stopped) return;
+          const name = names[flags[4]], values = [];
+          ours.set(theirs.subarray(0, flags[2]));
+          for (const kind of SHAPES[name]) for (let i = {s: 2, b: 2, r: 2, w: 2, p: 4}[kind] ?? 1; i > 0; i--) values.push(kind === 'N' ? words[values.length] : Number(words[values.length]));
+          try {
+            const came = name === 'wait' ? this.wait(0).then(() => E.OK) : calls[name](...values);
+            if (came.then) came.then(answer).catch(failed); else answer(came);
+          } catch (error) { failed(error); }
+        };
+        held.postMessage({module, shared: memory, shapes: SHAPES, origin: performance.timeOrigin, args: list(this.args), env: list(Object.entries(this.env).map(([name, value]) => `${name}=${value}`))});
+      });
+    } finally {
+      this.unseat = null;
+      held.terminate();
+    }
+  }
   async instance(module) {
+    if (this.shared.worker) return this.seated(module);
     // Those that may wait for what the page answers of an offered file.
     const pausing = name => Host.PAUSES && ['path_open', 'fd_read', 'fd_write', 'path_remove_directory'].includes(name);
     const calls = new Proxy(this.calls(), {get: (calls, name) => pausing(name) ? new WebAssembly.Suspending(calls[name]) : calls[name]});
@@ -1010,6 +1171,7 @@ export class Host {
   stop(signal) {
     this.stopped = Object.assign(new Exit(-1), {signal});
     this.changed();
+    this.unseat?.(this.stopped);
   }
 
   /** What a request of core/wasm/process.c asks to run: `{module, program, args, env, fds}`. */
@@ -1505,7 +1667,7 @@ export class Host {
         const write = () => u32(at, this.parts(list, count, part => open.write(part.slice()))); // a copy, which a handler may keep
         if (open.side === 'writer' && !open.writable()) {
           if (open.flags & NONBLOCK) refuse(E.AGAIN);
-          if (Host.PAUSES) return this.paused(() => open.writable()).then(write, error => { throw error.errno ? new Refusal(E.INTR) : error; });
+          if (this.shared.worker || Host.PAUSES) return this.paused(() => open.writable()).then(write, error => { throw error.errno ? new Refusal(E.INTR) : error; });
         }
         if (open.kind === 'stream') write();
         if (open.offered) return this.paused(() => open.ended || !open.handler.unsent()).then(() => { if (open.failed) refuse(E.INVAL); }, error => { open.failed = open.ended = true; open.close(); throw error; });
@@ -1655,8 +1817,9 @@ export class Host {
           if (ready) events.push({said, tag, errno: !open ? E.BADF : open.failed || 0, bytes: open?.unread ?? 1, closed: open?.ended && !open.unread});
         }
         if (events.length === 0 && first) {
+          // One in a worker sleeps there.
           // In a Worker no clock moves while the thread is held: the sleep is over then, as it would never be.
-          for (let last = 0n, still = 0; last < first.until && still < 1e6;) {
+          for (let last = 0n, still = 0; !this.shared.worker && last < first.until && still < 1e6;) {
             const at = now(first.clock);
             still = at === last ? still + 1 : 0;
             last = at;
