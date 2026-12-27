@@ -223,6 +223,10 @@ above them reads and writes it, and with none mounted those functions are the co
 SQLite makes its file calls in C, so a mounted volume gives it a VFS that asks the same functions ([`core/volume_vfs.c`]):
 a database can be a file of a volume, with SQLite's locks taken on a file of the system beside the volume's own. A program
 that [`cosmic.child`] starts mounts its parent's volumes before its main module runs, from a variable of its environment.
+A program can also answer for the files of a directory itself ([`cosmic.directory`]). They are mounted as a volume's are
+([`internal/cosmic/mounted_files.tl`]), and each call asks the program that serves on a connection of its own
+([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a port of the loopback. A stream is that connection's
+descriptor itself, so a wait on it is a wait of the system, and its server sees a reader end.
 A large program need not come whole before it starts: `cosmic pack --page`
 lays its database out in parts, what a start loads first
 ([`internal/build/page_parts.tl`]), and `PartedBytes` loads each part when
@@ -2226,7 +2230,7 @@ target. a name marked intended is no module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
   [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
   fetch` verb over [`cosmic.http`]. intended: `re`, `ip`, `ksuid`,
   `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy` and
@@ -2406,6 +2410,7 @@ with the status `proposed`.
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
+[`cosmic.directory`]: ../cosmic/directory.tl
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
@@ -2472,6 +2477,8 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
+[`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

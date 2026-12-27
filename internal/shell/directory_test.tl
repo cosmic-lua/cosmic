@@ -1,0 +1,76 @@
+--- Holds that the shell uses the files that a program answers for ([`cosmic.directory`]), and tells what is refused.
+
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
+local Flow = require("internal.shell.flow")
+local Poll = require("cosmic.poll")
+local Session = require("internal.shell.session")
+local Stream = require("cosmic.stream")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+--- What the shell prints for `line` in `dir`, both streams, and its status.
+local function sh(dir: string, line: string): string
+  local out: mut {string} = {}
+  local printed <const> = Flow.output(function(more: string): (true) | (nil, Failure)
+    out[#out + 1] = more
+    return true
+  end)
+  local shell = Session.new({
+    name = "sh", args = {}, interactive = false, options = {},
+    apart = {
+      cwd = dir, vars = { PATH = "/bin" },
+      fds = { [0] = Flow.reader(Flow.text("")), [1] = Flow.writer(printed), [2] = Flow.writer(printed) },
+    },
+  })
+  local status = shell:finish(function(): integer return shell:source(line) end)
+  return table.concat(out) .. tostring(status)
+end
+
+local function test_a_shell_uses_the_files(tmp: string)
+  Poll.run(function()
+    local body = "first\n"
+    local _ <close> = assert(Directory.serve(tmp .. "/w", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "body", "ctl", "event", "over" } end }
+      elseif path == "body" then
+        return {
+          read = function(): string return body end,
+          write = function(data: string): true
+            body = data
+            return true
+          end,
+          append = function(data: string): true
+            body = body .. data
+            return true
+          end,
+        }
+      elseif path == "ctl" then
+        return { write = function(_: string): nil, Failure
+          return nil, Failure.new("no such command")
+        end }
+      elseif path == "event" or path == "over" then
+        return {
+          follow = function(reader: Stream.Writer)
+            if path == "event" then local _, _ = reader:write("one\ntwo\n") end
+          end,
+        }
+      end
+      return nil
+    end))
+    local function prints(line: string, wanted: string)
+      local got = sh(tmp, line)
+      assert(got == wanted, ("%s\n  must print: %q\n  prints:     %q"):format(line, wanted, got))
+    end
+    prints("ls w; cat w/body; tr a-z A-Z < w/body > w/body; echo more >> w/body; cp w/body copy; cat copy",
+      "body\nctl\nevent\nover\nfirst\nFIRST\nmore\n0")
+    assert(body == "FIRST\nmore\n", body)
+    prints("cd w; sed -i s/FIRST/last/ body; cat body", "last\nmore\n0")
+    prints("read line < w/event; echo got $line; cat w/event w/over", "got one\none\ntwo\n0")
+    prints("echo x > w/ctl", "sh: no such command\n1")
+    prints("echo x | tee w/ctl", "x\ntee: no such command\n1")
+    prints("cp copy w/ctl", "cp: w/ctl: no such command\n1")
+    prints("{ echo x; echo y; } > w/ctl || echo refused", "sh: no such command\nrefused\n0")
+  end)
+end

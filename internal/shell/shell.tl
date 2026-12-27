@@ -1086,10 +1086,19 @@ local class Shell
         if open ~= nil and open.output ~= nil then open.output:flush() end
       end
     end)
+    local kept = true
     for fd, before in pairs(was) do
+      local open = self.fds[fd]
       self:put(fd, if before == false then nil else before end)
+      local lost = if open ~= nil then open.lost else nil end
+      if open ~= nil and lost ~= nil then
+        self:say(lost.message)
+        open.lost = nil
+        kept = false
+      end
     end
     if not ok then error(trouble, 0) end
+    if able and not kept and status == 0 then return self:checked(1) end
     return if able then status else self:checked(1) end
   end
 
@@ -1277,8 +1286,8 @@ local class Shell
       status = run(command)
       command.out:flush()
     end)
-    command:close()
-    if ok then return status end
+    local kept = command:close()
+    if ok then return if kept or status ~= 0 then status else 1 end end
     local quit = Flow.quit_of(trouble)
     if quit ~= nil then
       if quit.whole then error(trouble, 0) end

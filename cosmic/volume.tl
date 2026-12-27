@@ -43,6 +43,8 @@
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Mounts = require("internal.cosmic.mounts")
+local Packed = require("internal.cosmic.packed")
+local served_files = require("internal.cosmic.served_files")
 local sys = require("cosmic.sys")
 local volume_calls = require("internal.cosmic.volume_calls")
 local volume_files = require("internal.cosmic.volume_files")
@@ -200,10 +202,15 @@ local inherited: mut {string: Volume.Open} = {}
 --- Mounts what the variable of [`./internal/cosmic/mounts.tl`] names, and goes to the directory that it names. A program loads
 --- this module before its main one where it has that variable (core/main.c).
 local function inherit(text: string)
-  local fields = volume_calls.unpacked(text)
+  local fields = Packed.unpack(text)
   for i = 2, #fields - 2, 3 do
     local directory, path, snapshot = fields[i], fields[i + 1], fields[i + 2]
     if directory == nil or path == nil or snapshot == nil then break end
+    if snapshot == "served" then
+      local mounted, why, errno = volume_calls.mount(served_files.at(path), directory)
+      if not mounted then error(tostring(Failure.of_errno(errno, why, directory))) end
+      continue
+    end
     local volume = inherited[path .. ":" .. snapshot]
     if volume == nil then
       volume = assert(Volume.open(path))

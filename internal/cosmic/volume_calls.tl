@@ -1,4 +1,5 @@
---- Internal: puts the files of a [`cosmic.volume`] under a directory of this process. While one is mounted, the functions
+--- Internal: puts the files of a [`cosmic.volume`], or those that a program serves ([`cosmic.directory`]), under a
+--- directory of this process. While one is mounted, the functions
 --- of [`cosmic.sys`] that take a path or a descriptor are these: a path within a mounted volume, and a descriptor of a
 --- file there, is answered from its database, and any other goes to the system. So [`cosmic.fs`], and all that stands on
 --- it, needs no word of a volume. SQLite, which calls the system from C, is given its own file calls (core/volume_vfs.c), so
@@ -7,14 +8,16 @@
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
 local Codec = require("cosmic.codec")
+local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
+local Packed = require("internal.cosmic.packed")
 local Raw = require("internal.cosmic.sqlite")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
 
-local type Node = volume_files.Node
-local type VolumeFiles = volume_files.VolumeFiles
+local type Node = MountedFiles.Node
+local type Files = MountedFiles.Files
 
 --- A volume at a directory.
 local record Mount
@@ -22,7 +25,7 @@ local record Mount
   directory: string
   --- The same with no link on it. A mount whose `directory` leads through a link is in `mounts` under both names.
   resolved: string
-  files: VolumeFiles
+  files: Files
   --- Its place in the order of the calls of `mount`: a volume's database may lie in one that was mounted before.
   turn: integer
 end
@@ -32,7 +35,7 @@ local turns = 0
 
 --- What a descriptor of a volume is open to. Descriptors that `dup` made share one.
 local class Open
-  files: VolumeFiles
+  files: Files
   id: integer
   --- Whether it is a directory's.
   directory: boolean
@@ -43,13 +46,13 @@ local class Open
   mut at: integer
   --- How many descriptors it has.
   mut users: integer
-  holder: volume_files.Holder
+  holder: MountedFiles.Holder
 end
 
 --- Where a path leads.
 local record Place
   --- The volume it is in; nil where the system has it.
-  files: VolumeFiles?
+  files: Files?
   --- The path in the volume, or the one to give to the system.
   path: string
   --- What is there, in a volume.
@@ -301,15 +304,6 @@ local function enter(to: Within?)
   if before ~= nil then local _, _ = before.mount.files:count(before.id, -1) end
 end
 
---- `fields` as one text, each after its length and a colon.
-local function packed(fields: {string}): string
-  local parts: mut {string} = {}
-  for _, field in ipairs(fields) do
-    parts[#parts + 1] = tostring(#field) .. ":" .. field
-  end
-  return table.concat(parts)
-end
-
 --- What becomes of a link at the end of a path: "follow" it; "keep" it, but where a slash after it asks for the directory
 --- it leads to; take it for the "name" that a call makes or removes. With "straight", a link anywhere is refused.
 local enum Links
@@ -410,7 +404,7 @@ local function masked(mode: integer): integer
 end
 
 --- Opens what is at `path` of `files`, `node` or nothing.
-local function open_node(files: VolumeFiles, path: string, node: Node?, flags: integer, mode: integer?, names?: boolean): (integer) |
+local function open_node(files: Files, path: string, node: Node?, flags: integer, mode: integer?, names?: boolean): (integer) |
     (nil, string, integer)
   local access = flags & (sys.O_WRONLY | sys.O_RDWR)
   local writes = access ~= sys.O_RDONLY
@@ -431,20 +425,26 @@ local function open_node(files: VolumeFiles, path: string, node: Node?, flags: i
     return nil, refused(sys.EEXIST)
   end
   if there.kind == "link" then return nil, refused(sys.ELOOP) end
-  if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
-    return nil, refused(sys.EISDIR)
-  end
-  if (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil then
-    local cut, why, errno = files:resize(there.id, 0)
-    if not cut then return nil, why, errno end
-  end
-  return attach({
-    files = files,
-    id = there.id,
-    directory = there.kind == "dir",
+  local how: MountedFiles.Opening = {
     reads = access ~= sys.O_WRONLY and names ~= true,
     writes = writes,
     appends = (flags & sys.O_APPEND) ~= 0,
+    empties = (flags & sys.O_TRUNC) ~= 0 and writes and node ~= nil,
+    waits = (flags & sys.O_NONBLOCK) == 0,
+  }
+  if there.kind == "fifo" then return files:connect(there, how) end
+  if there.kind == "dir" and (writes or (flags & sys.O_CREAT) ~= 0) then
+    return nil, refused(sys.EISDIR)
+  end
+  local id, open_why, open_errno = files:open(there, how)
+  if id == nil then return nil, open_why, open_errno end
+  return attach({
+    files = files,
+    id = id,
+    directory = there.kind == "dir",
+    reads = how.reads,
+    writes = writes,
+    appends = how.appends,
     at = 0,
     users = 1,
     holder = { lock = -1 },
@@ -516,6 +516,8 @@ end
 
 --- Has the disk keep what the volume of `open` holds, by `flush` of the file its commits are in.
 local function synced(open: Open, flush: function(integer): (true) | (false, string, integer)): (true) | (false, string, integer)
+  local settled, settle_why, settle_errno = open.files:settle(open.id)
+  if not settled then return false, settle_why, settle_errno end
   local log = open.files.log
   if log == nil then return true end
   local fd, why, errno = real.open(log, sys.O_RDONLY)
@@ -550,7 +552,7 @@ local function calls_open_temporary(path: string, mode?: integer): (sys.Temporar
     -- One beside a name with no room for more takes the place of its last bytes.
     local dropped = if too_long(path .. ending) then math.min(#ending, #(path:match("[^/]*$") or "")) else 0 end
     local kept = -dropped - 1
-    local made, make_why, make_errno = files:make(at.path:sub(1, kept) .. ending, "file", masked(mode or 0x1a4))
+    local made, make_why, make_errno = files:make_temporary(at.path:sub(1, kept) .. ending, masked(mode or 0x1a4))
     if made ~= nil then
       local fd, open_why, open_errno = open_node(files, at.path:sub(1, kept) .. ending, made, sys.O_RDWR, nil)
       if fd == nil then return nil, open_why, open_errno end
@@ -724,7 +726,7 @@ local function calls_open_dir_at(dir: integer, name: string): (integer) | (nil, 
   if path == nil then return nil, why, errno end
   local node, find_why, find_errno = open.files:find(path)
   if node == nil then return nil, find_why, find_errno end
-  if node.kind == "file" then return nil, refused(sys.ENOTDIR) end
+  if node.kind == "file" or node.kind == "fifo" then return nil, refused(sys.ENOTDIR) end
   return open_node(open.files, path, node, sys.O_RDONLY, nil, true)
 end
 
@@ -921,7 +923,9 @@ local function calls_chdir(path: string): (true) | (false, string, integer)
   if node.kind ~= "dir" then return false, refused(sys.ENOTDIR) end
   local mount = mount_of(at.whole)
   if mount == nil then return false, refused(sys.ENOENT) end
-  enter({ mount = mount, id = node.id })
+  local id, open_why, open_errno = at.files:open(node, { reads = false, writes = false, appends = false, empties = false, waits = true })
+  if id == nil then return false, open_why, open_errno end
+  enter({ mount = mount, id = id })
   return true
 end
 
@@ -1028,6 +1032,7 @@ end
 local function calls_flock(fd: integer, how: string, timeout_ms?: integer): (true) | (false, string, integer)
   local open = opened[fd]
   if open == nil then return real.flock(fd, how, timeout_ms) end
+  if open.files.served ~= nil then return false, refused(sys.EOPNOTSUPP) end
   local locks = open.files.locks
   if locks == nil then
     -- Nobody but this process has the volume, and it cannot let go of a lock while it waits for one.
@@ -1109,7 +1114,7 @@ local NOWHERE <const> = -2
 
 --- The file that SQLite closed last, where nothing was opened since. It closes a journal or a log and then deletes it by name,
 --- which may by then be the name of another file.
-local closed: {files: VolumeFiles, id: integer, path: string}? = nil
+local closed: {files: Files, id: integer, path: string}? = nil
 --- The path by which SQLite opened each descriptor that it has.
 local names: mut {integer: string} = {}
 
@@ -1120,6 +1125,8 @@ local databases: Raw.FileCalls = {
     if at == nil then return nil end
     local files = at.files
     if files == nil then return ELSEWHERE end
+    -- A database is written in place, and a served file whole.
+    if files.served ~= nil then return nil end
     local still = files.snapshot ~= nil
     if still and at.node == nil and (flags & SQLITE_MAKES) ~= 0 then return NOWHERE end
     local wanted = if (flags & SQLITE_WRITES) ~= 0 and not still then sys.O_RDWR else sys.O_RDONLY end
@@ -1402,7 +1409,12 @@ local function handed(cwd?: string): Mounts.Handed
   table.sort(ordered, function(a: Mount, b: Mount): boolean return a.turn < b.turn end)
   for _, mount in ipairs(ordered) do
     if linked[mount.directory] == true then continue end
-    local source = mount.files.source
+    local source, served = mount.files.source, mount.files.served
+    if served ~= nil then
+      fields[#fields + 1] = mount.directory
+      fields[#fields + 1] = served
+      fields[#fields + 1] = "served"
+    end
     -- One in memory is this process's own.
     if source ~= nil then
       fields[#fields + 1] = mount.directory
@@ -1410,26 +1422,11 @@ local function handed(cwd?: string): Mounts.Handed
       fields[#fields + 1] = (if mount.files.snapshot ~= nil then tostring(mount.files.snapshot) else "" end)
     end
   end
-  return { text = packed(fields), cwd = system }
-end
-
---- The fields of a text that `packed` made; as many as it holds whole.
-function VolumeCalls.unpacked(text: string): {string}
-  local fields: mut {string} = {}
-  local at = 1
-  while true do
-    local length = text:match("^(%d+):", at)
-    local size = if length ~= nil then math.tointeger(tonumber(length)) else nil end
-    if length == nil or size == nil then return fields end
-    local start = at + #length + 1
-    if start + size - 1 > #text then return fields end
-    fields[#fields + 1] = text:sub(start, start + size - 1)
-    at = start + size
-  end
+  return { text = Packed.pack(fields), cwd = system }
 end
 
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there.
-function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil, string, integer)
+function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, string, integer)
   if #mounts == 0 then outside = system_directory() end
   local clean = tidy(directory)
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
@@ -1459,7 +1456,7 @@ function VolumeCalls.mount(files: VolumeFiles, directory: string): (true) | (nil
 end
 
 --- Takes `files` from `directory`, or from every directory where that is nil. Its descriptors stay open.
-function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
+function VolumeCalls.unmount(files: Files, directory?: string): boolean
   local clean = if directory ~= nil then tidy(directory) else nil end
   local at: string? = nil
   for _, mount in ipairs(mounts) do
@@ -1489,7 +1486,7 @@ function VolumeCalls.unmount(files: VolumeFiles, directory?: string): boolean
 end
 
 --- Ends every descriptor of `files`. The number stays taken until its holder closes it, so none is given out twice.
-function VolumeCalls.close(files: VolumeFiles)
+function VolumeCalls.close(files: Files)
   local open: mut {integer} = {}
   for fd, one in pairs(opened) do
     if one.files == files then open[#open + 1] = fd end

@@ -1,0 +1,245 @@
+--- Files that a program answers for: in the program itself, and in one that it starts.
+
+local Channel = require("cosmic.channel")
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Directory = require("cosmic.directory")
+local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
+local Fake = require("cosmic.fake")
+local Fs = require("cosmic.fs")
+local Poll = require("cosmic.poll")
+local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local _ = require("internal.build.directory_child_fake")
+
+Test.policy{ loopback = { "127.0.0.1" } }
+
+local LONG <const> = Clock.seconds(30)
+
+--- What the files of a test hold, and what was done to them.
+local record Held
+  mut body: string
+  done: mut {string}
+  events: Channel.Queue<string>
+  mut readers: integer
+end
+
+local function new_held(): Held
+  return { body = "first\n", done = {}, events = Channel.new({ capacity = 8 }), readers = 0 }
+end
+
+--- Waits until `count` readers have the stream.
+local function has_readers(held: Held, count: integer)
+  while held.readers ~= count do
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+end
+
+--- A window as files, in the directory 1.
+local function files(held: Held): function(string, {string: string}): Directory.File?
+  local function wrote(verb: string): function(string): (true) | (nil, Failure)
+    return function(data: string): (true) | (nil, Failure)
+      held.done[#held.done + 1] = verb .. " " .. data
+      if data == "bad\n" then return nil, Failure.new("no such command: bad") end
+      return true
+    end
+  end
+  return function(path: string, asker: {string: string}): Directory.File?
+    if path == "" then
+      return { names = function(): {string} return { "1", "gone" } end }
+    elseif path == "1" then
+      return { names = function(): {string} return { "body", "ctl", "event", "who", "raises" } end }
+    elseif path == "1/body" then
+      return {
+        read = function(): string
+          held.done[#held.done + 1] = "read"
+          return held.body
+        end,
+        write = function(data: string): true
+          held.done[#held.done + 1] = "write"
+          held.body = data
+          return true
+        end,
+        append = function(data: string): true
+          held.done[#held.done + 1] = "append"
+          held.body = held.body .. data
+          return true
+        end,
+      }
+    elseif path == "1/ctl" then
+      return { write = wrote("ctl"), append = wrote("more") }
+    elseif path == "1/event" then
+      return {
+        follow = function(reader: Stream.Writer)
+          held.readers = held.readers + 1
+          while true do
+            local event = held.events:receive()
+            if event == nil or event == false or reader:write(event .. "\n") == nil then break end
+          end
+          held.readers = held.readers - 1
+        end,
+      }
+    elseif path == "1/who" then
+      return { read = function(): string return asker["WINDOWID"] or "nil" end }
+    elseif path == "1/raises" then
+      return { read = function(): string error("a fault of the server") end }
+    end
+    return nil
+  end
+end
+
+--- Runs `body` with the files served at `tmp`/w.
+local function served(tmp: string, body: function(string, Held))
+  Poll.run(function()
+    local held = new_held()
+    local at = tmp .. "/w"
+    local directory <close> = assert(Directory.serve(at, files(held), { env = { "WINDOWID" } }))
+    assert(not directory.closed)
+    body(at, held)
+  end)
+end
+
+local function test_the_program_itself_sees_the_files(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    assert(table.concat(assert(Fs.list(at)), " ") == "1")
+    assert(table.concat(assert(Fs.list(at .. "/1")), " ") == "body ctl event raises who")
+    assert(assert(Fs.stat(at .. "/1")).kind == "dir")
+    assert(assert(Fs.stat(at .. "/1/event")).kind == "fifo")
+    local stat = assert(Fs.stat(at .. "/1/body"))
+    assert(stat.kind == "file" and (stat.mode & 0x1ff) == 0x1a4)
+    assert(#held.done == 0, "a look at a file reads nothing")
+    assert(Fs.read(at .. "/1/body") == "first\n")
+    assert(Fs.write(at .. "/1/body", "second\n"))
+    assert(Fs.append(at .. "/1/body", "third\n"))
+    assert(held.body == "second\nthird\n", held.body)
+    assert(table.concat(held.done, " ") == "read write append", table.concat(held.done, " "))
+    local _, why = Fs.read(at .. "/1/none")
+    assert(why!.errno == sys.ENOENT)
+    local _, raised = Fs.read(at .. "/1/raises")
+    assert(tostring(raised):find("a fault of the server", 1, true) ~= nil, tostring(raised))
+  end)
+  assert(Fs.stat(tmp .. "/w") == nil)
+end
+
+--- A file is written in one step, however many writes that takes, and a part of it is changed as on a disk.
+local function test_a_file_is_written_whole_at_its_close(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    do
+      local file <close> = assert(Fs.open_write(at .. "/1/body"))
+      assert(file:write("one "))
+      assert(file:write("two"))
+      assert(held.body == "first\n")
+      assert(file:sync())
+      assert(held.body == "one two")
+      assert(file:close())
+    end
+    assert(table.concat(held.done, " ") == "write")
+    local fd = assert(sys.open(at .. "/1/body", sys.O_RDWR))
+    assert(sys.lseek(fd, 4, sys.SEEK_SET) == 4)
+    assert(sys.write(fd, "TWO and more") == 12)
+    assert(sys.pread(fd, 100, 0) == "one TWO and more")
+    assert(sys.ftruncate(fd, 7))
+    assert(assert(sys.fstat(fd)).size == 7)
+    assert(sys.close(fd))
+    assert(held.body == "one TWO", held.body)
+  end)
+end
+
+local function test_what_is_refused_says_why(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    local ok, why = Fs.write(at .. "/1/ctl", "bad\n")
+    assert(ok == nil and why.message == "no such command: bad", tostring(why))
+    local more, trouble = Fs.append(at .. "/1/ctl", "bad\n")
+    assert(more == nil and trouble.message == "no such command: bad", tostring(trouble))
+    assert(table.concat(held.done) == "ctl bad\nmore bad\n")
+    local _, no_read = Fs.read(at .. "/1/ctl")
+    assert(no_read!.errno == sys.EACCES)
+    local _, no_write = Fs.write(at .. "/1/who", "x")
+    assert(no_write!.errno == sys.EACCES)
+    local _, not_there = Fs.write(at .. "/1/new", "x")
+    assert(not_there!.errno == sys.ENOENT)
+    local _, not_made = Fs.mkdirs(at .. "/2")
+    assert(not_made!.errno == sys.EPERM)
+    local _, not_removed = Fs.remove(at .. "/1/body")
+    assert(not_removed!.errno == sys.EPERM)
+    assert(Fs.remove(at .. "/1/none"))
+    assert(Sqlite.open(at .. "/1/body") == nil)
+    local fd = assert(sys.open(at .. "/1/body", sys.O_RDONLY))
+    local locked, _, lock_errno = sys.flock(fd, "exclusive", 0)
+    assert(not locked and lock_errno == sys.EOPNOTSUPP)
+    assert(sys.close(fd))
+    -- No draft is left of what was refused.
+    assert(#assert(Fs.list(at .. "/1")) == 5)
+  end)
+end
+
+local function test_a_reader_waits_for_a_stream_and_is_missed(tmp: string)
+  served(tmp, function(at: string, held: Held)
+    local first, second = assert(Fs.open_read(at .. "/1/event")), assert(Fs.open_read(at .. "/1/event"))
+    assert(sys.set_nonblocking(first.fd, true))
+    local lines = Stream.lines(Stream.from_fd(first.fd))
+    local late = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(held.events:send("press Del"))
+    end)
+    assert(lines:next() == "press Del")
+    assert(late:join())
+    assert(held.readers == 2)
+    assert(second:close())
+    has_readers(held, 1)
+    assert(first:close())
+    has_readers(held, 0)
+  end)
+end
+
+local function test_a_program_that_is_started_has_the_files(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  served(tmp, function(at: string, held: Held)
+    local function run(...: string): string
+      local env: mut {string: string} = Env.all()
+      env["WINDOWID"] = "k7f2a"
+      local ran = assert(Child.run({ program, ... }, { env = env, stdout = "capture", timeout_ns = LONG }))
+      assert(ran.ok, tostring(ran.stderr))
+      return ran.stdout!
+    end
+    assert(run("read", at .. "/1/body") == "first\n\n")
+    assert(run("read", at .. "/1/who") == "k7f2a\n")
+    assert(run("write", at .. "/1/body", "by the child") == "")
+    assert(run("append", at .. "/1/body", " and more") == "")
+    assert(held.body == "by the child and more", held.body)
+    assert(run("write", at .. "/1/ctl", "bad\n"):find("no such command: bad", 1, true) ~= nil)
+    -- A standard stream of any program can be one of the files.
+    local input, output = assert(Fs.open_read(at .. "/1/body")), assert(Fs.open_write(at .. "/1/body"))
+    assert(Child.run({ program, "upper" }, { stdin = input.fd, stdout = output.fd, timeout_ns = LONG }))
+    assert(input:close())
+    assert(output:close())
+    assert(held.body == "BY THE CHILD AND MORE", held.body)
+    assert(held.events:send("one"))
+    assert(held.events:send("last"))
+    assert(run("follow", at .. "/1/event", "last") == "one\nlast\n")
+    -- One that is killed as it waits is missed too.
+    local waiting <close> = assert(Child.start({ program, "follow", at .. "/1/event" }, { stdout = "null", timeout_ns = LONG }))
+    has_readers(held, 1)
+    assert(waiting:stop(sys.SIGKILL))
+    has_readers(held, 0)
+  end)
+end
+
+local function test_a_child_outlives_the_directory(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  Poll.run(function()
+    local held = new_held()
+    local at = tmp .. "/w"
+    local directory = assert(Directory.serve(at, files(held)))
+    local child <close> = assert(Child.start({ program, "follow", at .. "/1/event" }, { stdout = "capture", timeout_ns = LONG }))
+    has_readers(held, 1)
+    -- The run ends too, though the stream had more to come.
+    directory:close()
+    directory:close()
+    assert(assert(child:wait()).ok)
+    assert(Fs.stat(at) == nil)
+  end)
+end

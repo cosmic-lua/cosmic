@@ -374,7 +374,7 @@ local function copy_bytes(command: Command, from: string, to: string, mode: inte
   while true do
     local text, trouble = input:read(1048576)
     if text == nil then return nil, trouble end
-    if text == false then return true end
+    if text == false then return output:close() end
     local ok, full = output:write(text)
     if ok == nil then return nil, full end
     Flow.breathe()

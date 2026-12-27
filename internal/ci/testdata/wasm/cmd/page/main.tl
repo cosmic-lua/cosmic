@@ -3,6 +3,8 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
+local Directory = require("cosmic.directory")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
@@ -402,6 +404,81 @@ local function offered(): integer
   return 0
 end
 
+--- What a child does with the files that its parent answers for.
+local function uses_directory(): integer
+  print("has " .. table.concat(assert(Fs.list("/windows")), " ") .. ", " .. assert(Fs.read("/windows/body")))
+  assert(Fs.write("/windows/body", "by a child"))
+  assert(Fs.append("/windows/body", ", twice"))
+  local _, why = Fs.write("/windows/ctl", "bad")
+  print(tostring(why))
+  local file <close> = assert(Fs.open_read("/windows/event"))
+  local said = Stream.lines(Stream.from_fd(file.fd))
+  print("follows")
+  print("told " .. tostring(said:next()!))
+  return 0
+end
+
+--- Serves a directory to a child, and to one that a signal ends as it follows a stream.
+local function serves_directory(): integer
+  Poll.run(function()
+    local body, readers = "first", 0
+    local asked = Poll.notifier()
+    local _ <close> = assert(Directory.serve("/windows", function(path: string): Directory.File?
+      if path == "" then
+        return { names = function(): {string} return { "body", "ctl", "event" } end }
+      elseif path == "body" then
+        return {
+          read = function(): string return body end,
+          write = function(data: string): true
+            body = data
+            return true
+          end,
+          append = function(data: string): true
+            body = body .. data
+            return true
+          end,
+        }
+      elseif path == "ctl" then
+        return { write = function(_: string): nil, Failure
+          return nil, Failure.new("no such command")
+        end }
+      elseif path == "event" then
+        return {
+          follow = function(reader: Stream.Writer)
+            readers = readers + 1
+            if asked:wait() ~= nil then local _, _ = reader:write("an event\n") end
+            readers = readers - 1
+          end,
+        }
+      end
+      return nil
+    end))
+    local argv, env, fds, cwd = Proc.relaunch_command({ "directory" })
+    if argv == nil then error(tostring(env)) end
+    local options: Child.Options = { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
+    for _, ends in ipairs({ "event", "signal" }) do
+      local started <close> = assert(Child.start(argv, options))
+      local said = Stream.lines(assert(started.stdout_stream))
+      while true do
+        local line = said:next()!
+        print(tostring(line))
+        if line == "follows" then break end
+      end
+      while readers == 0 do assert(Clock.sleep(Clock.ms(1))) end
+      if ends == "event" then
+        asked:notify_all()
+        print(tostring(said:next()!))
+      else
+        assert(started:stop(sys.SIGINT))
+      end
+      print(ends .. " " .. tostring(Child.shell_status(assert(started:wait()))))
+      while readers > 0 do assert(Clock.sleep(Clock.ms(1))) end
+    end
+    print("holds " .. body .. ", and itself reads " .. assert(Fs.read("/windows/body")))
+  end)
+  return 0
+end
+
 local function main(words: {string}): integer
   local word = words[1]
   if word == "files" then return files() end
@@ -413,6 +490,8 @@ local function main(words: {string}): integer
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
   if word == "pipes" then return pipes() end
+  if word == "directories" then return serves_directory() end
+  if word == "directory" then return uses_directory() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))

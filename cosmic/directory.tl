@@ -1,0 +1,270 @@
+--- A directory whose files a program answers for. [`Directory.serve`] puts one at a path, and the programs that this one
+--- then starts, and those that they start, read and write its files with the calls that they use for any file:
+--- [`cosmic.fs`], the shell's `cat` and `>`. So a program shows what it holds as files, as `/proc` does, and needs no
+--- command or protocol of its own. It is the same on Linux, on macOS and in a web page.
+---
+---     Poll.run(function()
+---       local note = "hello\n"
+---       local files <close> = assert(Directory.serve("/tmp/notes", function(path: string): Directory.File?
+---         if path == "" then
+---           return { names = function(): {string} return { "today" } end }
+---         elseif path == "today" then
+---           return {
+---             read = function(): string return note end,
+---             write = function(data: string): true note = data; return true end,
+---           }
+---         end
+---         return nil
+---       end))
+---       assert(Child.run({ "cosmic", "sh", "-c", "tr a-z A-Z < /tmp/notes/today > /tmp/notes/today" }, {}))
+---     end)
+---
+--- One function says what is at a path, and what is there says by its functions what it can do ([`Directory.File`]). A
+--- call that it has no function for is refused, as the file's permission bits say.
+---
+--- - `read` is called once for each time that a program opens the file to read it, which so sees one moment of it.
+--- - `write` is called with all that a program wrote, once it closes the file: `>` replaces a text in one step. A program
+---   that ends before that has written nothing.
+--- - `append` is called at each write of a program that opened the file to append, as `>>` does.
+--- - `follow` makes the file a stream, which shows as a named pipe. It runs for each reader, whose reads wait for what
+---   comes, and is cancelled when the reader closes it or ends.
+---
+--- What a function fails with reaches the program that made the call: its words, or the errno where it has one. A refused
+--- `write` fails the close, which [`Fs.write`] and the shell tell of.
+---
+--- What differs from a disk:
+---
+--- - Only cosmic programs see it, those that hold [`cosmic.volume`], as the `cosmic` tool does; one that a policy holds
+---   does not. Any other can have a file of it as a standard stream.
+--- - No file is made, removed or renamed there, and none is locked. The function decides which there are.
+--- - A size is 0 until the file is open, and every time is now.
+
+local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local served_files = require("internal.cosmic.served_files")
+local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
+local volume_calls = require("internal.cosmic.volume_calls")
+local Wasm = require("internal.cosmic.wasm")
+
+--- A directory that is served. Hold it in a `<close>` variable, or close it with `close`.
+local class Served
+  --- The files. Leave them to the calls of this class.
+  files: served_files.ServedFiles
+  --- Where the questions come. Leave it to `close`.
+  listener: Net.Listener
+  --- What takes the questions.
+  serving: Poll.Task
+  --- What answers each connection. A stream's lasts as long as its reader.
+  answering: mut {Poll.Task: boolean}
+  --- The directory of the socket; nil in a page.
+  folder: string?
+  --- Whether it is closed.
+  mut closed: boolean
+
+  --- Takes the directory away, and ends each stream. A program that still has it finds that the files cannot be read. A second close does
+  --- nothing.
+  function close(self)
+    if self.closed then return end
+    self.closed = true
+    volume_calls.close(self.files)
+    local _ = volume_calls.unmount(self.files)
+    self.serving:cancel()
+    for task in pairs(self.answering) do
+      task:cancel()
+    end
+    local _, _ = self.listener:close()
+    local folder = self.folder
+    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+  end
+
+  function __close(self)
+    self:close()
+  end
+end
+
+local record Directory
+  --- A directory that is served, as [`Directory.serve`] gives it.
+  type Served = Served
+
+  --- What is at a path: a directory with `names`, a stream with `follow`, or else a file with those of the others that it
+  --- can do.
+  record File
+    --- The names in a directory. Each is asked for by its path too, to say what it is, and one that is nothing is left out.
+    names?: function(): ({string}) | (nil, Failure)
+    --- What the file holds now.
+    read?: function(): (string) | (nil, Failure)
+    --- Takes a new content whole. Where there is only `append`, that is given it.
+    write?: function(data: string): (true) | (nil, Failure)
+    --- Takes more content. Without it, what is appended comes to `write`, after what `read` gave.
+    append?: function(data: string): (true) | (nil, Failure)
+    --- Writes to one reader what comes, until there is no more. It is a task, and its waits fail once the reader has gone.
+    follow?: function(reader: Stream.Writer)
+  end
+
+  record Options
+    --- Variables of the environment whose values the program that asks tells with each call, "" for one that it does not
+    --- have: so that a file can be another one for each.
+    env?: {string}
+  end
+
+  --- Who asks: the value of each variable of [`Options.env`].
+  type Asker = {string: string}
+end
+
+--- What `file` is, as a program sees it: its kind, its permission bits, and whether it takes each write that appends.
+local function shape_of(file: Directory.File): string, integer, string
+  if file.names ~= nil then return "dir", 0x16d, "" end
+  if file.follow ~= nil then return "fifo", 0x124, "" end
+  local reads = if file.read ~= nil then 0x124 else 0 end
+  local writes = if file.write ~= nil or file.append ~= nil then 0x80 else 0 end
+  return "file", reads | writes, if file.append ~= nil then "live" else "" end
+end
+
+--- What is sent for a question, and the function of the stream that follows it.
+local record Reply
+  fields: {string}
+  follow?: function(reader: Stream.Writer)
+end
+
+local function no(errno: integer): Reply
+  return { fields = { "no", sys.errno_message(errno), tostring(errno) } }
+end
+
+local function failed(why: Failure): Reply
+  return { fields = { "no", why.message, tostring(why.errno) } }
+end
+
+--- What is at a path, for who asks.
+local type At = function(path: string, asker: Directory.Asker): Directory.File?
+
+--- Does what `request` asks, but for a stream, which waits for the reply to be sent.
+local function answered(at: At, request: {string}): Reply
+  local verb, path, data = request[1], (request[2] or "/"):sub(2), request[3] or ""
+  local asker: mut {string: string} = {}
+  for i = 4, #request - 1, 2 do
+    asker[request[i]!] = request[i + 1]!
+  end
+  local file = at(path, asker)
+  if file == nil then return no(sys.ENOENT) end
+  local kind, mode, live = shape_of(file)
+  if verb == "find" then return { fields = { "ok", kind, tostring(mode), live } } end
+  if verb == "list" then
+    local names = file.names
+    if names == nil then return no(sys.ENOTDIR) end
+    local listed, why = names()
+    if listed == nil then return failed(why) end
+    local reply: mut {string} = { "ok" }
+    for _, name in ipairs(listed) do
+      local one = at(if path == "" then name else path .. "/" .. name end, asker)
+      if one ~= nil then
+        local its_kind = shape_of(one)
+        reply[#reply + 1] = name
+        reply[#reply + 1] = its_kind
+      end
+    end
+    return { fields = reply }
+  end
+  if verb == "follow" then
+    local follow = file.follow
+    if follow == nil then return no(sys.EACCES) end
+    return { fields = { "ok" }, follow = follow }
+  end
+  if kind == "dir" then return no(sys.EISDIR) end
+  if verb == "read" then
+    local read = file.read
+    if read == nil then return no(sys.EACCES) end
+    local text, why = read()
+    if text == nil then return failed(why) end
+    return { fields = { "ok", text } }
+  end
+  local takes = if verb == "append" then file.append else file.write or file.append end
+  if takes == nil then return no(sys.EACCES) end
+  local done, why = takes(data)
+  if done == nil then return failed(why) end
+  return { fields = { "ok" } }
+end
+
+--- The same, with what a function raises as a failure for the one who asked: it ends no server.
+local function answer(at: At, request: {string}): Reply
+  local reply: Reply = { fields = {} }
+  local ran, raised = pcall(function() reply = answered(at, request) end)
+  return if ran then reply else { fields = { "no", tostring(raised), "0" } } end
+end
+
+--- Answers the one question of a connection.
+local function converse(at: At, conn: Net.Conn)
+  local request = served_files.receive(conn)
+  if request == nil then return end
+  local reply = answer(at, request)
+  local follow = reply.follow
+  local sent = served_files.send(conn, reply.fields)
+  if follow == nil or sent == nil then return end
+  local telling = Poll.spawn(function()
+    -- A reader that goes ends the writes, whatever the function makes of that.
+    local _, _ = pcall(follow, conn)
+    local _, _ = conn:close()
+  end)
+  -- A reader sends nothing: this ends as it goes, or with the stream.
+  while true do
+    local more = conn:read()
+    if more == nil or more == false then break end
+  end
+  telling:cancel()
+end
+
+--- Serves a directory at `directory`, an absolute path whose parent is there, in a task of [`Poll.run`]. What is there
+--- already is hidden meanwhile. `at` says what is at a path within it, such as "today" or "2/body", and "" for the
+--- directory itself; nil where there is nothing. It is asked at each call, and `asker` holds what [`Directory.Options`]'s
+--- `env` asked for. This program sees the files too.
+function Directory.serve(directory: string, at: function(path: string, asker: Directory.Asker): Directory.File?,
+                         options?: Directory.Options): (Directory.Served) | (nil, Failure)
+  local folder: string? = nil
+  local address = Net.tcp("127.0.0.1", 0)
+  if not Wasm.here then
+    local made, why = Fs.mkdtemp("cosmic-directory-")
+    if made == nil then return nil, why end
+    folder = made
+    address = Net.unix(made .. "/socket")
+  end
+  local listener, why = Net.listen(address)
+  if listener == nil then
+    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    return nil, why
+  end
+  local files = served_files.new(listener.address, (options or {}).env or {}, function(request: {string}): {string}
+    return answer(at, request).fields
+  end)
+  local mounted, mount_why, errno = volume_calls.mount(files, directory)
+  if not mounted then
+    local _, _ = listener:close()
+    if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
+    return nil, Failure.of_errno(errno, mount_why, directory)
+  end
+  local answering: mut {Poll.Task: boolean} = {}
+  local serving = Poll.spawn(function()
+    while true do
+      local conn, trouble = listener:accept()
+      if conn ~= nil then
+        local task: Poll.Task? = nil
+        local one = Poll.spawn(function()
+          converse(at, conn)
+          local _, _ = conn:close()
+          local mine = task
+          if mine ~= nil then answering[mine] = nil end
+        end)
+        task = one
+        if not one:has_ended() then answering[one] = true end
+      elseif trouble.kind == "closed" or trouble.kind == "cancelled" or Clock.sleep(Clock.ms(20)) == nil then
+        -- Any other trouble, such as no descriptor left, may pass.
+        break
+      end
+    end
+  end)
+  return { files = files, listener = listener, serving = serving, answering = answering, folder = folder, closed = false }
+end
+
+return Directory

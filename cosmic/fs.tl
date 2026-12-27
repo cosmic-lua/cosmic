@@ -699,9 +699,9 @@ end
 --- up to `max_bytes`, not a read that never reaches its end.
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local held <close>: Descriptor = { fd = -1 }
-  local fd, _, errno = sys.open(path, sys.O_RDONLY)
+  local fd, why, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
-    return nil, Failure.system(errno, path)
+    return nil, Failure.of_errno(errno, why, path)
   end
   held.fd = fd
   local data, trouble = read_fd(fd, path, max_bytes)
