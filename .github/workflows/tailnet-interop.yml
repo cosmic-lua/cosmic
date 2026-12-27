@@ -53,17 +53,19 @@
           name: "boot the tool",
           run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
         },
+        # On the host, which has docker, with the tool the container built: the
+        # two share its build directory and the user that owns it.
         {
           name: "start headscale and the Go peers",
           "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/tailnet-interop.sh start",
+          run: "bin/cosmic test/interop/tailnet.tl start",
         },
         {
           name: "start the kernel's WireGuard",
           "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/wireguard-interop.sh start",
+          run: "bin/cosmic test/interop/wireguard.tl start",
         },
         # Unsandboxed: a sandboxed worker's loopback is its own, and
         # headscale, the peers and WireGuard are on the container's. Held
@@ -89,14 +91,14 @@
           if: "failure()",
           "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/tailnet-interop.sh logs; sh .github/scripts/wireguard-interop.sh logs",
+          run: "bin/cosmic test/interop/tailnet.tl logs; bin/cosmic test/interop/wireguard.tl logs",
         },
         {
           name: "remove headscale and the peers",
           if: "always()",
           "working-directory": ".",
           shell: "sh",
-          run: "sh .github/scripts/tailnet-interop.sh stop",
+          run: "bin/cosmic test/interop/tailnet.tl stop",
         },
         {
           name: "remove the leg's container",
