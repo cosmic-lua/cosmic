@@ -706,9 +706,10 @@ const NO_ID = new Uint8Array(16);
  *  written opens as none, so what is written waits in `dirty` until the pool commits it ([`PrivateFiles`]' `commit`). */
 class PooledBytes {
   constructor(pool, number, handle) {
-    // How long the file is, and where in it ends what a commit wrote: behind that lies place taken for more.
+    // How long the file is, where in it ends what a commit wrote, and up to where what was accepted has its place: a commit in the
+    // middle of a write leaves that.
     const length = handle.getSize();
-    Object.assign(this, {pool, number, handle, turn: 0, place: 1, size: 0, length, kept: length, named: false, dirty: new Map()});
+    Object.assign(this, {pool, number, handle, turn: 0, place: 1, size: 0, length, kept: length, granted: 0, named: false, dirty: new Map()});
   }
   header(place) {
     const sealed = new Uint8Array(HEADER);
@@ -743,7 +744,10 @@ class PooledBytes {
     view.setUint32(4, text.length, true);
     view.setUint32(0, digest(block.subarray(4)), true);
     // The place of the other header too: the name can then be taken off where the storage is full.
-    if (this.handle.getSize() < BYTES) this.handle.truncate(BYTES);
+    if (this.length < BYTES) {
+      this.handle.truncate(BYTES);
+      this.length = BYTES;
+    }
     this.put(this.pool.cipher.seal(FOR.header, this.pool.id, 2 * this.number + place, block), place * HEADER);
     this.handle.flush();
     Object.assign(this, {turn, place, named: 'path' in entry, path: entry.path});
@@ -756,6 +760,8 @@ class PooledBytes {
     this.last = null;
     this.length = this.handle.getSize();
     this.kept = this.written();
+    this.granted = 0;
+    if (this.length > this.kept) this.handle.truncate(this.length = this.kept);
     this.ends(this.kept);
   }
   /** Where the bytes that a commit wrote end: what `takes` took for others is zeros behind them, as no seal is. */
@@ -765,9 +771,10 @@ class PooledBytes {
     while (end > BYTES) {
       const from = Math.max(BYTES, end - part.length), got = part.subarray(0, end - from);
       this.handle.read(got, {at: from});
-      const last = got.findLastIndex(byte => byte !== 0);
-      end = from + last + 1;
-      if (last >= 0) break;
+      let size = got.length;
+      while (size > 0 && got[size - 1] === 0) size--;
+      end = from + size;
+      if (size > 0) break;
     }
     if (end === whole || end === BYTES) return end;
     // The seal itself may end with zeros: it is as long as it opens.
@@ -776,17 +783,21 @@ class PooledBytes {
     for (let size = end - at; size <= sealed.length; size++) if (this.pool.cipher.unseal(FOR.block, this.id, number, sealed.subarray(0, size))) return at + size;
     return whole;
   }
-  /** Takes the place of `size` bytes in the storage, before any of them is accepted: a full one refuses here, and a commit has
-   *  what it needs. */
+  /** Takes the place of `size` bytes in the storage, and of the log, before any of them is accepted: a full one refuses here, and a
+   *  commit has what it needs. */
   takes(size) {
+    if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
     const end = this.end(size);
-    if (end <= this.length) return;
-    // More than that at once, where there is more: each time is a call of the system.
-    for (const length of [Math.min(2 * end, end + 2 ** 20), end]) try {
-      this.handle.truncate(length);
-      this.length = length;
-      return;
-    } catch (error) { if (length === end || error.name !== 'QuotaExceededError') throw error; }
+    if (end > this.length) {
+      this.pool.logs();
+      // More than that at once, where there is more: each time is a call of the system.
+      for (const length of [Math.min(2 * end, end + 2 ** 18), end]) try {
+        this.handle.truncate(length);
+        this.length = length;
+        break;
+      } catch (error) { if (length === end || error.name !== 'QuotaExceededError') throw error; }
+    }
+    this.granted = Math.max(this.granted, end);
   }
   /** Takes the size of a file that ends at `end`. */
   ends(end) {
@@ -801,6 +812,7 @@ class PooledBytes {
     }
     this.size = 0;
     this.length = this.kept = BYTES;
+    this.granted = 0;
     this.last = null;
     this.dirty.clear();
     this.pool.dirty.delete(this);
@@ -854,9 +866,9 @@ class PooledBytes {
     return done;
   }
   resize(size) {
-    if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
     this.takes(size);
     if (size < this.size) {
+      this.granted = this.end(size);
       const number = Math.floor(size / BLOCK), kept = size % BLOCK > 0 ? this.load(number).slice(0, size % BLOCK) : null;
       for (const at of this.dirty.keys()) if (at >= number) this.dirty.delete(at);
       this.last = null;
@@ -874,8 +886,13 @@ class PooledBytes {
   flush() { this.pool.commit(); }
   /** Puts sealed blocks, `[number, bytes]`, in their places in a file that ends at `end`. */
   place_blocks(blocks, end) {
-    if (this.kept > end) this.handle.truncate(this.length = end);
+    if (this.kept > end) {
+      this.handle.truncate(end);
+      if (this.granted > end) this.handle.truncate(this.granted);
+      this.length = Math.max(end, this.granted);
+    }
     this.kept = end;
+    this.length = Math.max(this.length, end);
     for (const [number, sealed] of blocks) this.put(sealed, BYTES + number * (BLOCK + SEAL));
     this.handle.flush();
   }
@@ -895,7 +912,7 @@ export class PrivateFiles {
    *  in its place, or a file cut short. */
   static async open(name, {key, module, spare = 32, wait = 0}) {
     const files = new PrivateFiles();
-    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, gathers: false, closed: false,
+    Object.assign(files, {title: name, until: performance.now() + wait, most: spare, spare: [], named: new Map(), damaged: [], handles: [], logged: [], turn: 0, waiting: 0, ready: false, gathers: false, closed: false,
       cipher: await Cipher.open(key, module), dirty: new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
@@ -906,8 +923,8 @@ export class PrivateFiles {
       files.count = numbers.reduce((most, at) => Math.max(most, at + 1), 0);
       files.check(mark, numbers.length > 0);
       files.log = await files.handle('log');
-      // A storage that is full now may have room later: a commit that needs more asks again.
-      try { if (files.log.getSize() < LOG) files.log.truncate(LOG); } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
+      // Where the storage is full, the first write that needs more of it asks again.
+      try { files.logs(); } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
       const found = [];
       for (const number of numbers) {
         const bytes = await files.pooled(number);
@@ -938,6 +955,12 @@ export class PrivateFiles {
     }
     this.handles.push(handle);
     return handle;
+  }
+  /** Has the log as long as a commit needs. */
+  logs() {
+    if (this.ready) return;
+    if (this.log.getSize() < LOG) this.log.truncate(LOG);
+    this.ready = true;
   }
   async pooled(number) { return new PooledBytes(this, number, await this.handle(number)); }
   /** Holds the pool to the key it was made with: its file `pool` is the pool's id, sealed. */
@@ -1273,7 +1296,12 @@ export class SharedFiles {
    *  database for itself. */
   settle(path) {
     const db = path?.endsWith('-journal') ? this.named.get(path.slice(0, -8)) : undefined;
-    if (db) this.gather(() => { db.save(); this.named.get(path)?.save(); });
+    if (db) this.gather(() => this.saves([db, this.named.get(path)].filter(one => one)));
+  }
+  /** Hands what changed in `list` to the store: all of it, or, where the storage has no place for it, nothing. */
+  saves(list) {
+    for (const one of list) one.bytes.takes(one.size);
+    for (const one of list) one.save();
   }
   /** Runs `save`, and commits what it wrote as one. */
   gather(save) {
@@ -1300,7 +1328,7 @@ export class SharedFiles {
     this.gather(() => {
       for (const [path, db] of this.named) {
         if (path.endsWith('-journal') && this.named.has(path.slice(0, -8))) continue;
-        if (this.guards(path)) { db.save(); continue; }
+        if (this.guards(path)) { this.saves([db]); continue; }
         const both = [db, this.named.get(path + '-journal')].filter(one => one);
         // As a reader of the database does (SQLite's "Database File Locking"): while it reads, no program writes in the file, and
         // the journal at most begins the change to come.
@@ -1315,7 +1343,7 @@ export class SharedFiles {
           continue;
         }
         try {
-          for (const one of both) one.save();
+          this.saves(both);
         } finally { db.ended(HOLDER); }
       }
     });

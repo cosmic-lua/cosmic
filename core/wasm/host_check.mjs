@@ -141,6 +141,8 @@ const contents = file => {
 };
 const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError';
 
+/** `n`, and now and then so much more that a commit comes in the middle of a write. */
+const large = n => random(40) ? n : n * (50 + random(600));
 /** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
 function change(pool, model) {
   const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
@@ -148,11 +150,11 @@ function change(pool, model) {
   model.set(path, before);
   const kind = random(12);
   if (kind < 6) {
-    const at = random(4) ? random(before.length + 1) : random(20000), from = new Uint8Array(1 + random(random(3) ? 300 : 12000)).fill(1 + random(255));
+    const at = random(4) ? random(before.length + 1) : random(large(20000)), from = new Uint8Array(1 + random(large(random(3) ? 300 : 12000))).fill(1 + random(255));
     file.write(from, at);
     model.set(path, written(before, from, at));
   } else if (kind < 8) {
-    const size = random(15000);
+    const size = random(large(15000));
     file.resize(size);
     model.set(path, resized(before, size));
   } else if (kind < 9) {
@@ -206,10 +208,11 @@ async function stops(seed) {
     last = [new Map(found)];
     pool.commit = function () {
       last.push(new Map([...this.named].map(([path, file]) => [path, contents(file)])));
-      commit.call(this);
+      try { commit.call(this); } catch (error) { throw isFull(error) ? new Error('a commit was refused') : error; }
+      for (const file of this.named.values()) assert.equal(file.length, file.handle.getSize());
     };
     storage.calls = random(200);
-    if (full) storage.room = random(100000);
+    if (full) storage.room = random(random(2) ? 100_000 : 10_000_000);
     try {
       for (let i = 0; i < 100; i++) {
         try { change(pool, model); } catch (error) { if (!isFull(error)) throw error; }
@@ -271,7 +274,59 @@ async function fills() {
     pool.close();
     pools.delete('full');
     storage.room = Infinity;
+    // A commit comes in the middle of a write to a file that was cut before.
+    pool = await PrivateFiles.open('full', sealed);
+    model.clear();
+    pool.create('/c', 'file');
+    model.set('/c', new Uint8Array());
+    write('/c', new Uint8Array(8 * 2 ** 20).fill(1), 0);
+    pool.commit();
+    const c = pool.named.get('/c');
+    c.resize(0);
+    model.set('/c', new Uint8Array());
+    storage.room = 0;
+    write('/c', new Uint8Array(7 * 2 ** 20).fill(2), 0);
+    pool.commit();
+    write('/c', new Uint8Array(100).fill(3), 4_500_000);
+    pool.commit();
+    assert.equal(c.length, c.handle.getSize());
+    // One far away is refused, and takes nothing.
+    storage.room = Infinity;
+    assert.throws(() => c.write(new Uint8Array(1), 3 * 2 ** 30), isFull);
+    assert.equal(c.length, c.handle.getSize());
+    assert(c.length < 9 * 2 ** 20);
+    await holds();
+    pool.close();
+    pools.delete('full');
+    // A pool that is made where there is little: what it accepts it keeps.
+    model.clear();
+    storage.room = 3 * 2 ** 20;
+    pool = await PrivateFiles.open('full', sealed);
+    pool.create('/d', 'file');
+    model.set('/d', new Uint8Array());
+    size = 0;
+    tries(() => { for (; size < 2 ** 24; size += 65536) write('/d', new Uint8Array(65536).fill(1), size); });
+    await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
   }
+  // A shared database that has no place is not kept in part, whatever else is.
+  const shared = new SharedFiles(await PrivateFiles.open('full', sealed), {databases: ['/s.db'], most: 2 ** 26}), db = shared.create('/s.db', 'file');
+  db.write(new Uint8Array(2 ** 20).fill(1), 0);
+  shared.commit();
+  const other = shared.create('/other', 'file');
+  storage.room = 100_000;
+  db.write(new Uint8Array(4 * 2 ** 20).fill(2), 0);
+  assert.throws(() => db.flush(), isFull);
+  other.write(new Uint8Array(10), 0);
+  other.flush();
+  shared.store.close();
+  storage.room = Infinity;
+  const pool = await PrivateFiles.open('full', sealed);
+  assert.deepEqual(contents(pool.named.get('/s.db')), new Uint8Array(2 ** 20).fill(1));
+  pool.close();
+  pools.delete('full');
   storage.exact = false;
 }
 

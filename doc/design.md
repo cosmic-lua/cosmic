@@ -287,10 +287,11 @@ failure says that the call is absent.
 `PrivateFiles` holds a pool of files that are open from the start, because
 the browser opens one only asynchronously and SQLite cannot wait. A log makes
 a change of several names one step, so a closed tab or a loss of power leaves
-the old state or the new. A write takes its place in the storage before it is
-accepted, and a full storage refuses it then: what was accepted can be
-committed, and files can still be read, changed and removed. The place that no
-commit used is zeros at the end of a file. Each block is sealed with
+the old state or the new. A write takes its place in the browser's quota
+before it is accepted, and is refused where that is full: what was accepted
+can be committed, and files can still be read, changed and removed. The place
+that no commit used is zeros at the end of a file. A database in shared memory
+(`SharedFiles`) takes its place only at the commit. Each block is sealed with
 XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
 hide or notice: how many files there are and how long, an older copy of a
 file or of a part put back, and a file cut short. Other code of the same origin is trusted.
