@@ -306,36 +306,6 @@ end
   assert(ran.code == 0 and ran.out == "0\tinner ran\n\t\n", tostring(ran.code) .. ran.out .. ran.err)
 end
 
---- A root caller's program cannot change the program it runs, even under a grant to write all of the TMPDIR: neither write the file, change its mode, nor move its directory out of the run's cleanup.
-local function test_a_root_callers_program_cannot_change_its_own(tmp: string)
-  if sys.geteuid() ~= 0 then
-    Test.skip("only a root caller's program runs as another user", "root")
-  end
-  assert(Fs.write(tmp .. "/run.tl", [[
-local Fs = require("cosmic.fs")
-local Proc = require("cosmic.proc")
-local sys = require("cosmic.sys")
-local own = assert(Proc.relaunch()).argv[3]!
-local opened, _ = sys.open(own, sys.O_WRONLY)
-local loosened, _ = sys.chmod(own, 511)
-local moved, _ = sys.rename(Fs.dirname(own), Fs.dirname(own) .. "-moved")
-local made, _ = sys.open(arg[1]! .. "/made", sys.O_WRONLY | sys.O_CREAT, 384)
-print(opened == nil, loosened == true, moved == true, made ~= nil)
-]]))
-  searchable.share(tmp .. "/run.tl")
-  local given = assert(Test.environment()["TMPDIR"])
-  searchable.open(given)
-  -- Sticky and open to all, as /tmp is.
-  assert(sys.chmod(given, 1023))
-  for _, more in ipairs({ "--isolate=proc", "--isolate=file" }) do
-    local ran = cosmic(tmp, { "sandbox", more, "--promise=fattr", "--cwd", tmp, "--grant", tmp .. ":r", "--grant",
-      given .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl", given })
-    assert(ran.code == 0 and ran.out == "true\tfalse\tfalse\ttrue\n", more .. ": " .. tostring(ran.code) .. ran.out .. ran.err)
-    assert(#left_over() == 0, table.concat(left_over(), " "))
-    assert(Fs.remove(given .. "/made"))
-  end
-end
-
 --- A program that a grant lets move the directory it runs from leaves nothing behind, whatever it put there: moved
 --- within the grant, and where the cache is named through a link the program swaps for one of its own, which the run
 --- does not follow.

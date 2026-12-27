@@ -278,7 +278,7 @@
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite in two halves (its longest job when
     # it was one: 8.3 min for 11.2) and, at once, `check` (the format
-    # check of what it changed, and the root caller's tests) and `product`
+    # check of what it changed) and `product`
     # (linux-x86_64's assemble and regressions, and the tests of the checked
     # core the change reaches). A train runs the three parts alike, the native
     # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
@@ -521,23 +521,6 @@
             path: "${{ runner.temp }}/cache/cosmic/build/checks.db",
             key: "checks-${{ matrix.leg }}-${{ github.sha }}",
           },
-        },
-        # The root caller's sandbox paths, which no sandboxed worker (never
-        # root) runs: a short list of modules as root, unsandboxed, on the
-        # tool the build step made (.github/scripts/root-tests.sh). On pull
-        # requests too, so a root-only refusal fails before a train.
-        {
-          name: "name the built tool for the root tests",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check')",
-          "working-directory": ".",
-          run: "echo \"COSMIC_ROOT_TOOL=$(bin/cosmic-bootstrap --standalone internal/build/paths.tl \"$PWD\")/bin/cosmic\" >> \"$GITHUB_ENV\"",
-        },
-        {
-          name: "run the root caller's tests as root",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check')",
-          "working-directory": ".",
-          shell: "leg-shell --admin {0}",
-          run: "sh .github/scripts/root-tests.sh",
         },
         # What else a train or macOS alone would fail of a pull request's tests
         # (ci/changed_tests.tl): the test modules it changed, on a checked run

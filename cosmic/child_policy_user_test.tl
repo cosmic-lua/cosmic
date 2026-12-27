@@ -5,8 +5,7 @@
 --- fake built from internal/build/child_policy_fake.tl, a static program that
 --- runs the case its args name. They need a sandbox that nests (`requires`): where the platform has
 --- none they are not applicable, and where this host gives no user
---- namespace, Landlock or seccomp each skips itself (Test.skip). The tests
---- of a root caller are in cosmic/child_policy_root_user_test.tl; the
+--- namespace, Landlock or seccomp each skips itself (Test.skip). The
 --- refusals of `limits.processes` that come before a child are in
 --- cosmic/child_policy_anywhere_test.tl.
 

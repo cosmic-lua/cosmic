@@ -212,8 +212,7 @@ lists for it (a `requires` name of a test module's policy): the driver
 gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and that
 run, held or not, fails a module whose promised requirement is absent. A worker that is no
-leg's (provenance, fuzz) promises none; the root caller's tests
-(`.github/scripts/root-tests.sh`) and tailnet-interop.yml's give their lists themselves; and `run-local` sets neither
+leg's (provenance, fuzz) promises none; tailnet-interop.yml's gives its list itself; and `run-local` sets neither
 variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
@@ -384,9 +383,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
-  that base among them, over the whole tree), holds the core's Wuffs parsers
-  to their compiler where one changed (`bin/wuffs-parsers --check`),
-  and runs the root caller's tests. It then
+  that base among them, over the whole tree), and holds the core's Wuffs parsers
+  to their compiler where one changed (`bin/wuffs-parsers --check`). It then
   runs what else a train or macOS alone would fail of the
   change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
   with `--check-types` (`changed-types`) and unsandboxed
@@ -589,13 +587,7 @@ of them, and each item says what failed without it:
    those seven, not `seccomp=unconfined`, which drops every other rule.
    A sandbox started in a sandbox needs `chroot` too, which the default
    allows with `CAP_SYS_CHROOT`, one of Docker's own.
-   The container holds no extra capability. The root step (`root-tests.sh`)
-   makes idmapped mounts, which need `CAP_SYS_ADMIN` in the host's user
-   namespace and a file system that maps: it runs through
-   `leg-shell --admin` in a second container, `cosmic-leg-admin`, the same
-   but with `--cap-add SYS_ADMIN`, which that step starts. Both bind
-   `$RUNNER_TEMP/leg/tmp` (the host's ext4) at `/tmp`, as Docker's
-   overlayfs refuses an idmapped mount with EINVAL.
+   The container holds no extra capability.
 3. Docker's default AppArmor profile denies mount: with the narrowed
    seccomp profile alone, unveil still failed with EACCES. So
    `leg-container.sh` loads `cosmic-leg`, docker-default's rules with

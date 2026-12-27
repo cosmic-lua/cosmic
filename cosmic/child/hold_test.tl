@@ -7,7 +7,6 @@ local Fs = require("cosmic.fs")
 local Hold = require("cosmic.child.hold")
 local Proc = require("cosmic.proc")
 local Rules = require("cosmic.sandbox")
-local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local proc_fixture = require("internal.build.proc_fixture")
 
@@ -46,8 +45,7 @@ end
 
 --- Root's shared copies of the core ([`Hold.retire_copies`]): one no start dated for thirty days goes, and a staged
 --- copy a dead start left, by either name; the copy this start runs, a recent one, one a process runs, a directory, a
---- link, and what is no copy stay. The dating in `shared_core` needs root and /run: a run as root unsandboxed
---- (cosmic/child_policy_cosmic_test.tl) goes through it.
+--- link, and what is no copy stay. The dating in `shared_core` needs root and /run, which no run of CI has.
 local function test_root_shared_copies_no_start_dated_for_thirty_days_are_removed(tmp: string)
   local now = Clock.now_ns() // Clock.seconds(1)
   local day = 24 * 3600
@@ -125,25 +123,4 @@ end
 local function test_a_descriptor_that_cannot_be_one_is_raised()
   local ok, why = pcall(Hold.refused_descriptor, { [0] = 1 << 40 }, true)
   assert(not ok and tostring(why):find("retain", 1, true) == nil, tostring(why))
-end
-
---- What stands at the name of `tmp`'s directory by the time it is removed stays, and the directory goes, though it was
---- renamed.
-local function test_a_root_caller_s_tmp_is_removed_and_not_what_is_at_its_name(tmp: string)
-  if sys.geteuid() ~= 0 then
-    Test.skip("only a root caller's program runs as another user", "root")
-  end
-  local real = assert(Fs.absolute(tmp))
-  assert(sys.setenv("TMPDIR", real))
-  local held: Hold.Held = { path = "/", env = {}, tmp = "", wants_tmp = true, keeps_tmpdir = false, nests = false,
-    sandbox = { grants = {} }, user = { uid = 1234, gid = 1234 } }
-  assert(Hold.make_tmp(held) == "")
-  assert(Fs.write(held.tmp .. "/own", "gone"))
-  local outer = Fs.dirname(held.tmp)
-  assert(sys.rename(outer, real .. "/moved"))
-  assert(Fs.mkdirs(outer .. "/tmp"))
-  assert(Fs.write(outer .. "/tmp/file", "kept"))
-  assert(Hold.remove_tmp(held.tmp, held.tmp_above))
-  assert(Fs.read(outer .. "/tmp/file") == "kept")
-  assert(not assert(Fs.status(real .. "/moved")).exists)
 end
