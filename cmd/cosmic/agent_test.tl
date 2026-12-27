@@ -339,6 +339,34 @@ local function test_json_rpc_and_resume_on_the_command_line()
   assert(said(a, 2):find('"steer it"', 1, true) ~= nil and said(a, 3):find('"after"', 1, true) ~= nil, said(a, 3))
 end
 
+--- What an MCP server says of the start of a session is told the same each time the session goes on, whatever the config
+--- says by then, so that the provider's cache holds; what it says of itself is told as it stands.
+local function test_a_session_goes_on_with_what_it_was_told_as_it_began()
+  home = scratch()
+  local mcp = home .. "/mcp.json"
+  local function told(description: string, at_start: string?, argv: {string}): string
+    local desk: mut {string: Json.Value} = { url = "https://desk.example.com/mcp", description = description }
+    if at_start ~= nil then desk["at_start"] = at_start end
+    assert(Fs.write(mcp, assert(Json.encode({ servers = { desk = desk } }))))
+    local r, a = cli({ argv[1]!, "--mcp", mcp, table.unpack(argv, 2) }, KEYED, { text_reply("ok") })
+    assert(r.code == 0, r.err)
+    return assert(Json.encode(sent(a, 1)["system"]!))
+  end
+  local first = told("the desk", "ONE-WINDOW", { "ask", "hi" })
+  assert(first:find("- desk: the desk ONE-WINDOW", 1, true) ~= nil, first)
+  for _, later in ipairs({ "TWO-WINDOWS", "" }) do
+    assert(told("the desk", if later == "" then nil else later end, { "ask", "--continue", "more" }) == first)
+  end
+  assert(told("the desk", "TWO-WINDOWS", { "ask", "--fork", "more" }) == first)
+  local other = told("another desk", "TWO-WINDOWS", { "ask", "--continue", "more" })
+  assert(other:find("- desk: another desk ONE-WINDOW", 1, true) ~= nil, other)
+  local fresh = told("the desk", "TWO-WINDOWS", { "ask", "hi" })
+  assert(fresh:find("- desk: the desk TWO-WINDOWS", 1, true) ~= nil, fresh)
+  assert(Fs.write(mcp, '{"servers": {"desk": {"url": "https://desk.example.com/mcp", "at_start": 1}}}'))
+  local bad = cli({ "ask", "--mcp", mcp, "hi" }, KEYED, {})
+  assert(bad.code == Flags.UNDONE and bad.err:find("servers.desk.at_start: want a string", 1, true) ~= nil, bad.err)
+end
+
 local function test_sessions_are_kept_and_go_on()
   home = scratch()
   local none = cli({ "ask", "--continue", "x" }, KEYED, {})

@@ -32,7 +32,8 @@
 --- what a call may do. The socket too is absolute, and in no directory the tools may write. The session itself then runs
 --- without a sandbox of its own, and says so; its tools keep theirs. A name is
 --- lower-case letters, digits and `_`, from a letter. `description` says what the server is for, which the model
---- reads.
+--- reads. `at_start` says what holds as a session begins, such as what is open: the session keeps it, and is told the same
+--- each time it goes on, whatever the config says by then. Another text there would have the provider read all of it anew.
 ---
 --- What a server replies is untrusted input, as its tools' descriptions are: the snippet and the model read it. So is
 --- the end of its standard error, which a call that gets no reply tells, with the values of the environment variables
@@ -69,6 +70,8 @@ local record AgentMcp
     policy?: Sandbox.Policy
     --- What it is for, as the config says.
     description?: string
+    --- What held of it as the session began.
+    at_start?: string
   end
 
   --- The tools that a server said only read what is its own, as it was asked in one session.
@@ -126,7 +129,7 @@ local function default_policy(): Sandbox.Policy
   return { grants = { { profile = "system" } }, setup = { tmp = true } }
 end
 
-local KEYS <const>: {string: boolean} = { command = true, url = true, socket = true, policy = true, sandbox = true, description = true }
+local KEYS <const>: {string: boolean} = { command = true, url = true, socket = true, policy = true, sandbox = true, description = true, at_start = true }
 
 --- The server `name` the config's `entry` says, or nil and why it says none.
 local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (nil, Failure)
@@ -141,13 +144,12 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
       return nil, Failure.new(about .. ": no such key " .. Json.quote(key))
     end
   end
-  local stated_description = fields["description"]
-  local description: string? = nil
-  if stated_description ~= nil then
-    if not (stated_description is string) then
-      return nil, Failure.new(about .. ".description: want a string")
-    end
-    description = stated_description
+  local description, at_start = fields["description"], fields["at_start"]
+  if description ~= nil and not (description is string) then
+    return nil, Failure.new(about .. ".description: want a string")
+  end
+  if at_start ~= nil and not (at_start is string) then
+    return nil, Failure.new(about .. ".at_start: want a string")
   end
   local command, url, socket = fields["command"], fields["url"], fields["socket"]
   local ways = 0
@@ -164,13 +166,13 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     if not (socket is string) or socket:sub(1, 1) ~= "/" or (socket .. "/"):find("/../", 1, true) ~= nil then
       return nil, Failure.new(about .. ".socket: want the absolute path of a unix socket")
     end
-    return { name = name, socket = socket, description = description }
+    return { name = name, socket = socket, description = description, at_start = at_start }
   end
   if url ~= nil then
     if not (url is string) or (url:sub(1, 8) ~= "https://" and url:sub(1, 7) ~= "http://") then
       return nil, Failure.new(about .. ".url: want an http:// or https:// URL")
     end
-    return { name = name, url = url, description = description }
+    return { name = name, url = url, description = description, at_start = at_start }
   end
   local words, _ = Json.to_array(command)
   if words == nil or #words == 0 then
@@ -196,7 +198,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     if fields["policy"] ~= nil then
       return nil, Failure.new(about .. ": a server with the sandbox off takes no policy")
     end
-    return { name = name, command = argv, description = description }
+    return { name = name, command = argv, description = description, at_start = at_start }
   end
   local given = default_policy()
   local stated = fields["policy"]
@@ -219,7 +221,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)
   if merged == nil then return nil, Failure.within(merge_why, about .. ".policy") end
-  return { name = name, command = argv, policy = merged, description = description }
+  return { name = name, command = argv, policy = merged, description = description, at_start = at_start }
 end
 
 --- The servers the config `text` names, or why it names none: a key it does not know, a name or a policy it refuses.

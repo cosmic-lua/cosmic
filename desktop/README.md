@@ -36,8 +36,8 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   windows, terminals. What was in a file before it changed it stays in `.old/`, but for what git and the programs keep
   for themselves, and the chat has an Undo. A tailnet, a
   WireGuard relay and `cosmic tailscale serve on` ask the same way, as they bring a network in. A key is typed by the person alone.
-  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, whose description tells a new session where it runs, the windows
-  and the files' names, and the calls, which are written there once, as types with their descriptions.
+  [`cmd/cosmic/tabos/desktop.tl`] offers all this as an MCP server, which tells a new session where it runs, the windows
+  and the files' names (`at_start`, which the session keeps, so that each later turn is told the same), and the calls, which are written there once, as types with their descriptions.
 - All use the desktop by the same calls (`open`, `draw`, `shell`, `agent`, … in [`agent.js`]): an agent as
   the MCP server `desktop`, a terminal as `desk CALL NAME=VALUE`, an app as `Ui.desk(call, args)`, and any program at the
   socket `/run/desktop.sock`. Each has an agent's rights there, and no more. [`events.js`] holds what happens,
