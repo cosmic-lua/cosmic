@@ -40,6 +40,21 @@ local function test_several_wait_at_the_prompt()
   same(told("echo " .. ("x"):rep(200)), "put echo " .. ("x"):rep(200))
 end
 
+local function test_the_words_of_a_row()
+  local function pieces(tag: string, folder: string): string
+    local out: mut {string} = {}
+    for i, one in ipairs(Line.pieces(Line.row(tag), "open cosmic", folder, { "notes.txt", "work/fix it/now.md" })) do
+      out[i] = (if one.words then "✦ " else "" end) .. one.line
+    end
+    return table.concat(out, " | ")
+  end
+  same(pieces("make this shorter for me; wc -l notes.txt; Settings; open files; cosmic check", "~"), "✦ make this shorter for me | wc -l notes.txt | Settings | open files | cosmic check")
+  same(pieces("✦ ls the files; ✦tidy; ✦; git status; npm test", "~"), "✦ ls the files | ✦ tidy | ✦ | git status | npm test")
+  -- A file of that name in the folder of the window is no word.
+  same(pieces("notes.txt what is this?; now.md what is this?", "~"), "notes.txt what is this? | now.md what is this?")
+  assert(#Line.pieces({}, "", "~", {}) == 0)
+end
+
 local function test_a_row_of_commands()
   local function row(tag: string, file?: string): string
     return table.concat(Line.row(tag, file), " | ")

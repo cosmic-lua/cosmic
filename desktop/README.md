@@ -69,7 +69,9 @@ the cosmic's own file; here is what publishes it for a server of plain files, an
   whole command that it enters, with the name of the window's file for `$file` ([`cmd/cosmic/tabos/line.tl`]), and it runs in the folder of that file. An
   editor is saved first. The
   word `Settings` opens the file of the window's settings. `+` in the title bar has the person type the row of that window. A piece such as `open files` that names a window
-  or an app opens it with no terminal. [`tests/tags.cjs`] tests this.
+  or an app opens it with no terminal. [`tests/tags.cjs`] tests this. A
+  piece that the shell's prompt would take for words, or that begins with `✦`, has a star on its button and goes to the chat that the person wrote to last ([`tags.js`]). What is selected
+  or lit goes with it, or else the window's name. On a phone the row is one line above the bar, which opens as a list with Run or Send in each row. [`tests/taglist.cjs`] tests this.
 - A press beside the windows opens the menu of the desktop ([`menu.js`]), which stands below the list of windows on a phone. [`cmd/cosmic/tabos/menu.tl`] says what it holds: the commands of
   `desktop: tag`, the desktop's windows, and the person's apps. No window has to stay: with none, the desktop is bare but for a button that opens the menu, and is so again after a reload. Only the first start of a desktop, and one that leaves something out,
   as with `?plain`, open a terminal by themselves. [`tests/menu.cjs`] tests this.
@@ -337,6 +339,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`surface.js`]: ../cmd/cosmic/static/desktop/surface.js
 [`sw-off.js`]: ../cmd/cosmic/static/desktop/sw-off.js
 [`sw.js`]: ../cmd/cosmic/static/desktop/sw.js
+[`tags.js`]: ../cmd/cosmic/static/desktop/tags.js
 [`taps.js`]: ../cmd/cosmic/static/desktop/taps.js
 [`tests/all.cjs`]: tests/all.cjs
 [`tests/apps.cjs`]: tests/apps.cjs
@@ -372,6 +375,7 @@ sign-in: those go by the browser. The config and the token lie with the node's k
 [`tests/startup.cjs`]: tests/startup.cjs
 [`tests/store.cjs`]: tests/store.cjs
 [`tests/surface.cjs`]: tests/surface.cjs
+[`tests/taglist.cjs`]: tests/taglist.cjs
 [`tests/tags.cjs`]: tests/tags.cjs
 [`tests/taps.cjs`]: tests/taps.cjs
 [`tests/times.cjs`]: tests/times.cjs

@@ -1,6 +1,8 @@
 --- A line for the shell from words that a person selected in a window, wherever they stand: a guide, an answer of the agent, a terminal.
 
+local Complete = require("internal.shell.complete")
 local Syntax = require("internal.shell.syntax")
+local Whose = require("internal.shell.whose")
 
 --- The most bytes that make a line.
 local MOST <const> = 2000
@@ -9,6 +11,12 @@ local record Line
   text: string
   --- whether it is one line that was seen whole, which a press on Run enters. Any other stands at the prompt, to be read first.
   runs: boolean
+
+  --- One command of a row, or words for the agent.
+  record Piece
+    line: string
+    words: boolean
+  end
 end
 
 --- The most bytes of a line that a press enters: all of it is seen before.
@@ -125,6 +133,33 @@ function Line.row(tag: string, file?: string): {string}
     at = at + 1
   end
   return all
+end
+
+--- What each command of a row is, as the prompt of a shell in `folder` takes it, in a page that runs `programs` and has the files `paths`: words for
+--- the agent, or a command. One that begins with a star is words, without the star. What the person's own shell adds, an alias or a function, does not count.
+function Line.pieces(commands: {string}, programs: string, folder: string, paths: {string}): {Line.Piece}
+  local pieces: mut {Line.Piece} = {}
+  if #commands == 0 then return pieces end
+  local there: mut {string: boolean} = {}
+  for _, path in ipairs(paths) do
+    local part: string? = path
+    while part ~= nil and there[part] == nil do
+      there[part] = true
+      part = part:match("^(.+)/[^/]*$")
+    end
+  end
+  local at = folder:match("^~/(.+)$")
+  local function file(name: string): boolean
+    local home = name:match("^~/(.+)$")
+    local path = if home ~= nil then home elseif at ~= nil then at .. "/" .. name else name end
+    return there[path:gsub("^%./", ""):gsub("/%./", "/"):gsub("/$", "")] == true
+  end
+  local place: Whose.Place = { names = Complete.everywhere(programs), own = {}, file = file, replies = false }
+  for i, line in ipairs(commands) do
+    local starred = line:match("^✦%s*(.+)$")
+    pieces[i] = if starred ~= nil then { line = starred, words = true } else { line = line, words = Whose.agents(line, place) } end
+  end
+  return pieces
 end
 
 return Line

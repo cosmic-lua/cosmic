@@ -278,7 +278,8 @@ echo '*.md: wrap off' >> ~/.config/cosmic/settings
 ```
 
 One setting is there for every window: `tag`, the commands that stand as buttons under its title. A press runs one in a terminal, beside the file of the
-window, whose name is `$file`. The `+` in a title bar lets you type them for that window, with `;` between two, and `Settings` among them opens its settings:
+window, whose name is `$file`. The `+` in a title bar lets you type them for that window, with `;` between two, and `Settings` among them opens its settings. Words
+such as `make this shorter` go to the chat that you wrote to last, with what is selected or lit. On a phone, press the line above the bar to see them as a list:
 
 ```sh
 echo '*.md: tag wc -w $file; Settings' >> ~/.config/cosmic/settings
