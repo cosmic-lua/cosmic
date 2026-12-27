@@ -41,8 +41,8 @@
   runs: {
     using: "composite",
     steps: [
-      # First, on the host: all that follows may run Teal on it. `cosmic-ci`
-      # compiles internal/ci/, some 6 s of it, so no step runs it before the compiles
+      # First, on the host: all that follows may run Teal on it. The first `cosmic-ci`
+      # builds the driver, some 6 s with no compiles, so no step runs it before the compiles
       # are restored, nor before the run's start is named, which their trim
       # counts from.
       {
@@ -78,7 +78,7 @@
         if: "inputs.image != ''",
         shell: "sh",
         env: {IMAGE: "${{ inputs.image }}", TOKEN: "${{ github.token }}", ACTOR: "${{ github.actor }}"},
-        run: "cosmic-driver --standalone internal/ci/leg_container.tl start \"$IMAGE\"",
+        run: "cosmic-ci leg-container start \"$IMAGE\"",
       },
       # As root in the container: `runner` takes the workspace's owner's
       # uid, so it owns what the host's actions write. The ubuntu image

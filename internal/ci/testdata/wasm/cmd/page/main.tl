@@ -115,6 +115,36 @@ local function family(): integer
   return 0
 end
 
+--- Asks for the write lock of the database that two programs share: SQLite sleeps in C until it has it.
+local function takes(db: Sqlite.Handle): boolean
+  db:busy_timeout(Clock.seconds(3))
+  local took, _ = db:exec("BEGIN IMMEDIATE")
+  return took == true
+end
+
+--- A child waits in C for a lock that this program holds, and lets go of only once it has run again.
+local function two_writers(): integer
+  local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
+  assert(takes(db))
+  local argv, env, fds, cwd = Proc.relaunch_command({ "turn" })
+  if argv == nil then error(tostring(env)) end
+  local options: Child.Options = { stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }
+  local started <close> = assert(Child.start(argv, options))
+  local said = Stream.lines(assert(started.stdout_stream))
+  assert(said:next() == "asks")
+  assert(Clock.sleep(Clock.ms(50)))
+  assert(db:exec("COMMIT"))
+  print("the child's turn " .. tostring(said:next()!) .. " " .. tostring(assert(started:wait()).code))
+  -- One that sleeps in C ends by a signal too.
+  assert(takes(db))
+  local slept <close> = assert(Child.start(argv, options))
+  assert(Stream.lines(assert(slept.stdout_stream)):next() == "asks")
+  assert(Clock.sleep(Clock.ms(50)))
+  assert(slept:stop(sys.SIGINT))
+  print("stopped " .. tostring(Child.shell_status(assert(slept:wait()))))
+  return 0
+end
+
 --- Three children that make pipes at the same time, where each has a worker.
 local function pipes(): integer
   local made = 0
@@ -383,6 +413,13 @@ local function main(words: {string}): integer
   if word == "nested" then return nested() end
   if word == "offered" then return offered() end
   if word == "pipes" then return pipes() end
+  if word == "turns" then return two_writers() end
+  if word == "turn" then
+    local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
+    print("asks")
+    print(tostring(takes(db)))
+    return 0
+  end
   if word == "pipe" then
     for i = 1, 300 do
       local pipe = assert(sys.pipe())

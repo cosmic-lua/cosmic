@@ -5,6 +5,7 @@ local ChecksSeal = require("internal.ci.checks_seal")
 local Compiles = require("internal.ci.compiles")
 local BenchOld = require("internal.ci.bench_old")
 local Carry = require("internal.ci.carry")
+local LegContainer = require("internal.ci.leg_container")
 local MergeBase = require("internal.ci.merge_base")
 local ChangedPaths = require("internal.ci.changed_paths")
 local Failed = require("internal.ci.failed")
@@ -81,6 +82,8 @@ local commands: {string:Command} = {
     usage = "", handler = BenchOld.command },
   ["leg-host-id"] = { about = "name the leg's host, and its verdict cache, from its container or runner and its kernel",
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
+  ["leg-container"] = { about = "start a Linux leg's container on IMAGE and put leg-shell, which runs a step's script in it, on the job's PATH",
+    usage = "start IMAGE | -- shell [--root] SCRIPT", handler = LegContainer.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
   runs = { about = "print CI's runs of the last days as CSV, a line each, from GitHub's API",

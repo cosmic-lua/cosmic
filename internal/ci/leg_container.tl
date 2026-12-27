@@ -3,10 +3,10 @@
 --- sandbox): the host's actions (checkout, caches, uploads) run on the host, and every `run` step runs in the container,
 --- through the shell this installs.
 ---
----     bin/cosmic-bootstrap --standalone internal/ci/leg_container.tl start IMAGE
+---     cosmic-ci leg-container start IMAGE
 ---     leg-shell [--root] SCRIPT
 ---
---- `start`, from the checkout's root on the host once the CI driver is there (internal/ci/stage.tl), pulls IMAGE (logged in to
+--- `start`, on the host once the CI driver is there (internal/ci/stage.tl), pulls IMAGE (logged in to
 --- ghcr.io as $ACTOR with $TOKEN, and out again) and starts it as the container `cosmic-leg` with the options this file
 --- names -- none from its caller, so this file's hash names every one -- then puts `leg-shell` on the job's PATH
 --- ($GITHUB_PATH). The container holds $GITHUB_WORKSPACE's parent and $RUNNER_TEMP at their host paths, so the checkout,
@@ -34,6 +34,7 @@ local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 
 local record LegContainer
+  LEG_SHELL: string
 end
 
 local CONTAINER <const> = "cosmic-leg"
@@ -89,6 +90,11 @@ profile cosmic-leg flags=(attach_disconnected,mediate_deleted) {
 }
 ]]
 
+--- The program `leg-shell`: the driver's own, and not `cosmic-ci`, which would leave the step's directory.
+LegContainer.LEG_SHELL = [[#!/bin/sh
+exec "$RUNNER_TEMP/ci-stage/cmd/ci/ci" leg-container -- shell "$@"
+]]
+
 --- The host's restriction of user namespaces, where its kernel has one.
 local USERNS_SWITCH <const> = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 
@@ -130,9 +136,9 @@ function LegContainer.narrowed(default: string): string
   return out
 end
 
---- Writes the profile to `out`, from the checkout's root.
+--- Writes the profile to `out`, from the checkout's default.
 local function write_seccomp(out: string)
-  local default = assert(Fs.read(SECCOMP_DEFAULT))
+  local default = assert(Fs.read(required("GITHUB_WORKSPACE") .. "/" .. SECCOMP_DEFAULT))
   check_default(default, SECCOMP_DEFAULT)
   assert(Fs.write(out, LegContainer.narrowed(default)))
   print("seccomp profile: moby/profiles@" .. SECCOMP_COMMIT .. "'s default (sha256 " .. SECCOMP_SHA256 .. "), with " ..
@@ -149,7 +155,7 @@ local function pull(image: string)
     pulled = ran ~= nil and ran.ok
     why = if ran == nil then tostring(trouble) else "docker pull exited " .. tostring(Child.shell_status(ran)) end
     if pulled or wait == 0 then break end
-    print("leg_container.tl: " .. why .. "; trying again in " .. tostring(wait) .. " s")
+    print("leg-container: " .. why .. "; trying again in " .. tostring(wait) .. " s")
     local _, _ = Clock.sleep(Clock.seconds(wait))
   end
   local _ = run({ "docker", "logout", "ghcr.io" })
@@ -195,9 +201,7 @@ local function start(image: string)
   -- in the container (see above).
   assert(Fs.write(state .. "/host-path", LegContainer.host_path(required("PATH"), temp)))
   assert(Fs.write(state .. "/container-path", run({ "docker", "exec", CONTAINER, "sh", "-c", 'printf %s "$PATH"' })))
-  -- The driver's copy of this file, which no step moves.
-  assert(Fs.write(state .. "/bin/leg-shell", '#!/bin/sh\nexec "$RUNNER_TEMP/bin/cosmic-driver" --standalone ' ..
-      '"$RUNNER_TEMP/ci-stage/internal/ci/leg_container.tl" shell "$@"\n', 0x1ed))
+  assert(Fs.write(state .. "/bin/leg-shell", LegContainer.LEG_SHELL, 0x1ed))
   assert(Fs.append(required("GITHUB_PATH"), state .. "/bin\n"))
 end
 
@@ -261,13 +265,14 @@ local function shell(words: {string}): integer
   error(tostring(Proc.exec(found(argv))), 0)
 end
 
-function LegContainer.main(argv: {string}): integer
+--- The driver's command `leg-container`.
+function LegContainer.command(argv: {string}): integer
   local command, word = argv[1], argv[2]
   if command == "shell" then return shell(table.move(argv, 2, #argv, 1, {})) end
   if command == "start" and word ~= nil and argv[3] == nil then
     start(word)
   else
-    error("usage: leg_container.tl start IMAGE | shell [--root] SCRIPT", 0)
+    error("usage: leg-container start IMAGE | shell [--root] SCRIPT", 0)
   end
   return 0
 end
