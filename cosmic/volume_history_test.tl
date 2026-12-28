@@ -148,6 +148,8 @@ local function fuzz_each_snapshot_stays_what_it_was(tmp: string): Fuzz.Target
   local runs = 0
   return Fuzz.target({
     name = "volume snapshots",
+    -- An input makes a volume and changes it up to 40 times, about 17 ms: 300 of them took over half of the 10 s limit of a test.
+    cost = 3,
     gen = function(src: Fuzz.Source): string
       local calls: mut {string} = {}
       repeat
