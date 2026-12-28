@@ -67,6 +67,7 @@
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
+local Measured = require("internal.cosmic.measured")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
 local served_files = require("internal.cosmic.served_files")
@@ -193,6 +194,7 @@ end
 
 --- Returns an open volume for `db`, backed by `path` or in memory.
 local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer, key?: string): (Open) | (nil, Failure)
+  Measured.silent[db.connection] = true
   local files = volume_files.new(db, device, path, log, nil, key)
   local begun, why = volume_files.begin(files)
   if not begun then

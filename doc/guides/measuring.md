@@ -228,8 +228,8 @@ SQLite file. It needs no change to the program:
     cosmic sql 'SELECT * FROM summary ORDER BY total DESC' measures.db
 
 The library records its HTTP requests, web app routes, SQL queries and
-child programs. A program adds its own spans with [`Measure.span`]. To
-measure a program on every run, call [`Measure.begin`]. A program built
+child programs. A program adds its own spans with [`Measure.span`], and
+work that something else timed with [`Measure.add`]. To measure a program on every run, call [`Measure.begin`]. A program built
 with `cosmic build` must call it. When nothing is measured, the overhead
 is negligible. When measurement is on, each event costs about a
 microsecond.
@@ -252,5 +252,6 @@ has the variables and the other lists.
 [`Clock.report`]: ../../cosmic/clock.tl
 [`Clock.span`]: ../../cosmic/clock.tl
 [`cosmic.measure`]: ../../cosmic/measure.tl
+[`Measure.add`]: ../../cosmic/measure.tl
 [`Measure.begin`]: ../../cosmic/measure.tl
 [`Measure.span`]: ../../cosmic/measure.tl
