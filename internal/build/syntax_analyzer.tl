@@ -13,20 +13,19 @@
 ---   first parameter.
 --- - A field or a method named `__x` is a metamethod, as the `metamethod` keyword made it; the signature has no keyword.
 --- - A source cannot jump (`goto`), so a policy is never refused for a jump past its call.
-local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
-local BuildCodes = require("internal.build.build_codes")
-local TestNames = require("internal.build.test_names")
+local BuildCodes = require("lang.build_codes")
+local TestNames = require("lang.test_names")
 local Lexer = require("lang.lexer")
+local DocComment = require("lang.doc_comment")
 local Lexical = require("internal.build.syntax_scopes")
-local Markers = require("internal.build.markers")
-local Node = require("internal.build.syntax_node")
+local Markers = require("lang.markers")
+local Node = require("lang.syntax_node")
 local PolicyRules = require("internal.build.policy_rules")
 local TestPolicy = require("internal.cosmic.test_policy")
 local Scopes = require("lang.scopes")
-local SourceParse = require("internal.build.source_parse")
+local SourceParse = require("lang.source_parse")
 local String = require("cosmic.string")
-local TodoScan = require("internal.build.todo_scan")
 
 local record Analyzer
   --- One catalog entry: a literal `return nil, ...`/`return false, ...` (or `return refuse(...)`, a module's own
@@ -122,9 +121,6 @@ local record Analyzer
   --- of its analysis; of a template's compiled source, the entries of that source.
   docs: function(chunk: Ast.Chunk, source: string): {DocEntry}
 
-  --- The text of the doc comment `doc` that the parser attached to a declaration, a line for each comment line, with
-  --- no leader, no `TODO:` and no line only the build reads; "" for none.
-  doc_text: function(doc: {Lexer.Comment}?): string
 end
 
 local type Entry = Analyzer.DocEntry
@@ -239,80 +235,6 @@ local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Ex
   return ""
 end
 
---- One comment's text with its leader gone: `---`, `--`, and the one space that conventionally follows either.
-local function comment_body(c: Lexer.Comment): string
-  return c.text:match("^%-%-%-?%s?(.*)$") or c.text
-end
-
---- The comments of `run` that open a `TODO:` or carry one on, found as [`internal.build.todo_scan`] finds TODOs: a TODO is a
---- note to the maintainers, never documentation.
-local function todo_comments(run: {Lexer.Comment}): {integer:boolean}
-  local texts: mut {string} = {}
-  for _, c in ipairs(run) do
-    texts[#texts + 1] = c.text
-  end
-  local skipped: mut {integer:boolean} = {}
-  for _, todo in ipairs(TodoScan.scan(table.concat(texts, "\n"))) do
-    for line = todo.line, todo.last do
-      skipped[line] = true
-    end
-  end
-  return skipped
-end
-
---- Whether the comment `c` is a line only the build reads: the one that names the kind of a declaration, opens a module or
---- says that it only computes ([`internal.build.analysis_schema`]'s `kind_tags`, `public_tag`, `tree_tag` and
---- `computes_tag`), whatever its line end.
-local function is_build_tag(c: Lexer.Comment): boolean
-  local line = c.text:gsub("\r$", "")
-  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.tree_tag() or line == AnalysisSchema.computes_tag() then
-    return true
-  end
-  for _, tag in ipairs(AnalysisSchema.kind_tags()) do
-    if line == tag then return true end
-  end
-  return false
-end
-
---- The body of each comment in `run` that is documentation: the `---` lines when the run has any, so a `--` note
---- beside them stays out of the doc text, and every line of a run of `--` alone, which documents a script or a
---- module. A `TODO:` comment, with the lines that carry it on, is never documentation, and the blank line it leaves
---- beside another is dropped with it; nor are the lines only the build reads ([`is_build_tag`]).
-local function doc_bodies(run: {Lexer.Comment}): {string}
-  local any = false
-  for _, c in ipairs(run) do
-    if c.text:sub(1, 3) == "---" then
-      any = true
-    end
-  end
-  local skipped = todo_comments(run)
-  local parts: mut {string} = {}
-  local dropped = false
-  for index, c in ipairs(run) do
-    if skipped[index] == true then
-      dropped = true
-    elseif is_build_tag(c) then
-      -- A line of the block like a `TODO:` one: the blank line beside it goes the same way.
-      dropped = true
-    elseif c.text:sub(1, 3) == "---" or not any then
-      local body = comment_body(c)
-      local last = parts[#parts]
-      if not (dropped and body == "" and (last == nil or last == "")) then
-        parts[#parts + 1] = body
-      end
-      dropped = false
-    end
-  end
-  return parts
-end
-
-local function doc_text(doc: {Lexer.Comment}?): string
-  if doc == nil then
-    return ""
-  end
-  return table.concat(doc_bodies(doc), "\n")
-end
-
 --- The line of the first token of `node`.
 local function line_of(chunk: Ast.Chunk, node: Ast.Node): integer
   return first_token(chunk, node).y
@@ -346,7 +268,7 @@ local function module_doc(chunk: Ast.Chunk): string, integer
   for index = 1, last do
     run[#run + 1] = nth(comments, index)
   end
-  return table.concat(doc_bodies(run), "\n"), nth(comments, 1).y
+  return table.concat(DocComment.bodies(run), "\n"), nth(comments, 1).y
 end
 
 --- `source` split into its lines, once per analysis: a line ends at `\n`, `\r`, `\r\n` or `\n\r`, as the lexer reads it, so
@@ -375,7 +297,7 @@ local function line_at(lines: {string}, y: integer): string
   if line == nil then
     return ""
   end
-  -- A marker of the checker ([`internal.build.markers`]) is no part of what the line declares.
+  -- A marker of the checker ([`lang.markers`]) is no part of what the line declares.
   return String.trim(Markers.bare(line))
 end
 
@@ -768,18 +690,18 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
           local name = symbol .. "." .. member.name.name
           table.insert(out, { symbol = name, source_symbol = name, exported = false,
             kind = if meta then "metamethod" else "field" end, signature = member_signature(chunk, lines, member),
-            text = doc_text(member.doc), line = first_token(chunk, member.type).y })
+            text = DocComment.text(member.doc), line = first_token(chunk, member.type).y })
         end
       elseif pass == 1 and nested ~= nil and ((member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") or
           (member.kind == "Enum")) then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = type_kind(member),
-          signature = type_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
+          signature = type_signature(chunk, lines, member), text = DocComment.text(nested.name.doc), line = line })
         Docs.type_docs(chunk, lines, name, member, out)
       elseif pass == 1 and nested ~= nil then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = "field",
-          signature = member_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
+          signature = member_signature(chunk, lines, member), text = DocComment.text(nested.name.doc), line = line })
       elseif (member.kind == "Method") then
         -- A method named `__x` is a metamethod, as the field of that name is.
         local meta = member.name.name:sub(1, 2) == "__"
@@ -787,7 +709,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
           local name = symbol .. (if meta then "." else ":" end) .. member.name.name
           table.insert(out, { symbol = name, source_symbol = name, exported = false,
             kind = if meta then "metamethod" else "method" end,
-            signature = function_head(chunk, lines, Node.base(member).first, member.body), text = doc_text(member.doc),
+            signature = function_head(chunk, lines, Node.base(member).first, member.body), text = DocComment.text(member.doc),
             line = line })
         end
       end
@@ -818,7 +740,7 @@ function Docs.type_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, decl:
       -- A member of an integer enum is a name and the integer it stands for; a value of a string enum is the string.
       local signature = if n ~= nil then value.value .. " = " .. string.format("%d", n) else written_string(value.value) end
       table.insert(out, { symbol = full, source_symbol = full, exported = false, kind = "value",
-        signature = signature, text = doc_text(value.doc), line = line })
+        signature = signature, text = DocComment.text(value.doc), line = line })
     end
   elseif (decl.kind == "Record") then
     members_docs(chunk, lines, symbol, decl.members, out)
@@ -838,7 +760,7 @@ end
 --- Whether `doc` is a `---` doc with text that is not blank, which displaces a record field's doc where a plain `--`
 --- note does not ([`canonicalize_docs`]).
 local function is_triple_doc(doc: {Lexer.Comment}?): boolean
-  if doc == nil or doc_text(doc):match("%S") == nil then
+  if doc == nil or DocComment.text(doc):match("%S") == nil then
     return false
   end
   for _, c in ipairs(doc) do
@@ -875,7 +797,7 @@ local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: bool
         doc = stat.doc
       end
       local entry: Entry = { symbol = symbol, source_symbol = symbol, exported = false, kind = "function",
-        signature = function_signature(chunk, lines, stat), text = doc_text(doc), line = line }
+        signature = function_signature(chunk, lines, stat), text = DocComment.text(doc), line = line }
       table.insert(out, entry)
       if is_triple_doc(doc) then
         triple[entry] = true
@@ -884,13 +806,13 @@ local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: bool
       local name = declared.name
       local kind = type_kind(stat)
       table.insert(out, { symbol = name.name, source_symbol = name.name, exported = false, kind = kind,
-        signature = type_signature(chunk, lines, stat), text = doc_text(name.doc), line = line })
+        signature = type_signature(chunk, lines, stat), text = DocComment.text(name.doc), line = line })
       if kind ~= "type" then
         Docs.type_docs(chunk, lines, name.name, stat, out)
       end
     elseif (stat.kind == "Local") and #stat.bindings > 0 then
       local first = nth(stat.bindings, 1)
-      local text = doc_text(first.doc)
+      local text = DocComment.text(first.doc)
       -- The run above the file's first `local` is the module's (see [`module_doc`]), never that value's.
       if index == 1 and #opening > 0 then
         text = ""
@@ -1407,7 +1329,7 @@ local function examples_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, lines: {stri
       local until_y, until_x = next_place(chunk, stats, index, #lines)
       local opener = first_token(chunk, stat)
       local body = own_text(block_text(lines, opener.y, opener.x, until_y, until_x))
-      table.insert(out, { name = member_of(stat), text = doc_text(stat.doc),
+      table.insert(out, { name = member_of(stat), text = DocComment.text(stat.doc),
         source = preamble_text(scoped, pre, stat, #out == 0) .. body, line = opener.y })
     end
   end
@@ -1918,7 +1840,5 @@ function Analyzer.analyze(source: string, name: string): Analyzer.Analysis?, str
   end
   return analysis, ""
 end
-
-Analyzer.doc_text = doc_text
 
 return Analyzer

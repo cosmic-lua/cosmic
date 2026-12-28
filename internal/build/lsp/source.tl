@@ -71,7 +71,7 @@
 --- stages it again; which code staged it is read again at every
 --- refresh, as the analyzer is.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Fs = require("cosmic.fs")
@@ -79,13 +79,13 @@ local GenSyscalls = require("internal.build.gen_syscalls")
 local Hash = require("cosmic.hash")
 local Derivation = require("internal.build.syntax_derivation")
 local LibraryNames = require("internal.cosmic.library_names")
-local Driver = require("internal.build.driver")
-local Node = require("internal.build.syntax_node")
+local Driver = require("lang.driver")
+local Node = require("lang.syntax_node")
 local Places = require("internal.build.syntax_places")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Template = require("cosmic.template")
-local TreeProgram = require("internal.build.tree_program")
+local TreeProgram = require("lang.tree_program")
 local build_paths = require("internal.build.paths")
 local importer = require("internal.build.importer")
 local rebuild = require("internal.build.rebuild")
@@ -669,10 +669,10 @@ end
 --- The complaint about the file `name` (below the root) where the last stage staged nothing, the file is one of a
 --- declaration and a source of one module on disk, or one of two sources or two declarations of it, and the stage reported just that
 --- pair (its text holds the complaint), or nil: what a document of that file is told, at its first line. The pair
---- is found as the build finds one, by the files a module may be written in ([`internal.build.driver.candidates`]). A declaration
---- file whose `text` (the document's, as it is open) names no kind is told so as well ([`internal.build.driver.naming`]).
+--- is found as the build finds one, by the files a module may be written in ([`lang.driver.candidates`]). A declaration
+--- file whose `text` (the document's, as it is open) names no kind is told so as well ([`lang.driver.naming`]).
 function source.refusal(src: source.View, name: string, text?: string): string?
-  -- A fixture of a test is no part of the program, as in a build ([`internal.build.tree_program.skipped`]).
+  -- A fixture of a test is no part of the program, as in a build ([`lang.tree_program.skipped`]).
   if TreeProgram.skipped(name) then return nil end
   local module = Declarations.module_of(name)
   local declaration: string? = nil
@@ -788,7 +788,7 @@ local function written_of(src: source.View, found: Module): Written?
   return { file = found.file, text = data }
 end
 
---- The scratch database, made at the first need: the analysis tables of [`internal.build.analysis_schema`] without the `inputs`
+--- The scratch database, made at the first need: the analysis tables of [`lang.analysis_schema`] without the `inputs`
 --- view, which reads the `files` table that only a working database has. It is a handle of its own, so
 --- [`Derivation.insert`] writes it as it writes a working database, by the unqualified names of the tables. nil, and said,
 --- where it cannot be made.

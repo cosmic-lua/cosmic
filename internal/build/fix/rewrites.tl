@@ -1,11 +1,12 @@
 --- The checker's rewrites ([`lang.rewrite`]) written into the Teal files `cosmic fix` is named, where the build refused
 --- them: a number in `..` becomes `tostring(n)`, a `boolean?` condition `x == true`, as cosmic agent's run makes them in a
---- refused snippet, by the same path ([`Pipeline.edits`]). They are read from a pipeline built over the working database
+--- refused snippet, by the same path ([`Alone.edits`]). They are read from a pipeline built over the working database
 --- the refused build staged ([`Pipeline.build`]), so a module is checked with the tree's modules it requires.
-local type Driver = require("internal.build.driver")
+local type Driver = require("lang.driver")
 local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local Rewrite = require("lang.rewrite")
-local TreeProgram = require("internal.build.tree_program")
+local TreeProgram = require("lang.tree_program")
 local Fs = require("cosmic.fs")
 local Put = require("internal.build.fix.put")
 local Sqlite = require("cosmic.sqlite")
@@ -89,7 +90,7 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
         local applied = Rewrite.fixed(text, function(now: string): Driver.Outcome?
           return checked(source.module, file, now, now == text)
         end, function(result: Driver.Outcome?): {Rewrite.Edit}
-          return if result ~= nil then Pipeline.edits(result) else {} end
+          return if result ~= nil then Alone.edits(result) else {} end
         end, FixRewrites.ROUNDS)
         local why = ""
         if not checking and applied.text ~= text then

@@ -7,7 +7,7 @@
 --- link_text (the writer's identity, [`internal.build.work`]) does not reach the analyzer.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Resolved = require("lang.scopes")
 
 local record Lexical

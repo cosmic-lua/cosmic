@@ -3,7 +3,7 @@
 --- publishes.
 ---
 --- What it publishes: the checker's syntax and type errors, each worded as a
---- build words it ([`internal.build.error_render`]), and what else a build refuses of a
+--- build words it ([`lang.error_render`]), and what else a build refuses of a
 --- module: a `global`, a test that returns a value, an example that
 --- returns none, a [`Test.policy`] outside a test, a `require` that
 --- position refuses or that closes a cycle of imports
@@ -43,17 +43,17 @@
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local CodeText = require("internal.build.code_text")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local type Derivation = require("internal.build.syntax_derivation")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
-local Node = require("internal.build.syntax_node")
-local Pipeline = require("internal.build.pipeline")
-local type SourceParse = require("internal.build.source_parse")
+local Node = require("lang.syntax_node")
+local Alone = require("lang.alone")
+local type SourceParse = require("lang.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local Template = require("cosmic.template")
-local TreeProgram = require("internal.build.tree_program")
-local analysis_schema = require("internal.build.analysis_schema")
+local TreeProgram = require("lang.tree_program")
+local analysis_schema = require("lang.analysis_schema")
 local graph = require("internal.build.lsp.graph")
 local held = require("internal.build.lsp.held")
 local hover = require("internal.build.lsp.hover")
@@ -156,7 +156,7 @@ local record check
     root: string
     source: source.View
     --- What the checker is made over besides the document: the declarations of the standard library the tool carries.
-    mut options: Pipeline.Options?
+    mut options: Alone.Options?
     --- The program the session checks in ([`internal.build.lsp.held`]), made at its first check.
     mut program: held.Program?
     --- What each project module the checker was served was served from
@@ -451,13 +451,13 @@ end
 --- is the tree's own, built of it. Every error refuses in a project, and in cosmic's own tree every one that no marker holds.
 --- A marker that holds nothing is told at the marker, once nothing else is refused; one in a file that may hold none, by `cosmic check`
 --- alone ([`internal.build.marked_files`]).
-local function options_of(checker: Checker): Pipeline.Options
+local function options_of(checker: Checker): Alone.Options
   local own = source.standing(checker.source).own
   local reused = checker.options
   if reused ~= nil and (reused.project ~= true) == own then return reused end
-  local carried, trouble = Pipeline.alone()
+  local carried, trouble = Alone.options()
   if carried == nil then error(trouble, 0) end
-  local made: Pipeline.Options = { globals = carried.globals, types = carried.types, standard = nil,
+  local made: Alone.Options = { globals = carried.globals, types = carried.types, standard = nil,
     project = if own then nil else true end }
   checker.options = made
   return made
@@ -468,7 +468,7 @@ end
 --- the stage lists are never checked here: what a `require` reads is their type.
 local function serve_of(checker: Checker): function(module: string): Driver.Source?
   local open = check.open_files(checker)
-  local carried = Pipeline.carried()
+  local carried = Alone.carried()
   -- A project file named for a module of the language is never what a `require` of it reads, as in a build ([`Driver.reserved`]).
   local library = TreeProgram.library_modules(options_of(checker).globals)
   return function(module: string): Driver.Source?
@@ -540,7 +540,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   document.reading = nil
   -- A document the refusal names is told that alone, at its first line ([`source.refusal`]); every other is told the stage's
   -- text before what its own check finds. A file the build does not read is told none, as the refusal is not of it: a fixture
-  -- under `testdata/` ([`internal.build.tree_program.skipped`]), and, not checked here at all, one that is no module file (a static
+  -- under `testdata/` ([`lang.tree_program.skipped`]), and, not checked here at all, one that is no module file (a static
   -- asset) and one outside the root ([`unread`]).
   local told = source.refusal(checker.source, document.name, text)
   local banner = source.banner(checker.source)

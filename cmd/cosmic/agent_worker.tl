@@ -1,6 +1,6 @@
 --- `cosmic agent worker`: the process that runs cosmic agent's `run` tool. The agent starts one worker per session,
 --- under the tools' sandbox, when the model first calls `run`, and sends it Teal snippets one after another. The
---- worker checks each snippet with a checker that lives as long as the worker ([`Pipeline.kept_alone`]), so parts of
+--- worker checks each snippet with a checker that lives as long as the worker ([`Alone.keeping`]), so parts of
 --- the standard library lowered for one snippet are not lowered again for the next. It runs a snippet only if the
 --- checker accepts it. Each snippet is checked as `cosmic -e` checks a chunk and can reach only `cosmic.*`.
 ---
@@ -42,19 +42,19 @@
 --- module's types from then on. If a server's tools cannot be listed, the worker refuses the snippet.
 
 local Defer = require("cosmic.defer")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
-local Nearby = require("internal.build.chunk_requires")
-local Pipeline = require("internal.build.pipeline")
+local Nearby = require("lang.chunk_requires")
+local Alone = require("lang.alone")
 local Rewrite = require("lang.rewrite")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
-local StandardText = require("internal.build.standard_text")
+local StandardText = require("lang.standard_text")
 local String = require("cosmic.string")
 local standalone = require("internal.build.standalone")
 local sys = require("cosmic.sys")
@@ -371,15 +371,15 @@ end
 local record Loading
   --- Whether it may require the standard library's modules (`cosmic.*`).
   cosmic: boolean
-  --- The trees whose modules it may require ([`internal.build.chunk_requires`]).
+  --- The trees whose modules it may require ([`lang.chunk_requires`]).
   roots: {string}
-  --- The modules of those trees the checker read, by module ([`Pipeline.Options.nearby`]).
-  found: mut {string: Pipeline.Nearby}
+  --- The modules of those trees the checker read, by module ([`Alone.Options.nearby`]).
+  found: mut {string: Alone.Nearby}
   --- Provider for MCP server modules and the standard library, without the snippet's trees. [`Host.check`] reads this
   --- alongside its own trees so its reads do not change `found`.
   carried: Driver.Provider
-  options: Pipeline.Options
-  mut kept: Pipeline.Kept
+  options: Alone.Options
+  mut kept: Alone.Kept
 end
 
 --- Runtime function for an MCP server tool. The snippet's checker sees it with the tool's own types.
@@ -433,7 +433,7 @@ end
 --- snippet.
 local function provide(modules: Modules, code: string): string?
   if code:find("mcp.", 1, true) == nil then return nil end
-  local read, _ = Pipeline.requires(SNIPPET, code)
+  local read, _ = Alone.requires(SNIPPET, code)
   local required = read
   if required == nil then
     -- If the parser refuses the text, a rewrite may still fix it ([`checked_fixed`]), so fall back to matching
@@ -461,7 +461,7 @@ local function provide(modules: Modules, code: string): string?
 end
 
 --- Modules a snippet may use without calling require, each paired with its binding name. Standard library modules
---- such as `Fs` and `Json` are bound by the checker ([`Pipeline.implied`]). When a snippet reads a field of one of
+--- such as `Fs` and `Json` are bound by the checker ([`Alone.implied`]). When a snippet reads a field of one of
 --- these modules ([`Host.edit`], [`Fs.read`]), the worker prepends the require on the snippet's first line so checker
 --- line numbers stay unchanged. Fs and Shell are bound this way even when the snippet may load no other standard
 --- library modules (`--modules none`). When it may, the checker binds them with the rest. They can also write, rename
@@ -504,7 +504,7 @@ end
 --- the prelude fails and the snippet alone passes, returns the result for the snippet alone. If both fail, returns
 --- the failure with the prelude, unless it names a prelude declaration (`declared at 1:C`, C within the prelude).
 --- Error locations refer to the snippet itself.
-local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone
+local function snippet_check(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made
   local prelude = prelude_of(code, false, cosmic)
   local whole = prelude_of(code, true, cosmic)
   -- [`binds`] does not skip comments or strings. If it mistakes one for a binding and the snippet fails, try the full
@@ -514,7 +514,7 @@ local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean)
     if fewer.code ~= nil then return fewer end
     local all = kept:check(whole .. code, not cosmic)
     if all.code ~= nil then return all end
-    return Pipeline.moved_back(fewer, SNIPPET, 1, 0, #prelude)
+    return Alone.moved_back(fewer, SNIPPET, 1, 0, #prelude)
   end
   if prelude == "" then return kept:check(code, not cosmic) end
   local made = kept:check(prelude .. code, not cosmic)
@@ -527,7 +527,7 @@ local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean)
       if at <= #prelude then return alone end
     end
   end
-  return Pipeline.moved_back(made, SNIPPET, 1, 0, #prelude)
+  return Alone.moved_back(made, SNIPPET, 1, 0, #prelude)
 end
 
 --- Checks `code` with `kept` ([`snippet_check`]). If the check fails and the checker's error rewrites
@@ -535,10 +535,10 @@ end
 --- The model receives those lines either way: a passing rewrite runs, and a failing rewrite reports the errors that
 --- remain so the next snippet need not fix what the rewrites already did. Rewrites add no lines, so remaining error
 --- line numbers match the snippet as written.
-local function checked_fixed(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone, {string}
-  local rewritten = Rewrite.fixed(code, function(text: string): Pipeline.Alone
+local function checked_fixed(kept: Alone.Kept, code: string, cosmic: boolean): Alone.Made, {string}
+  local rewritten = Rewrite.fixed(code, function(text: string): Alone.Made
     return snippet_check(kept, text, cosmic)
-  end, function(checked: Pipeline.Alone): {Rewrite.Edit}
+  end, function(checked: Alone.Made): {Rewrite.Edit}
     return if checked.code ~= nil then {} else checked.edits or {} end
   end, ROUNDS)
   return rewritten.checked, Rewrite.told(SNIPPET, rewritten.made)
@@ -609,7 +609,7 @@ local function unloadable(loading: Loading, code: string): {string}
   while #pending > 0 do
     local item = assert(table.remove(pending))
     local file = assert(item[1])
-    local required, _ = Pipeline.requires(file, assert(item[2]))
+    local required, _ = Alone.requires(file, assert(item[2]))
     for _, name in ipairs(required or {}) do
       if seen[file .. " " .. name] == nil then
         seen[file .. " " .. name] = true
@@ -644,7 +644,7 @@ end
 local function shadowed(loading: Loading, code: string): {string}
   local told: mut {string} = {}
   if #loading.roots == 0 or not loading.cosmic then return told end
-  local required, _ = Pipeline.requires(SNIPPET, code)
+  local required, _ = Alone.requires(SNIPPET, code)
   for _, name in ipairs(required or {}) do
     if name == "cosmic" or LibraryNames.has(name) then
       local mine = Nearby.file(loading.roots, name)
@@ -663,7 +663,7 @@ end
 
 --- Returns a note for each module file that caused `made` to fail and is named in `code`, such as when a snippet
 --- tries to edit the file. The module is read before the snippet runs, so the edit has not happened yet.
-local function read_before(made: Pipeline.Alone, code: string): {string}
+local function read_before(made: Alone.Made, code: string): {string}
   local told: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, one in ipairs(made.told) do
@@ -683,7 +683,7 @@ local function refresh(loading: Loading, code: string)
   if #loading.roots == 0 then return end
   local moved = Nearby.moved(loading.roots, loading.found)
   if not moved then
-    local required, _ = Pipeline.requires(SNIPPET, code)
+    local required, _ = Alone.requires(SNIPPET, code)
     for _, name in ipairs(required or {}) do
       if loading.found[name] == nil and Nearby.find(loading.roots, name) ~= nil then
         moved = true
@@ -694,7 +694,7 @@ local function refresh(loading: Loading, code: string)
     for name in pairs(loading.found) do
       loading.found[name] = nil
     end
-    loading.kept = Pipeline.kept_alone(SNIPPET, loading.options)
+    loading.kept = Alone.keeping(SNIPPET, loading.options)
   end
 end
 
@@ -707,7 +707,7 @@ end
 local function checks_of(loading: Loading): Host.Checks
   return function(path: string, text: string): {string}
     local given = loading.options
-    local found: mut {string: Pipeline.Nearby} = {}
+    local found: mut {string: Alone.Nearby} = {}
     local near = Nearby.provider(loading.roots, found)
     local carried = loading.carried
     local trees = #loading.roots > 0
@@ -715,7 +715,7 @@ local function checks_of(loading: Loading): Host.Checks
     -- modules come from the tree there, so a file is checked against the stdlib beside it rather than the built-in
     -- copy.
     local own = Nearby.own(loading.roots, Store.meta("built_from"))
-    local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
+    local strict: Alone.Options = { globals = given.globals, types = given.types, project = given.project,
       lax = false, contracts = true, nearby = found, standard = function(module: string): Driver.Source?
         -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
         local stdlib = module == "cosmic" or LibraryNames.has(module)
@@ -734,7 +734,7 @@ local function checks_of(loading: Loading): Host.Checks
         end
         return carried(module) or (if trees then near(module) else nil end)
       end }
-    local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
+    local made = Alone.checked(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then
       require("internal.build.fix").format_file(path, text)
       return {}
@@ -871,7 +871,7 @@ local function ends_of(): Ends?, string
 end
 
 function worker.main(given?: {string}): integer
-  local options, why = Pipeline.alone()
+  local options, why = Alone.options()
   if options == nil then
     local _, _ = Fs.stderr:write("cosmic: agent worker: " .. why .. "\n")
     return 5
@@ -884,7 +884,7 @@ function worker.main(given?: {string}): integer
   local input, out = ends.input, ends.out
   -- The checker reads an MCP server's module where the binary has none of its name.
   local modules: Modules = { teal = {}, values = {} }
-  local standard = options.standard or Pipeline.carried()
+  local standard = options.standard or Alone.carried()
   local made = Driver.stubs(modules.teal)
   local loads = given or Worker.MODULES
   local roots: mut {string} = {}
@@ -892,7 +892,7 @@ function worker.main(given?: {string}): integer
   for _, word in ipairs(loads) do
     if word == "cosmic" then cosmic = true else roots[#roots + 1] = word end
   end
-  local found: mut {string: Pipeline.Nearby} = {}
+  local found: mut {string: Alone.Nearby} = {}
   local near = Nearby.provider(roots, found)
   -- The checker always reads the standard library regardless of what a snippet may load, because Host's declarations
   -- depend on it.
@@ -906,7 +906,7 @@ function worker.main(given?: {string}): integer
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
   local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options) }
+    kept = Alone.keeping(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)

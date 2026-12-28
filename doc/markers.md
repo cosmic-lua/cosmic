@@ -31,7 +31,7 @@ line may hold several stages in one comment
 `code*2` covers two findings of a code on one line. A line that ends
 inside a long string cannot take a trailing comment. Put its marker on
 the line above as its own comment beginning with `-- checked:`, which
-applies to the line below it. [`internal/build/markers.tl`] has the
+applies to the line below it. [`lang/markers.tl`] has the
 rules.
 
 - Compiling a module refuses any finding with no marker for its code on
@@ -88,4 +88,4 @@ enforces these rules, so a reviewer does not need to:
 
 [`internal.build.fix.format`]: ../internal/build/fix/format.tl
 [`internal/build/marked_files.tl`]: ../internal/build/marked_files.tl
-[`internal/build/markers.tl`]: ../internal/build/markers.tl
+[`lang/markers.tl`]: ../lang/markers.tl

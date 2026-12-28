@@ -2,7 +2,7 @@
 --- libraries, and no path to `require`, `package` or the globals. A program that needs more passes an environment.
 local Env = require("cosmic.env")
 local Globals = require("internal.cosmic.globals")
-local ProjectRefusals = require("internal.build.project_refusals")
+local ProjectRefusals = require("lang.project_refusals")
 local Svg = require("cosmic.svg")
 local Test = require("cosmic.test")
 

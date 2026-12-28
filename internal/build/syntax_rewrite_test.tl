@@ -1,7 +1,7 @@
 --- Correctness probes for raw structural splices and comment-loss refusals in [`internal.build.syntax_rewrite`].
 local Array = require("cosmic.array")
 local Ast = require("lang.ast")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Rewrite = require("internal.build.syntax_rewrite")
 local Test = require("cosmic.test")
 local SyntaxFixture = require("internal.build.syntax_fixture")

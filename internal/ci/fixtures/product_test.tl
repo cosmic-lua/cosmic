@@ -185,7 +185,7 @@ local function test_the_product_keeps_a_chunks_compile_under_its_own_key(tmp: st
       diagnostics, { COSMIC_PORTABLE_CACHE = env.COSMIC_PORTABLE_CACHE, XDG_CACHE_HOME = env.XDG_CACHE_HOME,
         COSMIC_PROFILE = profile })
     Fixture.contains(ran.out, "ran\t4")
-    local checked = loaded(profile, "internal.build.pipeline")
+    local checked = loaded(profile, "lang.alone")
     assert(checked == (round == 1), ("run %d of the chunk loaded the checker: %s"):format(round, tostring(checked)))
   end
   Fixture.write(tmp .. "/run/spelled.tl", "own\0" .. chunk)

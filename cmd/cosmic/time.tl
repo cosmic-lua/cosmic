@@ -45,7 +45,7 @@ local type Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic time` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

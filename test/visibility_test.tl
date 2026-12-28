@@ -1,4 +1,4 @@
---- Proves the privacy by position [`internal.build.positions`] enforces on every
+--- Proves the privacy by position [`lang.positions`] enforces on every
 --- directory in the tree, not only cosmic's own, end to end through
 --- [`importer.compile`]. A directory's own `init.tl` is the one path in
 --- from outside, and only a file inside the directory may require a
@@ -14,7 +14,7 @@
 
 local Fs = require("cosmic.fs")
 local importer = require("internal.build.importer")
-local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local Test = require("cosmic.test")
 local work = require("internal.build.work")
 -- Names what the last test's fixtures require, so that the test's store carries the package with its private modules.
@@ -155,15 +155,15 @@ end
 --- The pipeline tells a lone file of a project what the binary records as kept, and names the public module above it;
 --- the package's entry is required freely, and cosmic's own tree is not held to it.
 local function test_a_lone_file_may_not_require_a_library_module_its_directory_keeps()
-  local project = assert(Pipeline.alone())
+  local project = assert(Alone.options())
   local source = "local router = require(\"cosmic.web.router\")\nprint(router)\n"
-  local code, why = Pipeline.lone("p.tl", source, project)
+  local code, why = Alone.lone("p.tl", source, project)
   assert(code == nil and why:find("p.tl:1:16: cosmic.web.router is private to its directory in the standard library, " ..
       "and a project may not require it (project_refusal): require cosmic.web in its place, or ask that the module say `--- @public`", 1,
     true) ~= nil, tostring(why))
-  local _, entry_why = Pipeline.lone("p.tl", "local web = require(\"cosmic.web\")\nprint(web)\n", project)
+  local _, entry_why = Alone.lone("p.tl", "local web = require(\"cosmic.web\")\nprint(web)\n", project)
   assert(entry_why:find("is private to its directory", 1, true) == nil, entry_why)
-  local own: Pipeline.Options = { globals = project.globals, types = true, standard = nil, project = nil }
-  local _, own_why = Pipeline.lone("p.tl", source, own)
+  local own: Alone.Options = { globals = project.globals, types = true, standard = nil, project = nil }
+  local _, own_why = Alone.lone("p.tl", source, own)
   assert(own_why:find("is private to its directory", 1, true) == nil, own_why)
 end

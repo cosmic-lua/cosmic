@@ -14,9 +14,9 @@
 --- [`internal.build.closure_store`], apart from this module, so an edit here that
 --- leaves every store's bytes alone moves no store's address.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local build_paths = require("internal.build.paths")
-local CheckerDeclarations = require("internal.build.checker_declarations")
+local CheckerDeclarations = require("lang.checker_declarations")
 local clock = require("internal.build.clock")
 local Doctest = require("internal.build.doctest")
 local Fs = require("cosmic.fs")
@@ -33,7 +33,7 @@ local link_index = require("internal.build.link_index")
 local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
 local schema = require("internal.build.schema")
-local positions = require("internal.build.positions")
+local positions = require("lang.positions")
 local symbols = require("internal.cosmic.symbols")
 local work = require("internal.build.work")
 local bind = require("internal.build.bind")
@@ -831,7 +831,7 @@ local carry_vendored <const> = {
 --- Whether the projection attached as `prev` may stand in for the rows a
 --- write would fill: it was signed by the compiler this write runs as (`tool`), under the schema it creates in
 --- `out` and the same `runtime_basis`, and it holds the same declarations by path, but for the two
---- the checker is given ([`internal.build.checker_declarations`]). And the same code wrote it: the writer this write runs
+--- the checker is given ([`lang.checker_declarations`]). And the same code wrote it: the writer this write runs
 --- as (`by`), on the core image this write has; or, where `code` is not "", code that differs in core C alone that no
 --- byte of a projection passes through ([`identity.writer_code`]). Each of those decides
 --- some row a module's own inputs do not, so where any differs, or cannot
@@ -1100,7 +1100,7 @@ local function project(handle: work.Handle,
   if not recorded then
     return false, record_trouble
   end
-  -- The declarations the checker types a project against ([`internal.build.checker_declarations`]), which only cosmic's own tree
+  -- The declarations the checker types a project against ([`lang.checker_declarations`]), which only cosmic's own tree
   -- holds: a tool carries them, a project's projection does not.
   local declared, declared_trouble = CheckerDeclarations.staged(db, handle.root)
   if declared == nil and declared_trouble ~= "" then

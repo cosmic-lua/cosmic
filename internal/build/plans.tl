@@ -8,18 +8,18 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local type PolicyRules = require("internal.build.policy_rules")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
-local BuildCodes = require("internal.build.build_codes")
+local BuildCodes = require("lang.build_codes")
 local CompileReads = require("internal.build.compile_reads")
-local ComputesList = require("internal.build.computes_list")
+local ComputesList = require("lang.computes_list")
 local GraphDigest = require("internal.build.graph_digest")
-local Positions = require("internal.build.positions")
+local Positions = require("lang.positions")
 local ShapeKey = require("internal.build.shape_key")
-local SourceParse = require("internal.build.source_parse")
-local standard_text = require("internal.build.standard_text")
-local type Markers = require("internal.build.markers")
+local SourceParse = require("lang.source_parse")
+local standard_text = require("lang.standard_text")
+local type Markers = require("lang.markers")
 local type module = require("internal.build.module")
 local type work_schema = require("internal.build.work_schema")
 local LibraryNames = require("internal.cosmic.library_names")
@@ -41,11 +41,11 @@ local record plans
     references: {SyntaxReceivers.Reference}
     --- A refusal, its contracts' or its stub's, kept for this unjudged run alone.
     refused: boolean
-    --- How many reads of a narrowed place and how many typed parameters its Lua checks ([`internal.build.compile_grammar.emit`]):
+    --- How many reads of a narrowed place and how many typed parameters its Lua checks ([`lang.compile_grammar.emit`]):
     --- what a checked compile wrote, 0 for an unchecked one.
     fact_wraps: integer
     parameter_checks: integer
-    --- The markers of the module that hold more than their line has ([`internal.build.ceilings`]).
+    --- The markers of the module that hold more than their line has ([`lang.ceilings`]).
     stale: {Markers.Spot}
   end
   --- A module's key and the graph digest less its own file and compiler.
@@ -239,7 +239,7 @@ local function dependencies_of(db: Database): CompileReads.Resolve?, string
         reads = if AnalysisSchema.is_declaration(kind) then "" else reads[hash] or "" end,
       }
     else
-      -- A declaration beside its source, which a build refuses ([`internal.build.source_parse`]'s
+      -- A declaration beside its source, which a build refuses ([`lang.source_parse`]'s
       -- `declared`): both are read, whole.
       local both: mut {string} = {}
       table.move(before.requires, 1, #before.requires, 1, both)
@@ -336,10 +336,10 @@ local function compile_keys(resolve: CompileReads.Resolve, tool: string): functi
 end
 
 --- What gives where each module of `modules`, those of the tree, stands, as its own compile reads it: its file, since `x.tl`
---- and `x/init.tl` are both `x` and internal.build.syntax_contracts names its exemptions by file; and whether its directory
+--- and `x/init.tl` are both `x` and lang.syntax_contracts names its exemptions by file; and whether its directory
 --- is closed, which another file (the directory's `init.tl`) decides and which frees its exports of a rule
 --- ([`SyntaxContracts.is_private`]); and, of a module that says it only computes, which of those it requires do, which
---- their text decides and the check of it reads ([`internal.build.computes`]).
+--- their text decides and the check of it reads ([`lang.computes`]).
 local function standing_in(modules: {Module}): function(m: Module): string
   local files: mut {string} = {}
   for _, m in ipairs(modules) do

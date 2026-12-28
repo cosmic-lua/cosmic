@@ -43,7 +43,7 @@ local commit_stamp = require("internal.build.commit_stamp")
 local type raw_store = require("internal.cosmic.store")
 local Ast = require("lang.ast")
 local PagesNamed = require("internal.build.pages_named")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local importer = require("internal.build.importer")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -766,7 +766,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     -- without it; its kind is only its file name. An import edge and a
     -- catalog row go with the module they are about.
     -- An edge exists for a `require` of a literal name, `pcall(require,
-    -- "<name>")` included (internal.build.syntax_node's requires), and the parser
+    -- "<name>")` included (lang.syntax_node's requires), and the parser
     -- refuses a computed name, so every file a program loads is carried.
     -- Every module under the program's own `cmd/<name>/` but a test or an
     -- example is a root beside main, whether main requires it or not: no

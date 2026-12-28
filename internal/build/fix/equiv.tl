@@ -21,7 +21,7 @@ local Dump = require("lang.ast_dump")
 local Lexer = require("lang.lexer")
 local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record Equiv
   --- A comment of a source: its bytes, and the number of the tokens (the trailing commas of tables not counted) that

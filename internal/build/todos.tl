@@ -2,7 +2,7 @@
 --- commit that last touched its line and when, as `git blame` says.
 ---
 --- The index is built by the build itself: [`internal.build.work.stage`] scans each
---- file it stages ([`internal.build.todo_scan`]) as it reads it, into `todos` in
+--- file it stages ([`lang.todo_scan`]) as it reads it, into `todos` in
 --- `build.db`. That covers what the build consumes (Teal and, in
 --- cosmic's own tree, the C core, build.zig, bin/zig and the patch
 --- records, whose notes and replace blocks alone are the tree's own:
@@ -40,7 +40,7 @@ local log = logger.log
 
 local record todos
   --- One comment the working database holds that opens with a near
-  --- miss of the indexed spelling ([`internal.build.todo_scan.misses`]): where,
+  --- miss of the indexed spelling ([`lang.todo_scan.misses`]): where,
   --- and the opening as written.
   record Miss
     file: string

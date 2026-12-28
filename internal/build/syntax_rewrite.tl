@@ -1,4 +1,4 @@
---- Structural rewrite over [`internal.build.syntax_match`] patterns: every match in a tree found, and a replacement template
+--- Structural rewrite over [`lang.syntax_match`] patterns: every match in a tree found, and a replacement template
 --- spliced over the original source bytes.
 ---
 --- The result is the raw spliced source: byte for byte the original wherever no hit landed, the template's bytes where
@@ -14,8 +14,8 @@
 --- A call inside a larger statement is an expression, and an empty replacement removes its bytes only.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
-local Match = require("internal.build.syntax_match")
-local Node = require("internal.build.syntax_node")
+local Match = require("lang.syntax_match")
+local Node = require("lang.syntax_node")
 
 local record Rewrite
   --- A match found in a file, with the captures of the pattern.
