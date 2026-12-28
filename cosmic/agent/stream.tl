@@ -13,6 +13,7 @@
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sse = require("cosmic.http.sse")
+local sys = require("cosmic.sys")
 
 local record Stream
   --- Reads the next bytes of the stream. Returns `false` at end of stream, or nil and a failure on error, matching a
@@ -192,6 +193,11 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   message["usage"] = usage
   if next(broken) ~= nil then message["bad_calls"] = broken end
   return message
+end
+
+--- Returns whether `why` is a connection that was reset, as each is after the machine was away: the model did not fail.
+function Stream.was_reset(why: Failure): boolean
+  return why.errno == sys.ECONNRESET
 end
 
 return Stream
