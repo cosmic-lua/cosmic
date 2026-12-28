@@ -1,16 +1,11 @@
---- TLS for a server and for a client. A server presents
---- certificates, kept current; a client verifies the server's against
---- the roots it trusts.
+--- TLS for a server and for a client. A server presents certificates and keeps them current. A client verifies the
+--- server's certificate against the roots it trusts.
 ---
---- A
---- [`Tls.Certs`] holds the pairs of certificate and key a source
---- obtains, and obtains them again before they expire. [`Net.serve`]
---- (and so [`Server.serve`] and [`Web.serve`]) takes one as its
---- `tls`, and serves each connection it accepts over TLS 1.3 with a
---- hybrid ML-KEM key exchange (TLS 1.2 and classical groups too, only
---- where [`CertsOptions.classical`] says so), with the newest pairs: a
---- renewal reaches the connections accepted after it, and those
---- already open keep what they began with.
+--- A [`Tls.Certs`] holds the certificate and key pairs a source obtains, and renews them before they expire.
+--- [`Net.serve`] (and so [`Server.serve`] and [`Web.serve`]) takes one as its `tls` option and serves each accepted
+--- connection with the newest pairs. Connections use TLS 1.3 with a hybrid ML-KEM key exchange; TLS 1.2 and classical
+--- groups are enabled only when [`CertsOptions.classical`] is set. A renewal applies to connections accepted after
+--- it, while open connections keep the certificate they began with.
 ---
 ---     local certs = Tls.certs(Tls.static({ { cert = cert_pem, key = key_pem } }))
 ---     assert(Server.serve{
@@ -18,37 +13,28 @@
 ---       handle = function(_: Server.Request): Server.Reply return { status = 200 } end,
 ---     })
 ---
---- A source is a function that returns the pairs, so where they come
---- from is the caller's: [`Tls.static`] for pairs in hand,
---- [`cosmic.tailscale.Client.certs`] for the machine's `ts.net`
---- name, an ACME client for any other. A source is called in a task of
---- the server's run, so one that waits on [`cosmic.net`] lets the
---- server go on meanwhile.
+--- A source is a function that returns certificate and key pairs, so the caller chooses where they come from:
+--- [`Tls.static`] for pairs in hand, [`cosmic.tailscale.Client.certs`] for the machine's `ts.net` name, or an ACME
+--- client for any other. A source runs in a task of the server, so a source that waits on [`cosmic.net`] does not
+--- block the server.
 ---
---- With more than one pair, a client is offered those whose leaves
---- name, among their DNS Subject Alternative Names, the host it asked
---- for (SNI): the name itself, or a `*.` wildcard for one label. A
---- client that names no host, or one no leaf names, is offered every
---- pair. It is served the first offered whose key signs by an algorithm
---- it takes, so an ECDSA and an RSA pair for one name serve old clients
---- and new alike. No session is resumed: each connection makes a full
---- handshake.
+--- With more than one pair, the server offers the client those whose leaf DNS Subject Alternative Names match the
+--- requested host (SNI): the name itself, or a `*.` wildcard for one label. If the client names no host, or no leaf
+--- matches, the server offers every pair. The client receives the first offered pair whose key signs with an
+--- algorithm it supports, so an ECDSA pair and an RSA pair for one name serve both old and new clients. Sessions are
+--- never resumed; each connection makes a full handshake.
 ---
---- With [`CertsOptions.clients`], a server asks each client for a
---- certificate and verifies it against the roots given (mutual TLS):
---- the handler reads what the client presented from the connection's
---- `tls` ([`Info.peer`]), and [`Server.Request.tls`] with it. A client
---- presents one with [`ClientOptions.identity`].
+--- With [`CertsOptions.clients`], the server requests a client certificate and verifies it against the given roots
+--- (mutual TLS). The handler reads what the client presented from the connection's `tls` ([`Info.peer`]), or from
+--- [`Server.Request.tls`]. A client presents a certificate with [`ClientOptions.identity`].
 ---
 ---     local certs = Tls.certs(Tls.static({ pair }), { clients = { ca = assert(Fs.read("clients-ca.pem")) } })
 ---
---- A [`Tls.Client`], made by [`Tls.client`], is what a client connects
---- with: [`Net.connect`]'s `tls`, or [`Net.Conn`]'s `start_tls` on a
---- connection already made (STARTTLS). It trusts the roots
---- [`cosmic.http`] does by default -- "minimal", or every root this
---- binary carries -- and verifies that the server's certificate names
---- the host asked for, which it also sends (SNI). After the handshake
---- the connection's `tls` says what the server presented.
+--- A [`Tls.Client`], created by [`Tls.client`], configures a client connection via [`Net.connect`]'s `tls` option or
+--- [`Net.Conn`]'s `start_tls` on an existing connection (STARTTLS). By default it trusts the same roots as
+--- [`cosmic.http`] ("minimal", or every root this binary carries). It sends the requested host name (SNI) and
+--- verifies that the server's certificate matches it. After the handshake, the connection's `tls` describes what the
+--- server presented.
 ---
 ---     local client = assert(Tls.client({ alpn = { "http/1.1" } }))
 ---     local conn = assert(Net.connect(Net.tcp(address, 443), { tls = client, server_name = "example.com" }))
@@ -64,10 +50,9 @@ local raw = require("internal.cosmic.tls")
 
 local NS <const> = 1000000000
 
---- A certificate and its key, as a source returns them: `cert`, the
---- chain, PEM, the leaf first and then each certificate up to, but not
---- needing, the root; and `key`, the leaf's private key, PEM: ECDSA
---- (P-256, P-384, P-521) or RSA.
+--- A certificate and its key, as returned by a source. `cert` is the PEM chain, starting with the leaf followed by
+--- each issuer up to (but not requiring) the root. `key` is the leaf's private key in PEM format: ECDSA (P-256,
+--- P-384, P-521) or RSA.
 local type Pair = raw_tls.Pair
 
 --- What a leaf certificate says of itself, as [`Tls.leaf`] reads it.
@@ -81,13 +66,10 @@ local record Leaf
   not_after_ns: integer
 end
 
---- What obtains the pairs: called as a server starts, again while the
---- first load is tried again ([`CertsOptions.again`]), and as they near
---- expiry, with how long the leaves must still be valid for (nil until
---- a load succeeds, and where none is due and only those the source
---- lacks are asked for): a source that keeps certificates
---- of its own renews one that expires sooner. It returns 1 to 64 pairs,
---- or nil and a [`Failure`] that says why.
+--- Obtains certificate and key pairs. The server calls it on startup, on retries of the first load
+--- ([`CertsOptions.again`]), and as pairs near expiry. `min_validity_ns` is how long the leaves must remain valid, or
+--- nil until a load succeeds or when no renewal is due and only missing pairs are requested. A source that keeps
+--- certificates of its own renews any that expire sooner. Returns 1 to 64 pairs, or nil and a [`Failure`].
 local type Source = function(min_validity_ns?: integer): ({Pair}) | (nil, Failure)
 
 --- Which clients a server asks for a certificate, as
@@ -96,9 +78,8 @@ local record Clients
   --- The roots a client's certificate must lead to, PEM: a private CA's,
   --- most often. No other root is trusted for a client.
   ca: string
-  --- False to serve a client that presents no certificate, or one that
-  --- does not verify, its [`Info.peer`] then nil or not `verified`; true
-  --- by default, which refuses it in the handshake.
+  --- When false, the server accepts a client that presents no certificate or one that does not verify; [`Info.peer`]
+  --- is then nil or not `verified`. Defaults to true, which refuses such a client in the handshake.
   required?: boolean
 end
 
@@ -110,33 +91,26 @@ local record CertsOptions
   --- How long to wait after a load fails before the next try, doubled
   --- after each failure up to an hour (1 minute).
   retry_ns?: integer
-  --- Asked once a server's first load has failed: true to try again,
-  --- where a later load may succeed (a CA that timed out), the server
-  --- listening meanwhile with nothing to serve yet; false to end the
-  --- server with why. Nil ends it always. A renewal is always tried
-  --- again.
+  --- Called when the server's first load fails. Return true to retry when a later load may succeed (such as a CA
+  --- timeout); the server listens meanwhile with nothing to serve yet. Return false to stop the server with the
+  --- failure. When nil, the server always stops. Renewals are always retried.
   again?: function(): boolean
-  --- Asked after each load that got pairs: why the source lacks others
-  --- it should have (one name's CA failed, say), or nil where it lacks
-  --- none. Those it got are served meanwhile, the why is reported, and
-  --- the source is asked again after `retry_ns` as after a failure.
+  --- Called after each load that returned pairs. Returns why the source lacks other pairs it should have (for
+  --- example, one name's CA failed), or nil if none are missing. The returned pairs are served meanwhile, the reason
+  --- is reported, and the source is called again after `retry_ns` as after a failure.
   lacking?: function(): string?
   --- Asks each client for a certificate, and verifies it (mutual TLS):
   --- see [`Clients`]. Nil to ask for none.
   clients?: Clients
-  --- True to serve a client that offers no hybrid ML-KEM key exchange,
-  --- over TLS 1.2 too: its key exchange is classical, so a recording of
-  --- the session is open to a future quantum computer. False by default,
-  --- which refuses such a client in the handshake, its error naming this
-  --- option.
+  --- When true, serves clients that do not offer a hybrid ML-KEM key exchange, including over TLS 1.2. Such sessions
+  --- use classical key exchange, so a recording can be decrypted by a future quantum computer. Defaults to false,
+  --- refusing those clients in the handshake with an error that names this option.
   classical?: boolean
 end
 
---- How far ahead of this clock a leaf's start may be and still load. A
---- CA that does not backdate (Pebble) issues a leaf valid from the
---- second it signs, which a server whose clock runs behind would refuse
---- for a while after; a client with a right clock takes the leaf. Five
---- minutes is the clock skew Kerberos allows by default.
+--- How far ahead of this clock a leaf's start may be and still load. A CA that does not backdate (Pebble) issues
+--- leaves valid from the second it signs, so a server with a slow clock would refuse them at first, even though a
+--- client with an accurate clock accepts them. Five minutes is the clock skew Kerberos allows by default.
 local NOT_BEFORE_LEEWAY_NS <const> = Clock.minutes(5)
 
 --- The longest wait between tries, however many fail.
@@ -146,21 +120,20 @@ local RETRY_MOST_NS <const> = Clock.hours(1)
 --- clock again, which can jump while the process sleeps.
 local WAIT_MOST_NS <const> = Clock.hours(1)
 
---- `seconds` after the epoch in nanoseconds, held to what an integer holds and to 1970: a certificate's date is one of any
---- year up to 9999, and 9999 itself says that it does not end (RFC 5280 section 4.1.2.5).
+--- Returns `seconds` after the epoch in nanoseconds, clamped between 1970 and the maximum integer. A certificate date
+--- can be any year up to 9999, and 9999 means it does not expire (RFC 5280 section 4.1.2.5).
 local function moment(seconds: integer): integer
   return math.max(0, math.min(seconds, math.maxinteger // NS)) * NS
 end
 
---- What the first certificate of the PEM chain `pem` says of itself.
+--- Returns the details of the first certificate in the PEM chain `pem`.
 local function leaf_of(pem: string): Leaf?, string
   local leaf, why = raw.leaf(pem)
   if leaf == nil then return nil, why end
   return { names = leaf.names, not_before_ns = moment(leaf.not_before), not_after_ns = moment(leaf.not_after) }, ""
 end
 
---- The pairs a server presents, from a source, kept current: see
---- [`cosmic.tls`]. A class, made by [`Tls.certs`].
+--- The pairs a server presents from a source, kept current. See [`cosmic.tls`]. Created by [`Tls.certs`].
 local class Certs
   --- Internal: what obtains the pairs. No caller reads it.
   source: Source
@@ -192,13 +165,11 @@ local class Certs
   --- another.
   mut now_ns: function(): integer
 
-  --- Obtains the pairs from the source now and serves them to every
-  --- connection after, with `min_validity_ns` given to the source. True,
-  --- or nil and why, the pairs before kept: a source that fails or
-  --- raises (what it raised is the why), or returns no pair, a pair whose certificate or key cannot be read,
-  --- a key that is not its certificate's, or a leaf already expired or
-  --- one that starts more than 5 minutes from now. The names a leaf holds are not checked here: a
-  --- client is offered a pair by them, as [`cosmic.tls`] says.
+  --- Obtains the pairs from the source now, passing `min_validity_ns`, and serves them to every later connection.
+  --- Returns true, or nil and a failure while keeping the previous pairs. Fails if the source fails or raises (the
+  --- raised value is the failure reason), or returns no pair, an unreadable certificate or key, a key that does not
+  --- match its certificate, or a leaf that is expired or starts more than 5 minutes from now. Leaf names are not
+  --- checked here; a client is offered a pair by those names, as [`cosmic.tls`] says.
   function load(self, min_validity_ns?: integer): (true) | (nil, Failure)
     local ran, obtained, why = pcall(self.source, min_validity_ns)
     if not ran then return nil, Failure.new("tls: the source raised: " .. tostring(obtained)) end
@@ -240,14 +211,12 @@ local class Certs
     return true
   end
 
-  --- The leaves of the pairs served now, in the order the source gave
-  --- them; empty before the first load.
+  --- Returns the leaves of the pairs served now, in the order the source gave them. Empty before the first load.
   function leaves(self): {Leaf}
     return self.held
   end
 
-  --- When the next renewal is due, in [`Clock.now_ns`]'s nanoseconds;
-  --- nil before the first load.
+  --- Returns when the next renewal is due, in [`Clock.now_ns`] nanoseconds, or nil before the first load.
   function renews_at(self): integer?
     if self.current == nil then return nil end
     return self.due_ns
@@ -266,10 +235,9 @@ local class Certs
     return again ~= nil and again()
   end
 
-  --- Internal: loads the first pairs, trying again while `again` says
-  --- to: after `retry_ns`, doubled after each failure, which goes to
-  --- `report`. True once loaded; nil and why where a load
-  --- fails for good, `stopping` says to stop, or a wait is cancelled. [`Net.serve`] runs it.
+  --- Internal: loads the first pairs, retrying while `again` returns true. Each failure goes to `report`, and retries
+  --- wait `retry_ns`, doubling after each failure. Returns true once loaded, or nil and a failure if a load fails for
+  --- good, `stopping` returns true, or a wait is cancelled. [`Net.serve`] runs it.
   function begin(self, report: function(trouble: string), stopping: function(): boolean): (true) | (nil, Failure)
     local retry = self.retry_ns
     local waits = false
@@ -288,16 +256,12 @@ local class Certs
     return nil, Failure.new("tls: stopped before a certificate was loaded")
   end
 
-  --- Loads the pairs where none are, then renews them as they come due, until `stopping` says to stop
-  --- or a wait is cancelled, in a task of [`Poll.run`]: a server runs
-  --- this for its run. Each renewal asks the source for leaves valid
-  --- for at least half the life of those it holds, so a source with a
-  --- store of its own renews too. A failure goes to `report` and is
-  --- tried again after `retry_ns`, doubled after each, the pairs before
-  --- served meanwhile. Leaves the source returns already due are served
-  --- and asked for again the same way, reported once. Where the
-  --- source lacks some ([`CertsOptions.lacking`]), the rest are asked for
-  --- the same way, reported each time.
+  --- Loads pairs if none are loaded, then renews them as they come due until `stopping` returns true or a wait is
+  --- cancelled. Runs in a [`Poll.run`] task for the lifetime of a server. Each renewal asks the source for leaves
+  --- valid for at least half the lifetime of the current ones, so a source with its own store renews too. On failure,
+  --- reports the error to `report`, keeps serving the previous pairs, and retries after `retry_ns`, doubling after
+  --- each failure. If the source returns leaves that are already due, serves them, reports once, and retries the same
+  --- way. If the source lacks some pairs ([`CertsOptions.lacking`]), retries the same way and reports each time.
   function keep(self, report: function(trouble: string), stopping: function(): boolean)
     local retry = self.retry_ns
     -- Set while each load returns leaves already due, so that is
@@ -319,7 +283,7 @@ local class Certs
         local waited, _ = Clock.sleep(wait)
         if not waited then return end
       else
-        -- Leaves asked for only beside those lacking, not due, stay as they are.
+        -- When loading only for lacking pairs (not because renewal is due), current leaves stay as they are.
         local due = self.due_ns <= Clock.now_ns()
         local ok, why = self:load(if due and self.life_ns > 0 then self.life_ns // 2 else nil end)
         if stopping() then return end
@@ -332,8 +296,8 @@ local class Certs
           retry = self.retry_ns
           stale = false
         else
-          -- A source that returned leaves already due is tried again
-          -- later too, so it is not asked again at once, without end.
+          -- Wait before retrying when the source returns leaves already due, instead of polling immediately without
+          -- end.
           if not ok then
             report(tostring(why))
           elseif not stale then
@@ -349,13 +313,11 @@ local class Certs
   end
 end
 
---- What the peer's certificate says of itself, as a connection's
---- [`Info.peer`] gives it.
+--- Details of the peer's certificate, exposed by [`Info.peer`].
 local record Peer
-  --- Its subject, as the TLS stack words a distinguished name:
-  --- `CN=example.com, O=Example`; "" where it cannot.
+  --- The subject distinguished name formatted by the TLS stack (`CN=example.com, O=Example`), or "" if unavailable.
   subject: string
-  --- Its issuer, worded as `subject` is.
+  --- The issuer distinguished name, formatted like `subject`.
   issuer: string
   --- Its serial number, as colon-separated hex bytes (`01:A2:...`).
   serial: string
@@ -367,69 +329,59 @@ local record Peer
   uris: {string}
   --- The email addresses among them.
   emails: {string}
-  --- When it becomes valid, in [`Clock.now_ns`]'s nanoseconds: 0 for a
-  --- date before 1970, and the last second they hold (in 2262) for one after it.
+  --- When the certificate becomes valid, in [`Clock.now_ns`] nanoseconds. Clamped to 0 for dates before 1970 and to
+  --- the maximum representable second (in 2262) for dates after it.
   not_before_ns: integer
   --- When it stops being valid, the same.
   not_after_ns: integer
-  --- Whether its chain was verified against roots the side that read
-  --- it trusts, and passed: false where that side verifies nothing.
+  --- Whether the certificate chain passed verification against the local side's trusted roots. False when
+  --- verification is disabled.
   verified: boolean
   --- The certificate, DER.
   der: string
   --- The SHA-256 of `der`, lower-case hex.
   sha256: string
-  --- Its public key pin, as [`ClientOptions.pin`] and
-  --- [`cosmic.http`]'s `opts.pin` take one: `sha256//` and the base64
-  --- of the SHA-256 of its SubjectPublicKeyInfo.
+  --- The public key pin in the format accepted by [`ClientOptions.pin`] and [`cosmic.http`]'s `opts.pin`: `sha256//`
+  --- followed by the base64-encoded SHA-256 of the SubjectPublicKeyInfo.
   pin: string
 end
 
 --- What a connection's handshake settled: see [`Net.Conn`]'s `tls`.
 local record Info
-  --- "TLSv1.3", or "TLSv1.2" where the end was made `classical`.
+  --- "TLSv1.3", or "TLSv1.2" when `classical` is enabled.
   version: string
   --- The cipher suite the handshake agreed on, such as
   --- "TLS_AES_256_GCM_SHA384": always a 256-bit cipher, as neither end
   --- offers AES-128.
   cipher?: string
-  --- The key exchange group the handshake agreed on, such as
-  --- "X25519MLKEM768", post-quantum ML-KEM joined with X25519. It is
-  --- one of the hybrid groups unless the end was made `classical`;
-  --- nil where it agreed on none.
+  --- The key exchange group the handshake agreed on, such as "X25519MLKEM768" (post-quantum ML-KEM combined with
+  --- X25519). Always a hybrid group unless `classical` is enabled; nil if none was agreed on.
   group?: string
   --- The protocol ALPN chose; nil where none was.
   alpn?: string
-  --- On a server, the name the client asked for (SNI): nil where it
-  --- named none, or one with a byte no host name has. On a client, the
-  --- name it verified the server against.
+  --- On a server, the SNI host name the client requested, or nil if none was sent or it contains an invalid host name
+  --- byte. On a client, the name the server was verified against.
   server_name?: string
-  --- The peer's certificate: the server's, on a client; nil where the
-  --- peer presented none, as a client does to a server that asks for
-  --- none.
+  --- The peer's certificate (the server's certificate on a client). Nil if the peer presented none, such as a client
+  --- connecting to a server that does not request one.
   peer?: Peer
 end
 
---- What [`Tls.client`] takes. With none of `roots`, `ca` and `pin`, a
---- client trusts what [`cosmic.http`] does with none.
+--- Options for [`Tls.client`]. If `roots`, `ca`, and `pin` are all omitted, the client uses the same default trust
+--- settings as [`cosmic.http`].
 local record ClientOptions
-  --- The CA roots to trust, as [`cosmic.http`]'s `opts.roots` names
-  --- them: "minimal", "mozilla", "none", or a list of the SHA-256
-  --- digests of roots this binary carries; nil for
-  --- [`Http.default_roots`]. The certificates `$SSL_CERT_FILE` names
-  --- are trusted besides, but with "none".
+  --- The CA roots to trust, as in [`cosmic.http`]'s `opts.roots`: "minimal", "mozilla", "none", or a list of SHA-256
+  --- digests of roots carried by this binary. Defaults to [`Http.default_roots`] when nil. Certificates from
+  --- `$SSL_CERT_FILE` are also trusted, except when `roots` is "none".
   roots?: string | {string}
-  --- Certificates to trust besides `roots`: PEM, or one DER. A private
-  --- CA's root is given here, with `roots = "none"` to trust it alone,
-  --- when Mozilla's distrust dates and OneCRL, which come with the
-  --- carried roots, are not read either.
+  --- Additional certificates to trust besides `roots`, in PEM or single-certificate DER format. Pass a private CA
+  --- root here with `roots = "none"` to trust only that CA. With `roots = "none"`, Mozilla's distrust dates and
+  --- OneCRL (which come with the carried roots) are not applied.
   ca?: string
-  --- One public key pin or more, as [`Peer.pin`] words one: the
-  --- server's key must be one of them, besides its chain verifying.
-  --- [`Http.public_key_pin`] makes one from a certificate.
+  --- One or more public key pins in the format of [`Peer.pin`]. The server's key must match one of them in addition
+  --- to chain verification. Use [`Http.public_key_pin`] to compute a pin from a certificate.
   pin?: string | {string}
-  --- False to verify no chain and no name: what the server presents is
-  --- taken as it is, but a `pin` is still held to. True by default.
+  --- Set to false to skip certificate chain and host name verification; `pin` is still enforced. Defaults to true.
   verify?: boolean
   --- The protocols offered by ALPN, at most 8, each 1 to 255 bytes, in
   --- the order preferred; nil for none.
@@ -437,14 +389,13 @@ local record ClientOptions
   --- A certificate and its key to present to a server that asks for
   --- one (mutual TLS); nil for none.
   identity?: Pair
-  --- True to take a server that offers no hybrid ML-KEM key exchange,
-  --- over TLS 1.2 too: its key exchange is classical, so a recording of
-  --- the session is open to a future quantum computer. False by default,
-  --- which fails such a handshake, its error naming this option.
+  --- Set to true to allow servers without hybrid ML-KEM key exchange, including TLS 1.2. Classical key exchange
+  --- leaves recorded sessions vulnerable to future quantum computers. Defaults to false, which fails such handshakes
+  --- with an error naming this option.
   classical?: boolean
 end
 
---- What [`Peer`] reads of the raw module's certificate.
+--- Converts a raw TLS peer certificate to a [`Peer`].
 local function peer_of(raw_peer: raw_tls.Peer): Peer
   return {
     subject = raw_peer.subject, issuer = raw_peer.issuer, serial = raw_peer.serial,
@@ -455,8 +406,7 @@ local function peer_of(raw_peer: raw_tls.Peer): Peer
   }
 end
 
---- The pins of `pin`, as a set; raises at the caller of [`Tls.client`]
---- on one of the wrong shape.
+--- Returns `pin` as a set of pins. Raises at the caller of [`Tls.client`] if any pin has the wrong format.
 local function pins_of(pin: (string | {string})?): {string: boolean}?
   if pin == nil then return nil end
   local listed: {string}
@@ -476,9 +426,8 @@ local function pins_of(pin: (string | {string})?): {string: boolean}?
   return set
 end
 
---- What a client connects with: the roots it trusts, parsed once, and
---- what else it holds a server to. A class, made by [`Tls.client`];
---- one serves any number of connections, each its own session of it.
+--- A reusable client configuration holding parsed trusted roots and verification rules. Created by [`Tls.client`],
+--- one instance can serve any number of connections, each with its own session.
 local class Client
   --- Internal: the configuration each session is made of. No caller reads it.
   config: raw_tls.Config
@@ -489,10 +438,8 @@ local class Client
   --- Internal: whether every root the binary carries is trusted.
   every: boolean
 
-  --- Internal: a session of this client over the connected socket `fd`,
-  --- or over memory where `fd` is false, asking for `server_name`; nil
-  --- and why where none can be made.
-  --- [`Net.Conn`]'s `start_tls` makes one.
+  --- Internal: creates a client session for `server_name` over socket `fd`, or in memory if `fd` is false. Returns
+  --- nil and a failure if the session cannot be created. Called by [`Net.Conn`]'s `start_tls`.
   function session(self, fd: integer | boolean, server_name?: string): (raw_tls.Session) | (nil, Failure)
     if self.verify and server_name == nil then
       return nil, Failure.new("tls: a client that verifies needs a server name to verify against")
@@ -510,9 +457,8 @@ local class Client
     return made
   end
 
-  --- Internal: what to do about `trouble`, a failed handshake's words,
-  --- where they are that the chain leads to no root this client trusts;
-  --- "" where they are not.
+  --- Internal: returns advice for a failed handshake message `trouble` when the chain is not signed by a trusted
+  --- root, or "" otherwise.
   function advice(self, trouble: string): string
     if not self.verify or trouble:find("not correctly signed by the trusted CA", 1, true) == nil then
       return ""
@@ -525,8 +471,8 @@ local class Client
       "trusts every root this binary carries, and opts.ca or $SSL_CERT_FILE one more"
   end
 
-  --- Internal: true where what a finished handshake settled holds to
-  --- the pins; nil and why otherwise.
+  --- Internal: returns true if the finished handshake `info` matches the configured pins, or nil and a failure
+  --- otherwise.
   function accepts(self, info: Info): (true) | (nil, Failure)
     local pins = self.pins
     if pins == nil then return true end
@@ -554,8 +500,8 @@ local record Tls
   type Client = Client
 end
 
---- What a session's handshake settled, as [`Info`] says it; meaningful
---- only once the handshake is done. [`Net.Conn`]'s `tls` reads it.
+--- Returns the handshake result for `session` as an [`Info`]. Meaningful only after the handshake completes. Used by
+--- [`Net.Conn`]'s `tls`.
 function Tls.info(session: raw_tls.Session): Info
   local got = session:info()
   local raw_peer = got.peer
@@ -607,8 +553,8 @@ function Tls.client(opts?: ClientOptions): (Client) | (nil, Failure)
   return client
 end
 
---- What the first certificate of the PEM chain `pem` says of itself;
---- nil and a [`Failure`] where it cannot be read.
+--- Returns the details of the first certificate in the PEM chain `pem`, or nil and a [`Failure`] if it cannot be
+--- read.
 ---
 ---     local leaf = assert(Tls.leaf(pair.cert))
 ---     print(leaf.names[1], (leaf.not_after_ns - Clock.now_ns()) // Clock.hours(24), "days left")
@@ -618,8 +564,8 @@ function Tls.leaf(pem: string): (Leaf) | (nil, Failure)
   return leaf
 end
 
---- A source that always returns the pairs `held`: certificates the program
---- holds already, renewed only by a new program.
+--- Returns a source that always returns the pairs `held`, for certificates the program already holds. Renewing them
+--- requires a new program.
 function Tls.static(held: {Pair}): Source
   return function(_?: integer): ({Pair}) | (nil, Failure)
     if #held == 0 then return nil, Failure.new("tls: static holds no pair") end
@@ -627,9 +573,8 @@ function Tls.static(held: {Pair}): Source
   end
 end
 
---- Certificates obtained from `source` and kept current, for a server's
---- `tls`: nothing is obtained until a server starts, or [`Certs.load`]
---- is called. Raises on options out of range.
+--- Returns certificates obtained from `source` and kept current for a server's `tls`. Nothing is obtained until a
+--- server starts or [`Certs.load`] is called. Raises if an option is out of range.
 ---
 ---     local certs = Tls.certs(Tls.static({ pair }), { alpn = { "http/1.1" } })
 function Tls.certs(source: Source, opts?: CertsOptions): Certs

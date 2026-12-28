@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.poll`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.poll`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -11,8 +10,7 @@ local sys = require("cosmic.sys")
 local record Example
 end
 
---- A named pipe's two ends, neither waiting: what the examples below
---- wait on.
+--- Returns both ends of a non-blocking named pipe for the examples below.
 local function pipe(dir: string): integer, integer
   assert(sys.mkfifo(dir .. "/pipe", 384))
   local reader = assert(sys.open(dir .. "/pipe", sys.O_RDONLY | sys.O_NONBLOCK, 0))
@@ -35,8 +33,7 @@ function Example.run()
   assert(table.concat(said, ", ") == "first, later")
 end
 
---- A task waits for what another sends, and the first waits for it to
---- end with `join`.
+--- A spawned task waits for data from the main task, and the main task waits for the spawned task to end with `join`.
 function Example.spawn()
   local dir = assert(Fs.mkdtemp("cosmic-poll-example-"))
   local reader, writer = pipe(dir)
@@ -113,9 +110,8 @@ function Example.cancel()
   assert(waited["answer"] == "cancelled")
 end
 
---- A task that waits on whatever its waits return outlasts `cancel`,
---- and is ended by `kill` where it waits: its `<close>` variables are
---- closed, and a join returns nil and a Failure of kind "cancelled".
+--- A task that keeps waiting regardless of what its waits return outlasts `cancel`, and `kill` ends it where it
+--- waits. Its `<close>` variables are closed, and a join returns nil and a Failure of kind "cancelled".
 function Example.kill()
   local released = false
   Poll.run(function()
@@ -134,9 +130,8 @@ function Example.kill()
   end)
 end
 
---- A producer queues work and notifies; the consumer checks its queue,
---- waits only when it is empty, and checks again on waking, so a notice
---- sent while it was busy is not lost.
+--- A producer queues work and notifies the consumer. The consumer checks its queue, waits only when the queue is
+--- empty, and checks again on waking so a notice sent while it was busy is not lost.
 function Example.notifier()
   local queue: mut {string} = {}
   local handled: mut {string} = {}

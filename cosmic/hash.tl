@@ -1,53 +1,45 @@
---- Content hashes and message authentication codes (HMAC), returned as
---- raw bytes; [`Codec.hex`] spells one for a person.
+--- Content hashes and message authentication codes (HMAC), returned as raw bytes. [`Codec.hex`] spells one for a
+--- person.
 ---
---- - [`Hash.digest`] and [`Hash.hmac`] take the whole message at once, for
----   any [`Hash.Algorithm`].
---- - [`Hash.hasher`] and [`Hash.hmac_hasher`] take it in chunks, for a file
----   or a stream; [`cosmic.stream`]'s `hashing` feeds one as data passes.
---- - [`Hash.file`] and [`Hash.hex_file`] digest a file in chunks, never
----   holding it whole.
---- - [`Hash.sha256`] and [`Hash.hex_sha256`] are the common case in one
----   call.
+--- - [`Hash.digest`] and [`Hash.hmac`] take the whole message at once, for any [`Hash.Algorithm`].
+--- - [`Hash.hasher`] and [`Hash.hmac_hasher`] take it in chunks, for a file or a stream. [`cosmic.stream`]'s
+---   `hashing` feeds one as data passes.
+--- - [`Hash.file`] and [`Hash.hex_file`] digest a file in chunks, never holding it whole.
+--- - [`Hash.sha256`] and [`Hash.hex_sha256`] are the common case in one call.
 --- - [`Hash.hkdf`] derives keys from a secret, as RFC 5869 does.
---- - [`Hash.equal`] compares two MACs or tokens without leaking where
----   they differ.
---- - [`Hash.siphash`] is SipHash, a keyed hash for short inputs: a hash
----   table's, or a cache key a format defines by it.
---- - [`Hash.blake2s`] is BLAKE2s with a key or a shorter digest, as
----   WireGuard's MACs take it.
+--- - [`Hash.equal`] compares two MACs or tokens without leaking where they differ.
+--- - [`Hash.siphash`] is SipHash, a keyed hash for short inputs: a hash table's, or a cache key a format defines by
+---   it.
+--- - [`Hash.blake2s`] is BLAKE2s with a key or a shorter digest, as WireGuard's MACs take it.
 ---
----     local hex = Hash.hex_sha256("cosmic")
----     local code = Hash.hmac("sha256", "key", "message")
+---     local hex = Hash.hex_sha256("cosmic") local code = Hash.hmac("sha256", "key", "message")
 ---
---- MD5 and SHA-1 are broken: their collisions are practical. They are
---- here, as `unsafe-md5` and `unsafe-sha1`, for checksums and formats
---- that name them (a git object id, an old sums file), not for anything
---- an attacker can choose the input of. The plain names `md5` and
---- `sha1` are refused, the error naming the unsafe one.
+--- MD5 and SHA-1 are broken: their collisions are practical. They are available as `unsafe-md5` and `unsafe-sha1` for
+--- checksums and formats that require them (a git object id, an old sums file). Do not use them for any input an
+--- attacker can choose. The plain names `md5` and `sha1` are refused, and the error names the unsafe one.
 
 local Codec = require("cosmic.codec")
 local Digests = require("internal.cosmic.digests")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 
--- The raw module behind every function here lives under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
--- the public surface.
+-- The raw module behind every function here lives under the reserved `internal.cosmic.` namespace. See
+-- cosmic/store.tl for why it is off the public surface.
 local type raw_hash = require("internal.cosmic.hash")
 
 local Mounts = require("internal.cosmic.mounts")
 local raw = require("internal.cosmic.hash")
 
 local record Hash
-  --- The digest algorithms, by exactly these lower-case names: the
-  --- SHA-2 family (`sha224`, `sha256`, `sha384`, `sha512`), the SHA-3
-  --- family with a hyphen (`sha3-224` through `sha3-512`), `blake2s`
-  --- (BLAKE2s-256 of RFC 7693, the hash of the Noise protocols WireGuard
-  --- uses, its HMAC over a 64-byte block), and the broken `unsafe-md5`
-  --- and `unsafe-sha1`, whose names say so.
-  --- Another spelling (`SHA256`, `sha-256`) is not a name: the functions
-  --- taking an algorithm raise on it.
+  --- The digest algorithms, by exact lower-case name:
+  ---
+  --- - the SHA-2 family (`sha224`, `sha256`, `sha384`, `sha512`)
+  --- - the SHA-3 family with a hyphen (`sha3-224` through `sha3-512`)
+  --- - `blake2s` (BLAKE2s-256 of RFC 7693, the hash of the Noise protocols WireGuard uses, with HMAC over a 64-byte
+  ---   block)
+  --- - the broken `unsafe-md5` and `unsafe-sha1`
+  ---
+  --- Any other spelling (`SHA256`, `sha-256`) is invalid, and functions taking an algorithm raise on it.
   enum Algorithm
     "unsafe-md5"
     "unsafe-sha1"
@@ -62,15 +54,13 @@ local record Hash
     "blake2s"
   end
 
-  --- The names of the algorithms, each a [`Hash.Algorithm`] (the
-  --- module raises as it loads where one is not), in the core's order.
+  --- The algorithm names in the core's order. Each is a [`Hash.Algorithm`]. The module raises when it loads if any is
+  --- not.
   algorithms: {Algorithm}
 
-  --- An incremental digest, or HMAC from [`Hash.hmac_hasher`]: feed it
-  --- chunks with `update`, then read the raw digest (or code) with
-  --- `digest`, which returns `digest, ""` (or `nil, error`) and finishes
-  --- it. Calling either method again afterward throws. A hasher is
-  --- closeable: `local h <close> = ...` abandons an unfinished one at the
+  --- An incremental digest, or HMAC from [`Hash.hmac_hasher`]. Feed it chunks with `update`, then read the raw digest
+  --- (or code) with `digest`. `digest` returns `digest, ""` (or `nil, error`) and finishes the hasher. Calling either
+  --- method again afterward raises. A hasher is closeable: `local h <close> = ...` abandons an unfinished one at the
   --- end of the scope.
   type Hasher = raw_hash.Hasher
 
@@ -110,29 +100,26 @@ Hash.algorithms = (function(): {Hash.Algorithm}
   return names
 end)()
 
---- The raw digest of some bytes under an algorithm: 16 bytes for MD5,
---- 20 for SHA-1, 32 for BLAKE2s, and 28 to 64 for the SHA-2 and SHA-3
---- sizes.
+--- Returns the raw digest of `data` under `algorithm`: 16 bytes for MD5, 20 for SHA-1, 32 for BLAKE2s, and 28 to 64
+--- for the SHA-2 and SHA-3 sizes.
 function Hash.digest(algorithm: Hash.Algorithm, data: Codec.Bytes): Codec.Bytes
   return raw.digest(algorithm, data)
 end
 
---- The raw HMAC of some bytes under a key, over an algorithm. The code
---- is as long as the algorithm's digest.
+--- Returns the raw HMAC of `data` under `key` using `algorithm`. The code is as long as the algorithm's digest.
 function Hash.hmac(algorithm: Hash.Algorithm, key: Codec.Bytes, data: Codec.Bytes): Codec.Bytes
   return raw.hmac(algorithm, key, data)
 end
 
---- The 32 raw bytes of a SHA-256 digest.
+--- Returns the 32 raw bytes of the SHA-256 digest of `data`.
 function Hash.sha256(data: Codec.Bytes): Codec.Bytes
   return raw.digest("sha256", data)
 end
 
---- The 20 raw bytes of the SHA-1 of some bytes, with the collision
---- detection git uses (sha1dc): returns nil and a Failure when the bytes
---- hold a block of a known SHA-1 near-collision attack (SHAttered and
---- its kind), which a plain SHA-1 would name the same as other bytes. `more`: bytes hashed after `data`, as if joined
---- to it: a header and its data are hashed with no copy of the two.
+--- Returns the 20 raw bytes of the SHA-1 digest of `data`, with the collision detection git uses (sha1dc). Returns
+--- nil and a Failure when the bytes hold a block of a known SHA-1 near-collision attack (SHAttered and its kind),
+--- which plain SHA-1 would hash to the same digest as other bytes. When `more` is given, it is hashed after `data` as
+--- if joined to it, so a header and its data are hashed without copying.
 function Hash.sha1dc(data: Codec.Bytes, more?: Codec.Bytes): (Codec.Bytes) | (nil, Failure)
   local digest, collision = raw.sha1dc(data, more)
   if collision then
@@ -141,8 +128,7 @@ function Hash.sha1dc(data: Codec.Bytes, more?: Codec.Bytes): (Codec.Bytes) | (ni
   return digest
 end
 
---- The hexadecimal SHA-256 of some bytes, as `sha256sum` prints it,
---- which is the form the build writes into keys.
+--- Returns the hexadecimal SHA-256 of `data`, as `sha256sum` prints it. This is the form the build writes into keys.
 function Hash.hex_sha256(data: Codec.Bytes): string
   return Digests.hex_sha256(data)
 end
@@ -151,12 +137,10 @@ end
 --- them through a buffer of its own.
 local chunk_size = 1 << 20
 
---- The raw digest of the file at `path` under an algorithm: the
---- bytes [`Hash.digest`] gives over its whole contents, read a chunk at a
---- time so that a file of any size takes the same memory. Nil and a Failure
---- naming the path when it cannot be opened or read, or the digest cannot
---- finish. Raises on an unknown algorithm, as `digest` does. [`Hash.hex_file`]
---- spells the digest as `sha256sum` does.
+--- Returns the raw digest of the file at `path` under `algorithm`. The result matches [`Hash.digest`] over the whole
+--- file, read in chunks so a file of any size uses the same memory. Returns nil and a Failure naming `path` when the
+--- file cannot be opened or read, or the digest cannot finish. Raises on an unknown algorithm, as `digest` does.
+--- [`Hash.hex_file`] spells the digest as `sha256sum` does.
 ---
 ---     local dir = assert(Fs.mkdtemp("hash-"))
 ---     assert(Fs.write(dir .. "/a.txt", "cosmic"))
@@ -191,40 +175,32 @@ function Hash.file(algorithm: Hash.Algorithm, path: string): (Codec.Bytes) | (ni
   return digest
 end
 
---- The hexadecimal digest of the file at `path` under an algorithm, as
---- `sha256sum` prints it: [`Hash.file`] spelled by
---- [`Codec.hex`]. It fails and raises as [`Hash.file`] does.
+--- Returns the hexadecimal digest of the file at `path` under `algorithm`, as `sha256sum` prints it ([`Hash.file`]
+--- encoded with [`Codec.hex`]). Fails and raises as [`Hash.file`] does.
 function Hash.hex_file(algorithm: Hash.Algorithm, path: string): (string) | (nil, Failure)
   local digest, why = Hash.file(algorithm, path)
   if digest == nil then return nil, why end
   return Codec.hex(digest)
 end
 
---- An incremental hasher over an algorithm, for data that arrives in
---- chunks rather than all at once; its raw digest equals
---- `Hash.digest(algorithm, ...)` over the whole of what was fed to it.
---- Returns the hasher, or nil and a Failure when the digest cannot start.
+--- Returns an incremental hasher over `algorithm` for data that arrives in chunks. Its raw digest equals
+--- `Hash.digest(algorithm, ...)` over all data fed to it. Returns nil and a Failure when the digest cannot start.
 --- Raises on an unknown algorithm, as `digest` and `hmac` do.
 function Hash.hasher(algorithm: Hash.Algorithm): (Hash.Hasher) | (nil, Failure)
   return raw.hasher(algorithm)
 end
 
---- An incremental HMAC (RFC 2104) under `key` over an algorithm, for a
---- message that arrives in chunks; its raw code equals
---- `Hash.hmac(algorithm, key, ...)` over the whole of what was fed to
---- it, for a key of any length. It is a [`Hash.Hasher`]: `update` and
---- `digest` as a digest's, `digest` returning the code and finishing it,
---- a `<close>` abandoning an unfinished one. Returns the mac, or nil and
---- a Failure when the digest cannot start. Raises on an unknown
---- algorithm.
+--- Returns an incremental HMAC (RFC 2104) under `key` over `algorithm`, for a message that arrives in chunks and a
+--- key of any length. Its raw code equals `Hash.hmac(algorithm, key, ...)` over all data fed to it. It is a
+--- [`Hash.Hasher`]: `update` feeds chunks, `digest` returns the code and finishes it, and `<close>` abandons an
+--- unfinished one. Returns nil and a Failure when the digest cannot start. Raises on an unknown algorithm.
 function Hash.hmac_hasher(algorithm: Hash.Algorithm, key: Codec.Bytes): (Hash.Hasher) | (nil, Failure)
   return raw.hmac_hasher(algorithm, key)
 end
 
---- The raw SipHash tag of `data` under a 16-byte `key`: SipHash-2-4's
---- 8 bytes by default, another variant through `opts`
---- ([`Hash.SipHashOptions`]), as the reference implementation computes
---- it. Raises on a key of another length, or options out of range.
+--- Returns the raw SipHash tag of `data` under a 16-byte `key`, matching the reference implementation. By default it
+--- computes the 8-byte SipHash-2-4 tag; pass `opts` ([`Hash.SipHashOptions`]) for another variant. Raises if `key` is
+--- not 16 bytes or any option is out of range.
 ---
 ---     local tag = Hash.siphash(string.rep("k", 16), "message")
 ---     -- zig's build cache keys its manifests by SipHash128-1-3.
@@ -235,12 +211,10 @@ function Hash.siphash(key: Codec.Bytes, data: Codec.Bytes, opts?: Hash.SipHashOp
   return raw.siphash(key, data, o.compression, o.finalization, o.size)
 end
 
---- The raw BLAKE2s (RFC 7693) of `data`, keyed and of the size `opts`
---- give ([`Hash.Blake2sOptions`]); with neither, `Hash.digest("blake2s",
---- data)`. A key makes it a MAC of its own, which is not
---- `Hash.hmac("blake2s", ...)`: WireGuard's mac1 and mac2 are this hash
---- with a 32- or 16-byte key and a 16-byte digest. Raises on a key longer
---- than 32 bytes or a size outside 1 to 32.
+--- Returns the raw BLAKE2s (RFC 7693) digest of `data`, optionally keyed and sized by `opts`
+--- ([`Hash.Blake2sOptions`]). Without `opts`, it matches `Hash.digest("blake2s", data)`. A key makes it a MAC of its
+--- own, which differs from `Hash.hmac("blake2s", ...)`. WireGuard's mac1 and mac2 use this hash with a 32- or 16-byte
+--- key and a 16-byte digest. Raises on a key longer than 32 bytes or a size outside 1 to 32.
 ---
 ---     local mac_key = Hash.digest("blake2s", "mac1----" .. peer_public)
 ---     local mac1 = Hash.blake2s(message, { key = mac_key, size = 16 })
@@ -249,17 +223,13 @@ function Hash.blake2s(data: Codec.Bytes, opts?: Hash.Blake2sOptions): Codec.Byte
   return raw.blake2s(data, o.key, o.size)
 end
 
---- `length` bytes of key material derived from the secret `key` by HKDF,
---- the HMAC-based key derivation function of RFC 5869, over an
---- algorithm: the way to turn one shared secret, such as a key
---- exchange's, into the keys a protocol needs. `salt` need not be secret
---- and may be "", which the RFC reads as a digest's length of zero bytes.
---- `info` names what the bytes are for, so that two purposes get
---- unrelated keys from one secret. The same arguments always give the
---- same bytes, and a shorter `length` gives a prefix of a longer one's.
---- `key` is a secret of high entropy, not a password: HKDF does nothing
---- to slow a guess. Raises on an unknown algorithm, as [`Hash.hmac`]
---- does, and on a `length` below 0 or above 255 digests of the algorithm.
+--- Returns `length` bytes of key material derived from `key` using HKDF (RFC 5869) over `algorithm`. Use it to turn
+--- one shared secret, such as a key exchange result, into the keys a protocol needs. `salt` need not be secret and
+--- may be "", which the RFC treats as a digest's length of zero bytes. `info` names what the bytes are for, so two
+--- purposes get unrelated keys from one secret. The same arguments always return the same bytes, and a shorter
+--- `length` returns a prefix of a longer one. `key` must be a high-entropy secret, not a password: HKDF does nothing
+--- to slow a guess. Raises on an unknown algorithm, as [`Hash.hmac`] does, or on a `length` below 0 or above 255
+--- digests of the algorithm.
 ---
 ---     local shared = string.rep("s", 32)
 ---     local sending = Hash.hkdf("sha256", shared, "", "client to server", 32)
@@ -287,13 +257,10 @@ function Hash.hkdf(algorithm: Hash.Algorithm, key: Codec.Bytes, salt: Codec.Byte
   return table.concat(blocks):sub(1, length)
 end
 
---- Whether the strings `a` and `b` are the same bytes, for checking a MAC or a
---- token against one a client sent: the time taken depends on the
---- length alone, never on where the strings first differ, so a caller
---- timing the comparison learns nothing about the secret. Strings of
---- different lengths are unequal at once, as a length (a MAC's, by its
---- algorithm) is not a secret. Use it rather than `==` whenever one
---- side is secret.
+--- Returns whether `a` and `b` hold the same bytes, for checking a MAC or a token against one a client sent. The time
+--- taken depends on the length alone, never on where the strings first differ, so timing the comparison leaks nothing
+--- about the secret. Strings of different lengths return false at once, because a length (such as a MAC's, fixed by
+--- its algorithm) is not a secret. Use it rather than `==` whenever one side is secret.
 ---
 ---     local ok = Hash.equal(Hash.hmac("sha256", key, message), received)
 function Hash.equal(a: Codec.Bytes, b: Codec.Bytes): boolean
