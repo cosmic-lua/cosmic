@@ -156,7 +156,8 @@ local function broken(why: Failure?): string, integer
   return sys.errno_message(errno) .. (if why ~= nil then ": " .. why.message else "" end), errno
 end
 
---- The time now, in nanoseconds since the epoch.
+--- The time now, in nanoseconds since the epoch. The column `changed` moves on with each change even where the clock does
+--- not, so that a watch can tell by it.
 local function now(): integer
   return (assert(sys.clock_gettime(sys.CLOCK_REALTIME)))
 end
@@ -229,9 +230,42 @@ local class VolumeFiles is MountedFiles.Files
       refusal = { why = said, errno = errno }
       return nil, Failure.new(said)
     end)
-    if done then return true end
+    if done then
+      local told = self.told
+      if told ~= nil then told() end
+      return true
+    end
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
+  end
+
+  function marks(self, ids: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
+    local marks: mut {integer: MountedFiles.Mark} = {}
+    -- What wakes a watch of a volume is a write to its log, which comes before the commit is there to read. So this takes
+    -- the lock of who writes, and waits until that one is through.
+    local done, why = self.db:transact(function(): (true) | (nil, Failure)
+      for id, whole in pairs(ids) do
+        local row, row_why = self.db:one("SELECT path, kind, changed FROM file WHERE id = ?1", { id })
+        if row == nil and row_why ~= nil then return nil, row_why end
+        local name = if row ~= nil then row:as_text(1) else nil end
+        if row == nil or name == nil then
+          marks[id] = { name = "", state = "" }
+          continue
+        end
+        local state = tostring(row:integer(3))
+        if whole and row:text(2) == "dir" then
+          -- Each name that comes or goes changes the directory's own time.
+          local held, held_why = self.db:one(
+            "SELECT coalesce(sum(changed & 0xffffffff), 0) FROM file WHERE directory = ?1 AND kind <> 'dir'", { joined(name, "") })
+          if held == nil then return nil, held_why or Failure.new("a sum gave no row") end
+          state = ("%s %d"):format(state, held:integer(1))
+        end
+        marks[id] = { name = name, state = state }
+      end
+      return true
+    end, if self.snapshot ~= nil then "deferred" else "immediate" end)
+    if not done then return nil, broken(why) end
+    return marks
   end
 
   --- What is at `path`, or nil and ENOENT.
@@ -308,7 +342,7 @@ local class VolumeFiles is MountedFiles.Files
   --- Marks the directory that holds `path` changed at `at`. Nothing where it is one; else why there can be nothing at `path`.
   function touch(self, path: string, at: integer): (string, integer) | (nil)
     local directory = path:match("^(.+)/[^/]*$") or "/"
-    local done, why = self.db:run("UPDATE file SET modified = ?2, changed = ?2 WHERE path = ?1 AND kind = 'dir'", { directory, at })
+    local done, why = self.db:run("UPDATE file SET modified = ?2, changed = max(?2, changed + 1) WHERE path = ?1 AND kind = 'dir'", { directory, at })
     if not done then return broken(why) end
     if self.db:changes() == 1 then return nil end
     local there, said, errno = self:find(directory)
@@ -350,10 +384,10 @@ local class VolumeFiles is MountedFiles.Files
   --- Takes the name off every file that `where` names, for `path` and `past`, and deletes those that nobody can have open.
   function unname(self, path: string, tree: boolean, at: integer): (string, integer) | (nil)
     local db = self.db
-    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?2 WHERE path = ?1", { path, at })
+    local done, why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = max(?2, changed + 1) WHERE path = ?1", { path, at })
     if not done then return broken(why) end
     if tree then
-      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = ?3 WHERE path > ?1 AND path < ?2",
+      local under, under_why = db:run("UPDATE file SET path = NULL, directory = NULL, changed = max(?3, changed + 1) WHERE path > ?1 AND path < ?2",
         { joined(path, ""), past(path), at })
       if not under then return broken(under_why) end
     end
@@ -505,7 +539,7 @@ local class VolumeFiles is MountedFiles.Files
         local lost, lost_errno = self:touch(path, at)
         if lost ~= nil then return lost, lost_errno end
       end
-      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = ?3 WHERE path = ?1", { from, to, at, directory_of(to) })
+      local done, run_why = db:run("UPDATE file SET path = ?2, directory = ?4, changed = max(?3, changed + 1) WHERE path = ?1", { from, to, at, directory_of(to) })
       if not done then return broken(run_why) end
       if node.kind == "dir" then
         -- `substr` counts characters, and a path may hold bytes that are no UTF-8.
@@ -524,7 +558,7 @@ local class VolumeFiles is MountedFiles.Files
     return self:change(function(db: Files): (string, integer) | (nil)
       local values: {Sqlite.Param} = { id, mode or Sqlite.NULL, modified or Sqlite.NULL, now() }
       local done, why = db:run(
-        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = ?4 WHERE id = ?1", values)
+        "UPDATE file SET mode = coalesce(?2, mode), modified = coalesce(?3, modified), changed = max(?4, changed + 1) WHERE id = ?1", values)
       if not done then return broken(why) end
       if db:changes() == 0 then return refused(sys.ENOENT) end
       return nil
@@ -602,7 +636,7 @@ local class VolumeFiles is MountedFiles.Files
         if not put then return broken(put_why) end
         place = place + count
       end
-      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1",
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = max(?3, changed + 1) WHERE id = ?1",
         { id, math.max(node.size, ends), now() })
       if not set then return broken(set_why) end
       return nil
@@ -628,7 +662,7 @@ local class VolumeFiles is MountedFiles.Files
           if not short then return broken(short_why) end
         end
       end
-      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = ?3 WHERE id = ?1", { id, size, now() })
+      local set, set_why = db:run("UPDATE file SET size = ?2, modified = ?3, changed = max(?3, changed + 1) WHERE id = ?1", { id, size, now() })
       if not set then return broken(set_why) end
       return nil
     end)
@@ -709,7 +743,7 @@ Module.EBUSY = EBUSY
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

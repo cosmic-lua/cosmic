@@ -364,7 +364,7 @@ local apart_from_projections <const>: {string} = {
   "executable", "fault", "fields", "hook", "hpack", "html", "image", "lexer", "main", "namespace_calls", "portable",
   "process", "profile", "promises", "promises_calls", "protobuf", "sandbox", "sandbox_root", "sandbox_rules", "sign",
   "socket", "spawn", "startup", "startup_hook", "strnlen", "strnlen_test", "surface", "syscalls", "syscalls_basic", "syscalls_fs", "tags",
-  "testing", "testing_checked", "tls", "trust", "xml",
+  "testing", "testing_checked", "tls", "trust", "watch", "xml",
 }
 
 --- Whether a row's `path`, a core C file's, is of one that a projection's bytes pass through.

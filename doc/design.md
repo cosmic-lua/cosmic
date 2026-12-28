@@ -246,6 +246,13 @@ loopback port. A stream is that connection's own descriptor, so waiting
 on it is a wait of the system, and its server notices when a reader
 ends.
 
+[`cosmic.watch`] waits for files to change, with one queue of the system
+([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
+stream that the host fills. A mounted volume adds its files to the same
+queue. The system tells of a write to the volume's log, whoever makes
+it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
+file's time of change, which moves on with every change.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
@@ -439,8 +446,8 @@ build. Because it is unstripped, every runner builds it at one fixed
 path so no runner's path appears in its bytes.
 
 The C layer is POSIX plus a declared platform seam. There is no
-signalfd, inotify, epoll, or procfs outside modules guarded as
-Linux-only.
+signalfd, epoll, or procfs outside modules guarded as Linux-only, and
+inotify has a kqueue beside it in one file ([`core/watch.c`]).
 
 ### the line between C and Teal
 
@@ -2488,6 +2495,8 @@ with the status `proposed`.
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
+[`cosmic.watch`]: ../cosmic/watch.tl
+[`core/watch.c`]: ../core/watch.c
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl

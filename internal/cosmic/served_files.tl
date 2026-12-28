@@ -399,6 +399,10 @@ local class ServedFiles is MountedFiles.Files
     return true
   end
 
+  function marks(self, _: {integer: boolean}): ({integer: MountedFiles.Mark}) | (nil, string, integer)
+    return nil, refused(sys.EOPNOTSUPP)
+  end
+
   function unlink(self, path: string): (true) | (false, string, integer)
     if self.drafts[path] ~= nil then
       self.drafts[path] = nil
@@ -472,6 +476,7 @@ function Module.new(address: Net.Address, variables: {string}, answer?: function
     key = nil,
     locked = false,
     placeholder = false,
+    told = nil,
     database_locks = {},
     drafts = {},
     handles = {},

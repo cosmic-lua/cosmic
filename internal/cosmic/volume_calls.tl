@@ -12,6 +12,7 @@ local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
 local Raw = require("internal.cosmic.sqlite")
+local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
 local volume_files = require("internal.cosmic.volume_files")
@@ -33,6 +34,34 @@ end
 
 --- How often a volume was mounted.
 local turns = 0
+
+--- A file of a volume that a queue of [`cosmic.watch`] tells of.
+local record Watched
+  files: Files
+  --- Its number in the volume.
+  id: integer
+  --- Whether each change is told, or only that it went from its name.
+  mut whole: boolean
+  mut mark: MountedFiles.Mark
+end
+
+--- The volumes in one of the system's queues of changes.
+local record Queue
+  --- What is watched, by the number that says so: above every one of the system's.
+  watched: mut {integer: Watched}
+  mut last: integer
+  --- The volumes whose last commits are in a file that the queue tells of, by its number there.
+  logs: mut {integer: mut {Files: boolean}}
+  --- The volumes that are heard, and of them those that changed since they were looked at.
+  heard: mut {Files: boolean}
+  mut woken: mut {Files: boolean}
+end
+
+--- The numbers past which no descriptor and no watch of the system is.
+local WATCHED_FROM <const> = 1 << 32
+
+--- The queues that have a volume, by descriptor.
+local queues: mut {integer: Queue} = {}
 
 --- What a descriptor of a volume is open to. Descriptors that `dup` made share one.
 local class Open
@@ -147,6 +176,9 @@ local real = {
   mkfifo = sys.mkfifo,
   dup = sys.dup,
   dup2 = sys.dup2,
+  watch_add = sys.watch_add,
+  watch_remove = sys.watch_remove,
+  watch_read = sys.watch_read,
   umask = sys.umask,
 }
 
@@ -565,6 +597,7 @@ end
 
 local function calls_close(fd: integer): (true) | (false, string, integer)
   local open = opened[fd]
+  queues[fd] = nil
   if open == nil then return real.close(fd) end
   opened[fd] = nil
   local _, _ = real.close(fd)
@@ -1103,6 +1136,122 @@ local function calls_dup2(fd: integer, to: integer): (true) | (false, string, in
   return true
 end
 
+--- Has `queue`, at `fd`, wake as `files` change.
+local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, string, integer)
+  -- What a snapshot holds never changes.
+  if queue.heard[files] == true or files.snapshot ~= nil then return true end
+  local log = files.log
+  if log ~= nil then
+    local id, why, errno = sys.watch_add(fd, log, true)
+    if id == nil then return nil, why, errno end
+    local those = queue.logs[id] or {}
+    those[files] = true
+    queue.logs[id] = those
+  elseif files.told == nil then
+    files.told = function()
+      for one, other in pairs(queues) do
+        if other.heard[files] == true then
+          other.woken[files] = true
+          Poll.answer(one, sys.POLLIN)
+        end
+      end
+    end
+  end
+  queue.heard[files] = true
+  return true
+end
+
+local function calls_watch_add(fd: integer, path: string, whole: boolean): (integer) | (nil, string, integer)
+  local at, why, errno = place(path, "keep")
+  if at == nil then return nil, why, errno end
+  local files, node = at.files, at.node
+  if files == nil then return real.watch_add(fd, at.path, whole) end
+  if node == nil then return nil, refused(sys.ENOENT) end
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {} }
+  queues[fd] = queue
+  -- Heard before the mark is taken, so that no change comes in between.
+  local heard, hear_why, hear_errno = hear(fd, queue, files)
+  if not heard then return nil, hear_why, hear_errno end
+  local number: integer? = nil
+  for id, one in pairs(queue.watched) do
+    if one.files == files and one.id == node.id then number = id end
+  end
+  local before = if number ~= nil then queue.watched[number] else nil end
+  if number ~= nil and (before!.whole or not whole) then return number end
+  local marks, mark_why, mark_errno = files:marks({ [node.id] = whole })
+  if marks == nil then return nil, mark_why, mark_errno end
+  local mark = marks[node.id]!
+  if mark.name == "" then return nil, refused(sys.ENOENT) end
+  if number ~= nil then
+    -- Its name stays the one that was told of.
+    before!.whole, before!.mark = true, { name = before!.mark.name, state = mark.state }
+    return number
+  end
+  queue.last = queue.last + 1
+  queue.watched[queue.last] = { files = files, id = node.id, whole = whole, mark = mark }
+  return queue.last
+end
+
+local function calls_watch_remove(fd: integer, id: integer): (true) | (false, string, integer)
+  local queue = queues[fd]
+  -- The file of a volume's commits is told of until the queue is closed.
+  if queue ~= nil and queue.logs[id] ~= nil then return true end
+  if id <= WATCHED_FROM then return real.watch_remove(fd, id) end
+  if queue ~= nil then queue.watched[id] = nil end
+  return true
+end
+
+--- Adds to `ids` what changed of `files` since their marks were taken.
+local function compare(queue: Queue, files: Files, ids: mut {integer})
+  local asked: mut {integer: boolean} = {}
+  local numbers: mut {integer: integer} = {}
+  for number, one in pairs(queue.watched) do
+    if one.files == files then
+      asked[one.id] = one.whole
+      numbers[one.id] = number
+    end
+  end
+  local marks, _, _ = files:marks(asked)
+  for id, number in pairs(numbers) do
+    local mark = if marks ~= nil then marks[id] else nil end
+    local one = queue.watched[number]
+    if one == nil then continue end
+    -- Where the marks cannot be read, who watches looks at the path again, and is told why.
+    if mark == nil or mark.name ~= one.mark.name then
+      ids[#ids + 1] = -number
+    elseif one.whole and mark.state ~= one.mark.state then
+      ids[#ids + 1] = number
+    end
+    if mark ~= nil then one.mark = mark end
+  end
+end
+
+local function calls_watch_read(fd: integer): ({integer}) | (nil, string, integer)
+  local got, why, errno = real.watch_read(fd)
+  local queue = queues[fd]
+  if got == nil then return nil, why, errno end
+  if queue == nil then return got end
+  local ids: mut {integer} = {}
+  for i, id in ipairs(got) do
+    ids[i] = id
+  end
+  local at = 1
+  while true do
+    while at <= #ids do
+      local id = math.abs(ids[at]!)
+      for files in pairs(if id == 0 then queue.heard else queue.logs[id] or {} end) do
+        queue.woken[files] = true
+      end
+      at = at + 1
+    end
+    -- A volume can lie in another, whose change is then one of its log.
+    local files = next(queue.woken)
+    if files == nil then return ids end
+    queue.woken[files] = nil
+    compare(queue, files, ids)
+  end
+end
+
 --- Puts these in place of the system's functions.
 --- SQLite's flags for how it opens a file.
 local SQLITE_WRITES <const> = 2
@@ -1283,6 +1432,9 @@ local function install()
   sys.mkfifo = calls_mkfifo -- checked: field_fixed
   sys.dup = calls_dup -- checked: field_fixed
   sys.dup2 = calls_dup2 -- checked: field_fixed
+  sys.watch_add = calls_watch_add -- checked: field_fixed
+  sys.watch_remove = calls_watch_remove -- checked: field_fixed
+  sys.watch_read = calls_watch_read -- checked: field_fixed
 end
 
 local function uninstall()
@@ -1341,6 +1493,9 @@ local function uninstall()
   sys.mkfifo = real.mkfifo -- checked: field_fixed
   sys.dup = real.dup -- checked: field_fixed
   sys.dup2 = real.dup2 -- checked: field_fixed
+  sys.watch_add = real.watch_add -- checked: field_fixed
+  sys.watch_remove = real.watch_remove -- checked: field_fixed
+  sys.watch_read = real.watch_read -- checked: field_fixed
 end
 
 local record VolumeCalls

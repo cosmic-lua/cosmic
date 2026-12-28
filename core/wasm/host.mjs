@@ -46,22 +46,38 @@ class Become extends Error {
 }
 const refuse = errno => { throw new Refusal(errno); };
 /** Notes that what `node` holds changed now. */
-const touched = node => { node.time = node.changed = Date.now(); };
+const touched = node => { node.time = node.changed = Date.now(); node.names?.tell(node); };
 /** A place in a file or a size, which a call gives as 64 bits: before a file's start there may be what a store keeps of it. */
 const place = given => given >= 0n && given <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(given) : refuse(E.INVAL);
 
-/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. */
+/** The files by their paths, and what each directory holds by name, so that to list one does not go through all the files. It has each
+ *  [`Watcher`] told of what changes: `watched` counts what they watch. */
 class Nodes extends Map {
   held = new Map();
+  watched = 0;
+  /** Tells who watches `node`, or the directory that it is in, that it changed; that it `moved` where it went from its name. */
+  tell(node, moved = false) {
+    if (this.watched === 0) return;
+    for (const [watcher, {id, whole}] of node.watchers ?? []) if (moved || whole) watcher.add(moved ? -id : id);
+    const above = node.at === '/' ? null : this.get(node.at.slice(0, node.at.lastIndexOf('/')) || '/');
+    for (const [watcher, {id, whole}] of above?.watchers ?? []) if (whole) watcher.add(id);
+  }
   within(path) { return this.held.get(path === '/' ? '' : path) ?? []; }
   set(path, node) {
     const at = path.lastIndexOf('/'), above = path.slice(0, at);
     if (path !== '/') { if (!this.held.has(above)) this.held.set(above, new Map()); this.held.get(above).set(path.slice(at + 1), node); }
-    return super.set(path, node);
+    const before = this.get(path);
+    if (before && before !== node) this.tell(before, true);
+    Object.assign(node, {at: path, names: this});
+    super.set(path, node);
+    this.tell(node);
+    return this;
   }
   delete(path) {
     const at = path.lastIndexOf('/'), beside = this.held.get(path.slice(0, at));
     if (beside?.delete(path.slice(at + 1)) && beside.size === 0) this.held.delete(path.slice(0, at));
+    const node = this.get(path);
+    if (node) this.tell(node, true);
     return super.delete(path);
   }
 }
@@ -116,6 +132,61 @@ class Stream {
   /** Takes `bytes` back, which were read of it and not used. */
   back(bytes) { this.chunks.unshift(bytes); this.unread += bytes.length; this.host.shared.changed(); }
   close() { this.ended = true; this.chunks = []; this.unread = 0; this.handler?.close(); }
+}
+
+/** What a program watches ([`cosmic.watch`]): a stream of the numbers of the files that changed since it was read, each once and below 0
+ *  where the file went from its name. */
+class Watcher {
+  constructor(shared) { Object.assign(this, {shared, kind: 'stream', nodes: new Map(), came: new Set(), last: 0}); }
+  add(id) { if (this.came.has(id)) return; this.came.add(id); this.shared.changed(); }
+  watch(node, whole) {
+    node.watchers ??= new Map();
+    let one = node.watchers.get(this);
+    if (!one) {
+      // Without it nobody would tell of what another worker writes.
+      if (node.bytes instanceof SharedBytes && !Atomics.waitAsync) refuse(E.NOSYS);
+      node.watchers.set(this, one = {id: ++this.last, whole});
+      this.nodes.set(one.id, node);
+      this.shared.nodes.watched++;
+      if (node.bytes instanceof SharedBytes) heed(node);
+    }
+    one.whole ||= whole;
+    return one.id;
+  }
+  unwatch(id) {
+    const node = this.nodes.get(id) ?? refuse(E.INVAL);
+    node.watchers.delete(this);
+    this.nodes.delete(id);
+    this.shared.nodes.watched--;
+  }
+  readable() { return this.came.size > 0; }
+  writable() { return false; }
+  read(into) {
+    if (this.came.size === 0) refuse(E.AGAIN);
+    let at = 0;
+    for (const id of this.came) {
+      const text = encoder.encode(id + ' ');
+      if (at + text.length > into.length) break;
+      into.set(text, at);
+      at += text.length;
+      this.came.delete(id);
+    }
+    return at;
+  }
+  write() { refuse(E.BADF); }
+  close() { for (const id of [...this.nodes.keys()]) this.unwatch(id); }
+}
+/** Tells of what programs of other hosts write in the file `node`, which they share, for as long as somebody watches it. */
+async function heed(node) {
+  if (node.heeded) return;
+  node.heeded = true;
+  const {bytes} = node;
+  for (let seen = bytes.changes; node.watchers.size > 0;) {
+    await Atomics.waitAsync(bytes.words, SHARED.changes, seen).value;
+    seen = bytes.changes;
+    node.names.tell(node);
+  }
+  node.heeded = false;
 }
 
 /** A port that a program listens at: its connections wait here until the program takes them. */
@@ -1732,7 +1803,7 @@ export class Host {
         // One opened for this alone is closed here: a chmod(2) lets go of no lock, as a close does.
         if (words[2] === 'close') this.release(number(0), true);
         if (!node) return says('');
-        node.mode = number(1) & 0o7777; node.changed = Date.now();
+        node.mode = number(1) & 0o7777; node.changed = Date.now(); node.names?.tell(node);
         if (node.bytes) node.store.chmod?.(node.bytes, node.mode);
         return says('');
       }
@@ -1776,6 +1847,23 @@ export class Host {
           if (host === this) throw Object.assign(new Exit(-1), {signal});
           host?.stop(signal);
         }
+        return says('');
+      }
+      case 'watch': return new Watcher(shared);
+      case 'watch-add': {
+        const watcher = this.descriptors.get(number(0)), whole = number(1) === 1;
+        if (!(watcher instanceof Watcher)) refuse(E.INVAL);
+        return takes(bytes => {
+          const path = this.resolve('/', decoder.decode(bytes), false), node = this.found(path);
+          // As a program that is held may learn that a file is there, it may learn that it went.
+          if (whole) this.obey(one => one.gives(path, 'r'));
+          return String(watcher.watch(node, whole));
+        });
+      }
+      case 'watch-remove': {
+        const watcher = this.descriptors.get(number(0));
+        if (!(watcher instanceof Watcher)) refuse(E.INVAL);
+        watcher.unwatch(number(1));
         return says('');
       }
       // The signals that a guard of the program holds, while this is open: a byte wakes who waits, and `stamp` says what came.
@@ -2070,6 +2158,7 @@ export class Host {
       flags >>= 2;
       node.changed = Date.now();
       if (flags & 2) node.time = node.changed; else if (flags & 1) { node.time = Number(at / 1000000n); node.exact = at; }
+      node.names?.tell(node);
     };
     const table = {
       args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env),
