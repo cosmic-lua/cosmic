@@ -49,17 +49,22 @@ local function broken(why: Failure): string, integer
   return why.message, why.errno
 end
 
---- Connects to a server, and waits while more programs ask than its queue holds.
-local function connected(address: Net.Address): (Net.Conn) | (nil, string, integer)
+--- Whether a refused connect says only that the queue of the process `server` is full, as macOS has it. Elsewhere it says
+--- that nobody listens.
+local function is_busy(server: integer): boolean
+  if Wasm.here or not require("cosmic.sandbox").on_macos() then return false end
+  local alive, _, errno = sys.kill(server, 0)
+  return alive or errno ~= sys.ESRCH
+end
+
+--- Connects to the process `server`, and waits while more programs ask than its queue holds.
+local function connected(address: Net.Address, server: integer): (Net.Conn) | (nil, string, integer)
   -- Loaded at the first question: a program that starts another may never ask one.
   local Connects = require("cosmic.net")
-  local refusals = 0
   while true do
     local conn, why = Connects.connect(address)
     if conn ~= nil then return conn end
-    if why.errno == sys.ECONNREFUSED then refusals = refusals + 1 end
-    -- macOS refuses where the queue is full, as it does where nobody listens any more.
-    if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or Wasm.here or refusals == 10) then
+    if why.errno ~= sys.EAGAIN and (why.errno ~= sys.ECONNREFUSED or not is_busy(server)) then
       if why.kind == "cancelled" or why.errno == sys.EMFILE then return nil, broken(why) end
       return nil, "the program that serves these files has ended", 0
     end
@@ -132,6 +137,8 @@ local class ServedFiles is MountedFiles.Files
   --- The number every [`sys.Stat`] of a file here has as its device.
   device: integer
   address: Net.Address
+  --- The process that serves.
+  server: integer
   --- The variables whose values each question tells.
   variables: {string}
   --- What answers in the program that serves, which cannot wait for itself.
@@ -151,7 +158,7 @@ local class ServedFiles is MountedFiles.Files
 
   --- Asks on a new connection: the reply, and the connection.
   function asked(self, request: {string}): ({string}, Net.Conn) | (nil, string, integer)
-    local conn, why, errno = connected(self.address)
+    local conn, why, errno = connected(self.address, self.server)
     if conn == nil then return nil, why, errno end
     local reply: {string}? = nil
     local sent, trouble = send(conn, request)
@@ -458,13 +465,14 @@ end
 Module.send = send
 Module.receive = receive
 
---- The files that the program at `address` serves, which is told the values of `variables`. `answer` is for that program
+--- The files that the process `server` serves at `address`, which is told the values of `variables`. `answer` is for that program
 --- itself.
-function Module.new(address: Net.Address, variables: {string}, answer?: function({string}): {string}): ServedFiles
+function Module.new(address: Net.Address, server: integer, variables: {string}, answer?: function({string}): {string}): ServedFiles
   local named = if address.kind == "unix" then address.path or "" else tostring(address.port or 0) end
-  local served = Packed.pack({ address.kind, named, Packed.pack(variables) })
+  local served = Packed.pack({ address.kind, named, Packed.pack(variables), tostring(server) })
   return {
     address = address,
+    server = server,
     variables = variables,
     answer = answer,
     served = served,
@@ -489,7 +497,7 @@ function Module.at(served: string): ServedFiles
   local fields = Packed.unpack(served)
   local address: Net.Address = if fields[1] == "unix" then { kind = "unix", path = fields[2] }
     else { kind = "tcp", host = "127.0.0.1", port = math.tointeger(tonumber(fields[2])) or 0 } end
-  return Module.new(address, Packed.unpack(fields[3] or ""))
+  return Module.new(address, math.tointeger(tonumber(fields[4])) or 0, Packed.unpack(fields[3] or ""))
 end
 
 return Module
