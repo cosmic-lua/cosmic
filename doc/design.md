@@ -261,6 +261,10 @@ of its parent's volumes through a pipe, because others can read an
 environment. In a page, [`core/wasm/passkey.mjs`] makes such a key from
 a passkey, and the page gives it to the program.
 
+A page keeps a person's API keys outside of its host
+([`core/wasm/keys.mjs`]). A program sends `key:HOST` in an authorization
+header, and the page puts in the key as `fetched` makes the request.
+
 A large program does not need to download in full before it starts.
 `cosmic pack --page` splits its database into parts, placing what
 startup loads first ([`internal/build/page_parts.tl`]), and
@@ -2499,6 +2503,7 @@ with the status `proposed`.
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
+[`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c

@@ -291,7 +291,7 @@ local command: Flags.Command = {
         ["--socket"] = socket,
         ["--cert-file"] = { value = "file", about = "write the chain here (default <domain>.crt)", dash = "output" },
         ["--key-file"] = { value = "file", about = "write the key here (default <domain>.key)", dash = "output" },
-        ["--min-validity"] = { value = "duration", about = "renew a certificate that expires within this duration, such as 30d" },
+        ["--min-validity"] = { value = "duration", about = "first renew a certificate that expires within this duration, such as 30d" },
       },
     },
     ping = {
