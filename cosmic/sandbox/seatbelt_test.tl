@@ -264,7 +264,7 @@ local function test_more_parameters_than_a_start_takes_are_refused()
     local over, over_paths = policy_of(case.n, case.tmp)
     local none, why = Seatbelt.compile(over, { paths = over_paths })
     assert(none == nil and tostring(why) == "seatbelt: grants: the paths the profile holds, " .. tostring(most + 1) ..
-        ", are past the most it takes, " .. tostring(most) .. "; grant a directory above them instead", why)
+        ", are past the limit of " .. tostring(most) .. "; grant a directory above them instead", why)
   end
 end
 
@@ -451,7 +451,7 @@ local function test_a_mark_is_the_one_service_looked_up()
     local none, why = Seatbelt.compile({ setup = { mark = name } }, { paths = {} })
     assert(none == nil and tostring(why):find("a mark is a name Sandbox.mark made", 1, true) ~= nil, tostring(why))
     local ended, end_why = Sandbox.end_marked(name)
-    assert(ended == nil and tostring(end_why):find("is no name Sandbox.mark made", 1, true) ~= nil, tostring(end_why))
+    assert(ended == nil and tostring(end_why):find("is not a name made by Sandbox.mark", 1, true) ~= nil, tostring(end_why))
   end
   for _, join in ipairs({ Sandbox.union, Sandbox.intersect }) do
     assert(assert(assert(join(policy, {})).setup).mark == mark)

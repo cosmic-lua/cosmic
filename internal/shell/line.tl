@@ -55,7 +55,7 @@ function Lines.read(words: {string}): (Lines.Line) | (nil, string)
         local name = words[at]
         at = at + 1
         local option = if name ~= nil then NAMES[name] else nil end
-        if option == nil then return nil, "no option -o " .. (name or "") end
+        if option == nil then return nil, "unknown option -o " .. (name or "") end
         line.options[option] = on
       elseif LETTERS[letter] == true then
         line.options[letter] = on

@@ -390,19 +390,19 @@ local function follow(self: State, method: string, each: function(result: any): 
     if response == nil then return nil, why end
     bytes = bytes + response.bytes
     if bytes > MAX_LIST_BYTES then
-      return nil, Failure.new("mcp: " .. method .. " answered more than " .. String.counted(MAX_LIST_BYTES, "byte"))
+      return nil, Failure.new("mcp: " .. method .. " returned more than " .. String.counted(MAX_LIST_BYTES, "byte"))
     end
     local step = each(response.result)
     local failure, following = step.failure, step.next
     if failure ~= nil then return nil, failure end
     if following == nil then return true end
     if seen[following] == true then
-      return nil, Failure.new("mcp: " .. method .. " answered the cursor " .. Json.quote(following) .. " twice")
+      return nil, Failure.new("mcp: " .. method .. " returned the cursor " .. Json.quote(following) .. " twice")
     end
     seen[following] = true
     cursor = following
   end
-  return nil, Failure.new("mcp: " .. method .. " answered more than " .. String.counted(MAX_PAGES, "page"))
+  return nil, Failure.new("mcp: " .. method .. " returned more than " .. String.counted(MAX_PAGES, "page"))
 end
 
 --- A page read whole, and the next one's cursor, nil at the last.
@@ -412,7 +412,7 @@ end
 
 --- The failure of a list the server sends for `method` with more than [`MAX_ITEMS`] items.
 local function too_many(method: string): Failure
-  return Failure.new("mcp: " .. method .. " answered more than " .. String.counted(MAX_ITEMS, "item"))
+  return Failure.new("mcp: " .. method .. " returned more than " .. String.counted(MAX_ITEMS, "item"))
 end
 
 --- A page refused for `why`.
@@ -494,11 +494,11 @@ local function checked(self: State, name: string, answer: any): (Mcp.ToolResult)
   if schema == nil or r.isError == true then return r end
   local structured = r.structuredContent
   if structured == nil then
-    return nil, Failure.new("mcp: tool " .. Json.quote(name) .. " answered no structuredContent, though it lists an outputSchema")
+    return nil, Failure.new("mcp: tool " .. Json.quote(name) .. " returned no structuredContent, though it has an outputSchema")
   end
   local fits, unfit = schema:check(structured)
   if not fits then
-    return nil, Failure.new("mcp: tool " .. Json.quote(name) .. " answered structuredContent that does not hold to its outputSchema: " .. tostring(unfit))
+    return nil, Failure.new("mcp: tool " .. Json.quote(name) .. " returned structuredContent that does not hold to its outputSchema: " .. tostring(unfit))
   end
   return r
 end
@@ -1058,7 +1058,7 @@ local function response_in(messages: {string}, id: string, lenient: boolean): (w
     local message, bad = wire.message(text)
     if message == nil then
       if not lenient then
-        return nil, Failure.new("mcp: the server answered what is not a message: " .. bad.message)
+        return nil, Failure.new("mcp: the server sent something that is not a message: " .. bad.message)
       end
     elseif message.method == nil and message.id == id then
       return message
@@ -1127,7 +1127,7 @@ local function http_response(got: Http.Reply, id: string, method: string): (wire
   if got.status // 100 ~= 2 then
     return nil, Failure.new("mcp: " .. method .. ": HTTP " .. tostring(got.status))
   end
-  return nil, Failure.new("mcp: " .. method .. ": the server answered with no response to the request")
+  return nil, Failure.new("mcp: " .. method .. ": the server returned no response to the request")
 end
 
 --- A session with the server whose MCP endpoint is `url`, one POST a
@@ -1139,7 +1139,7 @@ end
 function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Session
   local parts, unread = Url.parse(url)
   if next(opts.headers or {}) ~= nil and parts == nil and url:sub(1, 8):lower() ~= "https://" then
-    error("mcp: http: opts.headers go only to a URL that can be read: " .. tostring(unread), 2)
+    error("mcp: http: opts.headers requires a valid URL: " .. tostring(unread), 2)
   end
   if parts ~= nil and parts.scheme == "http" and next(opts.headers or {}) ~= nil and not Net.loopback(parts.host) then
     error("mcp: http: opts.headers would go in the clear over http:// to " .. parts.host ..
@@ -1193,7 +1193,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       local found, bad = streamed_response(response, req)
       if found == nil then return nil, bad end
       if not found is wire.Message then
-        return nil, Failure.new("mcp: " .. req.method .. ": the server answered with no response to the request")
+        return nil, Failure.new("mcp: " .. req.method .. ": the server returned no response to the request")
       end
       got = { status = response.status, headers = response.headers, body = "" }
       message = found
@@ -1203,7 +1203,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
         return nil, Failure.within(over, "mcp: " .. req.method)
       end
       if over then
-        return nil, Failure.new("mcp: " .. req.method .. ": the answer is longer than a message may be")
+        return nil, Failure.new("mcp: " .. req.method .. ": the response is longer than a message may be")
       end
       got = { status = response.status, headers = response.headers, body = text }
       local found, bad = http_response(got, req.id, req.method)

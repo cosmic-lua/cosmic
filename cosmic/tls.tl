@@ -203,9 +203,9 @@ local class Certs
     local ran, obtained, why = pcall(self.source, min_validity_ns)
     if not ran then return nil, Failure.new("tls: the source raised: " .. tostring(obtained)) end
     if obtained == nil then return nil, why end
-    if #obtained == 0 then return nil, Failure.new("tls: the source answered no pair") end
+    if #obtained == 0 then return nil, Failure.new("tls: the source returned no pair") end
     if #obtained > 64 then
-      return nil, Failure.new("tls: the source answered more than 64 pairs")
+      return nil, Failure.new("tls: the source returned more than 64 pairs")
     end
     local leaves: mut {Leaf} = {}
     local now = self.now_ns()
@@ -338,7 +338,7 @@ local class Certs
             report(tostring(why))
           elseif not stale then
             stale = true
-            report("tls: the source answered certificates already due for renewal; serving them, and asking again")
+            report("tls: the source returned certificates already due for renewal; serving them, and asking again")
           end
           local waited, _ = Clock.sleep(retry)
           if not waited then return end
@@ -585,7 +585,7 @@ function Tls.client(opts?: ClientOptions): (Client) | (nil, Failure)
   end
   local verify = o.verify ~= false
   if not verify and (o.roots ~= nil or o.ca ~= nil) then
-    error("tls: opts.roots and opts.ca choose what to verify against, so take no verify = false", 2)
+    error("tls: opts.roots and opts.ca choose what to verify against; do not set verify = false", 2)
   end
   local pins = pins_of(o.pin)
   local roots: string | boolean = false

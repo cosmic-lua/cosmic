@@ -223,7 +223,7 @@ local function test_ecdsa_der_spells_r_and_s_as_unsigned_integers()
   assert(X509.ecdsa_der("\x80\x01") == "\x30\x07\x02\x02\0\x80\x02\x01\x01")
   for _, raw in ipairs({ "", "\1", "\1\2\3" }) do
     local der, why = X509.ecdsa_der(raw)
-    assert(der == nil and tostring(why):find("R and S of one size each", 1, true) ~= nil, tostring(why))
+    assert(der == nil and tostring(why):find("R and S of equal size", 1, true) ~= nil, tostring(why))
   end
 end
 

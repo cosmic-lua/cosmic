@@ -55,7 +55,7 @@ local function store_of(module: string, path: string): boolean, string
   local bytecode, bytecode_trouble = Store.bytecode(module)
   if bytecode == nil then return false, module .. ": " .. tostring(bytecode_trouble) end
   local basis = Store.meta("runtime_basis")
-  if basis == nil or basis == "" then return false, "the running binary names no runtime basis" end
+  if basis == nil or basis == "" then return false, "the running binary has no runtime basis" end
   local _, _ = Fs.remove(path)
   local opened, open_trouble = Sqlite.open(path, { writable = true })
   if opened == nil then return false, tostring(open_trouble) end

@@ -69,7 +69,7 @@ local function test_it_names_every_path_the_branch_changed(tmp: string)
   local listed, said, printed, code = named(tmp, "edited", RECORDED_BASE)
   assert(code == 0 and listed == "doc/a b.md\nedited.tl\nremoved.tl\n", tostring(listed))
   assert(said == "paths=" .. tmp .. "/changed\n", said)
-  assert(printed == "the format check lays out the 3 paths changed since " .. RECORDED_BASE .. "\n", printed)
+  assert(printed == "the format check covers the 3 paths changed since " .. RECORDED_BASE .. "\n", printed)
   -- Past its limit, it names none.
   local over, over_said, over_printed = named(tmp, "edited", RECORDED_BASE, "2")
   assert(over == nil and over_said == "", tostring(over) .. over_said)
@@ -80,7 +80,7 @@ end
 local function test_a_branch_that_changed_nothing_names_none(tmp: string)
   local listed, said, printed = named(tmp, "none", RECORDED_BASE)
   assert(listed == "" and said == "paths=" .. tmp .. "/changed\n", tostring(listed) .. said)
-  assert(printed == "the format check lays out the 0 paths changed since " .. RECORDED_BASE .. "\n", printed)
+  assert(printed == "the format check covers the 0 paths changed since " .. RECORDED_BASE .. "\n", printed)
 end
 
 --- Where it cannot name every path -- no base, a base it cannot fetch, a
@@ -99,7 +99,7 @@ local function test_what_it_cannot_name_whole_it_names_none(tmp: string)
   assert(printed == whole .. "could not fetch " .. missing .. "\n", printed)
   listed, said, printed, code = named(tmp, "linebreak", RECORDED_BASE)
   assert(code == 0 and listed == nil and said == "", tostring(listed) .. said)
-  assert(printed == whole .. "a path changed holds a line break\n", printed)
+  assert(printed == whole .. "a changed path contains a line break\n", printed)
   local failed, failed_said, failed_printed, failed_code = named(tmp, "missing", RECORDED_BASE)
   assert(failed_code == 0 and failed == nil and failed_said == "", tostring(failed) .. failed_said)
   assert(failed_printed == whole .. "could not list what changed since " .. RECORDED_BASE .. "\n", failed_printed)

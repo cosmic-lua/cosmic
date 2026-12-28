@@ -98,7 +98,7 @@ end
 local function test_a_program_main_must_be_a_function()
   local right = record_of("function({string}): integer", "function(argv: {string}): integer return #argv end")
   assert(codes(right, "cmd.tool.main") == "entry_signature", codes(right, "cmd.tool.main"))
-  assert(first(right, "cmd.tool.main"):find("no function", 1, true) ~= nil)
+  assert(first(right, "cmd.tool.main"):find("not a function", 1, true) ~= nil)
 end
 
 --- A module that is no entry point may return any function.

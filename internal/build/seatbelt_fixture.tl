@@ -16,7 +16,7 @@ end
 --- Seatbelt holds in the test's subject, a child where nil.
 function seatbelt_fixture.macos_only(held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
-    Test.skip("Seatbelt holds " .. (held or "a child") .. " on macOS alone")
+    Test.skip("Seatbelt holds " .. (held or "a child") .. " only on macOS")
   end
 end
 
@@ -25,8 +25,8 @@ local function accepted(words: {string})
   local started = Test.cosmic(words, {
     env = Test.environment(), stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
-  assert(result.ok, "the check of the Teal this test runs on macOS alone ended " ..
-      (if result.timed_out then "at its 60 s" else "with code " .. tostring(result.code) .. ", signal " ..
+  assert(result.ok, "the Teal check for this macOS-only test ended " ..
+      (if result.timed_out then "after 60 s" else "with code " .. tostring(result.code) .. ", signal " ..
           tostring(result.signal) end) .. ": " .. (result.stdout or ""))
 end
 
@@ -60,7 +60,7 @@ function seatbelt_fixture.goes(pid: integer): boolean, string
     local alive, _, errno = sys.kill(pid, 0)
     if not alive and errno == sys.ESRCH then return true, "" end
     if Clock.monotonic_ns() >= deadline then
-      return false, "process " .. tostring(pid) .. " is there after 5 s"
+      return false, "process " .. tostring(pid) .. " is still running after 5 s"
     end
     assert(Clock.sleep(Clock.ms(20)))
   end

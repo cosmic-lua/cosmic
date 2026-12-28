@@ -117,7 +117,7 @@ end
 local function test_a_root_the_tls_stack_cannot_read_is_refused(tmp: string)
   local _, why = filled(tmp, "Good\n=\n" .. block(certificate(1)) .. "\n" ..
       "Broken\n=\n" .. block("\2\3") .. "\n")
-  assert(why:find("certificate 2 (Broken) is one the TLS stack cannot read", 1, true), why)
+  assert(why:find("certificate 2 (Broken) is unreadable by the TLS stack", 1, true), why)
   local _, unlabelled = filled(tmp, block(certificate(1) .. "\0"))
   assert(unlabelled:find("certificate 1 (unlabelled)", 1, true), unlabelled)
 end
@@ -128,7 +128,7 @@ local function test_a_tree_without_a_bundle_has_no_roots_but_an_empty_one_fails(
   assert(Fs.mkdirs(tmp .. "/vendor/cacert"))
   assert(Fs.write(tmp .. "/" .. bundle, "## nothing here\n"))
   local ok, trouble = roots.fill(db, tmp, "main.")
-  assert(not ok and trouble:find("holds no certificate", 1, true) ~= nil, trouble)
+  assert(not ok and trouble:find("contains no certificates", 1, true) ~= nil, trouble)
   assert(db:close())
 end
 
@@ -242,13 +242,13 @@ local function test_a_certdata_it_cannot_mean_is_refused()
   local trusted: Entry = { label = "A Root", der = "\1", serial = "\1", server = "CKT_NSS_TRUSTED_DELEGATOR" }
   local good = certdata({ trusted })
   local cases: {string:string} = {
-    [(good:gsub("\nEND\n", "\n", 1))] = "is no octal",
+    [(good:gsub("\nEND\n", "\n", 1))] = "is not valid octal",
     [good .. "CKA_VALUE MULTILINE_OCTAL\n\\001\n"] = "is not closed by END",
     [good .. "not an attribute\n"] = "not an attribute",
     [certdata({ { label = "Lost", der = "\1", serial = "\1", server = "CKT_NSS_TRUSTED_DELEGATOR",
-      trust_only = true } })] = "names no certificate",
+      trust_only = true } })] = "matches no certificate",
     [certdata({ { label = "Bad Date", der = "\1", serial = "\1", server = "CKT_NSS_TRUSTED_DELEGATOR",
-      distrust = "2026-04-15" } })] = "Bad Date: its server distrust date is no UTCTime",
+      distrust = "2026-04-15" } })] = "Bad Date: server distrust date is not a UTCTime",
   }
   for text, want in pairs(cases) do
     local found, why = roots.parse(text)

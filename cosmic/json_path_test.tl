@@ -52,7 +52,7 @@ local function test_a_pointer_counts_from_0_and_escapes_its_separators()
   assert(assert(Json.pointer({ "a/b", "m~n", "" })) == "/a~1b/m~0n/")
   local miss1, refusal1 = Json.pointer({ "users", -1 })
   assert(failure(miss1, refusal1) ==
-      "json: step 2 is -1, from the end, which a JSON Pointer cannot say")
+      "json: step 2 is -1, from the end, which a JSON Pointer cannot represent")
   local miss2, refusal2 = Json.pointer({ 0 })
   assert(failure(miss2, refusal2) == "json: step 1 is 0: positions count from 1, or from -1 at the end")
 end
@@ -138,8 +138,8 @@ local function test_queries_are_read_strictly()
     { input = "$[?@.a]", err = "byte 3: filters (`?`) are not in the subset cosmic reads" },
     { input = "$[0, 1]", err = "byte 4: unions (`[a, b]`) are not in the subset cosmic reads" },
     { input = "$['a'", err = "byte 6: expected `]`" },
-    { input = "$['a]", err = "byte 3: a string the query ends inside" },
-    { input = "$['\\q']", err = "byte 4: `\\q` is no escape a JSONPath string has" },
+    { input = "$['a]", err = "byte 3: the query ends inside a string" },
+    { input = "$['\\q']", err = "byte 4: `\\q` is not a valid escape in a JSONPath string" },
     { input = "$['\\ud83d']", err = "byte 4: a high surrogate with no low one after it" },
     { input = "$['\\ude00']", err = "byte 4: a low surrogate with no high one before it" },
     { input = "$['a\nb']", err = "byte 5: a control character in a string, which must be escaped" },

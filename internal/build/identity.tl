@@ -389,7 +389,7 @@ function identity.hash_over(db: Sqlite.Handle, where: string): string?, string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local row = assert(rows[1], "a hash query answers one row")
+  local row = assert(rows[1], "a hash query returns one row")
   return row:text(1), ""
 end
 
@@ -716,7 +716,7 @@ local function identity_of(db: Database, each: Recorded, requires: CodeWalk.Requ
   end
   local function hash(name: string): string?, string return hashes[name], "" end
   return CodeHash.identity({ names = names, hash = hash,
-    tail = assert(tail[1], "a select of one expression answers one row"):text(1) })
+    tail = assert(tail[1], "a select of one expression returns one row"):text(1) })
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
@@ -761,7 +761,7 @@ function identity.runtime_basis(db: Database): string?, string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  return assert(rows[1], "a hash query answers one row"):text(1), ""
+  return assert(rows[1], "a hash query returns one row"):text(1), ""
 end
 
 --- The identities, computed over the tree and written into `meta` for

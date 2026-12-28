@@ -11,7 +11,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Volume = require("cosmic.volume")
 local Watch = require("cosmic.watch")
-local _ = require("internal.build.volume_child_fake")
+local _ = require("internal.build.watch_child_fake")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
 Test.policy{ grants = { { calls = "nest" } }, requires = { "nest" }, loopback = { "127.0.0.1" } }
@@ -197,7 +197,7 @@ end
 
 --- One watch of files in three places, and what another program writes in each.
 local function test_changes_that_another_program_makes(tmp: string)
-  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.watch_child_fake"))
   local outer <close> = assert(Volume.open(tmp .. "/outer.db"))
   assert(outer:mount(tmp .. "/v"))
   local inner <close> = assert(Volume.open(tmp .. "/v/inner.db"))
@@ -207,7 +207,7 @@ local function test_changes_that_another_program_makes(tmp: string)
   local watch <close> = assert(Watch.open(paths))
   for i, path in ipairs({ tmp .. "/d/file", tmp .. "/v/file", tmp .. "/w/file" }) do
     for _, text in ipairs({ "a", "b" }) do
-      assert(assert(Child.run({ program, path }, { input = text, stdout = "null", timeout_ns = LONG })).ok)
+      assert(assert(Child.run({ program, path, text }, { stdin = "null", timeout_ns = LONG })).ok)
       told(watch, paths[i]!, path .. " " .. text)
       assert(Fs.read(path) == text)
     end
@@ -219,7 +219,7 @@ local function test_no_change_is_missed(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))
   assert(Fs.mkdirs(tmp .. "/d"))
-  local program = assert(Fake.build(tmp .. "/bin", "internal.build.volume_child_fake"))
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.watch_child_fake"))
   Poll.run(function()
     for _, path in ipairs({ tmp .. "/d/file", tmp .. "/v/file" }) do
       local watch <close> = assert(Watch.open({ path }))
@@ -416,7 +416,7 @@ local function test_a_wait_ends_while_names_come_and_go(tmp: string)
       while turns < 1000000 do
         turns = turns + 1
         assert(Fs.write(tmp .. "/beside", "a"))
-        assert(Clock.sleep(0))
+        if Clock.sleep(0) == nil then break end
       end
     end)
     local changed, why = watch:wait(Clock.ms(30))

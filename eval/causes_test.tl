@@ -7,9 +7,9 @@ Test.policy{}
 
 local function test_a_code_names_its_cause_and_a_text_can_name_another()
   assert(Causes.of("index_may_be_nil", "x (index_may_be_nil): y").tag == "lang")
-  local bang = Causes.of("alternatives_as_value", "`Json.get(v)` answers one of 2 lists, and `assert` tells none of them apart (alternatives_as_value): bind")
+  local bang = Causes.of("alternatives_as_value", "`Json.get(v)` returns one of 2 lists, and `assert` tells none of them apart (alternatives_as_value): bind")
   assert(bang.tag == "lang" and bang.name == "`!` on a call whose first value may be false")
-  local plain = Causes.of("alternatives_as_value", "`Json.get(v)` answers one of 2 lists, which is no value (alternatives_as_value): bind")
+  local plain = Causes.of("alternatives_as_value", "`Json.get(v)` returns one of 2 lists, which is no value (alternatives_as_value): bind")
   assert(plain.tag == "stdlib" and plain.name == "a call that may fail used as a value")
   assert(Causes.of("unknown_variable", "`Fs` is not declared (unknown_variable): require its module above").tag == "prompt")
   assert(Causes.of("unknown_variable", "`foo` is not declared (unknown_variable): declare it").tag == "stdlib")

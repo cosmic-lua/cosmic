@@ -77,7 +77,7 @@ local horizon <const> = 24 * 3600
 
 --- When `run` was created, in seconds since the epoch.
 local function created(run: RunItem): integer
-  return (assert(Report.seconds_of(run.created_at), "run " .. tostring(run.id) .. " was created at no time"))
+  return (assert(Report.seconds_of(run.created_at), "run " .. tostring(run.id) .. " has no creation time"))
 end
 
 --- Main's newest runs of ci.yml that `event` started, newest first.
@@ -162,7 +162,7 @@ local function retried(c: PrereleaseNext.Context, full: {RunItem}): string
   end
   local reply = assert(GithubApi.request(c.client, "POST", "repos/" .. c.repository .. "/actions/runs/" ..
       tostring(newest.id) .. "/rerun-failed-jobs"))
-  assert(reply.status == 201, "re-running the failed jobs answered " .. tostring(reply.status) .. ": " .. reply.body)
+  assert(reply.status == 201, "re-running the failed jobs returned " .. tostring(reply.status) .. ": " .. reply.body)
   return named(newest) .. " failed its first attempt: its failed jobs run again"
 end
 
@@ -173,7 +173,7 @@ local function started(c: PrereleaseNext.Context, full: {RunItem}): string
   -- The full ref: a tag named main would answer the short name.
   local reply = assert(GithubApi.request(c.client, "POST", "repos/" .. c.repository .. "/actions/workflows/ci.yml/dispatches",
     { ref = "refs/heads/main" }))
-  assert(reply.status == 204, "dispatching ci.yml on main answered " .. tostring(reply.status) .. ": " .. reply.body)
+  assert(reply.status == 204, "dispatching ci.yml on main returned " .. tostring(reply.status) .. ": " .. reply.body)
   return "a full run of main is started"
 end
 

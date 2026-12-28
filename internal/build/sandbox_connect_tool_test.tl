@@ -187,7 +187,7 @@ local function test_a_callers_https_proxy_is_the_relays_upstream(tmp: string)
   assert(request.value == "CONNECT through.example:443 HTTP/1.1", "the proxy was asked: " .. tostring(request.value))
   assert(carried.value == "ping" and ran.out == "echo:ping", "the bytes went through it: " .. ran.out)
   -- Said once, as the relay starts, on the verb's standard error.
-  local note = "upstream proxy 127.0.0.2:" .. tostring(proxy) .. ": it resolves the names it is asked for"
+  local note = "upstream proxy 127.0.0.2:" .. tostring(proxy) .. ": the proxy resolves names itself"
   local first, last = ran.err:find(note, 1, true)
   assert(first ~= nil, ran.err)
   assert(ran.err:find(note, last, true) == nil, "said once: " .. ran.err)

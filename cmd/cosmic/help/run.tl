@@ -66,7 +66,7 @@ local command: Flags.Command = {
   usage = "<file.tl|-> [args]",
   examples = {
     { line = "hello.tl", about = "build the tree around hello.tl and run it" },
-    { line = "cmd/tally/main.tl words.txt", about = "run a program from its source, with its words" },
+    { line = "cmd/tally/main.tl words.txt", about = "run a program from its source with arguments" },
   },
 }
 

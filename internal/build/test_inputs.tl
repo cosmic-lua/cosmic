@@ -452,7 +452,7 @@ function test_inputs.resolved(declared: string, roots: {string}): string?, strin
   for _, root in ipairs(roots) do
     for _, where in ipairs({ path, real }) do
       if where ~= "" and root ~= "" and beneath(where, root) then
-        return nil, string.format("%s: %s is the tree's; a path of the tree is a grant " ..
+        return nil, string.format("%s: %s is in the tree; grant a tree path " ..
             "without a leading \"/\"", said, path)
       elseif where ~= "" and root ~= "" and beneath(root, where) then
         return nil, string.format("%s: %s holds the tree; grant the paths beneath it " ..
@@ -491,7 +491,7 @@ function test_inputs.resolve(effective: test_inputs.Effective, roots: {string})
     end
     if path ~= nil and st ~= nil and st.kind == "dir" and not beneath(path, "/proc") then
       path, trouble = nil, string.format("Test.policy grant of the host path %q: %s is a " ..
-          "directory; a grant of the host names files, or /proc: grant the files the tests read",
+          "directory; host grants must be files or /proc: grant the files the tests read",
         declared, path)
     end
     if path == nil then
@@ -508,7 +508,7 @@ function test_inputs.resolve(effective: test_inputs.Effective, roots: {string})
     local st, _ = sys.stat(above .. "/" .. relative)
     if effective.unresolved == "" and (st == nil or st.kind ~= "file") then
       effective.unresolved = string.format("Test.policy grant of /parent/%s: %s/%s is %s; a " ..
-          "grant of /parent/ names a file of the directory above the project root",
+          "grant of /parent/ must be a file in the directory above the project root",
         relative, above, relative, if st == nil then "not there" else "not a file" end)
     end
   end

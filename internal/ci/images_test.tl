@@ -202,7 +202,7 @@ local function test_a_build_keeps_to_its_time(tmp: string)
   -- The second run begins with 200 ms left, and does not end by itself.
   outcome = Images.build(env, paced(waited, Clock.seconds(18 * 60 - 30) - Clock.ms(200),
     function() env["FAKE_STATUS"] = "stay" end))
-  assert(outcome.code == 1 and outcome.trouble == "docker buildx build: out of time", outcome.trouble)
+  assert(outcome.code == 1 and outcome.trouble == "docker buildx build: timed out", outcome.trouble)
   assert(#waited == 1, tostring(#waited))
 end
 

@@ -113,7 +113,7 @@ local function test_a_file_that_holds_something_else_is_left_alone(tmp: string)
     db:exec("CREATE TABLE mine (n INTEGER)")!
   end
   local begun, why = Measure.begin(path)
-  assert(begun == nil and why!.message:find("something else", 1, true) ~= nil)
+  assert(begun == nil and why!.message:find("does not hold measures", 1, true) ~= nil)
   assert(rows(path, "SELECT name FROM sqlite_schema") == "mine")
   do
     -- One at the first step of its own ([`Sqlite.Handle.migrate`]), with a table of the same name.

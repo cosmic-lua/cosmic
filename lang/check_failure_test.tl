@@ -219,7 +219,7 @@ end
 --- A call in parentheses or before the last value keeps its first value alone, and a name that nothing reads after it drops
 --- that as a name of its own does.
 local function test_one_unread_name_drops_no_failure_beside_another_value()
-  Programs.says(HEAD .. "local _ = (parse(\"x\"))\n", "failure_ignored", "`parse(\"x\")` answers one of 2 lists",
+  Programs.says(HEAD .. "local _ = (parse(\"x\"))\n", "failure_ignored", "`parse(\"x\")` returns one of 2 lists",
     "`local v, why = parse(\"x\")`")
   refused("local _ = ((parse(\"x\")))\n", "failure_ignored")
   refused("local _, x = parse(\"x\"), 1\nprint(x)\n", "failure_ignored")
@@ -253,7 +253,7 @@ end
 local function test_the_fix_names_a_binding_the_checker_takes()
   -- A method call, a protected call and a resumed coroutine are held alike.
   Programs.says("local class Tool\n  function run(self): (integer) | (nil, string)\n    return 1\n  end\nend\n" ..
-      "local t: Tool = {}\nt:run()\n", "failure_ignored", "`t:run()` answers one of 2 lists", "`local v, why = t:run()`")
+      "local t: Tool = {}\nt:run()\n", "failure_ignored", "`t:run()` returns one of 2 lists", "`local v, why = t:run()`")
   Programs.says("local function f(): integer\n  return 1\nend\npcall(f)\n", "failure_ignored", nil, "`local _, _ = pcall(f)`")
   Programs.says("local c = coroutine.create(function(): integer\n  return 1\nend)\ncoroutine.resume(c)\n", "failure_ignored")
   -- Three values are named one by one, and a call too long to show whole is spelled by its callee.

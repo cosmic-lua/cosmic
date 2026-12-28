@@ -467,6 +467,6 @@ local function test_a_search_that_no_longer_finds_the_symbol_meant_is_told(dir: 
   local told = docs_checks.searches(fixture.database(dir .. "/three", files), wanted)
   assert(#told == 1, table.concat(told, "\n"))
   local line = assert(told[1])
-  assert(line:find("`cosmic docs run a program` does not find Child.start in its first three answers: ", 1, true) == 1 and
+  assert(line:find("`cosmic docs run a program` does not find Child.start in its first three results: ", 1, true) == 1 and
       line:find("One.run (cosmic/one.tl:5)", 1, true) ~= nil, line)
 end

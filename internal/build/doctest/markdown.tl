@@ -171,7 +171,7 @@ function markdown.parse_blocks(source: string): {Block}?, string
       if looks_like_an_indented_fence(line) then
         return nil, "line " .. tostring(i) .. ": this line looks like a fenced code " ..
           "block opener but is indented; indented fences are not " ..
-          "supported here -- start it at column 1"
+          "supported here: start it at column 1"
       end
       i = i + 1
     else

@@ -156,7 +156,7 @@ end
 local function test_check_refuses_an_example_that_says_nothing()
   refuses(changed("report", function(c: Flags.Command): Flags.Command
     return { ...c, examples = { { line = "", about = "" } } }
-  end), checks(), "ledger report: says nothing of what it does")
+  end), checks(), "ledger report: does not say what it does")
 end
 
 local function test_check_refuses_an_example_the_spec_refuses()
@@ -209,7 +209,7 @@ local function test_check_holds_each_subcommand_to_its_lines()
   end
   refuses(zone({ about = "", spec = { ["--name"] = true } }), checks(), "ledger time tz set has no line of its own")
   refuses(zone({ about = "Sets.", spec = { ["--name"] = true }, examples = { { line = "", about = "" } } }), checks(),
-    "ledger time tz set: says nothing of what it does")
+    "ledger time tz set: does not say what it does")
   refuses(zone({ about = "Sets.", spec = { ["--name"] = true }, examples = { { line = "--bad", about = "bad" } } }), checks(),
     "ledger time tz set --bad: time: zone: set: no such option: --bad")
 end
@@ -221,10 +221,10 @@ local function test_check_holds_a_subcommand_s_see()
       return { ...c, see = see }
     end)
   end
-  refuses(now_sees({ "add" }), checks(), "ledger time now points at add, which is no command or topic")
+  refuses(now_sees({ "add" }), checks(), "ledger time now points at add, which is not a command or topic")
   refuses(now_sees({ "now" }), checks(), "ledger time now points at itself")
   -- Flags.dispatch reads subcommands with no topics.
-  refuses(now_sees({ "accounts" }), checks(), "ledger time now points at accounts, which is no command or topic")
+  refuses(now_sees({ "accounts" }), checks(), "ledger time now points at accounts, which is not a command or topic")
 end
 
 --- An example of a command typed by no word whose first word names another command runs that one.
@@ -285,7 +285,7 @@ local function test_check_refuses_a_see_that_names_nothing()
   refuses(changed("add", function(c: Flags.Command): Flags.Command
     return { ...c, see = { "reprot" } }
   end), checks(),
-    "ledger add points at reprot, which is no command or topic")
+    "ledger add points at reprot, which is not a command or topic")
   refuses(changed("add", function(c: Flags.Command): Flags.Command
     return { ...c, see = { "add" } }
   end), checks(),
@@ -383,7 +383,7 @@ local function test_check_refuses_an_example_of_a_command_that_is_gone()
   refuses({ old = gone, open = open }, asked, "ledger old: no such command: old; use `week`")
   refuses({ span = { about = "Prints spans.", subcommands = { old = gone, open = open } } }, asked,
     "ledger span old: span: no such command: old; use `week`")
-  refuses({ old = gone, week = { ...week, see = { "old" } } }, asked, "ledger week points at old, which is no command or topic")
+  refuses({ old = gone, week = { ...week, see = { "old" } } }, asked, "ledger week points at old, which is not a command or topic")
   -- One that is gone needs nothing else.
   Testing.check({ old = gone, week = { ...week, group = "Spans", see = { "help" }, examples = { { line = "", about = "it" } } } },
     { program = "ledger", groups = { "Spans" }, examples = true, see = true })
@@ -406,7 +406,7 @@ local function test_check_raises_as_dispatch_does_and_runs_nothing()
   refuses({ span = { about = "Spans.", typed = "", subcommands = alike } }, { program = "ledger" },
     "one and two are typed alike: q")
   refuses({ one = one }, { program = "ledger", documented = { topics = { one = { text = "A page." } } } },
-    "the topic one is named as a command is")
+    "the topic one has the same name as a command")
 end
 
 --- The command typed by no word does not get the word `docs`, which the program's documentation answers.
@@ -420,7 +420,7 @@ end
 local function test_check_takes_a_see_of_docs_where_the_program_is_documented()
   local given: {string: Flags.Command} = { add = { about = "Adds.", see = { "docs" } } }
   Testing.check(given, { program = "ledger", documented = {} })
-  refuses(given, { program = "ledger" }, "ledger add points at docs, which is no command or topic")
+  refuses(given, { program = "ledger" }, "ledger add points at docs, which is not a command or topic")
 end
 
 local function test_words_splits_a_line_at_spaces_but_not_in_a_quoted_word()

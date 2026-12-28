@@ -154,7 +154,7 @@ function bom.parse(name: string, source: string): bom.Component?, string
         end
       elseif key == "kind" then
         if kinds[value] ~= true then
-          return nil, name .. ": kind " .. value .. " is none of library, data and test"
+          return nil, name .. ": kind " .. value .. " must be library, data or test"
         end
         component.kind = value
       end

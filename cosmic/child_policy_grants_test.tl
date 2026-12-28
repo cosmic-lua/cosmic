@@ -55,5 +55,5 @@ local function test_a_start_takes_as_many_grants_as_a_sandbox_unveils_paths_less
   assert(none == nil, "a start over the most was made")
   assert(why.message:find("^child: start: sandbox: policy: grants: "), why)
   assert(why.message:find("/proc is one more", 1, true), why)
-  assert(why.message:find("takes, " .. tostring(most) .. ";", 1, true), why)
+  assert(why.message:find("past the limit of " .. tostring(most) .. ";", 1, true), why)
 end

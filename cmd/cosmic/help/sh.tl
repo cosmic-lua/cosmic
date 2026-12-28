@@ -4,13 +4,13 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a shell, with its commands in it",
+  about = "run a shell, with its commands in it",
   usage = "[-i] [-e] [-u] [-x] [-o <option>] [-c <commands> | -s | <file>|-] [args]",
   spec = {
     ["-c"] = { value = "commands", about = "run these commands; the words after are `$0`, `$1` and on" },
-    ["-i"] = { about = "prompt, though the input is no terminal" },
+    ["-i"] = { about = "print the prompt even when input is not a terminal" },
     ["-s"] = { about = "read the commands from the input; every word after is an argument" },
-    ["-o"] = { value = "option", about = "an option of `set -o`, as `pipefail`; `nowords` keeps the prompt from an agent" },
+    ["-o"] = { value = "option", about = "set a `set -o` option, such as `pipefail`; `nowords` keeps the prompt from an agent" },
     ["-e"] = { about = "end at the first command that fails, as `set -e`" },
     ["-u"] = { about = "refuse a variable that is not set, as `set -u`" },
     ["-x"] = { about = "print each command before it runs, as `set -x`" },
@@ -18,7 +18,7 @@ local command: Flags.Command = {
   examples = {
     { line = "", about = "a prompt" },
     { line = "-c 'ls | wc -l'", about = "run a line" },
-    { line = "build.sh all", about = "run a file of commands, with a word for it" },
+    { line = "build.sh all", about = "run a file of commands with an argument" },
   },
 }
 

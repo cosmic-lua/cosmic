@@ -303,7 +303,7 @@ local function not_roots_alone(path: string): string
     if st == nil then return at .. ": " .. tostring(why) end
     local sticky = (st.mode & 0x200) ~= 0 and at ~= path and at ~= Fs.dirname(path)
     if st.uid ~= 0 or st.kind == "link" or ((st.mode & 0x12) ~= 0 and not sticky) then
-      return at .. ": a link, or another user than root can change it"
+      return at .. ": a link, or a user other than root can change it"
     end
     if at == "/" then return "" end
     at = Fs.dirname(at)
@@ -584,7 +584,7 @@ local function execute(argv: {string}, program: string): integer
   if builds and present(zig_kept) and
       (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
     say("removing the candidates' zig cache " .. zig_kept .. ": " ..
-        (if present(zig_unfinished) then "the last boot on it did not end well" else "it is past its limit" end))
+        (if present(zig_unfinished) then "the last boot on it did not finish" else "it is past its limit" end))
     -- Marked first, so that a removal cut off is made again, and what it left is not built on.
     successful(probe("local F = require('cosmic.fs') assert(F.write(" .. string.format("%q", zig_unfinished) ..
         ", '')) assert(F.remove_tree(" .. string.format("%q", zig_kept) ..

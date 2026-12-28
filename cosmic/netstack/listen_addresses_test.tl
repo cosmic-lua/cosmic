@@ -94,7 +94,7 @@ local function test_a_service_address_takes_tcp_alone()
     local spoofed = Packet.ip(assert(Packet.address(VIP4)), assert(Packet.address(B4)), Packet.UDP,
       string.pack(">I2I2I2I2", 1, 53, 10, 0) .. "hi")
     b:input(spoofed)
-    assert(b.counts.why == "from no peer's address", b.counts.why)
+    assert(b.counts.why == "not from a peer address", b.counts.why)
     a:close()
     b:close()
   end)
@@ -107,12 +107,12 @@ local function test_listen_refuses_bad_addresses()
     assert(listener == nil)
     return why.message
   end
-  assert(refusal({}):find("none", 1, true) ~= nil)
-  assert(refusal({ "nowhere" }):find("no numeric address", 1, true) ~= nil)
-  assert(refusal({ B4 }):find("own address", 1, true) ~= nil)
+  assert(refusal({}):find("is empty", 1, true) ~= nil)
+  assert(refusal({ "nowhere" }):find("not a numeric address", 1, true) ~= nil)
+  assert(refusal({ B4 }):find("the stack's own address", 1, true) ~= nil)
   assert(refusal({ VIP4, VIP4 }):find("twice", 1, true) ~= nil)
   for _, martian in ipairs({ "0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "::", "::1", "::ffff:1.2.3.4" }) do
-    assert(refusal({ martian }):find("no address a peer could reach", 1, true) ~= nil, martian)
+    assert(refusal({ martian }):find("not reachable by a peer", 1, true) ~= nil, martian)
   end
   local _first <close> = assert(b:listen(80, { addresses = { VIP4 } }))
   assert(refusal({ VIP6, VIP4 }):find("taken", 1, true) ~= nil)

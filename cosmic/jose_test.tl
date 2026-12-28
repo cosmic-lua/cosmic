@@ -72,7 +72,7 @@ local function test_a_changed_byte_is_refused()
   local payload = assert(Codec.unbase64url(assert(body)))
   local changed = Codec.base64url((payload:gsub("joe", "jim")))
   local jws, why = Jose.verify(assert(head) .. "." .. changed .. "." .. assert(tail), { key })
-  assert(jws == nil and tostring(why):find("does not check", 1, true) ~= nil, why)
+  assert(jws == nil and tostring(why):find("the signature is not valid", 1, true) ~= nil, why)
 end
 
 --- A token whose header says `alg`, with `payload` and no signature
@@ -168,7 +168,7 @@ local function test_ps256_signs_and_verifies_under_a_key_that_names_it()
   local not_allowed, allowed_why = Jose.verify(token, { key }, { algs = { "RS256" } })
   assert(not_allowed == nil and tostring(allowed_why):find("not allowed", 1, true) ~= nil, allowed_why)
   Test.raises(function() local _ = Jose.sign(Key.generate("p256"), {}, { alg = "PS256" }) end,
-    "jose: a p256 key signs ES256, not PS256")
+    "jose: a p256 key signs with ES256, not PS256")
 end
 
 local function test_keys_refused_by_jwk()
@@ -196,7 +196,7 @@ local function test_keys_refused_by_jwk()
   refused({ kty = "EC", crv = "P-256", x = ES_X, y = ES_Y, kid = 7 }, "kid")
   refused({ kty = "EC", crv = "P-256", x = ES_X, y = ES_Y, use = true }, "use")
   refused({ kty = "EC", crv = "P-256", x = ES_X, y = ES_Y, alg = 5 }, "alg")
-  refused({ kty = "oct", k = "AA" }, "not taken")
+  refused({ kty = "oct", k = "AA" }, "not supported")
   refused({ kty = "OKP", crv = "X25519", x = ED_X }, "Ed25519")
   refused({ kty = "OKP", crv = "Ed25519", x = "AA==" }, "base64url")
 end
@@ -260,16 +260,16 @@ local function test_verify_jwt_refuses()
   refused(token({}, "iss"), "issuer")
   refused(token({ aud = "other" }), "audience")
   refused(token({}, "aud"), "audience")
-  refused(token({ aud = Json.array({ "client", 7 }) }), "no string")
+  refused(token({ aud = Json.array({ "client", 7 }) }), "not a string")
   refused(token({ exp = NOW - 61 }), "expired")
   refused(token({ exp = NOW - 1 }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway_seconds = 0 })
   refused(token({}, "exp"), "no exp")
   refused(token({ nbf = math.maxinteger }), "not valid yet")
   refused(token({ iat = math.maxinteger }), "issued in the future")
   refused(token({ exp = math.mininteger }), "expired")
-  refused(token({ exp = "soon" }), "no number")
-  refused(token({ exp = 1e300 }), "no number")
-  refused(token({ nbf = -1e300 }), "no number")
+  refused(token({ exp = "soon" }), "not a number")
+  refused(token({ exp = 1e300 }), "not a number")
+  refused(token({ nbf = -1e300 }), "not a number")
   refused(token({ nbf = NOW + 61 }), "not valid yet")
   refused(token({ iat = NOW + 61 }), "issued in the future")
   refused(token({ iat = NOW + 1 }), "issued in the future",
@@ -324,8 +324,8 @@ end
 
 local function test_an_x25519_key_signs_no_token_and_is_published_as_no_jwk()
   local key = Key.generate("x25519")
-  Test.raises(function() Jose.sign(key, { sub = "ada" }) end, "jose: an X25519 key signs nothing")
-  Test.raises(function() Jose.jwk(key.public) end, "jose: an X25519 key signs nothing")
+  Test.raises(function() Jose.sign(key, { sub = "ada" }) end, "jose: an X25519 key cannot sign")
+  Test.raises(function() Jose.jwk(key.public) end, "jose: an X25519 key cannot sign")
 end
 
 local function test_an_ml_dsa_key_signs_no_token_and_is_published_as_no_jwk()

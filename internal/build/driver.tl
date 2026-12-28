@@ -353,7 +353,7 @@ function Driver.reserved(entries: {{string}}, skip: function(path: string): bool
     if file ~= nil and entry[2] ~= nil and not skip(file) then
       local module = entry[3] or Declarations.module_of(file)
       if names[module] == true then
-        found[#found + 1] = file .. ": its module is named for `" .. module .. "`, which the binary answers at run time with the " ..
+        found[#found + 1] = file .. ": its module is named for `" .. module .. "`, which the binary resolves at run time to the " ..
           "language's own module, so a project file of that name would be checked as one thing and run as another: " ..
           "rename it (for example to `" .. module .. "_lib`)"
       end

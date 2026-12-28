@@ -33,6 +33,6 @@ local function test_a_binary_is_refused_in_cosmic_s_own_tree(tmp: string)
   local code, said = refused({ root = root, selectors = {}, old = binary, target_ms = 1,
     json = false, built = (assert(tree.built_from(root))) })
   assert(code == 2, said)
-  assert(said:find("/old-cosmic is a binary, and in cosmic's own tree", 1, true) ~= nil, said)
-  assert(said:find("name a commit (--against main) or a checkout of cosmic", 1, true) ~= nil, said)
+  assert(said:find("/old-cosmic is a binary; in cosmic's own tree", 1, true) ~= nil, said)
+  assert(said:find("Name a commit (--against main) or a checkout of cosmic", 1, true) ~= nil, said)
 end

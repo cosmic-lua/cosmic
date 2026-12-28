@@ -28,7 +28,7 @@ local refuse <const> = Failure.refuser("sandbox")
 function Page.unsupported(policy: Rules.Policy): string
   local setup = policy.setup or {}
   if #(policy.isolate or {}) > 0 then
-    return "isolate needs namespaces, which a web page has none of"
+    return "isolate needs namespaces, which a web page does not have"
   end
   if #rules.loopback(policy) > 0 then
     return "loopback needs a network of the program's own, and the programs of a web page share one"
@@ -59,16 +59,16 @@ function Page.unsupported(policy: Rules.Policy): string
   local given = { open_files = limits.open_files, file_bytes = limits.file_bytes, cpu_seconds = limits.cpu_seconds,
     processes = limits.processes, tmp_bytes = limits.tmp_bytes, memory_bytes = limits.memory_bytes, cpu_percent = limits.cpu_percent }
   for name in pairs(given) do
-    return "limits." .. name .. " is not held in a web page, which limits nothing that one program uses"
+    return "limits." .. name .. " is not enforced in a web page, which does not limit what a program uses"
   end
   if setup.user ~= nil or setup.group ~= nil then
     return "a web page has one user, so user and group cannot be chosen"
   end
   if setup.database ~= nil then
-    return "setup.database is not held in a web page: start the database itself, as argv[1]"
+    return "setup.database is not supported in a web page: start the database itself as argv[1]"
   end
   if setup.whole == true then
-    return "setup.whole is not held in a web page: a stream handed to the program stays open to it"
+    return "setup.whole is not supported in a web page: a stream handed to the program stays open to it"
   end
   for name in pairs(setup.set_env_digests or {}) do
     if (setup.set_env or {})[name] == nil then
@@ -87,7 +87,7 @@ local function real_path(what: string, path: string, roots: {PlantedLink.Root}):
   end
   local found = walked.real
   if found == nil then
-    return refuse(what .. " " .. string.format("%q", path) .. ": it is not there, and must be when the program starts")
+    return refuse(what .. " " .. string.format("%q", path) .. ": does not exist, and must exist when the program starts")
   end
   return found
 end
@@ -145,7 +145,7 @@ function Page.text(plan: Page.Plan): (string) | (nil, Failure)
   local text = '{"calls":' .. words(plan.calls) .. ',"caps":' .. paths(plan.caps) .. ',"connect":' .. words(plan.connect) ..
     ',"paths":' .. paths(plan.paths) .. "}"
   if utf8.len(text) == nil then
-    return refuse("a path or host of the policy is not UTF-8, which a web page's names are")
+    return refuse("a path or host in the policy is not valid UTF-8, which a web page requires")
   end
   return text
 end

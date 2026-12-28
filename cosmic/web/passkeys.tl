@@ -385,10 +385,10 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     local user = opts.user(req)
     if user == nil then return Response.problem(401, "log in to add a passkey") end
     if #user.handle == 0 or #user.handle > 64 then
-      error("passkeys: the user function answered a handle that is not 1 to 64 bytes")
+      error("passkeys: the user function returned a handle that is not 1 to 64 bytes")
     end
     if user.handle == user.name or user.handle == user.display_name then
-      error("passkeys: the user function answered the account's name as its handle")
+      error("passkeys: the user function returned the account's name as its handle")
     end
     local kept, why = store:list(user.handle)
     if kept == nil then return failed(req, why) end
@@ -468,7 +468,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     end
     local from = req:header("origin")
     if from ~= nil and from ~= opts.origin then
-      return Response.problem(403, "this is answered to the app's own pages")
+      return Response.problem(403, "only the app's own pages can call this")
     end
     if step == "/logout" then
       Session.of(req):invalidate()

@@ -653,11 +653,11 @@ end
 local function test_an_authorization_of_a_name_not_asked_for_is_never_presented()
   local cases: {{string}} = {
     -- asked for, then the identifier's type, value and wildcard shown, and the why
-    { "example.com", "dns", "evil.example", "", "acme: the server asks to authorize evil.example, which was not asked for" },
+    { "example.com", "dns", "evil.example", "", "acme: the server asks to authorize evil.example, which was not requested" },
     { "example.com", "dns", "example.com", "wildcard",
-      "acme: the server asks to authorize *.example.com, which was not asked for" },
+      "acme: the server asks to authorize *.example.com, which was not requested" },
     { "*.example.com", "dns", "example.com", "",
-      "acme: the server asks to authorize example.com, which was not asked for" },
+      "acme: the server asks to authorize example.com, which was not requested" },
     { "example.com", "ip", "example.com", "", "is not for a DNS name" },
     { "example.com", "dns", "", "", "is not for a DNS name" },
     { "*.example.com", "dns", "*.example.com", "wildcard", "is not for a DNS name" },
@@ -739,12 +739,12 @@ local function test_a_chain_not_for_the_key_and_the_names_asked_for_is_refused()
   local other = Key.generate("p256")
   local cases: {{string}} = {
     { "key", "acme: the issued certificate is not for the certificate's key" },
-    { "fewer", "acme: the issued certificate names \"example.com\", not the names asked for, " ..
+    { "fewer", "acme: the issued certificate lists \"example.com\", not the requested names " ..
         "\"example.com www.example.com\"" },
-    { "more", "acme: the issued certificate names \"evil.example example.com www.example.com\", " ..
-        "not the names asked for, \"example.com www.example.com\"" },
+    { "more", "acme: the issued certificate lists \"evil.example example.com www.example.com\", " ..
+        "not the requested names \"example.com www.example.com\"" },
     { "broken", "acme: the issued certificate cannot be read" },
-    { "newline", "acme: the issued certificate names \"a\\nb.example\", not the names asked for, " ..
+    { "newline", "acme: the issued certificate lists \"a\\nb.example\", not the requested names " ..
         "\"example.com www.example.com\"" },
   }
   for _, case in ipairs(cases) do

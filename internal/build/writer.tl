@@ -556,7 +556,7 @@ local function signed(handle: work.Handle, result: importer.Result, pending: lin
     { text(result.main or ""), text("portable-v1"), text(binary), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
-    return nil, "the signature query answered no row"
+    return nil, "the signature query returned no row"
   end
   return row:text(1), ""
 end
@@ -657,7 +657,7 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
       local file, data, sha256 = row:text(1), row:blob(2), row:text(3)
       local asset = AnalysisSchema.static_asset(file)
       if asset == nil then
-        return false, file .. ": the condition the rows were read by holds a file that is no static asset"
+        return false, file .. ": the condition the rows were read by holds a file that is not a static asset"
       end
       local program, path = asset.program, asset.path
       local null: Sqlite.Value = {}
@@ -1332,7 +1332,7 @@ function writer.other_code(db: Sqlite.Handle, compiler: string): string?, string
   end
   local row = rows[1]
   if row == nil then
-    return nil, "the projection's meta answered no row"
+    return nil, "the projection's meta returned no row"
   end
   -- A projection another code wrote may hold these as values of any type.
   local written_by, compiled_by = row:as_text(1) or "", row:as_text(2) or ""
@@ -1412,7 +1412,7 @@ function writer.write_result(handle: work.Handle, out: string,
   local is_projection = out == layout.projection
   local apart = result.apart
   if is_projection and apart ~= nil then
-    return false, "a build that left out " .. tostring(#apart) .. " modules is no projection of the tree"
+    return false, "a build that left out " .. tostring(#apart) .. " modules is not a projection of the tree"
   end
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)

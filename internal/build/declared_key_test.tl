@@ -746,7 +746,7 @@ local function test_a_host_path_is_keyed_by_what_it_holds(tmp: string)
   for _, declared in ipairs({ one, support.build_dir(one) }) do
     local refused = assert(resolved(declared).effective.unresolved)
     assert(refused:find(string.format("Test.policy grant of the host path %q: ", declared), 1, true) and
-        refused:find(" is a directory; a grant of the host names files, or /proc", 1, true), refused)
+        refused:find(" is a directory; host grants must be files or /proc", 1, true), refused)
   end
   local proc = spec()
   proc.effective.host = { "/proc", "/proc/self" }

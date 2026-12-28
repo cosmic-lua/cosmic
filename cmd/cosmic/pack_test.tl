@@ -122,7 +122,7 @@ local function test_a_core_left_out_is_a_placeholder()
   local split = assert(artifact.split(linux.bytes))
   assert(assert(artifact.core_of(split.head, "linux-aarch64", decode)).bytes == arm)
   local none, why = artifact.core_of(split.head, "macos-arm64", decode)
-  assert(none == nil and why:find("no core for macos-arm64: it was packed without it", 1, true) ~= nil, why)
+  assert(none == nil and why:find("no core for macos-arm64: packed without this target", 1, true) ~= nil, why)
   -- A host program can leave cores out as it is written, and back.
   local host = assert(pack.repack(portable, {}, { "launcher", "linux-aarch64" }, "linux-x86_64"))
   assert(states(host.bytes) == "launcher kept, linux-x86_64 runs, linux-aarch64 placeholder, macos-arm64 kept, wasi-wasm32 kept",
@@ -144,9 +144,9 @@ local function test_what_it_cannot_do_is_refused_by_name()
   assert(none == nil and why:find("no core", 1, true) ~= nil, why)
   local linux = assert(pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64"))
   none, why = pack.repack(linux.bytes, { "macos-arm64" }, {}, "linux-x86_64")
-  assert(none == nil and why:find("--with takes launcher alone", 1, true) ~= nil, why)
+  assert(none == nil and why:find("--with takes only launcher", 1, true) ~= nil, why)
   none, why = pack.repack(portable, { "launcher" }, { "launcher" }, "linux-x86_64")
-  assert(none == nil and why:find("both in --with and --without", 1, true) ~= nil, why)
+  assert(none == nil and why:find("in both --with and --without", 1, true) ~= nil, why)
   none, why = pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64", "linux-aarch64")
   assert(none == nil and why:find("keeps its launcher", 1, true) ~= nil, why)
   -- A host program that keeps nothing has no launcher to add back.
@@ -218,7 +218,7 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(same.code == 5 and Fs.read(tmp .. "/h") == host, same.stderr)
   -- A command line wrong whatever the file is refused before it is read.
   local flags = invoke.run({ "pack", tmp .. "/none", "-o", tmp .. "/x", "--with", "linux-x86_64" }, { cwd = tmp })
-  assert(flags.code == 2 and flags.stderr:find("--with takes launcher alone", 1, true) ~= nil, flags.stderr)
+  assert(flags.code == 2 and flags.stderr:find("--with takes only launcher", 1, true) ~= nil, flags.stderr)
 end
 
 --- A file with one changed byte in its database, or in a core or a stub

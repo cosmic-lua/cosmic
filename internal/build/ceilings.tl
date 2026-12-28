@@ -114,7 +114,7 @@ end
 
 function Ceilings.stale_said(spot: Ceilings.Spot): string
   return "its marker holds " .. String.counted(spot.count, "finding") .. " of " .. spot.code ..
-    " that the line no longer has; `cosmic fix` removes the marker"
+    " that the line does not have; `cosmic fix` removes the marker"
 end
 
 function Ceilings.holds(stage: Ceilings.Stage, file: string, text: string, codes: {string}): {integer: {string: integer}}

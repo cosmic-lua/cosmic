@@ -96,7 +96,7 @@ local function test_a_notice_range_must_hold_a_line()
   local _, half = bom.parse("a", "version 1\nurl u\nlicense MIT\nnotice f:9\n")
   assert(half:find("file:first-last", 1, true), half)
   local _, kind = bom.parse("a", "version 1\nurl u\nlicense MIT\nkind tool\n")
-  assert(kind:find("none of library, data and test", 1, true), kind)
+  assert(kind:find("must be library, data or test", 1, true), kind)
 end
 
 --- The binary carries the checker's declarations of the standard library, not tl's own source, so they are listed

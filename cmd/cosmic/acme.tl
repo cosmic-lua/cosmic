@@ -102,7 +102,7 @@ local function default_run(argv: {string}): boolean, string
 end
 
 --- Why a key file is not written: one is there.
-local THERE_ALREADY <const> = ": there already; a key written over is lost, so name a new file"
+local THERE_ALREADY <const> = ": already exists; overwriting a key loses it, so name a new file"
 
 --- Writes `data` to the new file `path` with `mode`, through a temporary
 --- file and a link, so a file made there since it was looked for, a link
@@ -189,7 +189,7 @@ local function read_key(to: verb.Io, complain: function(line: string), parsed: F
     return nil
   end
   if key.alg == "ed25519" then
-    complain(Flags.input_name(file) .. ": an Ed25519 key, which ACME servers take none of: make a P-256 or RSA key with `cosmic acme key`")
+    complain(Flags.input_name(file) .. ": is an Ed25519 key, which ACME servers do not accept; make a P-256 or RSA key with `cosmic acme key`")
     return nil
   end
   return key
@@ -200,10 +200,10 @@ end
 local function issue(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed): integer
   local refuser = Flags.refuser(Verb, "cosmic acme", complain)
   local function refuse(line: string): integer return refuser(line, "issue") end
-  if #parsed.words == 0 then return refuse("issue names the certificate's DNS names") end
+  if #parsed.words == 0 then return refuse("issue needs the certificate's DNS names") end
   local webroot, hook = parsed.values["--webroot"], parsed.values["--dns-hook"]
   if (webroot == nil) == (hook == nil) then
-    return refuse("issue takes one of --webroot (http-01) and --dns-hook (dns-01)")
+    return refuse("issue takes either --webroot (http-01) or --dns-hook (dns-01)")
   end
   if webroot == "" or hook == "" then return refuse(bare.empty_file) end
   if hook ~= nil and hook:find("/", 1, true) == nil then
@@ -211,11 +211,11 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   end
   local staging, directory = parsed.set["--staging"] == true, parsed.values["--directory"]
   if staging and directory ~= nil then
-    return refuse("--staging names a directory, as --directory does")
+    return refuse("--staging and --directory both select a directory; use only one")
   end
   -- The client refuses one too, but only once it is asked for something.
   if directory ~= nil and directory:sub(1, 8):lower() ~= "https://" then
-    return refuse("--directory is an https URL")
+    return refuse("--directory must be an https URL")
   end
   local one_read = Flags.one_stdin(parsed.values, { "--account", "--key" })
   if one_read ~= "" then return refuse(one_read) end
@@ -223,13 +223,13 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   if out == "" then return refuse(bare.empty_file) end
   if out == "-" then out = nil end
   if out ~= nil and (out == parsed.values["--account"] or out == parsed.values["--key"]) then
-    return refuse("-o names a key file, which the chain would write over")
+    return refuse("-o names a key file, which the chain would overwrite")
   end
   if out ~= nil then
     -- A file there that holds a private key, by another name for it, is not written over either.
     local there, _ = to.read(out)
     if there ~= nil and there:find("PRIVATE KEY-----", 1, true) ~= nil then
-      complain(out .. ": holds a private key, which the chain would write over")
+      complain(out .. ": holds a private key, which the chain would overwrite")
       return bare.undone
     end
   end
@@ -245,7 +245,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   for _, name in ipairs({ "--account", "--key" }) do
     local file = parsed.values[name]
     if file == nil or file == "" then
-      return refuse(name .. " names a key file (`cosmic acme key <file>` makes one)")
+      return refuse(name .. " requires a key file (create one with `cosmic acme key <file>`)")
     end
   end
   local account_key = read_key(to, complain, parsed, "--account")
@@ -253,7 +253,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   local key = read_key(to, complain, parsed, "--key")
   if key == nil then return bare.undone end
   if key.public:spki() == account_key.public:spki() then
-    complain("--key is the account's key; a certificate takes a key of its own")
+    complain("--key matches the account key; use a separate key for the certificate")
     return bare.undone
   end
   local request, invalid = Acme.csr(key, names)
@@ -351,7 +351,7 @@ verb.spec = {
   tests = { "cmd.cosmic.acme_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 0 when it wrote, 2 when it refuses its command line, 5 when the server or a challenge refused an issue, a request failed, or a file could not be read, used or written.",
+  exits = "`acme` prints a key or chain when no file is named, and nothing else. It exits 0 on success, 2 on invalid arguments, and 5 when the server or challenge refuses issuance, a request fails, or a file cannot be read, used, or written.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/acme_test.tl)",
 }
 

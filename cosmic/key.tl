@@ -562,12 +562,12 @@ function Key.public(alg: Key.Algorithm, bytes: Codec.Bytes): (Key.Public) | (nil
   end
   local mldsa = MLDSA[alg]
   if mldsa ~= nil and #bytes ~= mldsa.public_size then
-    return nil, Failure.new(("key: an ML-DSA-%d public key's length in bytes is %d, not %d"):format(
+    return nil, Failure.new(("key: an ML-DSA-%d public key is %d bytes, not %d"):format(
       mldsa.level, mldsa.public_size, #bytes))
   end
   if alg == "ml-kem-768" then
     if #bytes ~= MLKEM_PUBLIC then
-      return nil, Failure.new(("key: an ML-KEM-768 public key's length in bytes is %d, not %d"):format(
+      return nil, Failure.new(("key: an ML-KEM-768 public key is %d bytes, not %d"):format(
         MLKEM_PUBLIC, #bytes))
     end
     -- FIPS 203's input check (section 7.2), which AWS-LC makes as it

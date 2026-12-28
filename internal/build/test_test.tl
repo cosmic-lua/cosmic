@@ -25,7 +25,7 @@ local function test_a_frame_of_a_numbered_chunk_is_shown_at_the_line_its_functio
   -- The function whose first instruction is the second is defined on line 8.
   local function defined_of(path: string): {integer:integer}?, string
     if path == "internal.build.lib" then return { [1] = 8 }, "" end
-    return nil, "no module of the projection"
+    return nil, "module not in the projection"
   end
   local files = { ["internal.build.lib"] = "internal/build/lib.tl", ["internal.build.gone"] = "internal/build/gone.tl" }
   local said = "internal.build.lib:-1: attempt to index a nil value\n" ..

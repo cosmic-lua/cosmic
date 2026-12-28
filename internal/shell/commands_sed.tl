@@ -51,7 +51,7 @@ local class Reader
   mut last_pattern?: Regex.Pattern
 
   function wrong(self, why: string): never
-    self.command:stop("the script, at character " .. tostring(self.at) .. ": " .. why)
+    self.command:stop("script at character " .. tostring(self.at) .. ": " .. why)
   end
 
   function peek(self): string return self.text:sub(self.at, self.at) end
@@ -111,7 +111,7 @@ local class Reader
     if text == "" then
       local last = self.last_pattern
       if last == nil then
-        self:wrong("an empty pattern stands for the one before, and there is none")
+        self:wrong("no previous pattern for empty pattern")
       end
       return last
     end
@@ -201,7 +201,7 @@ local class Reader
       local mark = self:peek()
       self.at = self.at + 1
       if mark == "" or mark == "\n" or mark == "\\" then
-        self:wrong(name .. " needs a mark after it")
+        self:wrong(name .. " needs a delimiter after it")
       end
       local left = self:part(mark, name == "s")
       local right = self:part(mark, false)
@@ -215,7 +215,7 @@ local class Reader
         for ch in Syntax.unescape(right, false).text:gmatch("[^\x80-\xbf][\x80-\xbf]*") do
           tos[#tos + 1] = ch
         end
-        if #froms ~= #tos then self:wrong("the two sides of y are not of one length") end
+        if #froms ~= #tos then self:wrong("the two sides of y must have the same length") end
         for i, ch in ipairs(froms) do
           map[ch] = tos[i] or ""
         end
@@ -319,7 +319,7 @@ local class Reader
           else
             to = self:address()
           end
-          if to == nil then self:wrong("an address was wanted after ,") end
+          if to == nil then self:wrong("expected an address after ,") end
         end
       end
       self:blanks("[ \t]")
@@ -346,7 +346,7 @@ local class Reader
       self:blanks("[ \t]")
       local after = self:peek()
       if after ~= "" and after:find("[\n;}#]") == nil then
-        self:wrong("`" .. after .. "` is not wanted after " .. name)
+        self:wrong("`" .. after .. "` is not expected after " .. name)
       end
     end
     if #open > 0 then self:wrong("{ has no }") end

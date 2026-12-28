@@ -172,7 +172,7 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
   end
   local spelled = RecordCalls.spelling(g.names, t_of_decl, decl)
   if spelled == nil then
-    return nil, path .. ": the module cannot name this record, which is declared where it does not reach: declare it " ..
+    return nil, path .. ": the module cannot name this record because it is out of scope: declare it " ..
       "in the calling module or in a module it requires at its top level"
   end
   g.holding[decl] = true
@@ -271,7 +271,7 @@ function Specs.gen_spec(g: Gen, t: Type, path: string): Written?, string
       if #values == 0 then return nil, path .. ": an enum with no values has no shape" end
       local spelled = RecordCalls.spelling(g.names, t, decl)
       if spelled == nil then
-        return nil, path .. ": the module cannot name this enum, which is declared where it does not reach: declare " ..
+        return nil, path .. ": the module cannot name this enum because it is out of scope: declare " ..
           "it in the calling module or in a module it requires at its top level"
       end
       local arms: mut {string} = {}
@@ -314,7 +314,7 @@ local UNRESOLVED_ON_PURPOSE <const> = "-- record_of: unresolved on purpose"
 function Unions.gen(g: Gen, t: Types.Union, path: string): Written?, string
   local records: mut {Types.Named} = {}
   local refused = path .. ": a union of more than one type has no shape unless each member is a record that " ..
-    "requires a field no other declares; `T?` is the one other it has, and an enum a choice"
+    "requires a field no other member declares; `T?` is the only other union with a shape, or use an enum"
   for _, m in ipairs(t.members) do
     if not ((m.tag == "named")) or m.decl.kind ~= "record" or m.value or #m.args > 0 then
       return nil, refused
@@ -329,7 +329,7 @@ function Unions.gen(g: Gen, t: Types.Union, path: string): Written?, string
     if field == nil then
       return nil, refused .. " (" .. Types.decl_name(r.decl) .. " has none)"
     elseif named == nil then
-      return nil, path .. ": the module cannot name this record, which is declared where it does not reach: declare " ..
+      return nil, path .. ": the module cannot name this record because it is out of scope: declare " ..
         "it in the calling module or in a module it requires at its top level"
     end
     by[i] = field
@@ -371,10 +371,10 @@ local function stray_use(read: Driver.Outcome, source: string, shape: string?): 
   if stray == nil then
     return nil
   end
-  return RecordCalls.refused(read, stray.node, "record_of: read other than as a call written Shape.record_of(\"Name\"), which " ..
-      "the build completes; written so, it has no check and raises when it runs",
-    "bind cosmic.shape at the module's top level and call Shape.record_of(\"Name\") there; a use that means to fail at run " ..
-      "time ends its first line in `" .. UNRESOLVED_ON_PURPOSE .. "`")
+  return RecordCalls.refused(read, stray.node, "record_of: used other than as a Shape.record_of(\"Name\") call, so " ..
+      "the build cannot complete it; it has no check and raises at run time",
+    "bind cosmic.shape at the module's top level and call Shape.record_of(\"Name\"); to fail at run time on purpose, " ..
+      "end its first line with `" .. UNRESOLVED_ON_PURPOSE .. "`")
 end
 
 function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
@@ -434,7 +434,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     local named = assert(hit.caps["_N"], "the pattern captures _N")
     local literal = named.nodes[1]
     if literal == nil or not ((literal.kind == "String")) then
-      return refused(": the name must be a string literal, which the build reads", QUOTED:format(shape))
+      return refused(": the name must be a string literal so the build can read it", QUOTED:format(shape))
     end
     local name_token = named.first
     local written = Lexer.text(chunk.tokens, name_token)
@@ -467,7 +467,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     local made, refusal = gen_record(g, at, at.decl, literal.value)
     if made == nil then
       return refused(("(%q): %s"):format(literal.value, refusal),
-        "make the record one that has a shape, or check the value by a spec written by hand")
+        "change the record to one that has a shape, or check the value with a hand-written spec")
     end
     return { splices = { {
       at = Lexer.stop(chunk.tokens, name_token) - 1,

@@ -412,7 +412,7 @@ end
 --- Counts `size` more bytes of strings and data as read: "" or why the input cannot hold them.
 local function spend(b: Binary, size: integer): string
   if size > #b.data - b.payload then
-    return "plist: the strings and data hold more bytes than the input has"
+    return "plist: strings and data exceed the input size"
   end
   b.payload = b.payload + size
   return ""
@@ -433,7 +433,7 @@ local function length_of(b: Binary, index: integer, at: integer, low: integer): 
   local size = 1 << (marker & 15)
   if not within(b, at + 2, size) then return nil, refuse(index, "ends before its length") end
   local length = unsigned_at(b.data, at + 3, size)
-  if length < 0 then return nil, refuse(index, "is longer than its bytes could hold") end
+  if length < 0 then return nil, refuse(index, "exceeds the remaining bytes") end
   b.pos = at + 2 + size
   return length, ""
 end
@@ -483,7 +483,7 @@ local function read_scalar(b: Binary, index: integer, at: integer, high: integer
   if high == 0x0 then
     if low == 0x8 then return { kind = "boolean", boolean = false }, "" end
     if low == 0x9 then return { kind = "boolean", boolean = true }, "" end
-    if low == 0x0 then return nil, refuse(index, "is a null, which no property list holds") end
+    if low == 0x0 then return nil, refuse(index, "is null, which property lists do not support") end
   elseif high == 0x1 then
     if low > 4 then return nil, refuse(index, "is an integer wider than 16 bytes") end
     local size = 1 << low
@@ -527,7 +527,7 @@ local function read_scalar(b: Binary, index: integer, at: integer, high: integer
     if length == nil then return nil, why end
     local pos = b.pos
     if not within(b, pos, length) then
-      return nil, refuse(index, "is longer than its bytes could hold")
+      return nil, refuse(index, "exceeds the remaining bytes")
     end
     local spent = spend(b, length)
     if spent ~= "" then return nil, spent end
@@ -542,7 +542,7 @@ local function read_scalar(b: Binary, index: integer, at: integer, high: integer
     if units == nil then return nil, why end
     local pos = b.pos
     if units > (b.table_at - pos) // 2 then
-      return nil, refuse(index, "is longer than its bytes could hold")
+      return nil, refuse(index, "exceeds the remaining bytes")
     end
     local spent = spend(b, units * 2)
     if spent ~= "" then return nil, spent end
@@ -558,7 +558,7 @@ local function read_scalar(b: Binary, index: integer, at: integer, high: integer
     if uid < 0 then return nil, refuse(index, "is a UID of 2^63 or more") end
     return { kind = "uid", uid = uid }, ""
   end
-  return nil, refuse(index, ("has a marker no property list has (0x%02X)"):format((high << 4) | low))
+  return nil, refuse(index, ("has an unknown marker (0x%02X)"):format((high << 4) | low))
 end
 
 --- The functions that read a binary object, which call each other.
@@ -592,7 +592,7 @@ local function read_container(b: Binary, index: integer, at: integer, high: inte
   local ref_size = b.ref_size
   local room = (b.table_at - pos) // ref_size
   if length > (if high == 0xA then room else room // 2 end) then
-    return nil, refuse(index, "holds more than its bytes could")
+    return nil, refuse(index, "exceeds the remaining bytes")
   end
   if depth >= b.max_depth then
     return nil, refuse(index, "is nested deeper than " .. tostring(b.max_depth))
@@ -623,7 +623,7 @@ local function read_container(b: Binary, index: integer, at: integer, high: inte
     if key.value.kind ~= "string" or text == nil then
       return nil, refuse(index, "has a key that is not a string")
     end
-    if seen[text] == true then return nil, refuse(index, "holds a key twice") end
+    if seen[text] == true then return nil, refuse(index, "has a duplicate key") end
     seen[text] = true
     nodes = nodes + key.nodes
     local value_ref = unsigned_at(data, pos + (length + i) * ref_size + 1, ref_size)
@@ -765,7 +765,7 @@ local function read_dict(r: Reading, children: {Xml.Element}, depth: integer): P
     if key == nil then
       return nil, misplaced(r, "a dict has <" .. key_element.name .. "> where a key goes")
     end
-    if seen[key] == true then return nil, misplaced(r, "a dict holds a key twice") end
+    if seen[key] == true then return nil, misplaced(r, "a dict has a duplicate key") end
     seen[key] = true
     r.path[#r.path + 1] = key
     local value, why = Elements.read(r, value_element, depth + 1)
@@ -815,7 +815,7 @@ function Elements.read(r: Reading, element: Xml.Element, depth: integer): Plist.
     return { kind = "array", items = items }, ""
   end
   if SCALARS[name] ~= true then
-    return nil, misplaced(r, "<" .. name .. "> is no element of a property list")
+    return nil, misplaced(r, "<" .. name .. "> is not an element of a property list")
   end
   local text = text_of(element)
   if text == nil then return nil, misplaced(r, "<" .. name .. "> holds an element") end
@@ -883,7 +883,7 @@ local function ordered(w: Writing, entries: {Plist.Entry}, fits: function(string
   local out: mut {Plist.Entry} = {}
   for _, entry in ipairs(entries) do
     if not fits(entry.key) then return nil, "plist: a key is not text this form can hold" end
-    if seen[entry.key] == true then return nil, "plist: a dict holds a key twice" end
+    if seen[entry.key] == true then return nil, "plist: a dict has a duplicate key" end
     seen[entry.key] = true
     out[#out + 1] = entry
   end
@@ -959,7 +959,7 @@ local function write_xml(w: Writing, out: mut {string}, value: Plist.Value, leve
     write(w, out, indent .. "<real>" .. real_text(value.real or 0.0) .. "</real>\n")
   elseif kind == "string" then
     local text = value.text or ""
-    if not raw.carried(text) then return "plist: a string holds a character XML cannot" end
+    if not raw.carried(text) then return "plist: a string holds a character XML cannot hold" end
     write(w, out, indent .. "<string>" .. raw.escape_text(text) .. "</string>\n")
   elseif kind == "data" then
     local data = value.data or ""

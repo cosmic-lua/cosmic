@@ -93,7 +93,7 @@ local function test_an_alias_of_a_union_of_records_is_refused_and_each_record_is
   local three = SHAPES .. "local record Dot\n  kind: \"dot\"\nend\nlocal type Round = Circle | Dot\n"
   refused(three .. "local function round(v: Circle | Square | Dot): boolean\n  return v is Round\nend\n" ..
       "print(round({ kind = \"dot\" }))\n", "is_on_record", "an alias of a union is tested for each member",
-    "test each record apart (`v is A or v is B`)")
+    "test each record separately (`v is A or v is B`)")
   Programs.stands(three .. "local function round(v: Circle | Square | Dot): boolean\n  return v is Circle or v is Dot\nend\n" ..
       "print(round({ kind = \"dot\" }))\nprint(round({ kind = \"square\", s = 1 }))\n", "true,false")
 end

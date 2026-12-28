@@ -531,11 +531,11 @@ local function checked_spec(spec: any, serving: boolean)
     Poll.checked_ns(spec[field], "http", "spec." .. field, 3)
   end
   if Poll.in_task() then
-    local fix = if serving then "call serving outside any Poll.run and make them in the function it is given" else
-      "call serve outside any Poll.run and make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with " ..
+    local fix = if serving then "call serving outside Poll.run and send them in the function you pass it" else
+      "call serve outside Poll.run and send them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with " ..
         "`server:stop()`" end
-    error("http: " .. (if serving then "serving" else "serve" end) .. " runs a Poll.run of its own, and cannot be called " ..
-        "in a task of another: to send it requests from the same program, " .. fix, 3)
+    error("http: " .. (if serving then "serving" else "serve" end) .. " runs its own Poll.run and cannot be called " ..
+        "inside another Poll.run task. To send requests from the same program, " .. fix, 3)
   end
 end
 
@@ -685,7 +685,7 @@ end
 --- is no reply the server can send.
 local function reply_trouble(reply: any): (true) | (nil, Failure)
   if not reply is {any: any} then
-    return nil, Failure.new("the handler answered " .. type(reply) .. ", not a Server.Reply")
+    return nil, Failure.new("the handler returned " .. type(reply) .. ", not a Server.Reply")
   end
   for key in pairs(reply) do
     if not (key is string and REPLY_FIELDS[key] == true) then
@@ -2140,7 +2140,7 @@ end
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then
-    error(("http: Server.none_match's etag %q is no entity tag, as \"v1\" or W/\"v1\""):format(etag), 2)
+    error(("http: Server.none_match's etag %q is not an entity tag, such as \"v1\" or W/\"v1\""):format(etag), 2)
   end
   if header == nil then return false end
   local value = Fields.trim(header, 1, #header)

@@ -221,7 +221,7 @@ local function test_an_object_is_the_decoded_answer_or_why_not()
   refused_text, why = GithubApi.object(client, "POST", "repos/o/r/releases", { tag_name = "t" })
   assert(refused_text == nil and why == "POST repos/o/r/releases: HTTP 422: Validation Failed", why)
   refused_text, why = GithubApi.object(client, "GET", "repos/o/r/releases/1")
-  assert(refused_text == nil and why:find("GET repos/o/r/releases/1: no JSON object", 1, true) == 1, why)
+  assert(refused_text == nil and why:find("GET repos/o/r/releases/1: expected a JSON object", 1, true) == 1, why)
 end
 
 --- What one upload sent.
@@ -366,7 +366,7 @@ local function test_pages_that_are_each_timely_fail_once_the_total_runs_out()
   local client, timeouts = stepped(5, 400000000)
   local pages, why = GithubApi.pages(client, "repos/o/r/x", 1)
   assert(pages == nil, "succeeded past the budget")
-  assert(why:find("page 4", 1, true) and why:find("ran out", 1, true), why)
+  assert(why:find("page 4", 1, true) and why:find("timed out", 1, true), why)
   assert(#timeouts == 3, "a request began after the deadline: " .. tostring(#timeouts))
   assert(assert(timeouts[1]) > assert(timeouts[2]) and assert(timeouts[2]) > assert(timeouts[3]))
 end

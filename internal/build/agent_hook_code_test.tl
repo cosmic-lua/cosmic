@@ -317,6 +317,6 @@ local function test_an_amend_that_answers_no_text_fails_the_call()
   local text = tostring(textless(Tools.run, "run", { code = code }, context))
   Worker.close(w)
   local _, _ = db:close()
-  local _, count = text:gsub("the agent's after hook answered no text", "")
+  local _, count = text:gsub("the agent's after hook did not return text", "")
   assert(count == 2, text)
 end

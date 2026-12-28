@@ -501,7 +501,7 @@ function Sandbox.real(path: string): (string) | (nil, Failure)
     if real == nil then
       local name = Fs.basename(at)
       if name == ".." or name == "." then
-        return nil, Failure.new("sandbox: " .. path .. ": a " .. name .. " below the files that are there names no real path")
+        return nil, Failure.new("sandbox: " .. path .. ": a " .. name .. " below existing files has no real path")
       end
       -- mutation: redundant: `/` always resolves; without this a system where it did not would be asked forever
       if at == Fs.dirname(at) then
@@ -509,7 +509,7 @@ function Sandbox.real(path: string): (string) | (nil, Failure)
       end
       local there, _ = sys.lstat(at)
       if there ~= nil then
-        return nil, Failure.new("sandbox: " .. at .. " is there and does not resolve, as a dangling link does")
+        return nil, Failure.new("sandbox: " .. at .. " exists but does not resolve, such as a dangling link")
       end
       rest = "/" .. name .. rest
       at = Fs.dirname(at)
@@ -561,7 +561,7 @@ local ACTIONS <const>: {string:{letter: string, directory: boolean}} = {
 function Sandbox.permits(policy: Sandbox.Policy, path: string, action: string, cwd?: string): (string) | (nil, Failure)
   local asked = ACTIONS[action]
   if asked == nil then
-    return nil, Failure.new(string.format("sandbox: %q is no action: read, write, run, create or remove", action))
+    return nil, Failure.new(string.format("sandbox: %q is not an action: read, write, run, create or remove", action))
   end
   local merged, why = rules.merge(policy)
   if merged == nil then return nil, why end
@@ -574,7 +574,7 @@ function Sandbox.permits(policy: Sandbox.Policy, path: string, action: string, c
     local holder, holder_why = Sandbox.real(Fs.dirname(path))
     if holder == nil then return nil, holder_why end
     if name == "." or name == ".." or name == "" or name == "/" then
-      return nil, Failure.new("sandbox: " .. path .. " names no file in a directory")
+      return nil, Failure.new("sandbox: " .. path .. " does not name a file in a directory")
     end
     real = holder .. "/" .. name
     if action == "write" then
@@ -679,16 +679,16 @@ end
 ---     assert(dir:write(name, "kept"))
 function Sandbox.dir(policy: Sandbox.Policy, path: string, action: string, cwd?: string): (Fs.Dir, string) | (nil, Failure)
   if action ~= "read" and action ~= "write" and action ~= "create" then
-    return refuse("dir: " .. string.format("%q", action) .. " is no act of a directory held: read, write or create")
+    return refuse("dir: " .. string.format("%q", action) .. " is not a directory action: read, write or create")
   end
   local real, why = Sandbox.permits(policy, path, action, cwd)
   if real == nil then return nil, why end
-  if real == "/" then return refuse("dir: / is in no directory to act in") end
+  if real == "/" then return refuse("dir: / has no parent directory") end
   -- The write renames a file it makes over the name.
   if action == "write" then
     local made, made_why = Sandbox.permits(policy, real, "create", cwd)
     if made == nil then
-      return nil, Failure.new(tostring(made_why) .. " (a write through a directory makes a file and renames it over the name)")
+      return nil, Failure.new(tostring(made_why) .. " (a write through a directory creates a file and renames it over the target)")
     end
   end
   local opened, failure = Fs.dir(Fs.dirname(real))
@@ -1103,7 +1103,7 @@ end
 local function network_isolated(addresses: {string}): string
   local said = sys.getenv("COSMIC_SANDBOX_OUTSIDE_NET") or ""
   local outside = said:match("^(%S+)") or ""
-  if outside == "" then return "no start named the network namespace it is not in" end
+  if outside == "" then return "no start recorded the outside network namespace" end
   local given: mut {string: boolean} = {}
   for address in said:gmatch("%s(%S+)") do
     given[address] = true
@@ -1134,7 +1134,7 @@ local function not_in_process(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local database = setup.database
   if database ~= nil then
-    return "database \"" .. database.path .. "\" is the program a child runs on, which a " ..
+    return "database \"" .. database.path .. "\" sets the program a child runs, which a " ..
       "running process cannot change: start a child with Child.start and a policy instead"
   end
   -- A merged policy holds every list, empty where it names none.
@@ -1186,11 +1186,11 @@ local function not_in_process(merged: Sandbox.Policy): string
   end
   local first_env = env[1]
   if first_env ~= nil then
-    return "env \"" .. first_env .. "\" is the environment of a child, which a running " ..
+    return "env \"" .. first_env .. "\" sets a child's environment, which a running " ..
       "process already has"
   end
   for name, _ in pairs(setup.set_env or {}) do
-    return "set_env \"" .. name .. "\" is the environment of a child, which a running " ..
+    return "set_env \"" .. name .. "\" sets a child's environment, which a running " ..
       "process already has"
   end
   for name, _ in pairs(setup.set_env_digests or {}) do
@@ -1204,13 +1204,13 @@ local function not_in_process(merged: Sandbox.Policy): string
       "a child has"
   end
   if (merged.limits or {}).tmp_bytes ~= nil then
-    return "limits.tmp_bytes is the size of a /tmp of a sandbox's own, which only a child has"
+    return "limits.tmp_bytes limits a sandbox's own /tmp, which only a child has"
   end
   if (merged.limits or {}).memory_bytes ~= nil then
-    return "limits.memory_bytes is held by a cgroup, which only a child is started in"
+    return "limits.memory_bytes needs a cgroup, which only a child runs in"
   end
   if (merged.limits or {}).cpu_percent ~= nil then
-    return "limits.cpu_percent is held by a cgroup, which only a child is started in"
+    return "limits.cpu_percent needs a cgroup, which only a child runs in"
   end
   local user = setup.user
   local group = setup.group
@@ -1424,7 +1424,7 @@ function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end
   if require("internal.cosmic.wasm").here then
-    return denied("a web page holds a child to a policy, not the running program: start one with Child.start")
+    return denied("a web page can restrict a child, not the running program: start one with Child.start")
   end
   local trouble = not_in_process(merged)
   if trouble ~= "" then return denied(trouble) end
@@ -1620,7 +1620,7 @@ end
 --- their run. A name [`Sandbox.mark`] did not make is refused.
 function Sandbox.end_marked(mark: string): (integer) | (nil, Failure)
   if not rules.is_mark(mark) then
-    return refuse(string.format("%q", mark) .. " is no name Sandbox.mark made")
+    return refuse(string.format("%q", mark) .. " is not a name made by Sandbox.mark")
   end
   local ended, _, errno = raw.seatbelt_end_marked(mark)
   if ended == nil then return nil, Failure.system(errno, mark) end

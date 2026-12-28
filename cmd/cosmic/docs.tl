@@ -37,7 +37,7 @@ function docs_verb.stale_note(verb: string, built: boolean, trouble: string, sou
     why = "not rebuilt"
   end
   local from = if #sources.opened > 0 then "from the last build"
-    else "from cosmic's own docs, there being no build of the tree by this tool" end
+    else "from cosmic's own docs, because this tool has no build of the tree" end
   return from .. " (" .. why .. ")"
 end
 

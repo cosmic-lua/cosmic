@@ -50,11 +50,11 @@ local record meta_keys
 end
 
 --- Why the readers of a tree-wide row turn no verdict on it.
-local tree_wide_why <const> = "read at run time only to compare with a value the same database carries, or with " ..
-  "a tree's own fingerprint -- at test time the tree the binary was built from (a stale tool rebuilds before it " ..
+local tree_wide_why <const> = "read at run time only to compare with a value in the same database, or with " ..
+  "a tree's fingerprint (at test time the tree the binary was built from, since a stale tool rebuilds before " ..
   "tests, or refuses); in a fixture a tree of the test's own, whose fingerprint matches only a tree holding " ..
   "every file of the tool's trees, each of which that test would declare and its key hold -- or to name a cache " ..
-  "entry or a version by it, or to print it: none turns a verdict"
+  "entry or version, or to print it. None turns a verdict"
 
 meta_keys.rows = {
   {
@@ -66,11 +66,11 @@ meta_keys.rows = {
       "internal.build.standalone", "internal.build.work", "internal.build.writer",
     },
     why = "a digest of every file of the tool's trees but their tests, " .. tree_wide_why ..
-      ". internal.build.reboot compares it with the fingerprint of cosmic's own tree; the writer and " ..
-      "the analyzer's identity (`analyzer_identity`) ask the same of the tree, and name the binary by it only " ..
+      ". internal.build.reboot compares it with the fingerprint of cosmic's own tree. The writer and " ..
+      "the analyzer's identity (`analyzer_identity`) check the same of the tree, and name the binary by it only " ..
       "where it carries no source for the code they name; standalone and embed, and the link index where the binary records no " ..
       "digest of its docs, name a cache entry by it, and bom a version; `Store.booting` asks only whether there is one, which moves with the writer; an unsandboxed verdict's identity (internal.build.test) names " ..
-      "it, which a sandboxed key is not; internal.ci.fixture writes it into a fixture's database of its own",
+      "it, whereas a sandboxed key does not. internal.ci.fixture writes it into its own fixture database",
   },
   {
     key = "built_from", class = "placed",
@@ -82,10 +82,10 @@ meta_keys.rows = {
     why = "the checkout's own path (internal.build.identity's `record_fingerprint`). A sandboxed worker sees the " ..
       "tree at \"/tree\" and the path it was built at only through /proc mount info, which no test reads, so " ..
       "nothing a worker does turns on it but whether it is the worker's own root (internal.build.tree's " ..
-      "`standing_of`), which \"/tree\" is, and which is kept; a refusal prints it, a path no test can assert on, " ..
+      "`standing_of`), which \"/tree\" is and which is kept. A refusal prints it, a path no test can assert on " ..
       "since each checkout has a path of its own. An unsandboxed worker sees the real path, and its " ..
       "key holds where the tree is. internal.ci.artifact_row and eval.artifact_row set or remove it in a copy of an " ..
-      "artifact, as CI and the eval place one; internal.build.page_tool sets it in the copy of its program it puts in a tree's place",
+      "artifact, as CI and the eval place one. internal.build.page_tool sets it in the copy of its program it puts in a tree's place",
   },
   {
     key = "projected", class = "tree_wide",
@@ -93,7 +93,7 @@ meta_keys.rows = {
       "internal.build.closure_store", "internal.build.fix", "internal.build.run_stamp", "internal.build.tree_checks", "internal.build.writer",
     },
     why = "the signature of the whole projection, which an edit to a test moves. The writer reads it from a " ..
-      "projection it wrote, to skip writing the same one again; fix, the tree checks, run stamps and the kept basis of a " ..
+      "projection it wrote to skip writing the same one again. Fix, the tree checks, run stamps and the kept basis of a " ..
       "test's store name a memo or a cache entry by it. A tool carries it only where an older writer wrote its database. " ..
       tree_wide_why,
   },
@@ -107,8 +107,8 @@ meta_keys.rows = {
     key = "released_as", class = "tree_wide",
     readers = { "internal.ci.artifact_row", "internal.ci.prerelease", "cmd.cosmic.version", "eval.artifact_row", "internal.shell.commands_system" },
     why = "the name a release was published under, which moves with the commit. internal.ci.prerelease has " ..
-      "internal.ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `uname -r` of the shell and `cosmic --version` " ..
-      "prints it beside the digest of the file's bytes, a value no key holds either",
+      "internal.ci.artifact_row write it and refuses to publish a tool that names another tag. eval.artifact_row is the same code. `uname -r` of the shell and `cosmic --version` " ..
+      "print it beside the digest of the file's bytes, a value no key holds either",
   },
 }
 

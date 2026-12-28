@@ -107,7 +107,7 @@ local function test_a_lean_tool_that_is_not_built_again_answers_help(tmp: string
     local code, out, err = invoke(own, checkout, tmp, words)
     assert(code == 0, words[1]! .. ": exit " .. tostring(code) .. "\n" .. out .. err)
     assert(out:find("cosmic help <verb>", 1, true), words[1]! .. ": " .. out)
-    assert(err:find("runs nothing but `--version` and `help`", 1, true), words[1]! .. ": " .. err)
+    assert(err:find("runs only `--version` and `help`", 1, true), words[1]! .. ": " .. err)
   end
   local code, out, err = invoke(own, checkout, tmp, { "help", "test" })
   assert(code == 0, "help test: exit " .. tostring(code) .. "\n" .. out .. err)

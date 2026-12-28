@@ -491,7 +491,7 @@ local function selection(paths: {Json.Steps}): (Selection | false) | (nil, Failu
     for j, step in ipairs(steps) do
       local bad = bad_step(j, step)
       if bad == nil and step is integer and step < 0 then
-        bad = ("step %d is %d, from the end, which only counts from 1"):format(j, step)
+        bad = ("step %d is %d: positions here count from 1, not from the end"):format(j, step)
       end
       if bad ~= nil then return refuse(("only: path %d: %s"):format(i, bad)) end
       local child: Selection?
@@ -1076,7 +1076,7 @@ function Check.value(v: any, walk: Checking, depth: integer): (Json.Value) | (ni
   local t = table_of(v)
   if t == nil then
     if v == nil then return refuse("no value at " .. place(walk, depth)) end
-    return refuse(("the value at %s is a %s, which JSON cannot say"):format(place(walk, depth), type(v)))
+    return refuse(("the value at %s is a %s, which JSON cannot represent"):format(place(walk, depth), type(v)))
   end
   -- A table is told apart by its address: a map cannot be keyed by a table.
   local id = ("%p"):format(t)
@@ -1258,7 +1258,7 @@ function Json.pointer(steps: Json.Steps): (string) | (nil, Failure)
     elseif step >= 1 then
       parts[#parts + 1] = "/" .. tostring(step - 1)
     else
-      return refuse(("step %d is %d, from the end, which a JSON Pointer cannot say"):format(i, step))
+      return refuse(("step %d is %d, from the end, which a JSON Pointer cannot represent"):format(i, step))
     end
   end
   return table.concat(parts)
@@ -1488,7 +1488,7 @@ function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   end
   local found = value_of(at)
   if found == nil and at ~= nil then
-    return refuse(("the value at %s is none JSON can hold"):format(reached_by(value, steps, #steps)))
+    return refuse(("the value at %s is not a JSON value"):format(reached_by(value, steps, #steps)))
   end
   if found == nil then return Json.null end
   return found
@@ -1576,7 +1576,7 @@ local function query_string(text: string, at: integer): (Piece) | (nil, Failure)
   local i = at + 1
   while true do
     local b = text:byte(i)
-    if b == nil then return query_error(at, "a string the query ends inside") end
+    if b == nil then return query_error(at, "the query ends inside a string") end
     local c = text:sub(i, i)
     if c == quote then return { name = table.concat(out), after = i + 1 } end
     if b < 32 then
@@ -1611,7 +1611,7 @@ local function query_string(text: string, at: integer): (Piece) | (nil, Failure)
         end
         out[#out + 1] = utf8.char(unit)
       else
-        return query_error(i, "`\\" .. e .. "` is no escape a JSONPath string has")
+        return query_error(i, "`\\" .. e .. "` is not a valid escape in a JSONPath string")
       end
     else
       out[#out + 1] = c

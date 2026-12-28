@@ -150,7 +150,7 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
   for name in pairs(listed) do
     if found[name] ~= true then
       stale[#stale + 1] = name .. " is named in internal/build/key_parts.tl's " ..
-        "`meta_readers." .. group .. "`, but no longer reads the meta row " .. what .. " -- remove it"
+        "`meta_readers." .. group .. "`, but does not read the meta row " .. what .. " -- remove it"
     end
   end
   table.sort(missing)
@@ -195,7 +195,7 @@ function tree_readers.left_out_readers(db: Build, rows?: {meta_keys.Row}): {stri
       listed[name] = true
       if found[name] ~= true then
         stale[#stale + 1] = name .. " is named among the readers of the meta row " .. row.key ..
-          " in internal/build/meta_keys.tl, but no longer quotes it -- remove it"
+          " in internal/build/meta_keys.tl, but does not quote it; remove it"
       end
     end
     for name in pairs(found) do
@@ -265,8 +265,8 @@ function tree_readers.build_directory(db: Build, excused?: {string: string}): {s
   local stale: mut {string} = {}
   for file in pairs(excused) do
     if found[file] ~= true then
-      stale[#stale + 1] = file .. ": excused in internal/build/tree_checks/readers.tl's `spelled`, but no " ..
-        "longer spells the build directory -- remove it"
+      stale[#stale + 1] = file .. ": excused in internal/build/tree_checks/readers.tl's `spelled`, but does " ..
+        "not spell the build directory; remove it"
     end
   end
   table.sort(stale)
@@ -370,7 +370,7 @@ local packagers: {string: string} = {
   ["internal/build/link_resolve.tl"] = "refuses a step into `package.loaded` or `package.preload` when it resolves a name",
   ["internal/build/removed_fix.tl"] = "reads the catalog from `package.loaded`",
   ["cmd/cosmic/sandbox.tl"] = "asks whether the core preloads a module",
-  ["internal/build/test_child.tl"] = "names the modules a test's child has loaded, for the test that asks what a child loaded",
+  ["internal/build/test_child.tl"] = "lists the modules a test's child has loaded, for the test that asks what a child loaded",
   ["internal/build/test_worker.tl"] = "holds `require` to a test's closure through the searchers and `package.loaded`",
   ["cosmic/store.tl"] = "reads the store's searcher",
 }
@@ -392,8 +392,8 @@ function tree_readers.package_readers(file: string, text: string, files?: {strin
         local is_field = before == "." or before == ":" or after == ":" or
           ((before == "{" or before == ",") and after == "=")
         if not is_field then
-          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": reads `package`, which only the files " ..
-            "internal/build/tree_checks/readers.tl's `packagers` names may: a module loads what it needs by `require` of a " ..
+          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": reads `package`, which only files in " ..
+            "internal/build/tree_checks/readers.tl's `packagers` may: a module loads what it needs by `require` of a " ..
             "literal name, which the build follows, and not through the searchers or the table of loaded modules"
         end
       end
@@ -434,7 +434,7 @@ function tree_readers.text_loaders(file: string, text: string, files?: {string: 
       file:match("%.tl$") ~= nil and (holds_word(text, "load") or holds_word(text, "loadfile") or
           holds_word(text, "dofile") or holds_word(text, "loadstring")) then
     local tokens = Lexer.lex(text, file).tokens
-    local told = "which only the files internal/build/tree_checks/readers.tl's `loaders` names may: a function built from text is a " ..
+    local told = "which only files in internal/build/tree_checks/readers.tl's `loaders` may: a function built from text is a " ..
       "path by which Lua no checker read reaches `cosmic.*`; load a module by `require` of a literal name"
     for i, word in ipairs(tokens.text) do
       local before, after = tokens.text[i - 1], tokens.text[i + 1]
@@ -480,8 +480,8 @@ function tree_readers.descriptor_senders(file: string, text: string, files?: {st
       local before = tokens.text[i - 1]
       local by_string = before == "[" and tokens.kind[i] == "string" and tokens.value[i] == "sendfds"
       if (word == "sendfds" and before == ".") or by_string then
-        out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only the files " ..
-          "internal/build/tree_checks/readers.tl's `senders` names may: macOS shuts a socket sent and closed before the " ..
+        out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only files in " ..
+          "internal/build/tree_checks/readers.tl's `senders` may: macOS shuts a socket sent and closed before the " ..
           "receiver took it; send one with `internal.cosmic.handoff`'s `pass`, which holds it"
       end
     end

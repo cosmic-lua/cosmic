@@ -535,8 +535,8 @@ end
 
 --- Why a cosmic build refuses a global declared at `at` (`file:line:column`).
 function plans.global_refusal(at: string): string
-  return at .. ": a global is not allowed in a cosmic build: it reaches other modules by no " ..
-    "`require`, which is all a build's cache and its order see -- put the value " ..
+  return at .. ": a global is not allowed in a cosmic build: it reaches other modules without " ..
+    "`require`, which is all a build's cache and its order see; put the value " ..
     "in a module and `require` it"
 end
 

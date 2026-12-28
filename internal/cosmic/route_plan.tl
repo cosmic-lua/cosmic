@@ -71,19 +71,19 @@ local function own_routes(connect: {string}, routes: {string: RelayRoute.Dial}?)
   table.sort(keys)
   for _, key in ipairs(keys) do
     if key:find("^tag:") or key:find("^user:") then
-      return nil, "routes \"" .. key .. "\" names tailnet nodes, which the tailnet option routes: route a host and port"
+      return nil, "routes \"" .. key .. "\" matches tailnet nodes, which the tailnet option routes: route a host and port"
     end
     local parsed, why = Grant.parse(key)
     if parsed == nil then return nil, "routes \"" .. key .. "\": " .. tostring(why) end
     if parsed.kind == "any" or parsed.port == 0 then
-      return nil, "routes \"" .. key .. "\" names no single host and port: route each target by its own"
+      return nil, "routes \"" .. key .. "\" does not name a single host and port: route each target separately"
     end
     if granted[parsed.text] == nil then
-      return nil, "routes \"" .. key .. "\" is no connect target of the policy: grant it, or drop the route"
+      return nil, "routes \"" .. key .. "\" is not a connect target of the policy: grant it or drop the route"
     end
     for _, before in ipairs(out) do
       if before.target == parsed.text then
-        return nil, "routes \"" .. before.key .. "\" and \"" .. key .. "\" name one target: give it one route"
+        return nil, "routes \"" .. before.key .. "\" and \"" .. key .. "\" name the same target: give it one route"
       end
     end
     out[#out + 1] = { target = parsed.text, key = key, dial = routes[key]! }
@@ -153,7 +153,7 @@ local function through_node(node: TsStatus.Dialer, suffix: string?, host: string
   if strange ~= "" then return nil, Failure.new(strange) end
   local address = Tailnet.peer_address(current, host)
   if address == nil then
-    return nil, Failure.new("tailnet: " .. host .. " is no peer of the tailnet now")
+    return nil, Failure.new("tailnet: " .. host .. " is not a peer of the tailnet")
   end
   return node:dial_duplex(address, port, timeout_ns)
 end
@@ -184,8 +184,8 @@ function RoutePlan.of(connect: {string}, given: RoutePlan.Given): RoutePlan.Plan
     end
     local stray = Tailnet.stray(others, status)
     if #stray > 0 then
-      return nil, "connect \"" .. stray[1]! .. "\" is of the tailnet, but no peer of the node has it now, " ..
-        "which the relay would otherwise send to the host's network: name a node that is there, give the target a route of its own (routes), or drop it"
+      return nil, "connect \"" .. stray[1]! .. "\" belongs to the tailnet, but no peer currently has it, " ..
+        "so the relay would send it to the host network: name an existing peer, give it a route (routes), or drop it"
     end
     through = Tailnet.routed(others, status)
     for _, text in ipairs(through) do
@@ -200,7 +200,7 @@ function RoutePlan.of(connect: {string}, given: RoutePlan.Given): RoutePlan.Plan
       if Tailnet.routes({ own.target }, host, port) then return own.dial(host, port, timeout_ns) end
     end
     if node == nil or not Tailnet.routes(through, host, port) then
-      return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is no routed target of the policy")
+      return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is not a routed target of the policy")
     end
     return through_node(node, given.suffix, host, port, timeout_ns)
   end

@@ -103,7 +103,7 @@ Hash.algorithms = (function(): {Hash.Algorithm}
   local names: mut {Hash.Algorithm} = {}
   for _, name in ipairs(raw.algorithms()) do
     if not (name is Hash.Algorithm) then
-      error("hash: the core's algorithm " .. name .. " is no Hash.Algorithm")
+      error("hash: the core's algorithm " .. name .. " is not a Hash.Algorithm")
     end
     names[#names + 1] = name
   end

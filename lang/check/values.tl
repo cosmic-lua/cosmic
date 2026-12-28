@@ -142,15 +142,15 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
     -- A protected call in a test most often checks that a call raises, which [`Test.raises`] does in one step: it leads.
     local raises = ""
     if ctx.filename:sub(-8) == "_test.tl" and call:find("^x?pcall%(") ~= nil then
-      raises = "to check that a call raises, write `Test.raises(function() f(x) end, says?)`, which runs it and answers " ..
+      raises = "to check that a call raises, write `Test.raises(function() f(x) end, says?)`, which runs it and returns " ..
         "the message it raised; else "
     end
     -- Where `must` tells the lists apart, `call!` takes the value, raising with the failure's reason.
     local protected = call:find("^x?pcall%(") ~= nil
     local taken = if not protected and ValueLists.asserted(ctx, alts, true) ~= nil then ", or take the value with `" .. call .. "!`, which raises " ..
         "where it fails" else "" end
-    report(ctx, "alternatives_as_value", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) ..
-        " lists of values, which is no value",
+    report(ctx, "alternatives_as_value", node, subject(ctx, node) .. " returns one of " .. tostring(#alts) ..
+        " lists of values, which is not a value",
       raises .. "bind its values and test " .. telling(ctx, alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
         Naming.json_hint(call))
     return Context.kept(ctx, node, ValueLists.any_first(ctx, alts))
@@ -167,16 +167,16 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   if tail ~= nil then
     return if tail.tag == "invalid" then tail else ctx.store:optional(tail) end
   end
-  report(ctx, "no_value", node, subject(ctx, node) .. " answers nothing, so it has no value here",
-    "use the call as a statement, or call a function that answers a value")
+  report(ctx, "no_value", node, subject(ctx, node) .. " returns nothing, so it has no value here",
+    "use the call as a statement, or call a function that returns a value")
   return ctx.invalid
 end
 
 --- Reports the call `node`, which returns one of the lists `alts`, where `how` ("as a statement it") drops which one.
 function ValueLists.ignored(ctx: Ctx, node: Ast.Node, alts: {Alt}, how: string)
   local call = Naming.call(ctx, node)
-  report(ctx, "failure_ignored", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
-      "one of which may be a failure, and " .. how .. " drops which one it answered, so a failure would pass unseen",
+  report(ctx, "failure_ignored", node, subject(ctx, node) .. " returns one of " .. tostring(#alts) .. " lists of values, " ..
+      "one of which may be a failure, and " .. how .. " drops which one it returned, so a failure would pass unseen",
     "bind its values and test " .. telling(ctx, alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
       (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
       "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")

@@ -1,7 +1,7 @@
 // The pages to read (cmd/cosmic/pages.tl): they need no script and start no desktop; a name with no page of its own goes to where it is, or is said to be none; and the search.
 const {chromium}=require('playwright'),assert=require('assert'),URL0=(process.env.URL??'http://localhost:8090/').replace(/\/$/,'');(async()=>{const b=await chromium.launch();
 const still=await(await b.newContext({javaScriptEnabled:false})).newPage();
-for(const [at,title,says] of [['/docs','Library','cosmic.csv'],['/docs/cosmic.csv','cosmic.csv','Csv.decode'],['/errors/nil_not_allowed','Nil is its own type','How to mend it'],['/guides/sql','SQL','SQLite'],['/help/test','cosmic test','--bail']]){
+for(const [at,title,says] of [['/docs','Library','cosmic.csv'],['/docs/cosmic.csv','cosmic.csv','Csv.decode'],['/errors/nil_not_allowed','Nil is its own type','How to fix it'],['/guides/sql','SQL','SQLite'],['/help/test','cosmic test','--bail']]){
  const got=await still.goto(URL0+at);assert.equal(got.status(),200,at);assert.equal(await still.locator('h1').first().textContent(),title,at);assert((await still.locator('main').textContent()).includes(says),at);
  const source=await still.request.get(URL0+at+'.md');assert.equal(source.status(),200,at+'.md');assert((await source.text()).startsWith('# '),at+'.md');}
 const example=await still.request.get(URL0+'/try/cosmic.csv.decode.txt');assert.equal(example.status(),200);assert((await example.text()).startsWith('local Csv'));

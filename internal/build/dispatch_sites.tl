@@ -393,7 +393,7 @@ function dispatch_sites.failure(reaches: {dispatch_sites.Reach}, hits: {string:{
   for _, key in ipairs(keys) do
     lines[#lines + 1] = "  " .. tostring(ran[key])
   end
-  return "the test runs C that chooses code by the processor's features or answers them, which its key does not " ..
+  return "the test runs C that chooses code by the processor's features or returns them, which its key does not " ..
     "hold, so its pass would stand on a host of another processor:\n" .. table.concat(lines, "\n") ..
     "\n  declare cpu_features = true in the module's Test.policy, which keys its tests by the " ..
     "processor's features (doc/testing.md, \"processor features\")"

@@ -76,7 +76,7 @@ local function test_other_texts_are_refused()
   }
   for _, text in ipairs(texts) do
     local answer, why = Password.verify("password", text)
-    assert(answer == nil and why.kind == "other" and tostring(why):find("no scrypt hash", 1, true) ~= nil, text)
+    assert(answer == nil and why.kind == "other" and tostring(why):find("not a supported scrypt hash", 1, true) ~= nil, text)
     assert(text == "" or tostring(why):find(text, 1, true) == nil, text)
   end
 end
@@ -128,7 +128,7 @@ local function test_a_crowd_is_bounded()
       task:cancel()
     end
   end)
-  assert(first:find("32 hashes wait", 1, true) ~= nil, first)
+  assert(first:find("32 hashes are already waiting", 1, true) ~= nil, first)
   Poll.run(function() assert(right("password", known[1]!.kept)) end)
 end
 

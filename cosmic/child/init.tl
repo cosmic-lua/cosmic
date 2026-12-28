@@ -3470,7 +3470,7 @@ local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean,
   if most_held > MAX_GRANTS then
     return "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
       "database and " .. (if file then "the sandbox's /proc" else "tmp's directory" end) .. ", where it has " ..
-      "them), the start holds " .. tostring(most_held) .. ", past the most a start takes, " .. tostring(MAX_GRANTS) ..
+      "them), the start holds " .. tostring(most_held) .. ", past the limit of " .. tostring(MAX_GRANTS) ..
       "; grant a directory above them instead"
   end
   return ""
@@ -4105,7 +4105,7 @@ local function relay_route(connect: {string}, opts: Options, status: TsStatus.St
     if decide ~= nil then
       return nil, "ask_connect is answered by this process, which serves the relay in a task of Poll.run: start the child in one"
     end
-    local how = if plan.own == 0 then "goes through the tailnet node, which this process serves" else
+    local how = if plan.own == 0 then "goes through this process's tailnet node, which serves" else
       "is routed by this process, which serves" end
     return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
   end
@@ -4509,7 +4509,7 @@ local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {s
         "this process's PATH holds a program it may run there either"
     end
     return ": " .. name .. " is run as a path, with no PATH search; Proc.find(" ..
-      name .. ") answers where a shell would find it: " .. on_path
+      name .. ") returns where a shell would find it: " .. on_path
   elseif errno == sys.EINVAL or errno == sys.EMFILE then
     return descriptor_limit_hint(slots)
   elseif (errno == sys.EACCES or errno == sys.EPERM) and not string.find(tostring(trouble), ":", 1, true) and
@@ -4555,7 +4555,7 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
       if not looked then
         if not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
       elseif terminal then
-        return nil, "terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe"
+        return nil, "terminal fds[" .. tostring(number) .. "] is a terminal, which a held program cannot use: pass a pipe"
       end
     end
   end
@@ -4574,8 +4574,8 @@ local function held_slots(held: Held?, slots: {integer:integer}, pty?: Pty): {in
   if held ~= nil and held.fds ~= nil then
     for number, fd in pairs(held.fds) do
       if slots[number] ~= nil then
-        return nil, "fds[" .. tostring(number) .. "] is a descriptor this program's " ..
-          "relaunch hands it (its artifact, core or database) on: name another"
+        return nil, "fds[" .. tostring(number) .. "] is reserved for this program's " ..
+          "relaunch (its artifact, core or database): choose another"
       end
       extra[number] = fd
     end
@@ -4707,6 +4707,7 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     end
   end
   local copy: Mounts.Copied? = nil
+  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
   if mounted ~= nil and held == nil then
     local handed = mounted.handed(cwd)
     if handed.refused ~= nil then
@@ -4734,6 +4735,16 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
     local made, why, code = mounted.program(path!, cwd)
     if made ~= nil then
       copy, path = made, made.path
+      if made.lock ~= nil then
+        -- Past those a script names, which have one digit.
+        local number = 10
+        while (extra or {})[number] ~= nil do number = number + 1 end
+        local more: mut {integer:integer} = { [number] = made.lock }
+        for given_number, fd in pairs(extra or {}) do
+          more[given_number] = fd
+        end
+        extra = more
+      end
     elseif why ~= "" then
       unwire(wiring, false)
       return nil, Failure.system(code, nil, "child: start: " .. path! .. ": " .. why)
@@ -4743,20 +4754,41 @@ local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?,
       given[name] = value
     end
     given[Mounts.VARIABLE] = told .. ";" .. handed.text
+    local core = if copy ~= nil then copy.core else nil end
+    -- Another user may not reach this one's core. On a pty there is no second try: the first took the terminal.
+    if core ~= nil and credentials == nil and pty == nil then
+      path = core.path
+      local words: mut {string} = { core.path, table.unpack(core.words) }
+      table.move(argv, 2, #argv, #words + 1, words)
+      run_argv = words
+      for name, value in pairs(core.env) do
+        given[name] = value
+      end
+      -- As the launcher does with a start that the caller's environment describes.
+      given["COSMIC_PORTABLE_ARTIFACT_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_FD"] = nil
+      given["COSMIC_PORTABLE_CORE_HASHED"] = nil
+    end
     env = given
     cwd = handed.cwd or cwd
   end
   -- Nothing but the spawn lies between the directory's making and its
   -- owner, the handle: a spawn that raises (an argument it refuses) must
   -- not leave it, nor the descriptors wired, behind.
-  local run_argv = if held ~= nil and held.argv ~= nil then held.argv else argv end
+  --
   -- The pty's path is the terminal where stdin is on it.
   local terminal: boolean | string = false
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
-    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
+  local start: raw_process.SpawnOptions = { path = path!, argv = run_argv, environment = env, cwd = cwd,
+    stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) }
+  local called, pid, trouble, errno = pcall(raw.spawn, start)
+  if called and pid == nil and copy ~= nil and run_argv ~= argv then
+    -- The core was removed since, or a policy keeps this process from it and lets it run another file.
+    path = copy.path
+    called, pid, trouble, errno = pcall(raw.spawn, { ...start, path = copy.path, argv = argv })
+  end
   if (not called or pid == nil) and copy ~= nil and copy.remove ~= nil then
     local _, _ = copy.remove()
   end
@@ -4907,7 +4939,7 @@ function Relays.begin(prep: RelayPrep, channel: integer?): RelayLaunch?, string
   local written, write_trouble = feed:write(prep.config .. "\n")
   if not written then
     kill_relay(relay)
-    return nil, "the relay would not take its config: " .. tostring(write_trouble)
+    return nil, "cannot write the relay's config: " .. tostring(write_trouble)
   end
   local launch: RelayLaunch = { handle = relay, lines = Stream.lines(reader) }
   local began, why = relay_says(launch, "opened", prep.log)
@@ -5095,7 +5127,7 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local streams: mut {integer:boolean} = {}
   for _, number in ipairs(pty.streams) do
     if number < 0 or number > 2 or streams[number] == true then
-      error("child: pty streams are each of 0, 1 and 2 once", 2)
+      error("child: each pty stream must be 0, 1 or 2, without duplicates", 2)
     end
     streams[number] = true
   end
@@ -5107,10 +5139,10 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local rows = pty.rows
   local columns = pty.columns
   if (rows == nil) ~= (columns == nil) then
-    error("child: a pty's rows and columns are given together", 2)
+    error("child: a pty's rows and columns must be given together", 2)
   end
   if rows ~= nil and columns ~= nil and (rows < 0 or rows > 65535 or columns < 0 or columns > 65535) then
-    error("child: a pty's rows and columns are each in 0..65535", 2)
+    error("child: a pty's rows and columns must each be in 0..65535", 2)
   end
   local made, why = sys.openpty()
   if made == nil then return nil, Failure.new("child: pty: " .. why) end

@@ -15,11 +15,11 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "this index, or a verb's full text",
+  about = "show this index, or a verb's full text",
   usage = "[verb]",
   examples = {
-    { line = "", about = "the index of verbs" },
-    { line = "json", about = "one verb's full text" },
+    { line = "", about = "show the index of verbs" },
+    { line = "json", about = "show one verb's full text" },
   },
 }
 

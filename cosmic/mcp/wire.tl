@@ -497,7 +497,7 @@ end
 
 --- `what` is wrong with a server's response: a failure of code -32603.
 local function bad(what: string): Failure
-  return Failure.coded("mcp: the server answered " .. what, Mcp.INTERNAL_ERROR)
+  return Failure.coded("mcp: the server returned " .. what, Mcp.INTERNAL_ERROR)
 end
 
 --- Whether `result` is one that needs input from the client first (`input_required`).
@@ -515,7 +515,7 @@ function wire.complete(result: any): (true) | (nil, Failure)
   local said = kind.resultType
   if said == nil or said == "complete" then return true end
   if said == "input_required" then
-    return nil, bad("that it needs input from the client, which this client does not give")
+    return nil, bad("input_required, which this client does not support")
   end
   return nil, bad("a result of the kind " .. Json.quote(said) .. ", which this client does not know")
 end
@@ -605,7 +605,7 @@ function wire.elicited_of(value: any): (Mcp.Elicited) | (nil, Failure)
   end
   local action = ACTIONS[r.action]
   if action == nil then
-    return nil, Failure.new("an elicitation answer of the action " .. Json.quote(r.action))
+    return nil, Failure.new("an elicitation answer with unknown action " .. Json.quote(r.action))
   end
   if r.content == nil then return { action = action } end
   local fields, cwhy = Json.to_object(r.content)
@@ -622,13 +622,13 @@ function wire.tool_of(value: any): (Mcp.Tool) | (nil, Failure)
   if t == nil then return nil, bad("a tool that does not fit: " .. tostring(why)) end
   local input, iwhy = Json.to_object(t.inputSchema)
   if input == nil then
-    return nil, bad("tool " .. Json.quote(t.name) .. " with an inputSchema that is no object: " .. tostring(iwhy))
+    return nil, bad("tool " .. Json.quote(t.name) .. " with an inputSchema that is not an object: " .. tostring(iwhy))
   end
   local output: {string: Json.Value}? = nil
   if t.outputSchema ~= nil then
     local out, owhy = Json.to_object(t.outputSchema)
     if out == nil then
-      return nil, bad("tool " .. Json.quote(t.name) .. " with an outputSchema that is no object: " .. tostring(owhy))
+      return nil, bad("tool " .. Json.quote(t.name) .. " with an outputSchema that is not an object: " .. tostring(owhy))
     end
     output = out
   end
@@ -777,7 +777,7 @@ function wire.completing_of(params: any): (Mcp.Completing) | (nil, string)
     template = ref.uri
     if template == nil then return nil, "completion/complete: a ref/resource names no uri" end
   else
-    return nil, "completion/complete: a ref of no known type: " .. Json.quote(ref.type)
+    return nil, "completion/complete: unknown ref type: " .. Json.quote(ref.type)
   end
   return { prompt = prompt, template = template, argument = p.argument.name, value = p.argument.value, context = context }
 end

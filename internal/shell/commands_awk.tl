@@ -280,7 +280,7 @@ local class Machine
 
   function field(self, index: number): Value
     local i = whole(index // 1) or -1
-    if i < 0 then self.command:stop("$" .. tostring(i) .. " is no field", 2) end
+    if i < 0 then self.command:stop("$" .. tostring(i) .. " is not a valid field", 2) end
     if i == 0 then return outside(self:whole_record()) end
     self:cut_fields()
     if i > self.count then return UNSET end
@@ -289,7 +289,9 @@ local class Machine
 
   function set_field(self, index: number, value: Value)
     local i = whole(index // 1) or -1
-    if i < 0 or i > 1000000 then self.command:stop("$" .. tostring(i) .. " is no field", 2) end
+    if i < 0 or i > 1000000 then
+      self.command:stop("$" .. tostring(i) .. " is not a valid field", 2)
+    end
     if i == 0 then
       self:set_record(self:text(value))
       return
@@ -649,7 +651,7 @@ local class Machine
       local index = self:get(left)
       return function(value: Value) self:set_field(number(index()), value) end
     end
-    self.command:stop("a value cannot be put there", 2)
+    self.command:stop("cannot assign to this expression", 2)
   end
 
   --- What `node` stands for as a pattern: a regular expression as it is, else the text of its value.
@@ -816,7 +818,7 @@ local class Machine
     if kind == "getline" then return self:getline(node) end
     if kind == "call" then return self:call(node) end
     if kind == "builtin" then return self:builtin(node) end
-    self.command:stop("`" .. kind .. "` is no value", 2)
+    self.command:stop("`" .. kind .. "` is not a value", 2)
   end
 
   function getline(self, node: Node): Get
@@ -846,7 +848,7 @@ local class Machine
     local called = self.program.functions[name]
     if called == nil then self.command:stop("no function `" .. name .. "`", 2) end
     if #node.list > #called.params then
-      self.command:stop(name .. " is given more values than it takes", 2)
+      self.command:stop(name .. " got too many arguments", 2)
     end
     local gives: mut {function(): Slot} = {}
     for _, one in ipairs(node.list) do
@@ -993,7 +995,7 @@ local class Machine
     local function n(get?: Get): number return number(value(get)) end
     local function bits(get?: Get): integer return whole(n(get) // 1) or 0 end
     local least: {string: integer} = { substr = 2, index = 2, sprintf = 1, atan2 = 2, sin = 1, cos = 1, exp = 1, log = 1, sqrt = 1, int = 1, tolower = 1, toupper = 1, system = 1, close = 1 }
-    if #gets < (least[name] or 0) then self.command:stop(name .. " is given too few values", 2) end
+    if #gets < (least[name] or 0) then self.command:stop(name .. " got too few arguments", 2) end
     if name == "substr" then
       return function(): Value
         local subject = text(first)

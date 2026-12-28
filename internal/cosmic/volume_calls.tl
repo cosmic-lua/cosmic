@@ -8,9 +8,11 @@
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
 local Codec = require("cosmic.codec")
+local layout = require("internal.cosmic.artifact_layout")
 local MountedFiles = require("internal.cosmic.mounted_files")
 local Mounts = require("internal.cosmic.mounts")
 local Packed = require("internal.cosmic.packed")
+local process = require("internal.cosmic.process")
 local Raw = require("internal.cosmic.sqlite")
 local Poll = require("cosmic.poll")
 local Socket = require("internal.cosmic.socket")
@@ -509,7 +511,7 @@ end
 --- they do not count, is the nearest that they do, as on a disk of macOS.
 local function given_time(seconds: integer?, ns: integer?): integer?
   if ns ~= nil and (seconds == nil or ns < 0 or ns > 999999999) then
-    error("nanoseconds are from 0 to 999999999, and given with their seconds", 3)
+    error("nanoseconds must be 0 to 999999999 and require seconds", 3)
   end
   if seconds == nil then return nil end
   if seconds >= math.maxinteger // 1000000000 then return math.maxinteger end
@@ -1619,34 +1621,97 @@ local function handed(cwd?: string): Mounts.Handed
   return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end }
 end
 
---- Copies the file that `fd` has open to a new file at `path` with the permission bits `mode`.
-local function copied(fd: integer, path: string, mode: integer): (true) | (nil, string, integer)
-  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
-  if to == nil then return nil, why, errno end
-  local from = 0
-  while true do
-    local data, read_why, read_errno = calls_pread(fd, 1 << 20, from)
-    if data == nil then
-      local _, _ = real.close(to)
-      return nil, read_why, read_errno
-    end
-    if data == "" then break end
-    from = from + #data
-    local rest_of = data
-    while rest_of ~= "" do
-      local wrote, write_why, write_errno = real.write(to, rest_of)
-      if wrote == nil then
-        local _, _ = real.close(to)
-        return nil, write_why, write_errno
+--- The permission bits of a directory that holds a copy and is locked: another user can reach the copy, as the program may
+--- run as one. One that is made and not locked yet has 0700, so nobody takes it for a dead one's.
+local LOCKED <const> = 0x1c9
+
+--- Removes the copies in the directory `temporary` that no process holds any more: their parent was killed.
+local function sweep(temporary: string)
+  local found, _, _ = real.readdir(temporary)
+  for name in pairs(found or {}) do
+    if name:match("^cosmic%-program%-%w%w%w%w%w%w$") ~= nil then
+      local path = temporary .. "/" .. name
+      local st, _, _ = real.lstat(path)
+      if st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() and (st.mode & 0x1ff) == LOCKED then
+        local lock, _, _ = real.open(path, sys.O_RDONLY | sys.O_NOFOLLOW)
+        if lock ~= nil then
+          local dead, _, _ = real.flock(lock, "exclusive", 0)
+          if dead then
+            local _, _ = real.remove_tree(path)
+          end
+          local _, _ = real.close(lock)
+        end
       end
-      rest_of = rest_of:sub(wrote + 1)
     end
   end
+end
+
+--- Copies the file `node` of `files` to a new file at `path`.
+local function copied(files: Files, node: Node, path: string): (true) | (nil, string, integer)
+  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
+  if to == nil then return nil, why, errno end
+  local put, put_why, put_errno = files:copy(node.id, to)
   local shut, close_why, close_errno = real.close(to)
+  if not put then return nil, put_why, put_errno end
   if not shut then return nil, close_why, close_errno end
-  local set, set_why, set_errno = real.chmod(path, mode)
+  local set, set_why, set_errno = real.chmod(path, node.mode & 0x1ed)
   if not set then return nil, set_why, set_errno end
   return true
+end
+
+--- The manifest of the portable program that `fd` is open on; nil where it is another file.
+local function manifest_of(fd: integer): string?
+  local st, _, _ = real.fstat(fd)
+  if st == nil or st.size < layout.trailer_length then return nil end
+  local trailer, _, _ = real.pread(fd, layout.trailer_length, st.size - layout.trailer_length)
+  if trailer == nil or #trailer ~= layout.trailer_length or trailer:sub(1, #layout.trailer_magic) ~= layout.trailer_magic then
+    return nil
+  end
+  local version, _, offset = string.unpack(">I4I4I8", trailer, #layout.trailer_magic + 1)
+  if version ~= layout.version or offset < 0 then return nil end
+  local manifest, _, _ = real.pread(fd, layout.manifest_length, offset)
+  return if manifest ~= nil and #manifest == layout.manifest_length then manifest else nil end
+end
+
+--- How this process's core starts the portable program at `path`, a file outside every volume; nil where the file is
+--- another program, or one whose launcher may choose another core. No launcher then looks for a core, so what the
+--- program's environment says of a cache of cores does not matter.
+local function by_core(path: string): Mounts.Start?
+  local fd, _, _ = real.open(path, sys.O_RDONLY)
+  if fd == nil then return nil end
+  local manifest = manifest_of(fd)
+  local _, _ = real.close(fd)
+  if manifest == nil then return nil end
+  local own, _, _ = process.relaunch(254, 255)
+  if own == nil then return nil end
+  -- The core opens itself: a descriptor that stayed open here would be the caller's to explain.
+  local core_fd = own.core_fd
+  if core_fd ~= nil then
+    local _, _ = real.close(core_fd)
+  end
+  local env = own.environment
+  if env == nil then return nil end
+  local start: Mounts.Start? = nil
+  for at = layout.manifest_header_length + 1, #manifest - layout.entry_length + 1, layout.entry_length do
+    local target, configuration, kind, _, offset = string.unpack(">I4I4I4I4I8", manifest, at)
+    local length, digest = string.unpack(">I8c32", manifest, at + 64)
+    if kind == layout.kind_core and tostring(target) == env["COSMIC_PORTABLE_TARGET_ID"] then
+      -- A checked program holds a release core too, and its launcher chooses.
+      if start ~= nil or tostring(configuration) ~= env["COSMIC_PORTABLE_CONFIGURATION_ID"] or
+          tostring(length) ~= env["COSMIC_PORTABLE_CORE_LENGTH"] or
+          Codec.hex(digest) ~= env["COSMIC_PORTABLE_CORE_SHA256"] then
+        return nil
+      end
+      start = { path = own.path, words = { "--artifact", path }, env = {
+        COSMIC_PORTABLE_TARGET_ID = tostring(target),
+        COSMIC_PORTABLE_CONFIGURATION_ID = tostring(configuration),
+        COSMIC_PORTABLE_CORE_OFFSET = tostring(offset),
+        COSMIC_PORTABLE_CORE_LENGTH = tostring(length),
+        COSMIC_PORTABLE_CORE_SHA256 = Codec.hex(digest),
+      } }
+    end
+  end
+  return start
 end
 
 local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
@@ -1671,29 +1736,33 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
   if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
   local temporary = Fs.temp_dir()
   local above, _, _ = place(temporary, "follow")
-  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  temporary = if above == nil or above.files ~= nil then "/tmp" else above.path end
+  sweep(temporary)
   local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
   if directory == nil then return nil, "a copy in " .. temporary .. ": " .. why, errno end
+  -- Where the file system has no such lock, no sweep can take it either.
+  local lock, _, _ = real.open(directory, sys.O_RDONLY)
+  if lock ~= nil then
+    local _, _ = real.flock(lock, "exclusive", 0)
+  end
+  local _, _ = real.chmod(directory, LOCKED)
   local remove = function(): (true) | (nil, string)
     local removed, remove_why, _ = real.remove_tree(directory)
+    if lock ~= nil then
+      local _, _ = real.close(lock)
+    end
     if not removed then return nil, remove_why end
     return true
   end
-  -- The program may run as another user, who is to reach the copy as it reached the program.
-  local _, _ = real.chmod(directory, 0x1c9)
-  local fd, open_why, open_errno = open_node(files, at.path, node, sys.O_RDONLY, nil)
-  if fd == nil then
-    local _, _ = remove()
-    return nil, open_why, open_errno
-  end
   local copy = directory .. "/" .. whole:match("([^/]+)/*$")!
-  local made, copy_why, copy_errno = copied(fd, copy, st.mode & 0x1ed)
-  local _, _ = sys.close(fd)
+  local made, copy_why, copy_errno = copied(files, node, copy)
   if made == nil then
     local _, _ = remove()
     return nil, copy_why, copy_errno
   end
-  return { path = copy, remove = remove }
+  -- The core only reads the program, so whether its owner may run it is asked here.
+  local core = if (st.mode & 0x40) ~= 0 then by_core(copy) else nil end
+  return { path = copy, lock = lock, remove = remove, core = core }
 end
 
 --- Mounts `files` as the program that started this one had it: at the clean path `directory`, and at `direct`, the same

@@ -191,7 +191,7 @@ verb.spec = {
   tests = { "cmd.cosmic.wireguard_test", "cmd.cosmic.wireguard_relay_test" },
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  exits = "`wireguard` serves its proxy or relay until stopped: it exits 0 on a stop, 2 when it refuses the command line, 5 when it refuses the config or the token, a file could not be read or its group or others may read it, the tunnel or the port did not come up, or the relay got no certificate or directory to keep it in. Its up, down and status run only in a terminal of the desktop, and exit 5 elsewhere.",
+  exits = "`wireguard` serves its proxy or relay until stopped. It exits 0 on a stop, 2 when it refuses the command line, and 5 when it refuses the config or token, cannot read a file or its group or others can read it, cannot bring up the tunnel or port, or has no certificate or directory to keep it in. Its up, down and status commands run only in a desktop terminal, and exit 5 elsewhere.",
   passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/wireguard_test.tl)",
 }
 

@@ -97,7 +97,7 @@ end
 
 local function test_an_error_of_the_checkers_flow_is_a_line_with_its_place_message_code_and_fix()
   assert(only("local function f(): integer\nend\nreturn f\n") ==
-      "m.tl:1:1: control can reach the end of this function, which answers (integer), with no `return` (missing_return): " ..
+      "m.tl:1:1: control can reach the end of this function, which returns (integer), with no `return` (missing_return): " ..
       "end every path with a `return` of (integer) (or `error(...)`), or declare the function without a return list")
   assert(only("local x: integer\nprint(x)\n") ==
       "m.tl:2:7: `x` is read before every path assigns it: `local x` was given no value (not_assigned): assign `x` on " ..
@@ -108,7 +108,7 @@ end
 local function test_an_error_of_the_checkers_generics_is_a_line_with_its_place_message_code_and_fix()
   assert(only("local function empty<T>(): {T}\n  return {}\nend\nlocal xs = empty()\nprint(xs)\n") ==
       "m.tl:4:12: `empty` is generic, and nothing fixes its type parameter `T`: no argument has it, and the call is not " ..
-      "expected to answer it (cannot_infer): type the result, so the call is expected to have the type " ..
+      "expected to return it (cannot_infer): type the result, so the call is expected to have the type " ..
       "(`local v: T = empty(...)`), or pass an argument that has it")
 end
 

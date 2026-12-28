@@ -939,7 +939,7 @@ function Doc.text(view: Doc.View, query: string): (string) | (nil, Failure)
   end
   local answer, answer_why = Doc.answer(view, words)
   if answer == nil then return nil, answer_why end
-  if not answer.found then return nil, Failure.new("nothing is found for " .. Json.quote(query)) end
+  if not answer.found then return nil, Failure.new("nothing found for " .. Json.quote(query)) end
   return table.concat(answer.lines, "\n")
 end
 

@@ -162,13 +162,13 @@ local class Reader
     if digits ~= nil then
       self.at = self.at + #digits
       local value = number(digits)
-      if value == nil then fail(digits .. " is no number") end
+      if value == nil then fail(digits .. " is not a number") end
       return value
     end
     local name = self.text:match("^[%a_][%w_]*", self.at)
     if name == nil then
-      if self.at > #self.text then fail("a number was wanted at the end") end
-      fail("a number was wanted, not `" .. self.text:sub(self.at) .. "`")
+      if self.at > #self.text then fail("expected a number at the end") end
+      fail("expected a number, not `" .. self.text:sub(self.at) .. "`")
     end
     self.at = self.at + #name
     self:blanks()
@@ -223,7 +223,7 @@ local class Reader
 
   function choice(self): integer
     self.depth = self.depth + 1
-    if self.depth > 150 then fail("it is nested too deep") end
+    if self.depth > 150 then fail("expression is nested too deep") end
     local test = self:binary(1)
     if self:takes("?") then
       if test == 0 then self.idle = self.idle + 1 end
@@ -250,7 +250,7 @@ local class Reader
     if self.at > #self.text then return 0 end
     local value = self:list()
     self:blanks()
-    if self.at <= #self.text then fail("`" .. self.text:sub(self.at) .. "` is not wanted here") end
+    if self.at <= #self.text then fail("`" .. self.text:sub(self.at) .. "` is unexpected here") end
     return value
   end
 end

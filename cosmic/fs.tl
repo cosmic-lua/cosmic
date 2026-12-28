@@ -1785,7 +1785,7 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   if st == nil or st.kind ~= "file" then
     local _, _ = sys.close(input)
     if st == nil then return nil, Failure.system(stat_errno, from) end
-    return nil, Failure.new("no longer a regular file", from)
+    return nil, Failure.new("not a regular file", from)
   end
   -- Exclusive: a name that appeared since the target was checked, a
   -- planted link included, is refused rather than written through.

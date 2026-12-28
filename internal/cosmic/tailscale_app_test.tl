@@ -41,5 +41,5 @@ local function test_no_other_port_is_vouched_for(tmp: string)
   assert(not moved and other:find("another port", 1, true) ~= nil, other)
   assert(Fs.chmod(tmp, 511))
   local open, why = TailscaleApp.holds(4001, nil, tmp)
-  assert(not open and why:find("not root's alone", 1, true) ~= nil, why)
+  assert(not open and why:find("not owned by root and writable by root alone", 1, true) ~= nil, why)
 end

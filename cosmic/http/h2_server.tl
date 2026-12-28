@@ -436,7 +436,7 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
   end
   local method = pseudo[":method"]
   if method == nil or not Fields.token(method) then
-    return nil, "a request's :method is missing or no token", 0
+    return nil, "a request's :method is missing or not a token", 0
   end
   if method == "CONNECT" then return nil, "CONNECT is not served", 501 end
   local target, scheme = pseudo[":path"], pseudo[":scheme"]
@@ -473,7 +473,7 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
   if #"Host: \r\n" + #host > o.line_bytes then
     return nil, "a field is longer than " .. String.counted(o.line_bytes, "byte"), 431
   end
-  if not wire.host(host) then return nil, "the host is no host and port", 400 end
+  if not wire.host(host) then return nil, "the host is not a valid host and port", 400 end
   local length: integer? = nil
   local given = headers["content-length"]
   if given ~= nil then
@@ -718,7 +718,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
     end
     if piece == false then
       if left ~= nil and left > 0 then
-        c.o.report("http: " .. where .. ": the reply's body: the reply body ended " ..
+        c.o.report("http: " .. where .. ": the reply's body: ended " ..
             String.counted(left, "byte") .. " short of its length")
         reset(c, x, H2.INTERNAL_ERROR)
         return
@@ -727,7 +727,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
       return
     end
     if left ~= nil and #piece > left then
-      c.o.report("http: " .. where .. ": the reply's body: the reply body's Reader gave more bytes than asked for")
+      c.o.report("http: " .. where .. ": the reply's body: its Reader returned more bytes than asked for")
       reset(c, x, H2.INTERNAL_ERROR)
       return
     end
@@ -1096,7 +1096,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
   local reader_task = Poll.spawn(function()
     local rest = preface(reader)
     if rest == nil then
-      c:break_off(H2.PROTOCOL_ERROR, "the client's preface is not HTTP/2's")
+      c:break_off(H2.PROTOCOL_ERROR, "the client's preface is not the HTTP/2 preface")
       return
     end
     reader.first = rest .. reader.first

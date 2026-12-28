@@ -1295,7 +1295,7 @@ local function svg_rows(svg: string): {{boolean}}?, string
     covered = covered + #whole
     local x, y, n = math.tointeger(tonumber(xs)), math.tointeger(tonumber(ys)), math.tointeger(tonumber(ns))
     if x == nil or y == nil or n == nil or ns ~= back or y >= side or n > side - x then
-      return nil, "qr: the SVG's path holds " .. whole .. ", which is no run of modules inside it"
+      return nil, "qr: the SVG's path holds " .. whole .. ", which is not a run of modules inside it"
     end
     for i = x, x + n - 1 do
       dark[y * side + i] = true

@@ -168,7 +168,7 @@ function Dns.labels(name: string): ({string}) | (nil, Failure)
       local byte = if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
       if byte ~= nil then
         if byte > 255 then
-          return nil, Failure.new(("dns: the escape \\%s in '%s' is no byte"):format(digits, name))
+          return nil, Failure.new(("dns: the escape \\%s in '%s' is not a valid byte"):format(digits, name))
         end
         local char = string.char(byte)
         pieces[#pieces + 1] = char
@@ -305,7 +305,7 @@ local IPV6HINT <const> = 6
 
 --- Why a param of an SVCB record is refused, by its name.
 local function misshapen(param: string): Failure
-  return Failure.new(("dns: the %s of an SVCB or HTTPS record is not of its shape"):format(param))
+  return Failure.new(("dns: the %s of an SVCB or HTTPS record has the wrong shape"):format(param))
 end
 
 --- `svcb` on the wire, its params in the order of their keys, or nil and why.
@@ -389,7 +389,7 @@ local function rdata_of(record: Dns.Record): (string) | (nil, Failure)
   if (rtype == Dns.A or rtype == Dns.AAAA) and address ~= nil then
     local bytes = address_bytes(address, if rtype == Dns.A then 4 else 16 end)
     if bytes == nil then
-      return nil, Failure.new(("dns: '%s' is no %s address"):format(address, if rtype == Dns.A then "IPv4" else "IPv6" end))
+      return nil, Failure.new(("dns: '%s' is not an %s address"):format(address, if rtype == Dns.A then "IPv4" else "IPv6" end))
     end
     return bytes
   elseif (rtype == Dns.NS or rtype == Dns.CNAME or rtype == Dns.PTR) and target ~= nil then

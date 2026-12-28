@@ -246,7 +246,7 @@ function refresh.tzdata_release(text: string): refresh.Source?, string
     return nil, "PyPI's description of tzdata: " .. tostring(trouble)
   end
   if not index.info.version:match("^[%w%.]+$") then
-    return nil, "PyPI's description of tzdata names an odd version: " .. index.info.version
+    return nil, "PyPI's description of tzdata has an invalid version: " .. index.info.version
   end
   for _, file in ipairs(index.urls) do
     local sha256 = file.digests["sha256"]
@@ -290,7 +290,7 @@ end
 
 --- How [`refresh.Dataset`]'s `older` says that `what` of version `now` is older than the binary's, of version `was`.
 local function stale(what: string, now: string, was: string): string
-  return ("the %s's version %s is older than the binary's %s: a stale or replayed copy would drop what the binary's holds")
+  return ("the %s's version %s is older than the binary's %s: a stale or replayed copy would drop what the binary holds")
     :format(what, now, was)
 end
 
@@ -319,10 +319,10 @@ function refresh.cacert_older(now: string, was: string): (string, string)
   local was_kind, was_at = cacert_order(was)
   local before = cacert_before(kind, at, was_kind, was_at)
   if before == false and was:find("^sha256:") ~= nil then
-    return "", "it may be older than the binary's " .. was .. ": the binary's names no version, only the last one known"
+    return "", "it may be older than the binary's " .. was .. ": the binary records no version, only the last one known"
   end
   if before == nil then
-    return "", "it may be older than the binary's " .. was .. ": the two versions have no order"
+    return "", "it may be older than the binary's " .. was .. ": the two versions cannot be compared"
   end
   return if before then stale("CA bundle", now, was) else "" end, ""
 end
@@ -412,7 +412,7 @@ local cacert: refresh.Dataset = {
     end
     if #readable == 0 then
       return nil, path .. ": no certificate the TLS stack can read: " ..
-        assert(left_out[1], "a bundle holding a certificate that none is readable of left one out")
+        assert(left_out[1], "an unreadable bundle must have left out at least one certificate")
     end
     return {
       -- A PEM bundle curl published names its date; certdata.txt names
@@ -451,7 +451,7 @@ local revocations: refresh.Dataset = {
     -- Timestamps, which only grow.
     local now, was = math.tointeger(tonumber(version)), math.tointeger(tonumber(carried))
     if now == nil then
-      return ("the changeset's version %s is no number: its order against the binary's %s is unknown"):format(
+      return ("the changeset's version %s is not a number: it cannot be compared with the binary's %s"):format(
         version, carried), ""
     end
     return if was ~= nil and now < was then stale("changeset", version, carried) else "" end, ""
@@ -625,7 +625,7 @@ local function zoneinfo_release(dir: string): refresh.Release?, string
       if kind == "link" then
         local target, _ = Fs.readlink(dir .. "/" .. relative)
         if target == nil or not link_inside(relative, target) then
-          left_out[#left_out + 1] = relative .. ": a link out of the directory"
+          left_out[#left_out + 1] = relative .. ": links outside the directory"
           return true
         end
       end
@@ -649,7 +649,7 @@ local function zoneinfo_release(dir: string): refresh.Release?, string
         return nil, tostring(read_trouble)
       end
       if data:sub(1, 4) ~= "TZif" then
-        left_out[#left_out + 1] = name .. ": no TZif file"
+        left_out[#left_out + 1] = name .. ": not a TZif file"
       else
         local _, why = Time.zone_from_tzif(data, name)
         if why ~= nil then
@@ -661,7 +661,7 @@ local function zoneinfo_release(dir: string): refresh.Release?, string
     end
   end
   if count == 0 then
-    return nil, dir .. ": no zone: not a zoneinfo directory"
+    return nil, dir .. ": no zones: not a zoneinfo directory"
   end
   local version = ""
   local zi, _ = Fs.read(dir .. "/tzdata.zi")
