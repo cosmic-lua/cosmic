@@ -150,9 +150,11 @@ const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError
 
 /** `n`, and now and then so much more that a commit comes in the middle of a write. */
 const large = n => random(40) ? n : n * (50 + random(600));
+/** The name of one of five files, two of them the journal of a database, which keeps its room. */
+const some = () => { const number = random(5); return '/f' + number + (number > 2 ? '-journal' : ''); };
 /** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
 function change(pool, model) {
-  const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
+  const path = some(), named = pool.named, before = model.get(path) ?? new Uint8Array();
   const file = named.get(path) ?? pool.create(path, 'file');
   model.set(path, before);
   const kind = random(12);
@@ -171,7 +173,7 @@ function change(pool, model) {
     pool.release(file);
     model.delete(path);
   } else {
-    const to = '/f' + random(5), old = named.get(to);
+    const to = some(), old = named.get(to);
     if (to === path) return;
     pool.move(file, path, to);
     if (old) {
@@ -344,6 +346,44 @@ async function fills() {
     size = 0;
     tries(() => { for (; size < 2 ** 24; size += 65536) write('/d', new Uint8Array(65536).fill(1), size); });
     await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+  }
+  // A full storage takes a journal of 200,000 bytes where the disk ever had a short one, after a stop or a new opening too. An empty one
+  // keeps no more than its room.
+  for (const how of ['open', 'close', 'stop', 'power']) for (const size of [1000, 3 * 2 ** 20]) for (const committed of [false, true]) {
+    storage.exact = true;
+    let pool = await PrivateFiles.open('full', sealed), file = pool.create('/a.db-journal', 'file');
+    const again = async () => {
+      if (how === 'open') return;
+      if (how === 'close') pool.close(); else afterStop(how === 'power');
+      storage.room = 0;
+      pool = await PrivateFiles.open('full', sealed);
+      file = pool.named.get('/a.db-journal');
+    };
+    file.write(new Uint8Array(size).fill(1), 0);
+    if (committed) pool.commit();
+    file.resize(0);
+    pool.commit();
+    storage.room = 0;
+    for (let round = 0; round < 3; round++) {
+      await again();
+      assert.equal(file.size, 0);
+      const bytes = new Uint8Array(200_000).fill(2 + round);
+      file.write(bytes, 0);
+      if (round < 2) pool.commit();
+      assert.deepEqual(contents(file), bytes);
+      file.resize(round * 5000);
+      pool.commit();
+      await again();
+      assert.deepEqual(contents(file), bytes.subarray(0, round * 5000));
+      file.resize(0);
+      pool.commit();
+      assert.equal(file.length, file.handle.getSize());
+    }
+    await again();
+    if (how !== 'open') assert(file.length < 300_000, `it keeps ${file.length} bytes`);
     pool.close();
     pools.delete('full');
     storage.room = Infinity;
