@@ -21,6 +21,9 @@ worker.onmessage = ({data}) => {
   // From here on the page starts without a network too, once `navigator.serviceWorker.ready` resolves.
   if (data.loaded) navigator.serviceWorker?.register('offline.js');
 };
+// A browser may set a page that was left aside, with its worker, which would hold the files from the next page. So the worker ends, and to go back starts anew.
+onpagehide = () => worker.terminate();
+onpageshow = ({persisted}) => { if (persisted) location.reload(); };
 line.onsubmit = event => { event.preventDefault(); worker.postMessage(`${typed.value}\n`); typed.value = ''; };
 </script>
 </html>
