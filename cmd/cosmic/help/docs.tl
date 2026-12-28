@@ -6,11 +6,15 @@
 --- - A module ([`cosmic.fs`], or `fs` for its last name). A module page lists the signature of each function the
 ---   module offers before the rest of its prose.
 --- - A guide, by the name of its file (`command-line`). If a verb or a module has the same name (`sql`), the guide
----   comes after it. [`doc.guides.sql`] selects the guide alone.
---- - Words to search the documentation for. It shows the first five matches whole, and the rest one per line.
+---   comes after it. [`doc.guides.sql`] selects the guide alone, and `sql#<heading>` a section of it.
+--- - A name that several things have (`read`). It lists one per line, each with its module. If one of them is a module,
+---   it shows the module whole first.
+--- - Words to search the documentation for. It lists one match per line, best first. A single match is shown whole.
 --- - Several qualified names (`Fs.read Fs.write`), looked up in turn. Other words are searched for together.
 --- - A word that no documentation contains. It treats the word as a misspelling and searches for the nearest word
----   that appears in the docs. The page says which word it searched.
+---   that appears in the docs. For a name with dots that nothing has, it shows the near members of that module or
+---   type, or else what has the last part as its name. The
+---   page says which word it searched.
 --- - With no words, it lists the modules and what each is for. A project's own modules come first, then the standard
 ---   library's and the guides. Verb pages are left out in a project because `cosmic help` lists them. With `cosmic`,
 ---   it lists the standard library's modules.
@@ -20,7 +24,7 @@
 ---
 --- JSON output:
 ---
---- - `--json` prints one JSON object per line for every entry found, not only the first five. Every object has the
+--- - `--json` prints one JSON object per line for every entry found, each with its whole text. Every object has the
 ---   keys query, exact, module, symbol, kind, signature and text. When an entry has them, it also includes file,
 ---   line, verb and respelled.
 --- - With no words, or with `cosmic`, it prints each module that the page lists.
@@ -66,14 +70,15 @@ local command: Flags.Command = {
   usage = "[options] [words...]",
   examples = {
     { line = "Fs.read", about = "show one symbol's docs and examples" },
-    { line = "cosmic.fs", about = "a module" },
+    { line = "--brief cosmic.fs", about = "list what a module offers, a line each" },
+    { line = "cosmic.fs", about = "a module, with its prose" },
     { line = "command-line", about = "a guide" },
     { line = "read a file", about = "search by words" },
     { line = "--book", about = "print every page as JSON" },
     { line = "skill", about = "print a SKILL.md for an agent that writes cosmic programs" },
   },
   spec = {
-    ["--brief"] = { about = "print one line per function (its signature and first sentence), or per module with no query, not the page" },
+    ["--brief"] = { about = "print one line per function (its signature and first sentence), for a module each function it offers, or one line per module with no query" },
     ["--book"] = { about = "print all docs, for every name, as one JSON object for building a website" },
     ["--json"] = { about = "print one JSON object per entry found (ndjson), not the page" },
   },

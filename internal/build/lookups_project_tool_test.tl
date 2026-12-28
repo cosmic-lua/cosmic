@@ -207,7 +207,7 @@ local function test_docs_finds_a_symbol_declared_with_what_only_the_grammar_spel
   holds(box, "grow: function(self: Box, by: integer) -- Widens the box by `by`.")
   assert(box_err:find("not rebuilt", 1, true) == nil and box_err:find("syntax error", 1, true) == nil, box_err)
   -- the fixture's own, which the build before it had already read: `mut`, a `T?` result and a class
-  local queue = looked_up(root, tmp, { "docs", "Queue" })
+  local queue = looked_up(root, tmp, { "docs", "queue.Queue" })
   holds(queue, "items: mut {string} -- The words waiting, first in line first.")
   holds(queue, "pop: function(self: Queue): string? -- Takes the word at the front, nil when none waits.")
   -- a class and its method, which `uses` is not asked of here ([`test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls`])
