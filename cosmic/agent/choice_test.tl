@@ -28,6 +28,19 @@ local function test_a_choice_is_kept_and_forgotten(tmp: string)
   end
 end
 
+local function test_other_lines_and_comments_stay(tmp: string)
+  local path = tmp .. "/settings"
+  assert(Fs.write(path, "agent: effort high\nagent : model  haiku   # cheap\n# agent: model none\nagent: model sonnet\n*.md: wrap off"))
+  -- The last line that names a model counts.
+  assert(Choice.read(path) == "sonnet")
+  assert(Choice.keep(path, "opus"))
+  assert(Choice.read(path) == "opus")
+  assert(assert(Fs.read(path)) == "agent: effort high\nagent: model opus   # cheap\n# agent: model none\n*.md: wrap off\n")
+  assert(Choice.keep(path))
+  assert(Choice.read(path) == false)
+  assert(assert(Fs.read(path)) == "agent: effort high\n# agent: model none\n*.md: wrap off\n")
+end
+
 local function test_a_file_behind_a_link_stays_there(tmp: string)
   local real, path = tmp .. "/dotfiles", tmp .. "/settings"
   assert(Fs.write(real, "# mine\neditor: wrap off", 0x1a4))

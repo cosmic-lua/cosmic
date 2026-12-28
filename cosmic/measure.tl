@@ -31,9 +31,6 @@
 ---
 --- Measurements are written at most once a second, on the next measured call, by [`Measure.flush`], and when the program ends. A program
 --- stopped by a signal may lose buffered measurements.
----
---- In the desktop of use.cosmic.as, each user program is measured from its start into the desktop's own measures
---- (`desk measure`).
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
@@ -52,39 +49,6 @@ local NAMES_MOST <const>, MORE_MOST <const> = 1000, 1000
 local SLOW_MS <const> = 50
 --- Trim the oldest rows after this many writes.
 local TRIMMED_EVERY <const> = 100
-
---- Stores measurements.
-local record Keeper
-  --- Writes `events` and `times`, returning false if it cannot right now. Does not yield to other tasks, except when
-  --- `last` is true and it waits briefly for another writing process.
-  put: function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
-  shut: function()
-end
-
---- Path a program writes its measurements to in a desktop, which reads them and stores them itself.
-local DESKTOP <const> = "/dev/measure"
-
---- Returns a keeper that sends measurements to the host desktop as one JSON line per count and event.
-local function to_desktop(): Keeper
-  return {
-    put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, _: boolean): boolean
-      -- Loaded here so startup does not wait on cosmic.fs or cosmic.json.
-      local Fs, Encoder = require("cosmic.fs"), require("cosmic.json")
-      local lines: mut {string} = {}
-      for _, one in pairs(times) do
-        local line, _ = Encoder.encode_any({ time = one })
-        if line ~= nil then lines[#lines + 1] = line .. "\n" end
-      end
-      for _, one in ipairs(events) do
-        local line, _ = Encoder.encode_any({ event = one })
-        if line ~= nil then lines[#lines + 1] = line .. "\n" end
-      end
-      local _, _ = Fs.append(DESKTOP, table.concat(lines))
-      return true
-    end,
-    shut = function() end,
-  }
-end
 
 --- Waiting limit for a file that another process writes, at [`Measure.begin`] and at the last write.
 local WAITS <const> = Clock.seconds(1)
@@ -131,6 +95,8 @@ local class File
     return db
   end
 
+  --- Writes `events` and `times`, returning false if it cannot right now. Does not yield to other tasks, except when
+  --- `last` is true and it waits briefly for another writing process.
   function put(self, events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
     local waits = if last then WAITS else 0 end
     local db, unopened = self:open(waits)
@@ -169,7 +135,7 @@ end
 
 --- Buffered measurements not yet written.
 local class Waiting
-  keeper: Keeper
+  file: File
   mut events: mut {Tables.Event}
   mut times: mut {string: Tables.Bucket}
   mut wrote: integer
@@ -184,7 +150,7 @@ local class Waiting
     -- Do not measure the flush itself; no other task runs until it finishes.
     local tell = Measured.tell
     Measured.tell = nil
-    if self.keeper.put(self.events, self.times, last) or last then
+    if self.file:put(self.events, self.times, last) or last then
       self.events, self.times = {}, {}
     end
     if not last then Measured.tell = tell end
@@ -318,25 +284,14 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   local file = path or require("cosmic.env").get("COSMIC_MEASURE") or ""
   if file == "" then return true end
   Measure.stop()
-  local keeper: Keeper
-  if file == DESKTOP then
-    keeper = to_desktop()
-  else
-    -- The program can change its directory before the first write.
-    local folder, _ = sys.getcwd()
-    local kept: File = { path = if folder ~= nil and file:sub(1, 1) ~= "/" then folder .. "/" .. file else file end, began = Clock.now_ns() // 1000000, db = nil, start = 0, writes = 0, ending = nil }
-    if path ~= nil then
-      local opened, why = kept:open(WAITS)
-      if opened == nil then return nil, why end
-    end
-    keeper = {
-      put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
-        return kept:put(events, times, last)
-      end,
-      shut = function() kept:shut() end,
-    }
+  -- The program can change its directory before the first write.
+  local folder, _ = sys.getcwd()
+  local kept: File = { path = if folder ~= nil and file:sub(1, 1) ~= "/" then folder .. "/" .. file else file end, began = Clock.now_ns() // 1000000, db = nil, start = 0, writes = 0, ending = nil }
+  if path ~= nil then
+    local opened, why = kept:open(WAITS)
+    if opened == nil then return nil, why end
   end
-  local now: Waiting = { keeper = keeper, events = {}, times = {}, wrote = Clock.monotonic_ns(), names = {}, named = 0 }
+  local now: Waiting = { file = kept, events = {}, times = {}, wrote = Clock.monotonic_ns(), names = {}, named = 0 }
   state.kept = now
   Measured.tell = function(kind: string, name: string, began: integer, failed: boolean)
     now:tell(kind, name, began, failed)
@@ -359,7 +314,7 @@ function Measure.stop()
   -- Clear hooks first: the final write may wait and let other tasks run, which must not be measured.
   Measured.tell, Measured.flush, state.kept = nil, nil, nil
   kept:write(true)
-  kept.keeper.shut()
+  kept.file:shut()
   -- Discard anything that could not be written now that the file is closed.
   kept.events, kept.times = {}, {}
 end
