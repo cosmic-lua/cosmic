@@ -3,8 +3,8 @@
 ---
 --- The server is either a program or an HTTP endpoint:
 ---
---- - The words after `--` name a program to start and speak to over stdio. If the first word is a `.tl` file, cosmic
----   runs it. A name with no slash is found on the PATH.
+--- - The words after `--` name a program to start and speak to over stdio. If the first word is a `.tl` file, or a path
+---   with a slash to a folder that holds a `main.tl`, cosmic runs it. A name with no slash is found on the PATH.
 --- - `--url` connects over Streamable HTTP, with the bearer token from the environment variable named by
 ---   `--token-env NAME`. A plain `http://` URL allows a token only for a loopback host.
 ---

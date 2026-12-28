@@ -3,6 +3,10 @@
 --- Otherwise, and in `/`, the tree is the file's own directory. `cosmic -` runs Teal from standard input, as
 --- `cosmic -e` runs a chunk.
 ---
+--- A folder that holds a `main.tl` runs that file: `cosmic cmd/tally words.txt` is
+--- `cosmic cmd/tally/main.tl words.txt`, and `cosmic build cmd/tally` builds the same program. If a folder has the
+--- name of a verb, the verb runs, and `cosmic ./<folder>` runs the folder.
+---
 --- Running the file loads it as a module. If the file returns a function, cosmic calls that function with the words
 --- after the file's path (`argv[1]` on, with the file's own path in `argv[0]`). Cosmic exits with the status the
 --- function returns:
@@ -50,10 +54,10 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "build the tree around a file and run it",
-  usage = "<file.tl|-> [args]",
+  usage = "<file.tl|folder|-> [args]",
   examples = {
     { line = "hello.tl", about = "build the tree around hello.tl and run it" },
-    { line = "cmd/tally/main.tl words.txt", about = "run a program from its source with arguments" },
+    { line = "cmd/tally words.txt", about = "run a program from its source with arguments" },
   },
 }
 

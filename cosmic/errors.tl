@@ -273,7 +273,7 @@ end
 --- and counts the rest, without `cosmic docs`. Messages written by Lua (`attempt to ...`, `module '...' not found`,
 --- `bad argument #n to ...`) or by the core's `must` (`e!` of a nil `e`) return nil, because the catalog only covers
 --- messages cosmic's own code raises. [`Errors.guidance`] queries each database in the store in turn. A program run
---- from source (`cosmic cmd/spam/main.tl`) uses only the rows of the modules it would carry if built alone, matching
+--- from source (`cosmic cmd/spam`) uses only the rows of the modules it would carry if built alone, matching
 --- the built program and excluding other programs.
 function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   if lua_wrote(message) then

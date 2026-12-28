@@ -280,14 +280,55 @@ local function test_a_lua_file_is_refused_and_not_run(tmp: string)
   end
   local other = run_in(root, "./notes.txt")
   assert(other.code == 5 and other.stdout == "" and
-      (other.stderr or ""):find("is not a Teal source: cosmic runs files that end in .tl", 1, true) ~= nil,
+      (other.stderr or ""):find("is not a Teal source: cosmic runs a file that ends in .tl", 1, true) ~= nil,
     tostring(other.stderr))
-  -- A directory that holds a program is refused with the file that runs it.
-  assert(Fs.mkdirs(root .. "/cmd/hi"))
-  assert(Fs.write(root .. "/cmd/hi/main.tl", "return function(): integer return 0 end\n"))
-  local program = run_in(root, "cmd/hi")
-  assert(program.code == 5 and (program.stderr or ""):find("; did you mean cmd/hi/main.tl?", 1, true) ~= nil,
-    tostring(program.stderr))
+end
+
+--- A folder that holds a main.tl runs that file with the words after it, in a tree run and in a
+--- standalone one, and a verb of the same name comes first.
+local function test_a_folder_runs_its_main(tmp: string)
+  local body = 'return function(argv: {string}): integer\n  print(argv[0], table.unpack(argv))\n  return #argv\nend\n'
+  local root = tree_of(tmp, "folders", { ["cmd/hi/main.tl"] = 'local word = require("word")\nprint(word)\n' .. body,
+    ["word.tl"] = 'local word: string = "own"\nreturn word\n', ["build/main.tl"] = body })
+  local function said(line: {string}, code: integer, out: string, alone?: string)
+    local env = Test.environment()
+    if alone ~= nil then env["COSMIC_STANDALONE"] = alone end
+    local started = Test.cosmic(line, { cwd = root, env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(60) })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.code == code and result.stdout == out,
+      table.concat(line, " ") .. ": " .. tostring(result.stdout) .. tostring(result.stderr))
+  end
+  said({ "cmd/hi", "a", "--help" }, 2, "own\ncmd/hi/main.tl\ta\t--help\n")
+  said({ "./cmd/hi/" }, 0, "own\n./cmd/hi/main.tl\n")
+  said({ "./build", "a" }, 1, "./build/main.tl\ta\n")
+  said({ "--standalone", "build", "a" }, 1, "build/main.tl\ta\n")
+  said({ "./build", "a" }, 1, "./build/main.tl\ta\n", "1")
+  -- A standalone run finds no module of the project.
+  said({ "cmd/hi" }, 4, "", "1")
+  local verb = run_in(root, "build")
+  assert((verb.stdout or ""):find("/bin/hi", 1, true) ~= nil or
+      (verb.stderr or ""):find("build: ", 1, true) ~= nil, tostring(verb.stdout) .. tostring(verb.stderr))
+end
+
+--- A word that names no program is refused with what to run instead.
+local function test_a_folder_without_a_main_says_what_to_run(tmp: string)
+  local root = tree_of(tmp, "none", { ["cmd/hi/main.tl"] = "return 0\n", ["sub/one/main.tl"] = "return 0\n",
+    ["sub/two/main.tl"] = "return 0\n",
+    ["lib/a.tl"] = "return 1\n", ["hi/a.tl"] = "return 1\n", ["dir.tl/main.tl"] = "return 0\n",
+    ["cmd/main.tl"] = "return 0\n", ["empty.tl/a.txt"] = "" })
+  local cases: {string:string} = {
+    ["sub"] = "sub is a folder with no main.tl, so it is not a program; the programs in it: sub/one, sub/two\n",
+    ["lib"] = "lib is a folder with no main.tl, so it is not a program: name a .tl file in it, or write its main.tl\n",
+    ["hi/"] = "hi/ is a folder with no main.tl, so it is not a program; did you mean cmd/hi?\n",
+    ["."] = ". is a folder with no main.tl, so it is not a program; the programs in it: ./cmd, ./dir.tl\n",
+    ["empty.tl"] = "empty.tl is a folder with no main.tl, so it is not a program: name a .tl file in it, or",
+    ["cmd/no"] = "cmd/no: No such file or directory\n",
+  }
+  for word, why in pairs(cases) do
+    local result = run_in(root, word)
+    assert(result.code == 5 and (result.stderr or ""):find(why, 1, true) ~= nil, word .. ": " .. tostring(result.stderr))
+  end
 end
 
 --- A `.lua` file beside a Teal module is no module of the program: the build stages Teal, so a `require` of it is

@@ -601,10 +601,11 @@ local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): 
   return kept(path, held)
 end
 
---- Seals `file` for `--closure`: the closure of modules its source requires by literal name (excluding type-only
---- requires, which Teal erases), plus `file` compiled as the standalone compiler does for the main module. Returns
---- the database path, or the error reason.
+--- Seals `file` (or the main.tl of the folder `file`) for `--closure`: the closure of modules its source requires by
+--- literal name (excluding type-only requires, which Teal erases), plus `file` compiled as the standalone compiler
+--- does for the main module. Returns the database path, or the error reason.
 local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
+  file = require("internal.build.program_folder").file_of(file, cwd)
   local at = file
   if cwd ~= nil and file:sub(1, 1) ~= "/" then at = cwd .. "/" .. file end
   local source, read_trouble = Fs.read(at)

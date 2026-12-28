@@ -1,7 +1,7 @@
 --- Checks a branch as a pull request is checked, and hands it to a train in one command:
 ---
----     bin/cosmic cmd/ci/main.tl hand-over
----     bin/cosmic cmd/ci/main.tl hand-over --title "area: summary" --body FILE
+---     bin/cosmic cmd/ci hand-over
+---     bin/cosmic cmd/ci hand-over --title "area: summary" --body FILE
 ---
 --- Both forms merge `origin/main` into the branch, check the whole tree, run the changed test modules with
 --- `--check-types`, and run the whole suite. Every check runs, so one call reports what failed in each check (in at

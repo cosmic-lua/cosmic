@@ -256,8 +256,8 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   assert(lines <= #Cli.order + alone + 34, tostring(lines) .. " lines:\n" .. all)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
-  for _, line in ipairs({ "\n  cosmic test [options] [selector...]\n", "\n  cosmic <file.tl|-> [args]  ",
-      "\n  cosmic --standalone <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
+  for _, line in ipairs({ "\n  cosmic test [options] [selector...]\n", "\n  cosmic <file.tl|folder|-> [args]  ",
+      "\n  cosmic --standalone <file.tl|folder> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
       "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] [file|-]\n" }) do
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end
@@ -393,7 +393,7 @@ local function test_build_takes_paths_to_narrow_it(tmp: string)
   local named = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 5)
   assert(named.stderr:find("no cmd/<name>/main.tl under hi; did you mean cmd/hi?\n", 1, true) ~= nil, named.stderr)
   local bare = verbs_fixture.run(tree, { "bye" })
-  assert(bare.stderr:find("no such verb or file: bye; did you mean cmd/bye/main.tl?", 1, true) ~= nil, bare.stderr)
+  assert(bare.stderr:find("no such verb or file: bye; did you mean cmd/bye?", 1, true) ~= nil, bare.stderr)
   local _ = verbs_fixture.expect(tree, "build", { "build", "--host", "cmd" }, 0)
   do
     assert(assert(Fs.status(support.build_dir(tree) .. "/bin/bye")).exists)
