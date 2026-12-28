@@ -26,9 +26,9 @@ local subject = Context.subject
 local text_of = Context.text_of
 
 local record Refusals
-  --- What the fix of a value that is none of the arms of a recursive alias adds, and what a table literal wanted as an
-  --- interface is told in place of the generic fix, by the type (`<module> <name>`): the library's own advice for the type it
-  --- declares, in words that name its functions.
+  --- Library-specific advice keyed by type (`<module> <name>`), naming the library's own functions. It extends the
+  --- fix when a value matches no arm of a recursive alias, and replaces the generic fix when a table literal is
+  --- expected as an interface.
   advice: mut {string: string}
 end
 
@@ -53,12 +53,12 @@ Refusals.advice = {
   ["cosmic.json Json .read"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read(...)`",
   ["cosmic.json Json .read_object"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read_object(...)`",
   ["cosmic.json Json .read_array"] = "`cosmic.json` opens no file: write `local JsonFile = require(\"cosmic.json.file\")`, then `JsonFile.read_array(...)`",
-  -- The names other languages give what these records have under another, which programs guess most.
+  -- Names that other languages give functions these records have under another name: the ones programs guess most.
   ["cosmic.json Json .parse"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",
   ["cosmic.json Json .stringify"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",
   ["cosmic.json Json .dumps"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",
   ["cosmic.json Json .loads"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",
-  -- What Lua 5.1 named otherwise, by the library (`lua: <library>`).
+  -- Lua 5.1 names that differ here, keyed by library (`lua: <library>`).
   ["lua: table .getn"] = "`#list` is the length of an array",
   ["lua: table .maxn"] = "`#list` is the length of an array; for a map keyed by integers, take the largest key in a loop over `pairs`",
   ["lua: table .foreach"] = "write a loop: `for k, v in pairs(map) do ... end`, or `for i, v in ipairs(list) do ... end` for an array",
@@ -77,23 +77,23 @@ Refusals.advice = {
   ["cosmic.fs Fs .readdir"] = "`Fs.list(path)` lists the names in a directory",
 }
 
--- What [`Web.serve`] took beside its own options before they were under `server`.
+-- Options of [`Web.serve`] that live under `server` rather than at the top level.
 for _, name in ipairs({ "listeners", "listening", "listen", "tls", "clear", "limits", "timeout_ns", "idle_ns", "head_ns",
     "body_ns", "compress", "grace_ns", "on_ready", "on_listen", "on_stop" }) do
   Refusals.advice["cosmic.web.types Types.ServeOptions ." .. name] = "it is under `server`: write `{ server = { " .. name ..
     " = ... } }`"
 end
 
---- The library's advice for a field `name` that `decl` lacks, or nil. The key of a library of the language is `lua:`, for
---- whatever module declares it.
+--- Returns the library's advice for a missing field `name` on `decl`, or nil. Language libraries use the key `lua:`,
+--- regardless of which module declares them.
 function Refusals.advised(decl: Decl, name: string): string?
   local module = if Naming.language(decl.module) then "lua:" else decl.module end
   return Refusals.advice[module .. " " .. (if module == "lua:" then Naming.owner(decl) else decl.name end) .. " ." .. name]
 end
 
---- Whether a value of the optional type `t` may be `false` where it is not nil (a `boolean` or `false`): `false` is then
---- a value of it, which a test for truth takes for nil. A `true?` holds none; a `T?` of a type parameter is held as one that
---- may (`T` may stand for `boolean`).
+--- Whether a non-nil value of optional type `t` may be `false` (because `t` includes `boolean` or `false`). A
+--- truthiness test would then mistake `false` for nil. `true?` cannot be `false`, while a type parameter `T?` is
+--- treated as able to be `false` because `T` may stand for `boolean`.
 function Refusals.holds_boolean(ctx: Ctx, t: Type): boolean
   if not nilable(t) then
     return false
@@ -114,10 +114,10 @@ local function lost_for(lost: Context.Lost?, xs: Ast.Name, i: Ast.Name): boolean
     object.binding == xs.binding and lost.var == i.binding
 end
 
---- The loop around the read `xs[i]` whose index is `i`, of the form of one that counts the keys of `xs`, that its body
---- stopped from counting them, or the range test of `i` against `#xs` around it that its condition or block stopped
---- ([`Context.Lost`]), innermost first; nil for none. The range tests are looked through before the loops: a loop's
---- index is a binding of its own, which no range test around the loop bounds, so a read matches one kind at most.
+--- Returns the innermost broken proof ([`Context.Lost`]) for the read `xs[i]`, or nil. This is an enclosing range
+--- test of `i` against `#xs` broken by its condition or block, or a loop counting the keys of `xs` with index `i`
+--- broken by its body. Range tests are checked before loops. A loop's index is its own binding that no enclosing
+--- range test bounds, so a read matches at most one kind.
 local function lost_proof(ctx: Ctx, xs: Ast.Name, i: Ast.Name): Context.Lost?
   for k = #ctx.lost_ranges, 1, -1 do
     local lost = ctx.lost_ranges[k]
@@ -134,8 +134,9 @@ local function lost_proof(ctx: Ctx, xs: Ast.Name, i: Ast.Name): Context.Lost?
   return nil
 end
 
---- Why the code `node`, in the body of a loop over `#xs` with the index `i` or in the condition or block of a range test
---- of `i` against `#xs` (`ranged`), may shorten `xs` ([`Writes.length_breaker`]).
+--- Returns why `node` may shorten `xs` ([`Writes.length_breaker`]). When `ranged` is false, `node` is in a loop over
+--- `#xs` with index `i`. When `ranged` is true, `node` is in the condition or block of a range test of `i` against
+--- `#xs`.
 local function lost_reason(node: Ast.Node, xs: string, i: string, ranged: boolean): string
   if (node.kind == "Call") or (node.kind == "MethodCall") then
     return "it calls a function that may run code of the program (one the program declares, a library function that may, " ..
@@ -151,10 +152,10 @@ local function lost_reason(node: Ast.Node, xs: string, i: string, ranged: boolea
   return "it assigns " .. quoted(xs) .. " or " .. quoted(i) .. ", writes " .. quoted(xs) .. " at another key, or writes a nil"
 end
 
---- The fix for a read `e` of an index that may be nil. A map's key may be missing, so its read is tested, taken with
---- `!` (`e!`, which is `must(e)` and raises at nil alone) or given a default. For an array, the counted loop and the range
---- test are offered only where they could apply: an array that is a local name, read at a name. [`Array.at`] and `!` take
---- any array and key; `or <default>` is steered from.
+--- Returns the fix for an index read `e` that may be nil. A map key may be missing, so the read is tested, taken with
+--- `!` (`e!`, which is `must(e)` and raises only on nil), or given a default. For an array, a counted loop or range
+--- test is offered only when the array is a local name and the key is a name. [`Array.at`] and `!` take any array and
+--- key. `or <default>` is avoided.
 --
 -- A value that may hold a boolean (`t`) is not given a default with `or`, which replaces false.
 local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
@@ -173,7 +174,7 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
   local parts = "iterate with `for _, v in ipairs(" .. xs .. ")`, "
   local lost = if object.kind == "Name" and at.kind == "Name" then lost_proof(ctx, object, at) else nil end
   if lost ~= nil then
-    -- The first line of the code, cut at a character to at most 60.
+    -- The first line of the code, cut at a character boundary to at most 60 characters.
     local loop = text_of(ctx, lost.node):match("^[^\n]*") or ""
     if utf8.len(loop) ~= nil and (utf8.len(loop) or 0) > 60 then
       loop = loop:sub(1, (utf8.offset(loop, 58) or 58) - 1) .. "..."
@@ -209,8 +210,9 @@ local function rooted(e: Ast.Exp): boolean
   return at.kind == "Name" or (at.kind == "Field" and rooted(at.object))
 end
 
---- The fix for the call `e` of `table.unpack` whose range may reach past the array ([`Calls.unpacked`]): the call with
---- the range held inside where its text shows one, and the form of such a call where it does not. Nil for any other call.
+--- Returns the fix for a `table.unpack` call `e` whose range may reach past the array ([`Calls.unpacked`]). When the
+--- call's text shows a range, the fix holds that range inside the array; otherwise it gives the form of such a call.
+--- Returns nil for any other call.
 function Refusals.range_fix(ctx: Ctx, e: Ast.Node): string?
   local call = peel(e)
   local range = ctx.ranged[call.id]
@@ -257,9 +259,9 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
 end
 local nil_fix = Refusals.nil_fix
 
---- For `e` that names a local made by a `local` statement with a type that has no nil (a cursor made of a value, which
---- runs out to nil later: `local p = 1`): the fix that declares it optional where it is made, so it may be nil. Nil for
---- a parameter, a loop variable, a global, or a local whose type has nil or reads otherwise with `?`.
+--- Returns a fix that declares the local `e` optional where it is made, so it may be nil. Applies to a local from a
+--- `local` statement whose type has no nil (such as a cursor `local p = 1` that runs out to nil later). Returns nil
+--- for a parameter, a loop variable, a global, or a local whose type has nil or reads differently with `?`.
 function Refusals.optional_local(ctx: Ctx, e: Ast.Node): string?
   local at = peel(e)
   if not (at.kind == "Name") then return nil end
@@ -267,7 +269,7 @@ function Refusals.optional_local(ctx: Ctx, e: Ast.Node): string?
   if id == nil then return nil end
   local v, t = ctx.scoped.vars[id], ctx.vars[id]
   if v == nil or t == nil or v.kind ~= "local" then return nil end
-  -- A type that `T?` writes plainly: no union, function or type variable, whose `?` would read otherwise.
+  -- A type that `T?` writes plainly: no union, function or type variable, where `?` would read differently.
   local tag = t.tag
   if not (tag == "integer" or tag == "number" or tag == "string" or tag == "boolean" or tag == "true" or
       tag == "false" or tag == "named" or tag == "array" or tag == "map") then
@@ -278,8 +280,8 @@ function Refusals.optional_local(ctx: Ctx, e: Ast.Node): string?
     "? = ...`), so it may be nil"
 end
 
---- The one field of the record `got` whose value is what `want` asks for, and its type: `JOB.spec` is a [`Shape.Spec`]
---- where `JOB` is a [`Shape.Typed`]. Nil where there is none, or several.
+--- Returns the sole field of record `got` whose value matches `want`, and its type. For example, `JOB.spec` is a
+--- [`Shape.Spec`] where `JOB` is a [`Shape.Typed`]. Returns nil if there is no such field or more than one.
 local function held_field(ctx: Ctx, got: Type, want: Type): Types.Field?, Type
   local body = if got.tag == "named" and want.tag == "named" and not got.value then got.decl.body else nil end
   if body == nil or not (got.tag == "named" and want.tag == "named") then return nil, want end
@@ -296,14 +298,15 @@ local function held_field(ctx: Ctx, got: Type, want: Type): Types.Field?, Type
 end
 
 --- Reports that the value of `node`, of type `got`, is not below `want`, and `r` says why. `where` is a phrase that
---- says what wants it, with a space before it, or "". `named` is how to write `want` where the program spells it
---- otherwise than the type is (a parameter of a generic function that a failed inference made `invalid`).
+--- says what wants it, with a leading space, or "". `named` overrides how `want` is written when the program spells
+--- it differently from the type (such as a generic parameter that failed inference made `invalid`).
 function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Relation.Refusal, where: string, named?: string)
   local s = subject(ctx, node)
   local g, w = show(ctx, got), named or show(ctx, want)
   local shown = { g, w }
-  -- Where the two share a name of two declarations (`Request` of two modules), the message writes each with its module
-  -- (`gm`, `wm`, `disp`); a fix and `shown` keep the program's own spelling. A quiet walk drops the message unread.
+  -- When `got` and `want` share a name from two declarations (such as `Request` from two modules), the message
+  -- qualifies each with its module (`gm`, `wm`, `disp`). Fixes and `shown` keep the program's own spelling. A quiet
+  -- walk drops the message unread.
   local qualify = if ctx.quiet == 0 then Types.clashing({ got, want }) else nil end
   local function disp(t: Type): string
     return Types.display(t, ctx.binders, ctx.fn_names, nil, qualify)
@@ -319,9 +322,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   local code = r.code
   local from, into = r.sub, r.super
   if code ~= "declaration_value" then
-    -- A module held in what is given (the `Box<Queue>` of `Bx.of(Queues)`, the `Queue` of an argument beside a `{Queue}`)
-    -- where a value of its declaration is wanted, whatever the place around it (`Queue?`, a generic, an optional field).
-    -- The module in `t` where `decl` is nil, else the type of values of `decl`.
+    -- Detects a module held in what is given where a value of its declaration is wanted, in any surrounding type
+    -- (`Queue?`, a generic, an optional field). Examples: the `Box<Queue>` of `Bx.of(Queues)`, or the `Queue` of an
+    -- argument beside a `{Queue}`. When `decl` is nil, `find` returns the module in `t`; otherwise it returns the
+    -- value type of `decl`.
     local function find(t: Type, decl: Decl?): Type?
       if (t.tag == "named") then
         if decl == nil and t.value and (t.decl.kind == "record" or t.decl.kind == "class") then
@@ -350,8 +354,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   -- An argument of a library's function, or a field of its record: the program cannot edit what that takes.
   local argument = ctx.argument
   local library = Naming.fixed(ctx, if argument ~= nil then argument.module else ctx.wanted_by end)
-  -- What a call of a library's function answers is made there, so the program declares a copy. A global
-  -- (`assert`, `select`) may answer what it was given.
+  -- What a call of a library's function returns is made there, so the program declares a copy. A global (`assert`,
+  -- `select`) may return what it was given.
   local maker = if e.kind == "Call" or e.kind == "MethodCall" then ctx.given_by[e.id] else nil end
   local answered = maker ~= nil and not (e.kind == "Call" and peel(e.callee).kind == "Name" and maker == Naming.GLOBALS)
   if code == "nil" then
@@ -405,8 +409,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
           " is wanted" .. where, nil_fix(ctx, node, got), shown)
     end
   elseif code == "view_as_mut" then
-    -- A view where a `mut` collection of a parameter that nothing else solved is wanted taints it: the collection
-    -- wanted is the view, made `mut`.
+    -- Passing a view where a `mut` collection of an unsolved type parameter is wanted taints `r.super`. In that case,
+    -- the wanted collection is the view made `mut`.
     local super = disp(r.super)
     local made = w
     if names_invalid(r.super) and g:sub(1, 1) == "{" then
@@ -447,8 +451,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
           quoted(namem) .. ", where " .. quoted(wm) .. " is wanted" .. where,
         "pass a member (" .. quoted(name .. ".NAME") .. "), not the table", shown)
     elseif kind ~= "class" then
-      -- A module is a record used as a value, and the places that hold one (a field `Seatbelt: Seatbelt`, an array
-      -- `{Child}`, `local raw: hash = require(...)`) are typed with the record, whose values are not the module.
+      -- A module is a record used as a value. A place typed with that record (a field `Seatbelt: Seatbelt`, an array
+      -- `{Child}`, `local raw: hash = require(...)`) holds values of the record, not the module.
       local fix = "call a function on the module (" .. quoted(name .. ".f(...)") .. ") or pass the function itself, not the module"
       local required = if decl ~= nil then Naming.require_fix(ctx, decl) else nil end
       if required ~= nil then
@@ -513,8 +517,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
     local inferred = if (r.sub.tag == "named") and not r.sub.value then Types.inferred_record(r.sub.decl) else false end
     if inferred and code == "nominal" then
-      -- A record inferred for a literal is below a record of the same fields, and no class: a class's values are made
-      -- by a literal written against it.
+      -- A record inferred for a literal is below a record with the same fields, never a class. A class's values are
+      -- made by a literal written against that class.
       local sup = r.super
       local extra: string? = nil
       local mine = if (r.sub.tag == "named") then r.sub.decl.body else nil end
@@ -657,7 +661,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       if r.super == ctx.store:non_nil(want) and e.kind == "FunctionLit" then
         fix = "leave out its second parameter"
       elseif r.super == ctx.store:non_nil(want) and (e.kind == "Name" or e.kind == "Field") then
-        -- The wrapper takes what the type wanted shows, and answers what it does.
+        -- The wrapper takes what the wanted type takes, and returns what it returns.
         local taken = if r.super.tag == "fn" then r.super.params[1] else nil end
         local answers = disp(r.super):match("^function%b()(.*)$") or ""
         local called = text_of(ctx, e)

@@ -1,39 +1,39 @@
---- The timing of the speed tests whose work is in C and allocates nothing, which no count sees: the scans of the
---- core's lexer and XML parser, a chain of colliding keys, a statement of SQLite. Every other speed test counts its work
---- ([`lang.speed`]), which no load moves.
+--- Timing for speed tests whose work runs in C without allocating, where operation counts see nothing: the core's
+--- lexer and XML parser scans, a chain of colliding keys, and a SQLite statement. Every other speed test counts its
+--- work ([`lang.speed`]), which load does not affect.
 ---
---- A test holds one piece of work to a multiple of another and never to a time of its own, so that a slow machine slows
---- both sides alike. Work is timed in the CPU time of its thread ([`cosmic.clock`]'s `cpu_ns`), not in wall time, so that
---- a process beside the test adds nothing. Load still slows the CPU time itself (a shared cache, a sibling hardware
---- thread), and a moment of it can fall on one side only, so each side is the least of several samples, each long enough
---- to read, those of the two sides taken in turn. The comparison is made after every pair of samples, and it fails only
---- if every pair does, after a few seconds of CPU time (or 3 s of wall time): a stretch of load that slows one side for
---- longer than a dozen pairs is waited out and not mistaken for a cost.
+--- A test compares one piece of work against a multiple of another, never against an absolute time, so a slow machine
+--- slows both sides alike. Each side uses its thread's CPU time ([`cosmic.clock`]'s `cpu_ns`), not wall time, so
+--- other processes add nothing. Load still slows CPU time through shared caches or sibling hardware threads, and a
+--- brief spike can hit only one side. To counter that, each side takes the minimum of several readable samples,
+--- alternating between the two sides. The test compares the minimums after each pair of samples and fails only if
+--- every pair fails after a few seconds of CPU time (or 3 s of wall time). This waits out a stretch of load that
+--- slows one side for more than a dozen pairs instead of mistaking it for real cost.
 local Clock = require("cosmic.clock")
 
 local record CpuTime
-  --- Whether `scaled` costs at most `limit` times what `base` costs, or `false` and the least
-  --- times of the pairs of samples it took. It takes at least 12 pairs before it fails, and keeps on
-  --- until they have used a few seconds of CPU time, unless 3 s of wall time have passed after the third pair.
+  --- Returns whether `scaled` costs at most `limit` times `base`, or `false` and the minimum times of the sample
+  --- pairs it took. Before failing, it takes at least 12 pairs and continues until they use a few seconds of CPU
+  --- time, unless 3 s of wall time pass after the third pair.
   within: function(base: function(), scaled: function(), limit: integer): boolean, string
 end
 
---- The CPU time a sample takes at least, in nanoseconds.
+--- Minimum CPU time for a sample, in nanoseconds.
 local FLOOR <const> = 5000000
---- The pairs of samples `within` takes at least before it fails.
+--- Minimum number of sample pairs `within` takes before failing.
 local PAIRS <const> = 12
---- The longest a sample of the base side of `within` is made, in nanoseconds, to cap its time.
+--- Maximum duration for a base-side sample in `within`, in nanoseconds.
 local LONGEST <const> = 20000000
---- The CPU time, in nanoseconds, that the pairs of `within` use before it fails.
+--- Total CPU time, in nanoseconds, that `within` spends on sample pairs before failing.
 local BUDGET <const> = 5000000000
---- The wall time, in nanoseconds, after which `within` stops taking pairs and fails with the times it has: a suite's
---- test has 10 s (`suite_test_timeout_s` in internal/ci/orchestration.tl), and a test that calls `within` for a few
---- forms must keep the sum of its calls under that, or the harness ends it as a timeout, which says nothing of the ratio. On a loaded runner a pair takes more wall time
---- than its CPU time, so the CPU budget alone does not keep it under.
+--- Maximum wall time, in nanoseconds, before `within` stops taking pairs and fails with the times it has. A suite
+--- test has 10 s (`suite_test_timeout_s` in internal/ci/orchestration.tl). A test that calls `within` for several
+--- forms must stay under that limit, or the harness ends it as a timeout without reporting the ratio. On a loaded
+--- runner, a pair takes more wall time than CPU time, so the CPU budget alone does not keep the test under the limit.
 local WALL <const> = 3000000000
---- The fewest pairs of samples `within` takes before it passes.
+--- Minimum number of sample pairs `within` takes before passing.
 local FEWEST_PAIRS <const> = 3
---- The most runs a sample makes, for work that takes almost no time.
+--- Maximum runs in a sample, for work that takes almost no time.
 local MOST_RUNS <const> = 2000
 
 local function elapsed(work: function(), runs: integer): integer
@@ -44,29 +44,27 @@ local function elapsed(work: function(), runs: integer): integer
   return Clock.cpu_ns() - started
 end
 
---- The CPU time of the first run of `work`, which is cold and is not a sample.
+--- Returns the CPU time of the first run of `work`, which is cold and not used as a sample.
 local function first_run(work: function()): integer
   return math.max(elapsed(work, 1), 1)
 end
 
---- How many runs of `work`, whose first took `first`, make a sample of at least `target`.
+--- Returns how many runs of `work` make a sample of at least `target`, given that its first run took `first`.
 local function runs_for(first: integer, target: integer): integer
   return math.min(MOST_RUNS, target // first + 1)
 end
 
 function CpuTime.within(base: function(), scaled: function(), limit: integer): boolean, string
-  -- A sample of each side lasts about as long as one run of the scaled side, within a limit: a
-  -- stretch of load that preempts a long sample preempts a short one as often, and the ratio is
-  -- not raised by the scaled side being the longer to hit.
+  -- Size each side's sample to about one run of the scaled side, within bounds. That way a stretch of load preempts
+  -- both sides equally often, and the scaled side does not inflate the ratio by being a longer target.
   local base_first, scaled_first = first_run(base), first_run(scaled)
   local target = math.min(math.max(FLOOR, scaled_first), LONGEST)
   local base_runs, scaled_runs = runs_for(base_first, target), runs_for(scaled_first, target)
   local small, large = math.maxinteger, math.maxinteger
-  -- The samples of the two sides alternate, so that a stretch of load falls on both: the side
-  -- read all at once would take it whole, and the other side none. Load only adds time, so each
-  -- side's least keeps falling toward its true cost, and the comparison is made after every pair:
-  -- a pass ends it, and only a form that is over the limit at its true cost takes every pair. A
-  -- pass waits for a few pairs, so that one slow sample of the base alone cannot pass a form.
+  -- Alternate samples between the two sides so a stretch of load falls on both. Sampling one side all at once would
+  -- put the whole load on it and none on the other. Load only adds time, so each side's minimum falls toward its true
+  -- cost. The comparison runs after every pair, and a pass ends the loop, so only a form over the limit at its true
+  -- cost takes every pair. A pass waits for a few pairs so one slow base sample alone cannot pass a form.
   local spent = 0
   local pair = 0
   local began = Clock.monotonic_ns()

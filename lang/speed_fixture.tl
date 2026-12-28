@@ -4,7 +4,7 @@ local record Work
   quadratic: function(n: integer): function()
 end
 
---- Work that costs about `n` steps.
+--- Returns a function whose work costs about `n` steps.
 function Work.linear(n: integer): function()
   return function()
     local sum = 0
@@ -15,7 +15,7 @@ function Work.linear(n: integer): function()
   end
 end
 
---- Work that costs about `n` squared steps.
+--- Returns a function whose work costs about `n` squared steps.
 function Work.quadratic(n: integer): function()
   return function()
     local sum = 0

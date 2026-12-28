@@ -1,67 +1,64 @@
---- The code generator of the checker's grammar:
---- the syntax tree [`lang.parser`] builds, written as Lua.
+--- The code generator for the checker's grammar. It writes the syntax tree [`lang.parser`] builds as Lua.
 ---
---- A statement on source line N lands on line N, types are erased, and every construct is written in one layout: the
---- same indent, the same `; ` between statements on a line, a trailing `,` in a table that spans lines,
---- `type(x) == "string"` for `x is string`. A node is placed at the line of its operator token for a binary operator, a
---- field, an index, a call and a test, and of its first token for the rest. No comment and no type is written.
---- A `;` that ends a statement is no node of the tree and is not written, except where the next
---- statement begins a line with `(`, which would otherwise continue it.
+--- A statement on source line N lands on line N, and types are erased. Every construct uses one layout: the same
+--- indent, `; ` between statements on one line, a trailing `,` in a multi-line table, and `type(x) == "string"` for
+--- `x is string`. A binary operator, field, index, call or test lands on the line of its operator token. Every other
+--- node lands on the line of its first token. No comment or type is written. A trailing `;` is not a tree node and is
+--- not written, except when the next statement begins a line with `(`, which would otherwise continue the previous
+--- statement.
 ---
---- Where a plain respelling would not be Lua, or not what the program means, this writes what it means:
+--- Where a direct rewrite would not be Lua or would change what the program means:
 ---
 --- * A `-` before a `-` gets a space, as `--` begins a comment.
 --- * A test whose type is on a later line than its value is not broken inside the quotes of the type.
---- * A test of a union through an alias is a test for each member as what the member stands for (a named member is
----   not tested for a table), and a value that is no name is evaluated once, in a function called on the spot.
----   An alias of `integer`, `true` or `false` tests for that.
+--- * A test of a union alias tests each member as what that member stands for (a named member is not tested as a
+---   table). A value that is not a name is evaluated once, in a function called on the spot. An alias of `integer`,
+---   `true` or `false` tests for that.
 --- * An operand of a comparison that is a test is in parentheses.
---- * An `if` expression is `c and a or b` only where every value is truthy ([`Codegen.Inputs`]'s `truthy`). Otherwise,
----   as the one value of a `local`, a plain assignment to a name or a `return`, it is an `if` statement that assigns or
----   returns in each arm; anywhere else it is a function called on the spot. Both are right for a value that is false
----   or nil.
---- * A method call `v:m(...)` of a record's function, which a value of the record does not hold, is the call
----   `R.m(v, ...)` on the record's table ([`Codegen.Inputs`]'s `receivers`); a receiver that is a call is in parentheses.
---- * A `return` that ends a loop a `continue` jumps to the end of is `do return ... end`, since a label may not follow
----   a `return`.
---- * A field, a key or a function of a record named `goto` or `global`, which Lua 5.5 reserves, is
----   `x["goto"]`, `["goto"] = v` and `R["goto"] = function() end`.
+--- * An `if` expression is `c and a or b` only when every value is truthy ([`Codegen.Inputs`]'s `truthy`). Otherwise,
+---   as the sole value of a `local`, a plain assignment to a name or a `return`, it becomes an `if` statement that
+---   assigns or returns in each arm. Anywhere else it becomes a function called on the spot. Both forms handle false
+---   and nil values.
+--- * A method call `v:m(...)` on a record's function becomes `R.m(v, ...)` on the record's table
+---   ([`Codegen.Inputs`]'s `receivers`), because a record value does not hold its functions. A receiver that is a
+---   call is wrapped in parentheses.
+--- * A `return` at the end of a loop that a `continue` jumps to becomes `do return ... end`, because a label cannot
+---   follow a `return`.
+--- * A field, a key or a function of a record named `goto` or `global`, which Lua 5.5 reserves, is `x["goto"]`,
+---   `["goto"] = v` and `R["goto"] = function() end`.
 ---
---- A `continue` is `goto continue`, and the loop around it ends with `::continue::` on the line of its `end`
---- (or of its `until`), so that no line of the program moves.
+--- A `continue` becomes `goto continue`. The enclosing loop ends with `::continue::` on the line of its `end` (or
+--- `until`), so no line moves.
 ---
---- A loop over a call of the global `ipairs` is a numeric `for` that ends at the
---- first nil, in a `do` block that holds the array: it calls no iterator for an element.
+--- A loop over the global `ipairs` becomes a numeric `for` that stops at the first nil, inside a `do` block that
+--- holds the array. It calls no iterator for an element.
 ---
---- * A `class` is its method table, which is also the metatable of its values: `local C = {}; C.__index = C`
----   on the line of the `class`, then each method as `function C.name(self, ...)` on its line. A method named
----   `__close`, `__gc`, `__tostring`, `__lt` or `__le` is the metamethod of that name. The values are made by the reserved form of the
----   patched parser ([`patch/lua/`]), which reads it only in a load of [`internal.cosmic.compiled`]: `{ ... } @ C`
----   is the table the constructor makes with `C` as its metatable, and `@v == C` is the test `v is C`, `@v` being
----   the metatable of `v`. Which table literals make a value of a class is the checker's to say ([`lang.check`]'s
----   [`Checked.literals`]), so the caller names them ([`Codegen.Inputs`]'s `classes`); any other literal is a plain
----   table.
+--- * A `class` becomes its method table, which is also the metatable of its values. The `class` line emits
+---   `local C = {}; C.__index = C`, and each method line emits `function C.name(self, ...)`. A method named
+---   `__close`, `__gc`, `__tostring`, `__lt` or `__le` is the metamethod of that name. Values use the reserved syntax
+---   of the patched parser ([`patch/lua/`]), which accepts it only when loaded through [`internal.cosmic.compiled`].
+---   `{ ... } @ C` constructs a table with `C` as its metatable, and `@v == C` implements `v is C`, where `@v` reads
+---   the metatable of `v`. The checker decides which table literals construct a class value ([`lang.check`]'s
+---   [`Checked.literals`]), and the caller passes them in [`Codegen.Inputs`]'s `classes`. Any other literal is a
+---   plain table.
 ---
---- What the tree holds and Lua cannot yet say is refused with an [`Error`], and the text then lacks it: a `class`
---- declared inside another type (`class_nested_refused`), which has no table of its own at run time.
+--- Constructs that Lua cannot yet represent are refused with an [`Error`] and omitted from the output: specifically,
+--- a `class` declared inside another type (`class_nested_refused`), which has no table of its own at run time.
 ---
---- [`generate`] needs the names the scope builder ([`lang.scopes`]) resolved:
---- a `local record R` is written as `local R = {}` only where `R` is read
---- as a value. What an `is` tests is what the caller passes
---- ([`Codegen.Inputs`]'s `types` and `tags`), and without them it is a test for
---- a table. A class is tested by the local of its name, so the checker refuses
---- a test of one this module does not declare (`class_scope`).
+--- [`generate`] needs the names resolved by [`lang.scopes`]. A `local record R` is written as `local R = {}` only
+--- when `R` is read as a value. An `is` test uses the caller's [`Codegen.Inputs`]'s `types` and `tags`, and falls
+--- back to testing for a table without them. A class is tested through the local of its name, which holds its table,
+--- so the checker refuses an `is` test for a class that this module does not declare (`class_scope`).
 ---
---- The generator keeps its state in a table of its own, so it is not
---- re-entrant: it runs one generation at a time, as the one thread of a cosmic
---- program does.
+--- The generator keeps its state in its own table, so it is not re-entrant. It runs one generation at a time, as
+--- cosmic runs on one thread.
 
--- The reserved forms are read only by a load through [`internal.cosmic.compiled`]: the `load` a program or a chunk of
--- text calls refuses them ("'@' is read only in the Lua the compiler writes"), since `@v` reads a metatable whatever its
--- `__metatable` says.
+-- The reserved forms are accepted only when loaded through [`internal.cosmic.compiled`]. The `load` that a program or
+-- a chunk of text calls refuses them ("'@' is read only in the Lua the compiler writes"), because `@v` reads a
+-- metatable regardless of `__metatable`.
 --
--- TODO: reach the table of a class of another module, for a class literal or an `is` of it there, once the checker
--- has a use for one ([`lang.check`]'s `class_scope` refuses both): the table is the module's own local.
+-- TODO: reach the table of a class from another module, for a class literal or an `is` test, once the checker has a
+-- use for one ([`lang.check`]'s `class_scope` refuses both). The table is that module's own local.
 --
 local type BoundaryChecks = require("lang.boundary_checks")
 local type Check = require("lang.check")
@@ -74,8 +71,8 @@ local SyntaxCodes = require("lang.syntax_codes")
 local Truthy = require("lang.truthy")
 
 local record Codegen
-  --- What a refusal is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.GeneratorCode`], whose rows say the
-  --- rule, why it holds and the fix.
+  --- Identifies a refusal so callers do not parse `msg`. Each value is a [`SyntaxCodes.GeneratorCode`], whose rows
+  --- state the rule, why it holds and the fix.
   type Code = SyntaxCodes.GeneratorCode
 
   --- Something the tree holds that this generator does not write yet. `y` and `x` place its first token.
@@ -97,18 +94,18 @@ local record Codegen
     errors: {Error}
   end
 
-  --- What the generator is told of a program beyond its syntax. A field left out tells it nothing: the Lua is then
-  --- written by the syntax alone. A map is by the id of a node.
+  --- Information about a program beyond its syntax. When a field is omitted, the generator uses the syntax alone.
+  --- Maps are keyed by node id.
   record Inputs
-    --- Whether an expression can be neither false nor nil. An `if` expression whose values all are is `c and a or b`, and
-    --- any other is a function called on the spot, which is right for a value that is false or nil. By default only what
-    --- the syntax shows is truthy ([`Truthy.never_false`]).
+    --- Reports whether an expression can never be false or nil. An `if` expression whose values are all truthy
+    --- becomes `c and a or b`. Any other becomes a function called on the spot, which handles false and nil values.
+    --- By default, only what the syntax shows is truthy ([`Truthy.never_false`]).
     mut truthy?: function(e: Ast.Exp): boolean
-    --- The name of the class each table literal makes a value of, by the literal: the names of [`Check.Checked`]'s `literals`.
+    --- Maps each table literal node to the name of the class it constructs (from [`Check.Checked`]'s `literals`).
     mut classes?: {integer: string}
-    --- The type each type node stands for ([`Declarations.Lowered`]'s `types`), which says what `v is T`
-    --- tests. A test for an enum is one of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
-    --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
+    --- Maps each type node to the type it stands for ([`Declarations.Lowered`]'s `types`), which determines what
+    --- `v is T` tests. An enum test checks membership, `(v == "a" or v == "b")`, not `type(v) == "string"`, because
+    --- an arbitrary string is not a member of the enum.
     mut types?: {integer: Types.Type}
     --- The arguments after its value of a call of `__fact` that wraps an expression, by the expression: `__fact(v,
     --- <arguments>)`, which a run that checks what [`lang.check`] concluded of a read defines. A chunk with any begins with a
@@ -116,50 +113,50 @@ local record Codegen
     --- worker installs its own), as `(__cosmic_tc or select)` returns it; a call that begins a line is no call of the line
     --- above.
     mut wraps?: {integer: string}
-    --- Whether the Lua is for a build that serves every module: it drops every `local type` import that the file does not
-    --- read or write as a value. A file compiled alone drops only the imports it uses as a type and keeps the `require` of
-    --- the rest.
+    --- Whether the Lua is for a build that serves every module. When true, the generator drops every `local type`
+    --- import that the file does not read or write as a value. A file compiled alone drops only imports used as types
+    --- and keeps `require` for the rest.
     mut served?: boolean
-    --- The statement that checks the parameters of a function ([`lang.boundary_checks`]), by the function (an [`Ast.Fn`],
-    --- or a class's [`Ast.Method`]). It is written on the line of the `)` that ends the parameters, after it, so that no
-    --- line of the program moves and the body is as written: nothing wraps a `return`, and a tail call stays one.
+    --- Maps each function ([`Ast.Fn`] or a class's [`Ast.Method`]) to the statement that checks its parameters
+    --- ([`lang.boundary_checks`]). It is written right after the `)` that ends the parameters on the same line, so no
+    --- line moves and the body stays as written. Nothing wraps a `return`, and tail calls stay tail calls.
     mut checks?: {integer: string}
-    --- The fields the spread that begins a table literal copies, in the order the record declares them, by the literal
-    --- ([`Check.Checked`]'s `spreads`): the literal is then a table of the fields of the spread's name, or where the spread is
-    --- no name a function called on the spot with its value and the other items' values. Each is evaluated once and in
-    --- the order written.
+    --- Maps each table literal node to the field names copied by its leading spread, in record declaration order
+    --- ([`Check.Checked`]'s `spreads`). When the spread is a name, the literal becomes a table copying those fields.
+    --- Otherwise it becomes a function called on the spot with the spread value and the other items' values. Each
+    --- expression is evaluated once, in the order written.
     mut spreads?: {integer: {string}}
-    --- How `v is R` tests a record by its tag, by the tested type's node ([`Check.Checked`]'s `tags`).
+    --- Maps each tested type node to how `v is R` tests a record by its tag ([`Check.Checked`]'s `tags`).
     mut tags?: {integer: {string}}
-    --- The check of the values an [`Ast.Return`] gives ([`lang.boundary_checks`]): the values up to the last one checked are
-    --- bound to locals in a `do` block on the lines they are on, the statement checks them, and the `return` gives the locals
-    --- and the values after them.
+    --- Maps each [`Ast.Return`] node to the check for its returned values ([`lang.boundary_checks`]). Values up to
+    --- the last checked one are bound to locals in a `do` block on their original lines. The statement checks them,
+    --- and `return` returns those locals and the values after them.
     mut returns?: {integer: BoundaryChecks.Bound}
-    --- The statement that checks the fields an [`Ast.Assign`] writes ([`lang.boundary_checks`]): an assignment on one line
-    --- binds what its targets index and then its values to `__cosmic_f1` on in a `do` block, the statement checks them, and
-    --- the targets are assigned the locals. One over several lines is written as it is. By an [`Ast.Local`], the statement
-    --- that checks the locals, written after it.
+    --- The statement that checks the fields an [`Ast.Assign`] writes, or the locals an [`Ast.Local`] declares
+    --- ([`lang.boundary_checks`]). For a one-line assignment, a `do` block binds what its targets index and then its
+    --- values to `__cosmic_f1` onward, checks them with the statement, and assigns the locals to the targets. A
+    --- multi-line assignment is written as it is. For an [`Ast.Local`], the statement is written after the
+    --- declaration.
     mut fields?: {integer: string}
-    --- The Lua that reaches the table of the record (`R`, `M.R`, `require("m")`) whose function a method call `v:m(...)`
-    --- calls, by the call ([`Check.Checked`]'s `receivers`): the call is written as `R.m(v, ...)`, since a record's value holds
+    --- The Lua expression that reaches the record table (`R`, `M.R`, `require("m")`) for a method call `v:m(...)`, by
+    --- the call ([`Check.Checked`]'s `receivers`). The call is written as `R.m(v, ...)`, because a record value holds
     --- only its fields.
     mut receivers?: {integer: string}
   end
 
-  --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped` ([`lang.scopes`]'s `build`), as Lua,
-  --- by what `inputs` tells of it.
+  --- Generates Lua for `chunk`, using `scoped` ([`lang.scopes`]'s `build`) and `inputs`. `chunk` must be a parsed
+  --- program with no errors.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Inputs): Generated
 
-  --- The `classes`, `types`, `spreads`, `tags` and `lists` of a program, from what the checker found of it (`checked`) and
-  --- the types its declarations were lowered to (`lowered`). The caller fills the other fields.
+  --- Returns `classes`, `types`, `spreads`, `tags` and `lists` from the checker result (`checked`) and lowered
+  --- declaration types (`lowered`). The caller fills the other fields.
   inputs_of: function(checked: Check.Checked, lowered: Declarations.Lowered): Inputs
 
-  --- `lua`, the Lua of this generator, once the layout of a `continue` is set aside: the `::continue::` that ends a
-  --- loop is deleted, and a line's trailing blanks are ignored. Two texts that are equal then are the same Lua, line for
-  --- line.
+  --- Returns `lua` without `continue` layout: deletes the `::continue::` that ends a loop and strips trailing blanks
+  --- from each line. Two texts that are equal after this are the same Lua, line for line.
   compared: function(lua: string): string
 
-  --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.generator`].
+  --- Every [`Code`], in the row order of [`SyntaxCodes.generator`].
   codes: {Code}
 end
 
@@ -173,37 +170,37 @@ function Codegen.compared(lua: string): string
   return (lua:gsub("::continue:: ?", ""):gsub("[ \t]+\n", "\n"))
 end
 
---- A piece of the Lua being written, with the lines of the source it spans: `y` is the line it begins on, `h` how
---- many line breaks it holds. A part is text or a piece inside it.
+--- A piece of generated Lua and the source lines it spans. `y` is its starting line and `h` is its line-break count.
+--- Each part is text or a nested piece.
 local record Output
   mut y: integer
   mut h: integer
   parts: mut {string | Output}
 end
 
---- What one generation keeps. A function assigns a field of it, not a local of the module, so that every function
---- reads the one `G`.
+--- State for one generation. Functions assign fields on `G` rather than module locals, so every function reads the
+--- same `G`.
 local record State
   mut tokens: Lexer.Tokens
   mut scoped: Scopes.Scoped
-  --- The indent the node being written is at, and the indents saved by the nodes written on one line.
+  --- Current indent level, and indents saved by nodes written on one line.
   mut indent: integer
   mut saved: mut {integer}
   mut errors: mut {Codegen.Error}
-  --- For each loop the function being written is inside, innermost last, whether a `continue` ends its pass.
+  --- For each enclosing loop in the current function (innermost last), whether a `continue` ends its pass.
   mut loops: mut {boolean}
-  --- The ids of the variables that a `local schema` written so far declares.
+  --- Variable ids declared by `local schema` statements written so far.
   mut schemas: mut {integer: boolean}
   --- Whether an expression can be neither false nor nil.
   mut truthy: function(e: Ast.Exp): boolean
-  --- The `return` that ends the body of a loop that a `continue` jumps to the end of: no label may follow a
-  --- `return` in its block, so it is written `do return ... end`.
+  --- The `return` ending a loop body that a `continue` jumps to the end of. Because no label may follow a `return` in
+  --- its block, it is written as `do return ... end`.
   mut guarded: Ast.Node?
-  --- The name of the class each table literal makes a value of, by the id of the literal.
+  --- Class name constructed by each table literal, by literal id.
   mut classes: {integer: string}
   --- The type a type node stands for, by the id of the node.
   mut types: {integer: Types.Type}
-  --- The arguments, after the value, of the call of `__fact` that wraps the read at a node, by the id of the node.
+  --- Extra arguments (after the value) for the `__fact` call wrapping a read, by node id.
   mut wraps: {integer: string}
   --- Whether the build serves every module ([`Codegen.Inputs`]'s `served`).
   mut served: boolean
@@ -217,11 +214,10 @@ local record State
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
   mut spreads: {integer: {string}}
-  --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
+  --- The Lua expression for the record table of a method call, by call id.
   mut receivers: {integer: string}
-  --- What the names of the variables the generator adds around the program's own code begin with, such that none is a name
-  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, and `__v` for the parameter that
-  --- holds the value of an `is`.
+  --- Prefixes for variables the generator adds around the program's code, chosen so none is a name in the chunk
+  --- ([`Scopes.unused_name`]): `__cosmic_`, and `__v` for the parameter that holds an `is` value.
   mut hidden: string
   mut held_value: string
 end
@@ -266,9 +262,9 @@ local function text(y: integer, s: string): Output
   return out
 end
 
---- Appends `child`, if it holds anything, on the line it begins on: a line break for each line it is below
---- where `out` has got to, else `space` between them. `indent` is written before the child where it is on a line of
---- its own, or where no space is.
+--- Appends `child` if non-empty, placed on the line it begins on. Writes a line break for each line `child` is below
+--- `out`'s current line, or `space` otherwise. Writes `indent` before `child` when it is on its own line or when
+--- there is no `space`.
 local function add_child(out: Output, child: Output, space?: string, indent?: integer)
   if #child.parts == 0 then
     return
@@ -300,9 +296,9 @@ local function parenthesize(out: Output)
   put(out, ")")
 end
 
---- The text of `out` and what it holds, with an explicit stack: a chain of a hundred thousand operands nests that deep.
---- The stack is two tables, the pieces around the one being read and the index of the next part of each, so that a piece
---- makes no table.
+--- Returns the text of `out` and what it holds, using an explicit stack. A chain of a hundred thousand operands nests
+--- that deep. Two tables hold the surrounding pieces and the index of the next part of each, so a piece makes no
+--- table.
 local function flatten(root: Output): string
   local pieces: mut {string} = {}
   local around: mut {integer: {string | Output}} = {}
@@ -332,8 +328,8 @@ end
 
 -- Indent ----------------------------------------------------------------------------------------------------------
 
---- Called on entering a node that holds a block, `y` the line it begins on and `child_y` the line its first child
---- begins on: a child on another line is one indent deeper, and one on the same line is written with none.
+--- Enters a node that holds a block, where `y` is the node's starting line and `child_y` is its first child's
+--- starting line. A child on another line is one indent deeper. A child on the same line is written with no indent.
 local function indent_in(y: integer, child_y: integer)
   if child_y ~= y then
     local enclosing = G.saved[#G.saved]
@@ -367,8 +363,8 @@ local function refuse(code: Codegen.Code, token: integer, msg: string, fix: stri
   table.insert(G.errors, { code = code, msg = msg, fix = fix, y = Lexer.y(G.tokens, token), x = Lexer.x(G.tokens, token) })
 end
 
---- The words Lua 5.5 reserves, every one of which the grammar lets name a field, a key or a function of a record: the
---- Lua made indexes it with a string (`t["end"]`).
+--- Words reserved by Lua 5.5. The grammar allows all of them as a field, key or record function name, so generated
+--- Lua indexes them with a string (`t["end"]`).
 local RESERVED_FIELDS <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.lua_words) do
   RESERVED_FIELDS[word] = true
@@ -376,8 +372,8 @@ end
 
 -- Types -------------------------------------------------------------------------------------------------------------
 
---- One test of a value: that `type(v)` is `word`, or for `integer`, `true`, `false` and `nil` that the value is one. Where
---- it has `values`, that the value is one of them; where it has `class`, that its metatable is the class of that name.
+--- One test of a value: `type(v)` is `word`, or for `integer`, `true`, `false` and `nil`, the value is one. If
+--- `values` is set, the value is one of them. If `class` is set, its metatable is the class of that name.
 local record Shape
   word: string
   values?: {string}
@@ -390,7 +386,7 @@ local WORDS <const>: {string: string} = {
   ["true"] = "true", ["false"] = "false", ["nil"] = "nil",
 }
 
---- The test for `t`, which is no union.
+--- Returns the test for a non-union type `t`.
 local function shape_of(t: Types.Type): Shape
   if (t.tag == "fn") then
     return { word = "function" }
@@ -410,8 +406,8 @@ local function shape_of(t: Types.Type): Shape
   return { word = WORDS[t.tag] or "table" }
 end
 
---- The tests, joined by `or`, that a value is of the type written at `node`: one for each member of a union. A type the
---- checker told nothing of is tested as a table.
+--- Returns the tests (joined by `or`) for the type at `node`, one per union member. A type not recorded by the
+--- checker is tested as a table.
 local function shapes_of(node: Ast.Type): {Shape}
   local t = G.types[node.id]
   if t == nil then
@@ -442,7 +438,8 @@ local IS_PRECEDENCE <const> = 3
 local CAST_PRECEDENCE <const> = 50
 local POSTFIX_PRECEDENCE <const> = 100
 
---- Whether every value of the `if` expression `node` but its `else` is truthy, so that it is `c and a or b`.
+--- Returns whether every arm value of `node` (except `else`) is truthy, so the `if` expression can be written as
+--- `c and a or b`.
 local function all_truthy(node: Ast.IfExp): boolean
   for _, arm in ipairs(node.arms) do
     if not G.truthy(arm.value) then
@@ -492,12 +489,11 @@ local function begins_long(e: Ast.Exp): boolean
   return (cur.kind == "String") and cur.long
 end
 
---- What makes the Lua of an expression, a block and a statement, which the makers of their parts call before they are written.
+--- Forward declaration for the expression, block and statement emitters, called by part helpers defined before them.
 local record Make
 end
 
---- The items of a list written with `,` between them, the list beginning on line `y`: the arguments of a call and
---- the values of a statement.
+--- Returns `items` joined by `,`, starting on line `y`. Used for call arguments and statement value lists.
 local function list(y: integer, items: {Output}): Output
   local out = new(y)
   local space: string? = nil
@@ -525,7 +521,7 @@ local function number_text(token: integer): string
   return (word:gsub("_", ""))
 end
 
---- The parameters of a function, as the `(`...`)` at token `open` has them.
+--- Returns the function parameters as they appear in `(`...`)` at token `open`.
 local function params_of(open: integer, params: {Ast.Param}): Output
   local outs: mut {Output} = {}
   for i, p in ipairs(params) do
@@ -535,7 +531,7 @@ local function params_of(open: integer, params: {Ast.Param}): Output
   return list(line_of(open), outs)
 end
 
---- The fields of a table literal.
+--- Formats one item of a table literal.
 local function item(it: Ast.Item): Output
   local y = line_of(it.first)
   local out = new(y)
@@ -566,7 +562,8 @@ local LUA_WORDS <const>: {string: boolean} = {
   ["until"] = true, ["while"] = true,
 }
 
---- The name of a field in a table constructor (`key`) and in an index of `s` (`.key` or `["key"]`), as Lua spells it.
+--- Returns the Lua spelling of a field name for a table constructor (`key`) and for indexing `s` (`.key` or
+--- `["key"]`).
 local function field_spelling(name: string): string, string
   if name:match("^[%a_][%w_]*$") ~= nil and LUA_WORDS[name] ~= true then
     return name, "." .. name
@@ -575,7 +572,7 @@ local function field_spelling(name: string): string, string
   return "[" .. quoted .. "]", "[" .. quoted .. "]"
 end
 
---- The name an item of a literal of a record gives a field: `name = v` or `["name"] = v`.
+--- Returns the field name given by a record literal item (`name = v` or `["name"] = v`), or nil if none.
 local function given_name(it: Ast.Item): string?
   if (it.kind == "Named") then
     return it.name
@@ -588,9 +585,9 @@ local function given_name(it: Ast.Item): string?
   return nil
 end
 
---- A literal `{ ...source, a = 1 }` whose source is a name: one constructor, `{ b = source.b, a = 1 }`. The items of a
---- constructor are evaluated in the order written, so the fields are copied before any value after the spread runs, and a
---- name may be read for each of them. A field an item after the spread gives is not copied.
+--- Emits `{ ...source, a = 1 }` when `source` is a name as one constructor, `{ b = source.b, a = 1 }`. Because
+--- constructor items evaluate in order, the copied fields are read before any later value runs, and a name can be
+--- read once per field. Fields set after the spread are not copied.
 local function named_spread(node: Ast.Table, source: Ast.Exp, copied: {string}): Output
   local y = line_of(node.first)
   local yend = line_of(node.last)
@@ -634,14 +631,13 @@ local function named_spread(node: Ast.Table, source: Ast.Exp, copied: {string}):
   return out
 end
 
---- A literal `{ ...source, a = 1 }` whose source is no name: the copy is made first by a function called on the spot, and
---- a second one sets the fields after the spread into the copy:
---- `(function(c, v1) c.a = v1 return c end)((function(s) return { a = s.a, b = s.b } end)(source), 1)`.
---- The arguments are evaluated in the order written, so the source is evaluated once and is copied before any value after
---- it runs (a value that changes the source does not change the copy), and those values are evaluated where they are
---- written, with the varargs of the function around them. The copy names the fields the record declares (`fields`),
---- and not what the source table holds. Assigning a field of the fresh copy is no write to a fixed field: the checker has
---- passed the literal.
+--- Emits `{ ...source, a = 1 }` when `source` is not a name. One immediately called function makes the copy, and a
+--- second sets the fields after the spread:
+--- `(function(c, v1) c.a = v1 return c end)((function(s) return { a = s.a, b = s.b } end)(source), 1)`. Arguments
+--- evaluate in order, so `source` evaluates once and is copied before any later value runs. A value that changes
+--- `source` does not change the copy, and later values evaluate in place with the enclosing function's varargs. The
+--- copy uses the record's declared `fields`, not whatever the source table holds. Assigning a field of the fresh copy
+--- is not a write to a fixed field, because the checker has passed the literal.
 local function spread_literal(node: Ast.Table, spread: Ast.Spread, fields: {string}): Output
   local y = line_of(node.first)
   local yend = line_of(node.last)
@@ -728,8 +724,8 @@ local function table_literal(node: Ast.Table): Output
   return out
 end
 
---- A function's parameters and body after its `function` token or name: `head` has been written, and the text
---- before the parameters is `(`.
+--- Writes a function's parameters and body after its `function` token or name. `head` and the opening `(` are already
+--- written.
 local function function_rest(out: Output, y: integer, fn: Ast.Fn)
   local body = fn.body
   local body_y = line_of(body.first)
@@ -766,12 +762,12 @@ local function guard(own: integer, operand: Ast.Exp, child: Output)
   end
 end
 
---- Appends to `out` the test that `read` of a value is one of `literals`, each a string of Lua: `v == "a"`, or
---- `(v == "a" or v == "b")`. The value is a name, so it is read for each: `first` is the first read, and `again` writes
---- the others.
+--- Appends to `out` a test that `read` of a value matches one of `literals` (Lua strings), such as `v == "a"` or
+--- `(v == "a" or v == "b")`. Because the value is a name, it is read for each literal: `first` is the first read, and
+--- `again` writes the rest.
 local function one_of(out: Output, first: Output, again: function(): Output, read: string, literals: {string})
   if #literals == 0 then
-    -- No value is a member of an enum without one: false whatever the read gives, which a checked run may check.
+    -- An empty enum has no members, so the result is always false while still performing the read for checked runs.
     put(out, "(")
     add_child(out, first, "", G.indent)
     put(out, read .. " == nil and false)")
@@ -792,11 +788,13 @@ local function one_of(out: Output, first: Output, again: function(): Output, rea
   end
 end
 
---- The test `shape` of `value`, on the line `y`, or the test by the tag [`Codegen.Inputs`]'s `tags` gives the type written
---- at `node`. `operand` is the expression `value` writes, which a prefix operator takes in parentheses where it binds looser.
+--- Returns the `shape` test for `value` on line `y`, or the tag test from [`Codegen.Inputs`]'s `tags` for the type at
+--- `node`. `operand` is the expression `value` writes, wrapped in parentheses by a prefix operator when `operand`
+--- binds looser.
 local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer, operand?: Ast.Exp, held?: string): Output
   local out = new(y)
-  --- The value read again, as a name or as the parameter that holds it. A checked run checks its first read alone.
+  --- Returns the value read again, as a name or as the parameter that holds it. A checked run checks only its first
+  --- read.
   local function again(): Output
     if operand ~= nil and operand.kind == "Name" then
       return text(line_of(operand.first), operand.text)
@@ -805,12 +803,12 @@ local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer
   end
   local tag = G.tags[node.id]
   if tag ~= nil then
-    -- A record the value may be is a table, and the one its tag names, or the one with a field only it has, where
-    -- the value may be another.
+    -- A record value is a table. When the value may be another record, the test also checks the tag value or a field
+    -- that only this record has.
     local field = tag[1] or ""
-    -- Only a test of a field after the table test needs the parentheses. The plain table test is written as the test
-    -- of a type with no tag is, so the Lua is the same whether or not the compile was given the declarations that tag
-    -- it: the boot compiles the seed with none ([`core/bridge.lua`]), and `cosmic compile` with the binary's.
+    -- Only a field test after the table test needs parentheses. The plain table test matches an untagged type's test,
+    -- so the Lua is the same with or without tag declarations. The boot compiles the seed with no declarations
+    -- ([`core/bridge.lua`]), and `cosmic compile` uses the binary's.
     put(out, if field ~= "" then "(type(" else "type(" end)
     add_child(out, value, "", G.indent)
     put(out, ") == \"table\"")
@@ -824,7 +822,7 @@ local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer
       local read = if RESERVED_FIELDS[field] == true then "[\"" .. field .. "\"]" else "." .. field end
       put(out, " and ")
       if #members == 0 then
-        -- A field the record alone has, which a value of another never holds.
+        -- A field that only this record has, which no other record holds.
         add_child(out, again(), "", G.indent)
         put(out, read .. " ~= nil")
       else
@@ -864,9 +862,8 @@ local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer
   return out
 end
 
---- A test `v is T`. Where `T` is a union (through an alias), it is a test for each member, joined by `or`, for
---- a name; any other value is held in the parameter of a function called on the spot, so that it
---- is evaluated once.
+--- Writes a `v is T` test. When `T` is a union (through an alias), it joins a test for each member with `or`. If `v`
+--- is not a name, it binds `v` to a parameter of an immediately called function so `v` is evaluated once.
 local function is_test(node: Ast.IsTest, value: Output): Output
   local value_node = node.value
   local shapes = shapes_of(node.type)
@@ -875,7 +872,8 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   local tag = G.tags[node.type.id]
   local rereads = (tag ~= nil and (tag[1] or "") ~= "") or first.values ~= nil
   if #shapes == 1 and rereads and not ((value_node.kind == "Name")) then
-    -- The test of a tag field or for an enum reads the value more than once: it is held in the parameter of a function called on the spot.
+    -- Testing a tag field or an enum reads the value more than once. Bind it to a parameter of an immediately called
+    -- function.
     local held_out = new(line_of(node.value.last + 1))
     put(held_out, "(function(" .. G.held_value .. ") return ")
     add_child(held_out, type_test(node.type, first, text(value.y, G.held_value), value.y), "", G.indent)
@@ -914,8 +912,8 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   return out
 end
 
---- `e` given the output `left` of the expression to its left, the one [`left_of`] finds. The pieces of `e` are all
---- written before the indent is read: a node is written after its children.
+--- Writes `e` given `left`, the output of the expression [`left_of`] finds to its left. All pieces of `e` are written
+--- before the indent is read, because a node is written after its children.
 local function combine(e: Ast.Exp, left: Output): Output
   if (e.kind == "Binary") then
     local op = e.op
@@ -966,12 +964,12 @@ local function combine(e: Ast.Exp, left: Output): Output
     local y = line_of(colon + 2)
     local table_of = G.receivers[e.id]
     if table_of ~= nil then
-      -- A function of a record, which its value does not hold: called on the record's table, with the value first.
+      -- A record's function is not on the value. Call it on the record's table with the value first.
       local read = if RESERVED_FIELDS[e.name] == true then "[\"" .. e.name .. "\"]" else "." .. e.name end
       local out = new(line_of(e.object.first))
       put(out, table_of .. read .. "(")
       local object = e.object
-      -- A call gives its first value alone as the receiver, as `f():m()` does: in parentheses, it gives no more.
+      -- Like `f():m()`, a call passes only its first result as the receiver. Parentheses discard any extra results.
       local several = object.kind == "Call" or object.kind == "MethodCall" or object.kind == "Vararg"
       if several then put(out, "(") end
       add_child(out, left, "", G.indent)
@@ -1004,7 +1002,7 @@ local function combine(e: Ast.Exp, left: Output): Output
   return new(1)
 end
 
---- Whether `node` or a node under it, apart from those of a function inside, is a `...`.
+--- Returns whether `node` or any descendant outside a nested function is a `...`.
 local function holds_vararg(node: Ast.Node): boolean
   return Ast.any(node, function(cur: Ast.Node): boolean
     return cur.kind == "Vararg"
@@ -1020,13 +1018,13 @@ local record WrittenArm
   value: Output
 end
 
---- An `if` expression whose values all are truthy as the `c and a or b` it stands for: each arm's `then` is the
---- `and` and each `elseif` and the `else` an `or`, at the lines the keywords are on. Any other is a function called
---- on the spot, since `c and a or b` is `b` when `a` is false or nil, and the function keeps each value to one.
---- A statement that [`hoisted_if`] can write has no function: only where the `if` expression is its one value.
+--- Writes an `if` expression as `c and a or b` when all its values are truthy. Each `then` becomes `and`, and each
+--- `elseif` and `else` becomes `or`, on the keywords' lines. Any other `if` expression becomes an immediately called
+--- function. This avoids `c and a or b` yielding `b` when `a` is false or nil, and limits each result to one value. A
+--- statement that [`hoisted_if`] handles avoids the function, but only when the `if` expression is its sole value.
 local function if_expression(node: Ast.IfExp): Output
-  -- TODO: write an `if` expression in a call argument, a field or an index as an `if` statement too, once codegen can
-  -- tell that what comes before it in the statement is not changed by the arms (a purity analysis it does not have).
+  -- TODO: write an `if` expression in a call argument, field or index as an `if` statement too, once codegen has a
+  -- purity analysis to confirm the arms do not change what comes before it.
   local arms = node.arms
   local plain = all_truthy(node)
   local written: mut {WrittenArm} = {}
@@ -1084,10 +1082,10 @@ local function if_expression(node: Ast.IfExp): Output
   return out
 end
 
---- The `if` expression `value` where it is one that is not `c and a or b`, else nil: the one a statement can write as
---- an `if` statement.
+--- Returns `value` as an `if` expression if it cannot be written as `c and a or b`, or nil otherwise. Statements can
+--- write such an expression as an `if` statement.
 local function hoistable(value: Ast.Exp): Ast.IfExp?
-  -- A parenthesis around an `if` expression only makes it one value, which it is.
+  -- Parentheses around an `if` expression only limit it to one value, which it already is.
   local cur = Ast.peel(value)
   if cur.kind == "IfExp" and not all_truthy(cur) then
     return cur
@@ -1095,27 +1093,27 @@ local function hoistable(value: Ast.Exp): Ast.IfExp?
   return nil
 end
 
---- Whether a name `name` is read or written anywhere under `node`, a function inside included. A rough test: it ignores
---- shadowing, so it errs toward a name being there.
+--- Returns whether `name` is read or written anywhere under `node`, including inside nested functions. It ignores
+--- shadowing, so it errs toward reporting `name` as present.
 local function mentions(node: Ast.Node, name: string): boolean
   return Ast.any(node, function(cur: Ast.Node): boolean
     return cur.kind == "Name" and cur.text == name
   end)
 end
 
---- The `if` expression `node` as the `if` statement it stands for, which does with the value of the arm that is taken what
---- `head` and `tail` say around it (`x = ` and nothing, or `return (` and `)`): there is no function to create and call.
---- Only the taken arm is evaluated, and the value is one (`tail`'s parenthesis cuts a call or a `...` to one in a `return`,
---- and an assignment to a single name takes one). An arm that is an `if` expression of this kind is a nested `if`
---- statement. Each keyword is at the line it is on in the source.
+--- Writes the `if` expression `node` as an `if` statement, with no function to create and call. Each arm wraps its
+--- value in `head` and `tail` (`x = ` and nothing, or `return (` and `)`). Only the taken arm runs, and its result is
+--- one value: `tail`'s parenthesis trims a call or `...` in a `return`, and assignment to a single name takes one. An
+--- arm that is also an `if` expression of this kind becomes a nested `if` statement. Each keyword stays on its source
+--- line.
 local function hoisted_if(node: Ast.IfExp, head: string, tail: string): Output
   local out = new(line_of(node.first))
-  --- Appends `child`: after a space, or with nothing before it where it is the first piece of the statement.
+  --- Appends `child` after a space, or with no leading space if it is the first piece of the statement.
   local function piece(child: Output)
     local space = if #out.parts == 0 then "" else " " end
     add_child(out, child, space, G.indent)
   end
-  --- The value `value` as the arm's body, after the keyword text `word` that is at line `y`.
+  --- Writes `value` as the arm's body after the keyword `word` at line `y`.
   local function arm_body(y: integer, word: string, value: Ast.Exp)
     local nested = hoistable(value)
     if nested ~= nil then
@@ -1137,9 +1135,9 @@ local function hoisted_if(node: Ast.IfExp, head: string, tail: string): Output
   return out
 end
 
---- The `return` `s`, whose values up to `returned.count` are bound to locals and checked ([`lang.boundary_checks`]) before
---- it gives them: a `do` block, so that it ends the block it is in as the `return` did. `hoisted` is its one value where
---- that is an `if` expression the arms of which assign the local.
+--- Writes the `return` statement `s` as a `do` block so it ends its enclosing block as the `return` did. It binds up
+--- to `returned.count` values to locals and checks them ([`lang.boundary_checks`]) before returning them. When
+--- `hoisted` is present, it is the sole return value: an `if` expression whose arms assign to the local.
 local function checked_return(s: Ast.Return, returned: BoundaryChecks.Bound, hoisted: Ast.IfExp?): Output
   local out = new(line_of(s.first))
   local names: mut {string} = {}
@@ -1218,7 +1216,7 @@ local function leaf(e: Ast.Exp): Output
   return new(y)
 end
 
---- `out`, the read at `e`, wrapped in a call of `__fact` where the caller asked for the read to be checked.
+--- Returns `out` (the read at `e`) wrapped in a call to `__fact` if the caller requested a check for this read.
 local function checked_read(e: Ast.Exp, out: Output): Output
   local arguments = G.wraps[base_of(e).id]
   if arguments == nil then
@@ -1255,12 +1253,13 @@ end
 
 -- Statements ------------------------------------------------------------------------------------------------------
 
---- The text that closes a loop: `word`, after the `::continue::` that the loop's `continue` statements jump to.
+--- Returns the text that closes a loop: `word`, preceded by the `::continue::` label that `continue` statements jump
+--- to when `labelled` is true.
 local function close_text(word: string, y: integer, labelled: boolean): Output
   return text(y, if labelled then "::continue:: " .. word else word end)
 end
 
---- Whether a `continue` ends a pass of the loop whose body is `body`: one in it, not in a loop or a function inside.
+--- Returns whether `body` contains a `continue` for its own loop, ignoring any inside nested loops or functions.
 local function continues(body: Ast.Block): boolean
   return Ast.any(body, function(cur: Ast.Node): boolean
     return cur.kind == "Continue"
@@ -1270,7 +1269,7 @@ local function continues(body: Ast.Block): boolean
   end)
 end
 
---- Writes a loop's body and closing, `body_of` giving the pieces between the opening and the close.
+--- Writes a loop's body and closing. `body_of` gives the pieces between the opening and the close.
 local function loop_body(body: Ast.Block): Output, boolean
   -- A `continue` of this loop, and a `return` that ends the body.
   local last = body.stats[#body.stats]
@@ -1287,7 +1286,7 @@ local function loop_body(body: Ast.Block): Output, boolean
   return out, labelled
 end
 
---- Whether the value of `s` ends in an expression, so that a `(` after it would continue it.
+--- Returns whether the output of `s` ends in an expression, so a following `(` would continue it.
 local function ends_in_expression(s: Ast.Stat): boolean
   if (s.kind == "Local") then
     return #s.values > 0
@@ -1333,14 +1332,14 @@ function Make.block(b: Ast.Block): Output
     children[i] = { stat = s, out = Make.stat(s) }
   end
   local space: string? = nil
-  -- The last statement that wrote anything: one that writes nothing (a type, an unused record or import) leaves the
-  -- one before it as the end of the line that a `(` would continue.
+  -- The last statement that produced output. A statement that writes nothing (a type, or an unused record or import)
+  -- leaves the previous statement as the one a following `(` would continue.
   local written: Ast.Stat? = nil
   for i, child in ipairs(children) do
     add_child(out, child.out, space, G.indent)
-    -- A statement ends with a `;` where the next begins with `(`, which would continue it. The two may stand on one
-    -- line of the source and on two of the Lua, where the end of the first is not written on its line: a type, which
-    -- writes nothing, or a `)` on a line of its own.
+    -- A statement gets a trailing `;` when the next begins with `(`, which would otherwise continue it. The two may
+    -- share a source line yet span two Lua lines when the first statement's end is not written on its line (such as a
+    -- type that writes nothing, or a `)` on its own line).
     if #child.out.parts > 0 then
       written = child.stat
     end
@@ -1357,16 +1356,16 @@ function Make.block(b: Ast.Block): Output
   return out
 end
 
---- The table of the integer enum `node`: its members in the order written, and two functions. `of` returns the member
---- an integer is, or nil: the member's own integer, so a float such as `1.0` gives `1`. `name` returns a member's
---- name. Both read a table of the names by integer, written beside the members, so the table names no global but `math`
---- for the least integer: `(function(t, names) ... return t end)({ A = 0 }, { [0] = "A" })`.
+--- Returns the Lua table for the integer enum `node`, containing its members in declaration order and two functions.
+--- `of` returns the member's own integer for a matching number (so a float such as `1.0` returns `1`), or nil. `name`
+--- returns a member's name. Both read an integer-to-name table passed beside the members, so the table uses no global
+--- except `math` for the least integer: `(function(t, names) ... return t end)({ A = 0 }, { [0] = "A" })`.
 local function integer_enum_table(node: Ast.Enum): string
   local members: mut {string} = {}
   local names: mut {string} = {}
   for _, v in ipairs(node.values) do
     local n = v.number or 0
-    -- The text of the least integer reads back as a float, so it is written as the name Lua gives it.
+    -- Lua parses the decimal text of the least integer as a float, so write it using its Lua name.
     local written = if n == math.mininteger then "math.mininteger" else string.format("%d", n) end
     members[#members + 1] = " " .. v.value .. " = " .. written
     names[#names + 1] = " [" .. written .. "] = " .. string.format("%q", v.value)
@@ -1378,7 +1377,8 @@ local function integer_enum_table(node: Ast.Enum): string
     "t.name = function(v) return names[v] end; return t end)(" .. table_of(members) .. ", " .. table_of(names) .. ")"
 end
 
---- The nested records and integer enums of `members`, written as the table `{ A = {}, B = { C = {} }, E = { X = 0 } }`.
+--- Returns a Lua table literal for the nested records and integer enums of `members`, such as
+--- `{ A = {}, B = { C = {} }, E = { X = 0 } }`.
 local function record_table(members: {Ast.Member}, schemas: boolean): string
   local pieces: mut {string} = {}
   for _, m in ipairs(members) do
@@ -1387,7 +1387,8 @@ local function record_table(members: {Ast.Member}, schemas: boolean): string
     elseif (m.kind == "Enum") and m.numeric == true then
       pieces[#pieces + 1] = " " .. m.name.name .. " = " .. integer_enum_table(m)
     elseif schemas and (m.kind == "Alias") and (m.type.kind == "TypeName") and #m.type.path == 1 then
-      -- `type Notes = Notes` of a `local schema` of the file: the schema is a value too, which the table holds.
+      -- For `type Notes = Notes` referencing a `local schema` in the file, the schema is also a value that the table
+      -- holds.
       local var_id = G.scoped.resolved[m.type.id]
       if var_id ~= nil and G.schemas[var_id] == true then
         pieces[#pieces + 1] = " " .. m.name.name .. " = " .. m.type.path[1]
@@ -1400,8 +1401,8 @@ local function record_table(members: {Ast.Member}, schemas: boolean): string
   return "{" .. table.concat(pieces, ",") .. " }"
 end
 
---- Refuses each class declared in `members`, however deep in the types around it: only a class of the file's own
---- blocks has a table to name.
+--- Refuses any class declared in `members`, regardless of nesting depth. Only a class in the file's own blocks has a
+--- table to name.
 local function refuse_nested_classes(members: {Ast.Member})
   for _, m in ipairs(members) do
     if (m.kind == "Class") then
@@ -1415,14 +1416,13 @@ local function refuse_nested_classes(members: {Ast.Member})
   end
 end
 
---- Whether the program reads or assigns the binding `name` as a value. A record the program names only in types
---- is not written.
+--- Returns whether the program reads or assigns `name` as a value. A record used only in types is not written.
 local function used_as_value(name: Ast.Binding): boolean
   local var = G.scoped.vars[name.id]
   return var ~= nil and (#var.reads > 0 or #var.writes > 0)
 end
 
---- A `local record` that the program uses as a value is `local R = {}`, holding its nested records.
+--- Writes a `local record` used as a value as `local R = {}`, holding its nested records.
 local function record_statement(node: Ast.Record): Output
   refuse_nested_classes(node.members)
   if not used_as_value(node.name) then
@@ -1437,8 +1437,7 @@ local function record_statement(node: Ast.Record): Output
   return out
 end
 
---- A `local enum E: integer` that the program uses as a value is `local E = { A = 0, ... }`; an enum of strings is a
---- type alone.
+--- Writes a `local enum E: integer` used as a value as `local E = { A = 0, ... }`. A string enum is a type only.
 local function enum_statement(node: Ast.Enum): Output
   if node.numeric ~= true or not used_as_value(node.name) then
     return new(1)
@@ -1452,9 +1451,9 @@ local function enum_statement(node: Ast.Enum): Output
   return out
 end
 
---- `local type T = require("m")` is `local T = require("m")` where `T` is read or written as a value, and is erased where `T` is
---- used as a type alone. A file compiled alone also keeps the import of a name it does not use; a build that serves every module
---- (`G.served`) erases every `local type`.
+--- `local type T = require("m")` becomes `local T = require("m")` when `T` is read or written as a value. It is
+--- erased when `T` is used only as a type. A file compiled alone also keeps the import of a name it does not use. A
+--- build that serves every module (`G.served`) erases every `local type`.
 local function import_statement(node: Ast.Import): Output
   local var = G.scoped.vars[node.name.id]
   if G.served and (var == nil or (#var.reads == 0 and #var.writes == 0)) then
@@ -1502,8 +1501,8 @@ local function local_statement(s: Ast.Local): Output
     hoisted = hoistable(only)
   end
   if hoisted ~= nil and not mentions(hoisted, bound.name) then
-    -- `local x; if c then x = a else x = b end`. The arms read an outer `x` where this one is declared before them, so an
-    -- `x` among them keeps the function.
+    -- Writes `local x; if c then x = a else x = b end`. Declaring `x` before the arms would shadow an outer `x` they
+    -- read, so any `x` in the arms keeps the function.
     put(out, ";")
     add_child(out, hoisted_if(hoisted, bound.name .. " = ", ""), " ", G.indent)
   elseif only ~= nil then
@@ -1527,7 +1526,7 @@ local function assign_statement(s: Ast.Assign): Output
     hoisted = hoistable(only)
   end
   if hoisted ~= nil and target ~= nil and target.kind == "Name" then
-    -- A name is no expression to evaluate before the value, so the arms may do the assigning.
+    -- A name has no subexpression to evaluate before the value, so the arms can assign to it directly.
     add_child(out, hoisted_if(hoisted, target.text .. " = ", ""))
     return out
   end
@@ -1535,9 +1534,9 @@ local function assign_statement(s: Ast.Assign): Output
   assert(only ~= nil, "an assignment without a value")
   local check = G.fields[s.id]
   if check ~= nil and line_of(s.last) == y then
-    -- On one line, so nothing moves to another. Lua evaluates what the targets index before the values, so those are
-    -- bound first, in order (`__cosmic_o<n>`, and `__cosmic_k<n>` for a key); then a local takes as many values as the
-    -- targets would; then the checks run, and the targets are assigned through what was bound.
+    -- Everything stays on one line so no line numbers shift. Lua evaluates target objects and keys before the
+    -- right-hand values, so bind them first in order (`__cosmic_o<n>`, and `__cosmic_k<n>` for a key). Next, bind the
+    -- values to locals matching the target count, run the checks, and assign to the targets through the bound locals.
     put(out, "do")
     local names: mut {string} = {}
     local targets: mut {string} = {}
@@ -1606,8 +1605,8 @@ local function if_statement(s: Ast.If): Output
   return out
 end
 
---- `out`, the head of a loop at the line `y`, with the loop's `body`, on the line `body_y`, and the `word` that ends it, at
---- the token `last`.
+--- Appends `body` (starting at line `body_y`) and the closing `word` (at token `last`) to the loop header `out` at
+--- line `y`.
 local function loop_closed(out: Output, body: Ast.Block, y: integer, body_y: integer, word: string, last: integer): Output
   local inside, labelled = loop_body(body)
   add_child(out, inside, " ")
@@ -1637,7 +1636,8 @@ local function repeat_statement(s: Ast.Repeat): Output
   add_child(out, body, " ")
   local cond = Make.exp(s.cond)
   indent_out(y, body_y)
-  -- `until` goes on its own line, not the condition's last: a condition written over lines (a function literal) follows it.
+  -- `until` goes on its own line, not the condition's last line, because a multiline condition (such as a function
+  -- literal) follows it.
   add_child(out, close_text("until ", line_of(s.body.close), labelled), " ", G.indent)
   add_child(out, cond)
   return out
@@ -1666,14 +1666,14 @@ end
 --- `math.maxinteger`, which an array never reaches: the bound of a loop that ends at the first nil.
 local LAST_INDEX <const> = "9223372036854775807"
 
---- The array the generic `for` `s` loops over in order, or nil where it loops over something else: the one
---- argument of a call of the global `ipairs` that binds one or two names.
+--- Returns the array that the generic `for` `s` loops over in order, or nil if `s` loops over something else. This is
+--- the single argument of a call to the global `ipairs` that binds one or two names.
 local function looped_list(s: Ast.ForIn): Ast.Exp?
   local only = s.iterators[1]
   if #s.iterators ~= 1 or only == nil then
     return nil
   end
-  -- A call the caller wraps in a check stays the call.
+  -- A call that the caller wraps in a check stays a call.
   if only.kind ~= "Call" or #only.args ~= 1 or #s.vars > 2 or G.wraps[only.id] ~= nil then
     return nil
   end
@@ -1685,10 +1685,11 @@ local function looped_list(s: Ast.ForIn): Ast.Exp?
   return nil
 end
 
---- A loop over the array `items` as a numeric `for`, which calls nothing for an element where `ipairs` calls a C function:
+--- Emits a loop over the array `items` as a numeric `for`:
 --- `do local __cosmic_list = xs for i = 1, 9223372036854775807 do local x = __cosmic_list[i] if x == nil then break end ... end end`.
---- It reads what `ipairs` reads, in the same order: an index honors `__index`, and the first nil ends the loop. The array is
---- evaluated once, before the names of the loop are bound. Only the error of a value that is no table is another.
+--- Unlike `ipairs`, this calls no C function per element. It reads what `ipairs` reads in the same order: indexing
+--- honors `__index`, and the first nil ends the loop. It evaluates `items` once, before binding the loop names. Only
+--- the error for a non-table value differs.
 local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
   local y = line_of(s.first)
   local body_y = line_of(s.body.first)
@@ -1761,8 +1762,9 @@ local function method_statement(class: Ast.Class, m: Ast.Method): Output
   return out
 end
 
---- A `class` as its table, which is its methods' and the metatable of its values (`__index` is the table; a method
---- named `__close`, `__gc`, `__tostring`, `__lt` or `__le` is that metamethod), and then each method.
+--- Emits a `class` as its table followed by each method. The table holds the methods and serves as the metatable of
+--- the class's values: `__index` is the table itself, and any method named `__close`, `__gc`, `__tostring`, `__lt` or
+--- `__le` becomes that metamethod.
 local function class_statement(s: Ast.Class): Output
   local name = s.name.name
   local y = line_of(s.first)
@@ -1772,9 +1774,9 @@ local function class_statement(s: Ast.Class): Output
   put(out, " =")
   if s.schema ~= nil then
     G.schemas[s.name.id] = true
-    -- `local schema Name [[DDL]]` is a [`Sqlite.Schema`] of its DDL, written as a table: the checker has read the DDL,
-    -- so a load requires no module and runs no database, and a module the boot's seed holds may declare one. The first
-    -- open or hold of the schema reads its tables.
+    -- `local schema Name [[DDL]]` is a [`Sqlite.Schema`] written as a table of its DDL. The checker has read the DDL,
+    -- so loading requires no module and runs no database. A module in the boot's seed may therefore declare one. The
+    -- first open or hold of the schema reads its tables.
     local at = s.name.last + 1
     put(out, " { ddl = ")
     local value = s.schema_value
@@ -1830,7 +1832,7 @@ function Make.stat(s: Ast.Stat): Output
     local name = assert(s.path[#s.path])
     local head = assert(s.path[1])
     if RESERVED_FIELDS[name.text] == true then
-      -- `function R.goto()` is no Lua 5.5.
+      -- `function R.goto()` is not valid Lua 5.5.
       add_child(out, text(line_of(head.first), head.text))
       add_child(out, text(line_of(name.first), "[\"" .. name.text .. "\"]"))
       put(out, " = function(")
@@ -1918,7 +1920,7 @@ function Codegen.inputs_of(checked: Check.Checked, lowered: Declarations.Lowered
   return { classes = classes, types = lowered.types, spreads = checked.spreads, tags = checked.tags }
 end
 
---- Makes `inputs` what the generation reads, each field not given its default.
+--- Loads `inputs` into the generator state, using defaults for omitted fields.
 local function take(inputs: Codegen.Inputs)
   G.truthy, G.served = inputs.truthy or Truthy.never_false, inputs.served == true
   G.classes, G.types, G.tags = inputs.classes or {}, inputs.types or {}, inputs.tags or {}
@@ -1939,8 +1941,8 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Code
   add_child(whole, out)
   local written = (flatten(whole):gsub(" *\n", "\n"))
   if next(G.wraps) ~= nil then
-    -- On the first line, which moves none. A chunk with wraps defines the global the wraps call where it has none, so that
-    -- it runs in a process where nothing else did.
+    -- Prepend on the first line so no line numbers shift. A chunk with wraps defines the global that the wraps call
+    -- if it is missing, so the chunk runs in a process where nothing else defined it.
     written = "if not __fact then __fact = function(v) return v end end " .. written
   end
   local errors = G.errors

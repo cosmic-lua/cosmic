@@ -1,21 +1,22 @@
---- What a module's functions reach of the statics it has yet to define, for [`lang.check`]'s `static_before_definition`.
---- A `function R.m(...)` statement gives `R` its function when the statement runs, so a read of `R.m` that runs while the
---- module loads, above that statement, finds nil. The read need not be written at the top of the module: a function that
---- reads `R.m` and is called there reads it as well, and so does any function it calls.
+--- Tracks which not-yet-defined statics a module's functions can reach, for [`lang.check`]'s
+--- `static_before_definition`. A `function R.m(...)` statement gives `R` its function only when it runs, so reading
+--- `R.m` above that statement while the module loads finds nil. The read need not be at the top level of the module.
+--- A function called during load that reads `R.m` hits nil too, as does any function it calls.
 ---
---- The checker notes, for each function it walks, the statics it reads that were not yet defined where the function was
---- written ([`LoadOrder.read`]) and the functions it mentions ([`LoadOrder.use`]). Where the module's own code mentions a
---- function while it loads ([`LoadOrder.mention`]), the functions that function mentions are followed, and the first read
---- that is still of an undefined static is refused.
+--- For each function it walks, the checker records two things: statics read before they are defined
+--- ([`LoadOrder.read`]) and other functions mentioned ([`LoadOrder.use`]). When the module's own code mentions a
+--- function while loading ([`LoadOrder.mention`]), the checker follows the functions that function mentions. It
+--- refuses the first read of a static that is still undefined.
 ---
---- A function is mentioned by what the module can name it by: a local that holds it, the static `R.m` it defines or is
---- stored in, or the literal that makes it. A mention counts as a call, since the function may be called by the code it is
---- handed to, except where the function is only stored: a local or a static of a declaration takes it, and its mentions
---- are those of the place ([`LoadOrder.bind`], [`LoadOrder.store`]). A function stored anywhere else (a field of a value, an
---- element of a table) is mentioned where it is stored.
+--- A module can refer to a function by a local that holds it, a static `R.m` that defines or stores it, or the
+--- function literal that creates it. Any mention counts as a call, because the code receiving the function may call
+--- it. The exception is storing a function into a local or a declaration's static ([`LoadOrder.bind`],
+--- [`LoadOrder.store`]): the store is not a mention, and the function is mentioned where that local or static is
+--- mentioned. A function in a table literal that a static takes is stored on that static too. A function stored
+--- anywhere else (another field of a value or element of a table) counts as mentioned where it is stored.
 ---
---- Lua also runs the `__tostring` and `__close` of a class by itself, at a `tostring` of a value or the end of a `<close>`
---- local, so a table literal that makes a value of a class mentions both ([`lang.check`]).
+--- Lua also runs a class's `__tostring` on `tostring` of a value and its `__close` when a `<close>` local ends. A
+--- table literal that makes a value of a class therefore mentions both ([`lang.check`]).
 local Ast = require("lang.ast")
 local Types = require("lang.types")
 
@@ -27,9 +28,9 @@ local record LoadOrder
     first: integer
   end
 
-  --- A mention of the functions `fn` is, or the local `binding` holds, or the static `name` of `decl` is, whichever is
-  --- given, spelled `spelled` (quoted, as a message names it) where it was written. A local or a static is looked up when
-  --- the mention is followed: it may take its function after the mention is written.
+  --- A mention of the function `fn`, the functions the local `binding` holds, or the functions the static `name` of
+  --- `decl` is, whichever is given. `spelled` is how the mention was written, quoted as a message names it. A local
+  --- or a static is looked up when the mention is followed. It may take its function after the mention is written.
   record Use
     fn: integer
     binding: integer
@@ -65,8 +66,8 @@ local record LoadOrder
     refuse: function(node: Ast.Node, spelled: string, found: Found)
   end
 
-  --- A read that is still of an undefined static, and the functions the walk went through to reach it: the spelling of
-  --- each mention after the first.
+  --- A read of a static that is still undefined, and the functions the walk went through to reach it. `via` holds the
+  --- spelling of each mention after the first.
   record Found
     read: Read
     via: {string}
@@ -107,17 +108,17 @@ function LoadOrder.read(state: LoadOrder.State, within: integer, read: LoadOrder
   reads[#reads + 1] = read
 end
 
---- The mention of the function `fn`.
+--- Returns a mention of the function `fn`.
 function LoadOrder.of_function(fn: integer, spelled: string): LoadOrder.Use
   return { fn = fn, binding = 0, decl = nil, name = "", spelled = spelled }
 end
 
---- The mention of the functions the local `binding` holds.
+--- Returns a mention of the functions the local `binding` holds.
 function LoadOrder.of_local(binding: integer, spelled: string): LoadOrder.Use
   return { fn = 0, binding = binding, decl = nil, name = "", spelled = spelled }
 end
 
---- The mention of the functions the static `name` of `decl` is.
+--- Returns a mention of the functions the static `name` of `decl` is.
 function LoadOrder.of_static(decl: Types.Decl, name: string, spelled: string): LoadOrder.Use
   return { fn = 0, binding = 0, decl = decl, name = name, spelled = spelled }
 end
@@ -138,7 +139,8 @@ local function add(list: mut {integer}, fn: integer)
   list[#list + 1] = fn
 end
 
---- The functions `value` is, where it is a function literal or a local that holds some; nil for any other expression.
+--- Returns the functions `value` is when `value` is a function literal or a local that holds functions. Returns nil
+--- for any other expression.
 local function functions_of(state: LoadOrder.State, value: Ast.Exp): {integer}?
   if (value.kind == "FunctionLit") then
     return { value.fn.id }
@@ -159,8 +161,8 @@ function LoadOrder.hold(state: LoadOrder.State, binding: integer, fn: integer)
   add(list, fn)
 end
 
---- Notes that the local `binding` takes `value`: if that is a function, or a local that holds some, the local holds them
---- and `value` is no mention.
+--- Notes that the local `binding` takes `value`. If `value` is a function or a local that holds functions, `binding`
+--- holds those functions and `value` is not a mention.
 function LoadOrder.bind(state: LoadOrder.State, binding: integer, value: Ast.Exp)
   local fns = functions_of(state, value)
   if fns == nil then
@@ -196,8 +198,9 @@ function LoadOrder.implement(state: LoadOrder.State, interface: Types.Decl, clas
   list[#list + 1] = class
 end
 
---- Notes that the static `name` of `decl` takes `value`: if that is a function, or a local that holds some, the static is
---- them and `value` is no mention. So are the functions a table literal holds, which code reaches by a read of the static.
+--- Notes that the static `name` of `decl` takes `value`. If `value` is a function or a local that holds functions,
+--- the static holds those functions and `value` is not a mention. Functions inside a table literal are stored on the
+--- static the same way, because code reaches them by reading the static.
 function LoadOrder.store(state: LoadOrder.State, decl: Types.Decl, name: string, value: Ast.Exp)
   if (value.kind == "Table") then
     for _, item in ipairs(value.items) do
@@ -215,7 +218,7 @@ function LoadOrder.store(state: LoadOrder.State, decl: Types.Decl, name: string,
   end
 end
 
---- The functions `use` mentions now.
+--- Returns the functions `use` mentions now.
 local function followed(state: LoadOrder.State, use: LoadOrder.Use): {integer}
   if use.fn ~= 0 then
     return { use.fn }
@@ -272,9 +275,10 @@ local function search(state: LoadOrder.State, fn: integer, seen: mut {integer: b
   return nil
 end
 
---- A mention, `use`, at `node`, in the function `within` or, where that is 0, in the chunk. In the chunk it runs as the
---- module loads: it is called, or handed to code that may call it, so the reads it reaches must be of statics already
---- defined, and the first that is not is refused. In a function it is noted for the day that function runs.
+--- Handles the mention `use` at `node`, in the function `within` or in the chunk when `within` is 0. In the chunk,
+--- the mention runs as the module loads, because it is called or handed to code that may call it. Every read it
+--- reaches must be of a static already defined, and the first that is not is refused. In a function, the mention is
+--- noted for when that function runs.
 function LoadOrder.mention(state: LoadOrder.State, within: integer, node: Ast.Node, use: LoadOrder.Use)
   if state.waiting == 0 then
     return

@@ -1,22 +1,19 @@
---- Whether a scope build is consistent with its tree, whatever the source and
---- the errors in it: the check that [`lang.scopes`] resolves the names of a
---- chunk the way Lua's scoping says, as [`lang.parser_cover`] checks the tree
---- is a tree over its tokens.
+--- Checks that a scope build is consistent with its syntax tree, regardless of the source or its errors. This
+--- verifies that [`lang.scopes`] resolves a chunk's names according to Lua's scoping rules, as [`lang.parser_cover`]
+--- checks that a tree is valid over its tokens.
 ---
---- It does not walk scopes. It reads the tokens: a binding is in scope for the
---- tokens from `from` to `to`, and the binding a name uses is the one of its
---- name, in scope at the name, that begins last. So every name resolves to a
---- binding declared before it in an enclosing scope, or is a recorded global,
---- and the sets of reads, writes, captures and globals agree with the names of
---- the tree. Every binding of the tree has a [`Var`](lang.scopes) and every error has a code, a message
---- and a fix, lies at the token it names and comes in source order.
+--- Instead of walking scopes, this module reads the tokens directly. A binding is in scope for the tokens from `from`
+--- to `to`, and a name uses the binding of that name in scope at the name that begins last. Every name resolves to a
+--- binding declared before it in an enclosing scope or is a recorded global, and the sets of reads, writes, captures
+--- and globals agree with the tree's names. Every binding in the tree has a [`Var`](lang.scopes). Every error has a
+--- code, a message and a fix, lies at the token it names, and appears in source order.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 
 local record Cover
-  --- Whether `scoped`, the result of [`Scopes.build`] on `chunk` with the globals `declared`, is
-  --- consistent with the tree, or `false` and the first way it is not.
+  --- Returns true if `scoped` (the result of [`Scopes.build`] on `chunk` with the globals `declared`) is consistent
+  --- with the tree, or `false` and the first inconsistency.
   check: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, declared: {string: Scopes.Global}): boolean, string
 end
 
@@ -27,7 +24,7 @@ local record Found
   names: mut {Ast.Name}
   types: mut {Ast.TypeName}
   bindings: mut {Ast.Binding}
-  --- The ids of the names a function statement path holds that are no uses.
+  --- The ids of names in a function statement path that are not uses.
   members: mut {integer: boolean}
   --- The ids of the function statements written with a colon.
   colons: mut {Ast.Function}

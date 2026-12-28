@@ -1,10 +1,11 @@
---- Puts the checker's errors right where each has one rewrite that keeps what the program means ([`Codes.Rewrite`]):
+--- Fixes checker errors when each has one rewrite that keeps what the program means ([`Codes.Rewrite`]). For example,
 --- `n` in `"n=" .. n` becomes `tostring(n)`, and a `boolean?` condition `x` becomes `x == true`. `cosmic fix` writes
---- them into a file, and cosmic agent's run into a refused snippet before it runs it, telling the model what it changed.
+--- the rewrites into a file. Cosmic agent's run writes them into a refused snippet before running it, and tells the
+--- model what changed.
 local Codes = require("lang.check_codes")
 
 local record Rewrite
-  --- A rewrite at a place of a text: the error's code and where it is, and what to write before and after the place.
+  --- A rewrite at a location in text: the error code, its location, and what to write before and after it.
   record Edit
     code: string
     y: integer
@@ -14,11 +15,11 @@ local record Rewrite
     length: integer
     before: string
     after: string
-    --- What replaces the text of the place, between `before` and `after`; nil where the text of the place stays.
+    --- Replacement text placed between `before` and `after`, or nil if the original text stays.
     text?: string
   end
 
-  --- A rewrite made: where, under which code, and the text of the place before and after it.
+  --- An applied rewrite: its location, error code, and the text before and after.
   record Made
     code: string
     y: integer
@@ -27,22 +28,22 @@ local record Rewrite
     now: string
   end
 
-  --- A piece of a text put in place of `length` bytes from the byte `offset` (from 1); a length of 0 puts it before that
-  --- byte.
+  --- Text that replaces `length` bytes starting at 1-based byte `offset`. A `length` of 0 inserts the text before
+  --- that byte.
   record Splice
     offset: integer
     length: integer
     text: string
   end
 
-  --- A text with edits made to it, and what each made, in the order of the text.
+  --- Text with edits applied, and the list of rewrites made in order of appearance.
   record Applied
     text: string
     made: {Made}
   end
 
-  --- What [`Rewrite.fixed`] made of a text: the text left once its rewrites are made, what each made, and what the
-  --- check made of the text left.
+  --- The result of [`Rewrite.fixed`]: the final text after rewrites, the rewrites applied, and the check result for
+  --- the final text.
   record Fixed<R>
     text: string
     made: {Made}
@@ -50,8 +51,8 @@ local record Rewrite
   end
 end
 
---- The edit that makes the rewrite `r` of an error `code` at the place `y`, `x`, `offset`, `length`: at the place the
---- rewrite names where it names one.
+--- Returns an edit for rewrite `r` of error `code` at `y`, `x`, `offset`, `length`. If `r` specifies its own `place`,
+--- uses that location instead.
 function Rewrite.edit(code: string, y: integer, x: integer, offset: integer, length: integer, r: Codes.Rewrite): Rewrite.Edit
   local place = r.place
   if place ~= nil then
@@ -60,8 +61,8 @@ function Rewrite.edit(code: string, y: integer, x: integer, offset: integer, len
   return { code = code, y = y, x = x, offset = offset, length = length, before = r.before, after = r.after, text = r.text }
 end
 
---- `text` with each of `splices` made, which come in the order of the text and do not overlap; two at one offset are
---- written in the order they come.
+--- Applies `splices` to `text` and returns the result. `splices` must be in ascending order and must not overlap. Two
+--- splices at the same offset are written in their given order.
 function Rewrite.splice(text: string, splices: {Rewrite.Splice}): string
   local parts: mut {string} = {}
   local at = 1
@@ -74,21 +75,22 @@ function Rewrite.splice(text: string, splices: {Rewrite.Splice}): string
   return table.concat(parts)
 end
 
---- Whether `e` writes one pair of parentheses around its place and nothing else.
+--- Returns true if `e` wraps its span in one pair of parentheses and changes nothing else.
 local function parenthesizes(e: Rewrite.Edit): boolean
   return e.before == "(" and e.after == ")" and e.text == nil
 end
 
---- Whether `e` puts a text in and takes nothing out.
+--- Returns true if `e` inserts text without removing anything.
 local function inserts(e: Rewrite.Edit): boolean
   return e.length == 0 and e.text ~= nil and e.before == "" and e.after == ""
 end
 
---- `text` with `edits` made to it. Of two edits whose places overlap, the first made is kept and the other left: the
---- text it was about is gone. But parentheses change nothing of what they stand around, so those inside the place of
---- an edit that keeps its text are made with it, however deep they nest. The same edit twice (two stages that tell one
---- error) is made once. Different texts put in at one place are all made, in the order of their bytes; of those that end
---- with an empty line, as a `require` before the first statement does, the last alone keeps it.
+--- Applies `edits` to `text` and returns the result. When two edits overlap, the first applied edit is kept and the
+--- other is skipped because its target text is gone. Parentheses do not change the text they surround, so
+--- parenthesizing edits inside an edit that keeps its text are applied with it, regardless of nesting depth.
+--- Duplicate edits (two stages reporting the same error) are applied once. Different insertions at the same offset
+--- are all applied in byte order. Among insertions that end with a blank line (such as a `require` before the first
+--- statement), only the last keeps the blank line.
 function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   local sorted: mut {Rewrite.Edit} = {}
   for _, e in ipairs(edits) do
@@ -156,12 +158,12 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
   return { text = Rewrite.splice(text, splices), made = made }
 end
 
---- `text` with the rewrites its checks find made, round after round, and what `check` made of the text that is left:
---- a checker tells one error of an expression at a time (the right operand of `a > b` once the left is put right), so
---- the text each round makes is checked again, until `edits_of` finds no rewrite in what `check` made of it or `most`
---- rounds are made. `check` runs once for each text, the first `text` itself, so `checked` is of the text left,
---- whatever round it ended on. What each round made is in the order of the rounds. `cosmic fix` writes a file so, and
---- the agent's worker checks a snippet so before it runs it.
+--- Checks `text` with `check` and applies edits from `edits_of` in rounds, returning the final text, all applied
+--- rewrites, and the final check result. A checker reports one error per expression at a time (such as the right
+--- operand of `a > b` after the left is fixed), so each round's output is checked again. Rounds stop when `edits_of`
+--- returns no edits or after `most` rounds. `check` runs once per version, starting with `text`, so `checked` matches
+--- the returned text regardless of when the loop stops. Rewrites are listed in round order. `cosmic fix` uses this to
+--- write a file, and the agent's worker uses it to check a snippet before running it.
 function Rewrite.fixed<R>(text: string, check: function(text: string): R, edits_of: function(result: R): {Rewrite.Edit},
                           most: integer): Rewrite.Fixed<R>
   local made: mut {Rewrite.Made} = {}
@@ -181,8 +183,8 @@ function Rewrite.fixed<R>(text: string, check: function(text: string): R, edits_
   return { text = now, made = made, checked = result }
 end
 
---- What `made` changed in the file `file`, a line for each: `file:y:x: code: `was` -> `now``, or `` `now` written `` where it
---- replaces nothing, with a space for each line break.
+--- Returns one formatted line per rewrite in `made` for `file`: `file:y:x: code: `was` -> `now``, or `` `now` written
+--- `` if it replaces nothing. Each line break is replaced by a space.
 function Rewrite.told(file: string, made: {Rewrite.Made}): {string}
   local out: mut {string} = {}
   for _, m in ipairs(made) do

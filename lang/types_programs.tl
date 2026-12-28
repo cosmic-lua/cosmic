@@ -1,6 +1,6 @@
---- Types for the tests of [`lang.types`]: a fixture of declarations that recurse, nest, take
---- arguments and implement an interface, a generator of random types over them, and a parse of
---- a type's display by the parser and the lowering ([`lang.declarations`]).
+--- Types for testing [`lang.types`]: a fixture of declarations that recurse, nest, take arguments and implement an
+--- interface, a generator of random types over them, and a helper that parses and lowers a displayed type
+--- ([`lang.declarations`]).
 local Declarations = require("lang.declarations")
 local DeclPrograms = require("lang.declarations_programs")
 local Generics = require("lang.generics")
@@ -21,20 +21,20 @@ local record Programs
   --- `File` that implements it, the enum `Color` and the userdata `Handle`.
   fixture: function(store: Types.Store): Fixture
 
-  --- The type that the integers of `draws` build, in `store`. An integer is a choice; one past the
-  --- end is the first choice, so a shorter list is a simpler type. The type is closed, and none of
-  --- its parts is `invalid`.
+  --- Builds and returns a type in `store` from the integers in `draws`. Each integer is a choice, and a draw past the
+  --- end of `draws` takes the first choice, so a shorter list produces a simpler type. The type is closed, and none
+  --- of its parts is `invalid`.
   generate: function(store: Types.Store, fixture: Fixture, draws: {integer}): Types.Type
 
-  --- The integers of `text`, separated by spaces.
+  --- Returns the space-separated integers in `text`.
   numbers: function(text: string): {integer}
 
-  --- `list` back to front.
+  --- Returns `list` in reverse order.
   reversed: function(list: {Types.Type}): {Types.Type}
 
-  --- The type that the source `source` of a type, written as the alias `local type X = ...` in the module that
-  --- declares the fixture (in the grammar), lowers to, as a type of `store`; or nil and why: a parse error, or the
-  --- error code of a rule it breaks (`refused <code>`).
+  --- Parses `source` as the alias `local type X = ...` in the fixture's module and lowers it to a type in `store`.
+  --- Returns nil and an error message on failure: either a parse error or `refused <code>` for the error code of a
+  --- broken rule.
   parse: function(store: Types.Store, fixture: Fixture, source: string): Types.Type?, string
 end
 
@@ -52,13 +52,14 @@ local function declare_all(store: Types.Store): mut {string: Types.Decl}
   d["Color"] = store:declare("enum", "m", { "Color" }, 0)
   d["Handle"] = store:declare("userdata", "m", { "Handle" }, 0)
   d["Odd"] = store:declare("enum", "m", { "Odd" }, 0)
-  -- Named as the type parameters display writes, so that it must not take them for these.
+  -- Named like the type parameters that display generates, so display must not confuse type parameters with these
+  -- declarations.
   d["T"] = store:declare("record", "m", { "T" }, 0)
   d["T_1"] = store:declare("record", "m", { "T_1" }, 0)
   return d
 end
 
---- The declaration the fixture makes under `name`.
+--- Returns the fixture declaration stored under `name`.
 local function declared(decls: {string: Types.Decl}, name: string): Types.Decl
   local decl = assert(decls[name], "the fixture declares " .. name)
   return decl
@@ -149,7 +150,7 @@ local record Cursor
   binders: mut {integer}
 end
 
---- A choice from 0 to `n - 1`. Past the end of the draws it is 0.
+--- Returns a choice from 0 to `n - 1`, or 0 past the end of the draws.
 local function pick(c: Cursor, n: integer): integer
   c.at = c.at + 1
   local v = c.values[c.at]
@@ -161,7 +162,7 @@ end
 
 local MAX_DEPTH <const> = 4
 
---- The makers that others call before they are written.
+--- Builders called before they are defined.
 local record Build
 end
 
@@ -255,7 +256,7 @@ function Build.a_function(c: Cursor, depth: integer): Types.Type
       local items: mut {Types.Type} = {}
       local tail: Types.Type? = nil
       if alts > 1 then
-        -- Lists that several are told apart by a position that is `true` in one and `false` in the other.
+        -- When there are several lists, distinguish them by a position that is `true` in one and `false` in another.
         local first = store:atom(if k % 2 == 1 then "true" else "false" end)
         items[1] = first
         if alts == 3 then
@@ -263,7 +264,7 @@ function Build.a_function(c: Cursor, depth: integer): Types.Type
           items[#items + 1] = second
         end
       end
-      -- The grammar spells a list that is empty or ends in `T...` only as the one alternative.
+      -- The grammar allows an empty list or a list ending in `T...` only when it is the only alternative.
       for _ = 1, pick(c, 3) do
         if depth + 1 < MAX_DEPTH and pick(c, 6) == 0 then
           -- A union of function types, which the grammar writes with parentheses around each.
@@ -284,8 +285,8 @@ function Build.a_function(c: Cursor, depth: integer): Types.Type
   end
   if #tparams > 0 then
     c.binders[#c.binders] = nil
-    -- A type parameter that nothing names is refused where a function is declared (`unused_type_parameter`), so each
-    -- one that the draws left unused is given a parameter of its own.
+    -- A function declaration rejects an unused type parameter (`unused_type_parameter`). Add a parameter for each
+    -- type parameter that the draws left unused.
     local draft = store:fn({ tparams = tparams, params = params, rest = rest, rets = rets })
     if (draft.tag == "fn") then
       for _, index in ipairs(Generics.unused(draft)) do
@@ -309,8 +310,8 @@ function Build.build(c: Cursor, depth: integer): Types.Type
   elseif n == 10 then
     return store:array(Build.build(c, depth + 1), true)
   elseif n == 11 then
-    -- A map's key type is never optional: the parser refuses `{K?: V}` with K a bare name (`inline_record`), as
-    -- `{integer?: integer}`, so a display of one would not parse.
+    -- A map's key type is never optional. The parser refuses `{K?: V}` when K is a bare name (`inline_record`), such
+    -- as `{integer?: integer}`, so displaying a map with an optional key would not parse.
     local key = store:non_nil(Build.build(c, depth + 1))
     return store:map(key, Build.build(c, depth + 1))
   elseif n == 12 then
@@ -324,7 +325,7 @@ function Build.build(c: Cursor, depth: integer): Types.Type
     return store:named(declared(c.fixture.decls, "List"), { Build.build(c, depth + 1) })
   elseif n == 19 then
     local a = Build.build(c, depth + 1)
-    -- Often the same type twice, which a type that shares its parts is made of.
+    -- Often uses the same type twice, creating a type that shares its parts.
     local b = if pick(c, 3) == 0 then a else Build.build(c, depth + 1) end
     return store:named(declared(c.fixture.decls, "Pair"), { a, b })
   end
@@ -357,8 +358,8 @@ end
 
 function Programs.parse(store: Types.Store, fixture: Programs.Fixture, source: string): Types.Type?, string
   local _ = fixture
-  -- The fixture's declarations, in the grammar, with the type as the last alias of the module that declares them,
-  -- lowered by [`lang.declarations`] in a store of their own and read back here by text.
+  -- Lowers the fixture's declarations in the grammar with [`lang.declarations`] in their own store, with the type as
+  -- the module's last alias. The lowered type is read back into `store` by its text.
   local program = Declarations.new()
   local stream = DeclPrograms.lower(program, "cosmic.stream", DeclPrograms.stream_source)
   local whole = DeclPrograms.lower(program, "m", DeclPrograms.fixture_source .. "local type X = " .. source .. "\n", "decl")

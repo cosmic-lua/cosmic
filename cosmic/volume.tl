@@ -222,8 +222,8 @@ function Volume.open(path: string, opts?: Volume.OpenOptions): (Volume.Open) | (
   local log = real
   if Wasm.here then
     -- A page has no shared memory for a write-ahead log. Storage updates all at once when the program waits or syncs,
-    -- so the journal only guards against stopping mid-transaction.
-    local set, set_why = db:exec("PRAGMA journal_mode = PERSIST; PRAGMA synchronous = OFF")
+    -- so the journal only guards against stopping mid-transaction. It is empty between changes, so reads do not open it.
+    local set, set_why = db:exec("PRAGMA journal_mode = TRUNCATE; PRAGMA synchronous = OFF")
     if not set then return refused(set_why) end
   else
     log = real .. "-wal"
