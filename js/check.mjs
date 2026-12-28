@@ -236,7 +236,7 @@ async function tool() {
   const folder = `${dir}/cosmic`, {Host, PartedBytes} = await import(pathToFileURL(`${folder}/host.mjs`)), index = JSON.parse(readFileSync(`${folder}/program/index.json`));
   const count = readdirSync(`${folder}/program`).length - 1, part = number => new Uint8Array(readFileSync(`${folder}/program/${number}.wasm`)), late = [];
   const module = await WebAssembly.compile(readFileSync(`${folder}/core.wasm`)), bytes = new PartedBytes({...index, url: folder}, Array.from({length: index.start}, (_, number) => part(number)));
-  bytes.load = url => { const number = Number(/(\d+)\.wasm$/.exec(url)[1]); late.push(number); return part(number); };
+  bytes.load = url => { const number = Number(/(\d+)\.wasm(\?|$)/.exec(url)[1]); late.push(number); return part(number); };
   const whole = Buffer.alloc(index.size), source = 'local function main(): integer\n  print("ran", 6 * 7)\n  return 3\nend\nreturn main\n'; const given = one => new TextEncoder().encode(one); let said = '';
   const run = async (words, input = '', last = null) => {
     said = ''; late.length = 0;

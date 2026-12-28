@@ -1,4 +1,4 @@
---- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules]]`:
+--- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]`:
 --- shows what a cosmic binary carries, or writes a copy that carries other parts. The file is this cosmic by default,
 --- or any program `cosmic build` wrote. `-` reads the file from standard input, and `-o -` writes the copy to
 --- standard output.
@@ -88,7 +88,29 @@
 --- A module that is not there yet is loaded when it is required, so the list changes how soon a program runs, not
 --- what it does.
 ---
---- `--page` cannot be combined with any other option but `--first`. Write a changed copy with `-o` first.
+--- `--app` makes the page an app, which a person can install and which starts without a network. The folder is
+--- that of the whole site: put the site's own files there first, and run the command again after each change. It
+--- writes:
+---
+--- - `index.html`, `worker.js`, `app.webmanifest` and `icon.svg`, only where the folder has none
+---   (the icon only with the manifest). They are a page
+---   that shows what the program writes and gives it the lines that are typed, and they are yours to change. An
+---   iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">` names.
+--- - `files.json`, the SHA-256 of every file in the folder. It leaves out `launcher.bin`, each name
+---   that begins with `.`, and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which are for a web host.
+--- - `offline.js`, a service worker that keeps the files of that list. A page takes it with
+---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all are
+---   kept. After that, a load asks the network for `files.json` and the page, and loads only files that changed.
+---   From then on, a part of the program that does not match its index never reaches the program.
+---
+--- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor keeps
+--- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the
+--- next load, where the answer is 404, lets go of all that was kept.
+---
+--- The server must give each file as it lies in the folder: a page is not kept where one has another digest. A
+--- browser takes a service worker only from https or localhost.
+---
+--- `--page` cannot be combined with any other option but `--first` and `--app`. Write a changed copy with `-o` first.
 ---
 --- Before doing anything, pack checks every byte of the input file against its embedded digest and refuses a damaged
 --- file, regardless of which part is damaged. With `--rebase`, it checks this cosmic too, because it copies its
@@ -106,7 +128,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules]]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]",
   examples = {
     { line = "", about = "show the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "write a host program that keeps the rest" },
@@ -114,6 +136,7 @@ local command: Flags.Command = {
     { line = "-o cosmic.new --refresh all", about = "write this cosmic with newer CA roots, revocations and time zones" },
     { line = "app -o app.linux --without macos-arm64", about = "write a portable program without the macOS core" },
     { line = "app --page site/app", about = "write the files a web page needs to run the program" },
+    { line = "app --page site --app", about = "write a site that can be installed and starts without a network" },
   },
   spec = {
     ["-o"] = { value = "path", about = "write the new binary here (- for standard output)", dash = "output" },
@@ -123,6 +146,7 @@ local command: Flags.Command = {
         "or this host's for a portable file)" },
     ["--page"] = { value = "dir", about = "write here what a web page needs to run the program" },
     ["--first"] = { value = "modules", about = "with --page, also load these modules before start" },
+    ["--app"] = { about = "with --page, make the page an app that starts without a network" },
     ["--rebase"] = { about = "use this cosmic's launcher and cores with the file's program" },
     ["--bom"] = { value = "kind", moved = "`cosmic bom <list|licenses|cyclonedx> <file>` shows a file's components" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },

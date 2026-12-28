@@ -81,7 +81,7 @@
 --- `--credential NAME@HOST` lets the program use a secret that it never holds. NAME is a variable in this process's
 --- environment. The program's own NAME is a placeholder. The program sends its requests to `https://HOST` as it
 --- always does. The relay reads each request, sends it over TLS to HOST, and replaces the placeholder with the secret
---- in an `Authorization` or `X-Api-Key` header. No other host gets the secret, and `--connect` is not needed. Name a
+--- in an `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header. No other host gets the secret, and `--connect` is not needed. Name a
 --- host that does not show the credentials it is sent. The relay hides a whole secret in a reply, not a part of one.
 ---
 --- All requests to HOST go this way, even when `--connect HOST:443` is given. They are HTTP/1.1, downloads do not

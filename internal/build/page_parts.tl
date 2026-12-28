@@ -186,12 +186,17 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
     later = place_all(later)
   end
 
-  local index = Json.encode({ size = #database, page = PAGE, per = PER, start = start, first = first, sha256 = Hash.hex_sha256(database) })!
+  -- The pages past these follow in the order of the file, so the index does not name them.
+  local named_pages: mut {integer} = {}
+  for i, page in ipairs(first) do
+    named_pages[i] = page
+  end
   local count = #database // PAGE
   for page = 0, count - 1 do
     if placed[page] ~= true then first[#first + 1] = page end
   end
-  local files: mut {string:string} = { ["index.json"] = index }
+  local files: mut {string:string} = {}
+  local digests: mut {string} = {}
   local parts = 0
   for from = 1, count, PER do
     local pages: mut {string} = {}
@@ -199,9 +204,13 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
       local at = first[i]! * PAGE
       pages[#pages + 1] = database:sub(at + 1, at + PAGE)
     end
-    files[("%d.wasm"):format(parts)] = table.concat(pages)
+    local part = table.concat(pages)
+    files[("%d.wasm"):format(parts)] = part
+    digests[#digests + 1] = Hash.hex_sha256(part)
     parts = parts + 1
   end
+  files["index.json"] = Json.encode({ size = #database, page = PAGE, per = PER, start = start, first = named_pages, sha256 = Hash.hex_sha256(database),
+    digests = digests })!
   return { files = files, parts = parts, start = start }, ""
 end
 

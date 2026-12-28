@@ -8,10 +8,6 @@
 --- The probe of whether a worker can be sandboxed (`cosmic test --sandbox-probe <restriction>`, started once per run
 --- by [`internal.build.test_sandbox_probe`]'s `available`) is handled here too. Every `cosmic test` waits for it, and
 --- it needs only [`internal.build.test_hold`], whereas dispatch's `-e` would load the checker to type a chunk.
----
---- The node of a desktop in a browser tab (`cosmic desktop --node`, [`cmd.cosmic.tabos.main`]) is handled here too.
---- Its page starts it from cosmic's own database (cmd/cosmic/static/desktop/worker.js). The page waits for what
---- startup reads.
 
 --- Runs the command line and returns its exit code. `argv` is the
 --- command line, the verb at slot 1.
@@ -36,9 +32,6 @@ local function main(argv: {string}): integer
       return 1
     end
     return 0
-  end
-  if argv[1] == "desktop" and mode == "--node" and argv[3] == nil then
-    return require("cmd.cosmic.tabos.main")(argv)
   end
   return require("cmd.cosmic.dispatch").main(argv)
 end

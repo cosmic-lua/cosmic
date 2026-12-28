@@ -63,10 +63,6 @@ local FETCH <const> = "`cosmic fetch <url>` prints what a URL holds"
 local PROJECT <const> = "`cosmic docs project` builds a project, step by step"
 local RELEASE <const> = "`cosmic release get -o <file>` downloads the latest release"
 local VERSION <const> = "`cosmic --version` names this build"
---- Returns the hint for a desktop command.
-local function desktop(word: string): string
-  return "`cosmic desktop " .. word .. "` does this in the desktop"
-end
 
 verb_list.hints = {
   fmt = FIX, format = FIX,
@@ -77,18 +73,15 @@ verb_list.hints = {
   uuid = "`cosmic -e 'print(Rand.uuid())'` prints one",
   curl = FETCH, get = FETCH,
   init = PROJECT, new = PROJECT,
-  update = RELEASE .. "; in the desktop, `cosmic desktop update` loads the newest version", upgrade = RELEASE,
+  update = RELEASE, upgrade = RELEASE,
   licenses = "`cosmic bom licenses` prints the notices of this binary's components",
   clean = "`cosmic cache clean` removes the build directory and the shared caches",
-  status = desktop("status"), lock = desktop("lock"), unlock = desktop("unlock"), erase = desktop("erase"), download = desktop("download"),
-  hosts = desktop("hosts"), store = desktop("store"), feedback = desktop("feedback"), desktops = desktop("list"),
   key = "`cosmic agent key` keeps a model provider's key, or signs in to GitHub",
   ["-v"] = VERSION, ["-V"] = VERSION,
 }
 
 verb_list.loads = {
   repl = function(): verb_spec.Spec return require("cmd.cosmic.repl").spec end,
-  desktop = function(): verb_spec.Spec return require("cmd.cosmic.desktop").spec end,
   sh = function(): verb_spec.Spec return require("cmd.cosmic.sh").spec end,
   sandbox = function(): verb_spec.Spec return require("cmd.cosmic.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,

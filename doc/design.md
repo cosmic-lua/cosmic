@@ -246,6 +246,13 @@ loopback port. A stream is that connection's own descriptor, so waiting
 on it is a wait of the system, and its server notices when a reader
 ends.
 
+A client can give `cosmic machine` a person's API keys
+([`internal/cosmic/machine_keys.tl`]). The machine's programs reach
+https hosts through its proxy on the loopback. The program sends
+`key:HOST` in an authorization header, and the machine makes that
+request again with the key, as a sandbox's relay does for a `credential`
+grant.
+
 [`cosmic.watch`] waits for files to change, with one queue of the system
 ([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
 stream that the host fills. A mounted volume adds its files to the same
@@ -271,6 +278,15 @@ startup loads first ([`internal/build/page_parts.tl`]), and
 `PartedBytes` loads each part when SQLite reads a page from it. The
 order comes from the program's import graph rather than a profiling run,
 so packing never runs the program.
+
+With `--app`, the page also gets a service worker
+([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
+Each load asks the network for that list and the page, and takes each
+file from what the browser keeps under its digest, so it also works
+without a network. The program's index names the digest of each part, and
+a part is asked for with it, so the service worker never mixes parts of
+two versions. Over a slow network this is also
+the fastest reload, because no kept file is asked about.
 
 A page can also offer a virtual file whose bytes it generates on demand
 (`Host.offer`). Opening it opens a stream. An open, read, or write
@@ -355,7 +371,8 @@ trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
 random points and verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
-persist across a reload.
+persist across a reload, and where the app starts with its server
+stopped.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -2485,6 +2502,7 @@ with the status `proposed`.
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
+[`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
@@ -2575,6 +2593,7 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/machine_keys.tl`]: ../internal/cosmic/machine_keys.tl
 [`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
 [`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl

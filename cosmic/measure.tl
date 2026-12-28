@@ -28,7 +28,7 @@
 --- Measurements are written at most once a second, on the next measured call, and when the program ends. A program
 --- stopped by a signal may lose buffered measurements.
 ---
---- In `cosmic desktop`, each user program is measured from its start into the desktop's own measures
+--- In the desktop of use.cosmic.as, each user program is measured from its start into the desktop's own measures
 --- (`desk measure`).
 
 local Clock = require("cosmic.clock")
@@ -55,8 +55,7 @@ local record Keeper
   shut: function()
 end
 
---- Path a program writes its measurements to in a desktop, which reads them and stores them itself
---- (cmd/cosmic/static/desktop/program.js).
+--- Path a program writes its measurements to in a desktop, which reads them and stores them itself.
 local DESKTOP <const> = "/dev/measure"
 
 --- Returns a keeper that sends measurements to the host desktop as one JSON line per count and event.
