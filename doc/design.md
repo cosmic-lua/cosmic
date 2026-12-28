@@ -237,6 +237,15 @@ a volume, with SQLite's locks taken on a system file beside the volume's
 own. A program started by [`cosmic.child`] mounts its parent's volumes
 from an environment variable before its main module runs.
 
+A program can also serve the files of a directory itself
+([`cosmic.directory`]). They are mounted as a volume's are
+([`internal/cosmic/mounted_files.tl`]). Each call asks the serving
+program on a connection of its own
+([`internal/cosmic/served_files.tl`]): a unix socket, or in a page a
+loopback port. A stream is that connection's own descriptor, so waiting
+on it is a wait of the system, and its server notices when a reader
+ends.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
@@ -2295,7 +2304,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.stream`], [`cosmic.template`] and [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
+  [`cosmic.volume`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2477,6 +2487,7 @@ with the status `proposed`.
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
+[`cosmic.directory`]: ../cosmic/directory.tl
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
@@ -2543,6 +2554,8 @@ with the status `proposed`.
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`internal/build/wasm_program.tl`]: ../internal/build/wasm_program.tl
+[`internal/cosmic/mounted_files.tl`]: ../internal/cosmic/mounted_files.tl
+[`internal/cosmic/served_files.tl`]: ../internal/cosmic/served_files.tl
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

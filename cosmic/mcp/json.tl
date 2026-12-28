@@ -1,7 +1,7 @@
---- The JSON the protocol sends each record of [`cosmic.mcp`] as: a tool as `tools/list` lists it, a tool's result as
---- the server sends it for `tools/call` (a result's fields), and the rest, each a [`Json.Value`] for [`Json.encode`]. A program that
---- prints or keeps what a server sent writes it with these, as `cosmic mcp` does; [`cosmic.mcp.server`] sends the
---- same.
+--- Converts records from [`cosmic.mcp`] into the [`Json.Value`] form the protocol sends, ready for [`Json.encode`].
+--- This covers tools for `tools/list`, tool result fields for `tools/call`, and the other protocol records. Programs
+--- that print or save server responses use these functions, as `cosmic mcp` does, and [`cosmic.mcp.server`] sends the
+--- same format.
 ---
 ---     local tools = assert(session:tools())
 ---     print(assert(Json.encode(McpJson.list(tools, McpJson.tool))))

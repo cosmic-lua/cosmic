@@ -1,7 +1,5 @@
---- Who a request comes from by the certificate its client presented
---- over mutual TLS: a server whose `tls` asks clients for one
---- ([`cosmic.tls.CertsOptions.clients`]) verifies it in the handshake,
---- and the app reads it here.
+--- Client identity from the certificate a client presented over mutual TLS. When a server's `tls` asks for a client
+--- certificate ([`cosmic.tls.CertsOptions.clients`]), the handshake verifies it and the app reads it here.
 ---
 ---     local type Tls = require("cosmic.tls")
 ---     local Web = require("cosmic.web")
@@ -18,11 +16,9 @@
 ---       end) },
 ---     }
 ---
---- A certificate the handshake did not verify -- a server with
---- `required = false` serves such a client -- never appears here, and
---- [`Web.require_client_cert`] refuses it; nor is one that has expired
---- since, on a connection kept open. Behind a proxy that ends TLS itself
---- (`trusted_proxy`, Serve) no request has one, so every one is refused.
+--- Unverified certificates (from a server with `required = false`) and certificates that expired on a kept-open
+--- connection never appear here, and [`Web.require_client_cert`] refuses them. Behind a proxy that ends TLS itself
+--- (`trusted_proxy`, Serve), no request has a client certificate, so every request is refused.
 
 local Clock = require("cosmic.clock")
 local Response = require("cosmic.web.response")
@@ -32,9 +28,8 @@ local Types = require("cosmic.web.types")
 local record ClientCert
 end
 
---- The certificate `req`'s client presented, where the server verified
---- it and it is still valid; nil where it presented none, or one that
---- did not verify or has expired, or the request came in the clear.
+--- Returns the verified, unexpired client certificate for `req`. Returns nil if the request came in the clear, or if
+--- the client presented no certificate, an unverified one, or an expired one.
 function ClientCert.peer(req: Types.Request): Tls.Peer?
   local tls = req.raw.tls
   if tls == nil then return nil end

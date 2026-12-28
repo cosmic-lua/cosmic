@@ -38,6 +38,24 @@ local function test_a_child_has_the_volumes_and_the_directory_of_its_parent(tmp:
   assert(sys.chdir(before))
 end
 
+--- One that becomes another program ([`Proc.exec`]) leaves it both too, and the key of a volume that has one.
+local function test_what_a_child_becomes_has_the_volumes_and_the_directory(tmp: string)
+  local program = child(tmp)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local sealed <close> = assert(Volume.open(tmp .. "/sealed.db", { key = ("k"):rep(32) }))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.mkdirs(tmp .. "/v/d"))
+  assert(sealed:mount(tmp .. "/v/d/s"))
+  assert(Fs.symlink(program, tmp .. "/v/d/link"))
+  -- By a link of the volume that leads out of it, as one of the directory.
+  for _, path in ipairs({ program, "./link" }) do
+    local ran = assert(Child.run({ program, "become", path, "s/made" }, { cwd = tmp .. "/v/d", input = path, stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+    assert(ran.ok and Fs.read(tmp .. "/v/d/s/made") == path, tostring(ran.stdout) .. tostring(ran.stderr))
+  end
+  local refused = assert(Child.run({ program, "become", "./none", "s/made" }, { cwd = tmp .. "/v/d", stdin = "null", stdout = "null", stderr = "capture", timeout_ns = LONG }))
+  assert(not refused.ok and refused.stderr!:find("./none: No such file", 1, true) ~= nil, refused.stderr)
+end
+
 local function test_a_program_in_a_volume_runs(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))

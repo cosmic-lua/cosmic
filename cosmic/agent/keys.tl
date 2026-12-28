@@ -1,11 +1,12 @@
 --- @public
---- The API keys that `cosmic agent key` keeps, for the runs whose environment holds none. They are in agent-keys.json,
---- beside the agent's MCP config: a directory that the agent's tools are given by no grant ([`cosmic.agent.policy`]), and a
---- file that its user alone reads.
+--- API keys stored by `cosmic agent key` for runs whose environment does not set them. They live in agent-keys.json
+--- beside the agent's MCP config, in a directory not granted to the agent's tools ([`cosmic.agent.policy`]), readable
+--- only by the user.
 ---
---- A run reads them as it starts, and signs with each as if its variable were set ([`Keys.VARIABLES`]): the key goes to
---- its provider's API. The environment is not given it, so no program the run starts inherits it. With `--sandbox off` the
---- tools have the user's rights, and can read the file. A credential in the environment comes first.
+--- A run loads these keys at startup and uses each as if its environment variable were set ([`Keys.VARIABLES`]),
+--- sending it only to its provider's API. The keys are not placed in the environment, so child programs do not
+--- inherit them. With `--sandbox off`, tools run with the user's permissions and can read the file. Environment
+--- variables take precedence over stored keys.
 ---
 ---     local path = assert(Keys.path(Env.get))
 ---     assert(Keys.keep(path, "openai", "sk-..."))
@@ -19,11 +20,12 @@ local Json = require("cosmic.json")
 local sys = require("cosmic.sys")
 
 local record Keys
-  --- The variable that stands for each provider's key.
+  --- Environment variable name for each provider's key.
   VARIABLES: {string: string}
-  --- The providers, in the order one is picked in.
+  --- Providers, in default selection order.
   PROVIDERS: {string}
-  --- What the sign-in to GitHub is kept as ([`cosmic.agent.github_sign_in`]), which is no provider.
+  --- Key name under which GitHub sign-in credentials are stored ([`cosmic.agent.github_sign_in`]); not a model
+  --- provider.
   GITHUB: string
 end
 
@@ -32,7 +34,8 @@ Keys.VARIABLES = { anthropic = "ANTHROPIC_API_KEY", openai = "OPENAI_API_KEY", g
   openrouter = "OPENROUTER_API_KEY", github = "GITHUB_TOKEN" }
 Keys.GITHUB = "github"
 
---- Where the keys are, in the user's configuration directory as `env` reads it; nil where it names no home.
+--- Returns the path to the keys file in the user's configuration directory from `env`, or nil if `env` has no home
+--- directory.
 function Keys.path(env: function(string): string?): string?
   local base = env("XDG_CONFIG_HOME") or ""
   if base:sub(1, 1) ~= "/" then
@@ -43,8 +46,8 @@ function Keys.path(env: function(string): string?): string?
   return base .. "/cosmic/agent-keys.json"
 end
 
---- The keys in the file `path`, by provider: none where it is not there. Nil and why where it cannot be read, or others
---- can read it too.
+--- Returns the keys in `path` by provider, or an empty table if `path` does not exist. Fails if `path` cannot be read
+--- or others can read it.
 function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
   local keys: mut {string: string} = {}
   local status, why = Fs.status(path)
@@ -65,8 +68,8 @@ function Keys.read(path: string): (mut {string: string}) | (nil, Failure)
   return keys
 end
 
---- What is wrong with `key` as one of `provider`'s, or nil: each provider's keys begin in their own way, so that one
---- pasted for another provider, which would be sent to it, is refused.
+--- Returns a reason if `key` is not valid for `provider`, or nil. Each provider's keys have a distinct prefix, so a
+--- key pasted for the wrong provider is refused instead of sent to it.
 function Keys.fault(provider: string, key: string): string?
   if provider == "gemini" then
     if key:sub(1, 4) ~= "AIza" and key:sub(1, 3) ~= "AQ." then
@@ -83,11 +86,12 @@ function Keys.fault(provider: string, key: string): string?
   return nil
 end
 
---- How long a change waits for another process's: one that asks GitHub takes some seconds.
+--- How long a change waits for another process's lock: a change that contacts GitHub can take several seconds.
 local LOCK_MS <const> = 30000
 
---- Keeps as `provider`'s in the file `path` what `change` makes of the one kept now, and forgets it where that is "", which
---- stands for none. No other process changes the file meanwhile: a lock beside it is held.
+--- Updates `provider`'s key in `path` using `change`, which receives the current key (or "" if none). Stores the
+--- returned key, or removes it if `change` returns "". Holds a lock file beside `path` so no other process changes
+--- the file meanwhile.
 function Keys.change(path: string, provider: string, change: function(kept: string): (string) | (nil, Failure)):
     (true) | (nil, Failure)
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
@@ -112,20 +116,20 @@ function Keys.change(path: string, provider: string, change: function(kept: stri
   end
   local text, text_why = Json.encode(rows)
   if text == nil then return nil, text_why end
-  -- The file a link leads to, and not the link: a key forgotten is then gone.
+  -- Write the symlink's target, not the link itself, so a removed key is gone from the target file.
   local real, _ = Fs.absolute(path)
   return Fs.save(real or path, text .. "\n", 0x180)
 end
 
---- Keeps `key` as `provider`'s in the file `path`, or with none forgets the one there.
+--- Stores `key` for `provider` in `path`, or removes the stored key if `key` is nil.
 function Keys.keep(path: string, provider: string, key?: string): (true) | (nil, Failure)
   return Keys.change(path, provider, function(_: string): (string) | (nil, Failure)
     return key or ""
   end)
 end
 
---- The variables that stand for the keys in the file `path`, where `env` holds no credential of their provider. What the
---- one of GitHub's holds is what was kept, which [`GithubSignIn.fresh`] makes a token of.
+--- Returns environment variables for the keys in `path` whose provider has no credential in `env`. For GitHub, the
+--- value is the stored credential, which [`GithubSignIn.fresh`] turns into a token.
 function Keys.unset(path: string, env: function(string): string?): ({string: string}) | (nil, Failure)
   local keys, why = Keys.read(path)
   if keys == nil then return nil, why end

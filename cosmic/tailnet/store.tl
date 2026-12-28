@@ -1,17 +1,14 @@
---- Where a [`cosmic.tailnet`] node keeps what it must find again when
---- it starts once more: its machine key and its node key, the URL of the
---- control server it registered with, as Go's `tsnet` keeps them in its
---- `ipn.StateStore`. A store holds strings by name, and takes any name:
---- a node key that control has yet to register is kept under one of its own.
+--- Stores the state a [`cosmic.tailnet`] node persists across restarts: its machine key, its node key, and the
+--- control server URL it registered with, like Go's `tsnet` in `ipn.StateStore`. A store maps arbitrary string names
+--- to string values, so an unregistered node key can be kept under its own name.
 ---
 ---     local store = Store.dir("/var/lib/worker/tailnet")
 ---     assert(store:write("example", "kept"))
 ---     assert(store:read("example") == "kept")
 ---
---- [`Store.dir`] keeps every name in one JSON file of a directory, written
---- whole and in place of the last each time, readable by its owner alone:
---- it holds secret keys. [`Store.memory`] keeps them in the process,
---- for an ephemeral node, which registers afresh each time it starts.
+--- [`Store.dir`] saves all entries in one JSON file inside a directory, replacing the whole file on each write.
+--- Because it holds secret keys, only its owner can read it. [`Store.memory`] keeps state in memory for an ephemeral
+--- node that registers fresh on each start.
 --- @public
 
 local Failure = require("cosmic.failure")
@@ -19,21 +16,19 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local sys = require("cosmic.sys")
 
---- The file of a directory store, and its mode and its directory's
---- (0600 and 0700): it holds secret keys.
+--- Directory store filename and permissions (0600 for the file, 0700 for the directory) because the file holds secret
+--- keys.
 local STATE_FILE <const> = "tailnet.state"
 local FILE_MODE <const> = 0x180
 local DIR_MODE <const> = 0x1c0
 
 local record Store
-  --- What a node keeps its state in: strings by name. A program may give
-  --- its own (a database row, a secret manager) where it keeps no files.
+  --- State store mapping string names to string values. A program can provide its own (such as a database row or
+  --- secret manager) when it does not use files.
   interface State
-    --- The string kept under `name`; false where none is, nil and a
-    --- [`Failure`] where the store cannot be read.
+    --- Returns the string stored under `name`, false if absent, or nil and a [`Failure`] if the store cannot be read.
     read: function(State, name: string): (string | false) | (nil, Failure)
-    --- Keeps `value` under `name`, in place of what was there: true once
-    --- it is kept.
+    --- Stores `value` under `name`, replacing any existing value. Returns true once stored.
     write: function(State, name: string, value: string): (true) | (nil, Failure)
   end
 end
@@ -62,10 +57,8 @@ local class Dir is Store.State
   --- Internal: what the file held when last read or written; nil until read.
   mut values?: mut {string: string}
 
-  --- Internal: what the file holds, read once. The directory must be
-  --- this user's and closed to others ([`Fs.private_dir`]), and the file
-  --- this user's and closed to others too: keys another user could have
-  --- written, or could read, are refused.
+  --- Internal: loads and caches the file contents once. Both the directory ([`Fs.private_dir`]) and the file must
+  --- belong to this user and be closed to others; keys another user could read or write are refused.
   function load(self): (mut {string: string}) | (nil, Failure)
     local values = self.values
     if values ~= nil then return values end
@@ -132,9 +125,8 @@ local class Dir is Store.State
     end
     copy[name] = value
     local text = assert(Json.encode(copy))
-    -- The file holds secret keys: its owner's alone, from the moment it is made.
-    -- Saved, not only written: a loss of power never leaves a cut file in place of the
-    -- machine key, nor an older one once this returns.
+    -- Owner-only from creation because the file holds secret keys. Save durably so a power loss never leaves a
+    -- truncated machine key or an older version after this returns.
     local saved, why3 = Fs.save(self.path .. "/" .. STATE_FILE, text, FILE_MODE)
     if saved == nil then return nil, Failure.within(why3, "tailnet: the state") end
     values[name] = value
@@ -142,20 +134,17 @@ local class Dir is Store.State
   end
 end
 
---- A store in the directory `path`, made (mode 0700) on the first write:
---- its file is `tailnet.state` (mode 0600). Nothing is read until a
---- node reads it. A directory or file of another user's, or open to
---- others (a directory others may write, a file others may read), fails
---- each read and write. The directories above it are not checked: keep
---- it under one only its owner (or root) may change.
+--- Returns a store backed by `tailnet.state` (mode 0600) in `path`, which is created (mode 0700) on the first write.
+--- Nothing is read until a node reads from the store. Every read and write fails if the directory or file belongs to
+--- another user or is open to others (a directory others can write or a file others can read). Parent directories are
+--- not checked, so keep `path` under a directory that only its owner or root can modify.
 function Store.dir(path: string): Store.State
   if path == "" then error("tailnet: a store's directory path must not be empty", 2) end
   local dir: Dir = { path = path, values = nil }
   return dir
 end
 
---- A store held in the process alone, which a node forgets when the
---- process ends: an ephemeral node's.
+--- Returns an in-memory store for an ephemeral node; its state is lost when the process exits.
 function Store.memory(): Store.State
   local memory: Memory = { values = {} }
   return memory

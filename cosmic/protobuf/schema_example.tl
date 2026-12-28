@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.protobuf.schema`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.protobuf.schema`], shown by `cosmic docs` under the symbol each one demonstrates and
+--- run by `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Codec = require("cosmic.codec")
 local Protobuf = require("cosmic.protobuf")
@@ -76,9 +75,9 @@ function Example.decode()
   assert(person == nil and tostring(why) == "protobuf: Person.home.city (field 2): missing")
 end
 
---- A record with a field of [`Unknown`] keeps what it does not understand: a program that reads a message, changes
---- a field and writes it loses nothing of the rest. Here field 9 is one the record does not name, and 7 is no
---- `Role`; both are written back, and the record is changed with a spread.
+--- A record with an [`Unknown`] field keeps what it does not understand. A program that reads a message, changes a
+--- field and writes it back loses none of the rest. Here field 9 is unknown to the record, and 7 is not a `Role`.
+--- Both are written back, and the record is updated with a spread.
 function Example.Unknown()
   local enum Role
     "Reader"

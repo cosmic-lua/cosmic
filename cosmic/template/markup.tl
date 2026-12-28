@@ -1,148 +1,109 @@
---- A small HTML state machine over a template's literal text, which says
---- where each `{{slot}}` stands and so how its value must be escaped.
---- Private to [`cosmic.template`].
+--- A small HTML state machine over a template's literal text. It tracks where each `{{slot}}` stands and how its
+--- value must be escaped. Private to [`cosmic.template`].
 ---
---- It follows the tokenizer the HTML standard gives a browser (the
---- tag, attribute and comment states, and the raw text of `<script>` and
---- `<style>`), because a slot's escaping is right only in the place the
---- browser will read it, not the place the author meant. A place there is
---- no escaping for is a refusal, not a guess:
+--- It follows the browser's HTML tokenizer (the tag, attribute and comment states, and the raw text of `<script>` and
+--- `<style>`). A slot's escaping is right only in the place the browser reads it, not the place the author meant. Any
+--- place without safe escaping is refused, not guessed:
 ---
---- - after `<`, in a tag name, an attribute name, or between attributes
----   (a value there makes new markup);
+--- - after `<`, in a tag name, in an attribute name, or between attributes (a value there makes new markup);
 --- - an unquoted attribute value (a space ends it);
---- - a comment, `<!...>` and `<?...>` (a value there could end it);
---- - `<script>` and `<style>` text, until their end tag: no escaper for
----   their languages is held to a standard here yet;
---- - an attribute that is code or a URL list: any attribute whose name
----   begins with `on` (handlers), `style`, `srcdoc`, `srcset`, `imagesrcset`,
----   `ping`,
----   `content` of a `<meta>` that has `http-equiv` (anywhere in the
----   tag), and every attribute of the SVG animation elements (`set`,
----   `animate`, `animateMotion`, `animateTransform`: they can animate
----   `href` to `javascript:`), and what the template's dialects refuse
----   ([`cosmic.template.dialect`]): always `hx-on*`, `hx-vars` and
----   `hx-ws`, and `hx-trigger` (whose filter htmx runs as script),
----   `hx-vals`, `hx-headers` and `hx-request` (JSON it may run) unless the template says `{{use
----   htmx}}`, all with or without a `data-` prefix. Other attributes that
----   frameworks read as code (`x-on:`, `v-on:`, `@click`, `ng-*`) are not
----   recognised: they are plain attributes here, and a slot in one is the
----   author's to keep out;
---- - `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>`, `<noscript>` and
----   `<plaintext>` text, which browsers read as raw text (`noscript`
----   when scripting is on);
---- - every attribute of `<script>` but its `src`, `nonce` and
----   `integrity`, and the `charset` of a `<meta>`;
---- - a URL attribute (`href`, `src`, ...) of a tag that makes the page
----   run or load what the URL names (`object`, `embed`, `base`, `use`),
----   or one after text that does not fix where the URL goes (see below).
----   The `src` of a `<script>` and the `href` of a `<link>` take a slot
----   only as the whole value, and only a `SafeResourceUrl`
----   (`url_trusted`), which [`Html.trust_resource_url`] alone makes: the
----   program vouches for what the page loads, and a `SafeUrl` made from
----   data by an allowlist does not stand in for it.
+--- - a comment, `<!...>` or `<?...>` (a value there could end it);
+--- - `<script>` and `<style>` text, until their end tag (no escaper for their languages is held to a standard here
+---   yet);
+--- - an attribute that holds code or a URL list: any attribute starting with `on` (handlers), `style`, `srcdoc`,
+---   `srcset`, `imagesrcset`, `ping`, `content` of a `<meta>` with `http-equiv` anywhere in the tag, and every
+---   attribute of the SVG animation elements (`set`, `animate`, `animateMotion`, `animateTransform`, which can
+---   animate `href` to `javascript:`). Dialects also refuse attributes ([`cosmic.template.dialect`]): always
+---   `hx-on*`, `hx-vars` and `hx-ws`, plus `hx-trigger` (whose filter htmx runs as script), `hx-vals`, `hx-headers`
+---   and `hx-request` (JSON htmx may run) unless the template says `{{use htmx}}`, all with or without a `data-`
+---   prefix. Other attributes that frameworks read as code (`x-on:`, `v-on:`, `@click`, `ng-*`) are not recognized;
+---   they are plain attributes here, so the author must keep slots out of them;
+--- - `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>`, `<noscript>` and `<plaintext>` text, which browsers read as raw
+---   text (`noscript` when scripting is on);
+--- - every attribute of `<script>` except `src`, `nonce` and `integrity`, and the `charset` of a `<meta>`;
+--- - a URL attribute (`href`, `src`, ...) of a tag that makes the page run or load what the URL names (`object`,
+---   `embed`, `base`, `use`), or one after text that does not fix where the URL goes (see below). The `src` of
+---   `<script>` and the `href` of `<link>` take a slot only as the whole value, and only as a `SafeResourceUrl`
+---   (`url_trusted`), which only [`Html.trust_resource_url`] makes. The program vouches for what the page loads; a
+---   `SafeUrl` made from data by an allowlist does not stand in for it.
 ---
---- The state is the tokenizer's in full, carried over every action: text
---- fed in runs is read as it would be whole, whether an action that emits
---- nothing splits it (`</text{{if .a}}{{end}}area>`) or a string action
---- is one of the runs (`</text{{"area>"}}`), so an end tag, a comment or
---- a script's escape states cut short between runs are completed by the
+--- The tracker carries the full tokenizer state across every action. Text fed in runs is read as if it were whole,
+--- whether an action that emits nothing splits it (`</text{{if .a}}{{end}}area>`) or a string action supplies a run
+--- (`</text{{"area>"}}`). An end tag, a comment or a script's escape states cut short in one run are completed by the
 --- run after.
 ---
---- A slot in a template's end must leave it in plain text: see `ending`.
+--- A template must end in plain text: see `ending`.
 ---
---- What is left is a slot in text; in `<textarea>` and `<title>`, whose
---- text ends at their end tag, which takes a string or a number and never
---- markup; in a quoted attribute value (where an attribute a dialect
---- classifies has its class's slot: a request URL that must be local, the
---- whole value as JSON or a trigger, or an identifier or a string in a
---- selector, or the whole of one, see `ident` and `quote`); in a
---- quoted URL attribute value after literal text that fixes where the URL goes (a part, below); and
---- in a quoted URL attribute value that the slot begins, when the literal
---- text after it, up to the
---- first `/`, `?` or `#`, has no `:` or `&` (which could complete a scheme:
---- `href="{{.p}}:alert(1)"`, `{{.p}}&colon;alert(1)`), and does not begin
---- with `/` or `\` (which, after a value of `/`, would make `//host`, the
---- protocol-relative URL [`Html.href`] refuses; a tab, line feed or carriage
---- return before it is dropped by a URL parser and does not count).
+--- The allowed slot places are:
 ---
---- Foreign content (`<svg>`, `<math>`) is followed only as far as the
---- elements in them, their attributes and plain text, on a stack of the
---- elements open. Anything else the browser could read by other rules
---- makes the place murky, for good (every later slot in the template is
---- refused), because the tracker cannot tell where the browser comes out
---- of it: `<!--`, `<![CDATA[`, any `<!` or `<?`; a tag that takes the
---- parser out of foreign content (`<p>`, `<div>`, `<br>`, `<table>`, `<font
---- size=1>`, ...); a tag the browser reads HTML in (`<foreignObject>`,
---- `<desc>`, `<title>`, `<annotation-xml>`, `<mi>`, ...); an end tag that
---- is not the innermost open element's (`</g>` after `<svg><a>`); an
---- `<svg>`, `<math>` or `<template>` in a `<select>`; and the text of a `<script>`,
---- `<style>`, `<textarea>` or `<title>` in foreign content when it holds a
---- `<`, and `<noscript>` text that a browser with scripting off, which reads
---- it as markup, leaves outside plain text (`<noscript><style></noscript>`,
---- `<noscript><p title="</noscript>`). So does a start tag of
---- raw text or RCDATA in a `<select>` other than `<script>` and
---- `<textarea>`, or after a `<frameset>` other than `<noframes>`: a parser
---- in the classic "in select" or "in frameset" mode ignores it and reads
---- the markup in its text as tags, where a newer one opens the element
---- (`<select><title><option onclick="{{.x}}">`). A tag that carries a
---- `/` across a block boundary (`<svg {{if .a}}/{{end}}>`) is a place of
---- its own, so the arms of a block that differ in it are refused.
+--- - plain text;
+--- - `<textarea>` and `<title>` text, which ends at their end tag and takes only a string or a number, never markup;
+--- - a quoted attribute value. An attribute that a dialect classifies gets its class's slot: a request URL that must
+---   be local, the whole value as JSON or a trigger, an identifier or a string in a selector, or a whole selector
+---   (see `ident` and `quote`);
+--- - a quoted URL attribute value after literal text that fixes where the URL goes (a part; see below);
+--- - a quoted URL attribute value that the slot begins, if the literal text after the slot meets two rules. First, up
+---   to the first `/`, `?` or `#`, it must have no `:` or `&` (which could complete a scheme:
+---   `href="{{.p}}:alert(1)"`, `{{.p}}&colon;alert(1)`). Second, it must not begin with `/` or `\`, ignoring any
+---   leading tab, line feed or carriage return that a URL parser drops (after a slot value of `/`, that would make
+---   `//host`, the protocol-relative URL [`Html.href`] refuses).
 ---
---- The arms of a block may leave a tag at different boundaries between its
---- attributes, as one that adds a whole attribute does
---- (`<input{{if .a}} checked{{end}} name=n>`, `<input {{if .a}}checked {{end}}name=n>`).
---- The place is then each of them, and the text after the block is read in
---- each until they agree, at a byte that begins a new attribute or ends the
---- tag. Text that carries a name or value on in one of them, or gives an
---- attribute a value (`<input{{if .a}} checked{{end}}=x>`,
---- `<input {{if .a}}chec{{end}}ked>`), is refused, as is a slot or the end of
---- the template before they agree. So is a block whose arms end apart in a
---- tag where text carried a name or unquoted value on, or gave an attribute
---- a value, across an action (`<input a{{if .b}}c d{{end}}>`): an arm may have
---- ended the attribute the block cut or not.
---- A slot in RCDATA is escaped as text and takes no markup, which is safe
---- in either reading, except after a `<` or a partial end tag (`</tex`) in
---- it, where the slot could complete the end tag and the place after it is
---- not RCDATA: that is refused. `<svg>`, `<g>`, `<a href="{{.u}}">`, `<text>{{.x}}`
---- and a slot after a cleanly closed `</svg>` are not murky.
+--- Foreign content (`<svg>`, `<math>`) is tracked on a stack of open elements, only as far as its elements,
+--- attributes and plain text. Anything else that a browser could read by other rules makes the state murky for good,
+--- refusing every later slot in the template, because the tracker cannot tell where the browser comes out of it:
 ---
---- A URL attribute is `href`, `src`, `action`, `formaction`, `cite`,
---- `data`, `poster`, `background`, `manifest`, `longdesc`, `codebase`,
---- `profile`, `icon`, `lowsrc`, `dynsrc`, `classid`, `archive` and
---- `xlink:href`, and the ones a dialect says take a URL (`hx-get`, ...):
---- each takes one URL. A slot that begins the value is
---- taken as a whole URL (the escaper decides whether it may be a link).
---- Any other is a part: one path segment, query name or value, or fragment,
---- which [`html.url_part`] escapes to unreserved bytes and `%XX`, so it holds
---- no `:`, `/`, `\`, `?`, `#`, `&`, `=`, `@` or quote. It needs no allowlist,
---- because the literal text before it has fixed the URL's scheme and host,
---- and the tracker holds the text to that (`judge`). The text must be:
+--- - `<!--`, `<![CDATA[`, or any `<!` or `<?`;
+--- - a tag that takes the parser out of foreign content (`<p>`, `<div>`, `<br>`, `<table>`, `<font size=1>`, ...);
+--- - a tag where the browser reads HTML (`<foreignObject>`, `<desc>`, `<title>`, `<annotation-xml>`, `<mi>`, ...);
+--- - an end tag that is not the innermost open element's (`</g>` after `<svg><a>`);
+--- - an `<svg>`, `<math>` or `<template>` in a `<select>`;
+--- - `<script>`, `<style>`, `<textarea>` or `<title>` text in foreign content that holds a `<`;
+--- - `<noscript>` text that leaves a browser with scripting off (which reads it as markup) outside plain text
+---   (`<noscript><style></noscript>`, `<noscript><p title="</noscript>`);
+--- - a raw-text or RCDATA start tag in a `<select>` other than `<script>` and `<textarea>`, or after a `<frameset>`
+---   other than `<noframes>`. A parser in the classic "in select" or "in frameset" mode ignores it and reads the
+---   markup in its text as tags, while a newer parser opens the element (`<select><title><option onclick="{{.x}}">`).
 ---
---- - a leading `/`, `.`, `?` or `#` (`//` and `\` pairs begin a host, so
----   `//h/` is needed before a part);
---- - `http:`, `https:` or `mailto:`, and for the first two a host and then
----   a `/`, `?` or `#`;
+--- A tag that carries a `/` across a block boundary (`<svg {{if .a}}/{{end}}>`) is a place of its own, so a block
+--- whose arms differ in it is refused.
+---
+--- The arms of a block may leave a tag at different boundaries between its attributes, as a block that adds a whole
+--- attribute does (`<input{{if .a}} checked{{end}} name=n>`, `<input {{if .a}}checked {{end}}name=n>`). The tracker
+--- then follows each boundary until they agree at a byte that begins a new attribute or ends the tag. Before they
+--- agree, the tracker refuses a slot, the end of the template, or text that continues a name or value or gives an
+--- attribute a value in one of them (`<input{{if .a}} checked{{end}}=x>`, `<input {{if .a}}chec{{end}}ked>`). It also
+--- refuses a block whose arms end apart in a tag where text continued a name or unquoted value, or gave an attribute
+--- a value, across an action (`<input a{{if .b}}c d{{end}}>`), because an arm may or may not have ended the cut
+--- attribute.
+---
+--- A slot in RCDATA is escaped as text and takes no markup, which is safe in either reading. A slot after a `<` or a
+--- partial end tag (`</tex`) in RCDATA is refused, because it could complete the end tag and leave RCDATA. `<svg>`,
+--- `<g>`, `<a href="{{.u}}">`, `<text>{{.x}}` and a slot after a cleanly closed `</svg>` are not murky.
+---
+--- A URL attribute is `href`, `src`, `action`, `formaction`, `cite`, `data`, `poster`, `background`, `manifest`,
+--- `longdesc`, `codebase`, `profile`, `icon`, `lowsrc`, `dynsrc`, `classid`, `archive`, `xlink:href`, or an attribute
+--- a dialect marks as a URL (`hx-get`, ...). Each takes one URL. A slot that begins the value is a whole URL, and the
+--- escaper decides whether it may be a link. Any later slot is a part: one path segment, query name or value, or
+--- fragment. [`html.url_part`] escapes a part to unreserved bytes and `%XX`, so it holds no `:`, `/`, `\`, `?`, `#`,
+--- `&`, `=`, `@` or quote. A part needs no allowlist, because the literal text before it fixes the URL's scheme and
+--- host (`judge`). That text must be:
+---
+--- - a leading `/`, `.`, `?` or `#` (`//` and `\` pairs begin a host, so `//h/` is needed before a part);
+--- - `http:`, `https:` or `mailto:`, and for the first two a host and then a `/`, `?` or `#`;
 --- - a relative path that has reached a `/`, `?` or `#`;
---- - or a whole-URL slot, which `href` has judged, and then a `?` or `#`
----   before a part (a bare origin as the slot's value would make the part
----   its host).
+--- - or a whole-URL slot, judged by `href`, followed by a `?` or `#` before a part (a bare origin as the slot's value
+---   would make the part its host).
 ---
---- Text that has not reached one of those leaves the slot refused: `java`,
---- a space and a word, an `&` before the first `/`, `?` or `#` (which could
---- spell a `:`), `javascript:`, `data:`, `https://`, `https://host`. A value
---- may begin in several ways across the arms of a block, and the slot must
---- be right after each. A part is also refused when the
---- segment so far (text since the last `/`, `\`, `?` or `#`, across earlier
---- slots) is only dots and `%2e` escapes, or ends in a `%` and up to one hex
---- digit: with an empty value, or the rest of an escape, the text and the
---- part could be a `..` or `%2e` segment, which a browser climbs by
---- ([`html.url_part`] escapes a whole `.` or `..` itself, but cannot see
---- the template's text). A part may be empty, so the text
---- after a whole-URL slot and a part is judged as if it followed the slot
---- alone. Any `&` in the text before the first `?` or `#` refuses a part
---- slot after it: the browser decodes character references (`&sol;`, `&#47;`,
---- `&#46;`, `&Tab;`) before it parses the URL, and the tracker does not.
+--- Text that has not reached one of those leaves the slot refused: `java`, a space and a word, an `&` before the
+--- first `/`, `?` or `#` (which could spell a `:`), `javascript:`, `data:`, `https://`, `https://host`. A value may
+--- begin in several ways across the arms of a block, and the slot must be valid after each. A part is also refused
+--- when the segment so far (text since the last `/`, `\`, `?` or `#`, across earlier slots) is only dots and `%2e`
+--- escapes, or ends in `%` and up to one hex digit. With an empty value or the rest of an escape, the text and the
+--- part could form a `..` or `%2e` segment, which a browser traverses ([`html.url_part`] escapes a whole `.` or `..`
+--- itself, but cannot see the template's text). A part may be empty, so the text after a whole-URL slot and a part is
+--- judged as if it followed the slot alone. Any `&` in the text before the first `?` or `#` refuses a later part
+--- slot. The browser decodes character references (`&sol;`, `&#47;`, `&#46;`, `&Tab;`) before it parses the URL, and
+--- the tracker does not.
 
 local dialect = require("cosmic.template.dialect")
 local types = require("cosmic.template.types")
@@ -175,10 +136,9 @@ local record Markup
     "value_unq"
   end
 
-  --- A place in the markup: the phase, and while in a tag or the text of
-  --- a raw text element, the tag (lower case), the attribute in it,
-  --- whether it is an end tag, and whether a quoted value has had nothing
-  --- but whitespace so far.
+  --- A place in the markup: the phase, plus state for a tag or the text of a raw text element. That state holds the
+  --- tag (lower case), the attribute, whether it is an end tag, and whether a quoted value has had only whitespace so
+  --- far.
   record Place
     --- The tokenizer's state, which decides what a slot may be.
     mut phase: Phase
@@ -195,24 +155,21 @@ local record Markup
     --- The `<svg>` and `<math>` open, and the elements inside them that
     --- the browser reads HTML in, innermost last, each name after a space.
     mut stack: string
-    --- Set when the browser may read what follows by rules this tracker
-    --- does not follow, so every later slot is refused: raw text or
-    --- RCDATA inside `<svg>` or `<math>` that holds a `<`, `<noscript>`
-    --- text that a browser with scripting off leaves outside plain text
-    --- (see `off`), most raw text or RCDATA in `<select>` or after
-    --- `<frameset>`.
+    --- Set when the browser may read what follows by rules this tracker does not follow, so every later slot is
+    --- refused. That covers raw text or RCDATA inside `<svg>` or `<math>` that holds a `<`, `<noscript>` text that a
+    --- browser with scripting off leaves outside plain text (see `off`), and most raw text or RCDATA in `<select>` or
+    --- after `<frameset>`.
     mut murky: boolean
-    --- Whether a `<select>` is open in HTML, where an `<svg>`, a `<template>`
-    --- and most raw text or RCDATA tags make the place murky, and text
-    --- takes no markup (`ftext`).
+    --- Whether a `<select>` is open in HTML. Inside `<select>`, an `<svg>`, a `<template>` and most raw text or
+    --- RCDATA tags make the place murky, and text takes no markup (`ftext`).
     mut select: boolean
     --- Whether a `<frameset>` has started in HTML. A parser in frameset
     --- stays there to the end of the document and ignores most tags.
     mut frameset: boolean
     --- Whether the `<font>` being read has `color`, `face` or `size`.
     mut fontattr: boolean
-    --- Whether the last byte read was the `/` of a tag, which a `>` at the
-    --- start of the next run of text then closes as self-closing.
+    --- Whether the last byte read was the `/` of a tag. A `>` at the start of the next run of text then closes the
+    --- tag as self-closing.
     mut slash: boolean
     --- Whether the literal text since a URL slot, in the same value, has
     --- not yet reached a `/`, `?` or `#`.
@@ -225,48 +182,38 @@ local record Markup
     --- Set when the first such text began with `/` or `\`: a slot value of
     --- `/` and that text would make `//host`.
     mut rooted: boolean
-    --- In a URL attribute's value, the literal text so far that has not yet
-    --- fixed the URL's scheme (see `pinned`): one text per way the value may
-    --- have begun, joined by NUL, with tab, line feed and carriage return
-    --- (which a URL parser drops) removed. "" before any text.
+    --- In a URL attribute's value, the literal text so far that has not yet fixed the URL's scheme (see `pinned`). It
+    --- holds one text per way the value may have begun, joined by NUL, with tab, line feed and carriage return (which
+    --- a URL parser drops) removed. "" before any text.
     mut lead: string
-    --- Whether the value's literal text, or a whole-URL slot, has fixed the
-    --- URL's scheme and left the position of the next byte in the path, query
-    --- or fragment, which is where a part slot may stand (see `judge`). `lead`
-    --- is then empty and unused.
+    --- Whether the value's literal text or a whole-URL slot has fixed the URL's scheme and left the next byte in the
+    --- path, query or fragment. A part slot may stand there (see `judge`), and `lead` is then empty and unused.
     mut pinned: boolean
-    --- The URL path segment being read in a URL attribute's value, one
-    --- text per way it may have gone, joined by NUL, kept only while it is a
-    --- start of a dot segment: up to two dots, each `.` or `%2e` (read as
-    --- `.`), then at most a `%` or `%2`, with text since the last `/`, `\`,
-    --- `?` or `#`, across slots (a part may be empty), tab, line feed and
-    --- carriage return aside. "!" is a segment that cannot be one, "" an
-    --- empty one. A part slot after a dot segment's start could make a `..`
-    --- or a `%2e` escape with its value (`/.` and a part `.`, `/%` and `2e`).
+    --- The URL path segment being read in a URL attribute's value, with one text per way it may have gone, joined by
+    --- NUL. It is kept only while it starts a dot segment: up to two dots, each `.` or `%2e` (read as `.`), then at
+    --- most a `%` or `%2`. It tracks text since the last `/`, `\`, `?` or `#`, across slots (a part may be empty),
+    --- ignoring tab, line feed and carriage return. "!" is a segment that cannot be a dot segment, and "" is an empty
+    --- one. A part slot after a dot segment's start could make a `..` or a `%2e` escape with its value (`/.` and a
+    --- part `.`, `/%` and `2e`).
     mut seg: string
     --- Whether the value's literal text has reached a `?` or `#`, where
     --- the query or fragment begins.
     mut query: boolean
-    --- Set when the literal text before that held an `&`, which a browser
-    --- reads as a character reference (`&sol;` is a `/`, `&#46;` a `.`)
-    --- before it parses the URL, in a place the tracker reads as the path.
+    --- Set when the literal text before a `?` or `#` held an `&` in a place the tracker reads as the path. A browser
+    --- reads `&` as a character reference (`&sol;` is a `/`, `&#46;` a `.`) before it parses the URL.
     mut amp: boolean
-    --- Set after a whole-URL slot until literal text reaches a `?` or `#`:
-    --- the slot's value may be a bare origin (`https://host`) or `http:`, so
-    --- a part right after it could be the host or the path's first byte.
+    --- Set after a whole-URL slot until literal text reaches a `?` or `#`. The slot's value may be a bare origin
+    --- (`https://host`) or `http:`, so a part right after it could be the host or the path's first byte.
     mut wait: boolean
-    --- In a value of an attribute a dialect gives the class `selector`,
-    --- whether the literal text and slots so far end in the middle of an
-    --- identifier after a `#` or `.`, where a selector slot may stand.
+    --- In an attribute a dialect gives the class `selector`, whether the literal text and slots so far end inside an
+    --- identifier after a `#` or `.`. A selector slot may stand there.
     mut ident: boolean
-    --- In such a value, the quote (`'` or `"`) of the CSS string the literal
-    --- text so far ends in, where a selector slot may stand too; "" outside
-    --- one; and `unknown`, for the rest of the value, once the tracker cannot
-    --- say (see [`css_text`]).
+    --- In such a value, the quote (`'` or `"`) of the CSS string the literal text so far ends in, where a selector
+    --- slot may stand too. It is "" outside a CSS string, and `unknown` for the rest of the value once the tracker
+    --- cannot say (see [`css_text`]).
     mut quote: string
-    --- In such a value, whether literal text ended inside a CSS escape or
-    --- a character reference that text after it could finish: no slot
-    --- may stand in the rest of the value.
+    --- In such a value, whether literal text ended inside a CSS escape or a character reference that later text could
+    --- finish. No slot may stand in the rest of the value.
     mut stuck: boolean
     --- After a slot that is the whole value (`json`, `selector_whole`,
     --- `trigger`, `url_trusted`): set until the value ends.
@@ -289,86 +236,70 @@ local record Markup
     mut late_line: integer
     --- Its column.
     mut late_col: integer
-    --- In the text of a raw text or RCDATA element, the longest end of its
-    --- text that the next run could complete into something read here: a
-    --- start of `</tag` (`<`, `</`, `</tex`); in `<script>` also `<scr`, `-`,
-    --- `--`. The next run,
-    --- after a block that emits nothing or a string action, is read after
-    --- it, and a slot after it could complete the tag.
+    --- In the text of a raw text or RCDATA element, the longest end of its text that the next run could complete into
+    --- something read here. That is a start of `</tag` (`<`, `</`, `</tex`), and in `<script>` also `<scr`, `-` or
+    --- `--`. The next run, after a block that emits nothing or a string action, is read after it, and a slot after it
+    --- could complete the tag.
     mut raw_tail: string
-    --- In the text of a `<script>`, whether a `<!--` has opened (and no `-->`
-    --- has closed) the escaped state, in which a `<script` opens a nested
-    --- script whose `</script>` does not end the element.
+    --- In the text of a `<script>`, whether a `<!--` has opened (and no `-->` has closed) the escaped state. In that
+    --- state, a `<script` opens a nested script whose `</script>` does not end the element.
     mut escaped: boolean
     --- Whether that nested script is open.
     mut double: boolean
-    --- Whether a name or an unquoted value in this tag went on, or an
-    --- attribute took a value, across an action (`<input a{{if .b}}c{{end}}>`,
-    --- `<input a{{if .b}}=c{{end}}>`), which a block's arms may then have done
-    --- in ways their places do not show: such a tag is never left apart
-    --- (see `apart`).
+    --- Whether a name or an unquoted value in this tag continued, or an attribute took a value, across an action
+    --- (`<input a{{if .b}}c{{end}}>`, `<input a{{if .b}}=c{{end}}>`). A block's arms may do this in ways their places
+    --- do not show, so such a tag is never left apart (see `apart`).
     mut split: boolean
-    --- In the text of a `<noscript>`, where a browser with scripting off,
-    --- which reads that text as markup, is in it so far, from the end of
-    --- the `<noscript>` start tag; nil elsewhere. At
-    --- its `</noscript>` the place is murky unless this one is in plain text
-    --- (see [`noscript_clean`]).
+    --- In the text of a `<noscript>`, the place of a browser with scripting off (which reads that text as markup)
+    --- from the end of the `<noscript>` start tag. It is nil elsewhere. At `</noscript>`, the place is murky unless
+    --- `off` is in plain text (see [`noscript_clean`]).
     mut off?: Place
-    --- The other places this one may be, where the arms of a block left
-    --- one tag at different attribute boundaries (`<input{{if .a}} checked{{end}}`):
-    --- each as its phase, a `:` and its attribute (empty where the phase
-    --- does not read one), sorted and joined by spaces; "" for none. They
-    --- share every other field with this place. The text after the block
-    --- is read in each until they agree (see `settle`).
+    --- The other places this place may be, where the arms of a block left one tag at different attribute boundaries
+    --- (`<input{{if .a}} checked{{end}}`). Each entry is its phase, a `:`, and its attribute (empty where the phase
+    --- does not read one), sorted and joined by spaces, or "" for none. They share every other field with this place.
+    --- The text after the block is read in each until they agree (see `settle`).
     mut alts: string
   end
 
-  --- A new place: the start of the template, in text, whose attributes are
-  --- read by the rules of `attributes`.
+  --- Returns a new place at the start of the template, in text, whose attributes follow the rules of `attributes`.
   start: function(attributes: dialect.Table): Place
 
-  --- A copy of a place.
+  --- Returns a copy of `p`.
   copy: function(p: Place): Place
 
-  --- A string that two places give alike only when every field of the two
-  --- is alike.
+  --- Returns a string that matches for two places only when every field of the two matches.
   key: function(p: Place): string
 
-  --- Whether two places are the same one, or are in one tag at boundaries
-  --- between its attributes, which `join` holds as one place until the
-  --- text after them decides.
+  --- Returns whether `a` and `b` are the same place, or are in one tag at boundaries between its attributes. `join`
+  --- holds such places as one until the text after them decides.
   same: function(a: Place, b: Place): boolean
 
-  --- Moves a place over literal template text, whose first byte stands at
-  --- `line` and `col`: where the text reads differently in the places it
-  --- may be, `late` says so, at the byte where it does.
+  --- Moves `p` over literal template `text`, whose first byte stands at `line` and `col`. Where the text reads
+  --- differently in the places `p` may be, `late` says so at the byte where it does.
   feed: function(p: Place, text: string, line: integer, col: integer)
 
-  --- What a slot at a place is, or why there is none. In an attribute a
-  --- dialect classifies it is what the class says.
+  --- Returns what a slot at `p` is, or nil and why there is none. In an attribute a dialect classifies, it returns
+  --- what the class says.
   slot: function(p: Place): types.Slot?, string
 
-  --- Marks that a slot of kind `ctx` was written at a place, at a line and
-  --- column: a URL value must begin with its slot, and the literal text
-  --- after one is watched.
+  --- Marks that a slot of kind `ctx` was written at `p`, at `line` and `col`. A URL value must begin with its slot,
+  --- and the literal text after one is watched.
   wrote: function(p: Place, ctx: types.Slot, line: integer, col: integer)
 
-  --- Why a template that ends at this place may not be spliced into
-  --- markup (a `SafeHtml` goes into another template's text slot as it is),
-  --- or "" when it ends in plain text.
+  --- Returns why a template that ends at `p` may not be spliced into markup, or "" when it ends in plain text. A
+  --- `SafeHtml` goes into another template's text slot as it is.
   ending: function(p: Place): string
 
-  --- How two places that `same` found different differ in the text of a raw
-  --- text or RCDATA element, or "" when they differ otherwise.
+  --- Returns how `a` and `b` (which `same` found different) differ in the text of a raw text or RCDATA element, or ""
+  --- when they differ otherwise.
   differ: function(a: Place, b: Place): string
 
-  --- Why text may not follow the slot that is the whole of the value the
-  --- place is in: a safe value of the attribute's own type.
+  --- Returns why text may not follow the slot that is the whole of the value `p` is in: a safe value of the
+  --- attribute's own type.
   sole_trouble: function(p: Place): string
 
-  --- Folds the place `b`, which `same` found the same as `a`, into `a`: a
-  --- value is fresh only if it is in both, a URL slot or a pending
-  --- `<meta>` slot in either is kept, and `a` may be any place either may.
+  --- Folds `b` (which `same` found the same as `a`) into `a`. A value is fresh only if it is in both, a URL slot or a
+  --- pending `<meta>` slot in either is kept, and `a` may be any place either may.
   join: function(a: Place, b: Place)
 end
 
@@ -383,16 +314,13 @@ local URL_ATTRS <const>: {string: boolean} = {
   ["xlink:href"] = true,
 }
 
--- Attributes Go's html/template treats as URLs that are plain attributes
--- here, on purpose: `usemap` (a fragment naming a map), `xmlns` and
--- `xmlns:*` (namespaces, which an HTML parser ignores), and any `data-*` or
--- custom attribute whose name merely contains `src`, `uri` or `url`.
--- Browsers do not navigate or load on them; script that reads a `data-*`
+-- Attributes Go's html/template treats as URLs that are plain attributes here on purpose: `usemap` (a fragment naming
+-- a map), `xmlns` and `xmlns:*` (namespaces, which an HTML parser ignores), and any `data-*` or custom attribute
+-- whose name contains `src`, `uri` or `url`. Browsers do not navigate or load on them. Script that reads a `data-*`
 -- attribute owns what it does with the value, as it does for `hx-*`.
 
---- What is wrong with text after a slot that must be the whole value `p` is
---- in: a JSON slot, a selector's or a trigger's, or the SafeResourceUrl of a
---- `<script src>` or a `<link href>`.
+--- Returns the error for text after a slot that must be the whole value at `p`: a JSON, selector or trigger slot, or
+--- the SafeResourceUrl of `<script src>` or `<link href>`.
 local function sole_trouble(p: Place): string
   local tag, attr = p.tag, p.attr
   if (tag == "script" and attr == "src") or (tag == "link" and attr == "href") then
@@ -419,9 +347,8 @@ local CODE_ATTRS <const>: {string: string} = {
   imagesrcset = "a list of URLs",
 }
 
---- The tags whose content is raw text, which ends at their end tag (never,
---- for `plaintext`): the ones a slot cannot be in, and the two it can,
---- `textarea` and `title`, escaped as text.
+--- Tags whose content is raw text, ending at their end tag (or never, for `plaintext`). A slot is allowed only in
+--- `textarea` and `title`, where it is escaped as text.
 local RAW_TAGS <const>: {string: Phase} = {
   script = "raw", style = "raw", textarea = "rcdata", title = "rcdata", xmp = "raw", iframe = "raw",
   noembed = "raw", noframes = "raw", noscript = "raw", plaintext = "raw",
@@ -496,17 +423,15 @@ local function alike(a: Place, b: Place): boolean
   return ATTRIBUTED[a.phase] ~= true or a.attr == b.attr
 end
 
---- The phases at a boundary between attributes, in a name that a space,
---- `/` or `>` would end, or in an unquoted value that a space or `>` would
---- end, where a tag may stand after a block that adds a whole attribute to it.
+--- Phases where a tag may stand after a block that adds a whole attribute: at a boundary between attributes, in a
+--- name that a space, `/` or `>` would end, or in an unquoted value that a space or `>` would end.
 local BOUNDARY <const>: {string: Phase} = {
   tag_name = "tag_name", before_attr = "before_attr", attr_name = "attr_name", after_attr = "after_attr",
   value_unq = "value_unq",
 }
 
---- Whether `a` and `b` stand in one tag at boundaries that the text after
---- them may yet bring together: everything but the phase and the attribute
---- agrees.
+--- Whether `a` and `b` stand in the same tag at boundaries that following text may bring together. Everything except
+--- the phase and attribute agrees.
 local function apart(a: Place, b: Place): boolean
   return BOUNDARY[a.phase] ~= nil and BOUNDARY[b.phase] ~= nil and a.tag == b.tag and a.closing == b.closing and
     a.stack == b.stack and a.murky == b.murky and a.select == b.select and a.frameset == b.frameset and a.slash == b.slash and
@@ -531,7 +456,7 @@ local function alts_of(p: Place, set: {string: boolean}): string
   return table.concat(list, " ")
 end
 
---- `p` as the alternative `k` of it.
+--- Returns a copy of `p` switched to the alternative `k`.
 local function as_alt(p: Place, k: string): Place
   local q = copy(p)
   local phase, attr = k:match("^([^:]*):(.*)$")
@@ -580,18 +505,16 @@ local function differ(a: Place, b: Place): string
   return ""
 end
 
---- The schemes whose URLs a part slot may stand in after: [`Html.href`]'s.
+--- URL schemes that allow a part slot after them, matching [`Html.href`].
 local PART_SCHEMES <const>: {string: boolean} = { http = true, https = true, mailto = true }
 
---- What the literal text `lead` of a URL attribute's value, one way the
---- value may have begun, makes of a part slot after it: "yes" when the
---- slot may stand there and no text after can change that, "open" when it
---- may stand there now but text could still put it in a host (`/`, then
---- `/`), "no" when it may not (yet): the text does not fix the scheme
---- (`java`, ` `, an `&` before the first `/`, `?` or `#`, which could
---- spell a `:`), names one that is not allowed (`javascript:`, `data:`),
---- or stands in a host (`https://`, `//`, `https://example.com`), where a
---- part would choose the server.
+--- Judges whether a part slot may follow `lead`, one possible prefix of a URL attribute's value:
+---
+--- - "yes": the slot may stand there, and no later text can change that.
+--- - "open": the slot may stand there now, but later text could still put it in a host (`/` followed by `/`).
+--- - "no": the slot may not stand there yet. Either `lead` does not fix the scheme (`java`, ` `, or an `&` before the
+---   first `/`, `?` or `#`, which could spell a `:`), it names a disallowed scheme (`javascript:`, `data:`), or it
+---   stands in a host (`https://`, `//`, `https://example.com`), where a part would choose the server.
 local function judge(lead: string): string
   local s = lead:gsub("^[%z\1-\32]+", "")
   local first = s:sub(1, 1)
@@ -639,9 +562,8 @@ local function ways(lead: string): {string}
   return out
 end
 
---- The segment state `seg` holds after the text `text`, one way: what
---- remains of `seg .. text` after its last `/`, `\`, `?` or `#` when that is
---- the start of a dot segment (see [`Place.seg`]), else "!".
+--- Returns the segment state after appending `text` to `seg`. This is the part of `seg .. text` after its last `/`,
+--- `\`, `?` or `#` if it starts a dot segment (see [`Place.seg`]), or "!" otherwise.
 local function segment(seg: string, text: string): string
   local raw = seg .. text
   local cut = 0
@@ -731,9 +653,8 @@ local function fixed(p: Place): boolean
   return true
 end
 
---- Folds the knowledge of how a URL value began in `b` into `a`'s: a slot
---- may stand only if it may after either, and the text may have begun in
---- any way either holds.
+--- Folds `b`'s URL prefix state into `a`. A slot may stand only if it is allowed after both `a` and `b`, and the
+--- value may have begun in any way either holds.
 local function merge(a: Place, b: Place)
   local set: mut {string: boolean} = {}
   local segs: mut {string} = {}
@@ -770,8 +691,8 @@ local function merge(a: Place, b: Place)
     list[#list + 1] = way
   end
   table.sort(list)
-  -- A value that began in many ways is one the tracker stops following: a
-  -- way that never fixes the scheme refuses every part slot after it.
+  -- When a value has begun in too many ways, stop tracking it. A prefix that never fixes the scheme refuses every
+  -- part slot after it.
   a.lead = if #list > 8 then "&" else table.concat(list, "\0") end
 end
 
@@ -803,9 +724,9 @@ local function join(a: Place, b: Place)
   if alts_of(a, set) == "" then
     return
   end
-  -- Closed under what a run of spaces or a `/` makes of each, so the body
-  -- of a `{{range}}` walked from the set ends in it and a third walk finds
-  -- what the second did. The places added refuse no text the others take.
+  -- Close the set under what a run of spaces or a `/` makes of each state. Then walking a `{{range}}` body from the
+  -- set ends in it, so a third walk finds the same result as the second. The added places refuse no text the others
+  -- take.
   local ended: mut {string} = { "before_attr:" }
   for k in pairs(set) do
     local name = k:match("^attr_name:(.*)$")
@@ -819,30 +740,29 @@ local function join(a: Place, b: Place)
   a.alts = alts_of(a, set)
 end
 
---- Reads `text`, literal text of a selector attribute, from a place in the
---- CSS string `quote` opens ("" outside one, `unknown` where that is not known).
+--- Reads literal selector attribute `text`, starting in the CSS string opened by `quote` ("" if outside a string, or
+--- `unknown` if unknown).
 ---
---- The first result is whether a slot after it stands inside a CSS
---- identifier: true where the last byte outside
---- one is a `#` or `.`; nil where every byte is in one, so the answer
---- is the one before `text`. A CSS escape (`\.`, `\2c `) is a byte of
---- the identifier, and a character reference (`&#32;`, `&#32`) a byte
---- outside one, as the browser decodes it before htmx reads the
---- selector. The second result is true where `text` ends in an escape
---- (`\`, `\2c` with no space after it) or a reference (`&`, `&#3`)
---- that the text after it could finish, or holds a `\` before a
---- reference: then no slot may follow in the value.
+--- The first result says whether a slot after `text` stands inside a CSS identifier. It is true when the last byte
+--- outside an identifier is `#` or `.`, and nil when every byte is in an identifier so the state before `text` holds.
+--- A CSS escape (`\.`, `\2c `) counts as part of the identifier. A character reference (`&#32;`, `&#32`) counts as
+--- outside it, because the browser decodes it before htmx reads the selector.
 ---
---- The third is `quote` after `text`. It is `unknown` from a byte that leaves
---- open whether the text after it is in a string: a reference, which may
---- be a quote; a newline, which ends a string in error; a `/` outside
---- one, which may open a comment; and in one a `,` or a `:`, since htmx
---- cuts the attribute there without reading its strings (querySelectorAllExt,
---- hx-select-oob, hx-swap-oob, hx-sync), and CSS closes the piece's open
---- string at its end: `[a=',{{.x}},b']` would be three selectors, the
---- second all the slot's. A backslash before the byte (`\,`) does not stop
---- the cut, so in a string or out of one what follows it is in no
---- identifier either. The author writes the byte in hex (`\3a `).
+--- The second result is true when no slot may follow in the value. This happens when `text` ends in an incomplete
+--- escape (`\`, `\2c` with no space after it) or character reference (`&`, `&#3`) that later text could finish, or
+--- contains a `\` before a reference.
+---
+--- The third result is `quote` after `text`. It becomes `unknown` at any byte that leaves string state uncertain:
+---
+--- - A character reference, which may decode to a quote.
+--- - A newline, which ends a string in error.
+--- - A `/` outside a string, which may open a comment.
+--- - A `,` or `:` inside a string. Htmx splits the attribute there without reading strings (querySelectorAllExt,
+---   hx-select-oob, hx-swap-oob, hx-sync), and CSS closes the open string at the end of each piece, so
+---   `[a=',{{.x}},b']` becomes three selectors with the slot alone in the second.
+---
+--- A backslash before `,` or `:` (`\,`) does not stop htmx from splitting, so what follows is not in an identifier
+--- either, inside or outside a string. The author writes the byte in hex (`\3a `).
 local function css_text(text: string, quote: string): boolean?, boolean, string
   local mark: boolean? = nil
   local at, n = 1, #text
@@ -912,9 +832,8 @@ local function delimiter(text: string, i: integer): boolean
   return b ~= nil and (space(b) or b == 47 or b == 62)
 end
 
---- Where `tag`'s end tag next begins in `text` from `from`, for a tag of
---- text that has no markup in it (`style`, `textarea`, `title`): the
---- offset of its `<`, or nil.
+--- Returns the offset of `<` where `tag`'s end tag next begins in `text` from `from`, or nil. Used for tags whose
+--- text has no markup in it (`style`, `textarea`, `title`).
 local function plain_end(text: string, from: integer, tag: string): integer?
   local at = from
   while true do
@@ -929,9 +848,8 @@ local function plain_end(text: string, from: integer, tag: string): integer?
   end
 end
 
---- The longest end of `region`, in the text of `tag`, that the next run
---- could complete into its end tag: the start of `</tag`, or the whole of
---- it, as it needs the delimiter after it.
+--- Returns the longest suffix of `region` that the next run could complete into `tag`'s end tag. This may be a prefix
+--- of `</tag` or all of `</tag`, since the end tag still needs a delimiter after it.
 local function plain_tail(region: string, tag: string): string
   local close = "</" .. tag
   for len = math.min(#region, #close), 1, -1 do
@@ -943,13 +861,12 @@ local function plain_tail(region: string, tag: string): string
   return ""
 end
 
---- What a `<script>` acts on in its text, of which [`script_tail`] keeps the
---- start of one cut short.
+--- Markers that a `<script>` acts on in its text. [`script_tail`] tracks any incomplete prefix of these at the end of
+--- a run.
 local SCRIPT_MARKS <const>: {string} = { "<!--", "<script", "</script", "-->" }
 
---- The longest end of `region` that is the start of one of those and not
---- yet the whole of it (`<script` and `</script` are whole only with the
---- delimiter after them), or "".
+--- Returns the longest suffix of `region` that starts one of those markers without completing it, or "". `<script`
+--- and `</script` are complete only with a following delimiter.
 local function script_tail(region: string, escaped: boolean): string
   for len = math.min(#region, 8), 1, -1 do
     local tail = region:sub(-len):lower()
@@ -965,12 +882,10 @@ local function script_tail(region: string, escaped: boolean): string
   return ""
 end
 
---- Where a `<script>`'s end tag next begins in `text` from `from`: the
---- offset of its `<`, or nil. A script that opens a comment (`<!--`)
---- and a script in it (`<script`) has its first `</script>` in the
---- script, not at its end, as the standard has it; `-->` leaves the
---- comment. Those states are `p`'s, so they hold across a block that
---- emits nothing, and are left as they stand at the end of `text`.
+--- Returns the offset of `<` where a `<script>`'s end tag next begins in `text` from `from`, or nil. Per the
+--- standard, when a script opens a comment (`<!--`) and a nested `<script`, the first `</script>` does not end the
+--- script. `-->` leaves the comment. Those states live on `p`, so they persist across blocks that emit nothing and
+--- remain as they stand at the end of `text`.
 local function script_end(p: Place, text: string, from: integer): integer?
   local at = from
   while true do
@@ -1016,16 +931,17 @@ for _, name in ipairs({
   BREAKOUT[name] = true
 end
 
---- Counts a start or end tag, for the stack of foreign elements. The
---- tracker follows foreign content only as far as `<svg>` and `<math>`,
---- the elements in them, and text; whatever else the browser could read
---- differently makes the place murky for good, since the tracker cannot
---- tell where the browser comes out of it: a breakout tag, a tag the
---- browser reads HTML in, an end tag that is not the innermost element's,
---- and an `<svg>` or `<math>` in a `<select>`, which the parser may ignore.
---- In HTML it notes a `<select>` opened or closed and a `<frameset>`
---- started, and makes a `<template>` in a `<select>` murky: a classic
---- parser ignores a `</select>` in it and is in select again after it.
+--- Updates the foreign-element stack for a start or end tag. The tracker follows foreign content only for `<svg>`,
+--- `<math>`, the elements inside them, and text. Anything else the browser could parse differently makes the place
+--- permanently murky, because the tracker cannot tell where the browser leaves foreign content:
+---
+--- - A breakout tag.
+--- - A tag whose content the browser reads as HTML.
+--- - An end tag that does not match the innermost element.
+--- - An `<svg>` or `<math>` inside a `<select>`, which the parser may ignore.
+---
+--- In HTML, it tracks `<select>` open and close and `<frameset>` start. It also marks `<template>` inside `<select>`
+--- murky, because a classic parser ignores `</select>` inside `<template>` and stays in select mode after it.
 local function count(p: Place, selfclosed: boolean)
   local tag = p.tag
   if p.stack == "" then
@@ -1060,11 +976,9 @@ local function count(p: Place, selfclosed: boolean)
   end
 end
 
---- Whether a parser in the classic "in select" or "in frameset" mode may
---- ignore the raw text or RCDATA start tag just read, and read its text as
---- markup, where a newer one opens the element. "in select" reads only
---- `<script>` (by the rules in head) and `<textarea>` (which closes the
---- select), and "in frameset" only `<noframes>`.
+--- Whether a parser in classic "in select" or "in frameset" mode may ignore the raw text or RCDATA start tag just
+--- read and parse its text as markup, while a newer parser opens the element. "in select" reads only `<script>` (by
+--- the in-head rules) and `<textarea>` (which closes the select). "in frameset" reads only `<noframes>`.
 local function ignored(p: Place): boolean
   if p.stack ~= "" then
     return false
@@ -1072,12 +986,11 @@ local function ignored(p: Place): boolean
   return (p.select and p.tag ~= "script" and p.tag ~= "textarea") or (p.frameset and p.tag ~= "noframes")
 end
 
---- Ends the tag just read, at the `>` before `from` (after a value with no
---- quotes, which a `/` ends nothing in): into the text of a raw text
---- element if it opens one, else into text. Returns where reading goes on.
---- `<textarea>` and `<title>` are RCDATA wherever they stand: inside
---- `<svg>` the browser may read them as ordinary elements instead, and
---- `scan` marks the place murky if what they hold could tell the two apart.
+--- Ends the tag just read at the `>` before `from`, and returns the offset where reading resumes. After an unquoted
+--- value, a trailing `/` does not self-close the tag. Reading enters a raw text element if the tag opens one, or
+--- plain text otherwise. The tracker reads `<textarea>` and `<title>` as RCDATA wherever they stand. Inside `<svg>`,
+--- the browser may read them as ordinary elements instead, and `scan` marks the place murky if their content could
+--- tell the two apart.
 local function end_tag(p: Place, text: string, from: integer, unquoted: boolean): integer
   if p.attr == "http-equiv" and ATTRIBUTED[p.phase] == true then
     p.equiv = true
@@ -1103,7 +1016,7 @@ local function end_tag(p: Place, text: string, from: integer, unquoted: boolean)
   return from
 end
 
---- Notes that the attribute just named is `http-equiv`.
+--- Notes when the attribute just named is `http-equiv` or a font color, face or size attribute.
 local function named(p: Place)
   if p.attr == "http-equiv" then
     p.equiv = true
@@ -1124,27 +1037,23 @@ local function open_tag(p: Place, closing: boolean)
   p.split = false
 end
 
---- Whether `off`, the scripting-off reading of a `<noscript>`'s text up to
---- its `</noscript>`, leaves that end tag where the tracker's reading does:
---- in plain text (or after a `<`, which the `<` of the end tag makes text),
---- with no foreign element open, and inside a `<select>` or after a
---- `<frameset>` only if `outer` is. Arms of a block left apart (`alts`)
---- stand in a tag, which the phase refuses; text that read differently in
---- them made the place murky as it was read.
+--- Returns true when `off` (the scripting-off reading of `<noscript>`'s text up to `</noscript>`) leaves that end tag
+--- in the same state as the tracker's reading. That requires `off` to be in plain text (or after `<`, which the `<`
+--- of `</noscript>` turns into text), have no foreign element open, and be inside `<select>` or after `<frameset>`
+--- only if `outer` is. Divergent block arms (`alts`) stand in a tag, which the phase check rejects. Text that parsed
+--- differently across arms already marked `off` murky.
 ---
---- A browser with scripting on reads the text as raw text, as the tracker
---- does; with scripting off (a DOMParser, a sanitizer's parse) it is markup,
---- and markup can carry the `</noscript>` away: `<noscript><style></noscript>{{.x}}`
---- puts the slot in `<style>`, `<noscript><img onerror="</noscript>{{.x}}">`
---- in a handler. Markup that ends in plain text (`<p>Turn on JavaScript</p>`,
---- a tracking pixel's `<img>`, a closed `<style>` or comment) leaves the end
---- tag, and what follows it, read alike either way.
+--- With scripting on, a browser reads `<noscript>` as raw text, just as the tracker does. With scripting off (such as
+--- in DOMParser or a sanitizer), it parses as markup, which can swallow `</noscript>`. For example,
+--- `<noscript><style></noscript>{{.x}}` puts the slot in `<style>`, and `<noscript><img onerror="</noscript>{{.x}}">`
+--- puts it in a handler. Markup that ends in plain text (`<p>Turn on JavaScript</p>`, a tracking pixel's `<img>`, a
+--- closed `<style>` or comment) leaves `</noscript>` and what follows parsed the same either way.
 local function noscript_clean(off: Place, outer: Place): boolean
   return (off.phase == "text" or off.phase == "lt") and not off.murky and off.stack == "" and
     off.select == outer.select and off.frameset == outer.frameset
 end
 
---- The reader of a text, which a tag's own content is read by too.
+--- The text reader, which also reads a tag's own content.
 local record Text
 end
 
@@ -1308,9 +1217,8 @@ local function scan(p: Place, text: string)
         return
       end
       if p.sole_trail then
-        -- The value ends here, and the next opening quote resets the flag
-        -- before the node's end could see it, so the refusal is recorded
-        -- now, and `feed` places it (`late_line` of -1 until then).
+        -- The value ends here, and the next opening quote resets the flag before the node's end can see it. Recording
+        -- the refusal now lets `feed` place it (`late_line` is -1 until then).
         if p.late == "" then
           p.late = sole_trouble(p)
           p.late_line = -1
@@ -1437,14 +1345,11 @@ local function scan(p: Place, text: string)
         p.murky = true
       end
       if p.tag == "noscript" then
-        -- The tail is left for the run that completes it, as above, and
-        -- read here once it turns out not to be the end tag.
-        -- `feed`, not `scan`, so that a block whose arms leave a tag here at
-        -- different attributes is settled as it is outside (`settle`). The
-        -- line and column only place a `late`, which [`noscript_clean`] reads
-        -- as a refusal and never reports. A run cut before a held tail is
-        -- a boundary only this reading sees, and may mark a tag `split`,
-        -- which can refuse, never admit.
+        -- The tail waits for the run that completes it, as above, and is read here once it turns out not to be the
+        -- end tag. Using `feed` instead of `scan` lets `settle` handle a block whose arms leave a tag at different
+        -- attributes, just as outside. The line and column only place a `late`, which [`noscript_clean`] reads as a
+        -- refusal and never reports. A run cut before a held tail creates a boundary only this reading sees; it may
+        -- mark a tag `split`, which can only refuse, never admit.
         local off = assert(p.off)
         Text.feed(off, settled, 0, 0)
         -- Refused at once, as `late` is outside: `settle` has stopped
@@ -1484,8 +1389,7 @@ local function continues(phase: Phase, b: integer?): boolean
   return (phase == "tag_name" or phase == "attr_name") and b ~= 47
 end
 
---- Where the byte at `i` of `text`, whose first byte stands at `line` and
---- `col`, stands.
+--- Returns the line and column of byte `i` in `text`, whose first byte is at `line` and `col`.
 local function locate(text: string, i: integer, line: integer, col: integer): integer, integer
   local before = text:sub(1, i - 1)
   local _, lines = before:gsub("\n", "")
@@ -1496,13 +1400,11 @@ local function locate(text: string, i: integer, line: integer, col: integer): in
   return line + lines, i - last_newline
 end
 
---- Reads `text` a byte at a time in each place `p` may be, until they are
---- one place, and returns where the rest of it begins. Each must read the
---- same thing: a byte that continues a name or value in one (`ked` after
---- `{{if .a}}chec{{end}}`) or brings a value (`=`), or that leaves them apart
---- in more than phase and attribute (`http-equiv` named in one), makes
---- `late` a refusal at that byte. Until one byte begins a new attribute
---- or ends the tag, they stay apart.
+--- Reads `text` a byte at a time in each place `p` may be until they converge, and returns the index where the rest
+--- of `text` begins. Each place must read the same thing. A byte sets `late` to a refusal at that byte if it
+--- continues a name or value in one place (`ked` after `{{if .a}}chec{{end}}`), starts a value (`=`), or leaves the
+--- places apart in more than phase and attribute (`http-equiv` named in one). The places stay apart until a byte
+--- begins a new attribute or ends the tag.
 local function settle(p: Place, text: string, line: integer, col: integer): integer
   local i = 1
   while p.alts ~= "" and i <= #text do
@@ -1569,15 +1471,11 @@ local function slot(p: Place): types.Slot?, string
   elseif p.murky then
     return nil, "a slot after markup in <svg>, <math>, <noscript>, <select> or <frameset> that a browser may read differently from the tracker here (see the notes in markup.tl)"
   elseif phase == "text" then
-    -- Another template's `SafeHtml` was checked as markup in plain HTML
-    -- text. Inside `<svg>` or `<math>` the browser reads it by foreign
-    -- content's rules (`<svg><title><img onerror=...>` makes a live
-    -- `<img>`), and inside `<select>` or after `<frameset>` a classic
-    -- parser reads it in that mode, so text there takes no markup. No
-    -- slot inside foreign content is in HTML content (`<foreignObject>`,
-    -- `<title>`, ...), which could take it, and none in a `<select>` is
-    -- in a `<template>`, which a parser reads HTML in: either element
-    -- makes the place murky.
+    -- Another template's `SafeHtml` was checked as markup in plain HTML text. Inside `<svg>` or `<math>`, the browser
+    -- reads it by foreign content rules (`<svg><title><img onerror=...>` makes a live `<img>`). Inside `<select>` or
+    -- after `<frameset>`, a classic parser reads it in that mode, so text there takes no markup. No slot inside
+    -- foreign content is in HTML content (`<foreignObject>`, `<title>`, ...), which could take it. No slot inside
+    -- `<select>` is in a `<template>`, where a parser reads HTML. Either element makes the place murky.
     if p.stack ~= "" or p.select or p.frameset then
       return "ftext", ""
     end

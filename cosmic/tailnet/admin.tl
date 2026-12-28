@@ -1,9 +1,7 @@
---- Tailscale's admin API (`https://api.tailscale.com/api/v2`): what the
---- admin console does, from a program. It reads, checks and sets the
---- tailnet policy file, defines Tailscale Services and approves their
---- hosts, lists, tags and removes devices, and makes auth keys for new
---- nodes ([`Tailnet.start`] takes one). [`Admin.call`] reaches the rest
---- of the API (DNS, users, settings) as JSON.
+--- Tailscale's admin API (`https://api.tailscale.com/api/v2`): what the admin console does, from a program. It reads,
+--- checks and sets the tailnet policy file, and defines Tailscale Services and approves their hosts. It also lists,
+--- tags and removes devices, and makes auth keys for new nodes ([`Tailnet.start`] takes one). [`Admin.call`] reaches
+--- the rest of the API (DNS, users, settings) as JSON.
 ---
 ---     local client: Admin.Client = { token = token, timeout_ns = Clock.seconds(30) }
 ---     local policy = assert(Admin.policy(client))
@@ -11,23 +9,20 @@
 ---     if check.ok then assert(Admin.set_policy(client, edited, policy.etag)) end
 ---     assert(Admin.put_service(client, { name = "svc:wiki", ports = { "tcp:443" }, tags = { "tag:wiki" } }))
 ---
---- A token is one of two kinds: an API access token (`tskey-api-...`)
---- from the admin console's Keys page, which acts as the person who made
---- it, or the access token an OAuth client (`tskey-client-...`) trades
---- for at [`Admin.oauth_token`], which lasts an hour and holds only the
---- client's scopes. A person's token reaches what that person can; an
---- OAuth client is the one to give a program that runs unattended.
+--- A token is one of two kinds:
 ---
---- The policy file is HuJSON text, kept as written, comments and all:
---- [`Admin.policy`] returns it with its ETag, and [`Admin.set_policy`]
---- with that ETag replaces it only if no one changed it since. Setting
---- the policy changes who reaches what on the whole tailnet, at once,
---- so check a new one with [`Admin.validate_policy`] first; Tailscale
---- runs its `tests` and refuses a file that fails them.
+--- - An API access token (`tskey-api-...`) from the admin console's Keys page. It acts as the person who made it and
+---   reaches what that person can.
+--- - An access token that an OAuth client (`tskey-client-...`) trades for at [`Admin.oauth_token`]. It lasts an hour
+---   and holds only the client's scopes. Give an OAuth client to a program that runs unattended.
 ---
---- Only `api.tailscale.com` serves this API: headscale's differs.
---- No failure names a token: what Tailscale answers is shown, and what
---- was sent is not; a transport error that holds one has it cut out.
+--- The policy file is HuJSON text, kept as written, comments and all. [`Admin.policy`] returns the file with its
+--- ETag, and [`Admin.set_policy`] with that ETag replaces it only if no one changed it since. Setting the policy
+--- changes who reaches what on the whole tailnet at once. Check a new policy with [`Admin.validate_policy`] first:
+--- Tailscale runs its `tests` and refuses a file that fails them.
+---
+--- Only `api.tailscale.com` serves this API; headscale's differs. No failure includes a token. Tailscale's reply is
+--- shown, and what was sent is not. Any token in a transport error is cut out.
 --- @public
 
 local clip <const> = require("internal.cosmic.clip").quoted
@@ -89,7 +84,7 @@ local record Admin
     --- Seconds it lasts from when it was made: 3600 as Tailscale makes
     --- them; nil where the reply does not say.
     expires_in_seconds?: integer
-    --- The scopes it holds, where the reply names them.
+    --- The scopes it holds, where the reply lists them.
     scopes?: {string}
   end
 
@@ -173,8 +168,7 @@ local record Admin
     --- Whether its nodes need no approval where the tailnet asks for
     --- device approval (false).
     preauthorized?: boolean
-    --- The tags its nodes get. A key made by an OAuth client must name
-    --- tags.
+    --- The tags its nodes get. A key made by an OAuth client must list tags.
     tags?: {string}
     --- Seconds until the key stops registering nodes: 90 days when nil.
     expiry_seconds?: integer
@@ -218,9 +212,8 @@ local record Admin
     ports: {string}
     --- The tags it carries, which grants and `autoApprovers` name it by.
     tags?: {string}
-    --- A label for people, up to 64 characters, shown in the admin
-    --- console and to clients: kept only if given again on each
-    --- [`Admin.put_service`], which replaces the whole Service.
+    --- A label for people, up to 64 characters, shown in the admin console and to clients. It is kept only if passed
+    --- again on each [`Admin.put_service`], which replaces the whole Service.
     display_name?: string
     --- A note for the admin console.
     comment?: string
@@ -245,8 +238,7 @@ local API <const> = "https://api.tailscale.com/api/v2"
 
 local refuse <const> = Failure.refuser("tailnet.admin")
 
---- What Tailscale said of a request it refused: its `message`, or the
---- start of a body that is not JSON.
+--- Returns what Tailscale said of a refused request: its `message`, or the start of a non-JSON body.
 local function said(response: Http.Reply): string
   local status = "status " .. tostring(response.status)
   local object = Json.decode_object(response.body)
@@ -255,7 +247,7 @@ local function said(response: Http.Reply): string
     return status .. ": " .. clip(response.body, 200)
   end
   local parts: mut {string} = { Json.string_of(object["message"]) or "no message" }
-  -- A policy Tailscale refuses names each failing test under `data`.
+  -- A policy Tailscale refuses lists each failing test under `data`.
   for _, v in ipairs(Json.array_of(object["data"]) or {}) do
     local each = Json.object_of(v) or {}
     local user = Json.string_of(each["user"])
@@ -269,8 +261,8 @@ local function said(response: Http.Reply): string
   return status .. ": " .. table.concat(parts, "; ")
 end
 
---- `api` with no trailing slash, or a failure where it is not https
---- (or http to a loopback address), so that no token goes in the clear.
+--- Returns `api` with no trailing slash, or fails if `api` is not https (or http to a loopback address), so no token
+--- goes in the clear.
 local function root(api?: string): (string) | (nil, Failure)
   local text = api or API
   local parts = Url.parse(text)
@@ -289,15 +281,14 @@ local record Call
   body?: string
   --- Its Content-Type: JSON when nil.
   content_type?: string
-  --- What the reply should be: JSON when nil.
+  --- The reply type to accept: JSON when nil.
   accept?: string
   --- More headers.
   headers?: {string:string}
 end
 
---- The reply to `method` on `path` of `client`'s API, or a failure
---- when its status is not 200.
---- `also` is a status besides 200 the caller reads itself.
+--- Sends `method` to `path` of `client`'s API and returns the reply, or fails when the status is not 200. `also` is
+--- an extra status the caller handles itself.
 local function exchange(client: Admin.Client, method: string, path: string, call: Call,
                         also?: integer): (Http.Reply) | (nil, Failure)
   local base, unsafe = root(client.api)
@@ -312,7 +303,7 @@ local function exchange(client: Admin.Client, method: string, path: string, call
   })
 end
 
---- `path` relative to `client`'s tailnet: `/tailnet/-/devices`.
+--- Returns `path` relative to `client`'s tailnet: `/tailnet/-/devices`.
 local function on_tailnet(client: Admin.Client, path: string): string
   local tailnet = client.tailnet or "-"
   -- A tailnet that would leave its place in the path is a bug of the caller's.
@@ -322,8 +313,7 @@ local function on_tailnet(client: Admin.Client, path: string): string
   return "/tailnet/" .. tailnet .. path
 end
 
---- `id` where it can stand in a path: an ID Tailscale made, or a
---- Service's name.
+--- Returns `id` if it can stand in a path (an ID Tailscale made, or a Service's name), or fails.
 local function part(what: string, id: string): (string) | (nil, Failure)
   if id:find("^[%w][%w%-_.:]*$") == nil then
     return refuse("not a " .. what .. ": " .. clip(id, 80))
@@ -354,7 +344,7 @@ local function object(client: Admin.Client, method: string, path: string, body?:
   return JsonApi.object("tailnet.admin", method .. " " .. path, value)
 end
 
---- The strings of `value`, a JSON list; empty where it is none.
+--- Returns the strings in the JSON list `value`, or an empty list if `value` is not a list.
 local function strings(value: Json.Value?): {string}
   local out: mut {string} = {}
   for _, v in ipairs(Json.array_of(value) or {}) do
@@ -364,9 +354,8 @@ local function strings(value: Json.Value?): {string}
   return out
 end
 
---- An access token for the OAuth client `id` with `secret`
---- (`tskey-client-...`), by its client credentials grant. It lasts an
---- hour: ask for another when it runs out.
+--- Returns an access token for the OAuth client `id` with `secret` (`tskey-client-...`), using its client credentials
+--- grant. The token lasts an hour; request another when it runs out.
 function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions): (Admin.Token) | (nil, Failure)
   local form: mut {Url.Pair} = {
     { name = "grant_type", value = "client_credentials" },
@@ -389,7 +378,7 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   return { token = tokens.access_token, expires_in_seconds = tokens.expires_in_seconds, scopes = tokens.scopes }
 end
 
---- The policy file, as HuJSON, with its ETag.
+--- Returns the policy file as HuJSON, with its ETag.
 function Admin.policy(client: Admin.Client): (Admin.Policy) | (nil, Failure)
   local response, trouble = exchange(client, "GET", on_tailnet(client, "/acl"), { accept = "application/hujson" })
   if response == nil then return nil, trouble end
@@ -410,10 +399,8 @@ function Admin.set_policy(client: Admin.Client, text: string, if_match?: string)
   return { text = response.body, etag = response.headers["etag"] }
 end
 
---- What Tailscale finds in `text`, a policy file it would take in
---- place of the current one: whether it parses, and its `tests` run
---- against it. Nothing changes. It fails only where the check cannot
---- run; a file with errors is a [`Validation`] that is not `ok`.
+--- Checks `text` as a replacement policy file: Tailscale parses it and runs its `tests` without changing the current
+--- policy. Fails only if the check cannot run; a file with errors returns a [`Validation`] that is not `ok`.
 function Admin.validate_policy(client: Admin.Client, text: string): (Admin.Validation) | (nil, Failure)
   local path = on_tailnet(client, "/acl/validate")
   local response, trouble = exchange(client, "POST", path, { body = text, content_type = "application/hujson" }, 400)
@@ -442,8 +429,8 @@ function Admin.validate_policy(client: Admin.Client, text: string): (Admin.Valid
   return { ok = ok, message = message, findings = findings }
 end
 
---- A time Tailscale sent, nil for none: it writes Go's zero time,
---- `0001-01-01T00:00:00Z`, for a key that never expires.
+--- Returns a time Tailscale sent, or nil for none. Tailscale writes Go's zero time, `0001-01-01T00:00:00Z`, for a key
+--- that never expires.
 local function time(value: Json.Value?): string?
   local text = Json.string_of(value)
   if text == nil or text == "" or text:find("^0001%-01%-01") ~= nil then return nil end
@@ -465,7 +452,7 @@ local function device_of(value: Json.Value): Admin.Device?
   }
 end
 
---- The tailnet's devices, and those shared into it.
+--- Returns the tailnet's devices, including those shared into it.
 function Admin.devices(client: Admin.Client): ({Admin.Device}) | (nil, Failure)
   local path = on_tailnet(client, "/devices")
   local found, trouble = object(client, "GET", path)
@@ -479,7 +466,7 @@ function Admin.devices(client: Admin.Client): ({Admin.Device}) | (nil, Failure)
   return out
 end
 
---- The device with ID `id`.
+--- Returns the device with ID `id`.
 function Admin.device(client: Admin.Client, id: string): (Admin.Device) | (nil, Failure)
   local name, bad = part("device ID", id)
   if name == nil then return nil, bad end
@@ -501,9 +488,8 @@ function Admin.delete_device(client: Admin.Client, id: string): (true) | (nil, F
   return true
 end
 
---- Sets the tags of device `id` to `tags` (`tag:wiki`), in place of
---- its own; an empty list returns a tagged device to its owner where
---- Tailscale allows it.
+--- Sets the tags of device `id` to `tags` (`tag:wiki`), replacing its current tags. An empty list returns a tagged
+--- device to its owner where Tailscale allows it.
 function Admin.set_tags(client: Admin.Client, id: string, tags: {string}): (true) | (nil, Failure)
   local name, bad = part("device ID", id)
   if name == nil then return nil, bad end
@@ -512,8 +498,8 @@ function Admin.set_tags(client: Admin.Client, id: string, tags: {string}): (true
   return true
 end
 
---- Authorizes device `id` to use the tailnet, or with `authorized`
---- false takes that away, where the tailnet asks for device approval.
+--- Authorizes device `id` to use the tailnet when the tailnet requires device approval. When `authorized` is false,
+--- revokes that authorization.
 function Admin.authorize(client: Admin.Client, id: string, authorized: boolean): (true) | (nil, Failure)
   local name, bad = part("device ID", id)
   if name == nil then return nil, bad end
@@ -539,8 +525,7 @@ local function key_of(value: Json.Value): Admin.Key?
   }
 end
 
---- The tailnet's keys the token may see: with a person's token, that
---- person's.
+--- Returns the tailnet's keys that the token may see. With a person's token, returns that person's keys.
 function Admin.keys(client: Admin.Client): ({Admin.Key}) | (nil, Failure)
   local path = on_tailnet(client, "/keys")
   local found, trouble = object(client, "GET", path)
@@ -601,7 +586,7 @@ local function service_name(name: string): (string) | (nil, Failure)
   return name
 end
 
---- The tailnet's Services.
+--- Returns the tailnet's Services.
 function Admin.services(client: Admin.Client): ({Admin.Service}) | (nil, Failure)
   local path = on_tailnet(client, "/services")
   local found, trouble = object(client, "GET", path)
@@ -615,7 +600,7 @@ function Admin.services(client: Admin.Client): ({Admin.Service}) | (nil, Failure
   return out
 end
 
---- The Service `name`: `svc:wiki`.
+--- Returns the Service `name`, such as `svc:wiki`.
 function Admin.service(client: Admin.Client, name: string): (Admin.Service) | (nil, Failure)
   local checked, bad = service_name(name)
   if checked == nil then return nil, bad end
@@ -627,10 +612,9 @@ function Admin.service(client: Admin.Client, name: string): (Admin.Service) | (n
   return service
 end
 
---- Defines `service`, or replaces the one of that name with it: a
---- field left nil is cleared. Returns it as Tailscale holds it, with its
---- addresses. A host serves it once approved, by `autoApprovers` in the
---- policy file or by [`Admin.approve_service`].
+--- Defines `service`, or replaces the existing Service with that name. Any field left nil is cleared. Returns the
+--- Service as Tailscale holds it, with its addresses. A host serves it once approved by `autoApprovers` in the policy
+--- file or by [`Admin.approve_service`].
 function Admin.put_service(client: Admin.Client, service: Admin.Service): (Admin.Service) | (nil, Failure)
   local checked, bad = service_name(service.name)
   if checked == nil then return nil, bad end
@@ -656,8 +640,7 @@ function Admin.delete_service(client: Admin.Client, name: string): (true) | (nil
   return true
 end
 
---- The devices that advertise the Service `name`, and whether each is
---- approved to serve it.
+--- Returns the devices that advertise the Service `name`, and whether each is approved to serve it.
 function Admin.service_hosts(client: Admin.Client, name: string): ({Admin.ServiceHost}) | (nil, Failure)
   local checked, bad = service_name(name)
   if checked == nil then return nil, bad end
@@ -676,8 +659,7 @@ function Admin.service_hosts(client: Admin.Client, name: string): ({Admin.Servic
   return out
 end
 
---- Approves device `id` to serve the Service `name`, or with `approved`
---- false takes that away.
+--- Approves device `id` to serve the Service `name`, or revokes approval when `approved` is false.
 function Admin.approve_service(client: Admin.Client, name: string, id: string, approved: boolean): (true) | (nil, Failure)
   local checked, bad = service_name(name)
   if checked == nil then return nil, bad end

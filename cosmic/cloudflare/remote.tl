@@ -1,4 +1,4 @@
---- How a deploy asks Cloudflare, and reads what is there.
+--- Cloudflare API helpers for sending requests and reading live state.
 
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
@@ -10,48 +10,48 @@ local record remote
   --- A request to Cloudflare.
   record Request
     method: string
-    --- Under the account, as `/workers/scripts/NAME`.
+    --- Path under the account, such as `/workers/scripts/NAME`.
     path: string
     content_type?: string
     body?: string
-    --- The token of an upload of files; the account's own when nil.
+    --- Upload token for static files, or nil to use the account API token.
     token?: string
   end
-  --- Sends a request: the response, or nil and why none came.
+  --- Sends a request. Returns the HTTP reply, or nil and an error message.
   type Send = function(remote.Request): Http.Reply?, string
-  --- What Cloudflare said to a request.
+  --- The result of a Cloudflare API request.
   record Said
-    --- The body, where it took the request.
+    --- Response body on success.
     body?: string
-    --- Why it did not.
+    --- Error message on failure.
     why: string
-    --- Whether that is because there is no such thing.
+    --- Whether the request failed because the resource does not exist.
     absent: boolean
   end
-  --- A part of an upload: a file, or with no `file` a field.
+  --- A multipart upload part: a file when `file` is true, or a form field otherwise.
   record Part
     name: string
     type: string
     body: string
     file: boolean
   end
-  --- Whether, and by whom, an address is open.
+  --- Subdomain and enabled state of a Worker's workers.dev address.
   record Address
     subdomain?: string
     enabled?: boolean
-    --- Whether each version has an address of its own too.
+    --- Whether each version also has its own address.
     previews_enabled?: boolean
   end
 
-  --- The annotation of a version that holds the hash of its content.
+  --- The version annotation that holds its content hash.
   mut CONTENT: string
 end
 
 remote.CONTENT = "workers/tag"
 
---- What Cloudflare calls a Worker, or a subdomain, that is not there.
+--- Cloudflare error code for a missing Worker or subdomain.
 local ABSENT <const> = 10007
---- How many databases or namespaces a page of a list has.
+--- Number of databases or namespaces per list page.
 local PAGE <const> = 100
 
 local record Trouble
@@ -82,7 +82,7 @@ local record Set
 end
 local SET <const> = Shape.record_of("Set")
 local ADDRESSED <const> = Shape.record_of("Addressed")
---- A version of a Worker, and how many of the requests it gets.
+--- A Worker version and its share of requests.
 local record Part
   version_id: string
 end
@@ -129,7 +129,7 @@ local record Made
 end
 local MADE <const> = Shape.record_of("Made")
 
---- Where Cloudflare has the stores of a kind.
+--- Cloudflare API path for each store kind.
 local AT <const>: {plan.Kind:string} = { d1 = "/d1/database", kv = "/storage/kv/namespaces" }
 
 --- Sends the request `asked` to Cloudflare.
@@ -154,13 +154,13 @@ function remote.ask(send: remote.Send, asked: remote.Request): remote.Said
         "; CLOUDFLARE_API_TOKEN must have permission to edit " .. right .. " in the account CLOUDFLARE_ACCOUNT_ID" else "" end) }
 end
 
---- `parts` as a body of multipart/form-data, and its Content-Type.
+--- Returns `parts` encoded as a multipart/form-data body and its Content-Type.
 function remote.form(parts: {remote.Part}): string, string
   local bodies: mut {string} = {}
   for i, part in ipairs(parts) do
     bodies[i] = part.body
   end
-  -- No part holds the hash of them all.
+  -- No part can contain the hash of all parts.
   local boundary = "cosmic-" .. Hash.hex_sha256(table.concat(bodies))
   local out: mut {string} = {}
   for _, part in ipairs(parts) do
@@ -173,7 +173,7 @@ function remote.form(parts: {remote.Part}): string, string
   return table.concat(out), "multipart/form-data; boundary=" .. boundary
 end
 
---- What Cloudflare says of the address at `path`, or nil and why it does not say. It is empty where there is none.
+--- Returns the address at `path`, or nil and an error message. The result is empty if no address exists.
 function remote.address(send: remote.Send, path: string): remote.Address?, string
   local said = remote.ask(send, { method = "GET", path = path })
   local body = said.body
@@ -186,7 +186,7 @@ function remote.address(send: remote.Send, path: string): remote.Address?, strin
   return read.result, ""
 end
 
---- The stores of a kind that the account has, their names by id, or nil and why not.
+--- Returns the account's stores of `kind` as a map from id to name, or nil and an error message.
 local function stores(send: remote.Send, kind: plan.Kind): {string:string}?, string
   local out: mut {string:string} = {}
   local page = 1
@@ -209,8 +209,9 @@ local function stores(send: remote.Send, kind: plan.Kind): {string:string}?, str
   end
 end
 
---- What runs as the Worker `name`: the hash that a deploy left on it, "" where there is none, and what it is given; and what its
---- newest version is given, which its settings tell, as somebody may have gone back to another. Or nil and why that is not known.
+--- Returns the running state of Worker `name`, or nil and an error message. It includes the deploy hash ("" if none)
+--- and the running bindings. It also includes the newest version's bindings from settings, since a rollback may run
+--- an older version.
 local function running(send: remote.Send, name: string): Running?, string
   local path = "/workers/scripts/" .. name
   local asked = remote.ask(send, { method = "GET", path = path .. "/settings" })
@@ -240,15 +241,15 @@ local function running(send: remote.Send, name: string): Running?, string
     for _, bound in ipairs(version.result.resources.bindings or {}) do
       bindings[#bindings + 1] = bound
     end
-    -- Where two versions share the requests, neither is what is there.
+    -- When multiple versions share traffic, no single version represents what is deployed.
     hash = if #newest.versions == 1 then (version.result.annotations or {})[remote.CONTENT] or "" else "" end
   end
   return { content = hash, bindings = bindings, newest = last }, ""
 end
 
---- What the account has that `app` is about: the bindings of each Worker of it, and the stores of a kind that it or one of them
---- uses. The stores are not asked for else, as the token may have no right to them. With `kind`, it is all Workers and the
---- stores of that kind.
+--- Returns the account state for `app`: each Worker's bindings and the stores of each kind `app` or its Workers use.
+--- Other store kinds are not requested, because the token may lack permission for them. With `kind`, returns all
+--- Workers and the stores of `kind`.
 function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind): plan.Actual?, string
   local said = remote.ask(send, { method = "GET", path = "/workers/scripts" })
   local body = said.body
@@ -302,9 +303,9 @@ function remote.actual(send: remote.Send, app: Cloudflare.App, kind?: plan.Kind)
   return { workers = workers, stores = held }, ""
 end
 
---- Makes a store: its id, or nil and why not.
+--- Creates a store and returns its id, or nil and an error message.
 function remote.make(send: remote.Send, kind: plan.Kind, name: string): string?, string
-  -- A name of a store has no character that JSON escapes ([`definition.check`]).
+  -- A store name has no characters that require JSON escaping ([`definition.check`]).
   local said = remote.ask(send, { method = "POST", path = AT[kind]!, content_type = "application/json",
     body = '{"' .. (if kind == "d1" then "name" else "title" end) .. '":"' .. name .. '"}' })
   local body = said.body
@@ -317,7 +318,7 @@ function remote.make(send: remote.Send, kind: plan.Kind, name: string): string?,
   return id, ""
 end
 
---- Deletes the store `id` with all that it holds: "", or why not.
+--- Deletes the store `id` and all its contents. Returns "" on success, or an error message.
 function remote.delete_store(send: remote.Send, kind: plan.Kind, id: string): string
   local said = remote.ask(send, { method = "DELETE", path = AT[kind]! .. "/" .. id })
   return if said.body == nil then said.why else "" end

@@ -1,9 +1,9 @@
---- What a deploy has to do: what an app says ([`cosmic.cloudflare`]) against what Cloudflare has. Nothing here asks or
---- changes anything.
+--- Computes a deploy plan by comparing an app definition ([`cosmic.cloudflare`]) against the current state on
+--- Cloudflare. This module performs no network requests or changes.
 ---
---- Nothing is kept of an earlier deploy but what each Worker carries: a tag with its app, and on each version that a deploy made
---- the hash of its content. So Cloudflare is always asked what is there. A version that somebody else made, or an older one that
---- they went back to, has another hash or none, or is given other things.
+--- No local state is kept between deploys. Each Worker carries its app name in a tag, and each deployed version
+--- carries its content hash. Because of this, every deploy queries Cloudflare for the live state. A version deployed
+--- externally or rolled back has a different hash, no hash, or different bindings.
 
 local type Cloudflare = require("cosmic.cloudflare.definition")
 
@@ -13,43 +13,44 @@ local record plan
     "d1"
     "kv"
   end
-  --- What a Worker is given, as Cloudflare says it.
+  --- A Worker binding as reported by Cloudflare.
   record Bound
     type: string
     name: string
     class_name?: string
     text?: string
-    --- Of a D1 database, and of a KV namespace.
+    --- ID of a D1 database or a KV namespace.
     database_id?: string
     namespace_id?: string
   end
-  --- What the tags of a Worker say.
+  --- Parsed tags of a Worker.
   record Marks
-    --- The app that it is of; "" where none is told.
+    --- The owning app name, or "" if untagged.
     app: string
-    --- The tags that somebody else gave it.
+    --- Tags not managed by cosmic.
     others: {string}
   end
   --- A Worker at Cloudflare.
   record There
     marks: Marks
-    --- Whether it answers with files.
+    --- Whether the Worker serves static files.
     files: boolean
-    --- The rest is read only of the Workers that the app is about.
+    --- The remaining fields are populated only for Workers named in the app.
     bindings: {Bound}
-    --- What its newest version is given, which need not be the one that runs. An upload keeps the secrets of this one.
+    --- Bindings of the newest version, which may differ from the active version. Uploads inherit secrets from this
+    --- version.
     newest: {Bound}
-    --- The hash of what runs; "" where no deploy put that there.
+    --- Content hash of the running version, or "" if not set by a deploy.
     content: string
-    --- Whether it answers at workers.dev.
+    --- Whether the Worker is enabled on workers.dev.
     open: boolean
-    --- Whether older versions answer there too, which no app asks for.
+    --- Whether preview URLs for older versions are enabled on workers.dev. Apps never request this.
     previews: boolean
   end
-  --- What there is at Cloudflare.
+  --- Current state on Cloudflare.
   record Actual
     workers: {string: There}
-    --- The names of the stores by id.
+    --- Store names indexed by kind and ID.
     stores: {Kind:{string:string}}
   end
   --- A store by its name.
@@ -57,36 +58,36 @@ local record plan
     kind: Kind
     name: string
   end
-  --- What is to be done with a Worker.
+  --- Planned actions for a single Worker.
   record Step
     worker: Cloudflare.Worker
     content: string
-    --- Whether there is none yet.
+    --- Whether the Worker does not exist yet.
     first: boolean
-    --- What differs: nothing where it stays as it is.
+    --- Descriptions of what changed, or empty if unchanged.
     changes: {string}
-    --- Whether it has to go up.
+    --- Whether the Worker needs to be uploaded.
     upload: boolean
-    --- Whether its address has to be opened or closed, and whether it is open then.
+    --- Whether the workers.dev address needs to change, and its target enabled state.
     address: boolean
     open: boolean
-    --- The secrets whose values go with it.
+    --- Secret names whose values are included in the upload.
     secrets: {string}
   end
-  --- What makes the one agree with the other.
+  --- The changes needed to match Cloudflare with the app.
   record Difference
     stores: {Store}
     steps: {Step}
-    --- What is there and not in the app: what it is, and what deletes it.
+    --- Resources on Cloudflare not in the app, with instructions to delete each.
     left: {string}
   end
 
   --- The kinds of store.
   mut KINDS: {Kind}
-  --- The binding and the class of durable object that worker.mjs has.
+  --- Binding name and Durable Object class name used by worker.mjs.
   mut PROGRAM: string
   mut CLASS: string
-  --- The variable that says to worker.mjs which copies of the program there are.
+  --- Environment variable name telling worker.mjs which copies of the program run: `one` or `near`.
   mut COPIES: string
 end
 
@@ -97,7 +98,7 @@ plan.COPIES = "COPIES"
 
 local APP_TAG <const> = "cosmic-app="
 
---- What `tags` say.
+--- Parses `tags` into an app name and remaining tags.
 function plan.marks(tags: {string}): plan.Marks
   local app = ""
   local others: mut {string} = {}
@@ -111,7 +112,7 @@ function plan.marks(tags: {string}): plan.Marks
   return { app = app, others = others }
 end
 
---- The tags of a Worker of `app`, which had `others`.
+--- Returns the tag list for a Worker belonging to `app`, preserving `others`.
 function plan.tags(app: string, others: {string}): {string}
   local out: mut {string} = { APP_TAG .. app }
   for _, tag in ipairs(others) do
@@ -120,7 +121,7 @@ function plan.tags(app: string, others: {string}): {string}
   return out
 end
 
---- The keys of `map` in order.
+--- Returns the keys of `map` in sorted order.
 local function sorted(map: {string:string}): {string}
   local names: mut {string} = {}
   for name in pairs(map) do
@@ -130,12 +131,12 @@ local function sorted(map: {string:string}): {string}
   return names
 end
 
---- The stores of a kind that `worker` has, by variable.
+--- Returns the `kind` stores configured on `worker`, keyed by variable name.
 function plan.stores_of(worker: Cloudflare.Worker, kind: plan.Kind): {string:string}
   return (if kind == "d1" then worker.d1 else worker.kv end) or {}
 end
 
---- Whether a program of cosmic is there.
+--- Returns true if `there` runs a cosmic program.
 local function runs(there: plan.There): boolean
   for _, bound in ipairs(there.bindings) do
     if bound.type == "durable_object_namespace" and bound.name == plan.PROGRAM and bound.class_name == plan.CLASS then
@@ -145,10 +146,10 @@ local function runs(there: plan.There): boolean
   return false
 end
 
---- Why `worker` of `app` may not take the place of what has its name, or nil.
+--- Returns an error message if `worker` of `app` cannot replace `there`, or nil if it can.
 local function taken(app: string, worker: Cloudflare.Worker, there: plan.There): string?
   local ran = runs(there)
-  -- One with a program and no tag is of an older cosmic, which left none: the first app that has it takes it over.
+  -- An untagged Worker running a cosmic program is adopted by the first app that includes it.
   if (there.marks.app == "" and not ran) or (there.marks.app ~= "" and there.marks.app ~= app) then
     if there.marks.app ~= "" then
       return "the Worker " .. worker.name .. " belongs to the app " .. there.marks.app .. ": deploy it from there, or give this one another name"
@@ -164,7 +165,7 @@ local function taken(app: string, worker: Cloudflare.Worker, there: plan.There):
   return nil
 end
 
---- What a binding gives, so that two of them can be told apart. `stores` has the names of stores by id.
+--- Returns a comparable string for `bound`, resolving store IDs via `stores`.
 local function gives(bound: plan.Bound, stores: {plan.Kind:{string:string}}): string
   if bound.type == "d1" then return "d1 " .. (stores["d1"]![bound.database_id or ""] or "") end
   if bound.type == "kv_namespace" then
@@ -173,7 +174,7 @@ local function gives(bound: plan.Bound, stores: {plan.Kind:{string:string}}): st
   return bound.type .. " " .. (bound.text or bound.class_name or "")
 end
 
---- What `worker` is to be given, but for its secrets, each as `gives` says it.
+--- Returns the expected non-secret bindings for `worker`, formatted like `gives`.
 local function wanted(worker: Cloudflare.Worker): {string:string}
   if worker.program == nil then return {} end
   local out: mut {string:string} = { [plan.PROGRAM] = "durable_object_namespace " .. plan.CLASS, [plan.COPIES] = "plain_text " .. (worker.copies or "one") }
@@ -188,7 +189,7 @@ local function wanted(worker: Cloudflare.Worker): {string:string}
   return out
 end
 
---- What is to be done with `worker`, whose content has the hash `content`. `anew` has the secrets to replace.
+--- Builds the plan step for `worker` with content hash `content`. `anew` lists secrets to replace.
 local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There?, stores: {plan.Kind:{string:string}}, content: string, anew: {string:boolean}): plan.Step
   local secrets: mut {string} = {}
   if there == nil then
@@ -233,7 +234,7 @@ local function step_of(app: string, worker: Cloudflare.Worker, there: plan.There
   return { worker = worker, content = content, first = false, changes = changes, upload = upload, address = there.open ~= open or there.previews, open = open, secrets = secrets }
 end
 
---- Why `app` cannot be put there, or nil.
+--- Returns an error message if `app` conflicts with `actual`, or nil if deployment can proceed.
 function plan.refusal(app: Cloudflare.App, actual: plan.Actual): string?
   for _, worker in ipairs(app.workers) do
     local there = actual.workers[worker.name]
@@ -245,7 +246,8 @@ function plan.refusal(app: Cloudflare.App, actual: plan.Actual): string?
   return nil
 end
 
---- What makes `actual` agree with `app`. `contents` has the hash of each Worker's content, and `anew` the secrets to replace.
+--- Computes the changes needed to sync `actual` with `app`. `contents` maps each Worker name to its content hash, and
+--- `anew` lists secrets to replace.
 function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:string}, anew: {string:boolean}): plan.Difference
   local steps: mut {plan.Step} = {}
   local stores: mut {plan.Store} = {}
@@ -282,7 +284,8 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   local function leave(what: string)
     if used[what] == true then return end
     used[what] = true
-    -- Somebody else gives a store any name, and this is for a shell.
+    -- External store names can contain arbitrary characters, and this line is for a shell. Quote the name, or give no
+    -- command when quotes cannot hold it.
     if what:find("[%c']") ~= nil then
       left[#left + 1] = (what:gsub("%c", "?")) .. ": delete it in Cloudflare's dashboard"
       return
@@ -317,7 +320,7 @@ function plan.of(app: Cloudflare.App, actual: plan.Actual, contents: {string:str
   return { stores = stores, steps = steps, left = left }
 end
 
---- What `made` says to a person, a line for each thing.
+--- Formats `made` as human-readable lines, one per resource.
 function plan.lines(made: plan.Difference): {string}
   local out: mut {string} = {}
   for _, store in ipairs(made.stores) do

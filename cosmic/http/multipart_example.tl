@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.http.multipart`], shown by `cosmic docs`
---- under the symbol each one demonstrates and run by `cosmic test` like
---- any other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.http.multipart`]. `cosmic docs` shows each example under the symbol it demonstrates,
+--- and `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Multipart = require("cosmic.http.multipart")
 local Stream = require("cosmic.stream")
@@ -8,11 +7,10 @@ local Stream = require("cosmic.stream")
 local record Example
 end
 
---- A form with a field and a file, as a browser posts one. `boundary` is the
---- parameter of the request's Content-Type. The filename is what the
---- client said: the path is cut from it, and it may be shown, but never used to
---- name a file; nor is the field's name, which the client chose too. A part is read whole
---- only since a server bounds the body. A body that is cut short fails.
+--- A form with a field and a file, as a browser posts it. `boundary` is the parameter from the request's
+--- Content-Type. The parser strips the path from the client's filename. You may show the filename, but never use it
+--- or the client's field name to name a file. This example reads a part whole only because a server bounds the body.
+--- A body that is cut short fails.
 function Example.reader()
   local body = table.concat({
     "--XX",

@@ -10,31 +10,24 @@
 ---       },
 ---     }
 ---
---- A header is set only where the response has none (in any case of its
---- name), so a handler, or a [`Headers.middleware`] nearer the handler (a
---- route's own `middleware`), keeps what it set: an embeddable widget route
---- sets its own CSP and `frame_options = ""`. The response is copied
---- before a header is added, so one a handler shares between requests is
---- not changed. Errors and 304s get the headers; a reply the server makes
---- itself (a 400 for a request it could not read) does not.
+--- A header is set only when the response does not already have it (in any case of its name). A handler, or a
+--- [`Headers.middleware`] nearer the handler (a route's own `middleware`), keeps what it set. For example, an
+--- embeddable widget route sets its own CSP and `frame_options = ""`. The response is copied before a header is
+--- added, so a response shared between requests is not changed. Errors and 304s get the headers. A reply the server
+--- makes itself (a 400 for a request it could not read) does not.
 ---
---- On by default: `X-Content-Type-Options: nosniff`, `Referrer-Policy:
---- strict-origin-when-cross-origin`, `X-Frame-Options: DENY`,
---- `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` that
---- turns the camera, the microphone and geolocation off. A field set to ""
---- omits its header. Off until asked for: `Cross-Origin-Resource-Policy` (it
---- breaks cross-origin API clients and CDN images), HSTS (it sticks in a
---- browser for the whole `max_age_seconds`) and the CSP (it wants testing, so try it
---- with `csp_report_only`). HSTS is sent only on a request that came over
---- https, which `trusted_proxy` decides behind a proxy.
+--- On by default: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
+--- `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` that turns off the
+--- camera, microphone and geolocation. A field set to "" omits its header. Off by default:
+--- `Cross-Origin-Resource-Policy` (it breaks cross-origin API clients and CDN images), HSTS (it sticks in a browser
+--- for the whole `max_age_seconds`) and the CSP (it needs testing, so try it with `csp_report_only`). HSTS is sent
+--- only on https requests, which `trusted_proxy` decides behind a proxy.
 ---
---- With `nonce`, each request draws one in [`Headers.NONCE`]; a layout reads
---- `req:get(Headers.NONCE)` and writes it as the `nonce` of its inline
---- scripts and to [`Htmx.head`]'s `nonce`, and a policy's `{nonce}` source
---- becomes `'nonce-<value>'`. A page that carries a nonce is not for a
---- shared cache: whatever its type, a response without a Cache-Control gets
---- `private`, and one whose Cache-Control says `public` or `s-maxage` has
---- them replaced by `private`.
+--- With `nonce`, each request draws a nonce in [`Headers.NONCE`]. A layout reads `req:get(Headers.NONCE)` and writes
+--- it as the `nonce` of its inline scripts and to [`Htmx.head`]'s `nonce`. A policy's `{nonce}` source becomes
+--- `'nonce-<value>'`. A page that carries a nonce is not for a shared cache. Whatever its type, a response without
+--- Cache-Control gets `private`, and one whose Cache-Control says `public` or `s-maxage` has them replaced by
+--- `private`.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -107,7 +100,7 @@ local function uses_nonce(p: Csp.Policy): boolean
   return false
 end
 
---- `value` for `what`, raising where it could not be a header value.
+--- Returns `value` for `what`, or raises if it cannot be a header value.
 local function plain(value: any, what: string): string
   if type(value) ~= "string" or value:find("[^\32-\126]") ~= nil then
     error(("headers: %s is printable ASCII text"):format(what), 3)
@@ -123,9 +116,8 @@ local function one_of(value: string, allowed: {string}, what: string): string
   error(("headers: %s is one of %s, not %q"):format(what, table.concat(allowed, ", "), value), 3)
 end
 
---- `cache`, a Cache-Control value (nil for none), made unfit for a shared
---- cache: `public` and `s-maxage` dropped and `private` added unless it or
---- `no-store` is there.
+--- Returns `cache` (a Cache-Control value, or nil for none) made unfit for a shared cache: drops `public` and
+--- `s-maxage`, and adds `private` unless `private` or `no-store` is already present.
 local function privately(cache: string?): string
   if cache == nil then return "private" end
   local kept: mut {string} = {}
@@ -145,9 +137,8 @@ local function privately(cache: string?): string
   return table.concat(kept, ", ")
 end
 
---- The middleware that adds the security headers `opts` asks for to each
---- response: see this module's description. Raises, naming the field, for an
---- option that cannot work.
+--- Returns middleware that adds the security headers in `opts` to each response; see the module description. Raises,
+--- naming the field, for an option that cannot work.
 function Headers.middleware(opts?: Headers.Options): Types.Middleware
   opts = opts or {}
   local fixed: mut {Header} = {}

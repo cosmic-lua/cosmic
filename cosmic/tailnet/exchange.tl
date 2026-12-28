@@ -1,7 +1,6 @@
---- One HTTP/1.1 exchange over a stream already open: the upgrade that
---- begins a DERP connection ([`cosmic.tailnet.derp`]) or one to the
---- control server ([`cosmic.tailnet.control`]), whose stream then
---- carries another protocol, and control's `GET /key`.
+--- One HTTP/1.1 exchange over an open stream. Used for the upgrade that begins a DERP connection
+--- ([`cosmic.tailnet.derp`]) or a control server connection ([`cosmic.tailnet.control`]), and for control's
+--- `GET /key`. After an upgrade, the stream carries another protocol.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -10,13 +9,13 @@ local Message = require("cosmic.http.message")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 
---- The most bytes of a response's body.
+--- Maximum bytes in a response body.
 local BODY_MOST <const> = 1024 * 1024
 
 local record Exchange
-  --- What a server answered.
+  --- The server's response.
   record Answer
-    --- The response, its body "".
+    --- The response, with its body set to "".
     response: Message.Response
     body: string
     --- The bytes read past the response.
@@ -24,15 +23,14 @@ local record Exchange
   end
 end
 
---- The Host header of `host` at `port`, over TLS where `secure`.
+--- Returns the Host header for `host` at `port`, over TLS when `secure` is true.
 function Exchange.authority(host: string, port: integer, secure: boolean): string
   return Ip.authority(host, if port ~= (if secure then 443 else 80 end) then port else nil end)
 end
 
---- Writes `request` and reads the response, of `status`, its body at
---- most 1 MiB. Nil and a [`Failure`] for any other status, as soon as
---- the head is read. No read begins once `timeout_ns` has passed since
---- the request; how long one lasts is the stream's own limit.
+--- Writes `request` and reads the response, expecting `status` and a body of at most 1 MiB. Returns nil and a
+--- [`Failure`] for any other status as soon as the head is read. No read starts once `timeout_ns` has passed since
+--- the request. How long a read lasts is the stream's own limit.
 function Exchange.run(reader: Stream.Reader, writer: Stream.Writer, request: string, status: integer,
                       timeout_ns: integer): (Exchange.Answer) | (nil, Failure)
   local ok, unsent = writer:write(request)
@@ -51,8 +49,8 @@ function Exchange.run(reader: Stream.Reader, writer: Stream.Writer, request: str
     local step = if chunk == false then steps:finish() else steps:feed(chunk) end
     while chunk ~= false and (step.status == "head" or step.status == "data") do
       if step.status == "data" then
-        -- Not the reader's `body_bytes`, which refuses a head by the
-        -- length it names, before its status is known.
+        -- Do not use the reader's `body_bytes` option: it refuses a head by its declared length before the status is
+        -- known.
         local piece = step.piece!
         have = have + #piece
         if have > BODY_MOST then

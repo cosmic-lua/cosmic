@@ -31,9 +31,8 @@ function Example.bind()
   assert(#form.tags == 2 and form.tags[2] == "b")
 end
 
---- Every field's error comes back at once, in the spec's field order, so a
---- form can re-render with all of its messages; `secret` names are left out
---- of the values it hands back.
+--- Every field's error comes back at once, in the spec's field order, so a form can re-render with all of its
+--- messages. `secret` names are left out of the returned values.
 function Example.every_error()
   local q = assert(Url.decode_query("email=&age=old&news=maybe&password=hunter2"))
   local bound: Web.Parsed<Signup> = Input.bind_strings(q, SIGNUP.spec, { secret = { "password" } })
@@ -46,9 +45,8 @@ function Example.every_error()
   print(bad.message) -- age: must be a whole number (and 2 more)
 end
 
---- A typed route binds before the handler runs; a handler that annotates
---- its parameters is checked against the specs, and one for a form can
---- re-render with `on_invalid`.
+--- A typed route binds input before the handler runs. A handler that annotates its parameters is checked against the
+--- specs, and a form handler can re-render with `on_invalid`.
 function Example.typed_route()
   local app = Web.app{ routes = {
     Web.post("/signup", Web.typed(Web.input(Web.NONE, Web.NONE, Web.form_body(SIGNUP)),
@@ -100,8 +98,7 @@ function Example.json_body()
   assert(wrong.status == 415, "a cross-site form cannot send application/json")
 end
 
---- A spec text cannot carry is refused when the route is made, not on the
---- first request.
+--- A spec that text cannot carry is refused when the route is created, not on the first request.
 function Example.check_spec()
   local ok, err = pcall(function()
     Input.check_spec({ kind = "record", optional = false, fields = {
@@ -116,9 +113,8 @@ local record Query
 end
 local PAGE <const> = Shape.record_of("Query")
 
---- A route without specs reads its input itself: the form is decoded once
---- and shared with whatever else reads it, and a refusal of the handler's
---- own is built over the same values.
+--- A route without specs reads its input itself. The form is decoded once and shared with any other reader, and the
+--- handler's own refusal uses the same values.
 function Example.plain_route()
   local app = Web.app{ routes = {
     Web.post("/signup", function(req: Web.Request): Web.Response
@@ -164,9 +160,8 @@ local record Profile
 end
 local PROFILE <const> = Shape.record_of("Profile")
 
---- A multipart route binds its text parts like a form's; each file part is
---- spooled under a random name, with the client's filename kept for display
---- alone, and removed when the handler returns unless it moves the file.
+--- A multipart route binds its text parts like a form. Each file part is spooled under a random name, with the
+--- client's filename kept for display only. The file is removed when the handler returns unless the handler moves it.
 function Example.upload()
   local kept: mut {string} = {}
   local app = Web.app{ routes = {
@@ -189,8 +184,8 @@ function Example.upload()
   assert(reply:text() == "Ada:a.png:3" and kept[1] == "PNG", reply:text())
 end
 
---- Each method has a typed constructor; a slot a route does not read is
---- [`Web.NONE`], or [`Web.no_body`], and its parameter is an empty [`Web.None`].
+--- Each method has a typed constructor. A slot that a route does not read uses [`Web.NONE`] or [`Web.no_body`], and
+--- its parameter is an empty [`Web.None`].
 function Example.methods()
   local function show(_req: Web.Request, _p: Web.None, q: Query, _b: Web.None): Web.Response
     return Web.text(tostring(q.page))

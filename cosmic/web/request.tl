@@ -22,7 +22,7 @@ local record Request
     trailing: boolean
   end
 
-  --- A Host header read: see [`Request.parse_host`].
+  --- A parsed Host header: see [`Request.parse_host`].
   record HostPort
     --- The lowercase host: a name, or an IPv6 literal in brackets.
     host: string
@@ -42,11 +42,10 @@ end
 --- The key under which a request keeps its decoded query.
 local QUERY: Types.Key<Url.Query> = Request.key("query")
 
---- Reads `value`, a Host header, whole: a name of letters, digits, "." and
---- "-" (one of only digits and dots must be an IPv4 address, none with a
---- leading zero), or an IPv6 literal in brackets, then optionally ":" and a port of
---- one to five digits, 65535 at most. Nothing else is a host, so what
---- follows a host cannot smuggle in userinfo or a path (`good.com:@evil.com`).
+--- Parses a Host header `value` in full. The host must be a name of letters, digits, "." and "-" (if only digits and
+--- dots, a valid IPv4 address with no leading zeros) or an IPv6 literal in brackets. An optional ":" and port of one
+--- to five digits, at most 65535, may follow. Rejecting anything else prevents smuggling userinfo or a path after the
+--- host (`good.com:@evil.com`).
 function Request.parse_host(value: string): Request.HostPort?
   local lower = value:lower()
   local host, tail: string, string
@@ -72,11 +71,9 @@ function Request.parse_host(value: string): Request.HostPort?
   return { host = host, port = port }
 end
 
---- Whether `value`, a Host header, names one of `hosts`, the hosts of
---- [`Types.AppSpec.trusted_hosts`] as [`Web.app`] keeps them: at any
---- port, and for `"loopback"`, any name of this machine
---- ([`Url.loopback`]). A header that is not `host[:port]` whole names none.
---- `hosts` is the trusted hosts, lowercase.
+--- Returns whether the Host header `value` matches any entry in `hosts` (lowercase, as stored from
+--- [`Types.AppSpec.trusted_hosts`] by [`Web.app`]). Any port matches, and `"loopback"` matches any name of this
+--- machine ([`Url.loopback`]). Returns false if `value` is not a valid `host[:port]`.
 function Request.trusts_host(hosts: {string}, value?: string): boolean
   local named = if value ~= nil then Request.parse_host(value) else nil end
   if named == nil then return false end
@@ -159,9 +156,8 @@ local class Made is Types.Request
   end
 end
 
---- The last entry of a comma-separated forwarding header: the one the
---- proxy next to the app added, since the entries before it are the
---- client's to write. Nil for none.
+--- Returns the last entry of a comma-separated forwarding header, or nil if none exists. That entry is the one added
+--- by the proxy next to the app; earlier entries can be written by the client.
 local function last_entry(value: string?): string?
   if value == nil then return nil end
   -- Found from the end: `([^,]*)$` retries at every byte of a long entry.
@@ -176,10 +172,9 @@ local function last_entry(value: string?): string?
   return entry
 end
 
---- The bytes of the numeric address `host` ([`Ip.address`]), an IPv4
---- address mapped into IPv6 (`::ffff:192.0.2.1`, as a listener on `::`
---- names an IPv4 peer) as its 4, so that it meets the IPv4 prefixes. Nil
---- for no address.
+--- Returns the bytes of the numeric address `host` ([`Ip.address`]), or nil if `host` is not an address. An
+--- IPv4-mapped IPv6 address (`::ffff:192.0.2.1`, as a listener on `::` reports an IPv4 peer) returns its 4 IPv4 bytes
+--- so it matches IPv4 prefixes.
 local function mapped_bytes(host: string): string?
   local bytes = Ip.address(host)
   return if bytes ~= nil then string.char(table.unpack(Ip.unmapped(bytes))) else nil end
@@ -198,8 +193,7 @@ end
 --- What "loopback" stands for in a `trusted_proxy`.
 local LOOPBACK <const>: {string} = { "127.0.0.0/8", "::1/128" }
 
---- The prefix `entry` names, an address or "address/bits", or nil and
---- why not.
+--- Returns the prefix named by `entry` (an address or "address/bits"), or nil and a reason.
 local function proxy_prefix(entry: string): Ip.Prefix?, string
   if entry:find("%", 1, true) then return nil, "names a zone, which a proxy's address cannot" end
   local address, bits_text = entry:match("^([^/]*)/(%d+)$")
@@ -224,10 +218,9 @@ local function proxy_prefix(entry: string): Ip.Prefix?, string
   return { bytes = bytes, bits = bits }, ""
 end
 
---- The peers `list` names, an app's [`Types.AppSpec.trusted_proxy`]: false
---- for none (nil, `false` or an empty list), or nil and a Failure for a `list`
---- that is no list (`true`) or holds an entry of none of the forms it
---- describes. `list` is the entries. A Lua caller may pass a boolean.
+--- Parses an app's [`Types.AppSpec.trusted_proxy`] `list` into trusted proxies. Returns `false` if `list` is nil,
+--- `false` or empty. Returns nil and a Failure if `list` is not a list (a Lua caller may pass `true`) or holds an
+--- entry that does not match any supported form.
 function Request.proxies(list: ({string} | boolean)?): (Types.Proxies | false) | (nil, Failure)
   if list == nil or list == false then return false end
   if type(list) ~= "table" then
@@ -256,9 +249,8 @@ function Request.proxies(list: ({string} | boolean)?): (Types.Proxies | false) |
   return { unix = unix, prefixes = prefixes }
 end
 
---- Whether `raw` came from one of `proxies`: a TCP peer at one of their
---- addresses, or a connection to a unix-socket listener where they hold
---- "unix".
+--- Whether `raw` came from one of `proxies`: a TCP peer at one of their addresses, or a connection to a unix-socket
+--- listener when `proxies` includes "unix".
 local function from_proxy(proxies: Types.Proxies, raw: Server.Request): boolean
   local peer = raw.peer
   if peer ~= nil and peer.kind == "tcp" then
@@ -269,14 +261,11 @@ local function from_proxy(proxies: Types.Proxies, raw: Server.Request): boolean
   return proxies.unix and listener ~= nil and listener.kind == "unix"
 end
 
---- The client `X-Forwarded-For`'s `value` names, behind `proxies`: the
---- right-most entry that is none of their addresses, since each proxy
---- appends the address it was reached from and everything left of the
---- first stranger is the stranger's to write. An IPv6 entry is lower-cased,
---- so one client has one spelling. Nil, so the client is the peer, where an
---- entry met before that one is no bare address (a port, brackets, a zone
---- or junk), or every entry is a proxy's: the left-most is then still
---- one the client could have written.
+--- Returns the client address from `X-Forwarded-For`'s `value` behind `proxies`: the right-most entry that is not a
+--- proxy address. Each proxy appends the address that reached it, so anything left of the first non-proxy is
+--- untrusted. An IPv6 entry is lower-cased so one client has one spelling. Returns nil (so the client is the peer) if
+--- an entry to the right of that one is not a bare address (a port, brackets, a zone or junk). Also returns nil if
+--- every entry is a proxy address, because the client could still have written the left-most entry.
 local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   if value == nil then return nil end
   local entries: mut {string} = {}
@@ -295,9 +284,8 @@ local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   return nil
 end
 
---- The host `raw` is for, as [`Request.new`] sets `host`: its Host
---- header, or the last `X-Forwarded-Host` entry where it came through one
---- of the app's `proxies`; nil where it names none. The server's
+--- Returns the host for `raw`, as [`Request.new`] sets `host`: its Host header, or the last `X-Forwarded-Host` entry
+--- if `raw` came through one of the app's `proxies`. Returns nil if neither header sets a host. The server's
 --- [`Server.ServeSpec.body_limit`] reads it before the request is made.
 function Request.host_of(app: Types.App, raw: Server.Request): string?
   local host = raw.headers["host"]

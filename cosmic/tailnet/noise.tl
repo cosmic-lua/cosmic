@@ -14,23 +14,18 @@
 ---     local noise = assert(Noise.finish(init, conn, conn))
 ---     assert(noise:write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
 ---
---- The split is Go's: [`Noise.initiate`] makes the first message alone,
---- so it can ride in the HTTP request that switches the connection to
---- this protocol ([`cosmic.tailnet.control`] sends it in a header), and
---- [`Noise.finish`] reads the server's answer. [`Noise.client`] does
---- both over a stream already open. A node calls the first two alone:
---- [`Noise.client`], and [`Noise.accept`], the server's side, are for a
---- test's control server or a tool.
+--- The split is Go's. [`Noise.initiate`] makes the first message alone so it can ride in the HTTP request that
+--- switches the connection to this protocol. [`cosmic.tailnet.control`] sends it in a header. [`Noise.finish`] reads
+--- the server's answer. [`Noise.client`] does both over a stream already open. A node calls only [`Noise.initiate`]
+--- and [`Noise.finish`]. [`Noise.client`] and [`Noise.accept`] (the server's side) are for a test's control server or
+--- a tool.
 ---
---- After the handshake, [`Noise.Conn`] is a [`Stream.Reader`] and a
---- [`Stream.Writer`] at once: each write is sealed into frames of at most
---- [`Noise.MAX_MESSAGE`] bytes (a type byte 4, a big-endian length of two
---- bytes, the ciphertext and its tag), and a read gives the plaintext of
---- the frames as they come. One task may read while another writes, as
---- [`cosmic.http.h2`]'s reader and writer tasks do; two reads at once
---- take turns, and so do two writes. A frame that does not open, one of
---- another type, and one longer than [`Noise.MAX_MESSAGE`] end the
---- reading side for good, as a failed write ends the writing side.
+--- After the handshake, [`Noise.Conn`] is both a [`Stream.Reader`] and a [`Stream.Writer`]. Each write seals data
+--- into frames of at most [`Noise.MAX_MESSAGE`] bytes: a type byte 4, a big-endian length of two bytes, the
+--- ciphertext, and its tag. Each read returns the plaintext of the frames as they arrive. One task may read while
+--- another writes, as [`cosmic.http.h2`]'s reader and writer tasks do. Two reads at once take turns, and so do two
+--- writes. A frame that does not open, has another type, or is longer than [`Noise.MAX_MESSAGE`] ends the reading
+--- side permanently. A failed write ends the writing side permanently.
 --- @public
 
 local Cipher = require("cosmic.cipher")
@@ -77,7 +72,7 @@ local function refuse(message: string): Failure
   return Failure.new("tailnet.noise: " .. message)
 end
 
---- Whether `why` is a failure a read can be tried again after.
+--- Returns whether a read can be retried after `why`.
 local function passing(why: Failure): boolean
   return why.kind == "timeout" or why.kind == "cancelled"
 end
@@ -90,28 +85,25 @@ local function exactly(source: Stream.Reader, n: integer, what: string): (string
 end
 
 local record Noise
-  --- A secured connection, a [`Stream.Reader`] and a [`Stream.Writer`]
-  --- at once: what [`Noise.finish`], [`Noise.client`] and
-  --- [`Noise.accept`] return. `close` ends both sides and closes the
-  --- stream beneath; `abort` is `close`.
+  --- A secured connection that is both a [`Stream.Reader`] and a [`Stream.Writer`], returned by [`Noise.finish`],
+  --- [`Noise.client`], and [`Noise.accept`]. `close` ends both sides and closes the underlying stream. `abort` is an
+  --- alias for `close`.
   interface Conn is Stream.Reader, Stream.Writer
     --- The protocol version the handshake agreed on: the client's
     --- capability version.
     version: integer
-    --- The peer's long-term public key: the server's for a client, the
-    --- machine key the client proved for a server.
+    --- The peer's long-term public key: the server's key on a client, or the client's verified machine key on a
+    --- server.
     peer: Key.Public
     --- The handshake's hash, 32 bytes, which binds a message to this one
     --- connection.
     handshake_hash: string
   end
 
-  --- What [`Noise.initiate`] and [`Noise.accept`] take besides their
-  --- arguments.
+  --- Optional settings for [`Noise.initiate`] and [`Noise.accept`].
   record Options
-    --- The ephemeral key of this side's handshake, drawn fresh when nil.
-    --- Only a test of fixed vectors gives one: a key used twice gives
-    --- its secrets away.
+    --- The ephemeral key for this side of the handshake, generated fresh when nil. Supply one only in fixed-vector
+    --- tests; reusing a key exposes its secrets.
     ephemeral?: Key.Secret
   end
 
@@ -137,14 +129,13 @@ local record Noise
 
   --- The bytes of a client's initiation: 101.
   INITIATION_SIZE: integer
-  --- The most bytes of one frame, its header included: 4096.
+  --- Maximum size of one frame in bytes, including its header: 4096.
   MAX_MESSAGE: integer
-  --- The most plaintext one frame carries: 4077, which a write is cut
-  --- into.
+  --- Maximum plaintext bytes per frame (4077); larger writes are split into chunks of this size.
   MAX_PLAINTEXT: integer
 end
 
---- What [`Noise.Conn`] is: the state of each direction.
+--- Implementation of [`Noise.Conn`], holding the state for each direction.
 local class Secured is Noise.Conn
 
   --- Internal: where the frames come from.
@@ -176,8 +167,8 @@ local class Secured is Noise.Conn
   --- Internal: held by the write under way.
   writing: Poll.Lock
 
-  --- Ends both sides and closes the stream beneath, the reader and the
-  --- writer; a read or write that waits fails. Safe to call more than once.
+  --- Ends both sides and closes the underlying reader and writer. Any waiting read or write fails. Safe to call more
+  --- than once.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
@@ -190,8 +181,7 @@ local class Secured is Noise.Conn
     return true
   end
 
-  --- Closes it, as `close` does: a Writer's abort, which discards
-  --- nothing a frame already sent.
+  --- Closes the connection, just like `close`. Implements a Writer's abort, without discarding frames already sent.
   function abort(self): (true) | (nil, Failure)
     return self:close()
   end
@@ -201,9 +191,8 @@ local class Secured is Noise.Conn
     local _, _ = self:close()
   end
 
-  --- Internal: reads into `self.raw` until it holds `n` bytes: `self.raw`,
-  --- false where the stream ended first, or nil and why. Bytes read before
-  --- a failure stay in `self.raw`, so a read after a timeout resumes the
+  --- Internal: reads into `self.raw` until it holds `n` bytes. Returns `self.raw`, false if the stream ended first,
+  --- or nil and a failure. Bytes read before a failure stay in `self.raw`, so a read after a timeout resumes the
   --- frame where it stopped.
   function fill_raw(self, n: integer): (string | false) | (nil, Failure)
     while #self.raw < n do
@@ -215,8 +204,8 @@ local class Secured is Noise.Conn
     return self.raw
   end
 
-  --- Internal: opens the next frame into `self.plain`: true, false where the stream
-  --- ended between frames, or nil and why.
+  --- Internal: opens the next frame into `self.plain`. Returns true, false if the stream ended between frames, or nil
+  --- and a failure.
   function open_frame(self): (boolean) | (nil, Failure)
     local got, why = self:fill_raw(HEADER)
     if got == nil then
@@ -270,12 +259,10 @@ local class Secured is Noise.Conn
     return true
   end
 
-  --- The next plaintext, at most `max_bytes` of it (all that one frame
-  --- opened when nil), `false` where the stream ended between frames, or
-  --- nil and a [`Failure`]: the stream's own, which a "timeout" or
-  --- "cancelled" one leaves the connection usable after, or one that ends
-  --- reading for good. An empty frame, which the protocol allows, is
-  --- passed over. Raises on a `max_bytes` below 1.
+  --- Returns the next plaintext, up to `max_bytes` bytes (or all bytes from one frame when `max_bytes` is nil).
+  --- Returns `false` if the stream ended between frames, or nil and a [`Failure`]. A "timeout" or "cancelled" failure
+  --- from the underlying stream leaves the connection usable; any other failure ends reading permanently. Empty
+  --- frames, which the protocol allows, are skipped. Raises if `max_bytes` is below 1.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("tailnet.noise: max_bytes must be at least 1", 2)
@@ -298,10 +285,9 @@ local class Secured is Noise.Conn
     return out
   end
 
-  --- Seals `data` into frames of at most [`MAX_PLAINTEXT`] bytes each
-  --- and writes them in one write of the stream: true, or nil and a
-  --- [`Failure`], after which every write fails, since the peer's count of
-  --- frames may no longer be this side's. An empty `data` sends nothing.
+  --- Seals `data` into frames of at most [`MAX_PLAINTEXT`] bytes each and writes them in a single write to the
+  --- underlying stream. Returns true, or nil and a [`Failure`]. After a failure, every subsequent write fails because
+  --- the peer's frame count may not match this side's. Empty `data` sends nothing.
   function write(self, data: string): (true) | (nil, Failure)
     local ok, why = self.writing:acquire()
     if ok == nil then return nil, why end
@@ -343,12 +329,10 @@ Noise.INITIATION_SIZE = INITIATION_HEADER + INITIATION_PAYLOAD
 Noise.MAX_MESSAGE = MAX_MESSAGE
 Noise.MAX_PLAINTEXT = MAX_PLAINTEXT
 
---- The first half of a client's handshake: `machine`'s side of Noise IK
---- with the server whose key is `control`, at protocol `version` (0 to
---- 65535: Tailscale sends its capability version). Its `message` goes
---- to the server; [`Noise.finish`] takes the rest. Nothing is sent or
---- read here. Raises on keys that are not X25519, a version out of range,
---- and a `control` of low order, which no server has.
+--- Builds the first half of a client's Noise IK handshake using `machine` and the server's `control` key at protocol
+--- `version` (0 to 65535; Tailscale sends its capability version). Send the returned `message` to the server and pass
+--- the initiation to [`Noise.finish`]. Sends and reads nothing. Raises if either key is not X25519, if `version` is
+--- out of range, or if `control` is a low-order key (which no server has).
 function Noise.initiate(machine: Key.Secret, control: Key.Public, version: integer,
                         opts?: Noise.Options): Noise.Initiation
   if machine.alg ~= "x25519" or control.alg ~= "x25519" then
@@ -375,14 +359,11 @@ function Noise.initiate(machine: Key.Secret, control: Key.Public, version: integ
   }
 end
 
---- The second half of a client's handshake: reads the server's response
---- to `init` from `source` and returns the secured connection, which
---- reads `source` and writes `sink` from then on and closes both when it
---- closes. Nil and a [`Failure`] where the server sent an error frame
---- (its words in the message: unauthenticated, a hint alone), a frame of
---- another type or length, or a response that does not open: the server
---- does not hold the key `init` was made for. Raises on an `init` already
---- finished.
+--- Completes a client's handshake by reading the server's response to `init` from `source` and returning the secured
+--- connection. The connection reads from `source`, writes to `sink`, and closes both on close. Returns nil and a
+--- [`Failure`] if the server sends an error frame (its text is included in the message as an unauthenticated hint), a
+--- frame of an unexpected type or length, or a response that fails to open (meaning the server does not hold the key
+--- `init` was made for). Raises if `init` has already been finished.
 function Noise.finish(init: Noise.Initiation, source: Stream.Reader, sink: Stream.Writer): (Noise.Conn) | (nil, Failure)
   if init.used then error("tailnet.noise: initiation already finished", 2) end
   init.used = true
@@ -416,9 +397,8 @@ function Noise.finish(init: Noise.Initiation, source: Stream.Reader, sink: Strea
   return new_conn(source, sink, init.version, init.control, state.hash, theirs, ours)
 end
 
---- Both halves of a client's handshake over a stream already open:
---- writes [`Noise.initiate`]'s message to `sink`, then [`Noise.finish`]es.
---- Nil and a [`Failure`] where the write or the handshake fails.
+--- Runs both halves of a client handshake over an open stream: writes the message from [`Noise.initiate`] to `sink`,
+--- then calls [`Noise.finish`]. Returns nil and a [`Failure`] if the write or the handshake fails.
 function Noise.client(source: Stream.Reader, sink: Stream.Writer, machine: Key.Secret, control: Key.Public,
                       version: integer, opts?: Noise.Options): (Noise.Conn) | (nil, Failure)
   local init = Noise.initiate(machine, control, version, opts)
@@ -434,15 +414,11 @@ local function refuse_client(sink: Stream.Writer, words: string): Failure
   return refuse("refused the client's handshake: " .. words)
 end
 
---- The server's side of the handshake, as the holder of `control`: takes
---- `initiation`, the 101 bytes the client sent (in an HTTP header, or
---- first on the stream, for the caller to read), writes the response to
---- `sink`, and returns the secured connection, whose `peer` is the
---- machine key the client proved and whose `version` the one it asked
---- for. Nil and a [`Failure`] for an initiation of the wrong type or size
---- (an error frame is sent first, as Go's server sends one) or one not
---- sealed to `control`. For a test's control server or a tool: a node
---- never accepts.
+--- Runs the server side of the handshake using `control`. `initiation` holds the 101 bytes the client sent (in an
+--- HTTP header or first on the stream, read by the caller). Writes the response to `sink` and returns the secured
+--- connection, where `peer` is the machine key the client proved and `version` is the one it asked for. Returns nil
+--- and a [`Failure`] if `initiation` has the wrong type or size (writing an error frame first, as Go's server does)
+--- or is not sealed to `control`. For a test control server or a tool. A node never accepts.
 function Noise.accept(initiation: string, source: Stream.Reader, sink: Stream.Writer, control: Key.Secret,
                       opts?: Noise.Options): (Noise.Conn) | (nil, Failure)
   if control.alg ~= "x25519" then error("tailnet.noise: the control key must be X25519", 2) end

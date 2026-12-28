@@ -1,6 +1,6 @@
---- The checks and the parts of the hold of a start that [`cosmic.child`]'s `held_to` makes of a policy (its
---- `Sandbox` option): what a start may run and reach, the user it runs as, the cores it shares, the relay it holds,
---- and the scratch directory it is given. Use [`cosmic.child`]. Apart from it only to keep that module smaller.
+--- Policy checks and sandbox setup used by [`cosmic.child`]'s `held_to` for the `Sandbox` option: allowed executables
+--- and paths, user, shared cores, relay, and scratch directory. Use [`cosmic.child`]; this module is separate only to
+--- keep it smaller.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -12,8 +12,8 @@ local Proc = require("cosmic.proc")
 local type Rules = require("cosmic.sandbox")
 local type Seatbelt = require("cosmic.sandbox.seatbelt")
 
--- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
--- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
+-- Start paths require the sandbox and relay modules only when holding a child to a policy, serving a relay, or asking
+-- for a terminal on macOS. A program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
 local type Tls = require("cosmic.tls")
 local type TsStatus = require("cosmic.tailscale.node")
@@ -35,49 +35,43 @@ local record Held
   path: string
   --- The child's whole environment.
   env: mut {string:string}
-  --- What spawn is handed to hold the child to it.
+  --- The sandbox passed to spawn to hold the child to the policy.
   mut sandbox: raw_process.Sandbox
-  --- The temporary directory made for the child, "" for none: made by
-  --- [`make_tmp`], the last step before the spawn.
+  --- The temporary directory created for the child by [`make_tmp`] as the last step before spawn, or "" for none.
   mut tmp: string
-  --- Where `tmp` is in a directory of root's own ([`make_tmp`]), a descriptor of that directory; else nil.
+  --- A descriptor for the root-owned directory holding `tmp` ([`make_tmp`]), or nil.
   mut tmp_above?: integer
-  --- Whether the policy asks for one: not under `isolate` file, whose
-  --- /tmp is a tmpfs of the sandbox's own.
+  --- Whether the policy requests a temporary directory. False under `isolate` file, where /tmp is the sandbox's own
+  --- tmpfs.
   wants_tmp: boolean
-  --- Whether TMPDIR stays the one the policy's `set_env` names, in a
-  --- directory it grants, and does not name `tmp`'s.
+  --- Whether TMPDIR keeps the granted directory named in the policy's `set_env` instead of pointing to `tmp`.
   keeps_tmpdir: boolean
-  --- The grants the core of a cosmic child holds itself to at boot, the
-  --- policy's without the start's `rx` on that core ([`layer_text`]), by
-  --- the names the root binds them at under `isolate` file; nil for a host
-  --- program, and under `nest`.
+  --- The grants a cosmic child's core applies to itself at boot: the policy's grants without the start's `rx` on that
+  --- core ([`layer_text`]). Under `isolate` file, paths use the names the root binds them at. Nil for a host program
+  --- or under `nest`.
   layer?: mut {raw_process.Grant}
-  --- Whether it promises `nest`, which no descriptor to a directory or to a
-  --- file open for less than both may be handed to ([`refused_descriptor`]).
+  --- Whether the policy promises `nest`. Under `nest`, the child cannot receive a descriptor for a directory,
+  --- or for a file that is not open for both reading and writing ([`refused_descriptor`]).
   nests: boolean
-  --- The directory to start in, as a path the root of `isolate` file
-  --- holds; nil to start in the caller's.
+  --- The starting directory as a path inside the `isolate` file root, or nil to use the caller's directory.
   cwd?: string
-  --- The user and group the child runs as where this process is root,
-  --- which a program of a policy never is ([`mapped_user`]); nil for this
-  --- process's own. The directory `tmp` makes is given to them.
+  --- The user and group the child runs as when this process is root, since a policy program never runs as root
+  --- ([`mapped_user`]). Nil to use this process's own user and group. `tmp` is owned by this user and group.
   user?: MappedUser
-  --- The policy's limits where a cgroup of the child's own holds one
-  --- ([`cosmic.child.cgroup`]), which the start makes; nil for no cgroup.
+  --- The policy's limits when the start creates a cgroup for the child ([`cosmic.child.cgroup`]), or nil for no
+  --- cgroup.
   cgroup_limits?: Rules.Limits
-  --- `user`, where the child gives root up for it directly, in no
-  --- namespace (spawn's `credentials`); nil where it is mapped into one.
+  --- `user`, when the child drops root directly without a namespace (spawn's `credentials`). Nil when `user` is
+  --- mapped inside a namespace.
   drop?: MappedUser
-  --- The arguments to run with, where they are not the caller's: this
-  --- program's relaunch ([`relaunch_of`]).
+  --- Arguments to run with when they differ from the caller's, used for relaunching this program ([`relaunch_of`]).
   argv?: {string}
-  --- The descriptors the relaunch hands the child, by its number; nil for none.
+  --- Descriptors the relaunch passes to the child, indexed by descriptor number, or nil for none.
   fds?: {integer:integer}
   --- Whether `sandbox` holds the child by Seatbelt, as on macOS, and not
   --- by Landlock and seccomp.
   seatbelt?: boolean
-  --- In a web page, what its host is told to hold the child to ([`cosmic.sandbox.page`]); nil elsewhere.
+  --- The sandbox plan sent to the host when running in a web page ([`cosmic.sandbox.page`]), or nil elsewhere.
   page?: PageSandbox.Plan
   --- Under Seatbelt, the profile's parameter that names `tmp`'s directory,
   --- which [`make_tmp`] sets; nil without `tmp`.
@@ -87,11 +81,10 @@ local record Held
   relay?: {string}
   --- The secrets the relay puts in; nil or empty for none.
   credentials?: {RelayConfig.Credential}
-  --- The certificate the relay ends the program's TLS to their hosts
-  --- with, and its key; given with them.
+  --- The certificate and key the relay uses to end the program's TLS to their hosts. Given with them.
   mut pair?: Tls.Pair
-  --- The status of the start's tailnet node, which its targets were
-  --- resolved by and its routes are planned by; nil where it has none.
+  --- The status of the start's tailnet node, used to resolve targets and plan routes, or nil if there is no tailnet
+  --- node.
   tailnet_status?: TsStatus.Status
   --- Under Seatbelt with a relay, the policy and the host facts its profile
   --- is compiled from once the relay's port is known ([`relay_held`]).
@@ -108,25 +101,21 @@ local record Hold
   RELAY_CREDENTIAL_MAIN: string
 end
 
---- The most grants spawn takes (`GRANT_MAX` in core/sandbox.h, which is
---- `UNVEIL_MAX`: under `isolate` file each is a path the root unveils), the
---- temporary directory's included.
+--- Maximum grants spawn accepts (`GRANT_MAX` in core/sandbox.h, equal to `UNVEIL_MAX`), including the temporary
+--- directory. Under `isolate` file, each grant is a path the root unveils.
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 
---- Whether `file` is `grant` or beneath it, both absolute. [`cosmic.sandbox.policy`]'s
---- `within` is not used in its place: a start with no policy loads this module
---- and not that one.
+--- Returns whether absolute path `file` equals `grant` or lies beneath it. Does not use `within` from
+--- [`cosmic.sandbox.policy`] so a start with no policy avoids loading that module.
 function Hold.beneath(file: string, grant: string): boolean
   if grant == "/" or file == grant then return true end
   return file:sub(1, #grant + 1) == grant .. "/"
 end
 local beneath = Hold.beneath
 
---- Why a start under `grants` cannot run the `files` a program needs to
---- start ([`Rules.loaders`], the program itself first), or "": a file
---- must be beneath a grant giving `r` and one giving `x`, which may be
---- one. A grant whose path does not exist is skipped, as spawn names
---- it.
+--- Returns the reason `grants` cannot run the `files` a program needs to start ([`Rules.loaders`], with the program
+--- itself first), or "". Each file must lie beneath a grant giving `r` and a grant giving `x` (which may be the same
+--- grant). Grants whose paths do not exist are skipped, matching spawn.
 function Hold.ungranted(files: {string}, grants: {Rules.Path}, cwd?: string): string
   local reals: mut {{string}} = {}
   for _, grant in ipairs(grants) do
@@ -206,8 +195,7 @@ function Hold.unmet(merged: Rules.Policy): string
   return ""
 end
 
---- `path` as a root holding it names it: unchanged where absolute, else
---- beneath `base`, which is absolute.
+--- Resolves `path` against absolute path `base`, returning `path` unchanged when it is already absolute.
 function Hold.named(path: string, base: string): string
   if path:sub(1, 1) == "/" then return path end
   if path == "." then return base end
@@ -221,12 +209,10 @@ function Hold.lettered(letters: string, letter: string): boolean
 end
 local lettered = Hold.lettered
 
---- Whether `copy`, the core a child starts by, is a copy of this
---- process's own core ([`shared_core`]) that one of `grants` other than
---- `core_grant` gives `x` on by the file it copies; their names are from
---- `base` where it is given. False and why where this process's own core
---- has no real path; a grant whose path has none gives nothing, as spawn
---- skips it.
+--- Returns whether `copy` (the core a child starts with) is a copy of this process's own core ([`shared_core`]), and
+--- a grant in `grants` other than `core_grant` gives `x` on that own core, the file the copy was made from. Resolves
+--- grant paths against `base` when given. Returns false and a reason if this process's own core has no real path.
+--- Grants whose paths have no real path are skipped, as spawn skips them.
 function Hold.copies_granted_core(copy: string, grants: {Rules.Path}, core_grant: Rules.Path?, base?: string): boolean, string
   local started, _ = Proc.relaunch()
   if started == nil then return false, "" end
@@ -247,23 +233,19 @@ function Hold.copies_granted_core(copy: string, grants: {Rules.Path}, core_grant
   return false, ""
 end
 
---- `merged` with its relative paths and caps named beneath the real path
---- of `cwd` (this process's own where nil) and merged again, so a cap and
---- a grant named one relative and one absolute hold each other; nil and
---- why where a cap cannot be held. A cap must name a directory or file
---- that is there by its real path, no link on the way: a bind and a rule
---- hold the file a name reaches, not the name. One beneath a grant that
---- gives more ([`Rules.live_caps`]) is held by a read-only bind over that
---- grant's, which needs `file`, the root of the program's own, and which
---- does not stop a connect to a socket there, so it may not cut a `u`.
+--- Returns `merged` with its relative paths and caps resolved beneath the real path of `cwd` (or this process's cwd
+--- if nil) and re-merged, so relative and absolute grants and caps match. Returns nil and a reason if a cap cannot be
+--- enforced. A cap must name an existing file or directory by its real path with no links on the way, because binds
+--- and rules apply to the target file, not the name. A cap beneath a broader grant ([`Rules.live_caps`]) is enforced
+--- by a read-only bind over that grant. That requires `file` (the program's own root) and does not block socket
+--- connects there, so it cannot remove `u`.
 function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rules.Policy?, string
   local base, base_trouble = sys.realpath(cwd or ".")
   if base == nil then return nil, "cwd " .. (cwd or ".") .. ": " .. base_trouble end
   local joined, why = require("cosmic.sandbox").union(require("cosmic.sandbox").named(merged, base))
   if joined == nil then return nil, tostring(why) end
-  -- A cap must be there by its real path, and a grant that reaches past
-  -- one by a link would give what it takes back (cosmic.sandbox's
-  -- `caps_unreached`, which Sandbox.restrict runs too).
+  -- A cap must exist at its real path; a grant reaching past it through a link would bypass the cap (checked by
+  -- cosmic.sandbox's `caps_unreached`, which Sandbox.restrict also runs).
   local unreached = require("cosmic.sandbox").caps_unreached(joined)
   if unreached ~= nil then return nil, unreached end
   local live = require("cosmic.sandbox").live_caps(joined)
@@ -288,15 +270,12 @@ function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rule
   return joined, ""
 end
 
---- `binds`, the root's binds of `merged`'s grants at the names `placed`,
---- and after them a read-only bind for each cap a grant above gives more
---- than ([`Rules.live_caps`]): over what that grant's bind shows at the
---- cap's name, and noexec where the cap leaves no `x`. The start binds a
---- shorter name before a longer (core/spawn.c), so each covers the grant it
---- lies under and is covered by a grant within the cap, and it holds the
---- directories between, so a program cannot move the cap's bind away from
---- its name. A cap where a grant is named itself needs none: the merge
---- (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
+--- Appends to `binds` (the root's binds for `merged`'s grants at `placed`) a read-only bind for each cap exceeded by
+--- a grant above it ([`Rules.live_caps`]). Each cap bind overlays what the grant's bind exposes at the cap's name,
+--- with noexec when the cap omits `x`. Spawn binds shorter names before longer ones (core/spawn.c), so each cap bind
+--- covers the grant above it and is covered by grants within the cap. It also pins the directories between so a
+--- program cannot move the cap's bind away from its name. A cap at the same path as a grant needs no bind because the
+--- merge (cosmic/sandbox/policy.tl) already trimmed that grant's letters.
 local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind},
                          placed: {string}): mut {raw_process.Bind}
   local Sandbox = require("cosmic.sandbox")
@@ -338,19 +317,14 @@ local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_pro
   return binds
 end
 
---- What `isolate` file builds from a policy's grants, resolved against the
---- directory `base`: each grant's host path (its `from`, else itself) bound
---- at its name when that differs, writable where it may be written or
---- created in, and noexec where it is and may not be run; and the sandbox's
---- own /proc; `idmap` says which are mounted idmapped ([`reached_by`]).
---- With `nest`, which has no Landlock to refuse running a file, every grant
---- without `x` is noexec. `held` maps the real path of a file this
---- process holds open, and may have checked, to that descriptor: a grant
---- of that file at its own name is bound from the descriptor, so the root
---- shows what was opened, whatever the path names by the start. `own` holds
---- the grants the start adds for itself, by path: the directories above one
---- may be moved, as no policy names it. Nil and
---- why where a grant cannot be placed.
+--- Builds the `isolate` file root from `merged`'s grants resolved against `base`, plus the sandbox's own /proc. Each
+--- grant binds its host path (`from`, or its own path) at its name when they differ. A bind is writable when writing
+--- or creating is allowed, and noexec when it is writable and cannot be run. `idmap` marks which grants are mounted
+--- idmapped ([`reached_by`]). Under `nest`, which has no Landlock to block execution, every grant without `x` is
+--- noexec. `held` maps the real path of a file this process holds open (and may have checked) to its descriptor; a
+--- grant of that file at its own name is bound from that descriptor so the root shows what was opened, whatever the
+--- path points to at start time. `own` lists the grants the start adds for itself by path; directories above them may
+--- be moved because no policy names them. Returns nil and a reason if a grant cannot be placed.
 function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boolean}, nest: boolean,
                       tmp_exec: boolean, held?: {string:integer}, own?: {string:boolean}): raw_process.Unveil?, string
   local setup = merged.setup or {}
@@ -385,15 +359,12 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   return { binds = held_binds, tmp = tmp, tmp_exec = if tmp_exec then true else nil end }, ""
 end
 
---- Why a `u` grant cannot be held under `isolate` file, or "". Below
---- Landlock ABI 9 nothing tells one unix socket of the root from another
---- (the filter allows AF_UNIX to the program whole, and a read-only bind
---- does not stop a connect), so the root alone holds: it may show no
---- directory of the host, which may hold sockets a host service put
---- there, and no socket but one granted `u`. The sandbox's own /tmp is
---- no grant and holds only what the program makes. A `u` grant beside a
---- directory grant waits on ABI 9, at which Landlock holds it, unless
---- `nest` gives Landlock up, which leaves the root alone to.
+--- Returns why a `u` grant cannot be enforced under `isolate` file, or "". Below Landlock ABI 9, nothing
+--- distinguishes one unix socket in the root from another: the filter allows AF_UNIX to the whole program, and a
+--- read-only bind does not block connect. The root alone must enforce it, so the root cannot expose any host
+--- directory (which may hold host service sockets) or any socket without `u`. The sandbox's own /tmp is not a grant
+--- and holds only what the program creates. A `u` grant beside a directory grant waits on ABI 9, where Landlock
+--- enforces it, unless `nest` gives up Landlock and leaves enforcement to the root alone.
 -- TODO: hold a `u` grant beside a directory grant below ABI 9, once the
 -- kernels the suite runs on give Landlock ABI 9 (core/sandbox_rules.c's
 -- TODO on the same): the directory may hold a socket the grant does not
@@ -423,14 +394,11 @@ function Hold.unix_unheld(merged: Rules.Policy, base: string, nest: boolean): st
   return ""
 end
 
---- Why a grant cannot be held by the root alone, which is all that holds
---- a program's files once `nest` gives up Landlock, or "". The root has a
---- bind that is writable or not and, where it is not given `x`, noexec:
---- it cannot tell writing a file from making or removing one in a
---- directory, nor running a file from reading it, as Landlock's `w` and
---- `c`, `x` and `r` do. So a directory granted one of `w` and `c` without
---- the other, a file granted `c` without `w`, and a grant of `x` without
---- `r` are refused, naming the letters to add.
+--- Returns why a grant cannot be enforced by the root alone, which is all that constrains a program's files once
+--- `nest` gives up Landlock, or "". A root bind is only writable or read-only, and noexec when `x` is omitted. Unlike
+--- Landlock's `w` and `c` or `x` and `r`, a bind cannot separate writing a file from creating or removing one in a
+--- directory, or running a file from reading it. Refuses a directory with only one of `w` or `c`, a file with `c`
+--- without `w`, or any grant with `x` without `r`, naming the letters to add.
 function Hold.nest_unheld(merged: Rules.Policy, base: string): string
   for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local letters = grant.letters
@@ -460,40 +428,36 @@ function Hold.isolated_unix(merged: Rules.Policy): boolean
   return false
 end
 
---- What a process's pid is multiplied by to make a sandbox's serial
---- ([`Sandbox.user_id`]): an odd number, so processes whose pids are
---- near differ in it.
+--- Multiplier for a process's pid when building a sandbox's serial ([`Sandbox.user_id`]). An odd number so processes
+--- with nearby pids get distinct serials.
 local PID_SPREAD <const> = 2481
 
---- The sandboxes this process has given a user: the part of the serial
---- that makes two of its own differ.
+--- Count of sandboxes this process has assigned a user, distinguishing serials created by the same process.
 local sandbox_serial: integer = 0
 
---- The user this process runs as, which a program of a policy is not to
---- be where it is root: the effective user.
+--- Returns this process's effective user ID. A policy's program must not run as this user when it is root.
 local function effective_user(): integer
   return sys.geteuid()
 end
 
---- The group this process runs as, which a caller that is not root may
---- name as its program's, and which a root caller's namespace maps beside
---- its program's: the effective group.
+--- Returns this process's effective group ID. A non-root caller may set it as its program's group, and a root
+--- caller's namespace maps it beside the program's group.
 function Hold.effective_group(): integer
   return sys.getegid()
 end
 local effective_group = Hold.effective_group
 
---- The user and group a program runs as where this process is root,
---- which a program of a policy never is: nil with no reason where this
---- process is not root (the program then runs as it does, mapped as itself
---- in a user namespace of its own), and nil and why where `merged` names
---- another `user` or `group` than its own then; where it is root and may,
---- `merged`'s `user` and `group`, or else a user of its own from
---- [`Sandbox.user_id`]'s pool; nil and why where it is root but may not
---- run its program as one -- it needs CAP_SETUID and CAP_SETGID, and, where
---- `namespaced` (the start makes a namespace, which the user is mapped
---- into from outside), CAP_SETFCAP too; and a user namespace that maps the
---- user.
+--- Returns the user and group a program runs as when this process is root, because a policy's program never runs as
+--- root.
+---
+--- When this process is not root, it returns nil and a reason if `merged` names a different `user` or `group`.
+--- Otherwise it returns nil and no reason, and the program runs as this process, mapped as itself in its own user
+--- namespace.
+---
+--- When this process is root, it returns `merged`'s `user` and `group`, or a user from [`Sandbox.user_id`]'s pool.
+--- Switching requires CAP_SETUID, CAP_SETGID, and a user namespace that maps the user. When `namespaced` is true, the
+--- start creates a user namespace and maps the user into it from outside, which also requires CAP_SETFCAP. If any of
+--- these is missing, it returns nil and a reason.
 function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser?, string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
@@ -519,8 +483,8 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
     end
     return nil, ""
   end
-  -- A start that makes no namespace gives root up for its user directly,
-  -- mapping nothing, so it asks no CAP_SETFCAP, which a container may leave out.
+  -- A start without a namespace drops root for its user directly and maps nothing, so it does not require
+  -- CAP_SETFCAP, which a container may omit.
   local mayed, _, _ = raw.may_map_ids(namespaced)
   if not mayed and namespaced then
     return nil, "this process is root, and a sandboxed program never runs as root: it runs " ..
@@ -558,19 +522,17 @@ function Hold.mapped_user(merged: Rules.Policy, namespaced: boolean): MappedUser
   return { uid = id, gid = id }, ""
 end
 
---- How a root caller's refusal of a grant it could use as another user
---- ends: a caller that is not root runs its program as itself, with its own
---- access, so a grant of that caller's own files needs no change of mode.
+--- Suffix for a root caller's grant-refusal error when running as another user would work. A non-root caller runs its
+--- program as itself with its own access, so granting its own files needs no mode change.
 local OR_NOT_ROOT <const> = "; or start the sandbox as a user other than root, whose program " ..
   "runs as that user and reaches what that user may"
 
---- Whether every directory above `path`, an absolute real path, may be
---- searched by `user`, the user of a root caller's sandbox, as it must to
---- reach it in the host's own tree: "" or the directory that may not.
---- `searched` holds the directories earlier climbs for this user passed,
---- where this one stops, and takes those it passes. A climb that is refused
---- has marked the directories beneath the one it names, so `searched` is of
---- no use after a refusal.
+--- Checks whether `user` (the user of a root caller's sandbox) can search every directory above the absolute real
+--- path `path` in the host tree. Returns "" if all are searchable, or the first directory that is not.
+---
+--- `searched` caches directories that earlier climbs for `user` already cleared; this climb stops when it hits one
+--- and adds each directory it clears. A failed climb has already marked the directories below the refused one, so
+--- discard `searched` after a refusal.
 local function unsearchable_above(path: string, user: MappedUser, searched: mut {string:boolean}): string
   local at = Fs.dirname(path)
   while searched[at] ~= true do
@@ -584,15 +546,14 @@ local function unsearchable_above(path: string, user: MappedUser, searched: mut 
   return ""
 end
 
---- Which of `merged`'s grants `user`, the user of a root caller's sandbox,
---- can use only as their owner can ([`Sandbox.reach`]): those are mounted idmapped, so that user is the
---- owner, where `file` gives the sandbox a root of its own to mount them
---- in. Nil, and why, where one cannot be used either way, or, without
---- `file`, only as its owner can, which only that mount gives; naming it
---- and what to do. Without `file` every directory above a grant must also
---- be searchable by that user, and so must `base`, the directory the
---- program starts in, and, for `tmp`, TMPDIR's; under it the root is built without walking to a
---- grant. A grant that does not exist is left for the start's own report.
+--- Returns the indices of grants in `merged` that `user` (the user of a root caller's sandbox) can use only as their
+--- owner ([`Sandbox.reach`]). When `file` is true, the sandbox has its own root and idmap-mounts those grants so
+--- `user` is their owner.
+---
+--- Returns nil and a reason naming the grant and how to fix it if a grant cannot be used either way, or if it needs
+--- owner access when `file` is false. Without `file`, `user` must also be able to search every directory above each
+--- grant, `base` (the starting directory), and TMPDIR when `tmp` is set. With `file`, the sandbox root is built
+--- without walking to a grant. Missing grants are left for the start to report.
 function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
                          user: MappedUser): {integer: boolean}?, string
   local Sandbox = require("cosmic.sandbox")
@@ -613,8 +574,8 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
   local idmap: mut {integer: boolean} = {}
   for index, grant in ipairs(Sandbox.paths(merged)) do
     local named_at = named(grant.from or grant.path, base)
-    -- stat follows links as realpath does; the real path is read only
-    -- where it is said or walked, not for each of thousands of grants.
+    -- stat follows symlinks as realpath does. Resolve the real path only when reporting an error or walking parent
+    -- directories, not for each of thousands of grants.
     local st, _ = sys.stat(named_at)
     if st ~= nil then
       local reach = Sandbox.reach(grant.letters, st, user.uid, user.gid)
@@ -632,12 +593,10 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
             "it cannot use it: change its mode, or isolate \"file\", which mounts it so that " ..
             "user owns it" .. OR_NOT_ROOT
         end
-        -- The mount shows the grant's owner as the program's user, and so
-        -- cannot show that user's own files as its own too: a user
-        -- namespace's map takes each outside id once. They show as the
-        -- owner's instead (core/sandbox_root.c's swapped_map), which a
-        -- policy's `user` reaches by their mode for everyone (and for the
-        -- group, where it is the owner's).
+        -- The mount maps the grant's owner to the program's user, so it cannot also map that user's own files to
+        -- itself: a user namespace maps each outside ID only once. Those files appear as the owner's instead
+        -- (core/sandbox_root.c's swapped_map), so a policy's `user` reaches them by their mode for everyone (and for
+        -- the group, when it matches the owner's).
         idmap[index] = true
       elseif not file then
         local real, _ = sys.realpath(named_at)
@@ -662,37 +621,32 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
   return idmap, ""
 end
 
---- Where a root caller's programs run this program's core from: a
---- directory of root's, 0755, whose copies of the core are 0555 -- every
---- user may run one, and no one but root may write or swap one. It is in
---- /run, which every user may search and only root may write, as root's
---- own cache (in its home) is not searched and /tmp is written by all.
+--- Directory where a root caller's programs run copies of this program's core. Root owns the directory (0755) and its
+--- copies (0555), so any user can run a copy and only root can write or replace one. It lives in /run (searchable by
+--- all, writable only by root) because other users cannot search root's cache under its home directory and everyone
+--- can write to /tmp.
 local SHARED_CORES <const> = "/run/cosmic-sandbox-cores"
 
---- How long a copy of a core in [`SHARED_CORES`] lives after the last
---- start that ran it: a host's root leaves one for each core it runs
---- this program under, about 25 MB each, which would otherwise last
---- until a reboot clears /run. The age is by the wall clock, so a clock
---- set forward by more than this makes every copy no process runs stale.
+--- How long an unused core copy in [`SHARED_CORES`] is kept after the last start that ran it. Root leaves one copy
+--- per core (about 25 MB each), which would otherwise remain until a reboot clears /run. Age uses the wall clock, so
+--- setting the clock forward by more than this marks every copy with no running process as stale.
 local UNUSED_S <const> = 30 * 24 * 3600
 
---- Removes from `dir` each copy of a core (a regular file named
---- `core-...`) but `keep` that no start dated for thirty days before
---- `now`, in seconds, and that no process `procs` (/proc) shows runs
---- ([`internal.cosmic.holders`]): a child of a root caller's start runs
---- its copy again by path, and Landlock holds its grant to that inode,
---- so a copy a live process runs is kept however old its date, and every
---- copy where `procs` shows no process. A process in a pid namespace
---- `procs` does not show is not seen. It also removes the staged copies
---- of starts that died, by their staged name or the name [`Fs.write`]
---- writes it under first. It is what [`shared_core`] calls under its
---- lock, where every start dates the copy it runs and stages its copy.
---- Nothing else in `dir` is touched -- no link, no
---- directory -- and nothing here fails a start: what cannot be removed
---- stays. Returns the names it removed.
+--- Removes stale core copies (regular files named `core-...`, excluding `keep`) and leftover staged files from `dir`,
+--- and returns the names removed. A copy is stale if its modification time is more than thirty days before `now` (in
+--- seconds) and no process in `procs` (/proc) is running it ([`internal.cosmic.holders`]).
+---
+--- A child of a root caller's start re-runs its copy by path and Landlock binds its grant to that inode, so a copy
+--- with a live process is kept regardless of age. Every copy is also kept when `procs` shows no process. Processes in
+--- a PID namespace that `procs` does not show are not seen.
+---
+--- Also removes staged copies from dead starts, under either their staged name or the temporary name [`Fs.write`]
+--- uses first. [`shared_core`] calls this under its lock, where each start updates its copy's modification time and
+--- stages new copies. Nothing else in `dir` is touched (no links or directories), and removal errors are ignored so
+--- they never fail a start.
 function Hold.retire_copies(dir: string, keep: string, now: integer, procs: string): {string}
   local removed: mut {string} = {}
-  --- Whether no process runs the copy at `path`, as far as can be told. Asked anew for each old copy, of which there
+  --- Returns true if no process in `procs` runs the copy at `path`. Checked fresh for each old copy, because there
   --- are few.
   local function free(path: string): boolean
     local running = holders.programs(procs)
@@ -700,7 +654,7 @@ function Hold.retire_copies(dir: string, keep: string, now: integer, procs: stri
   end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
-    -- A start stages under the lock this runs under, so a staged name left is a dead start's.
+    -- Staging happens under the same lock, so any remaining staged file belongs to a dead start.
     local staged = name:find("^%.staged%-%d+$") ~= nil or name:find("^%.staged%-%d+%.writing%.%d+%.%d+$") ~= nil
     local copy = name ~= keep and name:find("^core%-") ~= nil
     if copy or staged then
@@ -716,22 +670,20 @@ function Hold.retire_copies(dir: string, keep: string, now: integer, procs: stri
   return removed
 end
 
---- Whether `st` is a directory of root's that no one else may write.
+--- Returns true if `st` is a directory owned by root that only root can write.
 local function roots_alone(st: sys.Stat?): boolean
   return st ~= nil and st.kind == "dir" and st.uid == 0 and (st.mode & 0x12) == 0
 end
 
---- `core`, this program's core, where the user of a root caller's program
---- may run it: a copy in [`SHARED_CORES`], made once per core under a lock
---- there, so concurrent starts take one copy and none replaces another's.
---- Startup hashes it against the artifact's digest every start, as no
---- stamp is left beside it. Each start dates its copy's modification time,
---- failing where it cannot, and retires the others no start dated for
---- thirty days and no process runs ([`Hold.retire_copies`]), both under
---- the lock, so a copy a start of this version has just dated is not
---- removed before that start runs it. A start of a version before these
---- dates leaves its copy undated, and the moment between its lock's
---- release and its run is open to a pass. The copy's path, or nil and why.
+--- Returns the path to a copy of `core` in [`SHARED_CORES`] that the user of a root caller's program can run, or nil
+--- and a reason. Each core is copied once under a lock in [`SHARED_CORES`], so concurrent starts share one copy and
+--- never replace another's.
+---
+--- Startup hashes the copy against the artifact's digest on every start, because no stamp file is kept beside it.
+--- Under the lock, each start updates its copy's modification time (failing if it cannot) and retires other copies
+--- that have not been dated for thirty days and have no running process ([`Hold.retire_copies`]). Because both happen
+--- under the lock, a newly dated copy is not removed before its start runs it. An older version that does not date
+--- its copy leaves a window between lock release and launch where a retirement pass can remove it.
 local function shared_core(core: string): string?, string
   local name = core:match("([^/]+)$")
   if name == nil or not name:find("^core%-") then
@@ -803,37 +755,28 @@ local function shared_core(core: string): string?, string
   return copy, ""
 end
 
---- The descriptor open on each shared copy of the core, by its path: one
---- serves every start, as [`Proc.relaunch`]'s does; a spawn hands a child
---- only the descriptors it names.
+--- Open file descriptors for shared core copies, keyed by path. One descriptor serves every start, as in
+--- [`Proc.relaunch`], because a spawn hands a child only the descriptors it names.
 local shared_fds: mut {string:integer} = {}
 
---- The child descriptor a database start is handed its database as, and
---- the variable that names it (core/startup.h).
+--- The child descriptor number for a passed database and the environment variable that names it (core/startup.h).
 local DATABASE_SLOT <const>: integer = 253
 local DATABASE_FD_NAME <const>: string = "COSMIC_PORTABLE_DATABASE_FD"
 
---- The database files this process holds open for the starts it hands them
---- to, by real path: one descriptor each, which a start copies when it is
---- made. It is opened again where its path now names another file.
+--- Open file descriptors for database files passed to child starts, keyed by real path. Each path keeps one
+--- descriptor, copied by each start, and is reopened if the path now points to a different file.
 local database_fds: mut {string:integer} = {}
 
---- A descriptor open on the file at `real`, the real path of a policy's
---- database, for [`Hold.relaunch_of`] to hand the child that runs on it.
---- The child reads this descriptor and never opens the path, so the file
---- [`Hold.database_holds`] hashed through it is the file that runs. Nil and
---- why where the file cannot be opened.
+--- Returns an open descriptor on `real`, the real path of a policy's database, for [`Hold.relaunch_of`] to pass to
+--- the child. Returns nil and a reason if the file cannot be opened. The child reads this descriptor instead of
+--- opening the path, so the file hashed by [`Hold.database_holds`] is the file that runs.
 ---
---- The descriptor is opened by this process, so a root parent's is open
---- with root's reach, and the child, which runs as the mapped user,
---- reads the file through it whatever the file's mode
---- says of that user: as it reads the artifact and core descriptors a
---- relaunch hands it ([`Hold.relaunch_of`]). The policy's `database` names
---- the file, so the parent hands only what the policy grants. A policy
---- with no `database` that runs this program, itself a core on a
---- database, hands the child that core's own descriptor on the database
---- ([`Proc.relaunch`]), read the same way: the child runs the program the
---- parent runs.
+--- This process opens the descriptor, so a root parent opens it with root's access. The child runs as the mapped user
+--- and reads the file through the descriptor regardless of the file's mode for that user, just as it reads the
+--- artifact and core descriptors from [`Hold.relaunch_of`]. Because the policy's `database` names the file, the
+--- parent passes only what the policy grants. A policy with no `database` that runs this program (a core on a
+--- database) passes the core's own database descriptor ([`Proc.relaunch`]) the same way, so the child runs the same
+--- program as the parent.
 function Hold.database_fd(real: string): integer?, string
   local fd = database_fds[real]
   if fd ~= nil then
@@ -871,18 +814,17 @@ function Hold.database_fd(real: string): integer?, string
   return fd, ""
 end
 
---- How a policy's program that is this program starts: by a relaunch of
---- its core ([`Proc.relaunch`]), past the launcher, which would fork and
---- unpack a core into a cache the policy does not give it. `user` is the
---- user a root caller's program runs as, which runs a copy of the core it
---- may run ([`shared_core`]); nil for this process's own. With a
---- `database`, the result is the split shape, the core on that file
---- (`core --database <real path>`), whatever this process runs on, handed
---- (where `hand` is true: the policy names the database's digest) the
---- database as an open descriptor ([`Hold.database_fd`]) that its
---- start reads in place of opening the path again; a core already run against a database
---- relaunches so too, on its own. Nil and "" where this program has no
---- core to start past its own start (a host program), or nil and why.
+--- Returns the relaunch configuration for starting this program under a policy, or nil and a reason on failure.
+--- Returns nil and "" if this program has no core to relaunch (a host program).
+---
+--- The child relaunches the core directly ([`Proc.relaunch`]), bypassing the launcher, which would fork and unpack a
+--- core into a cache the policy does not grant. `user` is the user a root caller's program runs as (or nil for this
+--- process's own user); when set, the child runs a copy of the core it can execute ([`shared_core`]).
+---
+--- With `database`, the relaunch uses the split shape (`core --database <real path>`) regardless of how this process
+--- runs. When `hand` is true (the policy names the database's digest), the database is passed as an open descriptor
+--- ([`Hold.database_fd`]) that the child reads instead of opening the path again. A core already running against a
+--- database relaunches that way on its own.
 function Hold.relaunch_of(user: MappedUser?, database?: string, hand?: boolean): Proc.Relaunch?, string
   local launched, _ = Proc.relaunch()
   if launched == nil then return nil, "" end
@@ -917,9 +859,8 @@ function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: 
     table.move(launched.argv, 2, #launched.argv, #argv + 1, argv)
     return { argv = argv, env = launched.env, fds = launched.fds, cwd = launched.cwd }, ""
   end
-  -- The copy may have been removed and made again since it was opened
-  -- (a /run cleared, a hand): the descriptor handed on must be the file
-  -- the child runs, which its startup holds it to.
+  -- The copy may have been removed and recreated since it was opened (/run was cleared, or someone removed it by
+  -- hand). The descriptor handed on must be the file the child runs, which its startup enforces.
   local fd = shared_fds[copy]
   if fd ~= nil then
     local held, _ = sys.fstat(fd)
@@ -949,9 +890,8 @@ end
 --- The variables by which a portable relaunch names its descriptors.
 local HANDED <const>: {string} = { "COSMIC_PORTABLE_ARTIFACT_FD", "COSMIC_PORTABLE_CORE_FD" }
 
---- `found`, a portable relaunch, started by path: no descriptor handed,
---- and none named, so its startup opens the artifact `--artifact` names
---- and the core it runs as itself.
+--- Returns `found` (a portable relaunch) started by path, with no descriptors handed or named. Its startup then opens
+--- the artifact `--artifact` names and the core it runs as itself.
 function Hold.by_path(found: Proc.Relaunch): Proc.Relaunch
   local env: mut {string:string} = {}
   for name, value in pairs(found.env) do
@@ -963,12 +903,10 @@ function Hold.by_path(found: Proc.Relaunch): Proc.Relaunch
   return { argv = found.argv, env = env, fds = {}, cwd = found.cwd }
 end
 
---- `found`, a database start, without the descriptor it hands the
---- database, as a `nest` start must be ([`cosmic.child`]: it hands no
---- descriptor, which could be opened again for writing through
---- /proc/self/fd), and the descriptor it handed, or nil for none: its root
---- binds the database read-only from that descriptor ([`Hold.root_of`]),
---- so the path the start opens there is the file this process holds.
+--- Returns a copy of `found` (a database start) without its database descriptor, plus the removed descriptor (or nil
+--- if none was set). A `nest` start must hand no descriptor because a child could reopen it for writing through
+--- /proc/self/fd ([`cosmic.child`]). Instead, its root binds the database read-only from that descriptor
+--- ([`Hold.root_of`]), so the path opened in the child is the file this process holds.
 function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch, integer?
   local env: mut {string:string} = {}
   for name, value in pairs(found.env) do
@@ -982,8 +920,7 @@ function Hold.without_database_fd(found: Proc.Relaunch): Proc.Relaunch, integer?
   return { argv = found.argv, env = env, fds = fds, cwd = found.cwd }, found.fds[DATABASE_SLOT]
 end
 
---- The hexadecimal SHA-256 of what the descriptor `fd` holds, read from
---- offset 0 a chunk at a time, or nil and why.
+--- Returns the hexadecimal SHA-256 of what `fd` holds, read from offset 0 in chunks, or nil and an error message.
 local function hex_of_descriptor(fd: integer): string?, string
   local made, failure = Hash.hasher("sha256")
   if made == nil then return nil, tostring(failure) end
@@ -1001,14 +938,11 @@ local function hex_of_descriptor(fd: integer): string?, string
   return Codec.hex(digest), ""
 end
 
---- Whether the database a policy's program runs on, a `found` database
---- start ([`Hold.relaunch_of`]), is the one `database` names: true where it
---- hashes to the policy's `sha256`, or where the policy holds none;
---- otherwise false and why. Where `found` hands the database as a
---- descriptor the hash is of what that descriptor holds, which the start
---- reads and never opens by path again; so too of `bound`, the descriptor
---- a `nest` start's root binds the database from; else of the file at
---- its path.
+--- Returns whether the database for `found` (a database start from [`Hold.relaunch_of`]) matches `database`. Returns
+--- true when `database` has no `sha256` or when the hash matches; otherwise returns false and a reason. If `found`
+--- hands the database as a descriptor, hashes that descriptor (which the start reads without reopening the path).
+--- Otherwise hashes `bound` (the descriptor a `nest` start's root binds from), or the file at its path if neither
+--- descriptor is set.
 function Hold.database_holds(database: Rules.Database, found: Proc.Relaunch, bound?: integer): boolean, string
   local digest = database.sha256
   if digest == nil then return true, "" end
@@ -1031,9 +965,8 @@ function Hold.database_holds(database: Rules.Database, found: Proc.Relaunch, bou
   return true, ""
 end
 
---- This program's own file's real path ([`Proc.executable`]) where `name`,
---- a policy's program as the caller names it, from `cwd` (this process's
---- own where nil), is it; nil for any other program.
+--- Returns this program's real executable path ([`Proc.executable`]) if `name` resolves to it from `cwd` (or this
+--- process's working directory when `cwd` is nil), and nil for any other program.
 function Hold.this_program(name: string, cwd: string?): string?
   local executable, _ = Proc.executable()
   if executable == nil then return nil end
@@ -1052,14 +985,11 @@ function Hold.this_program(name: string, cwd: string?): string?
   return own
 end
 
---- The path of the first of `grants` that reaches `file`, a real path
---- (the grant is at it or above it, where it is a directory), as the
---- grant names it; "" for none. A relative grant is from `base`, this
---- process's own directory where nil; one with `from` reaches what `from`
---- names. A guard against a policy that grants the file by accident: a
---- hard link, a copy or a bind-mounted view of it elsewhere in a granted
---- directory still reads the program, so it does not hold against a
---- policy author who means to reach it.
+--- Returns the path (as named in the grant) of the first entry in `grants` that reaches the real path `file`, or ""
+--- if none does. A grant reaches `file` when it points to `file` or an ancestor directory. A relative grant resolves
+--- from `base` (or this process's working directory when `base` is nil), and a grant with `from` checks `from`. This
+--- guards against granting the file by accident. A hard link, copy, or bind mount in another granted directory still
+--- lets the child read the program, so it does not stop a policy author who intends to reach it.
 function Hold.reaching(file: string, grants: {Rules.Path}, base: string?): string
   for _, grant in ipairs(grants) do
     local at = grant.from or grant.path
@@ -1080,16 +1010,12 @@ end
 --- own is held to: the count of its whole user namespace.
 local DEFAULT_PROCESSES <const> = 4096
 
---- The `processes` limit a start sets, as RLIMIT_NPROC, or nil for none,
---- and why not: the policy's own, or [`DEFAULT_PROCESSES`] under `isolate`,
---- both held by the kernel's count of the processes and threads of the
---- sandbox's user namespace, which only a kernel from Linux 5.17 keeps
---- apart from its creator's (an older one's counts every process of the
---- user the namespace was made by, so a limit would hold the caller's
---- other processes too). The default is dropped where the kernel is
---- older, and a limit the policy names fails there; either is lowered
---- to this process's hard limit if that is lower, but only the default
---- may be: a limit the policy names above it fails.
+--- Returns the `processes` limit (RLIMIT_NPROC) for a start, or nil and a reason on failure. Under `isolate`, this
+--- uses the policy's limit or [`DEFAULT_PROCESSES`]. The limit counts processes and threads in the sandbox's user
+--- namespace, which only Linux 5.17 or newer separates from the creator's user. Older kernels count all processes of
+--- the creating user, which would restrict the caller's other processes too. On older kernels, the default is dropped
+--- and an explicit policy limit fails. If this process's hard limit is lower, the default is lowered to match, while
+--- an explicit policy limit above the hard limit fails.
 function Hold.process_limit(merged: Rules.Policy, isolated: boolean): integer?, string
   local named_limit = (merged.limits or {}).processes
   if not isolated then return nil, "" end
@@ -1112,8 +1038,7 @@ function Hold.process_limit(merged: Rules.Policy, isolated: boolean): integer?, 
   return wanted, ""
 end
 
---- Why a policy with `connect` may not have the environment it names, or
---- "": the proxy variables the relay sets are not the policy's to set.
+--- Returns an error if a policy with `connect` sets any environment variable reserved for the relay, or "" otherwise.
 function Hold.reserved_by_relay(merged: Rules.Policy): string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
@@ -1141,20 +1066,16 @@ function Hold.holds_by_page(): boolean return require("internal.cosmic.wasm").he
 local function holds_by_seatbelt(): boolean return require("cosmic.sandbox").on_macos() end
 Hold.holds_by_seatbelt = holds_by_seatbelt
 
---- Whether a program of `merged` may be started on macOS as the policy
---- says: "" or why not ([`Seatbelt.credentials_unmet`], told this process's
---- ids). Seatbelt holds a program but changes no user or group, and the core
---- carries credentials on Linux alone, so the program runs as this process
---- does.
---- TODO: run the program as the policy's `user` and `group`, and drop root,
---- once core/sandbox_root.c carries credentials outside Linux (#2852).
+--- Returns "" if `merged` can start on macOS with this process's user and group, or a reason why not
+--- ([`Seatbelt.credentials_unmet`]). Seatbelt restricts a program without changing its user or group, and the core
+--- only handles credentials on Linux, so the program runs as this process. TODO: run the program as the policy's
+--- `user` and `group`, and drop root, once core/sandbox_root.c carries credentials outside Linux (#2852).
 function Hold.seatbelt_credentials(merged: Rules.Policy): string
   return require("cosmic.sandbox.seatbelt").credentials_unmet(merged, effective_user(), effective_group())
 end
 
---- `p` with `extra` grants beside its own, every other field as it is:
---- the policy a profile is compiled from once the start grants its
---- program's start files, unmerged, as [`Seatbelt.compile`] takes it.
+--- Returns a copy of `p` with `extra` appended to its grants and all other fields unchanged. Used to add a program's
+--- start files to an unmerged policy before passing it to [`Seatbelt.compile`].
 function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   local grants: mut {Rules.Grant} = {}
   for _, grant in ipairs(p.grants or {}) do
@@ -1166,10 +1087,9 @@ function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   return { ...p, grants = grants }
 end
 
---- Points the program of `held`, held by Seatbelt, at its relay, which
---- serves at `port` of the host's loopback behind `token`: its profile is
---- compiled again to reach that port, and its environment names it. "" or
---- why not.
+--- Points the Seatbelt-sandboxed program in `held` at its relay on host loopback `port` using `token`. Recompiles the
+--- Seatbelt profile to allow that port and sets the proxy environment variables. Returns "" on success, or an error
+--- message.
 function Hold.relay_held(held: Held, port: integer, token: string): string
   local options = assert(held.seatbelt_options)
   options.relay_port = port
@@ -1182,9 +1102,8 @@ function Hold.relay_held(held: Held, port: integer, token: string): string
   return ""
 end
 
---- `grants` as the core reads them at boot (core/sandbox_rules.c's
---- `cosmic_boot_layer_apply`): each "<letters> <length>:<path>" and a
---- newline, so a path may hold any byte but NUL.
+--- Formats `grants` for `cosmic_boot_layer_apply` in core/sandbox_rules.c. Each line is "<letters> <length>:<path>"
+--- followed by a newline, so a path may contain any byte except NUL.
 function Hold.layer_text(grants: {raw_process.Grant}): string
   local parts: mut {string} = {}
   for _, grant in ipairs(grants) do
@@ -1215,10 +1134,11 @@ local function fresh(above: integer): string
   return ""
 end
 
---- Makes a directory in `parent` that stays this process's own, and in it `tmp`, which is given to `user`. The first
---- is held open as `held`'s `tmp_above`. It has its mode from the start, and what is at its name by the time it is
---- opened is not changed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left but a directory that was
---- moved before it was opened, which no descriptor names yet: by its name only an empty directory is removed.
+--- Creates an outer directory in `parent` owned by this process, and `tmp` inside it owned by `user`. Holds the outer
+--- directory open as `held`'s `tmp_above`. The outer directory has its mode from creation, and what is at its name
+--- when opened is not changed unless it is `fresh`. Returns the path of `tmp`, or nil and a reason. On failure,
+--- leaves nothing behind except a directory moved before it was opened, which no descriptor names yet. Cleanup by
+--- name removes only an empty directory.
 local function own_tmp(parent: string, user: MappedUser, held: Held): string?, string
   local bytes, dry = sys.entropy(8)
   if bytes == nil then return nil, dry end
@@ -1263,8 +1183,8 @@ local function own_tmp(parent: string, user: MappedUser, held: Held): string?, s
   return nil, outer .. ": " .. why
 end
 
---- Removes what [`Hold.make_tmp`] made: the directory `tmp`, through `above` where it is not nil, and `above`'s own,
---- by the name it has now ([`sys.remove_held`]). `above` is closed.
+--- Removes the `tmp` directory created by [`Hold.make_tmp`]. When `above` is not nil, removes `tmp` through `above`,
+--- removes `above`'s own directory by its current name ([`sys.remove_held`]), and closes `above`.
 function Hold.remove_tmp(tmp: string, above?: integer): (true) | (nil, Failure)
   if above == nil then return Fs.remove_tree(tmp) end
   local emptied, trouble = Fs.remove_tree(tmp_in(above))
@@ -1278,8 +1198,8 @@ function Hold.remove_tmp(tmp: string, above?: integer): (true) | (nil, Failure)
   return true
 end
 
---- The real path of the program a bare name runs, found on this process's
---- PATH, so that what is granted is what runs. Nil and why where none is.
+--- Resolves a bare program name on this process's PATH and returns its real path, so the granted path matches what
+--- runs. Returns nil and a Failure if not found.
 function Hold.found_program(name: string): (string) | (nil, Failure)
   local on_path, absent = Proc.find(name)
   -- The candidate named in the message, not as the path, so the step a caller adds comes before it.
@@ -1291,16 +1211,14 @@ function Hold.found_program(name: string): (string) | (nil, Failure)
   return real
 end
 
---- Makes the temporary directory a policy's `tmp` asks for, as an absolute
---- path whatever TMPDIR is (the child may start in another directory),
---- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
---- stays (`keeps_tmpdir`); it is the child's user's,
---- where that is not this process's. "" or why not.
---- The links above it are followed before it is made, and none after: its
---- name is the one it is granted, given and removed by.
---- A root caller's program runs as another user: its directory is `tmp` in one
---- that stays root's (0711), which this process holds open and reaches it by
---- until it is removed ([`Hold.remove_tmp`]).
+--- Creates the temporary directory requested by a policy's `tmp`, grants it `rwc`, and sets TMPDIR unless
+--- `keeps_tmpdir` preserves the policy's own TMPDIR. The path is always absolute regardless of TMPDIR because the
+--- child may start in another directory. When the child runs as another user, that user owns the directory. Returns
+--- "" on success, or an error message.
+---
+--- Symlinks above the directory are resolved before creation and not after, so the same path is granted, passed to
+--- the child, and removed. When a root caller runs a program as another user, `tmp` lives inside a root-owned
+--- directory (mode 0711) that this process holds open until [`Hold.remove_tmp`] removes it.
 function Hold.make_tmp(held: Held): string
   local parent = Fs.temp_dir()
   local above, above_trouble = sys.realpath(parent)
@@ -1343,23 +1261,20 @@ function Hold.make_tmp(held: Held): string
   return ""
 end
 
---- Why a descriptor the child would get cannot be handed to a held program, or
---- "". A file open for appending is refused under every policy: it lets a
---- program write anywhere in the file, since nothing keeps a program from
---- clearing O_APPEND (fcntl) or from emptying the file (ftruncate).
+--- Returns why a descriptor cannot be handed to a held program, or "" if all are allowed. A file opened with O_APPEND
+--- is refused under every policy because the child can clear O_APPEND with fcntl or truncate the file with ftruncate
+--- and write anywhere in it.
 ---
---- A `nest` child is refused more. Landlock, given up there, is what stopped a descriptor
---- reaching past itself: a directory is a way to every file beneath and
---- above it (/proc/self/fd/N/..), and a regular file opened read-only or
---- write-only is reopened through /proc/self/fd/N for what it was not
---- opened for, where its owner (this process's user) may. The root holds no
---- descriptor. So a directory, or a regular file not open for both, is
---- refused, naming it. A pipe is handed, and a program that
---- runs as its owner may open its other end, as under every policy ([`cosmic.child`]'s
---- `fds`). A socket, a device and any descriptor opened with O_PATH are judged by the start itself (core/sandbox_rules.c's `cosmic_whole_descriptor`).
+--- A `nest` child has stricter rules because it gives up Landlock, which otherwise stops a descriptor from reaching
+--- outside itself. A directory descriptor exposes every file below and above it (/proc/self/fd/N/..). A regular file
+--- opened read-only or write-only can be reopened through /proc/self/fd/N with the missing access if this process's
+--- user has permission. Because the root holds no descriptor, directories and regular files not opened read-write are
+--- refused by name. A pipe is allowed, and a program running as its owner may open the other end, as under any policy
+--- ([`cosmic.child`]'s `fds`). Sockets, devices, and O_PATH descriptors are checked at start time by
+--- `cosmic_whole_descriptor` in core/sandbox_rules.c.
 ---
---- `slots` is `wire` in [`cosmic.child`]'s: the descriptor each child number copies, and
---- 0 to 2 not in it are this process's own.
+--- `slots` matches `wire` in [`cosmic.child`]: it maps each child descriptor number to the descriptor to copy, and
+--- numbers 0 to 2 absent from `slots` inherit this process's own.
 function Hold.refused_descriptor(slots: {integer:integer}, nests: boolean): string
   local numbers: mut {integer} = {}
   for number, _ in pairs(slots) do
@@ -1372,9 +1287,8 @@ function Hold.refused_descriptor(slots: {integer:integer}, nests: boolean): stri
   for _, number in ipairs(numbers) do
     local fd = slots[number] or number
     local what = "descriptor " .. tostring(number) .. (if fd ~= number then " (this process's " .. tostring(fd) .. ")" else "" end)
-    -- The descriptors the runtime retains of its own (its artifact and core,
-    -- which a relaunch hands on) are refused to every binding that takes a
-    -- descriptor, a stat included, by raising; any other raise is rethrown.
+    -- Every binding that takes a descriptor (including fstat) raises on descriptors the runtime retains for itself
+    -- (its artifact and core, which a relaunch hands on). Any other error is raised again.
     local looked, st = pcall(function(): sys.Stat?
       local found, _ = sys.fstat(fd)
       return found
@@ -1406,9 +1320,8 @@ function Hold.refused_descriptor(slots: {integer:integer}, nests: boolean): stri
   return ""
 end
 
---- The module the network relay's process runs: the main of a database
---- sealed for it ([`internal.cosmic.relay_main`]), which this module cannot require
---- (it and what it requires start children through this one).
+--- The module run by the network relay process: the main of a sealed database ([`internal.cosmic.relay_main`]). This
+--- module cannot require it because it and its dependencies start children through this module.
 local RELAY_MAIN <const> = "internal.cosmic.relay_main"
 Hold.RELAY_MAIN = RELAY_MAIN
 
