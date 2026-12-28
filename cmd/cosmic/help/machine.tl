@@ -8,6 +8,10 @@
 --- home and the directory they start in. Without one they have the files
 --- of the directory where the machine was started.
 ---
+--- A client can give it the key of a person for a host. Programs then
+--- send `key:HOST` in an authorization header, and the machine puts the
+--- key there as the request leaves. The key is in no file and no variable.
+---
 --- With `--encrypted` the disk is one that only its key opens, and a new
 --- one is made with it. The key is 32 random bytes, which the client
 --- writes to standard input ahead of the first request. A disk that is
