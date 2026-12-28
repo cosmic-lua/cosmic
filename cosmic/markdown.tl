@@ -1,12 +1,12 @@
---- Markdown to HTML that is safe to put in a page: text a model or a user
---- wrote, made into markup with no way for it to run script.
+--- Converts Markdown into HTML that is safe to put in a page. Text written by a model or a user becomes markup with
+--- no way to run script.
 ---
 ---     local Html = require("cosmic.html")
 ---     local Markdown = require("cosmic.markdown")
 ---     Html.raw(Markdown.html("a **bold** claim")) -- "<p>a <strong>bold</strong> claim</p>\n"
 ---
---- A program that shows a text as it grows, or that has to know which byte a letter on the page is, reads the text
---- into blocks and writes each by itself:
+--- A program that shows text as it grows, or needs to know which byte a letter on the page is, reads the text into
+--- blocks and writes each block separately:
 ---
 ---     local page = Markdown.read(text)
 ---     for _, block in ipairs(page.blocks) do
@@ -14,64 +14,51 @@
 ---     end
 ---     page = Markdown.read(text .. more, page) -- a block that did not change has the same node as before
 ---
---- A [`Markdown.Node`] says where it stands in its block, down to each run of text. [`Markdown.write`] takes a
---- function that may write a node in another way.
+--- Each [`Markdown.Node`] records its position in its block, down to each run of text. [`Markdown.write`] takes a
+--- function that can write a node in another way.
 ---
---- The result is an [`Html.SafeHtml`], so a template takes it as it is and
---- a plain string cannot stand in for it. It is safe by construction, not
---- by a filter run afterwards:
+--- The result is an [`Html.SafeHtml`], so a template takes it as it is and a plain string cannot stand in for it. It
+--- is safe by construction, not by a filter run afterwards:
 ---
---- - Raw HTML in the text is text, but for `<details>` (below). `<script>`
----   shows as `&lt;script&gt;`; an entity such as `&lt;` is shown as typed,
----   not decoded.
---- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and
----   relative URLs pass, and anything else (`javascript:`, `data:`) becomes
----   `about:invalid`.
---- - An image is never loaded: `![alt](url)` is a link whose text is the
----   alt text, so a reply cannot make a page fetch from a host it picked.
---- - A fenced block's language reaches the page only as a `language-` class
----   of letters, digits and `_+#.-`.
---- - No inline style or event attribute is ever written, so a strict
----   Content-Security-Policy holds.
+--- - Raw HTML in the text is treated as text, except `<details>` (below). `<script>` shows as `&lt;script&gt;`; an
+---   entity such as `&lt;` is shown as typed, not decoded.
+--- - Every URL goes through [`Html.href`]: `http`, `https`, `mailto` and relative URLs pass, and anything else
+---   (`javascript:`, `data:`) becomes `about:invalid`.
+--- - An image is never loaded: `![alt](url)` becomes a link whose text is the alt text, so a reply cannot make a page
+---   fetch from a host it picked.
+--- - A fenced block's language reaches the page only as a `language-` class of letters, digits and `_+#.-`.
+--- - No inline style or event attribute is ever written, so a strict Content-Security-Policy holds.
 ---
 --- The dialect is the part of CommonMark and GFM that model output uses:
 ---
---- - Blocks: paragraphs, ATX and setext headings, fenced and indented code,
----   block quotes, bullet and numbered lists (nested by indent), thematic
----   breaks and tables with alignment.
---- - A part that is folded: a line `<details>` or `<details open>`, then
----   `<summary>text</summary>` on that line or the next, blocks, and a line
----   `</details>`. The summary is no Markdown, and its `&lt;`, `&gt;` and
----   `&amp;` are read. A part that does not close is text.
---- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike,
----   backslash escapes, hard breaks, `[text](url "title")` links and
----   `<https://...>` autolinks.
---- - A time as RFC 3339 writes it, with its zone (`2026-12-25T18:11:05-08:00`),
----   is a `<time>`, for a page to show in its own way. Not so in code, in a
----   link's text or as a part of a longer word.
---- - Left out: link reference definitions, other raw HTML, entities, bare URLs
----   and e-mail addresses turned into links, task-list boxes, footnotes,
----   and "lazy" lines (a line of a quote or an item needs its `>` or its
----   indent).
---- - Other than in CommonMark: a link with no text shows its URL, the outer
----   of two links is the link, and next to emphasis only an ASCII character
----   counts as a space or as punctuation. A tab among the spaces and
----   `>` that start a line is spaces, in code too.
+--- - Blocks: paragraphs, ATX and setext headings, fenced and indented code, block quotes, bullet and numbered lists
+---   (nested by indent), thematic breaks and tables with alignment.
+--- - Folded parts: a `<details>` or `<details open>` line, then `<summary>text</summary>` on that line or the next,
+---   blocks, and a `</details>` line. The summary is not Markdown, and its `&lt;`, `&gt;` and `&amp;` are decoded. A
+---   part that does not close is treated as text.
+--- - Inline: code spans, `*`/`_` emphasis, `**`/`__` strong, `~~` strike, backslash escapes, hard breaks,
+---   `[text](url "title")` links and `<https://...>` autolinks.
+--- - An RFC 3339 timestamp with a time zone (`2026-12-25T18:11:05-08:00`) becomes a `<time>` element, so a page can
+---   show it in its own way. This does not happen in code, in a link's text or as part of a longer word.
+--- - Left out: link reference definitions, other raw HTML, entities, bare URLs and e-mail addresses turned into
+---   links, task-list boxes, footnotes, and "lazy" lines (a line of a quote or an item needs its `>` or its indent).
+--- - Differences from CommonMark: a link with no text shows its URL, the outer of two links is the link, and next to
+---   emphasis only an ASCII character counts as a space or as punctuation. A tab among the spaces and `>` at the
+---   start of a line becomes spaces, in code too.
 ---
---- Work is linear in the text: a link, a code span or an emphasis that does
---- not close costs a bounded scan, and blocks, and images in a link's
---- text, nest at most 16 deep, then stay text. Emphasis nests as deep; past
---- that its marks are read and show nothing. A table's row with fewer cells
---- than its header gets empty ones, up to 20,000 in a document; past that it
---- stays short.
+--- Work is linear in the text length. An unclosed link, code span or emphasis costs a bounded scan. Blocks, and
+--- images in a link's text, nest at most 16 levels deep and stay text past that limit. Emphasis nests at most 16
+--- levels deep; past that, its marks are consumed and show nothing. A table row with fewer cells than its header is
+--- padded with empty cells, up to 20,000 empty cells per document; past that limit, short rows stay short.
 --- @computes
 
 local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")
 
 local record Markdown
-  --- What a node is. A `text` is a run of characters, `time` a time with its zone, `code` a code span, `break` a hard
-  --- line break, `item` one of a `list`, and `summary` what a folded part (`details`) shows when it is shut.
+  --- The kind of a node. `text` is a run of characters, `time` is a timestamp with its zone, `code` is a code span,
+  --- `break` is a hard line break, `item` is an item of a `list`, and `summary` is what a folded part (`details`)
+  --- shows when closed.
   enum Kind
     "paragraph"
     "heading"
@@ -97,52 +84,52 @@ local record Markdown
 
   --- A block, or a part of one.
   record Node
-    --- What it is.
+    --- The node's kind.
     kind: Kind
-    --- The offset of its first byte from the start of its [`Markdown.Block`], from 1.
+    --- The 1-based byte offset of the node's first byte from the start of its [`Markdown.Block`].
     offset: integer
-    --- How many bytes of the source it takes, its marks among them.
+    --- The number of source bytes the node spans, including its marks.
     length: integer
-    --- What it holds, in order. The runs of text in it, at any depth, are in the order of the source.
+    --- The child nodes, in order. Runs of text inside them, at any depth, appear in source order.
     kids: {Node}
-    --- The characters that a `text` or a `time` shows, or the whole of a [`code_block`]. Where a `text` is as long as its
-    --- `length`, each byte of it is the byte of the source at the same distance from `offset` (a line break or
-    --- a tab may show as a space, and a `\r` as a `\n`). Where it is not, the whole of it stands for those bytes: a tab shown as spaces, `&lt;` in
-    --- a summary, a NUL.
+    --- The characters shown by a `text` or `time` node, or the whole content of a [`code_block`]. When a `text`
+    --- node's `text` is as long as `length`, each byte corresponds to the source byte at the same distance from
+    --- `offset` (a line break or tab may appear as a space, and `\r` as `\n`). Otherwise, the whole string stands for
+    --- those source bytes: a tab expanded to spaces, `&lt;` in a summary, or a NUL.
     text?: string
     --- The level of a `heading`, 1 to 6.
     level?: integer
-    --- The language of a fenced [`code_block`], where it has one of letters, digits and `_+#.-`.
+    --- The language of a fenced [`code_block`], if it has one made of letters, digits and `_+#.-`.
     language?: string
-    --- All that stands behind the first marks of a fenced [`code_block`], such as `form task`.
+    --- Everything after the opening fence marks of a fenced [`code_block`], such as `form task`.
     info?: string
-    --- Where a `link` leads, with its backslash escapes read. It may be any URL, `javascript:` too: a page may hold only
-    --- what [`Html.href`] makes of it.
+    --- The destination URL of a `link`, with backslash escapes decoded. It may be any URL, including `javascript:`;
+    --- only the result of [`Html.href`] may be placed in a page.
     dest?: string
     --- The title of a `link`.
     title?: string
-    --- The first number of a `list` that has numbers.
+    --- The starting number of a numbered `list`.
     start?: integer
     --- The alignment of a `cell`: "left", "center" or "right".
     align?: string
-    --- Whether a `cell` is one of the table's head.
+    --- Whether a `cell` is in the table's header.
     head?: boolean
     --- Whether a `details` is open.
     open?: boolean
-    --- Whether a `paragraph` is one of a tight list's item, with no space around it.
+    --- Whether a `paragraph` belongs to a tight list item, with no space around it.
     mut tight?: boolean
   end
 
-  --- A block that stands in no other.
+  --- A top-level block.
   record Block
-    --- The offset in the text of the first byte of its first line, from 1. The offsets of its nodes count from here, so
-    --- a change ahead of a block leaves its node as it is.
+    --- The 1-based offset in the text of the first byte of the block's first line. Node offsets in the block count
+    --- from here, so a change before a block leaves its node unchanged.
     offset: integer
     --- The block.
     node: Node
   end
 
-  --- A text that was read.
+  --- A document read from Markdown text.
   record Document
     --- The text.
     text: string
@@ -150,8 +137,8 @@ local record Markdown
     blocks: {Block}
   end
 
-  --- Writes one node in place of the usual HTML. `usual(node)` is that HTML, in which the node's kids are written by this
-  --- function again.
+  --- Writes one node instead of the default HTML. `usual(node)` returns the default HTML, passing the node's children
+  --- through this function again.
   type Draw = function(node: Node, usual: function(node: Node): Html.SafeHtml): Html.SafeHtml
 end
 
@@ -160,8 +147,8 @@ local type Kind = Markdown.Kind
 local type Block = Markdown.Block
 local type Document = Markdown.Document
 
---- The first line of a block of code: the spaces ahead of its marks, the character they are and how many, and what stands
---- behind them.
+--- The opening line of a fenced code block: its leading spaces (`ind`), fence character (`ch`), fence length (`n`),
+--- and trailing info string (`info`).
 local record Fence
   ind: integer
   ch: string
@@ -169,8 +156,8 @@ local record Fence
   info: string
 end
 
---- A `<details>` with no end so far: the number of its line among those read with it, the offset in the text of that
---- line's last byte, how many are open with it, and the one around it.
+--- An unclosed `<details>` block: its line number among the lines read with it, the byte offset of that line's last
+--- byte in the text, the number of open `<details>` blocks including it, and the enclosing one.
 local record Opened
   line: integer
   stop: integer
@@ -178,8 +165,8 @@ local record Opened
   up?: Opened
 end
 
---- How the lines before one left the search for folded parts: the width of the list's item that the line may be in, or 0,
---- the fence it is in, and the last `<details>` with no end so far. That of a block has the empty cells that tables may
+--- State carried into a line when scanning for folded parts: the width of any enclosing list item (or 0), the active
+--- code fence, and the innermost unclosed `<details>`. For a block, `padding` is the number of empty cells tables may
 --- still be given after it.
 local record Mark
   item: integer
@@ -188,28 +175,29 @@ local record Mark
   padding: integer
 end
 
---- The mark of each block of a document, for [`Markdown.read`] to go on from.
+--- The mark for each block in a document, so [`Markdown.read`] can resume from it.
 local MARKS: mut {Document: {Mark}} = setmetatable({}, { __mode = "k" })
 
---- The deepest nesting of quotes and lists, and of images in a link's text: past it, a `>`, a marker or a `[` is
---- text. Emphasis past it is not shown, so a tree is never too deep to walk.
+--- The maximum nesting depth of quotes and lists, and of images in a link's text. Past this limit, a `>`, marker or
+--- `[` stays text. Emphasis past this depth is not shown, so a tree is never too deep to walk.
 local MAX_DEPTH <const> = 16
 
---- The most bytes of a link's text, and of its URL or title, read before the link is given up on.
+--- The maximum number of bytes read for a link's text, URL or title before giving up on the link.
 local MAX_PART <const> = 2000
 
---- The most links that may fail to close in one run of inline text before `[` is text.
+--- The maximum number of unclosed links allowed in one run of inline text before `[` is treated as plain text.
 local MAX_FAILS <const> = 64
 
---- The most delimiter runs of emphasis looked back over to find an opener.
+--- The maximum number of emphasis delimiter runs searched backwards to find an opener.
 local MAX_LOOKBACK <const> = 64
 
---- The most empty cells written in a document's tables for rows shorter than their headers: past it a short row
---- stays short, which HTML allows. Each costs the text nothing, so n columns over n short rows would make n * n.
+--- The maximum number of empty cells written in a document's tables for rows shorter than their headers. Past this
+--- limit, a short row stays short, which HTML allows. Each empty cell costs no input bytes, so n columns over n short
+--- rows would produce n * n cells.
 local MAX_PADDING <const> = 20000
 
---- A run of emphasis characters, which may open or close emphasis. `before` has the emphasis that ends at it, in order,
---- and `after` what begins at it, the innermost first.
+--- A run of emphasis characters that may open or close emphasis. `before` lists the emphasis kinds that end at this
+--- run, in order, and `after` lists those that begin at it, innermost first.
 local record Delimiter
   ch: string
   mut n: integer
@@ -220,8 +208,8 @@ local record Delimiter
   after: mut {Kind}
 end
 
---- A part of a run of inline text before emphasis is found: the bytes `first` to `last` of it, which are a `delimiter`, a
---- `node`, or else plain text.
+--- A segment of inline text before emphasis is resolved: bytes `first` to `last`, representing a `delimiter`, a
+--- `node`, or plain text.
 local record Piece
   first: integer
   mut last: integer
@@ -229,9 +217,9 @@ local record Piece
   node?: Node
 end
 
---- Text put together from parts of the source, such as the lines of a paragraph in a quote. Part `i` starts at byte
---- `at[i]` of `text` and at byte `from[i]` of the source, and goes to the next part. A part with a `size` stands as a
---- whole for so many bytes of the source; any other has a byte for each of its own.
+--- Text assembled from slices of the source, such as the lines of a paragraph in a quote. Part `i` starts at byte
+--- `at[i]` of `text` and byte `from[i]` of the source, and extends to the next part. A part with a `size` stands as a
+--- whole for that many bytes of the source; otherwise each byte maps one-to-one to a source byte.
 local record Joined
   text: string
   at: {integer}
@@ -239,7 +227,7 @@ local record Joined
   size?: {integer: integer}
 end
 
---- A [`Joined`] that is being made.
+--- A [`Joined`] under construction.
 local record Joining
   parts: mut {string}
   mut length: integer
@@ -248,27 +236,27 @@ local record Joining
   mut size?: mut {integer: integer}
 end
 
---- What the blocks of one read share.
+--- State shared across the blocks of one read.
 local record Reading
   source: string
   --- Whether the source has a tab.
   tabs: boolean
-  --- The offset just ahead of the block that is being read.
+  --- The byte offset just before the block being read.
   mut base: integer
-  --- The empty cells that tables may still be given.
+  --- The number of empty cells tables may still be given.
   mut padding: integer
 end
 
---- The lines of a document or of a container's body: each with the marks of what it is in taken off its start, and the
---- offset of its last byte in the source. What is taken off or made spaces is always at the start, so the place of any
---- byte after a line's indent is known from the end.
+--- The lines of a document or container body, each stripped of its enclosing container marks, with the source byte
+--- offset of its last byte. Anything stripped or turned into spaces is at the start of the line, so the source offset
+--- of any byte after a line's indent can be computed from the end.
 local record Lines
   text: {string}
   stop: {integer}
 end
 
---- Where each whole run of backticks in a text starts, by its length, in order: read once, so a code span's
---- closer is found without reading the text again. A search starts just past a whole run or in other text, so
+--- Start offsets of each whole run of backticks in a text, grouped by run length and in order. Built once so a code
+--- span's closer is found without scanning the text again. A search starts just past a whole run or in other text, so
 --- its closer is always a whole run.
 local type Runs = mut {integer: mut {integer}}
 
@@ -286,7 +274,8 @@ local function runs_of(text: string): Runs
   return runs
 end
 
---- Where the first whole run of exactly `n` backticks at or after `from` starts, or nil.
+--- Returns the start offset of the first whole run of exactly `n` backticks at or after `from`, or nil if none
+--- exists.
 local function next_run(runs: Runs, n: integer, from: integer): integer?
   local starts = runs[n]
   if starts == nil then return nil end
@@ -324,17 +313,17 @@ local record Marker
   rest: string
 end
 
--- Text escaped for its place as a template's slots are, with no safe value made for each run.
+-- Escapes text for its HTML context the same way template slots do, without making a safe value for each run.
 local esc: function(s: string): string = Slots.plain
 local esc_attr: function(s: string): string = Slots.attr
 local href: function(url: string): string = Slots.url
 
---- Line `i` of `lines`, "" past the end: a loop that checks `i` first reads it.
+--- Returns line `i` of `lines`, or "" past the end; called by loops that check `i` first.
 local function at(lines: {string}, i: integer): string
   return lines[i] or ""
 end
 
---- The bytes `first` to `last` of `s` with no blanks at their ends, as a first and a last byte.
+--- Returns the first and last byte of `s` from `first` to `last` without leading or trailing blanks.
 local function bounds(s: string, first: integer, last: integer): integer, integer
   local from = s:find("%S", first)
   if from == nil or from > last then return first, first - 1 end
@@ -347,20 +336,20 @@ local function trim(s: string): string
   return s:sub(bounds(s, 1, #s))
 end
 
---- `s` with each NUL made U+FFFD.
+--- Returns `s` with each NUL replaced by U+FFFD.
 local function shown(s: string): string
   if s:find("\0", 1, true) == nil then return s end
   return (s:gsub("%z", "\u{FFFD}"))
 end
 
---- Nothing in it: what every node that holds nothing shares.
+--- An empty node list shared by every node that holds nothing.
 local NONE <const>: {Node} = {}
 
 local function joining(): Joining
   return { parts = {}, length = 0, at = {}, from = {} }
 end
 
---- Puts `text`, which stands at `from` in the source, at the end of `j`. With a `size`, it stands as a whole for so many
+--- Appends `text`, from offset `from` in the source, to `j`. If `size` is given, `text` stands as a whole for `size`
 --- bytes of the source.
 local function join(j: Joining, text: string, from: integer, size?: integer)
   if text == "" then return end
@@ -385,12 +374,12 @@ end
 
 local ONE <const>: {integer} = { 1 }
 
---- `text`, which stands at `from` in the source, by itself.
+--- Returns `text`, from offset `from` in the source, by itself.
 local function alone(text: string, from: integer): Joined
   return { text = text, at = ONE, from = { from } }
 end
 
---- The part of `j` that byte `p` of its text is in; the first for a byte ahead of it.
+--- Returns the part of `j` that contains byte `p` of `j`'s text, or the first part if `p` is before it.
 local function part_of(j: Joined, p: integer): integer
   local lo, hi = 1, #j.at
   while lo < hi do
@@ -400,13 +389,13 @@ local function part_of(j: Joined, p: integer): integer
   return lo
 end
 
---- The bytes of the source that part `i` of `j` stands for as a whole, or nil.
+--- Returns the number of source bytes that part `i` of `j` stands for as a whole, or nil.
 local function size_of(j: Joined, i: integer): integer?
   local sizes = j.size
   return if sizes ~= nil then sizes[i] else nil end
 end
 
---- The first and the last byte of the source that byte `p` of `j`'s text stands for.
+--- Returns the first and last source byte offsets that byte `p` of `j`'s text stands for.
 local function place(j: Joined, p: integer): integer, integer
   local i = part_of(j, p)
   local from, size = j.from[i] or 1, size_of(j, i)
@@ -415,7 +404,7 @@ local function place(j: Joined, p: integer): integer, integer
   return offset, offset
 end
 
---- Puts the bytes `first` to `last` of `from`'s text at the end of `j`.
+--- Appends bytes `first` to `last` of `from`'s text to `j`.
 local function join_part(j: Joining, from: Joined, first: integer, last: integer)
   local i = part_of(from, first)
   local pos = first
@@ -427,14 +416,15 @@ local function join_part(j: Joining, from: Joined, first: integer, last: integer
   end
 end
 
---- A node of the bytes `first` to `last` of `j`'s text.
+--- Returns a node covering bytes `first` to `last` of `j`'s text.
 local function span(kind: Kind, j: Joined, first: integer, last: integer, kids: {Node}): Node
   local from = place(j, first)
   local _, to = place(j, last)
   return { kind = kind, offset = from, length = to - from + 1, kids = kids }
 end
 
---- Adds the bytes `first` to `last` of `j`'s text to `kids`, as few runs. With `code`, a line break is a space.
+--- Adds bytes `first` to `last` of `j`'s text to `kids` in as few runs as possible. If `code` is true, each line
+--- break becomes a space.
 local function runs_to(kids: mut {Node}, j: Joined, first: integer, last: integer, code: boolean)
   local i = part_of(j, first)
   local pos = first
@@ -484,7 +474,7 @@ local function is_space(b: integer?): boolean
   return b == nil or b == 32 or (b >= 9 and b <= 13)
 end
 
---- A backslash escape of ASCII punctuation, taken out of `s`.
+--- Returns `s` with backslash escapes before ASCII punctuation removed.
 local function unescape(s: string): string
   local out = s:gsub("\\([%p])", "%1")
   return out
@@ -493,7 +483,8 @@ end
 --- An autolink, `<https://...>`, and its URL.
 local AUTOLINK <const> = "^<(%a[%w+.-]+:[^%s<>]*)>"
 
---- The link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` are `text`'s backtick runs.
+--- Returns the link whose `[` is at `open` in `text`: `[label](dest "title")`, or nil. `runs` holds the backtick runs
+--- of `text`.
 local function scan_link(text: string, open: integer, runs: Runs): Link?
   local depth = 1
   local p = open + 1
@@ -503,15 +494,14 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
     if b == 92 then
       p = p + 2
     elseif b == 96 then
-      -- A code span binds tighter than the link: a `]` inside one does
-      -- not close the label (CommonMark 6.1).
-      -- A run after a backslash starts past the escaped backtick; its closer is a whole run all the same.
+      -- A code span binds tighter than a link, so a `]` inside a code span does not close the label (CommonMark 6.1).
+      -- A run after a backslash starts past the escaped backtick, but its closer is still a whole run.
       local n = #(text:match("^`+", p) or "`")
       local closer = next_run(runs, n, p + n)
       if closer == nil then
         p = p + n
       elseif closer + n - 1 > limit then
-        -- The span closes past what is read of a label: the link is given up on, the span left to close.
+        -- The span closes past the label limit, so abandon the link and leave the span to close.
         return nil
       else
         p = closer + n
@@ -599,7 +589,7 @@ local function scan_link(text: string, open: integer, runs: Runs): Link?
   }
 end
 
---- Adds the bytes `from_byte` to `to` of `all`, in which nothing is markup, to `pieces`: each time in them is a node.
+--- Adds bytes `from_byte` to `to` of `all` (which contain no markup) to `pieces`, turning each time into a node.
 local function timed(pieces: mut {Piece}, j: Joined, base: integer, all: string, from_byte: integer, to: integer)
   local text = all:sub(from_byte, to)
   local pos, from = 1, 1
@@ -612,7 +602,7 @@ local function timed(pieces: mut {Piece}, j: Joined, base: integer, all: string,
     if zone == nil then
       _, zone = text:find("^[+-]%d%d:%d%d%f[^%w]", whole + 1)
     end
-    -- One that is part of a longer word, as a file's name or a URL, is that word's.
+    -- A time that is part of a longer word, such as a file name or a URL, stays part of that word.
     local start = from_byte + first - 1
     local before = all:sub(math.max(1, start - 4), start - 1)
     local after = if zone ~= nil then all:sub(from_byte + zone, from_byte + zone + 3) else "" end
@@ -634,17 +624,17 @@ local function timed(pieces: mut {Piece}, j: Joined, base: integer, all: string,
   if pos <= #text then pieces[#pieces + 1] = { first = from_byte + pos - 1, last = to } end
 end
 
---- What `pieces`, the parts of the text that stands in `j` after byte `base`, are: runs of text, with the emphasis
---- that the delimiters among them make around it.
+--- Returns the nodes for `pieces` (parts of the text in `j` after byte `base`): runs of text wrapped in the emphasis
+--- formed by their delimiters.
 local function nested(pieces: {Piece}, j: Joined, base: integer): {Node}
-  --- An emphasis that is open: where it began, and what was read in what it is in.
+  --- An open emphasis: where it began, and the nodes already read in the enclosing node.
   local record Open
     first: integer
     around: mut {Node}
   end
   local kids: mut {Node} = {}
   local open: mut {Open} = {}
-  -- Plain text that goes on over pieces is one run.
+  -- Adjacent plain text across pieces merges into one run.
   local first, last = 1, 0
   local function flush()
     if first <= last then runs_to(kids, j, base + first, base + last, false) end
@@ -693,9 +683,9 @@ local function nested(pieces: {Piece}, j: Joined, base: integer): {Node}
   return kids
 end
 
---- What the bytes `first` to `last` of `j`'s text, one run of inline text (no block structure in it), hold. `in_link` is
---- true inside a link's text, where another link may not open and an image is only its text. `depth` is how many links'
---- texts hold it: at `MAX_DEPTH` a `[` is text.
+--- Returns the nodes parsed from bytes `first` to `last` of `j`'s text, one run of inline text with no block
+--- structure. `in_link` is true inside a link's text, where another link cannot open and an image is only its text.
+--- `depth` is the number of enclosing link texts. At `MAX_DEPTH`, a `[` is text.
 local function inline(j: Joined, first_byte: integer, last_byte: integer, in_link: boolean, depth: integer): {Node}
   local text = j.text:sub(first_byte, last_byte)
   local base = first_byte - 1
@@ -815,7 +805,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
             end
           else
             if #kids == 0 and link.dest ~= "" then
-              -- The target as it reads, with no backslash of an escape.
+              -- The displayed target without escape backslashes.
               local shows: mut {Node} = {}
               local target, ahead = text:sub(link.dest_first, link.dest_last), link.dest_first - 1
               local from, look, last = link.dest_first, link.dest_first, link.dest_last
@@ -897,7 +887,7 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
   return nested(pieces, j, base)
 end
 
---- `l` with the tabs among the spaces and `>` that start it as spaces, to 4-column stops.
+--- Returns `l` with tabs in its leading spaces and `>` characters expanded to 4-column tab stops.
 local function detab(l: string): string
   local lead = l:match("^[ \t>]+")
   if lead == nil or lead:find("\t", 1, true) == nil then return l end
@@ -941,14 +931,14 @@ local function is_thematic(l: string): boolean
   return #squeezed >= 3 and squeezed:find("^%" .. c .. "+$") ~= nil
 end
 
---- The ATX heading of `l`, or nil.
+--- Returns the ATX heading on line `l`, or nil.
 local function atx(l: string): Heading?
   if indent(l) > 3 then return nil end
   local hashes, rest = l:match("^ *(#+)(.*)$")
   if hashes == nil or rest == nil or #hashes > 6 then return nil end
   if rest ~= "" and rest:find("^[ \t]") == nil then return nil end
   local first, last = bounds(l, #l - #rest + 1, #l)
-  -- A closing run of `#` goes when it is all the text or follows a blank.
+  -- Strip a closing run of `#` when it is all the text or follows a space or tab.
   local stop = last
   while stop >= first and l:byte(stop) == 35 do stop = stop - 1 end
   if stop < first or (stop < last and l:find("^[ \t]", stop) ~= nil) then
@@ -983,10 +973,10 @@ local function marker(l: string): Marker?
   local after = s:sub(#mark + 1)
   local gap = after:match("^[ \t]*") or ""
   if gap:find("\t", 1, true) ~= nil then
-    -- A tab after the marker stops at the next 4-column stop, counted from the start of `l`: the line's at the
-    -- top level, but inside a quote or an item the start of its text.
-    -- TODO: count from the line's own start inside a quote or an item, so `- -\tfoo` gives its inner item the
-    -- width CommonMark does (a column offset carried through Walk.blocks and list()).
+    -- A tab after the marker advances to the next 4-column stop from the start of `l`. At the top level that is the
+    -- start of the line; inside a quote or list item it is the start of that container's text. TODO: count from the
+    -- line's own start inside a quote or an item, so `- -\tfoo` gives its inner item the width CommonMark does (a
+    -- column offset carried through Walk.blocks and list()).
     local col = ind + #mark
     for i = 1, #gap do
       if gap:byte(i) == 9 then col = col + 4 - col % 4 else col = col + 1 end
@@ -1014,7 +1004,7 @@ local record Cell
   last: integer
 end
 
---- The cells of the row `whole`, which is a line.
+--- Returns the cells of table row `whole`, which is a single line.
 local function split_cells(whole: Joined): {Cell}
   local l = whole.text
   local first, last = bounds(l, 1, #l)
@@ -1024,7 +1014,7 @@ local function split_cells(whole: Joined): {Cell}
   end
   local cells: mut {Cell} = {}
   local start, pos = first, first
-  -- The backslashes ahead of a `|` in this cell, which are no part of its text.
+  -- Positions of backslashes before `|` in this cell, which are not part of its text.
   local cuts: mut {integer} = {}
   local function finish(stop: integer)
     if #cuts == 0 then
@@ -1059,7 +1049,7 @@ local function split_cells(whole: Joined): {Cell}
   return cells
 end
 
---- The alignment of each column of a table's delimiter row, or nil where `l` is not one.
+--- Returns the alignment of each column in a table's delimiter row, or nil if `l` is not a delimiter row.
 local function table_aligns(l: string): {string}?
   if l:find("|", 1, true) == nil or l:find("^[%s|:%-]+$") == nil then return nil end
   local aligns: mut {string} = {}
@@ -1073,7 +1063,7 @@ local function table_aligns(l: string): {string}?
   return aligns
 end
 
---- The language that a fence's `info` names, or nil.
+--- Returns the language named by a fence's `info`, or nil.
 local function language_of(info: string): string?
   local lang = unescape(info:match("^[^ \t]+") or "")
   if lang == "" or #lang > 32 or lang:find("^[%w_+#.%-]+$") == nil then return nil end
@@ -1083,7 +1073,7 @@ end
 local record Walk
 end
 
---- Whether line `l` may start a block in the middle of a paragraph.
+--- Returns true if line `l` can start a block in the middle of a paragraph.
 local function interrupts(l: string): boolean
   if is_blank(l) or atx(l) ~= nil or open_fence(l) ~= nil or is_thematic(l) or quote_body(l) ~= nil then
     return true
@@ -1092,17 +1082,19 @@ local function interrupts(l: string): boolean
   return m ~= nil and m.rest ~= "" and (m.bullet or m.num == 1)
 end
 
---- The offset in the block being read of the first byte of line `i`; one of its indent only where that has no tab.
+--- Returns the offset of the first byte of line `i` in the block being read. This holds for the indent only if the
+--- indent has no tab.
 local function start_of(r: Reading, lines: Lines, i: integer): integer
   return (lines.stop[i] or 0) - #at(lines.text, i) + 1 - r.base
 end
 
---- The offset of the first byte of line `i` after its indent.
+--- Returns the offset of the first byte of line `i` after its indent.
 local function mark_of(r: Reading, lines: Lines, i: integer): integer
   local l = at(lines.text, i)
   local spaces = indent(l)
   if not r.tabs or l:byte(spaces + 1) ~= 62 then return start_of(r, lines, i) + spaces end
-  -- Tabs after a `>` were made spaces too, so it is found from the end by how many follow it.
+  -- Tabs after a `>` were expanded to spaces too, so find the first `>` by counting backward from the end of the
+  -- prefix.
   local _, last = l:find("^[ >]*")
   local _, count = l:sub(1, last):gsub(">", "")
   local offset = (lines.stop[i] or 0) - #l + (last or 0)
@@ -1113,20 +1105,20 @@ local function mark_of(r: Reading, lines: Lines, i: integer): integer
   end
 end
 
---- How many bytes of the source, from `offset`, there are up to the end of line `last`.
+--- Returns the number of source bytes from `offset` through the end of line `last`.
 local function reach(r: Reading, lines: Lines, offset: integer, last: integer): integer
   return (lines.stop[last] or 0) - r.base - offset + 1
 end
 
---- Puts the line break after line `i` at the end of `j`, where the text goes on with another line.
+--- Appends the line break after line `i` to `j` when the text continues on another line.
 local function join_break(r: Reading, j: Joining, lines: Lines, i: integer)
   local stop = lines.stop[i] or 0
   local size = if r.source:find("^\r\n", stop + 1) ~= nil then 2 else nil end
   join(j, "\n", stop + 1 - r.base, size)
 end
 
---- Puts `text`, the end of line `i`, at the end of `j`. Where a tab at the line's start was made
---- spaces, those stand as a whole for the blanks of the source.
+--- Appends `text`, the suffix of line `i`, to `j`. If a leading tab was expanded to spaces, those spaces stand as a
+--- whole for the leading whitespace in the source.
 local function join_line(r: Reading, j: Joining, lines: Lines, i: integer, text: string)
   local stop = lines.stop[i] or 0
   local from = stop - #text + 1
@@ -1159,7 +1151,7 @@ local function join_line(r: Reading, j: Joining, lines: Lines, i: integer, text:
   join(j, text:sub(#lead + 1), after - r.base)
 end
 
---- Line `i` with its places.
+--- Returns line `i` with its source positions.
 local function line_of(r: Reading, lines: Lines, i: integer): Joined
   local l = at(lines.text, i)
   if not r.tabs then return alone(l, start_of(r, lines, i)) end
@@ -1168,7 +1160,8 @@ local function line_of(r: Reading, lines: Lines, i: integer): Joined
   return joined(j)
 end
 
---- The text of a block of code as its kids. It ends with a line break, which is no part of the block unless `closed`.
+--- Returns a code block node whose kids hold its text. The text ends with a line break, which is not part of the
+--- block unless `closed` is true.
 local function code_block(r: Reading, j: Joining, lines: Lines, last: integer, closed: boolean, offset: integer, stop: integer, info?: string): Node
   if last > 0 then
     if closed then
@@ -1180,7 +1173,7 @@ local function code_block(r: Reading, j: Joining, lines: Lines, last: integer, c
   local text = joined(j)
   local kids: mut {Node} = {}
   runs_to(kids, text, 1, #text.text, false)
-  -- Of an indented block, the spaces past the fourth are code.
+  -- In an indented block, spaces past the fourth are code.
   local first_run = kids[1]
   local start = if first_run ~= nil then math.min(offset, first_run.offset) else offset end
   return {
@@ -1194,7 +1187,7 @@ local function code_block(r: Reading, j: Joining, lines: Lines, last: integer, c
   }
 end
 
---- The list that begins at line `i` with marker `m`, and the next line.
+--- Returns the list that begins at line `i` with marker `m`, and the next line.
 local function list(r: Reading, lines: Lines, first: integer, depth: integer, start: Marker): Node, integer
   local items: mut {Node} = {}
   local loose = false
@@ -1231,7 +1224,7 @@ local function list(r: Reading, lines: Lines, first: integer, depth: integer, st
     end
     local kids, apart = Walk.blocks(r, { text = text, stop = stop }, depth + 1)
     items[#items + 1] = { kind = "item", offset = offset, length = reach(r, lines, offset, last), kids = kids }
-    -- A blank line inside one block of an item, such as a list in it, leaves this list tight.
+    -- A blank line inside a single block of an item, such as a nested list, leaves this list tight.
     if apart then loose = true end
     local nm = if i <= n and not is_thematic(at(lines.text, i)) then marker(at(lines.text, i)) else nil end
     if nm == nil or nm.bullet ~= m.bullet or nm.ch ~= m.ch then break end
@@ -1255,8 +1248,8 @@ local function list(r: Reading, lines: Lines, first: integer, depth: integer, st
   }, i
 end
 
---- What a summary shows, in which the entities that a writer needs for any text are read: the bytes `first` to `last` of
---- line `i`.
+--- Returns the summary node for bytes `first` to `last` of line `i`, decoding the entities that a writer needs for
+--- any text.
 local function summary_of(r: Reading, lines: Lines, i: integer, first: integer, last: integer): Node
   local l = at(lines.text, i)
   local from = start_of(r, lines, i)
@@ -1281,7 +1274,8 @@ local function summary_of(r: Reading, lines: Lines, i: integer, first: integer, 
   return { kind = "summary", offset = from + first - 1, length = last - first + 1, kids = kids }
 end
 
---- What stands behind the `<details>` that `l` begins with, and whether it is open; nil where `l` begins no folded part.
+--- Returns the text after the opening `<details>` tag on line `l` and whether it is open, or nil and false if `l`
+--- does not start a folded part.
 local function folds(l: string): string?, boolean
   local how, rest = l:match("^ ? ? ?<details( ?[a-z]*)>[ \t]*(.-)[ \t]*$")
   if rest == nil or (how ~= "" and how ~= " open") then return nil, false end
@@ -1292,9 +1286,10 @@ end
 --- Where a text begins.
 local START <const>: Mark = { item = 0, padding = MAX_PADDING }
 
---- The line of the `</details>` for each line that begins a folded part, where it has one. A line in a fence is neither,
---- nor is one in a list's item, whose blocks are walked by themselves. The lines are read on from `mark`, and `marks` gets
---- how each line is reached. The last result is the outermost folded part of `mark` that ends in these lines.
+--- Returns a map from each line that opens a folded part to its closing `</details>` line, if any, and the outermost
+--- folded part from `mark` that closes in `lines` (or nil). Lines inside a fence or a list item (whose blocks are
+--- walked separately) neither open nor close a folded part. Scanning starts from `mark`, and `marks` records the
+--- state at each line.
 local function folded(lines: Lines, mark: Mark, marks?: mut {Mark}): {integer: integer}, Opened?
   local ends: mut {integer: integer} = {}
   local opened, fence, item = mark.opened, mark.fence, mark.item
@@ -1334,7 +1329,7 @@ local function folded(lines: Lines, mark: Mark, marks?: mut {Mark}): {integer: i
   return ends, ended
 end
 
---- The blocks of a container's body, and whether a blank line stands between two of them.
+--- Returns the blocks of a container's body and whether a blank line separates any two of them.
 function Walk.blocks(r: Reading, lines: Lines, depth: integer): {Node}, boolean
   local out: mut {Node} = {}
   local apart = false
@@ -1353,8 +1348,8 @@ function Walk.blocks(r: Reading, lines: Lines, depth: integer): {Node}, boolean
   return out, apart
 end
 
---- The block that begins at line `first`, which is not blank, and the line after it. `ends` are the lines that end folded
---- parts.
+--- Returns the block starting at non-blank line `first` and the index of the next line. `ends` holds the closing
+--- lines of folded parts.
 function Walk.block(r: Reading, lines: Lines, ends: {integer: integer}, first: integer, depth: integer): Node, integer
   local i = first
   local n = #lines.text
@@ -1514,8 +1509,8 @@ function Walk.block(r: Reading, lines: Lines, ends: {integer: integer}, first: i
   return { kind = "paragraph", offset = offset, length = length, kids = kids }, i
 end
 
---- The lines of `text` from byte `from` on, one to a line break (`\n`, `\r\n` or `\r`), with leading tabs made spaces, and
---- the offset of the first byte of each.
+--- Returns the lines of `text` starting at byte `from`, split on `\n`, `\r\n` or `\r`, with leading tabs expanded to
+--- spaces, and the starting byte offset of each line.
 local function lines_of(text: string, from: integer): Lines, {integer}
   local lines: mut {string} = {}
   local stops: mut {integer} = {}
@@ -1533,7 +1528,7 @@ local function lines_of(text: string, from: integer): Lines, {integer}
   return { text = lines, stop = stops }, starts
 end
 
---- How many bytes `a` and `b` have alike at their start.
+--- Returns the length of the common prefix of `a` and `b` in bytes.
 local function alike(a: string, b: string): integer
   local lo, hi = 0, math.min(#a, #b)
   if a:sub(1, hi) == b:sub(1, hi) then return hi end
@@ -1544,8 +1539,8 @@ local function alike(a: string, b: string): integer
   return lo
 end
 
---- How many blocks of `before` stand in `text` as they are, whatever follows them: those whose next block has its first
---- line, or all of a folded part, in `text` too.
+--- Returns the number of leading blocks from `before` that remain unchanged in `text` regardless of what follows:
+--- those whose next block still has its first line, or all of a folded part, in `text`.
 local function kept(before: Document, text: string): integer
   if #(MARKS[before] or {}) ~= #before.blocks then return 0 end
   local same = alike(before.text, text)
@@ -1563,26 +1558,26 @@ local function kept(before: Document, text: string): integer
   return 0
 end
 
---- Whether `a` in `one` and `b` in `other` are read from the same bytes in the same way.
+--- Returns true if `a` in `one` and `b` in `other` are read from the same bytes in the same way.
 local function is_same(one: string, a: Block, other: string, b: Block): boolean
   local size = a.node.offset + a.node.length - 1
   return a.node.kind == b.node.kind and size == b.node.offset + b.node.length - 1 and
     one:sub(a.offset, a.offset + size - 1) == other:sub(b.offset, b.offset + size - 1)
 end
 
---- How many empty cells the tables of block `i` were given. `first` is what was left ahead of the first block.
+--- Returns the number of empty cells added to tables in block `i`. `first` is the remaining padding before the first
+--- block.
 local function padded(marks: {Mark}, i: integer, first: integer): integer
   local mark, ahead = marks[i], marks[i - 1]
   return (if ahead ~= nil then ahead.padding else first end) - (if mark ~= nil then mark.padding else 0 end)
 end
 
---- `text` read into blocks, each with its place in the text, for a program that writes them one by one
---- ([`Markdown.write`]).
+--- Reads `text` into blocks, each with its position in `text`, for writing one by one with [`Markdown.write`].
 ---
---- With `before`, a document that was read from an earlier `text`, a block that is as it was has the same
---- [`Markdown.Node`] as there, the same table: a program that keeps what it drew by the node draws only the others again.
---- What stands ahead of the first change is not read again, so a line at the end of a long text costs what the last
---- block does. The result is the same as with no `before`.
+--- If `before` is a document read from an earlier `text`, each unchanged block reuses the same [`Markdown.Node`]
+--- table from `before`, so a caller that caches output by node redraws only the changed blocks. Text before the first
+--- change is not read again, so a line at the end of a long text costs only as much as the last block. The result is
+--- the same as without `before`.
 function Markdown.read(text: string, before?: Document): Document
   if before ~= nil and before.text == text then return before end
   local old: {Block} = if before ~= nil then before.blocks else {} end
@@ -1602,7 +1597,8 @@ function Markdown.read(text: string, before?: Document): Document
     local ended: Opened?
     ends, ended = folded(lines, mark, marks)
     if ended == nil then break end
-    -- A folded part that was open, and so was text, ends now: read from the block that has its first line.
+    -- A previously open folded part (which was read as plain text) now closes, so re-read from the block containing
+    -- its first line.
     while keep > 0 and ended.stop < (old[keep + 1]!).offset do keep = keep - 1 end
   end
 
@@ -1633,7 +1629,8 @@ function Markdown.read(text: string, before?: Document): Document
   while #blocks > keep do table.remove(blocks) end
   local block_marks: mut {Mark} = table.move(old_marks, 1, #old_marks, 1, {})
   while #block_marks > keep do table.remove(block_marks) end
-  -- What was read again and is as it was keeps its node: a block ahead of the change or, counted from the end, after it.
+  -- Re-read blocks that are unchanged keep their old nodes: blocks before the change, or matching from the end after
+  -- it.
   local was = if before ~= nil then before.text else "" end
   local first, last = 1, #read
   local function same(k: integer, of: integer): boolean
@@ -1659,7 +1656,7 @@ end
 local record Writer
 end
 
---- The element of each kind that is one element around its kids.
+--- HTML tag for each node kind that wraps its kids in a single element.
 local ELEMENTS <const>: {Kind: string} = {
   code = "code", emphasis = "em", strong = "strong", strike = "del",
 }
@@ -1777,21 +1774,21 @@ function Writer.all(out: mut {string}, kids: {Node}, draw?: Markdown.Draw)
   end
 end
 
---- `node` as HTML that is safe to put in a page as it is. A block ends with a newline.
+--- Returns `node` as HTML that is safe to put directly in a page. A block ends with a newline.
 ---
---- `draw` writes `node` and each node in it, from outside in. It gives the HTML that it wants, and `usual(node)` for the
---- rest: a place on each run of text, a link around a word, or a picture for a block of code of some language.
+--- If given, `draw` renders `node` and each nested node from outside in. It returns custom HTML where needed and
+--- `usual(node)` for the rest: a position on each run of text, a link around a word, or a picture for a code block of
+--- a given language.
 function Markdown.write(node: Node, draw?: Markdown.Draw): Html.SafeHtml
   local out: mut {string} = {}
   Writer.all(out, { node }, draw)
   return Html.trust(table.concat(out))
 end
 
---- `text` as HTML blocks, safe to put in a page as it is.
+--- Returns `text` as HTML blocks, safe to put directly in a page.
 ---
---- Each block ends with a newline. Nothing in `text` can add an element,
---- an attribute or a script the dialect does not make (see the module's
---- text). The work is linear in `#text`. `text`: Markdown, UTF-8.
+--- Each block ends with a newline. Nothing in `text` can add an element, an attribute or a script that the dialect
+--- does not produce (see the module doc). Runs in time linear in `#text`. `text` is UTF-8 Markdown.
 function Markdown.html(text: string): Html.SafeHtml
   local out: mut {string} = {}
   for _, block in ipairs(Markdown.read(text).blocks) do
@@ -1800,9 +1797,8 @@ function Markdown.html(text: string): Html.SafeHtml
   return Html.trust(table.concat(out))
 end
 
---- `text` as inline HTML alone, with no `<p>` and no block: for a title, a
---- label or one line of a table. A `#` or a `>` at its start is text.
---- Line breaks in `text` stay line breaks. `text`: Markdown, UTF-8.
+--- Returns `text` as inline HTML only, with no `<p>` or other block wrapper, for a title, a label or one line of a
+--- table. A leading `#` or `>` is plain text. Line breaks in `text` remain line breaks. `text` is UTF-8 Markdown.
 function Markdown.inline(text: string): Html.SafeHtml
   local clean = if text:find("\r", 1, true) == nil then text else (text:gsub("\r\n?", "\n")) end
   local first, last = bounds(clean, 1, #clean)

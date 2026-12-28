@@ -9,8 +9,8 @@ function bytes_fixture.set_field(s: string, at: integer, width: integer, value: 
   return s:sub(1, at - 1) .. packed .. s:sub(at + width)
 end
 
---- The big-endian `width`-byte field at `at` in `s`; bytes past the end of `s`, which an earlier edit may have cut, are
---- 0.
+--- Returns the big-endian `width`-byte field at `at` in `s`. Bytes past the end of `s`, which an earlier edit may
+--- have cut, are read as 0.
 function bytes_fixture.field(s: string, at: integer, width: integer): integer
   local v = 0
   for i = at, at + width - 1 do

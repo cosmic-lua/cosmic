@@ -1,26 +1,26 @@
---- Which paths of a tree `cosmic fix` leaves alone when it reads Markdown: the paths the tree's own `.gitignore` files
---- ignore and anything under a `node_modules/`. Only `fix` asks. The build, the link index and the projection never do,
---- so what they hold does not turn on git, on a user's excludes or on what the tree has ignored.
+--- Determines which paths in a tree `cosmic fix` skips when reading Markdown: paths ignored by the tree's own
+--- `.gitignore` files and anything under `node_modules/`. Only `fix` uses this. The build, the link index and the
+--- projection never do, so what they hold does not depend on git, on a user's excludes or on what the tree ignores.
 ---
---- The result is the same on every host that holds the tree: [`cosmic.git`] reads the tree's own `.gitignore` files
---- alone, with no git program, so neither the user's global excludes (`core.excludesFile`), nor `.git/info/exclude`,
---- nor the global or system git configuration is read. Where the root is in no repository, or in one
---- [`cosmic.git`] refuses or cannot read, only `node_modules/` is left alone, and the `say` that [`ignored.of`] is
---- given hears of the second once. A project below the repository's top is read with the `.gitignore` files above it.
+--- The result is the same on every host. [`cosmic.git`] reads only the tree's own `.gitignore` files without running
+--- git, so it does not read the user's global excludes (`core.excludesFile`), `.git/info/exclude`, or global or
+--- system git configuration. If the root is not in a repository, or is in a repository that [`cosmic.git`] refuses or
+--- cannot read, only `node_modules/` is skipped; in the second case, [`ignored.of`] calls `say` once. A project below
+--- the repository root is read with the `.gitignore` files above it.
 
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local sys = require("cosmic.sys")
 
 local record ignored
-  --- What [`ignored.of`] reads of the tree at `root`, as one text: the paths it leaves alone, or why it could read none.
-  --- Two runs that read the same text leave the same paths alone, so a verdict on the tree keys on it
+  --- Returns a single string describing what [`ignored.of`] reads from `root`: the paths it skips, or why it could
+  --- not read them. Two runs with the same string skip the same paths, so a tree verdict keys on it
   --- ([`internal.build.fix.verdict`]).
   answer: function(root: string): string
 end
 
---- Whether the untracked, ignored paths of the tree at `root` can be had, and what they are: files by their path from
---- `root`, and directories (which are listed whole) by theirs.
+--- Returns the untracked, ignored files and directories under `root`, keyed by their paths relative to `root`
+--- (directories are listed whole). Returns nil, nil if they cannot be read.
 local function listed(root: string, say?: function(string)): {string: boolean}?, {string: boolean}?
   -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
   local opened, why = Git.open(root, { plain = true })
@@ -32,7 +32,7 @@ local function listed(root: string, say?: function(string)): {string: boolean}?,
     return nil, nil
   end
   if opened == nil then
-    -- No repository there is no trouble to tell of: the project is not under git.
+    -- A missing repository is not an error: the project is not under git.
     if why.errno == sys.ENOENT then return nil, nil end
     return unread(why)
   end
@@ -77,7 +77,8 @@ function ignored.answer(root: string): string
   return table.concat(out, "\0")
 end
 
---- A test of whether a path under `root`, given from it, is left alone. The tree is read once, at the first path.
+--- Returns a function that reports whether a path relative to `root` is skipped. The tree is read once, on the first
+--- lookup.
 function ignored.of(root: string, say?: function(string)): function(string): boolean
   local files: {string: boolean}? = nil
   local directories: {string: boolean}? = nil

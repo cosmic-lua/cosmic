@@ -1,26 +1,27 @@
---- What `cosmic check` keeps of a run over the whole of cosmic's own tree that found nothing: the key of all it
---- read, so that a run that would read the same finds the same and is not made again.
+--- Records a `cosmic check` run over the whole of cosmic's own tree that found nothing, as a key of everything the
+--- run read. A later run with the same key would find the same, so it is skipped.
 ---
---- A run's result is a function of what it reads, and the key holds each of those, so no change can hide behind it:
+--- A run's result depends on what it reads, and the key includes every input so no change can hide behind it:
 ---
---- - every entry under the root but `.git`: its path, its kind, and a file's mode and bytes or a link's target;
+--- - every entry under the root except `.git`: its path, its kind, and a file's mode and bytes or a link's target;
 --- - every byte of the running tool, its core and its own database of modules;
---- - the command line and the environment, but for the variables a shell sets for itself ([`NOISE`]);
---- - what git answers about the tree: the paths it ignores ([`internal.build.fix.ignored`]).
+--- - the command line and the environment, except the variables a shell sets for itself ([`NOISE`]);
+--- - what git reports about the tree: the paths it ignores ([`internal.build.fix.ignored`]).
 ---
---- What the run reads beyond those is made from them: the build directory's databases, the memoed verdicts of single
---- files, and the tools the pins of the tree name ([`bin/zig.pin`], [`internal/ci/cosmic-driver.pin`]). A key is kept only where a run exited 0 having
---- changed nothing, and only where the key read after the run is the one read before it, so a file changed while it ran
---- is never held passed. [`OFF`] set to `0` makes a run in full.
+--- Everything else the run reads is derived from those inputs: the build directory's databases, the memoed verdicts
+--- of single files, and the tools named by the tree's pins ([`bin/zig.pin`], [`internal/ci/cosmic-driver.pin`]). A
+--- key is kept only when a run exits 0 without changing anything, and only when the key read after the run matches
+--- the key read before it, so a file changed during the run is never recorded as passed. Setting [`OFF`] to `0`
+--- forces a full run.
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
 
 local record verdict
-  --- What the key of a run is read from: the root it runs at, its command line, its environment, the path of the
-  --- running tool and what git answers about the tree ([`internal.build.fix.ignored`]'s
-  --- `answer`), each given so a test can say its own.
+  --- Inputs used to compute a run's key: the root directory, command line, environment, path of the running tool, and
+  --- what git reports about the tree ([`internal.build.fix.ignored`]'s `answer`). Each is passed explicitly so a test
+  --- can supply its own.
   record Inputs
     root: string
     argv: {string}
@@ -29,31 +30,33 @@ local record verdict
     git: string
   end
 
-  --- The key of a run that reads `inputs`, as hexadecimal SHA-256; nil and why where any of it cannot be read.
+  --- Returns the key for a run with `inputs` as hexadecimal SHA-256. Returns nil and an error message if any input
+  --- cannot be read.
   key: function(inputs: Inputs): string?, string
-  --- Whether the file at `path` holds `key` as a run that passed: a file of this user's that no one else may write.
+  --- Returns true if the file at `path` is owned by this user, writable by no one else, and holds `key` as a run that
+  --- passed.
   held: function(path: string, key: string): boolean
-  --- Keeps `key` in the file at `path` as a run that passed, with the [`KEPT`] keys kept last before it: a few, so a
-  --- switch between branches finds each. Returns whether it was written, and why not.
+  --- Stores `key` in the file at `path` as a run that passed, keeping the last [`KEPT`] keys before it so switching
+  --- between branches finds each. Returns true on success, or false and an error message if writing fails.
   keep: function(path: string, key: string): boolean, string
-  --- Whether `environment` turns the reuse off ([`OFF`]).
+  --- Returns true if `environment` disables verdict reuse ([`OFF`]).
   off: function(environment: {string: string}): boolean
 end
 
 --- Changes when what a key holds would mean something else.
 local VERSION <const> = "fix verdict 1"
 
---- The variable that, set to `0`, makes every run in full.
+--- Environment variable that, when set to `0`, forces a full run.
 local OFF <const> = "COSMIC_FIX_VERDICT"
 
---- How many keys the file keeps.
+--- Number of keys the file keeps.
 local KEPT <const> = 8
 
---- The variables a shell sets for itself, which no check reads: the root stands for `PWD`. [`OFF`] is one too: it
---- turns the reuse off and changes nothing a check finds.
+--- Environment variables a shell sets for itself, which no check reads (the root stands for `PWD`). [`OFF`] is
+--- included too: it disables reuse and does not change what a check finds.
 local NOISE <const>: {string: boolean} = { PWD = true, OLDPWD = true, SHLVL = true, _ = true, [OFF] = true }
 
---- What a file of the tree at `root` adds to the key: its path, its mode and the digest of its bytes.
+--- Returns the key part for a file in the tree at `root`: its path, its mode, and the digest of its bytes.
 local function file_part(root: string, path: string): string?, string
   local st, why = sys.lstat(root .. "/" .. path)
   if st == nil then return nil, path .. ": " .. why end
@@ -62,8 +65,8 @@ local function file_part(root: string, path: string): string?, string
   return "f\0" .. path .. "\0" .. tostring(st.mode) .. "\0" .. Codec.hex(digest), ""
 end
 
---- What the entries of the tree at `root` add to the key, sorted: each file as [`file_part`] says, each directory by its
---- path, each link by its target and anything else by its kind. `.git` at the root is left out.
+--- Returns the sorted key parts for the entries in the tree at `root`: each file as [`file_part`] formats it, each
+--- directory by its path, each link by its target, and anything else by its kind. Skips `.git` at the root.
 local function tree_parts(root: string): {string}?, string
   local others: mut {string} = {}
   local files, trouble = Fs.walk(root, { skip = function(entry: string, _: string, kind: string): boolean
@@ -103,7 +106,7 @@ function verdict.key(inputs: verdict.Inputs): string?, string
   end
   table.sort(names)
   local hasher <close> = assert(Hash.hasher("sha256"))
-  -- Each part is closed by its length, so no two lists of parts hash alike.
+  -- Each part is prefixed with its length, so no two lists of parts hash alike.
   local function add(part: string)
     hasher:update(tostring(#part) .. ":" .. part)
   end
@@ -128,7 +131,7 @@ function verdict.key(inputs: verdict.Inputs): string?, string
   return Codec.hex(digest), ""
 end
 
---- The keys the file at `path` holds, oldest first; none where it cannot be read.
+--- Returns the keys stored in the file at `path`, oldest first, or an empty list if the file cannot be read.
 local function keys_of(path: string): {string}
   local text, _ = Fs.read(path)
   local out: mut {string} = {}
@@ -138,8 +141,8 @@ local function keys_of(path: string): {string}
   return out
 end
 
---- Whether the file at `path` is this user's, taken as it is and never through a link, and no one else may write it:
---- a key planted by another would pass a run unchecked.
+--- Returns true if `path` is a regular file (not a symlink) owned by this user and writable by no one else. A key
+--- planted by another user would pass a run unchecked.
 local function private(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "file" then return false end

@@ -1,6 +1,6 @@
---- What a test of a bare verb (cmd/cosmic) runs it with, in this process: its command line, and an Io
---- ([`bare.Io`]) that keeps what it writes. A verb whose Io asks for more (standard input, files, the clock)
---- takes `out` and `err` from the writers given, and its test stands in for the rest:
+--- Test fixture for running a bare verb (cmd/cosmic) in-process with a command line and a capturing [`bare.Io`]. A
+--- verb whose `Io` needs more (standard input, files, the clock) takes `out` and `err` from the given writers, and
+--- the test supplies the rest:
 ---
 ---     local ran = bare_fixture.capture(function(io: bare_fixture.Writers): integer
 ---       return qr.run(bare_fixture.argv("qr", words), { out = io.out, err = io.err, stdin = bare.stdin_of(text) })
@@ -17,24 +17,25 @@ local record bare_fixture
     err: function(line: string)
   end
 
-  --- What a verb's run answered and wrote.
+  --- What a verb's run returned and wrote.
   record Ran
     --- The exit status its run returned.
     code: integer
-    --- What it wrote to standard output, as it wrote it ("" where it wrote none).
+    --- Bytes written to standard output as written, or "" if nothing was written.
     out: string
-    --- Its complaint lines, each ended by "\n", as standard error shows them ("" where it wrote none).
+    --- Complaint lines, each ending with "\n" as shown on standard error, or "" if nothing was written.
     err: string
   end
 
   --- How [`bare_fixture.capture`] stands in for standard output.
   record Options
-    --- Why each write to standard output fails (a full disk, a closed pipe): nil where every write goes.
+    --- Error message returned by every write to standard output (such as a full disk or closed pipe), or nil if
+    --- writes succeed.
     out_fails?: string
   end
 end
 
---- The command line of `verb` with `words` after it, as a verb's run takes it.
+--- Returns an argument list starting with `verb` followed by `words`, as a verb's `run` expects.
 function bare_fixture.argv(verb: string, words: {string}): {string}
   local argv: mut {string} = { verb }
   for _, word in ipairs(words) do
@@ -43,7 +44,7 @@ function bare_fixture.argv(verb: string, words: {string}): {string}
   return argv
 end
 
---- Runs `run` with writers that keep what it writes, and returns what it answered and wrote.
+--- Runs `run` with writers that capture its output, and returns its exit status and captured output.
 function bare_fixture.capture(run: function(io: bare_fixture.Writers): integer, options?: bare_fixture.Options): bare_fixture.Ran
   local fails = options and options.out_fails
   local out: mut {string} = {}

@@ -1,11 +1,11 @@
---- The sandbox a test's processes run in: the stand-in for the process
---- table's `spawn` that says of each process a test starts what its
---- worker's sandbox lacked for it ([`confine.call`]); what of a sandbox
---- this host gives; and what a sandboxed worker of this very
---- program is given ([`worker_unveil`], `itself`; [`internal.build.test_hold`]
---- holds it), with the system's paths a sandbox gives
---- (`system_paths`) and where a path leads as one binds it
---- (`resolution`).
+--- Sandboxing for a test's processes. This module provides:
+---
+--- - a stand-in for the process table's `spawn` ([`confine.call`]) that reports what a worker's sandbox lacked for
+---   each process a test starts
+--- - queries for what sandbox support this host provides
+--- - the paths granted to a sandboxed worker of this program ([`worker_unveil`], `itself`;
+---   [`internal.build.test_hold`] holds it), along with the system paths a sandbox grants (`system_paths`) and where
+---   a path resolves when bound (`resolution`)
 
 local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
@@ -13,47 +13,42 @@ local Interpreter = require("internal.cosmic.interpreter")
 local sys = require("cosmic.sys")
 local Wasm = require("internal.cosmic.wasm")
 
---- The raw process table, whose `spawn` [`cosmic.child`] starts every
---- child with: this module stands in for that call, to say why a child a
---- test starts is refused.
+--- The raw process table whose `spawn` [`cosmic.child`] uses to start every child. This module stands in for that
+--- call to report why a child started by a test is refused.
 local type raw_process = require("internal.cosmic.process")
 
 local process = require("internal.cosmic.process")
 local socket = require("internal.cosmic.socket")
 
---- The process table's questions of this host, as this module loads.
+--- Host-query functions from the process table, captured when this module loads.
 local sandbox_platform, may_map_ids, own_proc, landlock_abi = process.sandbox_platform,
   process.may_map_ids, process.own_proc, process.landlock_abi
 
---- The process table's own `spawn`, as this module loads -- before any
---- stand-in for it (see `enter`) is put in its place.
+--- The process table's original `spawn`, captured when this module loads, before `enter` installs any stand-in.
 local own_spawn = process.spawn
---- What a probe that only a start can answer starts: no exec can run a
---- path beneath a file that is not a directory.
+--- A path used by probes that must attempt to start a process: no exec can run a path beneath a non-directory file.
 local unrunnable_path <const> = "/dev/null/cosmic-probe"
 local unix_socket, close_socket = process.unix_socket, sys.close
 local listen, datagram = socket.listen, socket.datagram
 
 local record confine
-  --- What a call `call` made came to: whether it returned, and its
-  --- first result, or what it raised.
+  --- The outcome of a function run by `call`: whether it returned, and either its first return value or the error it
+  --- raised.
   record Ran
     ok: boolean
     produced: any
-    --- Why each start that failed for what its sandbox lacked failed
-    --- ([`confine.unseen`]), once each, in order: what a failed test's
-    --- report adds where its own message does not say it.
+    --- One reason per start that failed because the sandbox lacked access ([`confine.unseen`]), deduplicated and in
+    --- order. A failed test's report appends these if its own message does not already include them.
     unseen: {string}
   end
 
-  --- What a sandboxed worker is given of the host's files: the paths it
-  --- reads, and the ones it changes too.
+  --- The host file paths granted to a sandboxed worker: the paths it may read and the paths it may also modify.
   record Files
     reads: {string}
     writes: {string}
   end
 
-  --- The most paths a sandbox unveils.
+  --- The maximum number of paths a sandbox unveils.
   mut unveil_max: integer
 
   --- See below.
@@ -64,17 +59,15 @@ local record confine
   --- See below.
   mut unseen: function(path: string, use: Use): string?
 
-  --- What a test reads or starts that a process may meet missing.
+  --- What a process was doing with a path that it may find missing: reading it or starting it.
   enum Use
     "reads"
     "starts"
   end
 end
 
---- The calls each question this module asks of the filesystem and the
---- environment makes, taken as it loads, ahead of any test that could
---- replace them on [`cosmic.sys`]'s shared table: none of this module's
---- questions is its test's to bend.
+--- Filesystem and environment functions captured when this module loads, before any test can replace them on
+--- [`cosmic.sys`]'s shared table. Tests must not alter this module's own checks.
 local record Calls
   realpath: function(path: string): (string) | (nil, string, integer)
   lstat: function(path: string): (sys.Stat) | (nil, string, integer)
@@ -84,7 +77,7 @@ local record Calls
   read: function(fd: integer, count: integer): (string) | (nil, string, integer)
   close: function(fd: integer): (true) | (false, string, integer)
 end
---- The interpreter a program's start reads, as this module loads.
+--- Function that reads a program's interpreter, captured when this module loads.
 local interpreter_of <const> = Interpreter.of
 
 local asked: Calls = {
@@ -92,32 +85,28 @@ local asked: Calls = {
   open = sys.open, read = sys.read, close = sys.close,
 }
 
---- One running stand-in (see `enter`): the directories the running
---- test owns, its own directory first, and whether this process runs
---- in a sandbox every process it starts inherits -- `cosmic test`'s
+--- State for one active stand-in (see `enter`): the directories owned by the running test (with its own directory
+--- first), and whether this process runs in a sandbox inherited by every child it starts, as in `cosmic test`'s
 --- sandboxed worker (internal/build/test_sandbox.tl).
 local record Entry
   own: {string}
   sandboxed: boolean
-  --- What each start that failed for what the sandbox lacked said of
-  --- it ([`confine.unseen`]), once each.
+  --- Messages from [`confine.unseen`] for each start that failed because the sandbox lacked access, once each.
   unseen: mut {string}
-  --- What the core's spawn said of the first start it refused because a
-  --- Landlock ruleset holds this process ([`confine.held_variable`]),
-  --- which fails the call whatever it made of the start's result.
+  --- The message from the core's spawn for the first start it refused because a Landlock ruleset holds this process
+  --- ([`confine.held_variable`]). When set, it fails the call regardless of how the caller handled the start's
+  --- result.
   mut refused?: string
-  --- Whether the stand-in has been left, so a reference to it that
-  --- outlives it is told.
+  --- Whether the stand-in has exited, so any reference that outlives it can detect that.
   mut ended: boolean
 end
 
---- Every running stand-in, innermost last: one wraps another when a
---- test runs one of its own ([`confine.call`]) inside the one running it.
+--- Stack of active stand-ins, innermost last. One wraps another when a test runs its own ([`confine.call`]) inside
+--- the stand-in running the test.
 local entered: mut {Entry} = {}
 
---- Whether this process runs in a sandbox, as a running stand-in says:
---- one a test runs of its own inside its sandboxed worker's knows no
---- sandbox, but the worker's does.
+--- Returns true if any active stand-in marks this process as running in a sandbox. A stand-in started by a test
+--- inside a sandboxed worker does not know about the sandbox, but the worker's outer stand-in does.
 local function in_sandbox(): boolean
   for _, each in ipairs(entered) do
     if each.sandboxed then return true end
@@ -125,94 +114,81 @@ local function in_sandbox(): boolean
   return false
 end
 
---- The system's programs and libraries and its configuration: what a
---- host program, or the dynamic loader that starts one, reads.
+--- System program, library, and configuration paths read by host programs or the dynamic loader.
 local system_paths: {string} = { "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
   "/etc" }
 
 confine.system_paths = system_paths
 
---- The devices a program takes for granted, and /proc, where a program
---- finds itself (`/proc/self/exe`) and its descriptors (`/dev/fd`): all
---- a process of this program needs of the host's to start and run a
---- test that starts no host program. Traced, a worker of such a test
---- opens /dev/urandom (SQLite's unix VFS seeds its randomness there),
---- /dev/null (a child's "null" stream), /proc/self/exe and
---- /proc/thread-self/children, and nothing of /usr, /lib or /etc;
---- /dev/zero it does not open, but a program takes it for granted as it
---- does /dev/null; /dev/full is where a write fails with ENOSPC, for a
---- test of how a program meets a failed write, and macOS has none.
---- /proc alone does not enter a key: a sandboxed process's is a
---- procfs of its own pid namespace, holding its own processes and
---- nothing of the host's. The devices always give the same, or none
---- a key could hold (/dev/urandom's), so the key holds them through the
---- host's identity alone.
+--- The devices a program takes for granted, plus /proc, where a program finds itself (`/proc/self/exe`) and its
+--- descriptors (`/dev/fd`). This is all a process of this program needs from the host to start and run a test that
+--- starts no host program.
+---
+--- When traced, a worker for such a test opens /dev/urandom (SQLite's unix VFS seeds its randomness there), /dev/null
+--- (a child's "null" stream), /proc/self/exe, and /proc/thread-self/children, and nothing in /usr, /lib, or /etc. It
+--- does not open /dev/zero, but programs expect /dev/zero as they do /dev/null. Writes to /dev/full fail with ENOSPC,
+--- which tests how a program handles a failed write; macOS has no /dev/full.
+---
+--- /proc does not enter a key on its own: a sandboxed process has a procfs for its own pid namespace, holding only
+--- its own processes and nothing from the host. The devices always behave the same or produce output no key could
+--- hold (/dev/urandom), so the key represents them through the host's identity alone.
 local runtime_paths: {string} = { "/dev/null", "/dev/zero", "/dev/full", "/dev/urandom", "/proc" }
 
---- The variable a sandboxed worker held by a Landlock ruleset is
---- started with ([`internal.build.test_hold`]), naming its module: every process it
---- starts inherits the hold, and, through [`Test.environment`],
---- the variable, so the core's spawn (core/spawn.c) refuses a root of its
---- own, and a `cosmic test` one of them runs refuses to sandbox its
---- workers ([`internal.build.test`]), each naming the grant that lets
---- the module nest.
--- TODO: tell a held process whose environment dropped this variable --
--- a `cosmic test` a held worker's process starts with one, say -- from
--- a host that refuses a user namespace. Nothing tells them apart now: its probe of the sandbox fails EPERM, and
--- it runs its workers unsandboxed, saying only that the host may be
--- refusing a user namespace or holding it by a ruleset
--- ([`test_sandbox.refusal`]).
+--- The environment variable set when starting a sandboxed worker held by a Landlock ruleset
+--- ([`internal.build.test_hold`]), holding the worker's module name. Every process the worker starts inherits both
+--- the hold and, through [`Test.environment`], this variable. Because of it, the core's spawn (core/spawn.c) refuses
+--- to create a new root, and a nested `cosmic test` refuses to sandbox its workers ([`internal.build.test`]), each
+--- naming the grant that lets the module nest.
+-- TODO: distinguish a held process whose environment dropped this variable (for example, a `cosmic test` started by a
+-- held worker's process with its own environment) from a host that refuses a user namespace. Nothing tells them apart
+-- now: the sandbox probe fails with EPERM, and it runs its workers unsandboxed, saying only that the host may be
+-- refusing a user namespace or holding it by a ruleset ([`test_sandbox.refusal`]).
 confine.held_variable = "COSMIC_TEST_HELD"
 
---- The module whose worker's Landlock ruleset holds this process
---- (`held_variable`), or nil where none does. Read as this module loaded
---- `getenv`, past what a test stands in for it: it decides whether a test
---- fails, never what it reads.
+--- Returns the name of the module whose worker's Landlock ruleset holds this process (`held_variable`), or nil if
+--- none does. Reads through the `getenv` captured when this module loaded, bypassing any test stand-in, because this
+--- decides whether a test fails, never what it reads.
 local function held_by(): string?
   local module = asked.getenv(confine.held_variable)
   if module == nil or module == "" then return nil end
   return module
 end
 
---- The directories the running test owns, where nothing holds it: its
---- worker runs unsandboxed (COSMIC_TEST_SANDBOX=0, or a host that refuses
---- the sandbox), so a library whose work starts programs holds them itself
---- (internal/build/c/init.tl's compilers). Nil where a sandbox or a
---- ruleset holds this process, which holds what it starts with it, and
---- where no test runs.
+--- Returns the directories owned by the running test when nothing holds this process. In that case the worker runs
+--- unsandboxed (COSMIC_TEST_SANDBOX=0, or a host that refuses the sandbox), so a library that starts programs holds
+--- them itself (internal/build/c/init.tl's compilers). Returns nil if no test is running, or if a sandbox or ruleset
+--- already holds this process and everything it starts.
 function confine.unheld_test(): {string}?
   local entry = entered[#entered]
   if entry == nil or in_sandbox() or held_by() ~= nil then return nil end
   return entry.own
 end
 
---- `path` as a grant can name it: as given where it has no `.` or `..`
---- segment, else where it resolves, since a grant may not contain "..".
---- A program started by a relative name from beside its tree
---- (`../build/bin/cosmic`, run in internal/ci/) has its launcher's `$PWD/$0` and the
---- artifact path of its relaunch named so.
+--- Returns `path` in a form a grant can name: unchanged if it has no `.` or `..` segment, or its resolved path
+--- otherwise, because a grant may not contain "..". A program started by a relative name from beside its tree
+--- (`../build/bin/cosmic`, run in internal/ci/) has its launcher's `$PWD/$0` and its relaunch artifact path named
+--- this way.
 function confine.grantable(path: string): string
   if not (path:find("/%.%./", 1) or path:find("/%.%.$") or path:find("/%./", 1) or
       path:find("/%.$")) then
     return path
   end
   local real, _ = asked.realpath(path)
-  -- Where it does not resolve, the dotted name stays, and is refused as before.
+  -- If `path` does not resolve, the dotted name stays and is refused as before.
   return real or path
 end
 
---- Where this program is, as a sandbox can name it ([`confine.grantable`]).
+--- Returns this program's executable path in a form a sandbox can name ([`confine.grantable`]), or nil if
+--- unavailable.
 function confine.executable(): string?
   local executable, _ = Proc.executable()
   if executable == nil then return nil end
   return confine.grantable(executable)
 end
 
---- What a sandboxed process of this very program needs to start: the program, and the core its launcher runs it on
---- where it is a portable artifact, with the stamp beside it in the
---- cache that says it was verified, where there is one: without it,
---- the launcher and the core hash the whole core again at every start
---- (core/startup.c's `stamp_path`).
+--- Returns the paths a sandboxed process of this program needs to start: the executable itself, the core its launcher
+--- runs it on if it is a portable artifact, and any verification stamp beside the core in the cache. Without the
+--- stamp, the launcher and the core hash the whole core again on every start (core/startup.c's `stamp_path`).
 function confine.itself(): mut {string}
   local program: mut {string} = {}
   local executable = confine.executable()
@@ -232,47 +208,38 @@ function confine.itself(): mut {string}
   return program
 end
 
---- Whether this platform has a sandbox at all (core/process.h's
---- `sandbox_platform`): Linux has, whatever this host then refuses of
---- it; another platform has none to give or to check. Only the probe of
---- the host asks ([`internal.build.tree_checks.declares`]' `restricted`): a test declares
---- `requires`, or ends itself with [`Test.skip`].
+--- Returns true if this platform has a sandbox at all (core/process.h's `sandbox_platform`). Linux has one regardless
+--- of what this host refuses; other platforms have none to give or check. Only the host probe calls this
+--- ([`internal.build.tree_checks.declares`]' `restricted`). A test declares `requires` or ends itself with
+--- [`Test.skip`].
 function confine.sandbox_platform(): boolean
   local ok, _, _ = sandbox_platform()
   return ok
 end
 
---- Whether this process may map another user's ids into a sandbox's
---- user namespace from outside, as `spawn`'s `user` does: it is root,
---- holding CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect
---- (core/process.h's `may_map_ids`).
+--- Returns true if this process may map another user's ids into a sandbox's user namespace from outside, as `spawn`'s
+--- `user` does (core/process.h's `may_map_ids`). This holds when the process is root with effective CAP_SETUID,
+--- CAP_SETGID and CAP_SETFCAP.
 function confine.may_map_ids(): boolean
   local ok, _, _ = may_map_ids(true)
   return ok
 end
 
---- Whether this host gives a sandboxed process a procfs of its own pid
---- namespace (core/process.h's `unveil`), as the kernel tells a
---- child started to mount one (core/process.h's `own_proc`). A user
---- namespace may mount a procfs only where one is wholly visible, which
---- a container's masked /proc paths are not; where one is not, a
---- sandboxed process's start fails (stage "proc").
+--- Returns true if this host gives a sandboxed process a procfs of its own pid namespace (core/process.h's `unveil`),
+--- tested by starting a child to mount procfs (core/process.h's `own_proc`). A user namespace may mount procfs only
+--- if an existing procfs is wholly visible, which a container's masked /proc paths prevent. When it is not, starting
+--- a sandboxed process fails at stage "proc".
 function confine.own_proc_given(): boolean
   local ok, _, _ = own_proc()
   return ok
 end
 
---- Whether this host gives a child a user namespace of its own, as a
---- start that is `offline` makes one (with a network namespace inside
---- it). Only a start can tell what a seccomp filter or a security module
---- refuses beyond the kernel's settings, so it starts one, whose program is
---- a path no exec can run, beneath /dev/null: the child makes its
---- namespaces and then executes the path, so ENOTDIR says they were made
---- and the exec alone failed, and no program runs. (An ENOENT is no such
---- answer: a start fails so before its fork where the working directory is
---- gone.) A start refused at its namespaces (stage
---- "namespace") is absent, with why; any other failure cannot tell, and
---- raises.
+--- Returns true if this host gives a child its own user namespace, as an `offline` start creates (with a network
+--- namespace inside it). Only a start can tell what a seccomp filter or security module refuses beyond kernel
+--- settings, so this starts a child with an unrunnable path beneath /dev/null. The child creates its namespaces and
+--- then executes the path. ENOTDIR means the namespaces succeeded and only exec failed, so no program runs. (ENOENT
+--- does not show this, because a start fails with ENOENT before forking if the working directory is gone.) Returns
+--- false and the reason if the start is refused at stage "namespace". Any other failure cannot tell and raises.
 function confine.userns_available(): boolean, string
   local null, null_why = asked.open("/dev/null", sys.O_RDWR)
   if null == nil then error("the user namespace probe: /dev/null: " .. null_why, 0) end
@@ -289,17 +256,16 @@ function confine.userns_available(): boolean, string
   error("the user namespace probe failed" .. at .. ": " .. why, 0)
 end
 
---- The Landlock ABI version this kernel gives (core/process.h's
---- `landlock_abi`), 1 and up, or nil and why where there is no Landlock to
---- be had: not built in, turned off, or refused by a filter.
+--- Returns the Landlock ABI version this kernel provides (core/process.h's `landlock_abi`), 1 or higher. Returns nil
+--- and the reason if Landlock is unavailable (not built in, turned off, or refused by a filter).
 function confine.landlock_abi(): integer?, string
   local abi, why, _ = landlock_abi()
   if abi == nil then return nil, why end
   return abi, ""
 end
 
---- Whether this host permits creation of a Unix stream socket. Binding a
---- path or connecting to a peer may still be refused separately.
+--- Returns true if this host permits creating a Unix stream socket. Binding a path or connecting to a peer may still
+--- be refused separately.
 function confine.unix_socket_available(): boolean, string
   local fd, why, errno = unix_socket()
   if fd ~= nil then
@@ -314,17 +280,13 @@ function confine.unix_socket_available(): boolean, string
   return false, why
 end
 
---- Whether this host holds a child to a seccomp filter, as `spawn`'s
---- `promises` asks (core/promises.c), with no more of the sandbox. Only a
---- start can tell, so it starts a child under the basics alone, whose
---- program is a path no exec can run, beneath /dev/null: on Linux the
---- child applies the filter and then executes the path, so ENOTDIR says
---- the filter was applied and the exec alone failed, and no program runs,
---- to hang or to need a grant in a sandboxed worker. (An ENOENT is no such
---- answer: a start can fail so before its fork.) A failure to apply it is the kernel's refusal of
---- a filter -- one built without it (EINVAL), or a filter already holding
---- this process that refuses seccomp (ENOSYS, EPERM, EACCES) -- and is
---- absent; any other failure cannot tell, and raises.
+--- Returns true if this host can apply a seccomp filter to a child, as `spawn`'s `promises` requests
+--- (core/promises.c), without the rest of the sandbox. Only a start can tell, so this starts a child with only the
+--- basics and an unrunnable path beneath /dev/null. On Linux, the child applies the filter and then executes the
+--- path. ENOTDIR means the filter was applied and only exec failed, so no program runs to hang or need a grant in a
+--- sandboxed worker. (ENOENT does not show this, because a start can fail with ENOENT before forking.) Returns false
+--- if the kernel refuses the filter, either because seccomp is not built in (EINVAL) or because an existing filter on
+--- this process refuses seccomp (ENOSYS, EPERM, EACCES). Any other failure cannot tell and raises.
 function confine.seccomp_available(): boolean, string
   local null, null_why = asked.open("/dev/null", sys.O_RDWR)
   if null == nil then error("the seccomp probe: /dev/null: " .. null_why, 0) end
@@ -342,15 +304,12 @@ function confine.seccomp_available(): boolean, string
   error("the seccomp probe failed: " .. why, 0)
 end
 
---- Whether a socket on 127.0.0.1 that failed with `errno` says that
---- loopback is refused. A refusal is EPERM or EACCES, or EAFNOSUPPORT,
---- EPROTONOSUPPORT or ENOSYS, as a filter of address families gives. A
---- network namespace with no loopback address up (EADDRNOTAVAIL) is one
---- too, but not under `own_namespace`. There, any failure but a refusal
---- says nothing of a child's namespace, so loopback is taken as permitted.
---- Elsewhere, such a failure cannot tell, so it raises. `kind` is the
---- socket's, "TCP" or "UDP". `own_namespace`: as
---- [`confine.loopback_available`]'s.
+--- Returns true if a failed socket on 127.0.0.1 with `errno` means loopback is refused. A refusal is EPERM, EACCES,
+--- EAFNOSUPPORT, EPROTONOSUPPORT or ENOSYS, as an address-family filter returns. EADDRNOTAVAIL (a network namespace
+--- with no loopback address up) also counts as a refusal, except when `own_namespace` is true. Under `own_namespace`,
+--- any failure other than a refusal says nothing about a child's namespace, so loopback is taken as permitted
+--- (returns false). Otherwise, such a failure cannot tell and raises. `kind` is the socket type, "TCP" or "UDP".
+--- `own_namespace` has the same meaning as in [`confine.loopback_available`].
 function confine.loopback_refused(kind: string, why: string, errno: integer, own_namespace: boolean): boolean
   if errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
       errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS then
@@ -361,16 +320,14 @@ function confine.loopback_refused(kind: string, why: string, errno: integer, own
   error("the loopback " .. kind .. " probe failed: " .. why, 0)
 end
 
---- Whether this host permits loopback sockets: a TCP listener bound to
---- 127.0.0.1 at a port the kernel chooses, and a UDP socket bound the
---- same way. Both are tried, since a host may refuse one kind alone, and
---- the name [`internal.build.host_requires`] checks is the pair
---- ([`confine.loopback_refused`]). `own_namespace` is whether what would
---- use loopback is a child of this process in a network namespace of its
---- own, whose loopback is up: only what the child inherits (a seccomp
---- filter, a security module, a Landlock ruleset) may then refuse it.
+--- Returns true if this host permits loopback sockets: a TCP listener and a UDP socket, each bound to 127.0.0.1 on a
+--- kernel-chosen port. Both are tried because a host may refuse one kind alone, and [`internal.build.host_requires`]
+--- checks them as a pair ([`confine.loopback_refused`]). `own_namespace` is true when loopback will be used by a
+--- child of this process in its own network namespace with loopback up; only what the child inherits (a seccomp
+--- filter, a security module or a Landlock ruleset) can then refuse it.
 function confine.loopback_available(own_namespace?: boolean): boolean, string
-  -- A web page has a loopback for TCP, by no socket of the system's. What needs one is skipped as it asks for it.
+  -- A web page provides TCP loopback without a system socket. Anything that needs a system socket is skipped when it
+  -- asks for it.
   if Wasm.here then return true, "" end
   local own = own_namespace == true
   local listener, why, errno = listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
@@ -390,24 +347,21 @@ function confine.loopback_available(own_namespace?: boolean): boolean, string
   return true, ""
 end
 
---- What a sandboxed worker of this very program -- `cosmic test`'s,
---- started as [`Proc.relaunch`] says, in `cwd` -- has to be given to start
---- and run a test of a tree, beside what the test itself
---- reads: to read, `runtime_paths` (/proc and /dev/null among them),
---- and with `with_system`, for a module that declares `system`,
---- `system_paths` too, each where this host has it; the core and the
---- stamp that spares hashing it again (`itself`) -- a host program, its
---- own core, only with `runs_core`, for a worker that runs it again --
---- and with `with_program`, for a module that declares `tool`, the program
---- itself -- the artifact, which carries every module of the tool, so a
---- worker whose test does not declare `tool` has no name to read it by
---- (its relaunch hands it the artifact as a descriptor, which the core
---- refuses to its Lua: core/check.h's `cosmic_checkfd`); the
---- tree's store, `projection` (which a worker attaches), and `cwd`,
---- each where given; to change, `scratch`, its temporary directory. Each is
---- there as it is given. `cosmic test`'s sandbox
---- (internal/build/test_sandbox.tl) gives a worker these, and what its test's
---- module reads.
+--- Returns the paths a sandboxed `cosmic test` worker (started as [`Proc.relaunch`] describes, in `cwd`) needs to
+--- start and run a tree test, besides what the test itself reads.
+---
+--- Read paths:
+--- - `runtime_paths` (/proc and /dev/null among them), if present on this host.
+--- - `system_paths`, if `with_system` is true (for a module that declares `system`) and present on this host.
+--- - The core and the stamp that avoids re-hashing it (`itself`). A host program is its own core, so it is included
+---   only if `runs_core` is true (for a worker that runs it again).
+--- - The program itself, if `with_program` is true (for a module that declares `tool`). The program is the artifact
+---   carrying every module of the tool, so a worker whose test does not declare `tool` has no path to read it by; its
+---   relaunch passes the artifact as a descriptor, which the core refuses to Lua (core/check.h's `cosmic_checkfd`).
+--- - The tree's store, `projection` (which a worker attaches), and `cwd`, each if given.
+---
+--- Writable path: `scratch`, the worker's temporary directory. Each path is included as given. `cosmic test`'s
+--- sandbox (internal/build/test_sandbox.tl) gives a worker these paths and what its test module reads.
 function confine.worker_unveil(cwd: string?, scratch: string,
                                with_system?: boolean, with_program?: boolean,
                                projection?: string, runs_core?: boolean): confine.Files
@@ -429,14 +383,11 @@ function confine.worker_unveil(cwd: string?, scratch: string,
   for _, path in ipairs(runtime_paths) do
     add(path)
   end
-  -- The program is withheld but where it is also what runs and the
-  -- worker runs it again (`runs_core`): a host program (its core with
-  -- the database appended, which the kernel runs itself) is its own
-  -- core. A worker that does not run it again needs it only to start,
-  -- which cosmic.child's start grants it alone, and which its boot layer
-  -- drops ([`Child.start`]): its core has taken the database it carries
-  -- by descriptor by then (core/main.c), so after it the worker reads
-  -- the program neither at its name nor through /proc/self/exe.
+  -- The program is withheld except when it is also the core and the worker runs it again (`runs_core`). A host
+  -- program (its core with the database appended, which the kernel runs directly) is its own core. A worker that does
+  -- not run it again needs the program only to start. cosmic.child's start grants it for startup alone, and its boot
+  -- layer drops it ([`Child.start`]). By then the core holds the database it carries by descriptor (core/main.c), so
+  -- the worker reads the program neither by path nor through /proc/self/exe.
   local program = confine.executable()
   local withheld = ""
   if with_program ~= true and program ~= nil then
@@ -456,22 +407,17 @@ function confine.worker_unveil(cwd: string?, scratch: string,
   return { reads = reads, writes = { scratch } }
 end
 
---- What an absolute path resolves to, links and all, when it is read:
---- `realpath` of the path, or, when it is not there (a stat or an open
---- of a missing file is a read too), of its nearest existing ancestor
---- with the missing names after it as written, "." and ".." included:
---- the first of them is missing, so nothing after it is reached, and
---- the result is that ancestor's. Each run of slashes is one, and a
---- name the path ends in with "/" after it is sought in its directory
---- when the whole is not there, as a file is. "" for a relative path,
---- or one not even "/" of which resolves. Nothing is remembered between
---- calls, since a link can be retargeted between two reads. This is
---- where the sandbox binds a path (internal/build/test_sandbox.tl).
+--- Returns what an absolute `path` resolves to, symlinks included, when read. If `path` exists, this is its
+--- `realpath`. If `path` does not exist (a stat or open of a missing file is also a read), this is the `realpath` of
+--- its nearest existing ancestor followed by the missing components as written, including "." and "..". Because the
+--- first missing component does not exist, nothing after it is reached. Runs of slashes collapse to one, and if a
+--- missing path ends with "/", its final name is looked up in its directory like a file. Returns "" for a relative
+--- path or if not even "/" resolves. Nothing is cached between calls because a symlink can be retargeted between
+--- reads. This is where the sandbox binds a path (internal/build/test_sandbox.tl).
 function confine.resolution(path: string): string
   if path:sub(1, 1) ~= "/" then return "" end
   local realpath = asked.realpath
-  -- The length of `path`'s first `n` bytes with the slashes they end
-  -- in taken off.
+  -- Returns the length of the first `n` bytes of `path` with trailing slashes removed.
   local function unslashed(n: integer): integer
     while n > 0 and path:byte(n) == 47 do n = n - 1 end
     return n
@@ -491,7 +437,7 @@ function confine.resolution(path: string): string
     finish = unslashed(name)
     if finish == 0 then finish = 1 end
   end
-  -- The loop ends only on a path some prefix of which resolved.
+  -- The loop ends only after some prefix of `path` has resolved.
   local names: mut {string} = {}
   for name in path:sub(finish + 1):gmatch("[^/]+") do
     names[#names + 1] = name
@@ -500,25 +446,21 @@ function confine.resolution(path: string): string
   return (if real == "/" then "" else real end) .. "/" .. table.concat(names, "/")
 end
 
---- Why a run of `cosmic test` that `text` is the output of sandboxed no
---- worker: the line of `text` that says so, for [`Test.skip`] where a test
---- whose assertion is about a sandbox (the workers of a `cosmic test` it
---- starts, nested in its own sandbox, which the kernel lets root nest
---- only two deep -- core/sandbox_root.c's `map_ids`) finds the host refused
---- it. Such a test skips only where the platform could give the sandbox
---- ([`sandbox_platform`]); the skip ends the test.
+--- Returns the line from `cosmic test` output `text` that says why no worker was sandboxed, formatted for
+--- [`Test.skip`]. Use this when a test asserts sandbox behavior on workers of a nested `cosmic test` and the host
+--- refuses the sandbox (the kernel lets root nest sandboxes only two deep: core/sandbox_root.c's `map_ids`). Such a
+--- test skips only when the platform can provide a sandbox ([`sandbox_platform`]); the skip ends the test.
 function confine.unsandboxed_reason(text: string): string
   local why = text:match("no worker can be sandboxed here[^\n(]*[^\n( ]") or
     text:match("[^\n]*unsandboxed[^\n]*") or text
   return "the run it started sandboxed no worker: " .. why
 end
 
---- The most paths a sandbox unveils (core/process.h's UNVEIL_MAX).
+--- The maximum number of paths a sandbox unveils (core/process.h's UNVEIL_MAX).
 local UNVEIL_MAX <const> = process.UNVEIL_MAX
 confine.unveil_max = UNVEIL_MAX
 
---- Whether `top`, a first part of a path, is one of the system's own
---- paths (`system_paths`).
+--- Returns true if `top`, the first component of a path, is in `system_paths`.
 local function system_path(top: string): boolean
   for _, given in ipairs(system_paths) do
     if given == top then return true end
@@ -526,8 +468,8 @@ local function system_path(top: string): boolean
   return false
 end
 
---- What a test declares to be given `top`, the first part of a path it
---- `use`s, for what [`confine.unseen`] says.
+--- Returns what a test declares to gain access to `top`, the first component of a path that it reads or starts (`use`
+--- says which), for messages from [`confine.unseen`].
 local function remedy(top: string, use: confine.Use): string
   if system_path(top) and use == "starts" then
     return "a test that starts a host program grants it by its absolute path, in Test.policy " ..
@@ -542,22 +484,21 @@ local function remedy(top: string, use: confine.Use): string
     "{ grants = { ... } } (see cosmic docs cosmic.test)"
 end
 
---- Why a process in a sandboxed worker's sandbox (internal/build/test_sandbox.tl)
---- found nothing at the absolute `path` it `use`s, where the sandbox is
---- why: the sandbox's root holds only what the worker was given, so the
---- path's first part missing there is the sandbox's doing. One of the
---- system's own paths is given with /usr, which every Linux host has, so
---- with /usr there it is the host that lacks it. A start meets the same
---- in the `#!` interpreter of a script that is there. Nil where the path
---- is relative (but a bare name, below) or its first part is there: what is missing is then the
---- test's own to report. Only a caller in such a sandbox asks: elsewhere
---- a first part missing is the host's own. A start meets the same in a
---- program's ELF interpreter (its PT_INTERP, /lib64/ld-linux-x86-64.so.2),
---- which a host program copied where the sandbox has it, or granted in a
---- sandbox without the system's paths, fails to start without. A bare
---- name (`Child.run({ "sh" })`) no PATH directory holds, in a sandbox with
---- none of the system's programs, is the sandbox's doing too: a shell
---- outside it may find the name.
+--- Returns an explanation if a process in a sandboxed worker's sandbox (internal/build/test_sandbox.tl) found nothing
+--- at the absolute `path` because of the sandbox. `use` says whether the process reads or starts `path`. The sandbox
+--- root holds only what the worker was granted, so a missing first path component is caused by the sandbox. System
+--- paths are granted with /usr, which every Linux host has, so if /usr is present the host itself lacks the path.
+---
+--- For a start, the same check applies to:
+--- - A script's `#!` interpreter when the script is present.
+--- - A program's ELF interpreter (PT_INTERP, /lib64/ld-linux-x86-64.so.2), without which a host program copied into
+---   the sandbox or granted without system paths fails to start.
+--- - A bare name (`Child.run({ "sh" })`) not found in any PATH directory in a sandbox without system programs,
+---   because a shell outside the sandbox may find it.
+---
+--- Returns nil if `path` is relative (except a bare name) or its first component is present; the missing file is then
+--- for the test to report. Call this only from inside such a sandbox, because elsewhere a missing first component is
+--- the host's own.
 local function unseen(path: string, use: confine.Use): string?
   if use == "starts" and path ~= "" and not path:find("/", 1, true) then
     local here, _ = asked.lstat(path)
@@ -601,31 +542,28 @@ local function unseen(path: string, use: confine.Use): string?
 end
 confine.unseen = unseen
 
---- What ends a stand-in (`enter`).
+--- Ends a stand-in (`enter`).
 local type Leave = function(): string?
 
---- Puts a stand-in for the process table's `spawn` in its place, for the
---- work of one test: `own` are the directories the test owns, and
---- `sandboxed` whether this process runs in a sandboxed worker's sandbox,
---- which every process it starts inherits. It starts each process as it
---- was asked to, and adds to a failure what the worker's sandbox lacked
---- for it ([`confine.unseen`]). A start in a root or with a /proc of its
---- own, each of which mounts, is refused by the core where a Landlock
---- ruleset holds this process, and fails the test too, whatever it made
---- of the result, so a test of the sandbox cannot pass over a process it
---- never ran. Every running stand-in hears both, one inside
---- another included. Returns what ends it, with that refusal if any, and
---- the list of what it added.
+--- Replaces the process table's `spawn` with a stand-in for one test. `own` lists the directories the test owns.
+--- `sandboxed` is true if this process runs in a sandboxed worker's sandbox, which every process it starts inherits.
+---
+--- The stand-in starts each process as requested and adds to a failure what the worker's sandbox lacked for it
+--- ([`confine.unseen`]). If a Landlock ruleset holds this process, the core refuses a start in a root or with a /proc
+--- of its own, each of which mounts. That refusal also fails the test, regardless of what the test made of the
+--- result, so a sandbox test cannot pass over a process it never ran.
+---
+--- Every active stand-in records both, including nested stand-ins. Returns a function that ends the stand-in
+--- (returning that refusal, if any) and the list of what it added.
 local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
-  -- The call the stand-in wraps: what `spawn` was as it began.
+  -- The `spawn` function active when this stand-in began.
   local spawn = process.spawn
   local entry: Entry = { own = own or {}, sandboxed = sandboxed == true, unseen = {}, ended = false }
   process.spawn = function(options: raw_process.SpawnOptions): (integer) | (nil, string, integer, string?) -- checked: field_fixed
-    -- A reference to a stand-in that no longer stands in.
+    -- Called through a stand-in that has already ended.
     if entry.ended then return own_spawn(options) end
-    -- Declared as the real spawn is. For a process that started it returns
-    -- its pid alone: the reason and errno slots are filled only by a
-    -- failure, and the real one leaves them out.
+    -- Matches the real spawn's return shape. When a process starts, it returns only the pid; the reason and errno
+    -- slots are filled only on failure, and the real spawn omits them.
     local pid, trouble, errno, stage = spawn(options)
     if pid ~= nil then return pid end
     local sandbox = options.sandbox
@@ -665,14 +603,14 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
   end, entry.unseen
 end
 
---- Calls `fn` with `argument` under a stand-in of its own (`enter`,
---- given `own` and `sandboxed`), which it puts back whether `fn`
---- returned or raised: whether it returned, and its first result or
---- what it raised ([`Ran`]). A call one of whose starts the core refused
---- for the ruleset that holds this process is one that failed, with that
---- refusal as what it raised -- before what it raised itself, where it
---- raised too. What a test worker runs its module's load and its test
---- under (internal.build.test_worker).
+--- Calls `fn` with `argument` under a stand-in from `enter` (given `own` and `sandboxed`), and ends the stand-in
+--- whether `fn` returns or raises. Returns a [`Ran`] record with whether `fn` returned and its first result or what
+--- it raised.
+---
+--- If the core refused a start because of the ruleset holding this process, the call fails with that refusal as the
+--- error. If `fn` also raised, the refusal appears before what `fn` raised.
+---
+--- The test worker (internal.build.test_worker) runs module loading and each test under this function.
 function confine.call(fn: function(...: any): (any...), argument?: any, own?: {string},
                       sandboxed?: boolean): confine.Ran
   local leave, heard = enter(own, sandboxed)

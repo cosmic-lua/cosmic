@@ -1,4 +1,4 @@
---- What a checked run left in a database. Test support.
+--- Test helpers for inspecting what a checked run writes to a database.
 
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
@@ -6,7 +6,7 @@ local build_paths = require("internal.build.paths")
 local record checked_run_fixture
 end
 
---- The rows of `type_violations` the last checked run of the project at `root` kept.
+--- Returns the `type_violations` rows recorded by the last checked run of the project at `root`.
 function checked_run_fixture.violations(root: string): Sqlite.Rows
   local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
   local rows = assert(db:rows(
@@ -15,8 +15,8 @@ function checked_run_fixture.violations(root: string): Sqlite.Rows
   return rows
 end
 
---- Whether a module of the database file at `path` holds `needle` in its bytecode, which the database stores deflated:
---- the file's own bytes show none of it.
+--- Returns true if any module in the database file at `path` contains `needle` in its bytecode. The database stores
+--- bytecode deflated, so `needle` does not appear in the raw file bytes.
 function checked_run_fixture.carries(path: string, needle: string): boolean
   local db = assert(Sqlite.open(path))
   local rows = assert(db:rows(

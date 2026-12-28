@@ -1,54 +1,41 @@
---- A memo of what a whole-tree check found in one file, so that a file that has
---- not changed costs nothing on the next run of `cosmic check .`
---- ([`internal.build.tree_checks`]'s `lexed` and `translated`).
+--- Stores what a whole-tree check found in a file so an unchanged file costs nothing on the next `cosmic check .` run
+--- (`lexed` and `translated` in [`internal.build.tree_checks`]).
 ---
---- A memo is one table of a database, [`check_memo`], in the build directory
---- ([`internal.build.paths`]'s `translate_check`). A row is a `kind` of check, a key and
---- the text the check made of the file. The key is the SHA-256 of a salt, the
---- dialect and the SHA-256 of the file's bytes, so a changed file, a changed
---- check and another dialect each miss. The salt is the SHA-256 of the
---- code that made the result ([`salt`]): the bytecode of the modules it names
---- and of every module they load, and the core whose bindings they call (on CI
---- by its bytes, elsewhere by its declarations: [`check_memo.core_name`]), so no
---- edit to that code leaves a row.
+--- The memo is the [`check_memo`] table in the build-directory database (`translate_check` in
+--- [`internal.build.paths`]). Each row holds a check `kind`, a key, and the text the check produced for the file. The
+--- key is the SHA-256 of a salt, the dialect, and the SHA-256 of the file's bytes, so a changed file, a changed
+--- check, or a different dialect each misses. The [`salt`] is the SHA-256 of the code that produced the result: the
+--- bytecode of the named modules, every module they load, and the core whose bindings they call (by its bytes on CI,
+--- and by its declarations elsewhere; see [`check_memo.core_name`]). Any edit to that code therefore misses existing
+--- rows.
 ---
---- A memo is an optimization and never required: a read or write that fails
---- is a miss, and the check runs. A run is one transaction, from [`prepare`]
---- to [`finish`]. A row holds the number of the last run of its kind that used it,
---- and a whole run drops the rows the last 8 runs did not use, so the
---- table does not grow with each edit, and an edit then a revert (a probe, a
---- bisect, a branch switch and back) finds the rows it had. It drops at
---- once the rows of a kind that `kinds` does not list, which no check asks for:
---- a branch that lacks a kind drops the rows another branch made of it.
+--- The memo is an optimization and is never required: a failed read or write is a miss, and the check runs normally.
+--- Each run is one transaction, from [`prepare`] to [`finish`]. Each row records the number of the last run of its
+--- kind that used it. A whole run drops rows not used in the last 8 runs. This keeps the table from growing with each
+--- edit while letting an edit and revert (such as a probe, a bisect, or a branch switch and back) reuse its prior
+--- rows. A whole run also drops rows for any kind not listed in `kinds`, so a branch that lacks a kind drops rows
+--- created by another branch.
 ---
---- The checkouts of a host share their rows through `checks.db` in
---- [`Fs.cache_dir`]'s `build` directory, beside the compiles they share
---- ([`internal.build.shared_compiles`]), so a fresh worktree checks only what no
---- sibling has. A shared row is held under more than its key: also under the
---- code that checks ([`check_memo.code_of`]), the bytecode of every module in
---- the import closure of [`internal.build.fix`] and the core, taken from the running
---- tool and not from the lists the salts are written from (the core as
---- [`check_memo.core_name`] names it). So a row stands
---- only in a checkout whose checking code is the same, whatever a salt leaves
---- out. A kind marked `key` is held under its key alone, which names its own code
---- ([`check_memo.own_salt`]). A kind marked `none` is not shared. A run
---- shares once it is told the code ([`check_memo.share`], which
---- [`internal.build.tree_checks`]'s `share_checks` calls for a run of `cosmic fix` over
---- the whole of cosmic's tree); until then it shares nothing.
+--- Checkouts on a host share their rows through `checks.db` in the `build` directory of [`Fs.cache_dir`], beside
+--- shared compiles ([`internal.build.shared_compiles`]). A fresh worktree then checks only what no sibling has
+--- checked. A shared row is stored under both its key and the checking code ([`check_memo.code_of`]): the bytecode of
+--- every module in the import closure of [`internal.build.fix`] and the core (as [`check_memo.core_name`] names it),
+--- taken from the running tool rather than from the lists that salts use. A row therefore applies only in a checkout
+--- with the same checking code, whatever a salt leaves out. A kind marked `key` is stored under its key alone, which
+--- names its own code ([`check_memo.own_salt`]). A kind marked `none` is not shared. A run shares rows only after
+--- [`check_memo.share`] sets the code (`share_checks` in [`internal.build.tree_checks`] calls it for a `cosmic fix`
+--- run over the whole cosmic tree). Until then, it shares nothing.
 ---
---- A key the checkout's own memo lacks is looked up in the shared file and
---- kept here. What a run writes to the shared file, as its kind finishes and
---- in one short transaction, is the rows it made itself (or took from what main's
---- checks passed with the same code, or for the C analyzer with the same files that start it: [`internal.build.landed`]) and the rows it took
---- from there: never a row its own memo supplied, which an earlier tool of
---- other code may have made. The file is in write-ahead mode and a run reads
---- it a row at a time, so runs of several checkouts never wait on each
---- other's checks. A row no run has made or taken for `kept_ns` goes, and
---- past `kept_bytes` the least lately used go first. The place
---- ([`check_memo.shared_path`]) is the cache directory's whether or not
---- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps
---- these apart (internal/ci/checks_seal.tl); with it `0`, a run shares no
---- rows, as a test's worker does not.
+--- When a checkout's own memo lacks a key, the run looks it up in the shared file and keeps it locally. When a kind
+--- finishes, the run writes to the shared file in one short transaction. It writes only the rows it made itself (or
+--- took from main's passing checks with the same code, or for the C analyzer with the same files that start it:
+--- [`internal.build.landed`]) and the rows it took from the shared file. It never writes a row that its own memo
+--- supplied, because an earlier tool with other code may have made that row. The shared file is in write-ahead mode
+--- and a run reads it one row at a time, so runs in different checkouts never wait on each other's checks. A row that
+--- no run has made or taken for `kept_ns` is dropped, and past `kept_bytes` the least recently used rows are dropped
+--- first. The shared file's location ([`check_memo.shared_path`]) stays in the cache directory whether or not
+--- `COSMIC_BUILD_CACHE` moves the compiles, so CI, which moves them, keeps these apart (internal/ci/checks_seal.tl).
+--- When `COSMIC_BUILD_CACHE` is `0`, a run shares no rows, just as a test worker does not.
 local artifact = require("internal.build.artifact")
 local Clock = require("cosmic.clock")
 local CodeWalk = require("internal.build.code_walk")
@@ -64,93 +51,98 @@ local _ = require("internal.build.reads.all")
 local sys = require("cosmic.sys")
 
 local record check_memo
-  --- Creates the table in `db` if it is not there, numbers this run of `kind` one past the last and begins the
-  --- run's transaction, unless it runs `within` one another kind of the run began. Returns
-  --- whether it could. Raises for a kind that `kinds` does not list, whose rows another kind's run would drop.
+  --- Creates the table in `db` if it does not exist, numbers this run of `kind` one past the last, and begins the
+  --- run's transaction unless `within` is true (meaning it runs inside a transaction another kind began). Returns
+  --- whether it succeeded. Raises if `kinds` does not list `kind`, because another kind's run would drop its rows.
   prepare: function(db: Sqlite.Handle, kind: string, within?: boolean): boolean, string
-  --- The text kept under `key` for `kind`, marked used; nil on a miss.
+  --- Returns the text stored under `key` for `kind` and marks it used, or nil on a miss.
   get: function(db: Sqlite.Handle, kind: string, key: string): string?
-  --- Keeps `value` under `key` for `kind`, marked used.
+  --- Stores `value` under `key` for `kind` and marks it used.
   put: function(db: Sqlite.Handle, kind: string, key: string, value: string)
-  --- Marks the rows of `kind` this run used with its number, drops those the last 8 runs did not use and those of
-  --- a kind `kinds` does not list, and commits, unless it runs `within` a transaction another kind commits. A run
-  --- that judged only some files (`partial`) drops none: the rows of the rest are the next whole run's.
+  --- Marks the rows of `kind` that this run used with the run's number, drops rows not used in the last 8 runs and
+  --- rows of any kind not in `kinds`, and commits unless `within` is true (another kind commits the transaction). A
+  --- `partial` run that judged only some files drops no rows; the remaining rows belong to the next full run.
   finish: function(db: Sqlite.Handle, kind: string, partial?: boolean, within?: boolean)
-  --- Where the rows every checkout shares are kept, read from `environment` (the process's by default): `checks.db` in
-  --- the cache directory's `build`; nil where `COSMIC_BUILD_CACHE` is `0` or there is no cache directory.
+  --- Returns the path to `checks.db` in the cache directory's `build` directory, where checkouts share rows, reading
+  --- `environment` (defaults to the process environment). Returns nil if `COSMIC_BUILD_CACHE` is `0` or there is no
+  --- cache directory.
   shared_path: function(environment?: {string:string}): string?
-  --- The code that checks, as a shared row is held under it: a digest of the bytecode of every module in the import
-  --- closure of [`internal.build.fix`], by the `imports` rows of the tool read through `reads` (the running tool's lookups
-  --- by default), and of `core`, which names its core ([`check_memo.core_name`]). The bytecode
-  --- and not the source: a tool another compiler wrote from the same source is other code. Nil and why where the tool
-  --- cannot say: a module it holds with no bytecode to read, or a query that failed.
+  --- Returns the checking-code digest that shared rows are stored under: a digest of the bytecode of every module in
+  --- the import closure of [`internal.build.fix`] and of `core`, which names the tool's core
+  --- ([`check_memo.core_name`]). It reads the tool's `imports` rows through `reads` (defaults to the running tool).
+  --- It hashes bytecode rather than source: a tool built by another compiler from the same source is different code.
+  --- Returns nil and an error message if the tool cannot provide the code (a module it holds has no bytecode to read,
+  --- or a query fails).
   code_of: function(core: string, reads?: Reads): string?, string
 
-  --- How [`check_memo.code_of`] and [`check_memo.salt_of`] read a tool: `requires`, `bytecode`, `holds` and `source` as [`cosmic.store`]'s functions of
-  --- those names return.
+  --- Lookups that [`check_memo.code_of`] and [`check_memo.salt_of`] use to read a tool. Each field (`requires`,
+  --- `bytecode`, `holds` and `source`) returns the same results as the function of that name in [`cosmic.store`].
   record Reads
     requires: function(name: string): ({string}) | (nil, Failure)
     bytecode: function(name: string): (string) | (nil, Failure)
     holds: function(name: string): (boolean) | (nil, Failure)
     source: function(name: string): (string) | (nil, Failure)
   end
-  --- Shares rows through the file at `path` from here on, made when missing, in place of the default; with nil, shares
-  --- none. `sharing` names the code the rows are held under ([`check_memo.code_of`]) and the bytes kept,
-  --- `kept_bytes` by default. Returns whether the file is open, and why not: a file that is a link, another user's
-  --- or writable by others is refused, as a shared compile's is.
+  --- Shares rows through the file at `path` instead of the default, creating the file if it is missing. Passing nil
+  --- for `path` disables sharing. `sharing` sets the code that rows are stored under ([`check_memo.code_of`]) and the
+  --- byte limit (defaults to `kept_bytes`). Returns true if the file is open, or false and an error message if not.
+  --- Refuses a file that is a link, owned by another user, or writable by others, as with shared compiles.
   share: function(path: string?, sharing?: Sharing): boolean, string
 
-  --- What [`check_memo.share`] is told of the rows.
+  --- Settings passed to [`check_memo.share`] for shared rows.
   record Sharing
     code: string
     kept_bytes?: integer
   end
-  --- The key for a file of the given `dialect` and `bytes` under `salt`.
+  --- Returns the key for a file with the given `dialect` and `bytes` under `salt`.
   key: function(salt: string, dialect: string, bytes: string): string
-  --- The SHA-256 of the code that makes a result and of `version`, the format of what a check keeps. A module of
-  --- `files` (a `.tl` file that is no declaration, or a directory ending in `/` whose files are one module, as
-  --- lang/check/ is) goes in by the bytecode of it and of every module it loads, however far, as the running tool
-  --- holds them; any other file (a declaration, a C header, a module the tool does not hold) by its bytes under
-  --- `root`, where one that cannot be read counts as empty. Where the tool cannot name the code, the salt is one no
-  --- other is, so no row is taken. Every salt holds the running core too, whose bindings the code calls, as
-  --- [`check_memo.core_name`] names it. The digest of each list of modules is kept for the process once read:
+  --- Returns the SHA-256 digest of the code that produces a result and of `version` (the format of what a check
+  --- stores). Each module in `files` (a non-declaration `.tl` file, or a directory ending in `/` whose files form one
+  --- module, such as lang/check/) contributes the bytecode of itself and every module it loads transitively, as the
+  --- running tool holds them. Any other file (a declaration, a C header, or a module the tool does not hold)
+  --- contributes its bytes under `root`, with an unreadable file counting as empty. If the tool cannot name the code,
+  --- returns a unique salt so no row matches. Every salt also includes the running core, whose bindings the code
+  --- calls, as [`check_memo.core_name`] names it. The digest of each module list is cached for the process once read:
   --- the running tool does not change.
   salt: function(root: string, files: {string}, version: string): string
-  --- [`check_memo.salt`] over the tool `reads` reads ([`check_memo.Reads`]), whose core `core` names; it keeps no digest.
+  --- Computes [`check_memo.salt`] using `reads` ([`check_memo.Reads`]) and `core` instead of the running tool,
+  --- without caching the digest.
   salt_of: function(root: string, files: {string}, version: string, core: string, reads: Reads): string
-  --- A salt of the bytecode of `modules` alone, as `reads` (by default the running tool) holds each, and of `version`: not
-  --- of what they load, nor of the core. It is for a result that another program made and proved, under a key that spells
-  --- out all that program was given: what `modules` load only fills in that key, so a fault in it that changes the
-  --- key's text changes the key. A tool that cannot name one of them gives a salt no other is.
+  --- Returns a salt of `version` and the bytecode of `modules` alone, as held by `reads` (defaults to the running
+  --- tool), excluding what `modules` load and the core. Use this for a result that another program made and proved,
+  --- under a key that spells out everything that program was given: what `modules` load only fills in that key, so a
+  --- fault that changes the key's text changes the key. If the tool cannot name one of `modules`, returns a unique
+  --- salt.
   own_salt: function(modules: {string}, version: string, reads?: Reads): string
-  --- The SHA-256 of the sources of `modules` and of every module they require, however far, as the projection `db`
-  --- holds them (its `imports` and each module's `source_hash`), and of `version`: the code that makes a result, by
-  --- its import closure rather than by a list of files, which falls short of what the code loads. A module the
-  --- projection does not hold counts by its name alone. Nil and why where the projection cannot be read.
+  --- Returns the SHA-256 digest of `version` and the sources of `modules` and every module they require transitively,
+  --- using the `imports` and `source_hash` data in the projection `db`. This hashes the code that produces a result
+  --- by its import closure rather than by a file list, which misses modules loaded transitively. A module not held by
+  --- the projection counts by its name alone. Returns nil and an error message if the projection cannot be read.
   closure_salt: function(db: Sqlite.Handle, modules: {string}, version: string): string?, string
-  --- From here on in this process, holds no transaction of a checkout's memo open while a run checks: [`prepare`]
-  --- begins none, each write waits in memory, and [`finish`] writes a kind's rows in one short transaction, taken only
-  --- if the file is free, and drops them otherwise. For a narrowed `cosmic fix <paths>`, which may run beside a whole
-  --- run whose transaction holds the file's write lock for minutes: it neither waits on that run nor makes it wait.
+  --- When `on` is true, holds no transaction open on a checkout's memo while a run checks for the rest of this
+  --- process: [`prepare`] begins no transaction, each write waits in memory, and [`finish`] writes a kind's rows in
+  --- one short transaction only if the file is free (dropping them otherwise). Use this for a narrowed
+  --- `cosmic fix <paths>` running beside a full run whose transaction holds the file's write lock for minutes: it
+  --- neither waits on that run nor makes it wait.
   buffer_writes: function(on: boolean)
-  --- How a salt names the running core, `digest` being its exact bytes' digest; nil where that is nil (the tool
-  --- cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or with `COSMIC_CORE_SALT` set to `bytes`, by those bytes:
-  --- what lands is checked against the exact core. Elsewhere by its declarations: the text of the globals' (lang/prelude.d.tl
-  --- and lang/stdlib.d.tl, as the tool carries them) here, and a binding module's as each salt's closure holds it
-  --- (`declared`), or by its bytes where the tool carries no such text. So a rebuild of the core that changes no
-  --- declaration keeps every row: a change to what a binding
-  --- does, behind the same declaration, is seen by CI and not by a local run. `environment` is read for the variables
-  --- (the process's by default).
+  --- Returns how a salt names the running core, using `digest` for the digest of the core's exact bytes. Returns nil
+  --- if `digest` returns nil (the tool cannot be read). On CI (`GITHUB_ACTIONS` is `true`), or when
+  --- `COSMIC_CORE_SALT` is `bytes`, uses those bytes: what lands is checked against the exact core. Elsewhere, uses
+  --- its declarations (`declared`): the global declarations (lang/prelude.d.tl and lang/stdlib.d.tl, as the tool
+  --- carries them) here, and each binding module's declaration as each salt's closure holds it, falling back to its
+  --- bytes if the tool carries no such text. A rebuild of the core that changes no declaration therefore keeps every
+  --- row: CI sees a change to what a binding does behind the same declaration, while a local run does not. Reads
+  --- variables from `environment` (defaults to the process environment).
   core_name: function(digest: function(): string?, environment?: {string: string}): string?
-  --- `rows` (lists of fields) as one text, and the rows back.
+  --- Encodes `rows` (lists of fields) into one string, and decodes them back.
   encode: function(rows: {{string}}): string
   decode: function(text: string): {{string}}
 end
 
 local log = Log.new("cosmic")
 
---- The shared file, open: the code its rows are taken and written under, the bytes it keeps, and the rows this
---- process used or wrote and has yet to write there, by kind then key.
+--- An open shared file, holding the code its rows are stored under, its byte limit, and the rows this process used or
+--- wrote that have not yet been written to it (indexed by kind, then key).
 local record Shared
   db: Sqlite.Handle
   path: string
@@ -163,13 +155,13 @@ end
 --- The shared rows' table, named by its format's version.
 local shared_table <const> = "check_memo_v1"
 
---- How long a shared row no run uses is kept, as a shared compile is.
+--- Retention time for an unused shared row, matching shared compiles.
 local kept_ns <const> = shared_sqlite.KEPT_NS
 
---- How many bytes of shared rows are kept: some forty whole states of cosmic's own tree.
+--- Maximum bytes of shared rows kept (about forty full states of cosmic's own tree).
 local kept_bytes <const> = 64 * 1024 * 1024
 
---- How long a statement waits on another run's write of the shared file: each is one short transaction.
+--- How long a statement waits on another run's write to the shared file: each write is one short transaction.
 local shared_wait_ns <const> = Clock.seconds(2)
 
 --- What a kind's rows are shared under: the code that checks and the key, the key alone, or nothing (not shared).
@@ -179,8 +171,8 @@ local enum Held
   "none"
 end
 
---- Every kind of check with a memo, and how checkouts share its rows. A row of any other kind is one of a check
---- that is gone.
+--- Every check kind with a memo, and how checkouts share its rows. A row of any other kind belongs to a removed
+--- check.
 local kinds: {string: Held} = {
   -- Clang's own verdict, whose key names all it stands on (internal.build.c).
   ["analysis"] = "key",
@@ -190,7 +182,7 @@ local kinds: {string: Held} = {
   ["read"] = "none",
 }
 
---- The names of `kinds`, a JSON array for a statement's `json_each`.
+--- Returns the names in `kinds` as a JSON array for `json_each`.
 local function listed_kinds(): string
   local quoted: mut {string} = {}
   for kind in pairs(kinds) do
@@ -201,25 +193,27 @@ end
 
 local shared: Shared? = nil
 
---- The code the shared rows of `kind` are held under in `open`: none for a kind held under its key alone.
+--- Returns the code that shared rows of `kind` are stored under in `open`, or an empty string for a kind stored under
+--- its key alone.
 local function code_for(open: Shared, kind: string): string
   return if kinds[kind] == "key" then "" else open.code end
 end
 
---- Whether checkouts share the rows of `kind`.
+--- Returns true if checkouts share the rows of `kind`.
 local function is_shared(kind: string): boolean
   return kinds[kind] == "code" or kinds[kind] == "key"
 end
 
---- The keys of each kind this run's [`check_memo.get`] found in a checkout's memo, which [`check_memo.finish`] keeps:
---- marked used there at once, in one statement, and not by a write of each row as it is read, which was most of what a
---- run of hits cost.
+--- The keys of each kind that [`check_memo.get`] found in a checkout's memo during this run. [`check_memo.finish`]
+--- keeps them by marking them used at once in one statement, instead of writing each row on read, which is most of
+--- the cost of a run of hits.
 local found_keys: mut {string: mut {string}} = {}
 
---- How many runs of a kind a row outlives unused: an edit then a revert, or a few branch switches, still find it.
+--- The number of runs of a kind that an unused row outlives. An edit and revert, or a few branch switches, still find
+--- the row.
 local kept_runs <const> = 8
 
---- The number of this run of each kind, one past the last row's ([`check_memo.prepare`]).
+--- The current run number for each kind, one past the last row's run number ([`check_memo.prepare`]).
 local run_of: mut {string: integer} = {}
 
 --- Whether writes wait in memory for [`check_memo.finish`] ([`check_memo.buffer_writes`]), and the rows of each kind
@@ -227,7 +221,7 @@ local run_of: mut {string: integer} = {}
 local buffering = false
 local waiting: mut {string: mut {string: string}} = {}
 
---- How long a statement of a checkout's memo waits at a lock unless told otherwise: [`Sqlite`]'s own default.
+--- The default time a statement on a checkout's memo waits for a lock, matching [`Sqlite`]'s own default.
 local default_wait_ns <const> = Clock.seconds(60)
 
 function check_memo.buffer_writes(on: boolean)
@@ -259,13 +253,13 @@ function check_memo.shared_path(environment?: {string:string}): string?
   return dir .. "/checks.db"
 end
 
---- How the running tool is read: its own lookups.
+--- Lookups for reading the running tool.
 local TOOL <const>: check_memo.Reads = { requires = Store.requires, bytecode = Store.bytecode, holds = Store.holds,
   source = Store.source }
 
---- The bytecode of `roots` and of every module they require, however far, by `reads`: one part per module, its name
---- and the SHA-256 of its bytecode, sorted, where a declaration goes in by its text and a binding of the core is `-`.
---- Nil and why where a module the tool holds has neither bytecode nor text to read, or a query failed.
+--- Returns sorted parts for `roots` and every module they transitively require, using `reads`. Each part contains a
+--- module's name and the SHA-256 of its bytecode; a declaration uses its text, and a core binding uses `-`. Returns
+--- nil and an error message if a module the tool holds has neither bytecode nor text to read, or if a query fails.
 local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}?, string
   local names, trouble = CodeWalk.walk(roots, function(name: string): ({string}) | (nil, Failure)
     local needs, why = reads.requires(name)
@@ -280,9 +274,9 @@ local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}
     if code ~= nil then
       part = Hash.hex_sha256(code)
     else
-      -- A name the tool holds neither a module nor a declaration of is a binding of the core, which the core's name holds.
-      -- One it holds with no bytecode is a declaration, of a binding of the core, and goes in by its text; one with
-      -- no text to read either (a module that does not inflate) names no code.
+      -- A name that the tool holds as neither a module nor a declaration is a core binding, covered by the core's
+      -- name. A held name with no bytecode is a declaration of a core binding and uses its text. A held name with no
+      -- readable text either (a module that does not inflate) names no code.
       local held, held_trouble = reads.holds(name)
       if held == nil then return nil, name .. ": " .. tostring(held_trouble) end
       if held then
@@ -307,8 +301,9 @@ function check_memo.code_of(core: string, reads?: check_memo.Reads): string?, st
   return Hash.hex_sha256(table.concat(all, "\n")), ""
 end
 
---- Whether the file at `path` is a file of this user's that no one else may write, taken as it is and never through
---- a link, as [`internal.build.shared_compiles`] holds its own: a row is believed as written.
+--- Returns true if `path` is a regular file owned by this user that no one else can write, without following links,
+--- and false with an error message otherwise. This matches [`internal.build.shared_compiles`], because rows are
+--- trusted as written.
 local function private(path: string): boolean, string
   local st, trouble = sys.lstat(path)
   if st == nil then return false, path .. ": " .. trouble end
@@ -319,8 +314,8 @@ local function private(path: string): boolean, string
   return true, ""
 end
 
---- Mends the shared file at `path` that failed for `why` ([`shared_sqlite.mend`]), and says so: a run that goes on
---- without the file for any other reason says nothing.
+--- Mends the shared file at `path` after failure `why` ([`shared_sqlite.mend`]) and logs the result. A run that
+--- continues without the file for any other reason logs nothing.
 local function mend(path: string, why: string)
   local said = shared_sqlite.mend(path, why)
   if said == "" then return end
@@ -334,7 +329,7 @@ function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean,
     shared = nil
   end
   if path == nil or sharing == nil then return false, "" end
-  -- Made 0600 before SQLite opens it; one already there is held to `private`.
+  -- Creates the file with mode 0600 before SQLite opens it. If the file already exists, `private` checks it.
   local fd, create_trouble, number = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180)
   if fd ~= nil then
     local _, _ = sys.close(fd)
@@ -358,8 +353,9 @@ function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean,
   return true, ""
 end
 
---- Lets go of the shared file where a statement on it failed for `why` and the file is damaged, so that the next run
---- finds it emptied ([`shared_sqlite.mend`]). Any other failure, as one of a lock, is a miss, and the file is kept on.
+--- Closes the shared file and stops using it if a statement on it failed with `why` and the file is damaged, so the
+--- next run finds it emptied ([`shared_sqlite.mend`]). Any other failure, such as a lock error, is treated as a miss
+--- and the file stays open.
 local function falter(open: Shared, why: Failure)
   if why.code ~= Sqlite.CORRUPT and why.code ~= Sqlite.NOTADB then return end
   local _, _ = open.db:close()
@@ -377,8 +373,9 @@ local function owe(kind: string, key: string, value: string)
   rows[key] = value
 end
 
---- Writes to the shared file the rows this process owes it of `kind`, stamped `now_ns`, and, once a process, drops
---- the rows past their age and past the bytes kept. True where every statement ran, else false and the failure.
+--- Writes the rows of `kind` that this process owes the shared file, stamped with `now_ns`. Once per process, also
+--- drops rows past their age and past the bytes kept. Returns true if every statement succeeds, or false and the
+--- failure.
 local function settle(open: Shared, kind: string, now_ns: integer): boolean, Failure?
   local db = open.db
   local keys: mut {string} = {}
@@ -406,15 +403,15 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean, Fai
   return true, nil
 end
 
---- The handles this process has looked in for a memo of the old table ([`check_memo.prepare`]).
+--- The handles this process has already checked for an old memo table ([`check_memo.prepare`]).
 local drop_tried: mut {Sqlite.Handle: boolean} = {}
 
 function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): boolean, string
   assert(kinds[kind] ~= nil, "check_memo: `kinds` does not list the kind " .. kind)
-  -- A table of rowids, so that a lookup walks an index of keys alone. One without (a memo older than this) kept each
-  -- row's value in its key: a lookup's search compared whole rows, and one `read` row is some 28 kB, so each of the
-  -- thousands of lookups of a run read hundreds of pages. The memo is a cache, so that table goes.
-  -- Tried once a handle, without waiting: another run that holds the file is a miss for this one, not a wait.
+  -- The memo needs rowids so lookups walk an index of keys alone. A table without rowids stores each row's value in
+  -- its key. Because a `read` row is about 28 kB, thousands of lookups in a run each read hundreds of pages. The memo
+  -- is a cache, so drop that table. This check runs once per handle without waiting. If another run holds the file,
+  -- this run treats it as a miss instead of waiting.
   if drop_tried[db] ~= true then
     drop_tried[db] = true
     local schema, _ = db:rows("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'check_memo'")
@@ -432,13 +429,13 @@ function check_memo.prepare(db: Sqlite.Handle, kind: string, within?: boolean): 
   if not made then
     return false, tostring(made_trouble)
   end
-  -- The last run's number is read off an index: without it, the read walks every row of the kind, the texts inside
-  -- them, which in a tree of a thousand files is a fifth of a second.
+  -- Read the last run number from an index. Without the index, the query scans every row of the kind and its stored
+  -- text, which takes a fifth of a second in a tree of a thousand files.
   local indexed, index_trouble = db:run("CREATE INDEX IF NOT EXISTS check_memo_used ON check_memo (kind, used)")
   if not indexed then
     return false, tostring(index_trouble)
   end
-  -- `used` is the number of the last run that used a row; rows of a tool before runs were numbered hold 0 or 1.
+  -- `used` is the number of the last run that used a row. Rows written before runs were numbered hold 0 or 1.
   local last, last_trouble = db:rows("SELECT coalesce(max(used), 0) FROM check_memo WHERE kind = ?1",
     { { text = kind } })
   if last == nil then
@@ -486,12 +483,13 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
   local keys = found_keys[kind] or {}
   keys[#keys + 1] = key
   found_keys[kind] = keys
-  -- Not owed to the shared file: the tool that made the row may have been of other code than this one.
+  -- Not owed to the shared file, because the tool that wrote the row may have run different code than this tool.
   return value
 end
 
---- The row of `kind` at `key`, read only: unlike [`check_memo.get`], it does not mark the row used and does not ask the
---- shared file, so it is for a second look at a row this run has already got or put.
+--- Returns the row of `kind` at `key` without modifying state, or nil if absent. Unlike [`check_memo.get`], it does
+--- not mark the row used and does not check the shared file, so use it to re-read a row this run has already read or
+--- written.
 function check_memo.peek(db: Sqlite.Handle, kind: string, key: string): string?
   local pending = waiting[kind]
   local written = if pending ~= nil then pending[key] else nil end
@@ -511,9 +509,9 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, partial?: boolean, w
   local run = run_of[kind] or 1
   local pending = waiting[kind]
   waiting[kind] = nil
-  -- Buffered: one transaction of its own, taken at once or not at all, which another run's long one may hold. With
-  -- nothing to write and nothing found it takes none; held, the checkout's rows wait for the next run, and the shared
-  -- file, which has its own lock, still takes what is owed to it.
+  -- Buffered writes use their own transaction, acquired immediately or skipped if another run holds a long
+  -- transaction. With nothing to write and nothing found, no transaction is started. If the lock is held, the
+  -- checkout's rows wait for the next run, while the shared file still receives its owed rows under its own lock.
   local began = false
   local skip = false
   if pending ~= nil then
@@ -561,8 +559,8 @@ function check_memo.finish(db: Sqlite.Handle, kind: string, partial?: boolean, w
   run_of[kind] = nil
   local open = shared
   if open == nil then return end
-  -- One short transaction of the shared file, which another checkout's run may be reading: what does not go in is
-  -- a miss for the next run, never a failure of this one.
+  -- Use one short transaction on the shared file, which another checkout's run may be reading. Anything that fails to
+  -- write is a miss for the next run, never a failure of this run.
   local begun, begin_why = open.db:exec("BEGIN IMMEDIATE")
   if begun then
     local settled, settle_why = settle(open, kind, Clock.now_ns())
@@ -578,8 +576,8 @@ function check_memo.key(salt: string, dialect: string, bytes: string): string
   return Hash.hex_sha256(salt .. "\0" .. dialect .. "\0" .. Hash.hex_sha256(bytes))
 end
 
---- The module a file of the tree is, by its path: `lang/check/` and [`lang/check/init.tl`] are [`lang.check`]. Nil for a
---- file that is no module: a declaration, or a file of another language.
+--- Returns the module name for a file path in the tree: `lang/check/` and [`lang/check/init.tl`] both return
+--- [`lang.check`]. Returns nil for a file that is not a module, such as a declaration or a file in another language.
 local function module_of(file: string): string?
   local path = if file:sub(-1) == "/" then file:sub(1, -2) else file end
   if file:sub(-1) ~= "/" then
@@ -590,8 +588,8 @@ local function module_of(file: string): string?
   return (path:gsub("/", "."))
 end
 
---- What [`check_memo.core_name`] names a core by where its bytes are not: the globals' declarations as the tool
---- carries them, read once.
+--- The core name that [`check_memo.core_name`] uses when not naming the core by its bytes: the digest of the global
+--- declarations carried by the tool, read once.
 local declared_read = false
 local declared_name: string? = nil
 local function declared(): string?
@@ -611,7 +609,7 @@ function check_memo.core_name(digest: function(): string?, environment?: {string
     if environment ~= nil then return environment[name] end
     return Env.read(name)
   end
-  -- Read where it is not used too, so a tool that cannot be read names no core here either.
+  -- Read the digest even when it is not used, so an unreadable tool names no core here either.
   local bytes = digest()
   if bytes == nil then return nil end
   if get("GITHUB_ACTIONS") == "true" or get("COSMIC_CORE_SALT") == "bytes" then
@@ -621,7 +619,8 @@ function check_memo.core_name(digest: function(): string?, environment?: {string
   return declared() or bytes
 end
 
---- The digest of the running core's exact bytes, which its bindings are, read once; nil where the tool cannot say.
+--- The digest of the running core's exact bytes, which are its bindings, read once, or nil if the tool cannot read
+--- them.
 local core_read = false
 local core_digest: string? = nil
 local function tool_core(): string?
@@ -633,15 +632,15 @@ local function tool_core(): string?
   return core_digest
 end
 
---- The digest of the code of each list of modules the running tool was read for in this process, by the modules
---- joined: the tool does not change while it runs.
+--- Cached code digest for each list of modules read from the running tool in this process, keyed by the joined module
+--- names. The tool does not change while it runs.
 local coded: mut {string: string} = {}
 
---- How many salts could not name their code, so each is unlike every other.
+--- Count of salts that could not name their code, used to make each one distinct.
 local unnamed = 0
 
---- The salt over the tool `tool` reads, with `core` naming its core (nil: one that cannot be named); `memo` keeps the
---- digest of each list of modules, where given.
+--- Returns the salt for the tool read through `tool`, with `core` naming its core (or nil if the core cannot be
+--- named). If `memo` is given, it caches the digest of each module list.
 local function salted(root: string, files: {string}, version: string, tool: check_memo.Reads, core: string?,
                       memo?: mut {string: string}): string
   local parts: mut {string} = {}
@@ -711,7 +710,7 @@ function check_memo.own_salt(modules: {string}, version: string, reads?: check_m
 end
 
 function check_memo.closure_salt(db: Sqlite.Handle, modules: {string}, version: string): string?, string
-  -- Asked by name, so that what is read of the projection is the closure's rows and no others.
+  -- Query by name so only the closure's rows are read from the projection.
   local names, walk_trouble = CodeWalk.walk(modules, function(name: string): ({string}) | (nil, Failure)
     local rows, trouble = db:rows("SELECT requires FROM imports WHERE path = ?1", { { text = name } })
     if rows == nil then return nil, trouble end
@@ -753,13 +752,14 @@ function check_memo.decode(text: string): {{string}}
   if text == "" then
     return rows
   end
-  -- Plain finds, and an unescape only for a line that holds a `\\`: a run decodes the memo of every file of the tree,
-  -- and patterns and a substitution for each field were most of that.
+  -- Use plain finds and unescape only lines that contain `\\`. A run decodes the memo of every file in the tree,
+  -- where pattern matching and per-field substitution are most of the cost.
   local size = #text
   local at = 1
-  -- Where the next `\\` is, found again only once a line passes it, so that a memo with none is searched once.
+  -- Position of the next `\\`, searched again only once a line passes it, so a memo with no `\\` is searched once.
   local escape = text:find("\\", 1, true) or (size + 1)
-  -- Where the next tab is, kept as the escape is, so that a line without one does not search the rest of the text.
+  -- Position of the next tab, tracked like the escape position, so a line without a tab does not search the rest of
+  -- the text.
   local tab = text:find("\t", 1, true) or (size + 1)
   while at <= size + 1 do
     local stop = text:find("\n", at, true) or (size + 1)

@@ -1,17 +1,17 @@
---- Which lines of a module's own source could ever be hit ([`internal.build.syntax_executable`]), as coverage reads them: from
---- the `executable` table a parse fills, or worked out here where a source has no row there.
+--- Lines of a module's own source that can be hit ([`internal.build.syntax_executable`]), as coverage reads them:
+--- loaded from the `executable` table a parse fills, or computed here if the source has no row.
 local Executable = require("internal.build.syntax_executable")
 local Sqlite = require("cosmic.sqlite")
 local bind = require("internal.build.bind")
 
 local record Lines
-  --- What [`internal.build.syntax_executable.of_source`] returns for `source`, a file named `name`.
+  --- Returns the result of [`internal.build.syntax_executable.of_source`] for `source`, a file named `name`.
   executable: function(source: string, name: string): {integer: boolean}?, string
 
-  --- What [`Lines.executable`] returns for `source`, read from the `executable` table of `db` (one of
-  --- [`lang.analysis_schema`]'s, which a parse fills) when it has a row for `source_hash`, else computed and stored.
-  --- A parse failure is returned as [`Lines.executable`] returns it and nothing is written: only a parse is a function
-  --- of the hash.
+  --- Returns the executable lines for `source` from the `executable` table of `db` (a table from
+  --- [`lang.analysis_schema`] filled by a parse) if it has a row for `source_hash`. Otherwise computes them with
+  --- [`Lines.executable`] and stores them. A parse failure is returned as [`Lines.executable`] returns it and nothing
+  --- is written: only a parse is a function of the hash.
   executable_cached: function(db: Sqlite.Handle, source_hash: string, source: string,
                               name: string): {integer: boolean}?, string
 end

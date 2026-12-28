@@ -1,6 +1,6 @@
---- What the fuzz properties of archive extraction share (cosmic/archive_fuzz_test.tl, through [`cosmic.archive`], and
---- cmd/cosmic/archive_fuzz_test.tl, through `cosmic archive extract`): an extraction drawn as [`Fuzz.pack`] fields, and
---- the archive it describes. Test support.
+--- Shared fixtures for archive extraction fuzz tests (cosmic/archive_fuzz_test.tl via [`cosmic.archive`] and
+--- cmd/cosmic/archive_fuzz_test.tl via `cosmic archive extract`). Provides an extraction generator using
+--- [`Fuzz.pack`] fields and builds the archive it describes. Test support.
 
 local Array = require("cosmic.array")
 local Compress = require("cosmic.compress")
@@ -20,35 +20,29 @@ end
 local PARTS <const> = { "a", "b", "link", "..", ".", "", "@OUT@" }
 local TARGETS <const> = { "a", "b", "..", "../..", "link", "link/..", "a/../..", "/", "@OUT@", "@OUT@/x", "../outside" }
 
---- A path of one to three parts drawn from `from`, joined by `/`.
+--- Returns a path of one to three parts drawn from `from`, joined by `/`.
 local function gen_path(src: Fuzz.Source, from: {string}): string
   local parts: mut {string} = {}
   repeat parts[#parts + 1] = Fuzz.pick(src, from) until not Fuzz.more(src, #parts, 3)
   return table.concat(parts, "/")
 end
 
---- Parts and link targets extract accepts on their own: a path of these
---- is relative with no `..`, and a link to one of these stays inside
---- wherever it sits, so an archive of such entries is refused, if at
---- all, only for how they combine (a file where a directory must go, a
---- path through a link, a `link/..` whose `link` is no real
---- directory). More targets through another name would leave few
---- archives making a link.
+--- Path parts and link targets that extract accepts on their own. A path of these parts is relative with no `..`, and
+--- a link to one of these targets stays inside wherever it sits. An archive of these entries is refused, if at all,
+--- only for how they combine: a file where a directory must go, a path through a link, or a `link/..` whose `link` is
+--- not a real directory. More targets through another name would leave few archives making a link.
 local SAFE_PARTS <const> = { "a", "b", "link", "." }
 local SAFE_TARGETS <const> = { "a", "b", "link", ".", "link/.." }
 
---- An extraction as [`Fuzz.pack`] fields: a format, the `links` option,
---- a strip (`1` for `strip_components`, `a` for `strip_prefix`), then
---- a kind, a path and a body per entry. Entries are well formed but for
---- at most one hostile one, drawn from anything: extract refuses a
---- whole archive at its first unsafe path, so archives of several
---- hostile entries would rarely make the writes containment is about.
---- A pair of hostile entries that escapes only together (`a/x ->
---- link/..` with `a/link -> ..`) is therefore never drawn.
+--- Generates an extraction encoded as [`Fuzz.pack`] fields: a format, the `links` option, a strip (`1` for
+--- `strip_components`, `a` for `strip_prefix`), and then a kind, path, and body per entry. Entries are well formed
+--- except for at most one hostile entry drawn from any part or target. Because extract refuses a whole archive at its
+--- first unsafe path, archives with several hostile entries would rarely perform the writes that containment tests. A
+--- pair of hostile entries that escapes only together (`a/x -> link/..` with `a/link -> ..`) is therefore never
+--- drawn.
 ---
---- One input in nine is the escape `target_crosses_link` refuses: a
---- top-level `link -> .`, then `x -> link/..`, which leads to dest's
---- parent. Drawn from the rest, it came about once in 6000 inputs.
+--- One input in nine is the escape that `target_crosses_link` refuses: a top-level `link -> .`, then `x -> link/..`,
+--- which leads to dest's parent. Drawn from the other cases, it occurs about once in 6000 inputs.
 function archive_fuzz_fixture.gen_extraction(src: Fuzz.Source): string
   local format = Fuzz.pick(src, { "tar", "tar.gz", "zip" })
   -- The high end, so shrinking toward the low end draws the rest.
@@ -59,10 +53,9 @@ function archive_fuzz_fixture.gen_extraction(src: Fuzz.Source): string
   local fields: mut {string} = { format, Fuzz.pick(src, { "skip", "create", "create" }), Fuzz.pick(src, { "", "1", "a" }) }
   local hostile_left = true
   repeat
-    -- One entry in eight, until one is; the high end is the hostile
-    -- one, so shrinking toward the low end makes an entry well formed.
-    -- Drawn for every entry, so an entry cut in shrinking leaves the
-    -- draws after it aligned.
+    -- One entry in eight is hostile, until a hostile entry is chosen. The high end of the roll is hostile, so
+    -- shrinking toward the low end makes an entry well-formed. Every entry draws this roll, so cutting an entry
+    -- during shrinking leaves later draws aligned.
     local roll = src:int(0, 7)
     local hostile = hostile_left and roll == 7
     if hostile then hostile_left = false end
@@ -75,7 +68,7 @@ function archive_fuzz_fixture.gen_extraction(src: Fuzz.Source): string
   return Fuzz.pack(fields)
 end
 
---- The archive `fields` describe, with `@OUT@` spelled as `outside`.
+--- Returns the archive that `fields` describe, with `@OUT@` replaced by `outside`.
 function archive_fuzz_fixture.build(fields: {string}, outside: string): string?
   local out = Stream.collect()
   local format = fields[1]
@@ -122,8 +115,7 @@ function archive_fuzz_fixture.build(fields: {string}, outside: string): string?
   return archive
 end
 
---- What `dir` holds, as lines: every path with its kind and its body or
---- link target, sorted.
+--- Returns the contents of `dir` as sorted lines: every path with its kind and its body or link target.
 function archive_fuzz_fixture.snapshot(dir: string): string
   local lines: mut {string} = {}
   local function walk(at: string, prefix: string)

@@ -1,27 +1,20 @@
---- Notes on a function the standard library may already have: after a
---- fix, each exported function of a fixed file is compared with the
---- public standard library's, and one that looks like a duplicate earns
---- a note -- never a failure, since both tests are heuristics. The note
---- names the function to look at, so a project's `Paths.which` is met
---- with the library's [`Proc.find`] when it is written, not after.
+--- Produces notes when a fixed file exports a function that the standard library may already provide. After a fix,
+--- each exported function is compared with the public standard library's functions. A function that looks like a
+--- duplicate earns a note, never a failure, because both checks are heuristics. The note names the library function
+--- to check, so a project's `Paths.which` points to [`Proc.find`] when it is written, not later.
 ---
---- Two things make a note:
+--- Two checks produce a note:
 ---
---- - The function is named for a command or C call (`COMMANDS`) that
----   another module's function names as code (`` `which` ``,
----   `` `mkdir -p` ``) -- what it stands in for -- and no other public
----   symbol but a raw [`cosmic.sys`] binding is called that. Within one
----   module a backticked name may be a reference to that very sibling, or
----   another form of a command two functions each do a part of (`sort -k`
----   beside `sort -V`), so a sibling counts only where it calls the bare
----   name a command (``a shell's `which` ``, ``the command `which` ``,
----   ``the `which` command``).
---- - The two doc comments share most of their words: at least
----   `SIMILAR` of the words either uses, each having at least
----   `MIN_WORDS` of their own.
+--- - The function is named for a command or C call (`COMMANDS`) that another module's function names as code
+---   (`` `which` ``, `` `mkdir -p` ``) as what it stands in for, and no other public symbol except a raw
+---   [`cosmic.sys`] binding has that name. Within the same module, a backticked name may refer to that sibling or to
+---   another form of a command split across two functions (`sort -k` beside `sort -V`). A sibling counts only if it
+---   calls the bare name a command (``a shell's `which` ``, ``the command `which` ``, ``the `which` command``).
+--- - The two doc comments share most of their words: at least `SIMILAR` of the words either comment uses, with each
+---   comment having at least `MIN_WORDS` words of its own.
 ---
---- Either is dropped when the function's own documentation already
---- names the other, qualified ([`Proc.find`]) or as code (`` `find` ``).
+--- Either note is dropped if the function's own documentation already names the library function, qualified
+--- ([`Proc.find`]) or as code (`` `find` ``).
 
 local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -31,9 +24,8 @@ local symbols = require("internal.cosmic.symbols")
 local _ = require("internal.build.reads.all")
 
 local record near
-  --- One public standard-library symbol, as the shipped `docs` table
-  --- holds it: a function is compared, and every kind's name counts
-  --- as taken.
+  --- One public standard-library symbol from the shipped `docs` table. Functions are compared, and every symbol
+  --- kind's name counts as taken.
   record Known
     module: string
     --- `"function"`, `"record"`, `"field"`, ...
@@ -48,14 +40,12 @@ local record near
     text: string
   end
 
-  --- What the notes read of the library's functions, made once for
-  --- every module compared ([`near.index`]).
-  --- Each field but `named` and `named_in` is by a function's place in
-  --- the `known` the index was made of, which [`near.notes`] is given
-  --- with it.
+  --- Precomputed data for the library's functions, built once by [`near.index`] for all modules being compared. Every
+  --- field except `named` and `named_in` is indexed by a function's position in the `known` list passed to
+  --- [`near.index`] and [`near.notes`].
   record Index
-    --- How many public symbols are called each name, a raw binding's
-    --- not counted: in all (`named`) and in each module (`named_in`).
+    --- Count of public symbols with each name, excluding raw bindings: across all modules (`named`) and per module
+    --- (`named_in`).
     named: {string: integer}
     named_in: {string: {string: integer}}
     --- How many distinct words each function's doc comment has.
@@ -77,9 +67,8 @@ local record near
     source_symbol: string
     text: string
     line: integer
-    --- Whether it is called on a value (`Lru:unlink`, or a first
-    --- parameter `self`): a method named for a command does not stand
-    --- in for it.
+    --- Whether the function is called on a value (`Lru:unlink`, or a first parameter named `self`). A method named
+    --- for a command does not stand in for that command.
     method?: boolean
   end
 end
@@ -90,18 +79,15 @@ local SIMILAR = 0.75
 --- The fewest words of its own a doc comment needs to be compared.
 local MIN_WORDS = 6
 
---- The most words the library's docs are searched for in place of being read whole: past some hundreds the search is
---- the slower of the two.
+--- The maximum number of words searched for in the library's docs instead of reading the docs whole. Past a few
+--- hundred words, the search is slower than reading them whole.
 local MOST_WORDS <const> = 256
 
---- The commands and C calls a function may be named for and a library
---- function stand in for. A name must be one of these to be taken as
---- what another function stands in for: documentation backticks
---- parameters, fields, keywords and examples too (`is`, `finish`,
---- `require`), which a function named the same way duplicates nothing.
---- Some are left out on purpose: a project's `command` builds an argv
---- rather than finding one, and its `touch` makes a missing file, which
---- Fs.set_mtime does not.
+--- Commands and C calls that a function may be named for and that a library function may stand in for. A name must
+--- appear in this set to count, because documentation also backticks parameters, fields, keywords and examples (`is`,
+--- `finish`, `require`), and a function with one of those names is not a duplicate. Some names are omitted on
+--- purpose: a project's `command` builds an argv rather than finding a command, and its `touch` creates a missing
+--- file, which Fs.set_mtime does not.
 local COMMANDS: mut {string: boolean} = {}
 for name in ([[
   awk base64 basename cat chmod chown cmp cp curl cut date diff
@@ -125,12 +111,10 @@ for word in ("the and for with that this when not from are was its into " ..
   STOP[word] = true
 end
 
---- A doc comment's distinct words of three letters or more, lowercased,
---- without the commonest, and how many there are. A part of a longer word
---- (`rd` of `3rd`, `caf` of `café`) is none, so that `docs_fts`
---- ([`internal.build.schema`]), which splits no such word, finds each. Any
---- byte outside ASCII counts as a letter here, so a word that touches a
---- dash or a quote mark of that kind is none either.
+--- Returns the set of distinct words of three letters or more in `text` (lowercased and excluding the most common
+--- words) and the count of those words. A part of a longer word (`rd` in `3rd`, `caf` in `café`) is excluded so that
+--- `docs_fts` ([`internal.build.schema`]), which does not split such words, finds every word. Any non-ASCII byte
+--- counts as a letter here, so a word touching a non-ASCII dash or quote mark is also excluded.
 local function words(text: string): {string: boolean}, integer
   local set: mut {string: boolean} = {}
   local count = 0
@@ -143,7 +127,7 @@ local function words(text: string): {string: boolean}, integer
   return set, count
 end
 
---- A symbol's last name, lowercased: `find` for [`Proc.find`].
+--- Returns the last name of `symbol`, lowercased (`find` for [`Proc.find`]).
 local function last_name(symbol: string): string
   return (symbol:match("([%w_]+)$") or symbol):lower()
 end
@@ -152,12 +136,10 @@ local function escaped(text: string): string
   return (text:gsub("%p", "%%%0"))
 end
 
---- Whether `other`'s documentation spells `name` as code on its own or
---- leading a command line (`` `which` ``, `` `mkdir -p` ``), and `name`
---- is not one of its own parameters, which it backticks anyway. Where the
---- two are `siblings`, functions of one module, only a bare name called a
---- command counts: ``where a shell's `which` finds it``. ``Raises as `kill`
---- does`` is a reference to the sibling.
+--- Returns true if `other`'s documentation writes `name` as code on its own or at the start of a command line
+--- (`` `which` ``, `` `mkdir -p` ``), and `name` is not one of `other`'s own parameters. If `siblings` is true (both
+--- functions are in the same module), only a bare name described as a command counts
+--- (``where a shell's `which` finds it``); ``Raises as `kill` does`` refers to the sibling instead.
 local function stands_in(other: near.Known, name: string, siblings: boolean): boolean
   local lower = other.text:lower()
   local spelled = false
@@ -174,17 +156,16 @@ local function stands_in(other: near.Known, name: string, siblings: boolean): bo
   return spelled and not parameter
 end
 
---- Whether `lower`, a doc comment lowercased, already names `other`:
---- by the name it was written as ([`Proc.find`]), or by its own name as
---- code (`` `find` ``). A bare word does not count: short names (find,
---- list, rename) are everyday verbs. `qualified` is the pattern for the
---- first and `coded` the text of the second, both `other`'s.
+--- Returns true if `lower` (a lowercased doc comment) already names `other`, either by its written name
+--- ([`Proc.find`]) or by its own name as code (`` `find` ``). A bare word does not count because short names (find,
+--- list, rename) are everyday verbs. `qualified` is the pattern for the written name and `coded` is the literal text
+--- for the code form.
 local function names(lower: string, qualified: string, coded: string): boolean
   return lower:find(qualified) ~= nil or lower:find(coded, 1, true) ~= nil
 end
 
---- The index of `known`, made once to hand [`near.notes`] for each of
---- many modules compared with the same library.
+--- Builds and returns an index of `known` that can be passed to [`near.notes`] across many modules compared with the
+--- same library.
 function near.index(known: {near.Known}): near.Index
   local named: mut {string: integer} = {}
   local named_in: mut {string: mut {string: integer}} = {}
@@ -195,8 +176,7 @@ function near.index(known: {near.Known}): near.Index
   local coded: mut {integer: string} = {}
   local comparable: mut {integer: boolean} = {}
   for index, other in ipairs(known) do
-    -- A raw binding's name (sys.mkdir) is what its wrapper stands in
-    -- for, so it takes nothing.
+    -- A raw binding's name (sys.mkdir) is what its wrapper stands in for, so it does not count as taken.
     if other.module ~= "cosmic.sys" then
       local taken = last_name(other.symbol)
       named[taken] = (named[taken] or 0) + 1
@@ -223,17 +203,16 @@ function near.index(known: {near.Known}): near.Index
     using = using, sets = sets, qualified = qualified, coded = coded, comparable = comparable }
 end
 
---- How many of a doc comment's `count` words are looked up to find every
---- one documented in nearly the same words. Such a one shares at least
---- `need` of the words, so it shares one of any `count - need + 1` of
---- them. `need` is one fewer than the share asks, so that a share rounded
---- up in floating point drops no pair at the threshold.
+--- Returns how many of a doc comment's `count` words must be looked up to find every function documented in nearly
+--- the same words. Any matching function shares at least `need` of those words, so it must contain at least one of
+--- any `count - need + 1` words. `need` is one less than the required share so that floating-point rounding does not
+--- drop a pair at the threshold.
 local function looked_up(count: integer): integer
   local need = math.max(1, math.ceil(SIMILAR * count) - 1)
   return count - need + 1
 end
 
---- The words of `set`, the one the fewest functions use first, by `uses`.
+--- Returns the words in `set`, sorted from fewest to most uses according to `uses`.
 local function rarest_first(set: {string: boolean}, uses: function(word: string): integer): {string}
   local out: mut {string} = {}
   for word in pairs(set) do
@@ -247,22 +226,19 @@ local function rarest_first(set: {string: boolean}, uses: function(word: string)
   return out
 end
 
---- Whether `mine` is named for a command: what stands in for it may share
---- no word with it, so it is compared with every function.
+--- Returns true if `mine` is named for a command. A library function that stands in for a command may share no words
+--- with `mine`, so `mine` is compared with every library function.
 local function command_named(mine: near.Candidate): boolean
   return COMMANDS[last_name(mine.source_symbol)] == true and mine.method ~= true
 end
 
---- The notes for `candidates`, declared in `module`, against `known`.
---- Each is one line, `line: message`, in the candidates' order.
+--- Returns the notes for `candidates` (declared in `module`) compared against `known`. Each note is one line
+--- (`line: message`), in the order of `candidates`.
 ---
---- Each library function's words and patterns are made once, not once
---- per candidate, each candidate's lowercased text once, and the words
---- two doc comments share are counted only for the functions an index
---- of which functions use each word finds by a candidate's rarest words,
---- so a pair that cannot be similar costs nothing. A caller comparing many modules
---- with one `known` makes the index once ([`near.index`]) and passes it
---- as `prepared`.
+--- Each library function's words and patterns are computed once rather than once per candidate, and each candidate's
+--- text is lowercased once. Shared words are counted only for library functions found through an inverted word index
+--- using a candidate's rarest words, so pairs that cannot be similar cost nothing. A caller comparing many modules
+--- against one `known` list can build the index once with [`near.index`] and pass it as `prepared`.
 function near.notes(module: string, candidates: {near.Candidate},
                     known: {near.Known}, prepared?: near.Index): {string}
   local made = prepared or near.index(known)
@@ -277,7 +253,7 @@ function near.notes(module: string, candidates: {near.Candidate},
     local shared: mut {integer: integer} = {}
     local order: mut {integer} = {}
     if my_count >= MIN_WORDS then
-      -- The words of each function met by one of the rarest are counted whole.
+      -- Count all shared words once for each library function matched by one of the rarest words.
       local mine_words = rarest_first(my_words, function(word: string): integer
         return #(using[word] or {})
       end)
@@ -338,11 +314,9 @@ function near.notes(module: string, candidates: {near.Candidate},
   return out
 end
 
---- The words one of which every function that `candidates` can be noted
---- for uses in its doc comment: the rarest of each candidate's, by
---- `databases`' `docs_words`. Nil where only the whole library
---- tells: a candidate is named for a command, the words are more than
---- [`MOST_WORDS`], or a database lists no words.
+--- Returns the rarest words from `candidates` (ranked by `docs_words` in `databases`) such that any library function
+--- matching a candidate must contain at least one of them. Returns nil if the whole library must be read: when any
+--- candidate is named for a command, when the word count exceeds [`MOST_WORDS`], or when a database lists no words.
 local function sought(candidates: {near.Candidate}, databases: {Sqlite.Handle}): {string}?
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -376,11 +350,10 @@ local function sought(candidates: {near.Candidate}, databases: {Sqlite.Handle}):
   return out
 end
 
---- Every exported public standard-library symbol `databases` document,
---- each once: the first database to cover a module is the one taken
---- for it. A database built before the `docs` table existed gives
---- nothing. Given `candidates`, those symbols alone that [`near.notes`]
---- of them can read, found by the words they share where that is quicker.
+--- Returns every exported public standard-library symbol documented in `databases`, each once. The first database to
+--- cover a module wins for that module, and a database without a `docs` table contributes nothing. If `candidates` is
+--- given, returns only the symbols that [`near.notes`] can use for them, matched by shared words when that is
+--- quicker.
 function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): {near.Known}?, string
   local out: mut {near.Known} = {}
   local wanted = if candidates ~= nil then sought(candidates, databases) else nil end
@@ -389,7 +362,7 @@ function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): 
   -- The databases that hold docs, in order.
   local read: mut {Sqlite.Handle} = {}
   for index, db in ipairs(databases) do
-    -- The table, or the view that stands in for one a test's store withholds: the query of that fails.
+    -- Match either the table or a view standing in for a table withheld by a test store, whose query fails.
     local tables, tables_trouble = db:rows(
       "SELECT 1 FROM sqlite_schema WHERE type IN ('table', 'view') AND name = 'docs'")
     if tables == nil then
@@ -399,7 +372,7 @@ function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): 
     if #tables > 0 then
       local found, trouble: Sqlite.Rows?, Failure?
       if wanted ~= nil then
-        -- A word is of letters, digits and `_` alone, so it needs no escape in its quotes.
+        -- A word contains only letters, digits and `_`, so it needs no escaping inside quotes.
         found, trouble = db:rows(
           "SELECT module, symbol, source_symbol, signature, text, kind FROM docs WHERE exported = 1 AND symbol <> '' " ..
             "AND id IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?1) ORDER BY module, id",
@@ -418,7 +391,7 @@ function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): 
       local module = row:text(1)
       if symbols.is_library_module(module) and module:sub(-8) ~= "_example" then
         if wanted ~= nil and owner[module] == nil then
-          -- A database before this one may cover the module with no row of it found.
+          -- An earlier database may cover the module even if no row for it was found.
           for _, before in ipairs(read) do
             local covered, trouble = before:rows(
               "SELECT 1 FROM docs WHERE module = ?1 AND exported = 1 AND symbol <> '' LIMIT 1", { { text = module } })
@@ -431,7 +404,7 @@ function near.known(databases: {Sqlite.Handle}, candidates?: {near.Candidate}): 
         end
         owner[module] = owner[module] or index
         if owner[module] == index then
-          -- Less the `@entry` lines, which `docs_fts` leaves out.
+          -- Without the `@entry` lines, which `docs_fts` leaves out.
           out[#out + 1] = { module = module, symbol = row:text(2), source_symbol = row:text(3),
             signature = row:text(4), text = link_text.untagged(row:text(5)), kind = row:text(6) }
         end

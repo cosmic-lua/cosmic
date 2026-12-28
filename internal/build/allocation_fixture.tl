@@ -1,6 +1,6 @@
---- What the tests of the core's refused allocations and of its descriptors share (core/allocation_*_test.tl
---- and core/socket_test.tl): a walk that refuses each allocation of some work in turn, and the
---- descriptor the next open is handed, and what a walk left on the C heap. Test support.
+--- Shared fixtures for the core's allocation-failure and descriptor tests (core/allocation_*_test.tl and
+--- core/socket_test.tl). Provides a runner that refuses each allocation in turn, a helper that returns the
+--- descriptor the next open will get, and a check for C heap leaks. Test support.
 
 local plural = require("lang.plural")
 local sys = require("cosmic.sys")
@@ -9,15 +9,13 @@ local testing = require("internal.cosmic.testing")
 local record allocation_fixture
 end
 
---- Runs `work` once per allocation it makes, refusing that allocation,
---- and a last time with none refused; returns how many runs a refusal
---- ended. A run that nothing was refused in must succeed.
+--- Runs `work` once per allocation it makes, refusing that allocation, and a final time with no refusal. Returns the
+--- number of runs ended by a refusal. A run with no refusal must succeed.
 ---
---- `settle`, when given, runs after each run with allocations granted
---- again, to release what the run was handed. The work cannot release it
---- itself: a worker's coverage hook runs Lua between any two lines, and
---- can itself be refused, so a refusal can fall between a binding's
---- return and the line that would have released what it returned.
+--- When given, `settle` runs after each run with allocations enabled again, to release resources the run acquired.
+--- `work` cannot release them itself because a worker's coverage hook runs Lua between any two lines and can itself
+--- be refused. A refusal can therefore fall between a binding's return and the line that would release what it
+--- returned.
 function allocation_fixture.under_every_failure(work: function(), settle?: function()): integer
   local ended = 0
   for after = 0, 1000000 do
@@ -35,9 +33,8 @@ function allocation_fixture.under_every_failure(work: function(), settle?: funct
   error("the work never ran with every allocation granted")
 end
 
---- The descriptor the next open is handed: the lowest free one, so an
---- earlier one left open shows as a higher number. `tmp` is a directory
---- to open a probe file in.
+--- Returns the descriptor number handed to the next open (the lowest free descriptor, so an earlier descriptor left
+--- open produces a higher number). `tmp` is the directory where the probe file is opened.
 function allocation_fixture.next_descriptor(tmp: string): integer
   local fd = assert(sys.open(tmp .. "/probe", sys.O_CREAT | sys.O_RDWR, 420))
   local _, _ = sys.close(fd)

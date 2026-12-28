@@ -18,21 +18,21 @@ end
 
 commit_stamp.KEY = "commit_stamp"
 
---- `YYYYMMDD-<commit>`: how cosmic names a release, the UTC day of the committer date, `seconds` after the epoch, then
---- the commit.
+--- Returns `YYYYMMDD-<commit>`, cosmic's release name format: the UTC date of the committer timestamp (`seconds`
+--- after the epoch), followed by `commit`.
 local function named(commit: string, seconds: integer): string
   return Time.format_date(seconds * 1000000000):gsub("-", "") .. "-" .. commit
 end
 
---- Whether the worktree path `path` (from the top, `/` between parts; a
---- nested repository ends in `/`) is under `prefix`, the project root
---- relative to the top: "." holds every path.
+--- Returns true if the worktree path `path` (from the top, `/` between parts; a nested repository ends in `/`) is
+--- under `prefix`, the project root relative to the top. "." holds every path.
 local function under(path: string, prefix: string): boolean
   if prefix == "." then return true end
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 
---- The name git gives a file, or a link to it, that holds `data`; "" for bytes made to collide ([`Hash.sha1dc`]).
+--- Returns the git object name for a file, or a link to it, holding `data`, or "" for bytes made to collide
+--- ([`Hash.sha1dc`]).
 local function blob_name(data: string): string
   local digest, _ = Hash.sha1dc("blob " .. tostring(#data) .. "\0", data)
   return if digest ~= nil then Codec.hex(digest) else "" end
@@ -42,21 +42,20 @@ end
 local enum Way
   --- Each link on it is the commit's, and it stays in the repository.
   "held"
-  --- Each link up to where it leaves the repository is the commit's. A
-  --- link to an absolute path leaves it, since what that leads to depends
-  --- on where the checkout is, and so does a way past 40 links.
+  --- Each link up to where the path leaves the repository is the commit's. A link to an absolute path leaves the
+  --- repository, because its target depends on where the checkout is. A path that follows more than 40 links also
+  --- leaves it.
   "left"
   --- It passes a link that the commit does not have there.
   "changed"
-  --- It goes on through a part that is no directory there: nothing is read
-  --- by it.
+  --- It continues through a component that is not a directory there. Nothing is read by it.
   "nowhere"
 end
 
---- Where a read of `path`, from the repository's top, ends once every link on the way is followed, as a path from the
---- top: "" is the top itself. `link_at` says what the link at a path leads to, nil for none there and false for one the
---- commit does not have. `is_dir` says whether a path that is no link is a directory. The place means nothing where the
---- way is not "held".
+--- Returns the resolved path from the repository's top ("" for the top itself) and its way after following every link
+--- along `path`. `link_at` returns the target of a link at a path, nil if there is no link there, or false if the
+--- commit does not have that link. `is_dir` reports whether a path that is not a link is a directory. The returned
+--- path is meaningless if the way is not "held".
 local function place_of(path: string, link_at: function(place: string): (string | false)?,
                         is_dir: function(place: string): boolean): string, Way
   local at, rest = "", path
@@ -97,9 +96,9 @@ local record Listing
   inside: Inside
 end
 
---- `files`, by path from `top` (a real path), with the files of the commit each submodule is recorded at in its place,
---- where it is checked out at that commit, and so for the submodules in it. Each is also given to `opened`, with its
---- path.
+--- Returns `files` (keyed by path from `top`, a real path) with each submodule replaced by the files of its recorded
+--- commit if that submodule is checked out at that commit, recursively for nested submodules. Calls `opened` with
+--- each opened submodule repository and its path.
 local function with_submodules(top: string, files: {string:GitModule.TreeEntry},
                                opened: function(repo: GitModule.Repo, at: string)): {string:GitModule.TreeEntry}
   local Git = require("cosmic.git")
@@ -131,12 +130,13 @@ local function with_submodules(top: string, files: {string:GitModule.TreeEntry},
   return all
 end
 
---- Whether the build of the project at `root` (a real path) reads the bytes that `files`, the commit's, has, and all
---- of them: each file it reads is reached as at the commit and holds what the commit has for it, and it reads each that
---- it would read there. `prefix` is `root` from the repository's top `top`. The walk is the build's
---- ([`internal.build.work`]), taken twice: over the worktree and over the commit's files. `files` has the files of each
---- submodule ([`with_submodules`]); one it still has as a submodule is not checked out at the commit it records.
---- `blob` gives the bytes of a blob of the commit or of a submodule's.
+--- Returns true if building the project at `root` (a real path) reads the exact set of files and bytes in the
+--- commit's `files`: each file read is reached the same way as at the commit and has the commit's contents, and every
+--- file that would be read at the commit is read. `prefix` is `root` relative to the repository's top `top`. The
+--- build's walk ([`internal.build.work`]) runs twice: once over the worktree and once over the commit's files.
+--- `files` includes the files of each checked-out submodule ([`with_submodules`]); any entry still recorded as a
+--- submodule is not checked out at its recorded commit. `blob` returns the bytes of a blob from the commit or a
+--- submodule.
 local function reads_the_commit(root: string, top: string, prefix: string, files: {string:GitModule.TreeEntry},
                                 blob: function(oid: string): (string) | (nil, Failure)): (boolean) | (nil, Failure)
   -- The names in each of the commit's directories, by the directory's place.
@@ -156,7 +156,7 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
   end
   local function dir_then(place: string): boolean
     if names[place] ~= nil then return true end
-    -- What a submodule holds that is not at its commit is not known.
+    -- The contents of a submodule that is not at its commit are unknown.
     for _, path in ipairs(not_at_commit) do
       if under(place, path) then return true end
     end
@@ -168,8 +168,8 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
     local e = files[place]
     return if e ~= nil and e.oid == blob_name(target) then target else false end
   end
-  --- Whether a way may go on through `place`, now and at the commit: through a directory that is only here, the build
-  --- reads what it would not read there.
+  --- Returns true if a path may continue through `place` both now and at the commit. Through a directory that exists
+  --- only in the worktree, the build would read files it would not read at the commit.
   local function dir_now(place: string): boolean
     if not dir_then(place) then return false end
     local st, _ = Fs.stat(top .. "/" .. place)
@@ -178,7 +178,7 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
   local walked, trouble = Fs.walk(root, { follow = true, skip = function(entry: string, name: string, kind: string): boolean
     if identity.skip_input(entry, name) then return true end
     if kind ~= "link" then return false end
-    -- To the root, a loop; to a directory above it, which the build refuses.
+    -- Skip links to the root (a loop) or to a directory above it (which the build refuses).
     local to, _ = Fs.absolute(root .. "/" .. entry)
     return to ~= nil and (to == "/" or under(root, to))
   end })
@@ -250,7 +250,7 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
   return true
 end
 
---- What the link that the first of `repos` to hold it keeps as `oid` leads to.
+--- Returns the target of the link `oid` from the first repository in `repos` that holds it, or nil and a failure.
 local function link_held(repos: {GitModule.Repo}, oid: string): (string) | (nil, Failure)
   for _, from in ipairs(repos) do
     if from:has(oid) then
@@ -262,30 +262,30 @@ local function link_held(repos: {GitModule.Repo}, oid: string): (string) | (nil,
   return nil, Failure.new("no repository here holds the link", oid)
 end
 
---- The stamp of the project at `root`: `YYYYMMDD-<commit>`, the UTC day of
---- HEAD's committer date and HEAD's full commit, with `+modified` after
---- where the files under `root` may not be that commit's. Two things say so:
---- a change git status shows under `root` (staged, unstaged, unmerged,
---- untracked, or one cosmic.git cannot tell, `filtered`), and a file the
---- build reads whose bytes are not the commit's, or that is gone, whatever
---- git says of it: one git ignores, one `git update-index` or a sparse
---- checkout told it to pass over, one a checkout wrote with other line
---- ends, one a link leads to. A submodule's files are held in the same
---- way to the commit recorded for it. An ignored file the build does not
---- read, a log, does not count, nor does what earlier builds wrote under
---- `out` (an absolute path, `cosmic build -o`), nor a change elsewhere in
---- the repository.
---- Nil and why where there is no repository, no commit, or git cannot be
---- read: `--stamp` then fails the build rather than write a program that
---- names no version. Like `git status`, the read may refresh the stat data
---- in the index, and in that of a submodule under `root`.
+--- Returns the stamp of the project at `root`: `YYYYMMDD-<commit>`, the UTC day of HEAD's committer date and HEAD's
+--- full commit. Appends `+modified` if the files under `root` may not match that commit. Two things cause
+--- `+modified`:
+---
+--- - A change git status shows under `root` (staged, unstaged, unmerged, untracked, or `filtered`, which cosmic.git
+---   cannot determine).
+--- - A file the build reads whose bytes differ from the commit's or that is missing, regardless of what git says
+---   about it. This includes a file git ignores, a file skipped by `git update-index` or a sparse checkout, a file
+---   checked out with different line endings, and a file a link leads to.
+---
+--- A submodule's files are checked in the same way against the commit recorded for it. Ignored files the build does
+--- not read (such as a log), files earlier builds wrote under `out` (an absolute path, `cosmic build -o`), and
+--- changes elsewhere in the repository do not count.
+---
+--- Returns nil and an error message if there is no repository, no commit, or git cannot be read. `--stamp` then fails
+--- the build rather than write a program that names no version. Like `git status`, this read may refresh the stat
+--- data in the index and in the index of a submodule under `root`.
 function commit_stamp.read(root: string, out?: string): string?, string
   local Git = require("cosmic.git")
   local function refused(why: string): string?, string
     return nil, "--stamp names the commit the files are built from, and " .. why .. "; build without --stamp"
   end
-  -- Plain: a git hook sets GIT_DIR, and with it the worktree would be `root`, not the repository's top, so every
-  -- file of a project below the top would read as deleted.
+  -- A git hook sets GIT_DIR, which would make the worktree `root` instead of the repository top and make every file
+  -- of a project below the top read as deleted.
   local repo, open_trouble = Git.open(root, { plain = true })
   if repo == nil then
     return refused(root .. " is not in a git checkout (" .. tostring(open_trouble) .. ")")
@@ -319,15 +319,15 @@ function commit_stamp.read(root: string, out?: string): string?, string
       written = relative
     end
   end
-  --- Whether a change to `path` (from the top) is the project's: under `root`, and where earlier builds wrote only
-  --- to a file the build reads.
+  --- Returns true if a change to `path` (from the repository top) counts for the project: it is under `root`, and if
+  --- it is where earlier builds wrote, it is a file the build reads.
   local function counts(path: string): boolean
     if not under(path, prefix) then return false end
     if written == nil or not under(path, written) then return true end
     return identity.is_input(if prefix == "." then path else path:sub(#prefix + 2) end, false)
   end
-  --- Whether `st` shows a change that counts, in the repository at `at` from the top ("" for the top, else ending in
-  --- `/`).
+  --- Returns true if `st` shows a change that counts in the repository at `at` from the top ("" for the top, else
+  --- ending in `/`).
   local function changed(st: GitModule.Status, at: string): boolean
     for _, changes in ipairs({ st.staged, st.unstaged }) do
       for _, change in ipairs(changes) do
@@ -367,8 +367,8 @@ function commit_stamp.read(root: string, out?: string): string?, string
   return named(head, commit.committer.time) .. (if modified then "+modified" else "" end), ""
 end
 
---- `YYYYMMDD-<commit>` of the commit the checkout at `root` is at, whatever its files hold: it takes no `status`,
---- which reads every tracked file. Nil where git cannot say.
+--- Returns `YYYYMMDD-<commit>` for the commit checked out at `root`, regardless of its file contents, without running
+--- `status` (which reads every tracked file). Returns nil if git cannot determine the commit.
 function commit_stamp.head(root: string): string?
   local repo, _ = require("cosmic.git").open(root, { plain = true })
   if repo == nil then return nil end

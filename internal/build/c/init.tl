@@ -1,50 +1,36 @@
---- This tree's own C, checked against the review checklist's mechanical
---- items ([`internal.build.c.rules`]) over the syntax tree clang prints of it
---- ([`internal.build.c.tree`]). `cosmic fix` runs it over every C file it covers.
+--- Checks this tree's own C against the mechanical items of the review checklist ([`internal.build.c.rules`]) using
+--- the syntax tree that clang prints ([`internal.build.c.tree`]). `cosmic fix` runs this check over every C file it
+--- covers.
 ---
---- The tree comes from the pinned zig's `cc`, with the includes and
---- defines a core is built with, so a header resolves and a macro expands
---- the way the build sees it. They are written out here rather than read
---- from build.zig, which has no form a program can read them from; an
---- include or define this list drifts from shows up as a compile error,
---- and a compile error fails the check. It targets x86_64-linux-musl, the
---- core's first target and the one `COSMIC_TARGET_ID` names, on every
---- host, so a header is the pinned zig's own rather than the host's.
+--- The syntax tree comes from the pinned zig's `cc` with the includes and defines that build a core, so headers
+--- resolve and macros expand the way the build sees them. Those includes and defines are written out here rather than
+--- read from build.zig, because build.zig has no machine-readable form for them. If this list drifts from build.zig,
+--- the drift shows up as a compile error, which fails the check. Every host targets x86_64-linux-musl (the core's
+--- first target and the one `COSMIC_TARGET_ID` names), so headers come from the pinned zig rather than the host.
 ---
---- The code a preprocessor branch keeps differs with the target and the
---- configuration, so a file is also dumped under each of the other
---- `variants` -- the core's other targets, and the checked core's
---- defines -- when it can differ: when its text, or the text of a header
---- of the tree it includes, names a macro that tells them apart
---- ([`sensitive`]). A finding says which variants reported it.
+--- The code a preprocessor branch keeps differs by target and configuration. A file is also dumped under each of the
+--- other `variants` (the core's other targets and the checked core's defines) when its text or an included tree
+--- header names a macro that distinguishes them ([`sensitive`]). Each finding says which variants reported it.
 ---
---- A compile starts the pinned zig itself where it is installed
---- (`compiler`), and [`bin/zig`], which fetches it, where it is not.
---- In a test nothing else holds, each compiler starts under a policy
---- ([`compiler_policy`]), given what it runs from and what it compiles,
---- plus the system's programs:
+--- A compile starts the pinned zig directly if it is installed (`compiler`), or [`bin/zig`] to fetch it if it is not.
+--- When nothing else confines a test, each compiler starts under a policy ([`compiler_policy`]) granting the system's
+--- programs, what the compiler runs from, and what it compiles:
 ---
---- - only where [`bin/zig`] runs the compile, the scripts and pins that
----   name the one zig it runs, and the bootstrap cosmic that runs
----   internal/build/zig.tl;
---- - that zig's own install, its library unpatched: patch/zig-lib/'s
----   records touch only `zig build` and the allocator of the wasm core,
----   which is zig's code and no C;
---- - the include directories and each file's own;
---- - a directory of the check's own for caches (the cores the bootstrap
----   cosmic's launcher extracts among them, [`c.own_caches`]) and
----   dependency files.
+--- - only when [`bin/zig`] runs the compile, the scripts and pins that name the zig it runs, and the bootstrap cosmic
+---   that runs internal/build/zig.tl;
+--- - that zig's own install with its library unpatched (patch/zig-lib/'s records touch only `zig build` and the wasm
+---   core's allocator, which is zig code, not C);
+--- - the include directories and each file's own directory;
+--- - the check's own directory for caches (including the cores extracted by the bootstrap cosmic's launcher,
+---   [`c.own_caches`]) and dependency files.
 ---
---- In a test's sandboxed worker, the sandbox every process it starts
---- inherits holds the compiler, as the test's [`Test.policy`] declares. In
---- an unsandboxed worker the compiler gets a root of its own holding
---- those paths alone, where the kernel gives one. Where the kernel gives
---- none, it runs unconfined. Either way its test's verdict stands on
---- what the test declared.
+--- In a test's sandboxed worker, the compiler runs inside the sandbox that every child process inherits, as declared
+--- by the test's [`Test.policy`]. In an unsandboxed worker, the compiler gets its own root containing only those
+--- paths if the kernel supports one; if not, it runs unconfined. Either way, the test's verdict stands on what the
+--- test declared.
 ---
---- The compiler is given only the environment `passed` names. An
---- override naming another zig or bootstrap cosmic declares nothing:
---- its compilers start as any process a test starts does.
+--- The compiler receives only the environment variables named by `passed`. An override naming another zig or
+--- bootstrap cosmic declares no policy. Its compilers start like any other process a test starts.
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
@@ -70,8 +56,7 @@ local inputs = require("internal.build.c.inputs")
 local type landed_base = require("internal.build.landed_base")
 
 local record c
-  --- What checking one file came to: its findings, or why it could not
-  --- be checked.
+  --- The result of checking one file: its findings, or why it could not be checked.
   record Outcome
     file: string
     mut findings?: mut {rules.Finding}
@@ -88,7 +73,8 @@ local record c
     defines: {string}
     --- The macros whose appearance in a file's tree lets it differ from the first variant's.
     tells: {string}
-    --- Those for which the analyzer reads the file under this variant too, none where it never does.
+    --- Macros that cause the analyzer to also read the file under this variant, or empty if the analyzer never runs
+    --- for this variant.
     analyzed: {string}
   end
 
@@ -96,7 +82,7 @@ local record c
   record Job
     file: integer
     variant: integer
-    --- Whether the job runs clang's static analyzer over the file, not a dump of its tree.
+    --- True if the job runs clang's static analyzer over the file instead of dumping its tree.
     analyze?: boolean
   end
 
@@ -106,26 +92,26 @@ local record c
   analyzed: function(path: string): boolean
 end
 
---- How many compilers run at once: one for each processor this process may run on, up to 8. A dump is CPU-bound, so
---- more at once than processors only adds memory: a clang dumping a large file holds 50-90 MB, and this process holds
---- each dump it captures until it is read. Eight at once on two processors held about 800 MB.
+--- Maximum number of compilers run at once: one per available processor, up to 8. A dump is CPU-bound, so running
+--- more compilers than processors only uses more memory. A clang process dumping a large file holds 50-90 MB, and
+--- this process holds each captured dump until it is read. Eight at once on two processors holds about 800 MB.
 local parallel <const> = math.min(8, Proc.cpu_count())
 
---- The fewest dumps a copy of this process is made for ([`MemoFan.fan`]): each takes a tenth of a second or more.
+--- Minimum number of dumps to justify spawning a copy of this process ([`MemoFan.fan`]). Each dump takes a tenth of a
+--- second or more.
 local least_dumps <const> = 4
 
---- How long a compile is waited for in a run of dumps alone, and in one that also runs the analyzer, which takes far
---- longer over a large file.
+--- Compile timeout in seconds for a dump-only run, and for a run that also runs the analyzer (which takes far longer
+--- on a large file).
 local dump_seconds <const> = 120
 local analysis_seconds <const> = 600
 
---- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB, and a dump that lost its beginning would be
---- checked only from where it resumes.
+--- Maximum number of bytes kept from a dump. core/vector.c's dump is 19 MB, which exceeds Child's default of 16 MiB,
+--- and a dump that loses its beginning would be checked only from where it resumes.
 local dump_limit <const> = 256 * 1024 * 1024
 
---- Where the compiler looks for an included header, in its order. The
---- paths are relative to the root when the compiler runs there, so the
---- tree's own headers are named as its own ([`core/guard.h`]).
+--- Returns the directories the compiler searches for included headers, in search order. Paths are relative to `root`
+--- when `cwd` is `root`, so the tree's own headers are named relative to the tree ([`core/guard.h`]).
 local function include_dirs(root: string, cwd: string): {string}
   local prefix = if cwd == root then "" else root .. "/" end
   local out: mut {string} = {}
@@ -140,16 +126,15 @@ local function include_dirs(root: string, cwd: string): {string}
   return out
 end
 
---- The macros that tell a target from the first (the compiler's own, and
---- the id and name the build defines), and the checked core from a
---- release one: a file whose tree names none of them cannot differ.
+--- Macros that distinguish another target from the first (the compiler's own macros, plus the id and name defined by
+--- the build), and the checked core from a release core. A file whose tree names none of them cannot differ.
 local target_tells <const>: {string} = {
   "__APPLE__", "__MACH__", "__linux__", "__aarch64__", "__arm64__", "__x86_64__",
   "__amd64__", "__NR_", "COSMIC_TARGET",
 }
---- The macros that tell a target of another system, or of another architecture, from the first: the analyzer, which
---- takes seconds over a large file, reads a file for such a target only where its text names one. They do not tell a
---- branch on a macro of a system header alone (`MSG_NOSIGNAL`).
+--- Macros that distinguish a target on another system or architecture from the first target. The analyzer, which
+--- takes seconds on a large file, reads a file for such a target only if the file's text names one of these macros.
+--- These lists do not detect a branch on a system header macro alone (`MSG_NOSIGNAL`).
 local system_tells <const>: {string} = { "__APPLE__", "__MACH__", "__linux__" }
 local machine_tells <const>: {string} = { "__aarch64__", "__arm64__", "__x86_64__", "__amd64__" }
 
@@ -165,14 +150,11 @@ local checked_defines <const>: {string} = {
   "-DCOSMIC_CONFIGURATION_ID=2", "-DCOSMIC_CONFIGURATION_NAME=\"sanitized\"",
 }
 
---- The ways the core is built whose C can differ, as build.zig's
---- `targets` and `sanitized_configuration` have them, written out here
---- like the includes (internal/build/c/variants_test.tl holds them to build.zig's).
---- The first is what every file is dumped under; the others only when
---- [`sensitive`] says its tree can differ. The checked core is built for
---- the host's target, which is any of the three; it is checked on the
---- first, whose branches the other targets' checked cores share but for
---- what the target variants already show.
+--- Build variants whose C can differ, matching `targets` and `sanitized_configuration` in build.zig
+--- (internal/build/c/variants_test.tl keeps this list in sync with build.zig). Every file is dumped under the first
+--- variant, and under the other variants only when [`sensitive`] says the file's tree can differ. The checked core is
+--- built for the host's target, which is any of the three, and is checked on the first variant. The other targets'
+--- checked cores share those branches except for what the target variants already show.
 c.variants = {
   { name = "x86_64-linux-musl", target = "x86_64-linux-musl", defines = {
     "-DCOSMIC_TARGET_ID=1", "-DCOSMIC_TARGET_NAME=\"x86_64-linux-musl\"",
@@ -190,27 +172,30 @@ c.variants = {
     analyzed = {} },
 }
 
---- The warnings the core's own C builds under, as errors (build.zig's `own_warnings`, which internal/build/c/variants_test.tl
---- holds this to): the analyzer and the dumps of [`c.check`]'s `warned` run under them.
+--- Warning flags (as errors) used when building the core's own C, matching `own_warnings` in build.zig (verified by
+--- internal/build/c/variants_test.tl). The analyzer and the dumps of `warned` files in [`c.check`] run with these
+--- flags.
 c.own_warnings = {
   "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion", "-Wsign-conversion", "-Wundef", "-Wwrite-strings",
   "-Wmissing-prototypes", "-Wstrict-prototypes", "-Wimplicit-fallthrough", "-Wvla", "-Wmissing-noreturn",
 }
 
---- Whether `path`, relative to the root, is a file `cosmic check` runs clang's static analyzer over: the core's own C, not
---- its tests or the vendored libraries, whose findings are theirs. Nothing else runs it: no build does.
+--- Returns true if `cosmic check` runs clang's static analyzer over `path` (relative to the root). This covers the
+--- core's own C, excluding its tests and vendored libraries (whose findings belong to them). Nothing else runs the
+--- analyzer. No build runs it.
 function c.analyzed(path: string): boolean
   return (path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$")) ~= nil and not String.ends_with(path, "_test.c")
 end
 
---- The defines the analyzer is given in place of a target's.
+--- The defines passed to the analyzer instead of a target's defines.
 local analyze_defines <const>: {string} = {
   "-DCOSMIC_TARGET_ID=1", "-DCOSMIC_TARGET_NAME=\"analyze\"",
   "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"analyze\"",
 }
 
---- What every file of core/wasm/ is dumped under in place of the variants, as only the core for wasm holds it
---- (internal/build/wasm.zig's `target` and `flags`, which internal/build/c/variants_test.tl holds this to).
+--- The variant used to dump every file in core/wasm/ instead of the variants, because only the wasm core includes
+--- them. It matches `target` and `flags` in internal/build/wasm.zig, which internal/build/c/variants_test.tl
+--- verifies.
 c.wasm = { name = "wasm32-wasi", target = "wasm32-wasi", defines = {
   "-DCOSMIC_TARGET_ID=32", "-DCOSMIC_TARGET_NAME=\"wasm32-wasi\"",
   "-DCOSMIC_CONFIGURATION_ID=1", "-DCOSMIC_CONFIGURATION_NAME=\"release\"",
@@ -218,21 +203,21 @@ c.wasm = { name = "wasm32-wasi", target = "wasm32-wasi", defines = {
   "-Dmalloc=cosmic_wasm_malloc", "-Dcalloc=cosmic_wasm_calloc", "-Drealloc=cosmic_wasm_realloc" },
   tells = {}, analyzed = {} }
 
---- Whether `file`, relative to the root, is one of the wasm core's own.
+--- Returns true if `file`, relative to the root, is part of the wasm core.
 local function wasm_own(file: string): boolean
   return String.starts_with(file, "core/wasm/")
 end
 
---- The compiler's command line for `file` under `variant`, `zig` the
---- program that runs it ([`compiler`]): a dump of its syntax tree, or with `analyze` a run of clang's static analyzer
---- whose every finding is an error, with the core's own warnings, its report written to `report`
---- (`/dev/null` in the command line a memo's key is made of, the same from run to run).
+--- Returns the compiler command line for `file` under `variant`, using `zig` to run it ([`compiler`]). By default, it
+--- dumps the syntax tree. When `analyze` is true, it runs clang's static analyzer with the core's own warnings,
+--- treating every finding as an error and writing the report to `report`. `report` defaults to `/dev/null` so the
+--- command line used for a memo's key stays the same from run to run.
 local function command(root: string, zig: string, file: string, cwd: string, asked: c.Variant, analyze?: boolean,
                        report?: string, warned?: boolean): {string}
   local variant = if wasm_own(file) then c.wasm else asked end
   local out: mut {string} = { zig, "cc", "-target", variant.target }
   if analyze == true then
-    -- zig moves the report clang writes to the file `-o` names, which must be one it can write beside.
+    -- zig moves clang's report to the file named by `-o`, which must be a path zig can write beside.
     for _, word in ipairs({ "-S", "--analyze", "-Xanalyzer", "-analyzer-werror", "-o", report or "/dev/null" }) do
       out[#out + 1] = word
     end
@@ -241,9 +226,9 @@ local function command(root: string, zig: string, file: string, cwd: string, ask
       out[#out + 1] = word
     end
   end
-  -- The core's warnings, as errors, for the analyzer and, with `warned`, every variant's dump: a dump that warns fails,
-  -- so a warning only another target's branch of the code makes (a variable only the Linux branch reads) fails here, and
-  -- not first in that target's CI leg.
+  -- Enable the core's warnings as errors for the analyzer and, when `warned` is true, for every variant's dump. A
+  -- dump that warns fails, so a warning from another target's branch (such as a variable only the Linux branch reads)
+  -- fails here instead of first in that target's CI leg.
   if analyze == true or warned == true then
     for _, word in ipairs(c.own_warnings) do
       out[#out + 1] = word
@@ -267,11 +252,9 @@ local function command(root: string, zig: string, file: string, cwd: string, ask
   return out
 end
 
---- The environment a compiler is given, and all of it: what [`bin/zig`],
---- [`bin/cosmic-bootstrap`], the bootstrap cosmic and [`internal/build/zig.tl`] read --
---- where the caches are, the overrides, and how to reach and trust a
---- download, and nothing else of an environment that changes with
---- every `cd`.
+--- The complete set of environment variables passed to a compiler. These are the variables that [`bin/zig`],
+--- [`bin/cosmic-bootstrap`], the bootstrap cosmic, and [`internal/build/zig.tl`] read: cache locations, overrides,
+--- and how to reach and trust a download. Nothing else is passed from an environment that changes with every `cd`.
 local passed <const> = {
   "PATH", "HOME", "XDG_CACHE_HOME", "TMPDIR",
   "COSMIC_ZIG", "COSMIC_ZIG_CACHE", "COSMIC_ZIG_GLOBAL_CACHE",
@@ -282,7 +265,7 @@ local passed <const> = {
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 }
 
---- The environment `passed` names, as this process has it.
+--- Returns the environment variables listed in `passed` that are set in this process.
 local function environment(): {string:string}
   local out: mut {string:string} = {}
   for _, name in ipairs(passed) do
@@ -292,27 +275,24 @@ local function environment(): {string:string}
   return out
 end
 
---- Where a standalone run keeps the compiles it checked
---- ([`internal.build.standalone`]), which bin/zig's run of internal/build/zig.tl reads and
---- writes, as [`Fs.cache_dir`] vouches for it, or nil where it vouches for
---- none. Withheld, every compile runs internal/build/zig.tl checked afresh: about
---- 0.8 s on the release internal/ci/cosmic-driver.pin names, so a check of a few
---- files under each variant took seconds more than its compiles.
+--- Returns the directory where a standalone run keeps checked compiles ([`internal.build.standalone`]) from
+--- [`Fs.cache_dir`], or nil if [`Fs.cache_dir`] returns nil. bin/zig's run of internal/build/zig.tl reads and writes
+--- this directory. Without it, every compile rechecks internal/build/zig.tl (about 0.8 s on the release named by
+--- internal/ci/cosmic-driver.pin), so checking a few files under each variant takes seconds longer than the compiles
+--- themselves.
 local function standalone_compiles(variables: {string:string}): string?
   local dir, _ = Fs.cache_dir("standalone", { environment = variables })
   return dir
 end
 
---- What the compilers a test starts are held to where nothing holds the
---- test itself ([`confine.unheld_test`]): `reads` to read and run, `writes`
---- and the test's own directories to change, beside the system's programs;
---- `env`, their environment; and no network. Nil where they are started
---- as they are: no test runs (`cosmic check`), a sandboxed worker holds them
---- with itself, or this host lacks what a policy needs (Landlock, user
---- namespaces, a /proc of its own, and a root caller's right to map another
---- user). internal/build/c/rules_test.tl skips where one ran so, naming
---- `nest`, which fails the run of a CI leg that promises it. A policy the host refuses for
---- anything else (root without CAP_SYS_ADMIN) fails the compile.
+--- Returns the sandbox policy for compilers started by a test when nothing confines the test itself
+--- ([`confine.unheld_test`]). The policy allows reading and executing `reads`, writing `writes` and the test's own
+--- directories, running the system's programs, using `env`, and no network. Returns nil when compilers run
+--- unconfined: no test is running (`cosmic check`), a sandboxed worker already confines them, or this host lacks a
+--- policy requirement (Landlock, user namespaces, its own /proc, or a root caller's permission to map another user).
+--- internal/build/c/rules_test.tl skips when a compiler runs unconfined and reports `nest`, which fails any CI leg
+--- that promises it. If the host refuses the policy for any other reason (such as root without CAP_SYS_ADMIN), the
+--- compile fails.
 -- TODO: hold the compilers of `cosmic check` too, which run on every
 -- machine that checks the tree, once their start's cost is measured.
 local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?
@@ -338,13 +318,14 @@ local function compiler_policy(reads: {string}, writes: {string}, env: {string:s
   return { grants = grants, isolate = { "file" }, setup = { set_env = env, tmp = true } }
 end
 
---- The bootstrap cosmic whose sha256 is `digest` (the pin's third line), where `variables` caches it
---- ([`bin/cosmic-bootstrap`]'s `cosmic-<sha256>`), fetched first where it is not cached yet (a cleared cache, a new
---- pin): a held compiler ([`compiler_policy`]), given the cache to read and no network, could not fetch it, and every check would fail
---- with the fetch's error. The fetch is bin/cosmic-bootstrap's own (`--raw-path`), run unheld with `variables`;
---- bin/cosmic has run it already wherever it started the check, so this is a run that did not. Returns its path, or nil
---- and why where it is not there after: where the script could not start (a test's sandbox that is not given it, or
---- the `sh` it runs on), why names the script and the start's error, not a fetch that never ran.
+--- Returns the path to the bootstrap cosmic with sha256 `digest` (the pin's third line) in the cache located by
+--- `variables` (`cosmic-<sha256>` from [`bin/cosmic-bootstrap`]). If it is not cached yet (a cleared cache or a new
+--- pin), fetches it first by running bin/cosmic-bootstrap with `--raw-path` unconfined using `variables`. A confined
+--- compiler ([`compiler_policy`]) has read-only cache access and no network, so it could not fetch it and every check
+--- would fail with the fetch error. bin/cosmic already runs this fetch when it starts the check, so this runs only
+--- when bin/cosmic did not. Returns nil and an error message if the file is still missing afterward. If the script
+--- could not start (such as in a test sandbox without the script or `sh`), the error names the script and the startup
+--- error instead of a fetch that never ran.
 function c.bootstrap_cosmic(root: string, variables: {string:string}, digest: string): string?, string
   local dir, _ = Fs.cache_dir("bootstrap", { environment = variables, make = false })
   local path = if dir ~= nil then dir .. "/cosmic-" .. digest else nil end
@@ -378,32 +359,24 @@ function c.bootstrap_cosmic(root: string, variables: {string:string}, digest: st
   return nil, why
 end
 
---- What a compiler runs from, where [`bin/zig`] finds it by the pins: the
---- pinned zig's install, where `variables` locates it, the directory it is
---- installed in and the list of what outside the tree the compiler runs
---- from; and the sha256 of the bootstrap cosmic [`bin/cosmic-bootstrap`] runs
---- internal/build/zig.tl on (the pin's third line), which it runs from too once
---- [`c.bootstrap_cosmic`] has it, or nil where the pin names none. The cores
---- its launcher extracts are the check's own ([`c.own_caches`]). Nil and an
---- empty list where an override names a zig or a bootstrap cosmic the pins
---- do not.
+--- Returns the toolchain paths outside the tree that [`bin/zig`] finds from the pins using `variables`: the pinned
+--- zig install directory, the list of paths outside the tree that the compiler runs from, and the sha256 of the
+--- bootstrap cosmic that [`bin/cosmic-bootstrap`] runs internal/build/zig.tl on (the pin's third line, or nil if the
+--- pin names none). The compiler also runs from that bootstrap cosmic once [`c.bootstrap_cosmic`] has it, while the
+--- cores its launcher extracts are the check's own ([`c.own_caches`]). Returns nil, an empty list, and nil if an
+--- override names a zig or a bootstrap cosmic outside the pins.
 ---
---- Where [`bin/zig`] runs the compile (`compiler`), the host programs the
---- scripts run (`sh`, the `dirname`, `sed`, `wc`
---- and `tr` that `PATH` finds, and the launcher's `uname` and `stat`)
---- come only from the sandbox: the system's paths, the tree's and the
---- test's own. A test's sandboxed worker is given the system's paths only
---- where its module declares `system`, and its key holds what is
---- installed there by the package database and the system the host says
---- it is ([`declared_key.system_identity`]), not a walk of them: a tool
---- replaced outside the package manager moves no key unless the host
---- names it in COSMIC_SYSTEM_ID. A compiler confined in an
---- unsandboxed worker is given them as every confined process is. A
---- `PATH` directory outside those is not there for it.
+--- When [`bin/zig`] runs the compile (`compiler`), the host programs the scripts run (`sh`, `dirname`, `sed`, `wc`,
+--- and `tr` from `PATH`, plus the launcher's `uname` and `stat`) come only from the sandbox: the system's paths, the
+--- tree's paths, and the test's own paths. A test's sandboxed worker receives the system's paths only when its module
+--- declares `system`. Its key records what is installed there from the package database and the host's reported
+--- system identity ([`declared_key.system_identity`]), not by walking those paths, so replacing a tool outside the
+--- package manager changes no key unless the host names it in COSMIC_SYSTEM_ID. A compiler confined in an unsandboxed
+--- worker receives the system's paths like any confined process. Any `PATH` directory outside those paths is
+--- unavailable to it.
 local function toolchain(root: string, variables: {string:string}, direct: boolean):
     string?, mut {string}, string?
-  -- A compile that starts the pinned zig itself runs no bootstrap cosmic,
-  -- so one named in its place changes nothing of it.
+  -- A compile that starts the pinned zig directly runs no bootstrap cosmic, so COSMIC_BOOTSTRAP does not affect it.
   for _, name in ipairs(if direct then { "COSMIC_ZIG" } else { "COSMIC_ZIG", "COSMIC_BOOTSTRAP" } end) do
     local value = variables[name]
     if value ~= nil and value ~= "" then return nil, {}, nil end
@@ -417,13 +390,11 @@ local function toolchain(root: string, variables: {string:string}, direct: boole
   return install.path, { install.path }, digest
 end
 
---- The program a compile starts, and whether it is zig itself: the zig
---- COSMIC_ZIG names in `variables`, else the pinned zig where `variables`
---- locates its install and it is there. A compile then starts no script,
---- no bootstrap cosmic and no program of the host's: the `sh`, `sed`,
---- `dirname`, `sha256sum` and the rest that [`bin/zig`], the script it
---- hands to and a launcher start before zig do not run. Where the pinned
---- zig is not installed yet it is [`bin/zig`], which fetches it.
+--- Returns the program a compile starts and whether it is zig itself. Uses COSMIC_ZIG from `variables` if set, or the
+--- pinned zig if `variables` locates its install and it exists. In those cases, the compile starts no script, no
+--- bootstrap cosmic, and no host programs (`sh`, `sed`, `dirname`, `sha256sum`, and others that [`bin/zig`], its
+--- delegated script, and the launcher otherwise run before zig). If the pinned zig is not installed yet, returns
+--- [`bin/zig`], which fetches it.
 local function compiler(root: string, variables: {string:string}): string, boolean
   local named = variables["COSMIC_ZIG"]
   if named ~= nil and named ~= "" then return named, true end
@@ -435,11 +406,12 @@ local function compiler(root: string, variables: {string:string}): string, boole
   return root .. "/bin/zig", false
 end
 
---- What a test's worker would start for zig in a check ([`compiler`]), as the runner evaluates the requirement
---- `pinned_zig` ([`internal.build.host_requires`]): the text a verdict key holds of it, or nil and why a worker cannot start it.
---- That is a COSMIC_ZIG `variables` names, which a sandboxed worker (`sandboxed`) sees only under the zig cache its
---- policy grants, else the pinned zig installed there. Where neither, a check would start [`bin/zig`], which a
---- sandboxed worker cannot start (no `sh`, no bin/cosmic-bootstrap) and an offline one cannot let fetch.
+--- Returns the verdict-key text for the zig binary a test worker would start in a check ([`compiler`]), used by the
+--- runner to evaluate the `pinned_zig` requirement ([`internal.build.host_requires`]). Returns nil and an error
+--- message if the worker cannot start zig. Uses COSMIC_ZIG from `variables` (which a sandboxed worker with
+--- `sandboxed` set can access only under the zig cache granted by its policy), or else the pinned zig installed in
+--- that cache. If neither is available, a check would start [`bin/zig`], which a sandboxed worker cannot run (no `sh`
+--- or bin/cosmic-bootstrap) and an offline worker cannot use to fetch zig.
 function c.worker_zig(root: string, variables: {string:string}, sandboxed: boolean): string?, string
   local install_it = "run bin/zig version, or bin/zig build boot with COSMIC_BOOT_SEED=0, to install it " ..
     "(a seeded boot takes a release core and installs none)"
@@ -470,14 +442,15 @@ function c.worker_zig(root: string, variables: {string:string}, sandboxed: boole
   return Fs.basename(Fs.dirname(zig)), ""
 end
 
---- `env`, a compiler's environment, with every cache it writes in `deps`, the check's own directory, which its
---- confinement lets it write. zig's: `-E` keeps nothing a later compile finds there, and a cache shared with every build
---- is no path to give a confined compiler. And the cores the bootstrap cosmic's launcher extracts (COSMIC_PORTABLE_CACHE),
---- as a sandboxed worker is given cores of its own (internal/build/test_sandbox.tl's `own_cores`): the host's, which a compiler
---- confined in an unsandboxed worker could only read, fail every such check where they hold no core for the bootstrap
---- cosmic yet (a fresh or cleared cache, a new pin: the launcher cannot create its staging entry), and a core another
---- program extracted there would be run in its place. A check that compiles extracts the core afresh, a copy and a hash
---- of it; one the memo settles starts no launcher.
+--- Returns a copy of compiler environment `env` with every writable cache placed in `deps`, the check's own writable
+--- directory under confinement. For zig's caches, `-E` keeps nothing a later compile reuses, and a confined compiler
+--- must not share a cache with other builds. For the cores extracted by the bootstrap cosmic's launcher
+--- (COSMIC_PORTABLE_CACHE), this matches a sandboxed worker's own cores (`own_cores` in
+--- internal/build/test_sandbox.tl). A compiler confined in an unsandboxed worker could only read the host's core
+--- cache, which fails when no core is cached for the bootstrap cosmic yet (a fresh or cleared cache, or a new pin,
+--- because the launcher cannot create its staging entry) and would run any core another program extracted there. A
+--- check that compiles extracts the core afresh (a copy and a hash), while a check settled by the memo starts no
+--- launcher.
 function c.own_caches(env: {string:string}, deps: string): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(env) do
@@ -485,17 +458,16 @@ function c.own_caches(env: {string:string}, deps: string): {string:string}
   end
   out["COSMIC_ZIG_CACHE"] = deps .. "/zig-project"
   out["COSMIC_ZIG_GLOBAL_CACHE"] = deps .. "/zig-global"
-  -- What zig itself reads, as [`bin/zig`] names them to it
-  -- ([`Zig.passthrough_environment`]), for a compile that starts zig
-  -- without it ([`compiler`]).
+  -- Variables that zig itself reads, matching what [`bin/zig`] sets for zig ([`Zig.passthrough_environment`]), for
+  -- compiles that start zig directly ([`compiler`]).
   out["ZIG_LOCAL_CACHE_DIR"] = deps .. "/zig-project"
   out["ZIG_GLOBAL_CACHE_DIR"] = deps .. "/zig-global"
   out["COSMIC_PORTABLE_CACHE"] = deps .. "/cores"
   return out
 end
 
---- Every C file under `dir`, `.c` and `.h`, relative to it and sorted:
---- what a walk for links finds of cosmic's own C ([`link_files.checked`]).
+--- Returns every cosmic C file (`.c` and `.h`) under `dir`, relative to `dir` and sorted, as found by the link walk
+--- ([`link_files.checked`]). Returns nil and an error message if walking `dir` fails.
 function c.sources(dir: string): {string}?, string
   local files, trouble = link_files.walk(dir)
   if files == nil then return nil, trouble end
@@ -506,9 +478,8 @@ function c.sources(dir: string): {string}?, string
   return out, ""
 end
 
---- What the binding headers under `root` (core/syscalls.h and
---- core/process.h) declare each binding returns; a header that is not
---- there declares nothing.
+--- Returns what the binding headers under `root` (core/syscalls.h and core/process.h) declare each binding returns. A
+--- missing header declares nothing.
 local function declared_in(root: string): {string: rules.Declared}
   local out: mut {string: rules.Declared} = {}
   for _, derivation in ipairs(gen_syscalls.targets) do
@@ -531,7 +502,7 @@ local function declared_in(root: string): {string: rules.Declared}
   return out
 end
 
---- What a memo keeps of a compile's outcome: the findings, and what the unit defines and refers to.
+--- Encodes a compile's outcome for a memo: its findings and what the unit defines and refers to.
 local function encoded(findings: {rules.Finding}, unit: rules.Unit): string
   local rows: mut {{string}} = {}
   for _, f in ipairs(findings) do
@@ -557,12 +528,12 @@ local function encoded(findings: {rules.Finding}, unit: rules.Unit): string
   return check_memo.encode(rows)
 end
 
---- Field `i` of a row a memo kept.
+--- Returns field `i` of a memo row.
 local function field(fields: {string}, i: integer): string
   return fields[i] or ""
 end
 
---- The findings and unit of `file` that `text` encodes ([`encoded`]), or nil where it does not read.
+--- Returns the findings and unit for `file` decoded from `text` ([`encoded`]), or nil if `text` is malformed.
 local function decoded(file: string, text: string): mut {rules.Finding}?, rules.Unit?
   local findings: mut {rules.Finding} = {}
   local unit: rules.Unit = { file = file, defines = {}, refers = {} }
@@ -582,7 +553,7 @@ local function decoded(file: string, text: string): mut {rules.Finding}?, rules.
   return findings, unit
 end
 
---- What `declared` says as text, in an order that does not change: a part of what a compile's outcome is made of.
+--- Returns `declared` as text in a stable order, as part of what determines a compile's outcome.
 local function declared_text(declared: {string: rules.Declared}): string
   local names: mut {string} = {}
   for name in pairs(declared) do
@@ -602,7 +573,7 @@ local function declared_text(declared: {string: rules.Declared}): string
   return table.concat(parts, "\n")
 end
 
---- What checking `file` came to, and what it defines and refers to.
+--- Returns the check outcome for `file`, along with what `file` defines and refers to.
 local function outcome(root: string, file: string, result: Child.Result?, trouble: string,
                        declared: {string: rules.Declared}, limit: integer):
     c.Outcome, rules.Unit?
@@ -627,35 +598,37 @@ local function outcome(root: string, file: string, result: Child.Result?, troubl
     rules.unit(decls, file, declared)
 end
 
---- What the memo keeps of a run the analyzer passed: a run that found something is run again, so it says so again.
+--- The memo value for a passing analyzer run. A run that finds something is run again so it reports the finding
+--- again.
 local analyzed_clean <const> = "analyzed 1"
 
---- The modules that decide what a kept pass of the analyzer means: this one, which writes clang's command line and reads
---- its report ([`analysis`]), and [`internal.build.c.inputs`], which writes down all that clang reads. A pass is clang's own
---- word on that text, so an edit to a module they load leaves it standing: such an edit can only change what the
---- key says ([`check_memo.own_salt`]). The exception is a fault in what starts clang that has it read another file than
---- its words name (a wrong working directory): where one was there and is mended, raise the salt's version.
+--- The modules that define what a cached analyzer pass means: this module, which builds clang's command line and
+--- reads its report ([`analysis`]), and [`internal.build.c.inputs`], which records everything clang reads. Because a
+--- pass is clang's own result on that input, editing a module they load leaves the pass valid and can only change the
+--- key ([`check_memo.own_salt`]). The exception is a bug in starting clang that makes it read a different file than
+--- its inputs name (such as a wrong working directory). When such a bug is fixed, raise the salt's version.
 local analysis_code <const>: {string} = { "internal.build.c", "internal.build.c.inputs" }
 
---- The files that must be as they were where main's checks ran for its passes of the analyzer to stand here
---- ([`internal.build.landed`]), beside what each run read: `analysis_code`, what chooses the files analyzed, and the compiler.
+--- The files that must be unchanged from when main's checks ran for main's analyzer passes to stay valid here
+--- ([`internal.build.landed`]), in addition to what each run read: `analysis_code`, what chooses the analyzed files,
+--- and the compiler.
 local analysis_files <const>: {string} = {
   "internal/build/c/init.tl", "internal/build/c/inputs.tl", "internal/build/fix/init.tl", "bin/zig.pin",
 }
 
---- What the memo keeps of a tree whose every file passed where main's checks ran ([`internal.build.landed`]), under the
---- keys of all its dumps: that they pass, and nothing of what each defines and refers to.
+--- The memo value stored under the keys of all dumps for a tree whose files all passed main's checks
+--- ([`internal.build.landed`]). It records only that they pass, not what each defines or refers to.
 local landed_clean <const> = "landed 1"
 
---- Whether `report`, a property list clang's analyzer wrote, says that it found nothing.
+--- Returns true if `report`, a property list written by clang's analyzer, says that the analyzer found nothing.
 function c.reports_nothing(report: string): boolean
   return report:find("<key>diagnostics</key>%s*<array>%s*</array>") ~= nil and report:find("</plist>%s*$") ~= nil
 end
 
---- What a run of the analyzer over `file` under `variant` came to: a finding for each warning it reports (every one fails, as
---- `-analyzer-werror` and `-Werror` make it), or, where clang failed and named no line, why. It passes only where the
---- report clang wrote to the file `report` says it found nothing, as well as its exit: a kept pass outlives changes to
---- what starts a program and reads its exit.
+--- Returns the outcome of running the analyzer on `file` under `variant`: a finding for each warning reported (every
+--- warning fails because of `-analyzer-werror` and `-Werror`), or the reason why if clang failed without naming a
+--- line. The run passes only if clang exited cleanly and the file `report` says the analyzer found nothing. A kept
+--- pass outlives changes to what starts a program and reads its exit.
 local function analysis(file: string, variant: string, result: Child.Result?, trouble: string, report: string): c.Outcome
   if result == nil then return { file = file, trouble = trouble } end
   if result.ok then
@@ -678,8 +651,8 @@ local function analysis(file: string, variant: string, result: Child.Result?, tr
   return { file = file, findings = findings }
 end
 
---- Whether `files` are every C file under `cwd` that compiles on its
---- own: only then is what refers to a function across files all known.
+--- Returns true if `files` includes every C file under `cwd` that compiles on its own. Only then are all cross-file
+--- references to a function known.
 local function whole(cwd: string, files: {string}): boolean
   -- A tree that cannot be walked is not known to be whole: sharing goes
   -- unjudged, and every file named is still checked on its own.
@@ -696,18 +669,18 @@ local function whole(cwd: string, files: {string}): boolean
   return true
 end
 
---- Element `position` of `list`, a position the caller's own loop or count keeps within it.
+--- Returns element `position` of `list`. The caller's loop or count keeps `position` within `list`.
 local function nth<T>(list: {T}, position: integer): T
   return (must(list[position], "a position is within the list"))
 end
 
---- The value kept under `key` in `map`, a key this file set before it reads it.
+--- Returns the value stored under `key` in `map`. This file sets `key` before reading it.
 local function held_in<K is Key, V>(map: {K: V}, key: K): V
   return (must(map[key], "the key was set before it is read"))
 end
 
---- Sorts `jobs`, whose files `path` names, by the size of the file, largest first: a run of the analyzer takes longer
---- over a larger file, and one of the longest started last would run on alone.
+--- Sorts `jobs` by file size, largest first, using `path` to get each job's file path. Larger files take longer to
+--- analyze, and a long job started last would run on alone.
 local function longest_first(jobs: mut {integer}, path: function(integer): string)
   local sizes: mut {integer: integer} = {}
   for _, job in ipairs(jobs) do
@@ -721,10 +694,10 @@ local function longest_first(jobs: mut {integer}, path: function(integer): strin
   end)
 end
 
---- Whether the text of `file` (a path relative to `cwd`), or that of a header of the tree it
---- includes, names one of `tells`: whether its tree can differ under a variant with those from the first's. A header is found as the compiler finds one of the
---- tree's own, beside the including file or in core/; one it cannot read is
---- taken to differ. `memo` keeps the result for each path.
+--- Returns true if the text of `file` (a path relative to `cwd`), or of a tree header it includes, names one of
+--- `tells`. That tells whether its tree can differ from the first variant's under a variant with those `tells`. A
+--- header is found as the compiler finds the tree's own headers, beside the including file or in core/. An unreadable
+--- header is treated as differing. `memo` caches the result for each path.
 local function sensitive(root: string, cwd: string, file: string, tells: {string},
                          memo: mut {string: boolean}): boolean
   local function visit(path: string, stack: mut {string: boolean}): boolean
@@ -764,12 +737,12 @@ local function sensitive(root: string, cwd: string, file: string, tells: {string
   return visit(if file:sub(1, 1) == "/" then file else cwd .. "/" .. file end, {})
 end
 
---- Settles in `results` the compiles of `jobs` left to run (those with a key in `keys`) that passed where main's checks ran
---- ([`internal.build.landed`]), as [`c.check`] says, keeping each in `store`; `reads` is what each compile could read.
---- `every` holds the keys of the dumps of the whole tree; nil where the run is not over it, or a dump has no key, and
---- then no dump is settled. `passed_keys` holds the key each run of the analyzer is kept under when it is taken from main:
---- one of this check's whole code and its core, as a dump's, since it is no verdict clang gave here, and a run that
---- checks as CI does must not find it.
+--- Settles in `results` the remaining compiles in `jobs` (those with a key in `keys`) that passed main's checks
+--- ([`internal.build.landed`]), as [`c.check`] describes, and stores each in `store`. `reads` lists the files each
+--- compile could read. `every` holds the keys of the whole tree's dumps, or nil if the run does not cover the whole
+--- tree or a dump has no key; when `every` is nil, no dump is settled. `passed_keys` holds the key under which each
+--- analyzer run taken from main is stored. Like a dump key, it is derived from this check's whole code and its core,
+--- because it is not a verdict clang gave here and a run that checks as CI does must not find it.
 local function settle_landed(store: Sqlite.Handle, landed: function(): landed_base.Base?, jobs: {c.Job}, files: {string},
                              keys: mut {integer: string}, passed_keys: {integer: string}, reads: {integer: {string}},
                              results: mut {integer: c.Outcome}, every: string?)
@@ -797,7 +770,7 @@ local function settle_landed(store: Sqlite.Handle, landed: function(): landed_ba
   if base == nil or not base:all(analysis_files) or not base:keeps({ "%.[ch]$", "^core/", "^vendor/" }) then
     return
   end
-  -- A dump is judged by the rules and what they load; what every file is held to beside its own reads is the core's
+  -- A dump depends on the rules and what they load. Besides its own reads, every file is checked against the core's
   -- declarations, which `runs` compares too.
   local same_tree = every ~= nil and dumps_due and base:runs({ "internal.build.c" })
   for j, job in ipairs(jobs) do
@@ -819,26 +792,26 @@ local function settle_landed(store: Sqlite.Handle, landed: function(): landed_ba
   end
 end
 
---- Checks every one of `files`, paths relative to `cwd` (by default
---- `root`, cosmic's own tree), a few compilers at a time. The outcomes
---- come back in the order of `files`. A header two of them include is
---- checked with each, and what is found in it is reported once. When
---- `files` are every C file under `cwd`, a function no file but its own
---- refers to under any variant ("single-file") is found too, with the file defining it,
---- as long as every one of them could be read. `limit` is the most bytes
---- of one file's syntax tree that are read, by default `dump_limit`; a
---- file whose tree is larger is refused rather than half checked. With `store`, a database for [`internal.build.check_memo`],
---- a compile whose inputs have not changed ([`internal.build.c.inputs`]) is not run again: what the checks made of its tree is
---- read from the memo, and one that is made is kept there. A run over every C file drops the rows it did not use.
---- Each file `analyze` names is also run through clang's static analyzer, under the first variant and each other whose
---- branches it holds (the variant's `analyzed`), with the core's own warnings, and what it reports joins the file's findings (rule `analyzer`); the memo keeps a run that found nothing.
---- With `warned`, every dump is made under the core's warnings as errors too (`cosmic fix` in cosmic's own tree): a file
---- that warns under a variant fails, naming it, so a warning only another target's branch makes is met locally.
+--- Checks each file in `files` (paths relative to `cwd`, which defaults to `root`, cosmic's own tree), running a few
+--- compilers at a time. Returns outcomes in the order of `files`. A header included by more than one file is checked
+--- with each, and any finding in it is reported once. When `files` includes every C file under `cwd` and every file
+--- could be read, functions declared in a header that no file but the defining one refers to under any variant
+--- ("single-file") are also reported, with the defining file. `limit` is the maximum number of bytes read from one
+--- file's syntax tree, defaulting to `dump_limit`. A file with a larger tree is refused rather than half checked.
+--- With `store`, a database for [`internal.build.check_memo`], a compile whose inputs have not changed
+--- ([`internal.build.c.inputs`]) is skipped: its stored result is read from the memo, and new results are saved
+--- there. A run over every C file drops unused rows. Each file named in `analyze` also runs through clang's static
+--- analyzer under the first variant and every
+--- other variant whose branches it contains (the variant's `analyzed`), with the core's own warnings. Analyzer
+--- findings join the file's findings under rule `analyzer`, and the memo caches runs that found nothing. With
+--- `warned`, every dump also treats the core's warnings as errors (`cosmic fix` in cosmic's own tree). A file that
+--- warns under a variant fails and names that variant, so warnings in another target's branch are caught locally.
 ---
---- `landed`, asked only where a compile is left to run, gives what main's checks passed: a file whose compile reads what
---- it read there passes the analyzer, which is not run; and where that is so of every file of the tree, none is compiled,
---- since a rule reads no file but these ("single-file" reads what they all refer to). One changed file has each file
---- dumped again, since that rule asks them all, but only the changed ones analyzed.
+--- `landed` is called only if a compile remains to run and returns what passed main's checks. A file whose analyzer
+--- run would read exactly what it read on main passes the analyzer, which is not run. If that holds for every file in
+--- the tree, no file is compiled, because no rule reads files outside these ("single-file" reads what they all refer
+--- to). If one file changes, every file is dumped again because that rule inspects them all, but only changed files
+--- are analyzed.
 function c.check(root: string, files: {string}, cwd?: string, limit?: integer, store?: Sqlite.Handle,
                  analyze?: {string: boolean}, warned?: boolean, landed?: function(): landed_base.Base?): {c.Outcome}
   cwd = cwd or root
@@ -846,8 +819,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   local outcomes: mut {c.Outcome} = {}
   local units: mut {integer: rules.Unit} = {}
   local which: mut {Child.Handle: integer} = {}
-  -- One compile per file under the first variant, and one per file under
-  -- each of the others the file's tree can differ in.
+  -- One compile per file under the first variant, and one under each other variant in which the file's tree can
+  -- differ.
   local jobs: mut {c.Job} = {}
   local ran: mut {integer: mut {integer}} = {}
   local memo: mut {integer: mut {string: boolean}} = {}
@@ -876,7 +849,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       end
     end
   end
-  -- The analyzer again for each target whose own branches the file, or a header of the tree it includes, holds.
+  -- Run the analyzer again for each target whose branches appear in the file or in a tree header it includes.
   if analyze ~= nil then
     for v = 2, #c.variants do
       local named: mut {string: boolean} = {}
@@ -907,11 +880,12 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   for _, dir in ipairs(include_dirs(root, cwd)) do
     dirs[#dirs + 1] = absolute(dir)
   end
-  -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
-  -- holds are settled here.
+  -- The memo key for each compile whose inputs are known and whose outcome is not yet cached; cached compiles are
+  -- settled here.
   local keys: mut {integer: string} = {}
   local passed_keys: mut {integer: string} = {}
-  -- The files each compile that has a key could read, and the key of every dump but one that has none (`unkeyed`).
+  -- The files each keyed compile could read, and the key of every keyed dump (`unkeyed` records if any dump has no
+  -- key).
   local read_by: mut {integer: {string}} = {}
   local dump_keys: mut {string} = {}
   local unkeyed = false
@@ -925,8 +899,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   if store ~= nil and stored then
     local salt = check_memo.salt(root, { "internal/build/c/init.tl", "internal/build/c/rules.tl", "internal/build/c/tree.tl", "internal/build/c/inputs.tl",
       "internal/build/check_memo.tl", "internal/build/gen_syscalls.tl", "lang/plural.tl" }, "c 2")
-    -- Run from the root, the compiler is given only names under it, so what it makes of a file is the same in a checkout
-    -- at any path, and the checkouts of a host share it.
+    -- When run from the root, the compiler receives only paths under the root, so its output for a file is the same
+    -- at any checkout path and checkouts on a host can share it.
     local place = if cwd == root then "." else root .. "\0" .. cwd end
     local context = place .. "\0" .. tostring(limit or dump_limit) .. "\0" .. declared_text(declared)
     local analysis_salt = check_memo.own_salt(analysis_code, "analysis 1")
@@ -1002,8 +976,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
     longest_first(dumps, path_of)
     longest_first(analyses, path_of)
-    -- What a copy starts ends with the copy, which can be ended for running too long. Where no policy holds it, that is
-    -- zig alone: the clang it started is left with no reader for its dump.
+    -- A child started by a copy ends with the copy, which can be killed if it runs too long. If no policy holds it,
+    -- only zig ends with the copy, leaving clang with no reader for its dump.
     local function start(j: integer, in_copy: boolean): (Child.Handle) | (nil, Failure)
       local job = nth(jobs, j)
       return Child.start(
@@ -1013,16 +987,16 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
             capture_limit = limit or dump_limit, ends_with_parent = in_copy,
           })
     end
-    -- Keeps what the rules made of the tree of job `j`, for the memo too.
+    -- Records the rule results for job `j` and saves them to the memo.
     local function settle(j: integer, findings: mut {rules.Finding}, unit: rules.Unit, text: string)
       results[j] = { file = unit.file, findings = findings }
       units[j] = unit
       local key = keys[j]
       if store ~= nil and key ~= nil then check_memo.put(store, "c", key, text) end
     end
-    -- Reading a dump takes as long as clang takes to make it, so one process that reads them all keeps the other
-    -- processors waiting: copies of this one each make and read a share. A dump that a copy did not settle, for want of
-    -- memory for copies or because clang refused the file, is made below, where its trouble is told.
+    -- Reading a dump takes as long as clang takes to make it, so a single process reading them all keeps other
+    -- processors waiting. Copies of this process each make and read a share. Any dump a copy did not settle, whether
+    -- for lack of memory for copies or because clang refused the file, is run below where its error is reported.
     local run_pid = sys.getpid()
     local _ = MemoFan.fan(#dumps, function(pieces: {integer}, keep: function(key: string, value: string))
       for _, piece in ipairs(pieces) do
@@ -1119,9 +1093,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       compile()
       return ""
     end
-    -- The bootstrap cosmic, fetched now where it is not cached, and only
-    -- where a compile the memo did not settle is left to run: a compile
-    -- that cannot run is told why, and a settled one keeps its outcome.
+    -- Fetch the bootstrap cosmic if it is not cached, and only if an unsettled compile remains to run. A compile that
+    -- cannot run records the reason why, and a settled compile keeps its outcome.
     local unanswered: mut {integer} = {}
     for j in ipairs(jobs) do
       if results[j] == nil then unanswered[#unanswered + 1] = j end
@@ -1132,7 +1105,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       for name, value in pairs(env) do
         variables[name] = value
       end
-      -- One try: where a fetch fails here, a person runs bin/cosmic, which tries again.
+      -- Try once: if a fetch fails here, running bin/cosmic tries again.
       if variables["COSMIC_BOOTSTRAP_ATTEMPTS"] == nil then
         variables["COSMIC_BOOTSTRAP_ATTEMPTS"] = "1"
       end
@@ -1145,9 +1118,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       end
       runs_from[#runs_from + 1] = bootstrap
     end
-    -- What the compiler is given beside what it runs from: the tree's
-    -- pieces of the toolchain, the include directories, and each file's
-    -- own directory, where a header beside it is found.
+    -- Paths granted to the compiler in addition to what it runs from: the tree's toolchain files, the include
+    -- directories, and each file's own directory, where headers beside it are found.
     local reads: mut {string} = {}
     local seen: mut {string: boolean} = {}
     local function give(path: string)
@@ -1156,7 +1128,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         reads[#reads + 1] = path
       end
     end
-    -- The scripts and pins only where [`bin/zig`] runs the compile.
+    -- Grant the scripts and pins only when [`bin/zig`] runs the compile.
     if not direct then
       for _, path in ipairs({ "bin/zig", "bin/cosmic-bootstrap", "bin/zig.pin", "internal/build/zig.tl",
           "internal/ci/cosmic-driver.pin", "internal/ci/bootstrap-files.txt" }) do
@@ -1181,17 +1153,16 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   local _, _ = Fs.remove_tree(deps)
   local is_whole = whole(cwd, files)
   if store ~= nil and stored then
-    -- Only a run over every file may say which rows are no longer wanted.
+    -- Only a run over every file may drop unused rows.
     local partial = not (is_whole and compiled)
     check_memo.finish(store, "analysis", partial, true)
     check_memo.finish(store, "c", partial)
   end
   if not compiled then error(trouble, 0) end
-  -- A file's outcome is the first variant's, with the findings of the
-  -- others added; a variant that could not be read fails the file, named
-  -- when it is not the first.
-  -- The unit made of each file under each variant it was read under, by that variant.
+  -- The unit of each file under each variant it was read under, by that variant.
   local by_variant: mut {integer: mut {integer: rules.Unit}} = {}
+  -- A file's outcome starts from the first variant and adds findings from the other variants. A variant that could
+  -- not be read fails the file, naming the variant if it is not the first.
   local at: mut {string: rules.Finding} = {}
   for i, file in ipairs(files) do
     local variants: mut {string} = {}
@@ -1237,7 +1208,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     -- keep from the others.
     if out.trouble ~= nil then out.findings = nil end
   end
-  -- The analyzer's findings join the file's; a run that could not be read fails the file, as a dump that could not does.
+  -- Add the analyzer's findings to the file's findings. An unreadable analyzer run fails the file, just like an
+  -- unreadable dump.
   for j, job in ipairs(jobs) do
     if job.analyze == true then
       local result = held_in(results, j)
@@ -1249,7 +1221,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           "the analyzer: " .. assert(result.trouble))
       elseif out_findings ~= nil then
         for _, f in ipairs(reported) do
-          -- One found under two targets is said once, naming both.
+          -- A finding reported under two targets is listed once, naming both.
           local same: rules.Finding? = nil
           for _, found in ipairs(out_findings) do
             if found.rule == f.rule and found.file == f.file and found.line == f.line and found.message == f.message then
@@ -1268,15 +1240,15 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
   end
   if is_whole then
-    -- A file that could not be read refers to what is not known: its
-    -- own trouble is the finding, rather than guesses about the rest.
+    -- An unreadable file has unknown references, so its own error is the finding rather than guesses about the rest.
     local known = true
     for i = 1, #files do
       for _, v in ipairs(held_in(ran, i)) do
         if held_in(by_variant, i)[v] == nil then known = false end
       end
     end
-    -- Every file's unit under each variant. A file not dumped under one has the same tree there as under the first.
+    -- Every file's unit under each variant. A file not dumped under a variant has the same tree as under the first
+    -- variant.
     local by_all: mut {{rules.Unit}} = {}
     for v = 1, if known then #c.variants else 0 end do
       local every: mut {rules.Unit} = {}
@@ -1320,8 +1292,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   return outcomes
 end
 
---- `source`, a C file, in the layout [`internal.build.c.layout`] holds; or nil and
---- why, when laying it out would change more than whitespace.
+--- Returns the C file `source` formatted according to [`internal.build.c.layout`]. Returns nil and an error message
+--- if formatting would change more than whitespace.
 function c.laid_out(source: string): string?, string
   return layout.rendered(source)
 end

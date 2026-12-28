@@ -1,21 +1,18 @@
---- The fake ACME server the tests of [`cosmic.acme`] and of `cosmic
---- acme` run against (cosmic/acme_test.tl, cmd/cosmic/acme_test.tl): every
---- request it takes is a JWS whose signature, nonce and URL it checks,
---- and a certificate signing request it finalizes with is read back and
---- its signature checked. Test support.
+--- Fake ACME server for the tests of [`cosmic.acme`] and `cosmic acme` (cosmic/acme_test.tl,
+--- cmd/cosmic/acme_test.tl). Every request is a JWS whose signature, nonce and URL the server checks. When
+--- finalizing, it reads back the certificate signing request and checks its signature. Test support.
 
 local Failure = require("cosmic.failure")
 local Acme = require("cosmic.acme")
 local Codec = require("cosmic.codec")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
--- The raw signing operations on bytes, which the fixtures build keys of.
+-- Raw signing operations on bytes, which the fixtures use to build keys.
 local Sign = require("internal.cosmic.sign")
 
 local record acme_fixture
-  --- What a CSR says: the public key (a P-256 point, or a DER
-  --- RSAPublicKey), the DNS names, and whether its signature verifies
-  --- under that key.
+  --- Contents of a CSR: the public key (a P-256 point or a DER RSAPublicKey), the DNS names, and whether the
+  --- signature verifies under that key.
   record Csr
     public: string
     --- The DER SubjectPublicKeyInfo, whole.
@@ -47,15 +44,15 @@ local record acme_fixture
     mut account: {string: Json.Value}?
     nonces: mut {string: boolean}
     mut next_nonce: integer
-    --- Requests to refuse with badNonce before taking one.
+    --- Number of requests to refuse with badNonce before accepting a request.
     mut refuse_nonces: integer
-    --- Requests to refuse with 429 rateLimited before taking one.
+    --- Number of requests to refuse with 429 rateLimited before accepting a request.
     mut rate_limited: integer
-    --- The Retry-After a rateLimited response sends; none when "".
+    --- The Retry-After header a rateLimited response sends. No header is sent if "".
     mut rate_retry_after: string
     --- Polls of a processing resource before it settles.
     mut polls_left: integer
-    --- What a challenge settles as once it is checked.
+    --- The status a challenge settles to once it is checked.
     mut settle: string
     mut authorizations: mut {Authorization}
     mut order_status: string
@@ -63,29 +60,27 @@ local record acme_fixture
     log: mut {string}
     --- The newAccount payloads, in order.
     accounts: mut {{string: Json.Value}}
-    --- Whether finalize responds with "processing", the order valid a poll later.
+    --- If true, finalize responds with "processing" and the order becomes valid on the next poll.
     mut finalize_slowly: boolean
     --- The Retry-After a processing authorization sends.
     mut retry_after: string
-    --- Downloads of the certificate to answer 404 before it is found,
-    --- as Let's Encrypt may just after an order is valid.
+    --- Number of certificate downloads that return 404 before the certificate is found, as Let's Encrypt may right
+    --- after an order becomes valid.
     mut cert_missing: integer
-    --- The certificate body; "" for a leaf made from the CSR, which
-    --- certifies its key for its names (its signature is not one).
+    --- The certificate body. If "", the server builds a leaf from the CSR that certifies its key for its names,
+    --- without a real signature.
     mut chain: string
-    --- The names the made leaf holds in place of the CSR's.
+    --- The names the generated leaf holds instead of the CSR's names.
     mut leaf_names?: {string}
-    --- The DER SubjectPublicKeyInfo the made leaf holds in place of the
-    --- CSR's.
+    --- The DER SubjectPublicKeyInfo the generated leaf holds instead of the CSR's.
     mut leaf_spki?: string
-    --- What an authorization of `domain` (a wildcard's when `wildcard`)
-    --- shows as its identifier; nil for "dns", `domain` and `wildcard`.
+    --- Returns the identifier an authorization for `domain` (a wildcard when `wildcard` is true) shows. Defaults to
+    --- type "dns", `domain`, and `wildcard`.
     mut shown?: function(domain: string, wildcard: boolean): Identifier
     --- What each http-01 token starts with.
     mut token_prefix: string
-    --- Checks a challenge as a CA would, once the client responds to it,
-    --- and returns what it settles as at once ("valid" or "invalid");
-    --- nil to settle it as `settle` after `polls_left` polls.
+    --- Checks a challenge as a CA would once the client responds, and immediately returns the settled status ("valid"
+    --- or "invalid"). If nil, the challenge settles to `settle` after `polls_left` polls.
     mut check?: function(domain: string, token: string): string
   end
   --- The server's base URL; its directory is BASE .. "/directory".
@@ -102,9 +97,9 @@ local type Server = acme_fixture.Server
 local BASE <const> = "https://acme.test"
 acme_fixture.BASE = BASE
 
--- A DER reader, as much as checking a certificate signing request takes.
+-- Minimal DER reader, enough to check a certificate signing request.
 
---- The tag, the content and the index after the element at `at` of `der`.
+--- Returns the tag, content, and index after the element at `at` in `der`.
 local function read_der(der: string, at: integer): integer, string, integer
   local tag = assert(der:byte(at), "an element at " .. tostring(at))
   local first = assert(der:byte(at + 1), "a length")
@@ -119,8 +114,7 @@ local function read_der(der: string, at: integer): integer, string, integer
   return tag, der:sub(start, start + length - 1), start + length
 end
 
---- The elements of the constructed content `content`, each its whole
---- encoding, its tag and its content.
+--- The elements of the constructed `content`, each with its whole encoding, tag, and content.
 local record Element
   tag: integer
   content: string
@@ -138,7 +132,7 @@ local function elements(content: string): {Element}
   return out
 end
 
---- The 32 big-endian bytes of the DER INTEGER content `content`.
+--- Returns the 32 big-endian bytes of the DER INTEGER content `content`.
 local function fixed(content: string): string
   local trimmed = content:gsub("^\0+", "")
   return string.rep("\0", 32 - #trimmed) .. trimmed
@@ -149,8 +143,8 @@ end
 local RSA_SHA256 <const> = "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
 local RSA_ENCRYPTION <const> = "\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00"
 
---- The DER INTEGER of the unsigned big-endian `bytes`, a zero in front
---- where its top bit is set.
+--- Returns the DER INTEGER encoding of the unsigned big-endian `bytes`, prefixed with a zero byte if the top bit is
+--- set.
 local function der_integer(bytes: string): string
   local body = if (bytes:byte(1) or 0) >= 0x80 then "\0" .. bytes else bytes end
   local length = if #body < 0x80 then string.char(#body)
@@ -160,7 +154,7 @@ local function der_integer(bytes: string): string
   return "\x02" .. length .. body
 end
 
---- The DER RSAPublicKey of the JWK members `n` and `e`.
+--- Returns the DER RSAPublicKey for the JWK members `n` and `e`.
 local function rsa_public(n: string, e: string): string
   local numbers = der_integer(n) .. der_integer(e)
   return "\x30\x82" .. string.char(#numbers >> 8, #numbers & 0xff) .. numbers
@@ -234,8 +228,7 @@ local function read_csr(csr: string): Request
   }
 end
 
---- The DER element of `tag` around `content`, spelled out here rather
---- than built by the encoder under test.
+--- Returns the DER element with `tag` and `content`, spelled out here rather than built by the encoder under test.
 local function tlv(tag: integer, content: string): string
   local n = #content
   local length = if n < 0x80 then string.char(n)
@@ -245,9 +238,8 @@ local function tlv(tag: integer, content: string): string
   return string.char(tag) .. length .. content
 end
 
---- A PEM certificate of the DER SubjectPublicKeyInfo `spki` for the DNS
---- names `names`: a v3 TBSCertificate with an empty issuer and subject
---- and a subjectAltName, under a signature that is no signature.
+--- Returns a PEM certificate with the DER SubjectPublicKeyInfo `spki` for the DNS names `names`. It builds a v3
+--- TBSCertificate with an empty issuer, empty subject, and a subjectAltName, without a real signature.
 local function leaf_for(spki: string, names: {string}): string
   local ecdsa_sha256 = "\x30\x0a\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"
   local general: mut {string} = {}
@@ -369,17 +361,15 @@ local function new_server(): Server
     return order
   end
 
-  --- The payload of a JWS the account (or, for newAccount, the JWK in
-  --- it) signed, or a problem.
-  --- What a request carried: its payload and the payload's text, or the
-  --- problem it is refused with.
+  --- The verified payload of a JWS signed by the account (or, for newAccount, by the JWK in the request) and its raw
+  --- text, or the problem reply that refuses the request.
   local record Verified
     payload: {string: Json.Value}
     payload_text: string
     refused?: Http.Reply
   end
 
-  --- What the JWS `body` posted to `url` carries.
+  --- Verifies the JWS `body` posted to `url` and returns its payload or a refusal reply.
   local function verify(url: string, body: string): Verified
     local jws = assert(Json.decode_object(body))
     local protected_text = text(jws["protected"])
@@ -486,7 +476,7 @@ local function new_server(): Server
         local value = text(assert(Json.to_object(identifier))["value"])
         local wildcard = value:sub(1, 2) == "*."
         local domain = if wildcard then value:sub(3) else value end
-        -- A token is base64url, so the domain's dots go.
+        -- A token is base64url, so replace dots in the domain.
         local label = (domain:gsub("%.", "_"))
         local challenges: mut {Challenge} = {
           { type = "dns-01", token = "dns-token-" .. label, status = "pending" },
@@ -555,7 +545,7 @@ local function new_server(): Server
     if url == BASE .. "/finalize/1" then
       if server.order_status ~= "ready" then return problem(403, "orderNotReady", "not ready") end
       server.csr = assert(Codec.unbase64url(text(payload["csr"])))
-      -- Let's Encrypt takes a request only for exactly the order's names.
+      -- Let's Encrypt accepts a request only for the exact names in the order.
       local asked: mut {string} = {}
       for _, a in ipairs(server.authorizations) do
         local prefix = if a.wildcard then "*." else "" end
@@ -600,11 +590,11 @@ local function no_pause(_ns: integer): (true) | (nil, Failure)
   return true
 end
 
---- What a CSR says, read from its DER.
+--- Reads a CSR from its DER encoding and returns its fields.
 acme_fixture.read_csr = read_csr
---- A new server, with one order of the names the client asks for.
+--- Returns a new server with one order for the names the client requests.
 acme_fixture.new_server = new_server
---- A pause that returns at once.
+--- Returns immediately without pausing.
 acme_fixture.no_pause = no_pause
 
 return acme_fixture

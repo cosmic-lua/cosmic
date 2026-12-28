@@ -1,12 +1,9 @@
---- What the bare verbs (`json`, `codec`, `archive`, `fetch`,
---- `time`, `qr`, `image`, `acme`, `tailscale`: the specs with `bare = true`, cmd/cosmic/verb_spec.tl) share:
---- the standard output and error a run writes to, the complaint line's
---- `cosmic: <verb>: ` prefix, the exit codes every one of them uses,
---- the refusal to read a terminal, the escape that keeps a name or a
---- header from moving the terminal, and the URL with its password taken
---- out, and the [`Io`] every verb writes through. A verb keeps the rest:
---- the fields its own [`Io`] adds, which a test stands in for, and what it
---- prints. A test runs a verb with [`bare_fixture.capture`] (internal/build/bare_fixture.tl).
+--- Shared helpers for bare verbs (`json`, `codec`, `archive`, `fetch`, `time`, `qr`, `image`, `acme`, `tailscale`:
+--- the specs with `bare = true` in cmd/cosmic/verb_spec.tl). Provides standard output and error, the
+--- `cosmic: <verb>: ` error prefix, shared exit codes, refusing to read a terminal, escaping names and headers so
+--- they cannot control the terminal, redacting passwords in URLs, and the [`Io`] every verb writes through. Each verb
+--- defines the rest: any extra fields on its own [`Io`] (which tests replace) and what it prints. Tests run a verb
+--- with [`bare_fixture.capture`] (internal/build/bare_fixture.tl).
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -16,20 +13,18 @@ local type Stream = require("cosmic.stream")
 
 --- The pieces of a bare verb.
 local record bare
-  --- Where a verb's run writes: what a test stands in for. A verb whose
-  --- run reads more (standard input, the network, the clock) declares
-  --- `record Io is bare.Io` with those fields.
+  --- Output sinks for a verb run, which tests replace. A verb that needs more (standard input, the network, the
+  --- clock) declares `record Io is bare.Io` with those fields.
   interface Io
-    --- Writes to standard output, as given: the caller adds newlines.
-    --- False and why when the bytes did not all go, so the run can say
-    --- so: its exit status is its only verdict.
+    --- Writes `text` to standard output as given. The caller adds newlines. Returns false and an error message if not
+    --- all bytes were written, so the run can report the failure because its exit status is its only verdict.
     out: function(text: string): boolean, string
     --- Writes one complaint line, without its newline.
     err: function(line: string)
   end
 
-  --- What gives standard input as a Reader, or nil and why: the one type of a verb's `stdin`
-  --- ([`bare.stdin`]).
+  --- Function that returns standard input as a Reader, or nil and an error message on failure. Used as the type of a
+  --- verb's `stdin` ([`bare.stdin`]).
   type Stdin = function(): Stream.Reader?, string
 
   --- How `escape` writes what it finds.
@@ -37,8 +32,8 @@ local record bare
 
   --- The exit code of a run that did what was asked.
   mut ok: integer
-  --- The exit code of a run whose answer is no: a checksum that did not
-  --- match, a path or a member that is not there.
+  --- The exit code of a run whose answer is no: a checksum that did not match, or a path or member that does not
+  --- exist.
   mut failed: integer
   --- The exit code of a command line refused as it was typed: an option, a value or a word that the
   --- line alone shows is wrong.
@@ -61,9 +56,8 @@ bare.refused = Flags.REFUSED
 bare.undone = Flags.UNDONE
 bare.empty_file = "an empty file name"
 
---- Writes `text` to standard output, as given. False and why when the
---- bytes did not all go, so a run can say so: its exit status is its
---- only verdict.
+--- Writes `text` to standard output as given. Returns false and an error message if not all bytes were written, so a
+--- run can report the failure because its exit status is its only verdict.
 function bare.out(text: string): boolean, string
   local wrote, why = Fs.stdout:write(text)
   if not wrote then return false, tostring(why) end
@@ -75,52 +69,47 @@ function bare.err(line: string)
   local _, _ = Fs.stderr:write(line .. "\n")
 end
 
---- The function a run of the verb `name` complains through: `line` goes
---- to `err` as `cosmic: <name>: <line>`, what a terminal would act on in it
---- escaped ([`TerminalText.lines`]): a line often names a path, or repeats what a
---- file or a server said. `err` is where a complaint line goes, without its
---- newline.
+--- Returns a function that reports errors for a run of the verb `name`. It passes `line` to `err` as
+--- `cosmic: <name>: <line>`, escaping what a terminal would act on with [`TerminalText.lines`]. A line often names a
+--- path or repeats what a file or a server said. `err` receives each line without its newline.
 function bare.complainer(name: string, err: function(line: string)): function(line: string)
   return function(line: string)
     err("cosmic: " .. name .. ": " .. TerminalText.lines(line))
   end
 end
 
---- The complaint for a write to standard output that did not go, for a
---- run that reports its complaint later than it makes it. `why` is what
---- stopped the bytes.
+--- Returns the complaint message for a failed write to standard output, for runs that report the failure later. `why`
+--- is the write error.
 function bare.lost(why: string): string
   return "standard output: " .. why
 end
 
---- `word`, a word or an option's value a refusal repeats: `""` where it is empty, which would else end the refusal
---- after its "not".
+--- Returns `word` for display in a refusal message, or `""` if `word` is empty, which would otherwise end the refusal
+--- after "not".
 function bare.shown(word: string): string
   return if word == "" then "\"\"" else word end
 end
 
---- Whether a write to standard output went: true, or false after a
---- complaint of `standard output: <why>`. Takes what `out` returns.
---- `complain` is the run's complaint function. `ok` is whether the
---- bytes all went. `why` is what stopped them, when they did not.
+--- Returns true if a write to standard output succeeded. Otherwise calls `complain` with `standard output: <why>` and
+--- returns false. Takes the values returned by `out`: `ok` is whether all bytes were written, and `why` is the error
+--- when they were not. `complain` is the run's complaint function.
 function bare.delivered(complain: function(line: string), ok: boolean, why: string): boolean
   if ok then return true end
   complain(bare.lost(why))
   return false
 end
 
---- What a write to standard output returns as an exit code: 0, or
---- [`bare.undone`] and a complaint, since a value lost to a full disk or a closed pipe
---- is no success. Takes what `out` returns.
+--- Returns the exit code for a write to standard output: 0 on success, or [`bare.undone`] after calling `complain` on
+--- failure, because output lost to a full disk or a closed pipe is not a success. Takes the values returned by `out`.
 function bare.written(complain: function(line: string), ok: boolean, why: string): integer
   if bare.delivered(complain, ok, why) then return bare.ok end
   return bare.undone
 end
 
---- Writes `value` to standard output as JSON and a newline, and returns what [`bare.written`] does. A value JSON
---- cannot hold writes nothing: it is complained about, saying why, and returns [`bare.undone`] too. `out` is the
---- run's `out` ([`bare.Io`]). `complain` is the run's complaint function. `value` is what to write: any value
---- [`Json.encode_any`] takes. `layout` is the text's layout, compact when nil.
+--- Writes `value` to standard output as JSON followed by a newline, and returns the exit code from [`bare.written`].
+--- If `value` cannot be encoded as JSON, writes nothing, reports the reason through `complain`, and returns
+--- [`bare.undone`]. `out` is the run's `out` ([`bare.Io`]). `complain` is the run's complaint function. `value` is
+--- any value [`Json.encode_any`] accepts. `layout` sets the JSON layout and defaults to compact when nil.
 function bare.print_json(out: function(text: string): boolean, string, complain: function(line: string), value: any, layout?: Json.TextLayout): integer
   local text, why = require("cosmic.json").encode_any(value, { layout = layout })
   if text == nil then
@@ -130,17 +119,17 @@ function bare.print_json(out: function(text: string): boolean, string, complain:
   return bare.written(complain, out(text .. "\n"))
 end
 
---- Standard input as a Reader: [`Flags.reader`]'s for "-", which refuses a terminal, where nothing would
---- end the bytes. The `stdin` of every verb's [`Io`] that reads standard input, and so the one place a
---- verb's "-" reaches it.
+--- Returns standard input as a Reader via [`Flags.reader`] for "-", or nil and an error message if it cannot be
+--- opened (including when standard input is a terminal, where nothing would end the stream). Used as `stdin` in every
+--- verb's [`Io`] that reads standard input, so it is the one place a verb's "-" reaches standard input.
 function bare.stdin(): Stream.Reader?, string
   local reader, why = Flags.reader("-")
   if reader == nil then return nil, tostring(why) end
   return reader, ""
 end
 
---- The whole of what `open` gives (a verb's `stdin`), or nil and why: for a verb that reads its input
---- whole rather than as it streams.
+--- Reads and returns all bytes from `open` (a verb's `stdin`), for verbs that read their input whole rather than
+--- streaming it. Returns nil and an error message if opening or reading fails.
 function bare.read_all(open: bare.Stdin): string?, string
   local reader, why = open()
   if reader == nil then return nil, why end
@@ -149,9 +138,9 @@ function bare.read_all(open: bare.Stdin): string?, string
   return text, ""
 end
 
---- The whole of the file `path` names, or of standard input (`stdin`) for "-" or no file at all: the one
---- way a verb that reads its input whole reads "-". Nil and why, naming the file, where it cannot be read.
---- `read` is what reads a file whole, which a test stands in for; [`Fs.read`] when nil.
+--- Reads and returns the entire file at `path`, or standard input (`stdin`) if `path` is "-" or nil. This is the
+--- single way a verb that reads its input whole handles "-". Returns nil and an error message naming the file if it
+--- cannot be read. `read` is the file-reading function (which tests can replace), defaulting to [`Fs.read`] when nil.
 function bare.input(path: string?, stdin: bare.Stdin, read?: function(path: string): string?, string): string?, string
   if path == nil or path == "-" then return bare.read_all(stdin) end
   if read ~= nil then return read(path) end
@@ -160,9 +149,9 @@ function bare.input(path: string?, stdin: bare.Stdin, read?: function(path: stri
   return text, ""
 end
 
---- The Reader over the file `path` names, or over standard input (`stdin`) for "-" or no file at all: the
---- one way a verb that streams its input opens "-". Nil and why, naming the file, where it cannot be
---- opened.
+--- Returns a Reader for the file at `path`, or for standard input (`stdin`) if `path` is "-" or nil. This is the
+--- single way a verb that streams its input opens "-". Returns nil and an error message naming the file if it cannot
+--- be opened.
 function bare.open(path: string?, stdin: bare.Stdin): Stream.Reader?, string
   if path == nil or path == "-" then return stdin() end
   local reader, failure = require("cosmic.stream").open(path)
@@ -170,8 +159,8 @@ function bare.open(path: string?, stdin: bare.Stdin): Stream.Reader?, string
   return reader, ""
 end
 
---- A `stdin` that gives `text`, or refuses where it is nil: what a verb's test stands in for standard
---- input with. `text` is the bytes, or nil for none.
+--- Returns a `stdin` function for tests that provides `text`, or fails if `text` is nil. `text` is the input bytes,
+--- or nil for no input.
 function bare.stdin_of(text?: string): bare.Stdin
   return function(): Stream.Reader?, string
     if text == nil then return nil, "standard input: none in this test" end
@@ -182,8 +171,8 @@ end
 bare.spoofing = TerminalText.spoofing
 bare.escape = TerminalText.escape
 
---- `url` with any userinfo replaced by `***`, for every place a verb
---- prints one: a password in a URL must not reach a log.
+--- Returns `url` with any userinfo replaced by `***`. Use this wherever a verb prints a URL, because a password in a
+--- URL must not reach a log.
 function bare.redact_url(url: string): string
   local scheme, authority, rest = url:match("^(%a+://)([^/?#]*)(.*)$")
   if scheme == nil then return url end

@@ -1,16 +1,16 @@
 --- The one writer for the versioned portable artifact layout.
 ---
---- `prefix` consumes build.zig's generated target records and the exact raw
---- cores, and, where it is given a [`artifact.Packing`], stores the cores it
---- has a decoder stub for compressed, each stub beside its core. It generates
---- both the shell case arms and binary manifest from that one sequence.
---- `program` appends one SQLite database, the digest of every byte so far and
---- the fixed trailer.
---- [`host_program`] lays out the other format: the running core alone, at the
---- start of the file, then its manifest, database, digest and trailer, so the
---- kernel executes it directly with no launcher.
---- None of them writes a path; callers publish the returned bytes through
---- the repository's existing atomic file writer.
+--- `prefix` consumes build.zig's generated target records and the exact raw cores. If given an [`artifact.Packing`],
+--- it stores each core that has a decoder stub compressed, with each stub beside its core. It generates both the
+--- shell case arms and the binary manifest from that one sequence.
+---
+--- `program` appends one SQLite database, the digest of every byte so far and the fixed trailer.
+---
+--- [`host_program`] lays out the other format: the running core alone at the start of the file, then its manifest,
+--- database, digest and trailer, so the kernel executes it directly with no launcher.
+---
+--- None of these functions writes a path. Callers publish the returned bytes through the repository's existing atomic
+--- file writer.
 
 local core_image = require("internal.build.core_image")
 local hashing = require("internal.build.digest")
@@ -20,10 +20,9 @@ local layout = require("internal.cosmic.artifact_layout")
 local wasm_program = require("internal.build.wasm_program")
 local type raw_store = require("internal.cosmic.store")
 
--- Hashed and spelled through internal.build.digest and internal.build.key_parts, not
--- cosmic.hash or cosmic.codec: a verdict key that holds a program's
--- identity (internal.build.declared_key) turns on no library module outside the
--- harness (internal.build.test_key's `harness`).
+-- Uses internal.build.digest and internal.build.key_parts instead of cosmic.hash or cosmic.codec. A verdict key that
+-- holds a program's identity (internal.build.declared_key) depends on no library module outside the harness
+-- (internal.build.test_key's `harness`).
 local sha256, hex = hashing.sha256, key_parts.hex
 
 local extra: any = select(2, ...) -- checked: any_use
@@ -36,19 +35,17 @@ local record artifact
   --- How a writer stores the release cores: compressed, each with the
   --- decoder stub that restores it ([`artifact.prefix`]).
   record Packing
-    --- A decoder stub's bytes by target name. A target that has one is
-    --- stored as a zstd frame of its core ([`compress`]) beside the stub;
-    --- one that has none is stored raw, unless no launcher starts it
-    --- ([`artifact.launched`]): then as the frame alone.
+    --- Decoder stub bytes keyed by target name. A target with a stub is stored as a zstd frame of its core
+    --- ([`compress`]) beside the stub. A target without a stub is stored raw, unless no launcher starts it
+    --- ([`artifact.launched`]), in which case it is stored as the zstd frame alone.
     stubs: {string:string}
-    --- The zstd frame of a core, which the stub decodes: it names the
-    --- core's size and checksum and a window within the stub's
-    --- ([`cosmic.compress.encode`]). The caller passes it so that this
-    --- module, which a verdict's key turns on, needs no library module.
+    --- Compresses a core into a zstd frame that the stub decodes. The frame records the core's size, its checksum and
+    --- a window within the stub's ([`cosmic.compress.encode`]). The caller passes this function so that this module,
+    --- which a verdict key depends on, needs no library module.
     compress: function(string): string?, string
   end
 
-  --- The system ([`artifact.systems`]) the core for wasm is named by.
+  --- The system name ([`artifact.systems`]) for the wasm core.
   wasm_system: string
 
   --- An artifact cut at its database (`split`).
@@ -58,16 +55,15 @@ local record artifact
     head: string
     --- The SQLite database the artifact carries.
     database: string
-    --- Whether it is a host program ([`host_program`]) rather than a
-    --- portable one (`program`).
+    --- True if the artifact is a host program ([`host_program`]), false if it is a portable program (`program`).
     host: boolean
   end
 
   --- What a host program holds ([`artifact.host_parts`]).
   record HostParts
     core: raw_store.Core
-    --- The portable prefix it keeps, less its host core's stored range, or
-    --- nil for a host program that keeps none.
+    --- The portable prefix the host program keeps, without its host core's stored range, or nil if the host program
+    --- keeps no prefix.
     kept: string?
     database: string
   end
@@ -76,10 +72,9 @@ local record artifact
   record Portable
     --- The portable program.
     bytes: string
-    --- Whether it is, byte for byte, the program the host program was made
-    --- from: false where cores were chosen, or this cosmic's zstd framed the
-    --- host core otherwise than the kept manifest's digest says (the program
-    --- is the same: every core it carries decodes to the same digest).
+    --- True if the output matches, byte for byte, the portable program the host program was made from. False if cores
+    --- were chosen or if this cosmic's zstd framed the host core differently from what the kept manifest's digest
+    --- says. Even when false, the program is the same: every core it carries decodes to the same digest.
     identical: boolean
   end
 
@@ -87,12 +82,14 @@ local record artifact
   record Part
     --- `launcher`, or a system's name ([`artifact.systems`]).
     name: string
-    --- Where it is: `runs` (the core a host program starts, or a portable
-    --- program's launcher), `carried` (a portable program's core), `kept` (a
-    --- host program keeps it to add the launcher back), or `placeholder` (no
-    --- core: a host-only boot's stand-in).
+    --- The part's state:
+    ---
+    --- - `runs`: the core a host program starts, or a portable program's launcher.
+    --- - `carried`: a portable program's core.
+    --- - `kept`: kept by a host program to add the launcher back.
+    --- - `placeholder`: no core (a host-only boot's stand-in).
     state: string
-    --- Its stored bytes.
+    --- The stored size in bytes.
     size: integer
   end
 
@@ -100,10 +97,9 @@ local record artifact
   record Carried
     --- The SQLite database the artifact carries.
     database: string
-    --- How many bytes of the artifact are ahead of it.
+    --- The number of bytes in the artifact ahead of the database.
     offset: integer
-    --- Whether it is a host program ([`host_program`]) rather than a
-    --- portable one (`program`).
+    --- True if the artifact is a host program ([`host_program`]), false if it is a portable program (`program`).
     host: boolean
   end
 end
@@ -118,8 +114,8 @@ function artifact.trusted_prefix(): string?, string
   return trusted_store.trusted_prefix()
 end
 
---- The running core's exact bytes and the identity its manifest names,
---- checked against that digest, from the same trusted capability.
+--- Returns the running core's exact bytes and the identity named by its manifest, verified against that digest, from
+--- the same trusted capability.
 function artifact.trusted_core(): raw_store.Core?, string
   if trusted_store == nil then
     return nil, "no retained portable artifact capability"
@@ -127,12 +123,13 @@ function artifact.trusted_core(): raw_store.Core?, string
   return trusted_store.trusted_core()
 end
 
---- The file the running program was started from, from the descriptor
---- startup retained -- never the path again, which a file renamed over it
---- since would answer for: its identity and times, and its bytes where
---- `bytes` is true, and its SHA-256 (`sha256`, hex) where `digest` is, hashed from the descriptor in pieces. Nil and
---- why where no portable descriptor is retained (a split start or a native start), which a caller meets by reading
---- the path it has.
+--- Returns metadata for the file the running program was started from, read from the descriptor retained at startup
+--- rather than reopening the path (which could now refer to a file renamed over it). The result includes the file's
+--- identity and times. If `bytes` is true, it also includes the file's bytes. If `digest` is true, it also includes
+--- the file's hex SHA-256 (`sha256`), hashed from the descriptor in pieces.
+---
+--- Returns nil and an error message if no portable descriptor is retained (a split start or a native start). A caller
+--- handles that by reading the path it has.
 function artifact.trusted_file(bytes: boolean, digest?: boolean): raw_store.ArtifactFile?, string
   if trusted_store == nil then
     return nil, "no retained portable artifact capability"
@@ -140,39 +137,41 @@ function artifact.trusted_file(bytes: boolean, digest?: boolean): raw_store.Arti
   return trusted_store.trusted_file(bytes, digest == true)
 end
 
---- Whether `read` succeeded, as it answers, where it opens this program's own file only to name it by a digest, or to
---- copy it for processes that tell what they read of the copy themselves. A test that runs this program is told it read
---- no module for it, where an open of the file is otherwise a read of every one: so nothing else of what `read` found
---- may decide what this process does or says.
+--- Calls `read` and returns its result. Use this when `read` opens this program's own file only to identify it by a
+--- digest, or to copy it for processes that report what they read from the copy themselves.
+---
+--- Opening this program's own file is normally recorded as reading every module, but a test that runs this program is
+--- told that `read` read no module. Because of this, nothing else that `read` finds may decide what this process does
+--- or outputs.
 function artifact.copied(read: function(): boolean): boolean
   return artifact.read_as({}, read)
 end
 
---- Whether `read` succeeded, as it answers, where its queries of this program's own database read only what `names`
---- name: a module's rows by its name, or a row of meta ("meta KEY"). A test that runs this program is told a read of
---- those, where a query of `meta`, of what modules require, or of a module's contents is otherwise told as a read of
---- the whole.
+--- Calls `read` and returns its result. Use this when `read`'s queries of this program's own database read only the
+--- items listed in `names`: a module's rows by its name, or a row of meta ("meta KEY").
+---
+--- A test that runs this program is told that it read only those items. Otherwise, a query of `meta`, of what modules
+--- require, or of a module's contents is reported as a read of the whole.
 function artifact.read_as(names: {string}, read: function(): boolean): boolean
   local held = trusted_store
-  -- A core from before it (internal/ci/cosmic-driver.pin's) tells every open of the file as a read of every module.
+  -- A core without observed_as (internal/ci/cosmic-driver.pin) reports every open of the file as a read of every
+  -- module.
   if held == nil or rawget(held, "observed_as") == nil then return read() end
   return held.observed_as(names, read)
 end
 
--- What every placeholder core begins with, which [`artifact.host_only`]
--- looks for: the shebang and a comment no core of C holds.
+-- Prefix of every placeholder core, which [`artifact.host_only`] checks for: a shebang and a comment no C core
+-- contains.
 local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"
 
---- The bytes a host-only boot puts in the artifact where the core of
---- `target` goes, which it did not build: a script that says so and exits 1,
---- so that the tool, copied to a host of that target, tells what it is
---- instead of failing in some other way. It is an entry of the manifest
---- like any, so the artifact is the portable layout the core accepts (which
---- holds a core for every required target); [`artifact.host_only`] tells the
---- tool it makes from one that is no portable program for that target.
+--- Returns placeholder bytes for `target` when a host-only boot did not build its core. The placeholder is a shell
+--- script that prints the reason and exits 1, so running the tool on a host of that target explains why instead of
+--- failing in another way. It is stored as a normal manifest entry so the artifact keeps the portable layout the core
+--- accepts (a core for every required target). [`artifact.host_only`] detects placeholders to distinguish such a tool
+--- from a portable program for that target.
 ---
---- `why` says why it has none, where a host-only boot is not the reason
---- (`cosmic pack --without`); it holds no single quote.
+--- `why` overrides the default host-only boot message (for example, for `cosmic pack --without`). It must not contain
+--- a single quote.
 function artifact.placeholder(target: string, why?: string): string
   local reason = why or ("this tool was booted only for the host it was built on; " ..
     "run bin/zig build boot -Dboot-cores=all in its checkout")
@@ -180,26 +179,26 @@ function artifact.placeholder(target: string, why?: string): string
     "exit 1\n"
 end
 
---- Why a placeholder's core is missing: the words its script prints after
---- "no core for <target>: ", or nil for bytes that are no placeholder.
+--- Returns the reason a placeholder's core is missing: the text its script prints after "no core for <target>: ", or
+--- nil if `bytes` is not a placeholder.
 local function placeholder_reason(bytes: string): string?
   if bytes:sub(1, #placeholder_head) ~= placeholder_head then return nil end
   return bytes:match("echo 'cosmic: no core for [^:]+: (.-)' >&2")
 end
 
---- The reason a placeholder `cosmic pack` writes gives.
+--- Returns the placeholder reason message written by `cosmic pack` for `target`.
 local function packed_without(target: string): string
   return "packed without this target (cosmic pack --without " .. target .. ")"
 end
 
---- The zstd level a release stores its cores at: the highest the encoder
---- takes, since a core is compressed once and read for the whole life of the
---- artifact. Its window is the stub's ([`cosmic.compress.encode`]).
+--- Returns the zstd compression level used for release cores. This is the highest level the encoder accepts, because
+--- a core is compressed once and read for the entire life of the artifact. Its window matches the stub's
+--- ([`cosmic.compress.encode`]).
 function artifact.zstd_level(): integer
   return 19
 end
 
--- The layout's fixed terms, which [`Store.host_program`] writes by too.
+-- Fixed layout constants, which [`Store.host_program`] also uses.
 local version = layout.version
 local shell_length = layout.shell_length
 local core_alignment = layout.core_alignment
@@ -229,7 +228,7 @@ local kind_kept = layout.kind_kept
 local codec_raw = layout.codec_raw
 local codec_zstd = layout.codec_zstd
 
---- What a reader of this version says of a file written for another.
+--- Returns the error message when a file has artifact format version `found` instead of this release's version.
 local function version_refusal(found: integer): string
   return "artifact format version " .. tostring(found) ..
     "; this release reads version " .. tostring(version)
@@ -270,8 +269,8 @@ end
 
 local align = layout.align
 
---- Whether a launcher starts the core of the target `id`, and so decodes it with a stub: every core but the one for
---- wasm, which programs are only written from ([`artifact.host_program`]).
+--- Returns true if a launcher starts the core for target `id` and decodes it with a stub. This is true for every core
+--- except wasm, which is only used to write programs ([`artifact.host_program`]).
 function artifact.launched(id: integer): boolean
   return id ~= wasm_target
 end
@@ -377,12 +376,9 @@ local function place(targets: {Target}): integer
   return at
 end
 
---- The fields of a launcher arm that name where a core lies and what it is,
---- as one run of text ending in a space. Both the arm the launcher is
---- written with and the arm [`keyed_head`] looks for are made by this, so
---- they cannot differ. A raw core's stub fields are empty, and are set all
---- the same: a variable the arm leaves unset could be read from the
---- environment.
+--- Returns the fields of a launcher arm that describe a core's location and identity, formatted as a single string
+--- ending in a space. Both the launcher writer and [`keyed_head`] use this function so the two arms cannot differ.
+--- For a raw core, the stub fields are still set to empty strings so they cannot be read from the environment.
 local function arm_fields(offset: integer, stored_length: integer, length: integer,
                           digest: string, stub_offset?: integer,
                           stub_length?: integer, stub_digest?: string): string
@@ -436,8 +432,8 @@ local function entry_bytes(piece: Piece): string
     piece.offset, piece.stored, piece.stored_digest, piece.length, piece.digest)
 end
 
---- The prefix of `targets`, each placed ([`place`]): the launcher, every
---- stored range on the core alignment, and the manifest that names them.
+--- Builds and returns the prefix for `targets` after placing each target ([`place`]): the launcher, every stored
+--- range on the core alignment, and the manifest that lists them.
 local function assemble(targets: {Target}, test_hooks: boolean,
                         selected_configuration?: integer): string?, string
   local manifest_offset = place(targets)
@@ -492,10 +488,9 @@ local function compose(records: string, cores: {string:string},
   return assemble(targets, test_hooks == true, selected_configuration)
 end
 
---- Builds reusable prefix bytes from build.zig's generated TSV and exact raw
---- core bytes, keyed by the target-name column. With `packing`, each target
---- it has a decoder stub for is stored as a zstd frame beside that stub, and
---- the rest raw; the launcher's arm for a compressed core names its stub.
+--- Builds reusable prefix bytes from build.zig's generated TSV and exact raw core bytes, keyed by the target-name
+--- column. If `packing` is given, each target with a decoder stub is stored as a zstd frame beside that stub, and the
+--- rest are stored raw. The launcher arm for a compressed core names its stub.
 function artifact.prefix(records: string, cores: {string:string},
                          selected_configuration?: integer,
                          packing?: artifact.Packing): string?, string
@@ -535,10 +530,10 @@ function artifact.program(prefix: string, database: string): string?, string
   return layout.closed(trailer_magic, prefix .. database, #prefix, sha256), ""
 end
 
---- A host program: `core` at offset 0, zero-filled to the core alignment,
---- a manifest naming it as the one entry (a raw core), then `database`, the
---- digest and a trailer whose magic says host. It runs only where that core does. On the core for wasm it is a wasm
---- module with `database` in its memory ([`wasm_program.program`]), which has no trailer.
+--- Builds and returns a host program: `core` at offset 0, zero-filled to the core alignment, a manifest naming it as
+--- the single raw core entry, then `database`, the digest and a trailer with the host magic. It runs only where
+--- `core` runs. For the wasm core, this returns a wasm module with `database` in its memory
+--- ([`wasm_program.program`]) and no trailer.
 function artifact.host_program(core: raw_store.Core, database: string): string?, string
   if not artifact.launched(core.target_id) then
     return wasm_program.program(core.bytes, database)
@@ -546,18 +541,15 @@ function artifact.host_program(core: raw_store.Core, database: string): string?,
   return layout.host_program(core, database, sha256)
 end
 
---- The database the artifact of `size` bytes carries, a portable
---- program's or a host program's alike, taken by its range: `read`
---- returns `length` bytes of the artifact from `offset` (0 for its
---- first), and is asked for the trailer, the head of the manifest and
---- the database, never for the launcher or a core. The trailer's fields
---- are checked against each other and against the file: the version and
---- lengths this writer uses, a manifest where it says, a database that
---- starts right behind that manifest, runs to the digest ahead of the
---- trailer and begins with SQLite's header. An artifact of another version is refused by name,
---- such as the version 2 a release before this one wrote. The digest is not
---- checked, as that takes every byte ([`artifact.intact`]). A `read` that
---- returns fewer bytes than it was asked for is refused too.
+--- Returns the database carried by a portable or host artifact of `size` bytes, or nil and an error message. `read`
+--- returns `length` bytes of the artifact starting at `offset` (0 for the first byte). This function calls `read`
+--- only for the trailer, the head of the manifest and the database, never for the launcher or a core.
+---
+--- Checks the trailer's fields against each other and against the file: the version and lengths must match this
+--- writer, a manifest must lie at the stated offset, and the database must start right after that manifest, run to
+--- the digest before the trailer and begin with SQLite's header. Refuses an artifact of another version by name, such
+--- as version 2. Does not check the digest, because that reads every byte ([`artifact.intact`]). Also refuses a
+--- `read` that returns fewer bytes than requested.
 function artifact.database_in(size: integer, read: function(offset: integer, length: integer): string?): artifact.Carried?, string
   if size < digest_length + trailer_length then
     return nil, "too short for an artifact trailer"
@@ -585,8 +577,7 @@ function artifact.database_in(size: integer, read: function(offset: integer, len
       database_length ~= size - trailer_length - digest_length - database_offset then
     return nil, "the artifact trailer's ranges do not fit the file"
   end
-  -- Its magic, then its version, its length and where it says the
-  -- database starts.
+  -- The manifest head: magic, version, length and the database start offset.
   local manifest_head = read(manifest_offset, 24)
   if manifest_head == nil or #manifest_head ~= 24 or manifest_head:sub(1, 8) ~= manifest_magic then
     return nil, "the artifact has no manifest where its trailer says"
@@ -605,9 +596,8 @@ function artifact.database_in(size: integer, read: function(offset: integer, len
   return { database = database, offset = database_offset, host = magic == host_trailer_magic }, ""
 end
 
---- The database an artifact carries and everything ahead of it
---- ([`artifact.database_in`], over `bytes`), so a new database can be put
---- in its place (`rejoin`).
+--- Returns the database carried by `bytes` and everything before it ([`artifact.database_in`]), so `rejoin` can put a
+--- new database in its place. Returns nil and an error message on failure.
 function artifact.split(bytes: string): artifact.Split?, string
   local carried, trouble = artifact.database_in(#bytes, function(offset: integer, length: integer): string?
     return bytes:sub(offset + 1, offset + length)
@@ -620,12 +610,12 @@ function artifact.split(bytes: string): artifact.Split?, string
   }, ""
 end
 
---- What [`artifact.split`] gives of `bytes`, once the digest ahead of the
---- trailer is found to be that of every byte before it: the launcher, each
---- core and stub, those of other systems and a kept prefix too, the
---- manifest and the database. Who copies a program or reports what is in it
---- starts here, since a start checks only the core it runs. The digest shows
---- damage, not intent: whoever can change the file can write its digest too.
+--- Splits `bytes` with [`artifact.split`] and verifies that the digest before the trailer matches every preceding
+--- byte: the launcher, each core and stub (including other systems and any kept prefix), the manifest and the
+--- database. Returns nil and an error message if splitting fails or the digest does not match.
+---
+--- Callers that copy a program or inspect its contents start here, because program startup checks only the core it
+--- runs. The digest detects damage, not tampering: anyone who can modify the file can also rewrite its digest.
 function artifact.intact(bytes: string): artifact.Split?, string
   local parts, trouble = artifact.split(bytes)
   if parts == nil then return nil, trouble end
@@ -654,27 +644,21 @@ local record Range
   digest: string
 end
 
---- What of `head`, an artifact's bytes ahead of its database (`split`),
---- a verdict's key holds. It is `head` itself, unless a core its
---- manifest names carries debug information (internal.build.core_image), which is
---- keyed by its image instead. Then it is `head` with each raw core with
---- debug information stood for by its image's digest ([`core_image.digest`]),
---- every other core by `b` and the digest of the core it decodes to (so a
---- compressed core is keyed as the raw one is, and not by its frame), and
---- each decoder stub by `s` and its digest.
+--- Returns the representation of `head` (an artifact's bytes before its database, from `split`) used in a verdict's
+--- key. Returns `head` unchanged unless a core in its manifest carries debug information (internal.build.core_image),
+--- which is keyed by its image instead.
 ---
---- The fields that say where the ranges lie and what their bytes hash to
---- are left out where they name exactly what is there: the manifest's
---- offsets, stored lengths, digests and prefix length, and a launcher
---- arm's `cosmic_offset`, `cosmic_block`, `cosmic_stored`, `cosmic_length`,
---- `cosmic_sha256` and `cosmic_stub_*` fields. Which bytes a launcher
---- extracts, and whether they are the ones its manifest names, is then the
---- image it runs, whatever its debug information weighs. The key does not
---- decode a frame: it takes the manifest's word that its core is the one the
---- digest names, which the launcher checks when it runs. The padding between
---- the ranges is held to zeros, and the comment that pads the launcher is left
---- out. A head that is not so, in any part, or whose stored range does not
---- hash to its stored digest, is keyed whole.
+--- In that case, replaces each raw core with debug information by its image's digest ([`core_image.digest`]), every
+--- other core by `b` and the digest of the core it decodes to (so a compressed core is keyed like the raw core, not
+--- by its frame), and each decoder stub by `s` and its digest.
+---
+--- Omits the fields that record range locations and byte hashes when they match what is present: the manifest's
+--- offsets, stored lengths, digests and prefix length, and a launcher arm's `cosmic_offset`, `cosmic_block`,
+--- `cosmic_stored`, `cosmic_length`, `cosmic_sha256` and `cosmic_stub_*` fields. Which bytes a launcher extracts, and
+--- whether they match its manifest, then depends only on the image it runs, regardless of debug information size.
+--- Does not decode frames: it trusts the manifest's digest for the core, which the launcher checks when it runs.
+--- Padding between ranges must be zeros, and the comment that pads the launcher is omitted. If any check fails, or a
+--- stored range does not hash to its stored digest, returns `head` whole.
 function artifact.keyed_head(head: string): string
   if #head < manifest_length then return head end
   local manifest_offset = #head - manifest_length
@@ -712,8 +696,8 @@ function artifact.keyed_head(head: string): string
         offset > manifest_offset - stored_length then
       return head
     end
-    -- A raw entry stores what it is: its two pairs must agree, or the
-    -- `digest` keyed below would be one nothing checks.
+    -- A raw entry is stored uncompressed, so its stored and decoded length and digest must match; otherwise nothing
+    -- would check the `digest` keyed below.
     if codec == codec_raw and (stored_length ~= length or stored_digest ~= digest) then
       return head
     end
@@ -773,16 +757,16 @@ function artifact.keyed_head(head: string): string
         shell:sub(found + #text)
     end
   end
-  -- The comment that pads the launcher to its fixed length (`launcher`)
-  -- is as long as those fields' digits leave it.
+  -- The comment that pads `launcher` to its fixed length varies in length with the digit counts of the omitted
+  -- fields.
   shell = shell:gsub("\n# *\n$", "\n#\n")
   return table.concat({ "cosmic-head-image-v2\0", shell, "\0",
     head:sub(manifest_at, manifest_at + 15), string.pack(">I4I4", count, size),
     table.concat(entries), head:sub(at, #head) })
 end
 
---- The name a system is chosen by (`--arch`): its `uname` system lowercased,
---- with Darwin as macos, and its machine, as in linux-x86_64 or macos-arm64.
+--- Returns the system name used by `--arch`: the lowercased `uname` system (with Darwin as macos) and machine, as in
+--- linux-x86_64 or macos-arm64.
 local function system_name(uname_os: string, uname_arch: string): string
   local name = if uname_os == "Darwin" then "macos" else uname_os:lower() end
   return name .. "-" .. uname_arch
@@ -801,14 +785,14 @@ local record Entry
   digest: string
 end
 
---- A manifest, read back: its entries, and the prefix length it encodes
---- (which is #head but for a kept prefix, which lacks its host core's range).
+--- A manifest, read back: its entries and the prefix length it encodes (which equals #head except for a kept prefix,
+--- which lacks its host core's range).
 local record Manifest
   entries: {Entry}
   prefix_length: integer
 end
 
---- The manifest that ends `head`.
+--- Reads and returns the manifest at the end of `head`, or nil and an error message on failure.
 local function entries_of(head: string): Manifest?, string
   if #head < manifest_length then return nil, "too short for a manifest" end
   local manifest_at = #head - manifest_length + 1
@@ -869,7 +853,7 @@ local function arms_of(shell: string): {Arm}
   return arms
 end
 
---- The arm of `arms` that names the core of `target_id` and `configuration_id`.
+--- Returns the arm in `arms` for `target_id` and `configuration_id`, or nil if none matches.
 local function arm_for(arms: {Arm}, target_id: integer, configuration_id: integer): Arm?
   for _, arm in ipairs(arms) do
     if arm.target_id == target_id and arm.configuration_id == configuration_id then return arm end
@@ -877,7 +861,7 @@ local function arm_for(arms: {Arm}, target_id: integer, configuration_id: intege
   return nil
 end
 
---- The entry of `entries` of `kind` for the core of `target_id` and `configuration_id`.
+--- Returns the entry in `entries` with `kind`, `target_id` and `configuration_id`, or nil if none matches.
 local function entry_for(entries: {Entry}, kind: integer, target_id: integer, configuration_id: integer): Entry?
   for _, entry in ipairs(entries) do
     if entry.kind == kind and entry.target_id == target_id and entry.configuration_id == configuration_id then
@@ -887,10 +871,9 @@ local function entry_for(entries: {Entry}, kind: integer, target_id: integer, co
   return nil
 end
 
---- Whether `prefix`, an artifact's bytes ahead of its database
---- ([`artifact.trusted_prefix`]), holds a placeholder
---- ([`artifact.placeholder`]) for the core of some target a launcher starts:
---- the tool it is of was booted for the host's core alone.
+--- Returns true if `prefix` (an artifact's bytes before its database, from [`artifact.trusted_prefix`]) holds a
+--- placeholder ([`artifact.placeholder`]) for any target core that a launcher starts. This means the tool was booted
+--- with only the host core.
 function artifact.host_only(prefix: string): boolean
   if prefix:find(placeholder_head, 1, true) == nil then return false end
   local manifest, _ = entries_of(prefix)
@@ -904,8 +887,8 @@ function artifact.host_only(prefix: string): boolean
   return false
 end
 
---- The systems a portable `prefix` (what [`artifact.trusted_prefix`] gives, or
---- the head of a portable program) has an arm for, by [`artifact.core_of`]'s names.
+--- Returns the system names (as accepted by [`artifact.core_of`]) that a portable `prefix` (from
+--- [`artifact.trusted_prefix`] or the head of a portable program) has a launcher arm for.
 function artifact.systems(prefix: string): {string}
   local names: mut {string} = {}
   for _, arm in ipairs(arms_of(prefix:sub(1, shell_length))) do
@@ -914,13 +897,12 @@ function artifact.systems(prefix: string): {string}
   return names
 end
 
---- The core of the system `name` ([`artifact.systems`]) that a portable
---- `prefix` carries, decoded and checked against the digest its manifest names,
---- as a [`raw_store.Core`] for [`artifact.host_program`]. `decode` expands a
---- zstd frame to `length` bytes (the caller passes it, as it passes
---- [`artifact.Packing`]'s `compress`, so that this module needs no library
---- module). A prefix that holds a placeholder for that core
---- ([`artifact.placeholder`]) has no core to give, and says so.
+--- Returns the core for system `name` ([`artifact.systems`]) carried by a portable `prefix`, decoded and verified
+--- against its manifest digest, as a [`raw_store.Core`] for [`artifact.host_program`]. Returns nil and an error
+--- message on failure, including when `prefix` holds a placeholder ([`artifact.placeholder`]) for that core.
+---
+--- `decode` expands a zstd frame to `length` bytes. The caller passes `decode`, just like [`artifact.Packing`]'s
+--- `compress`, so this module needs no library module.
 function artifact.core_of(prefix: string, name: string,
                           decode: function(frame: string, length: integer): string?, string): raw_store.Core?, string
   if #prefix < manifest_length + shell_length then
@@ -971,9 +953,8 @@ function artifact.core_of(prefix: string, name: string,
   return nil, "the prefix's manifest has no core for " .. name
 end
 
---- The artifact `split` read `parts` from, with `database` in place of
---- its own: the same head, and a new digest and a trailer of the same
---- kind.
+--- Rebuilds an artifact from `parts` (from `split`) with `database` in place of the original database, keeping the
+--- same head and trailer kind with a new digest. Returns nil and an error message on failure.
 function artifact.rejoin(parts: artifact.Split, database: string): string?, string
   if database:sub(1, #sqlite_header) ~= sqlite_header then
     return nil, "the new database has no SQLite header"
@@ -982,16 +963,15 @@ function artifact.rejoin(parts: artifact.Split, database: string): string?, stri
     parts.head .. database, #parts.head, sha256), ""
 end
 
---- The system ([`artifact.systems`]) whose launcher arm names the core of
---- `target_id` and `configuration_id`, in `prefix` (a portable prefix, or a
---- kept one), or nil.
+--- Returns the system name ([`artifact.systems`]) whose launcher arm in `prefix` (a portable or kept prefix) names
+--- the core for `target_id` and `configuration_id`, or nil if none matches.
 function artifact.system_of(prefix: string, target_id: integer, configuration_id: integer): string?
   local arm = arm_for(arms_of(prefix:sub(1, shell_length)), target_id, configuration_id)
   return if arm ~= nil then arm.name else nil end
 end
 
---- The core, kept prefix and database of a host program's bytes, each
---- checked against the digest its manifest names.
+--- Returns the core, kept prefix and database from a host program's `bytes`, each verified against its manifest
+--- digest. Returns nil and an error message on failure.
 function artifact.host_parts(bytes: string): artifact.HostParts?, string
   local parts, trouble = artifact.split(bytes)
   if parts == nil then return nil, trouble end
@@ -1048,12 +1028,12 @@ function artifact.host_parts(bytes: string): artifact.HostParts?, string
   }, ""
 end
 
---- The host program of the portable program `bytes` for the system `name`
---- ([`artifact.systems`]): that system's core, decoded by `decode` as for
---- [`artifact.core_of`], at offset 0 and run by the kernel with no launcher.
---- It keeps the portable prefix too, less that core's stored range (the
---- core is there raw already), so that [`artifact.portable_of`] can add the
---- launcher back; a wasm module keeps nothing.
+--- Returns a host program built from the portable program `bytes` for system `name` ([`artifact.systems`]), or nil
+--- and an error message on failure. The host program places that system's core, decoded by `decode` as in
+--- [`artifact.core_of`], at offset 0 so the kernel runs it without a launcher.
+---
+--- It also keeps the portable prefix without that core's stored range (because the raw core is already present), so
+--- [`artifact.portable_of`] can add the launcher back. A wasm module keeps no prefix.
 function artifact.host_of(bytes: string, name: string,
                           decode: function(frame: string, length: integer): string?, string): string?, string
   local parts, trouble = artifact.split(bytes)
@@ -1073,8 +1053,8 @@ function artifact.host_of(bytes: string, name: string,
   return layout.host_program(core, parts.database, sha256, kept)
 end
 
---- The manifest of a host program's kept prefix `blob`, and the entry of
---- the core it cut out (the "hole"), which must be `core`, the one it runs.
+--- Returns the manifest of a host program's kept prefix `blob` and the entry for the core that was cut out (the
+--- "hole"), which must match `core`. Returns nil, nil and an error message on failure.
 local function hole_of(blob: string, core: raw_store.Core): Manifest?, Entry?, string
   local manifest, entries_trouble = entries_of(blob)
   if manifest == nil then return nil, nil, "its kept prefix: " .. entries_trouble end
@@ -1090,7 +1070,7 @@ local function hole_of(blob: string, core: raw_store.Core): Manifest?, Entry?, s
   return manifest, hole, ""
 end
 
---- What a host program's kept prefix gives back (`restore`).
+--- Result of restoring a portable prefix from a host program's kept prefix (`restore`).
 local record Restored
   prefix: string
   identical: boolean
@@ -1144,7 +1124,7 @@ local function restore(bytes: string, compress: function(string): string?, strin
     local arm = arm_for(arms, entry.target_id, entry.configuration_id)
     return arm ~= nil and wanted[arm.name] == true
   end
-  -- The host core as its range stored it, where the copy carries it.
+  -- Re-encode the host core as its range stored it, if the copy carries it.
   local frame = host.core.bytes
   if hole.codec == codec_zstd and kept_core(hole) then
     local framed, why = compress(host.core.bytes)
@@ -1201,12 +1181,12 @@ local function restore(bytes: string, compress: function(string): string?, strin
   return { prefix = prefix, identical = false, database = host.database }, ""
 end
 
---- The portable program a host program made by [`artifact.host_of`] came
---- from: its kept prefix with the host core put back, `compress`ed as
---- [`artifact.Packing`]'s is where the kept manifest stores it compressed.
---- With `cores`, the systems ([`artifact.systems`]) whose cores to carry: each
---- other is a placeholder ([`artifact.placeholder`]), and the launcher is
---- written anew.
+--- Rebuilds the portable program from a host program `bytes` created by [`artifact.host_of`], restoring the host core
+--- into its kept prefix (compressed with `compress`, as in [`artifact.Packing`], if the kept manifest stores it
+--- compressed). Returns nil and an error message on failure.
+---
+--- If `cores` is given, only those systems ([`artifact.systems`]) carry their cores; every other system gets a
+--- placeholder ([`artifact.placeholder`]), and the launcher is written anew.
 function artifact.portable_of(bytes: string, compress: function(string): string?, string,
                               cores?: {string}): artifact.Portable?, string
   local restored, trouble = restore(bytes, compress, cores)
@@ -1216,19 +1196,17 @@ function artifact.portable_of(bytes: string, compress: function(string): string?
   return { bytes = program, identical = restored.identical }, ""
 end
 
---- The portable prefix a host program that `pack` wrote keeps
---- ([`artifact.host_of`]), with its host core put back as
---- [`artifact.portable_of`] puts it: what a program made portable from
---- `bytes` starts with.
+--- Returns the portable prefix restored from a host program `bytes` written by `pack` ([`artifact.host_of`]), with
+--- its host core put back as in [`artifact.portable_of`]. Returns nil and an error message on failure.
 function artifact.kept_prefix(bytes: string, compress: function(string): string?, string): string?, string
   local restored, trouble = restore(bytes, compress)
   if restored == nil then return nil, trouble end
   return restored.prefix, ""
 end
 
---- The prefix a portable program is made of: the one startup retained, or,
---- for a host program that keeps one ([`artifact.host_of`]), that kept
---- prefix with its host core put back ([`artifact.kept_prefix`]).
+--- Returns the prefix for building a portable program: the prefix retained at startup, or, for a host program with a
+--- kept prefix ([`artifact.host_of`]), that prefix with its host core restored ([`artifact.kept_prefix`]). Returns
+--- nil and an error message on failure.
 function artifact.portable_prefix(compress: function(string): string?, string): string?, string
   local prefix, trouble = artifact.trusted_prefix()
   if prefix ~= nil then return prefix, "" end
@@ -1239,8 +1217,8 @@ function artifact.portable_prefix(compress: function(string): string?, string): 
   return kept, ""
 end
 
---- The launcher and cores of a program's bytes, portable or host, in
---- manifest order, for a person to read.
+--- Returns the launcher and cores of a portable or host program `bytes` in manifest order, for display to a reader.
+--- Returns nil and an error message on failure.
 function artifact.parts(bytes: string): {artifact.Part}?, string
   local split, trouble = artifact.split(bytes)
   if split == nil then return nil, trouble end

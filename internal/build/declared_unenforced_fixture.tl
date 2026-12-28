@@ -1,7 +1,6 @@
---- What internal/build/declared_unenforced_test.tl and
---- internal/build/declared_sandboxed_test.tl share: a suite of two tests, and the
---- runs of `cosmic test` on it that key each verdict by what its test
---- declares. Test support.
+--- Shared fixture for internal/build/declared_unenforced_test.tl and internal/build/declared_sandboxed_test.tl: a
+--- suite of two tests, and `cosmic test` runs on that suite that key each verdict by what its test declares. Test
+--- support.
 
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
@@ -16,9 +15,8 @@ local record declared_unenforced_fixture
   end
 end
 
---- Writes a checkout of the suite at `root`: a test that reads a declared
---- directory, and one that reads a declared variable and finds one it
---- does not declare unset, though the run has it.
+--- Writes a checkout of the suite at `root`: a test that reads a declared directory, and a test that reads a declared
+--- variable and finds an undeclared variable unset even though the run has it.
 function declared_unenforced_fixture.checkout(root: string)
   assert(Fs.mkdirs(root .. "/suite/data"))
   assert(Fs.write(root .. "/suite/data/f", "one\n"))
@@ -56,10 +54,9 @@ end
 ]]))
 end
 
---- The environment an unenforced run of the suite is started with, its
---- shared cache at `cache`: unsandboxed, keyed by declarations, with
---- a variable no test declares, and the run's own TMPDIR, which a
---- worker's is not.
+--- Returns the environment for an unenforced run of the suite with its shared cache at `cache`. The run is
+--- unsandboxed and keyed by declarations, with a variable no test declares and the run's own TMPDIR (which differs
+--- from a worker's TMPDIR).
 function declared_unenforced_fixture.environment(cache: string): mut {string:string}
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = cache
@@ -70,14 +67,13 @@ function declared_unenforced_fixture.environment(cache: string): mut {string:str
   return env
 end
 
---- Runs `cosmic test` on `root`, returning its exit status and what it
---- printed, which must say it started.
+--- Runs `cosmic test` in `root` and returns its exit status and output. The output must show that the run started.
 function declared_unenforced_fixture.run(root: string, output: string, env: {string:string}): declared_unenforced_fixture.Run
   local ran = nested_test_fixture.run({}, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
   return { code = ran.result.code or -1, text = ran.text }
 end
 
---- A run that must pass and say `wanted`.
+--- Runs the fixture, asserts that it passes and its output contains `wanted`, and returns the output.
 function declared_unenforced_fixture.says(root: string, output: string, env: {string:string}, wanted: string): string
   local ran = declared_unenforced_fixture.run(root, output, env)
   local code, text = ran.code, ran.text

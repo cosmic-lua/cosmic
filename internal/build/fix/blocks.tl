@@ -1,36 +1,36 @@
---- How deep each token of a parsed source sits in blocks: the layer of the Teal formatter that says where a line
---- begins, between [`internal.build.fix.roles`] (the part each token plays on its line) and [`internal.build.fix.layout`] (which
---- writes the lines).
+--- Computes the block depth of each token in a parsed source. This layer of the Teal formatter determines where a
+--- line begins, between [`internal.build.fix.roles`] (the part each token plays on its line) and
+--- [`internal.build.fix.layout`] (which writes the lines).
 ---
 --- A body is indented one level past the construct that opens it: the statements of a block, the members of a
---- `record`, `interface` or `class`, the values of an `enum`. The words that end a body are not in it: the `end`,
---- `else`, `elseif` and `until` that close a block, and the `end` of a record, stand level with the construct. The statements of a chunk are at level
---- 0. A function written in an expression opens a body as a statement does, so `f(function() ... end)` indents its
---- body one level past the line `f` begins; where that line is a continuation of a statement is the layout of
---- continuation lines, which is not laid out here.
+--- `record`, `interface` or `class`, and the values of an `enum`. The words that end a body are not in it: the `end`,
+--- `else`, `elseif` and `until` that close a block, and the `end` of a record, stand level with the construct. The
+--- statements of a chunk are at level 0. A function written in an expression opens a body as a statement does, so
+--- `f(function() ... end)` indents its body one level past the line `f` begins. If that line is a continuation of a
+--- statement, continuation-line layout handles it elsewhere.
 ---
---- The words that close a body also say how a comment before one is moved: [`Blocks.Levels.anchors`]. The tokens
---- that begin a line by the structure alone, whatever the source did with them, are [`Blocks.Levels.starts`].
+--- The words that close a body also determine how a comment before the closer is moved ([`Blocks.Levels.anchors`]).
+--- The tokens that begin a line by structure alone, regardless of the source layout, are in [`Blocks.Levels.starts`].
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Nodes = require("internal.build.fix.nodes")
 
 local record Blocks
   record Levels
-    --- The level of a line that begins with each token, by the index [`Lexer.Tokens`] numbers them with: the
-    --- number of bodies the token is in.
+    --- The level of a line beginning with each token, indexed as in [`Lexer.Tokens`]: the number of bodies the token
+    --- is in.
     depths: {integer}
-    --- For the token that closes a body, the token a comment before the closer is moved with: the first token of
-    --- the body's last statement, member or value, or, where it has none, the first token of the statement or
-    --- member that holds the body (the `function` of a function written in an expression, which is laid out from
-    --- the line it is written on), or 0 for the end of a chunk with no statement. Nil for any other token.
+    --- For a token that closes a body, the token a comment before the closer is moved with. This is the first token
+    --- of the body's last statement, member or value. If the body is empty, it is the first token of the statement or
+    --- member that holds the body (the `function` of a function written in an expression, which is laid out from the
+    --- line it is written on), or 0 for the end of a chunk with no statement. Nil for any other token.
     anchors: {integer: integer}
-    --- The tokens that begin a line whatever the source did: the first token of a statement, member or value, and
-    --- each token that closes a body (those with an anchor).
+    --- The tokens that begin a line regardless of the source layout: the first token of a statement, member or value,
+    --- and each token that closes a body (those with an anchor).
     starts: {integer: boolean}
   end
 
-  --- The levels of the tokens of the tree `listed` holds, a parse without errors.
+  --- Returns the block levels for the tokens in `listed` (a parse without errors).
   of: function(listed: Nodes.Listed): Levels
 end
 
@@ -59,8 +59,8 @@ function Blocks.of(listed: Nodes.Listed): Blocks.Levels
     end
   end
 
-  -- By place in the list: the token the body of a node is measured by where it has no statement, that of the statement
-  -- or member that holds it.
+  -- Indexed by position in `listed.nodes`: the token a node's body uses when it has no statement (the token of the
+  -- statement or member that holds it).
   local owners: mut {integer} = {}
   for at, node in ipairs(listed.nodes) do
     local up = listed.parents[at] or 0

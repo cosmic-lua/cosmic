@@ -1,16 +1,16 @@
---- One wait for what a test can only look at: a file another process writes, or a field another task sets. What
---- can wake its waiter (a child's end, a descriptor, a notifier) needs no such looks. A module of its own, so that
---- a test keyed by what it loads takes in this alone. Test support.
+--- Polling wait for conditions a test can only observe by checking: a file another process writes, or a field another
+--- task sets. Conditions that can wake a waiter (a child exiting, a descriptor, a notifier) do not need polling. Kept
+--- in its own module so a test keyed by what it loads depends only on this. Test support.
 
 local Clock = require("cosmic.clock")
 
 local record await_fixture end
 
---- Waits until `holds` returns true, looking again every `every_ns` (10 ms by default), and raises "gave up
---- waiting for `what`" once `limit_ns` have passed without it. The default, 8 seconds, is under the 10 a test has
---- by default, so that the failure says what was waited for; a wait for a program to start needs more. In a task the
---- other tasks of its run go on meanwhile. `what` is what is waited for, as the failure names it; a function is
---- called for it then, to say what was seen. `every_ns` is the time between two looks.
+--- Waits until `holds` returns true, checking every `every_ns` (10 ms by default). Raises "gave up waiting for
+--- `what`" if `limit_ns` passes first. The default limit of 8 seconds is under the 10 seconds a test has by default,
+--- so the failure names what was waited for. Waiting for a program to start needs a longer limit. Inside a task,
+--- other tasks continue to run while waiting. `what` names what is waited for in the failure message. If `what` is a
+--- function, it is called on timeout to report what was seen. `every_ns` is the interval between checks.
 function await_fixture.await(what: string | function(): string, holds: function(): boolean, limit_ns?: integer,
                              every_ns?: integer)
   local deadline = Clock.monotonic_ns() + (limit_ns or Clock.seconds(8))

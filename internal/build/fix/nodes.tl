@@ -1,8 +1,8 @@
---- The nodes of a parsed source in one list, for the layers of the Teal formatter that read the tree
+--- Holds the nodes of a parsed source in one list for the Teal formatter layers that read the tree
 --- ([`internal.build.fix.roles`], [`internal.build.fix.blocks`], [`internal.build.fix.continuation`] and
---- [`internal.build.fix.breaks`]): the tree is walked once ([`Ast.children`]) and each layer reads the list.
+--- [`internal.build.fix.breaks`]). The tree is walked once ([`Ast.children`]), and each layer reads the list.
 ---
---- The list is breadth first: a node comes after its parent, and the children of a node are neighbours, in source order.
+--- The list is breadth-first: each node comes after its parent, and a node's children are adjacent in source order.
 local Ast = require("lang.ast")
 
 local record Nodes
@@ -10,19 +10,19 @@ local record Nodes
     chunk: Ast.Chunk
     --- The nodes, the chunk first.
     nodes: {Ast.Node}
-    --- For each node, the place of its parent in `nodes`: 0 for the chunk.
+    --- The index of each node's parent in `nodes`, or 0 for the chunk.
     parents: {integer}
-    --- For each node, its children. Nodes with none share one empty list.
+    --- The children of each node. Nodes without children share one empty list.
     kids: {{Ast.Node}}
-    --- For each node, the place its first child has in `nodes`, or would have: child `k` is at `firsts[at] + k - 1`.
+    --- The index of each node's first child in `nodes` (or where it would be). Child `k` is at `firsts[at] + k - 1`.
     firsts: {integer}
   end
 
-  --- The nodes of `chunk`.
+  --- Returns the nodes of `chunk`.
   of: function(chunk: Ast.Chunk): Listed
 end
 
---- The children of a node that has none.
+--- Empty child list shared by nodes without children.
 local NONE <const>: {Ast.Node} = {}
 
 function Nodes.of(chunk: Ast.Chunk): Nodes.Listed

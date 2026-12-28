@@ -1,7 +1,6 @@
---- What the tests of a sealed program (cosmic/child_policy_database_test.tl
---- and cosmic/child_policy_database_sandboxed_test.tl) share: a database
---- sealed by [`Store.seal`] whose main is a fixture module of the test's, and
---- the reading of what that program prints.
+--- Test support shared by cosmic/child_policy_database_test.tl and cosmic/child_policy_database_sandboxed_test.tl for
+--- testing a sealed program. Builds a database sealed by [`Store.seal`] whose main is a test fixture module, and
+--- parses what that program prints.
 
 local Compiled = require("internal.cosmic.compiled")
 local Sqlite = require("cosmic.sqlite")
@@ -15,10 +14,9 @@ local function text(value: string): Sqlite.Value
   return { text = value }
 end
 
---- What the sealed program says of itself: its `main`, the context it
---- runs in, whether a module outside the sealed set loads, whether the
---- file named by its first argument (this program's own) reads, and the
---- command that starts it again.
+--- Source of the sealed program. It prints its `main`, the context it runs in, whether a module outside the sealed
+--- set loads, whether the file named by its first argument (this program's own) can be read, and the command that
+--- starts it again.
 local MAIN <const> = [==[
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -151,15 +149,15 @@ return function(args)
 end
 ]==]
 
---- `chunk`'s bytecode, with what a stripped dump drops.
+--- Returns `chunk`'s unstripped bytecode.
 local function dumped(chunk: function(...: any): any...): string
   return (string.dump(chunk, false))
 end
 
 local attached: boolean = false
 
---- Attaches a database holding `fixture.main`, which requires two modules
---- of the binary, once; a fixture module is never in the binary.
+--- Attaches a database holding `fixture.main` once (a fixture module is never in the binary). `fixture.main` requires
+--- two modules of the binary.
 local function attach(tmp: string)
   if attached == true then return end
   local path = tmp .. "/fixture.db"
@@ -187,8 +185,8 @@ local function attach(tmp: string)
   attached = true
 end
 
---- The program sealed at `path`: the closure of `fixture.main`. `tmp`
---- is the test's directory. Returns the names of the modules it holds.
+--- Seals the closure of `fixture.main` into a program at `path`, using `tmp` as the test's directory. Returns the
+--- names of the modules it holds.
 function child_policy_database_fixture.seal(tmp: string, path: string): {string}
   attach(tmp)
   local names = Store.closure({ "fixture.main" })
@@ -196,8 +194,9 @@ function child_policy_database_fixture.seal(tmp: string, path: string): {string}
   return names
 end
 
---- A program of a test's own, sealed as `client.db` in `tmp` with the modules it requires, for this program's core to
---- run; its path. `source` is Lua and returns the program's main, which the test worker's hooks for declared types leave as it is.
+--- Seals a test's own program as `client.db` in `tmp`, with the modules in `requires`, for this program's core to
+--- run. Returns the path to `client.db`. `source` is Lua code that returns the program's main. The test worker's
+--- hooks for declared types leave it as it is.
 function child_policy_database_fixture.seal_client(tmp: string, name: string, source: string, requires: {string}): string
   local path = tmp .. "/client.db"
   assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = name,
@@ -205,16 +204,15 @@ function child_policy_database_fixture.seal_client(tmp: string, name: string, so
   return path
 end
 
---- The core to start bare: what [`Proc.relaunch`] starts, which a module
---- that calls this requires (`relaunch`), so its absence is a defect.
---- Returns the core's path.
+--- Returns the path of the core to start bare (what [`Proc.relaunch`] starts). A module that calls this requires
+--- `relaunch`, so its absence is a defect and raises an error.
 function child_policy_database_fixture.core_path(): string
   local relaunch, trouble = Proc.relaunch()
   if relaunch == nil then error("no core to start bare: " .. tostring(trouble), 2) end
   return relaunch.argv[1]!
 end
 
---- The program's output as the lines `name<TAB>value` it prints.
+--- Parses `name<TAB>value` lines from `output` and returns a table mapping each name to its value.
 function child_policy_database_fixture.fields(output: string): {string:string}
   local out: mut {string:string} = {}
   for line in output:gmatch("([^\n]*)\n") do

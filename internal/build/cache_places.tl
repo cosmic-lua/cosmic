@@ -1,25 +1,27 @@
---- Where cosmic keeps what it can make or fetch again, and how `cosmic cache clean` ([`cmd.cosmic.cache`]) removes it.
+--- Where cosmic keeps what it can make or fetch again, and how `cosmic cache clean` ([`cmd.cosmic.cache`]) removes
+--- it.
 ---
---- There are two kinds of place. A build directory ([`internal.build.paths`]) is one project's. A shared cache is a
---- directory of `$XDG_CACHE_HOME/cosmic` (`~/.cache/cosmic`) that every project uses, one of the names in `shared`.
+--- There are two kinds of place. A build directory ([`internal.build.paths`]) belongs to one project. A shared cache
+--- is a directory under `$XDG_CACHE_HOME/cosmic` (`~/.cache/cosmic`) that every project uses, with a name in
+--- `shared`.
 ---
---- A place is removed only when each of these holds:
+--- A place is removed only when all of these hold:
 ---
---- - It has a name that cosmic gives, one in `shared` or a build directory's SHA-256 in the base the resolver
----   names, and it holds what cosmic keeps there and nothing else. The name alone proves nothing: a
----   program can keep its own files under it ([`Fs.cache_dir`] is public), and `$XDG_CACHE_HOME/cosmic` can be a
----   checkout with a `vendor/`.
---- - It is a directory of this user's, not a link. So is the directory it is in, which no one else can write, and
----   the one above lets no one else put another in its place.
---- - It holds no path that is someone's own: one that a variable names (`COSMIC_ZIG_CACHE`), the project, the
----   working directory, or a mounted file system.
+--- - It has a name that cosmic assigns (one in `shared`, or a build directory's SHA-256 in the base the resolver
+---   names) and holds only what cosmic keeps there. The name alone proves nothing: a program can keep its own files
+---   under it ([`Fs.cache_dir`] is public), and `$XDG_CACHE_HOME/cosmic` can be a checkout with a `vendor/`.
+--- - It is a directory owned by this user, not a link. Its parent directory is also a directory owned by this user,
+---   not a link, and not writable by anyone else, and the directory above that lets no one else replace the parent.
+--- - It holds no claimed path: a path named by a variable (`COSMIC_ZIG_CACHE`), the project, the working directory,
+---   or a mounted file system.
 --- - No other run holds the rebuild lock ([`internal.build.rebuild_lock`]) of a build directory
 ---   ([`cache_places.busy`]): a run that builds, tests or boots uses the shared caches too.
---- - Where it is a build directory, no run recorded a use of it since it was listed: such a run is about to work in it,
+--- - If it is a build directory, no run recorded a use of it since it was listed: such a run is about to work in it,
 ---   and may take no lock.
 ---
 --- Every place is renamed aside before the first is removed, so a run that starts meanwhile finds all of a place or
---- none, and makes its own. A removal that was cut short leaves the renamed directory, which is listed and which the next one takes.
+--- none of it, and makes its own. An interrupted removal leaves the renamed directory, which is listed and removed by
+--- the next removal.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -35,41 +37,41 @@ local holders = require("internal.cosmic.holders")
 local record cache_places
   --- What `clean` does with a place.
   enum Rule
-    --- It goes unless the line names others.
+    --- Removed unless the command line names other places.
     "removed"
-    --- It goes only when the line names it.
+    --- Removed only when the command line names it.
     "named"
     --- It stays.
     "kept"
   end
 
-  --- One place that is there.
+  --- One cache place that exists.
   record Place
     --- The word that names it to `clean`.
     name: string
     path: string
     rule: Rule
-    --- Why it stays, or goes only when named; "" for one that goes.
+    --- Why the place is kept or removed only when named, or "" if it is removed by default.
     why: string
-    --- The files to say by themselves, each under `path`: a build directory's databases.
+    --- Files under `path` to list individually: a build directory's databases.
     files: {string}
-    --- The record of use of each build directory of the place when it was listed ([`use_of`]), by its path.
+    --- Maps each build directory path in the place to its record of use when listed ([`use_of`]).
     uses: {string:string}
   end
 
   --- What `list` found.
   record Found
     places: {Place}
-    --- Why the project's build directory cannot be told (`COSMIC_BUILD_HOME` is not absolute, or others can write
-    --- it), or "".
+    --- Why the project's build directory cannot be determined (`COSMIC_BUILD_HOME` is not absolute, or others can
+    --- write it), or "".
     trouble: string
   end
 
-  --- What came of removing places.
+  --- The result of removing places.
   record Removal
     --- The directories removed.
     removed: mut {string}
-    --- What stayed that was to go, a line each.
+    --- Places that could not be removed, one line each.
     troubles: mut {string}
   end
 end
@@ -78,9 +80,9 @@ local type Found = cache_places.Found
 local type Place = cache_places.Place
 local type Removal = cache_places.Removal
 
---- A shared cache: its directory's name, the variable that moves it, and what cosmic keeps in it, as patterns of the
---- names of files and of directories. An entry that matches none, nor one of `passing`, tells that the directory is
---- another program's, or is one too.
+--- A shared cache: its directory name, the environment variable that moves it, and filename and directory-name
+--- patterns for what cosmic keeps in it. An entry that matches none of these patterns and none in `passing` indicates
+--- the directory belongs to another program, or is shared with one.
 local record Shared
   name: string
   variable?: string
@@ -88,8 +90,8 @@ local record Shared
   dirs: {string}
 end
 
---- The names of what a run keeps in any cache while it writes, of what a pass over it set aside to remove
---- ([`internal.build.retire`]), and the records of when a cache was last swept.
+--- Patterns for temporary entries a run keeps in any cache while writing, entries set aside for removal
+--- ([`internal.build.retire`]), and records of when a cache was last swept.
 local passing <const>: {string} = {
   "^%.scratch", "%.writing%.%d", "^%.repair%-owner", "^%.stub%.", "^%.core%.", "^%.entry%-", "^%.cosmic%-",
   "^%.verified", "^%.retired$", "^%.swept$", "%.pruning%-%d+$",
@@ -101,9 +103,9 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- Every shared cache, by the module that writes it: [`internal.build.launcher`] (`cores`),
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
---- [`internal.build.vendor`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
---- A new one is added here, or to `kept`, which [`internal.build.tree_checks.readers`]' `cache_names` holds the tree to.
---- A database has SQLite's files and copies that were set aside beside it.
+--- [`internal.build.vendor`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`). Add any new shared cache here
+--- or to `kept`; [`internal.build.tree_checks.readers`]' `cache_names` enforces this. A database has SQLite's files
+--- and copies that were set aside beside it.
 local shared: {Shared} = {
   { name = "cores", variable = "COSMIC_PORTABLE_CACHE", files = { "^core%-[%x%-]+$" }, dirs = {} },
   { name = "build", variable = "COSMIC_BUILD_CACHE", dirs = {},
@@ -115,7 +117,8 @@ local shared: {Shared} = {
   { name = "zig", files = { "^%d+%.%d+%.%d+%-.*%-%x+%.used$" }, dirs = { "^%d+%.%d+%.%d+%-.*%-%x+$" } },
   { name = "zig-global", variable = "COSMIC_ZIG_GLOBAL_CACHE", files = {}, dirs = zig_dirs },
   { name = "zig-project", variable = "COSMIC_ZIG_CACHE", files = {}, dirs = zig_dirs },
-  -- Downloads, by the names vendor/*/PIN give them (internal/build/cache_places_test.tl holds this to them).
+  -- Downloads, by the names vendor/*/PIN give them (internal/build/cache_places_test.tl checks this list against
+  -- them).
   { name = "vendor", dirs = { "^git%-%x+$" }, files = { "%.tar%.%w+$", "%.tgz$", "%.zip$", "^LICENSE$", "^LICENSE%-MIT$",
     "^certdata%.txt$", "^onecrl%.json$", "^onecrl%.chain$", "^CaseFolding%.txt$", "^DerivedGeneralCategory%.txt$",
     "^Scripts%.txt$", "^urltestdata%.json$" } },
@@ -124,30 +127,30 @@ local shared: {Shared} = {
   { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 
---- The caches that `clean` leaves, each with why: no run makes again what they hold.
+--- The caches that `clean` leaves in place, with the reason for each: no run can recreate what they hold.
 local kept: {{ name: string, why: string }} = {
   { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
   { name = "starts", why = "it holds the files of the sandboxes that run now" },
   { name = "evals", why = "it holds the results of evals, which nothing makes again" },
 }
 
---- What a directory set aside to be removed has after its name, before the process's id.
+--- The suffix appended to a directory set aside for removal, before the process ID.
 local ASIDE <const> = retire.ASIDE
 
---- Whether `name` is `base` set aside by a removal, this process's or one cut short.
+--- Returns true if `name` is `base` set aside by a removal, either this process's or an interrupted one.
 local function is_aside(name: string, base: string): boolean
   return name:sub(1, #base + #ASIDE) == base .. ASIDE and name:find("^%d+$", #base + #ASIDE + 1) ~= nil
 end
 
---- Whether there is anything at `path`, a link itself and not what it leads to.
+--- Returns true if anything exists at `path`, without following a symlink at `path`.
 local function there(path: string): boolean
   local st, _ = sys.lstat(path)
   return st ~= nil
 end
 
---- Whether `path` names a build directory: a SHA-256 in lower-case hex, that holds a build's lock, record of use or
---- databases. `COSMIC_BUILD_HOME` may name a directory that holds other things too. One set `aside` was that, and its
---- removal may have taken those files first.
+--- Returns true if `path` names a build directory: a lower-case hex SHA-256 name holding a build's lock, record of
+--- use, or databases. `COSMIC_BUILD_HOME` may name a directory that holds other things too. When `aside` is true,
+--- only the name is checked because an interrupted removal may have removed those files first.
 local function is_tree(path: string, aside: boolean): boolean
   local name = Fs.basename(path)
   if #name ~= 64 or name:find("^[0-9a-f]+$") == nil then return false end
@@ -156,7 +159,7 @@ local function is_tree(path: string, aside: boolean): boolean
   return there(layout.lock) or there(layout.used) or there(layout.working) or there(layout.projection)
 end
 
---- What the absolute `path` is once every link in it is followed. The part that is not there is as it is written.
+--- Returns the absolute `path` with every symlink resolved. Any trailing part that does not exist is kept as written.
 local function resolved(path: string): string
   local at, rest = narrow.lexical(path), ""
   while at ~= "/" do
@@ -167,8 +170,8 @@ local function resolved(path: string): string
   return narrow.lexical(path)
 end
 
---- The base that build directories are in, as [`internal.build.paths`] finds it, and the one of a run with no
---- `COSMIC_BUILD_HOME`; each once, and only one that is there.
+--- Returns the existing base directories that hold build directories: the one [`internal.build.paths`] finds and the
+--- default used when `COSMIC_BUILD_HOME` is unset, each listed at most once.
 local function bases(environment: {string:string}): {string}
   local out: mut {string} = {}
   local given = environment["COSMIC_BUILD_HOME"] or ""
@@ -181,7 +184,8 @@ local function bases(environment: {string:string}): {string}
   return out
 end
 
---- The build directories in `base`, each by its path, less `own`, and those a removal cut short left aside.
+--- Returns the paths of the build directories in `base`, excluding `own` and including directories left aside by an
+--- interrupted removal.
 local function trees(base: string, own?: string): {string}
   local out: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -198,15 +202,15 @@ local function trees(base: string, own?: string): {string}
   return out
 end
 
---- What tells one record of use of the build directory at `path` ([`internal.build.paths`]' `prepare` writes a new file
---- for each) from the next; "" where there is none.
+--- Returns a token that distinguishes one record of use of the build directory at `path` from the next
+--- ([`internal.build.paths`]' `prepare` writes a new file for each), or "" if none exists.
 local function use_of(path: string): string
   local st, _ = sys.lstat(build_paths.under(path).used)
   if st == nil then return "" end
   return ("%d %d %d"):format(st.ino, st.mtime, st.mtime_ns)
 end
 
---- Whether a removal of `path` that was cut short left part of it aside.
+--- Returns true if an interrupted removal of `path` left part of it set aside.
 local function has_aside(path: string): boolean
   local name = Fs.basename(path)
   local entries, _ = Fs.list(Fs.dirname(path))
@@ -216,8 +220,8 @@ local function has_aside(path: string): boolean
   return false
 end
 
---- Why the directory at `path` is not known to be the cache `one`, or "": it holds an entry that cosmic does not keep
---- there, or cannot be read.
+--- Returns why the directory at `path` is not recognized as cache `one`, or "". A directory is unrecognized if it
+--- cannot be read or holds an entry that cosmic does not keep there.
 local function unrecognized(path: string, one: Shared): string
   local entries, trouble = Fs.list(path)
   if entries == nil then return "it cannot be read (" .. tostring(trouble) .. ")" end
@@ -237,7 +241,7 @@ local function unrecognized(path: string, one: Shared): string
   return ""
 end
 
---- The mount points of this process, from Linux's /proc; none elsewhere.
+--- Returns this process's mount points from Linux's /proc, or an empty list on other systems.
 local function mounts(): {string}
   local out: mut {string} = {}
   local text, _ = Fs.read("/proc/self/mountinfo")
@@ -252,8 +256,8 @@ local function mounts(): {string}
   return out
 end
 
---- Why the place at `path` is not to be removed, or "": it is, or holds, a path that is someone's own. `own` is the
---- variable that may name `path` itself, "" for none.
+--- Returns why the place at `path` must not be removed, or "" if it is unclaimed. A place is claimed if it is, or
+--- holds, a path that is someone's own. `own` is the variable that may name `path` itself, or "" if none.
 local function claimed(path: string, root: string, environment: {string:string}, own: string): string
   local real = resolved(path)
   local function holds(at: string): boolean
@@ -283,7 +287,7 @@ local function claimed(path: string, root: string, environment: {string:string},
   return ""
 end
 
---- Where the shared cache `one` is with no variable to move it.
+--- Returns the default path of shared cache `one` when no environment variable moves it.
 local function shared_path(one: Shared, environment: {string:string}): string?
   if one.name == "cores" then
     local host, _ = sys.uname()
@@ -293,9 +297,10 @@ local function shared_path(one: Shared, environment: {string:string}): string?
   return named
 end
 
---- The launcher's cache of cores for a start where neither `$XDG_CACHE_HOME` nor `$HOME` is an absolute path, as
---- [`internal.build.launcher`] names it: in `$TMPDIR`, or in /tmp. Nil where that is no directory of this user's,
---- which the launcher would refuse, or where `$COSMIC_PORTABLE_CACHE` names it, which is listed as that.
+--- Returns the launcher's fallback cache of cores (in `$TMPDIR` or /tmp) used when neither `$XDG_CACHE_HOME` nor
+--- `$HOME` is an absolute path, as [`internal.build.launcher`] names it. Returns nil if that path is not a directory
+--- owned by this user (which the launcher would refuse) or if `$COSMIC_PORTABLE_CACHE` names it (which is listed
+--- under that name).
 local function temp_cores(environment: {string:string}): string?
   local given = environment["TMPDIR"] or ""
   local parent = if given:sub(1, 1) == "/" then given:gsub("/+$", "") else "/tmp" end
@@ -307,8 +312,8 @@ local function temp_cores(environment: {string:string}): string?
   return path
 end
 
---- The places that are there, for the project at `root`: its build directory, the shared caches, then what `clean`
---- leaves unless told. `environment` is this process's own where nil.
+--- Returns the existing cache places for the project at `root`: its build directory, the shared caches, and what
+--- `clean` leaves unless told. `environment` defaults to this process's environment.
 function cache_places.list(root: string, environment?: {string:string}): Found
   local variables = environment or Env.all()
   local out: mut {Place} = {}
@@ -365,7 +370,7 @@ function cache_places.list(root: string, environment?: {string:string}): Found
   return { places = out, trouble = trouble }
 end
 
---- The bytes of the files at `path`, a directory's whole tree or one file; a link is not followed.
+--- Returns the total size in bytes of `path`, whether a single file or a directory tree, without following symlinks.
 local function bytes_at(path: string): integer
   local st, _ = sys.lstat(path)
   if st == nil then return 0 end
@@ -379,8 +384,8 @@ local function bytes_at(path: string): integer
   return total
 end
 
---- The bytes `place` holds, with what a removal cut short left of it. `trees` counts the other projects' build
---- directories alone, not the `own` one.
+--- Returns the total size in bytes of `place`, including anything left aside by an interrupted removal. For `trees`,
+--- counts only other projects' build directories, excluding `own`.
 function cache_places.size(place: Place, root: string, environment?: {string:string}): integer
   local paths: {string} = { place.path }
   if place.name == "trees" then
@@ -401,9 +406,9 @@ function cache_places.size(place: Place, root: string, environment?: {string:str
   return total
 end
 
---- Why nothing is to be removed now, a line for each build directory: another run holds its rebuild lock, or that
---- cannot be told. They are those of the base `COSMIC_BUILD_HOME` names and those of the user's cache. One with no
---- lock file has had no run.
+--- Returns one line for each build directory that prevents removal now, either because another run holds its rebuild
+--- lock or because the lock state cannot be determined. Checks build directories under `COSMIC_BUILD_HOME` and under
+--- the user's cache. A build directory with no lock file has had no run.
 function cache_places.busy(environment?: {string:string}): {string}
   local out: mut {string} = {}
   for _, base in ipairs(bases(environment or Env.all())) do
@@ -421,8 +426,9 @@ function cache_places.busy(environment?: {string:string}): {string}
   return out
 end
 
---- Why nothing in the directory `parent` is to be removed, or "": it is a link or no directory, it is another user's,
---- another user can write it, or one can put another directory in its place.
+--- Returns why nothing in `parent` may be removed, or "" if it is safe. It is unsafe if `parent` is a link or not a
+--- directory, another user owns it, another user can write to it, or another user can put another directory in its
+--- place.
 local function unsafe_parent(parent: string): string
   local st, trouble = sys.lstat(parent)
   if st == nil then return parent .. ": " .. trouble end
@@ -436,14 +442,15 @@ local function unsafe_parent(parent: string): string
   end
   local above, above_trouble = sys.stat(Fs.dirname(parent))
   if above == nil then return Fs.dirname(parent) .. ": " .. above_trouble end
-  -- In a sticky directory (0x200) no one else can rename or remove this user's.
+  -- In a sticky directory (0x200), no one else can rename or remove this user's entries.
   if (above.uid ~= me and above.uid ~= 0) or ((above.mode & 0x12) ~= 0 and (above.mode & 0x200) == 0) then
     return Fs.dirname(parent) .. ": other users can write it, so what is in " .. parent .. " stays (`chmod go-w` it)"
   end
   return ""
 end
 
---- Why the entry at `path` is not one to remove, or "": it is a link or no directory, or another user's.
+--- Returns why the entry at `path` may not be removed, or "" if it is safe. It is unsafe if `path` is a link or not a
+--- directory, or another user owns it.
 local function unsafe(path: string): string
   local st, trouble = sys.lstat(path)
   if st == nil then return path .. ": " .. trouble end
@@ -452,8 +459,8 @@ local function unsafe(path: string): string
   return ""
 end
 
---- Removes what a removal of `path` set aside, this one's or one cut short. Whether there was any and all of it
---- went; what stayed goes to `into`.
+--- Removes entries set aside for `path` by this removal or by an interrupted one. Returns true if any existed and all
+--- were removed. Records what stayed in `into`.
 local function sweep(path: string, into: Removal): boolean
   local parent, name = Fs.dirname(path), Fs.basename(path)
   local swept, whole = false, true
@@ -473,13 +480,14 @@ local function sweep(path: string, into: Removal): boolean
   return swept and whole
 end
 
---- Renames the directory at `path` aside. Whether what is aside now is to be swept; why not goes to `into`. One that
---- is already gone, as another `clean` may have it, is no trouble.
+--- Renames the directory at `path` aside. Returns true if what is set aside can be swept; otherwise returns false and
+--- records the reason in `into`. A directory that is already gone (because another `clean` may have taken it) is not
+--- an error.
 local function set_aside(path: string, into: Removal): boolean
   local why = unsafe_parent(Fs.dirname(path))
   if why == "" and there(path) then why = unsafe(path) end
   if why == "" and there(path) then
-    -- A free name: a process of the same id, in another container, may have left one.
+    -- Find a free name: a process with the same ID in another container may have left an entry.
     local id = sys.getpid()
     while there(path .. ASIDE .. tostring(id)) do
       id = id + 1
@@ -491,14 +499,16 @@ local function set_aside(path: string, into: Removal): boolean
   return why == ""
 end
 
---- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. One that a live process
---- is seen to run from or have open stays; the caller asked for the removal, so one of which that cannot be told goes.
---- One whose record of use is no longer `use`, what it was when listed, stays too. That is read under the lock a run
---- records its use under ([`internal.build.paths`]' `gate`), so a run that records it later finds the directory gone and
---- makes a new one. One that recorded it before the listing and waits for the rebuild lock makes a new one once the wait
---- ends ([`rebuild_lock.take`]). One that recorded it before and takes no lock has had the directory open since before
---- it did ([`internal.build.paths`]' `enter`) and keeps it so until it enters another or ends
---- ([`internal.build.work`]' `open`), so it is among the live processes, which are asked for after the listing.
+--- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. A directory that a live
+--- process is running from or has open stays. Because the caller asked for the removal, the directory is removed if
+--- live processes cannot be determined. A directory also stays if its use record differs from `use` (its value when
+--- listed). That record is read under the same lock that a run uses to record its use ([`internal.build.paths`]'
+--- `gate`), so a run that records use later finds the directory gone and creates a new one. A run that recorded use
+--- before the listing and waits for the rebuild lock creates a new directory once the wait ends
+--- ([`rebuild_lock.take`]). A run that recorded use before the listing and takes no lock has had the directory open
+--- since before recording use ([`internal.build.paths`]' `enter`) and keeps it open until it enters another directory
+--- or ends ([`internal.build.work`]' `open`). It therefore appears among the live processes, which are checked after
+--- the listing.
 local function set_tree_aside(path: string, use: string, asker: host_holders.Asker, into: Removal): boolean
   local parent = Fs.dirname(path)
   local why = unsafe_parent(parent)
@@ -508,7 +518,7 @@ local function set_tree_aside(path: string, use: string, asker: host_holders.Ask
     into.troubles[#into.troubles + 1] = why
     return false
   end
-  -- Only what an earlier removal left has no lock to take.
+  -- If `path` is absent, there is no lock to take; only entries left by an earlier removal remain.
   if not present then return true end
   local held = host_holders.held(asker)
   local pid = if held ~= nil then holders.holder_of(path, held) else nil end
@@ -541,7 +551,8 @@ local function set_tree_aside(path: string, use: string, asker: host_holders.Ask
   return moved
 end
 
---- Removes `places`, of [`cache_places.list`] for `root`, in turn. One that its rule keeps is a trouble.
+--- Removes each entry in `places` (from [`cache_places.list`] for `root`) in turn. A place whose rule keeps it is
+--- recorded as a trouble.
 function cache_places.clean(places: {Place}, root: string, environment?: {string:string}): Removal
   local variables = environment or Env.all()
   local into: Removal = { removed = {}, troubles = {} }
@@ -571,7 +582,7 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
   return into
 end
 
---- The words `clean` takes, whether or not the place is there.
+--- Returns the place names that `clean` accepts, whether or not each place exists.
 function cache_places.names(): {string}
   local out: mut {string} = { "tree", "trees" }
   for _, one in ipairs(shared) do
@@ -580,7 +591,7 @@ function cache_places.names(): {string}
   return out
 end
 
---- Every name that a module of cosmic may give [`Fs.cache_dir`].
+--- Returns every cache name that a cosmic module may pass to [`Fs.cache_dir`].
 function cache_places.known(): {string}
   local out: mut {string} = { "trees" }
   for _, one in ipairs(shared) do

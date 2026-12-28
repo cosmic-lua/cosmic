@@ -1,18 +1,13 @@
---- Work done in copies of this process, each on a processor of its own:
---- what a build with many sources to parse or modules to compile makes
---- them in ([`internal.build.shared_compiles`]'s `fan` and `fan_parses`, which say
---- what a copy does), and a boot the build's own modules ([`internal.build.seed`]'s `ahead`).
+--- Runs work in forked copies of this process, each on its own processor. Builds with many sources to parse or
+--- modules to compile use this ([`internal.build.shared_compiles`]'s `fan` and `fan_parses`, which define what each
+--- copy does), as does a boot compiling the build's own modules ([`internal.build.seed`]'s `ahead`).
 ---
---- [`fanout.run`] forks the process `copies` times and runs `work` in
---- each copy, which then ends with [`sys.exit`]: it closes nothing, so a
---- handle the process held when it forked, a database's among them, is
---- never written by a copy, and a copy that uses a connection the process
---- opened raises ([`Sqlite.disown`]). What a copy has to say it leaves in a file
---- of its own. Where the process cannot be forked (another thread
---- running, which on macOS the C library may have started itself; a
---- signal guard open) no copy runs, and the caller does the work itself,
---- as it does that of a copy still running after [`fanout.patience_ns`],
---- which is ended.
+--- [`fanout.run`] forks the process `copies` times and runs `work` in each copy. Each copy exits with [`sys.exit`]
+--- without closing handles, so a copy never writes to handles the parent held when it forked, including database
+--- handles. A copy that uses a connection the parent opened raises ([`Sqlite.disown`]). Each copy leaves its results
+--- in a file of its own. If the process cannot be forked (another thread is running, which on macOS the C library may
+--- have started itself, or a signal guard is open), no copy runs and the caller does the work itself. If a copy is
+--- still running after [`fanout.patience_ns`], it is killed and the caller does its work instead.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -22,34 +17,29 @@ local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 
 local record fanout
-  --- The fewest pieces of work a copy is forked for: a copy repeats what
-  --- the pieces share, which a caller with a few is quicker without.
+  --- The minimum number of work items required per forked copy. Each copy repeats work shared across items, so a
+  --- caller with few items is faster without forking.
   mut least: integer
-  --- The most copies, whatever the processors.
+  --- The maximum number of copies, regardless of processor count.
   mut most: integer
-  --- Text taken for /proc/meminfo's in place of asking the host what
-  --- memory it has, for a test: what a host has free is not a test's to
-  --- depend on.
+  --- Override text for /proc/meminfo, used in tests so they do not depend on the host's free memory.
   mut meminfo: string?
-  --- Text taken for /proc/self/cgroup's, for a test, in place of the
-  --- process's own: the control groups whose memory limits bound it.
-  --- Where only [`fanout.meminfo`] is given, no control group is read.
+  --- Override text for /proc/self/cgroup, used in tests to specify the control groups whose memory limits bound the
+  --- process. If only [`fanout.meminfo`] is set, no control group is read.
   mut cgroup: string?
   --- Where the control group file systems are mounted: /sys/fs/cgroup,
   --- or a test's own tree of them.
   mut cgroup_root: string
-  --- How long the copies of one [`fanout.run`] are waited for. The
-  --- 1200 compiles of cosmic's own tree take one process under a minute
-  --- on a four-core host ([`internal.build.shared_compiles`]'s `fan`), so a copy
-  --- still running after this has hung, and waiting on would hold the
-  --- build for good.
+  --- The maximum time to wait for the copies of one [`fanout.run`]. The 1200 compiles of cosmic's own tree take one
+  --- process under a minute on a four-core host ([`internal.build.shared_compiles`]'s `fan`), so a copy still running
+  --- after this has hung and waiting longer would hold the build indefinitely.
   mut patience_ns: integer
-  --- How many copies of every [`fanout.run`] of this process ended well: what a test reads to know that copies did the
-  --- work, where the process doing it alone would give the same.
+  --- The total number of copies across every [`fanout.run`] of this process that ended normally. Tests read this to
+  --- verify that copies did the work when running in-process would produce the same result.
   mut ended_well: integer
 
-  --- What [`fanout.run`] returns: whether each copy ended well, by its
-  --- number, and how many were ended for running past `patience_ns`.
+  --- Result of [`fanout.run`]: whether each copy ended normally (keyed by copy number) and how many copies were
+  --- killed for running past `patience_ns`.
   record Ran
     ended: {integer:boolean}
     late: integer
@@ -62,25 +52,21 @@ fanout.patience_ns = 15 * 60 * 1000000000
 fanout.ended_well = 0
 fanout.cgroup_root = "/sys/fs/cgroup"
 
---- The most copies COSMIC_COMPILE_COPIES asks for: a count, `0` or `1`
---- for none, so a build compiles in the one process as it did; `most`
---- where it is unset or no count.
+--- Returns the maximum number of copies requested by COSMIC_COMPILE_COPIES: a count, with `0` or `1` disabling
+--- forking so the build compiles in one process. Returns `most` if unset or not a valid count.
 local function asked(): integer
   local count = math.tointeger(tonumber(Env.get("COSMIC_COMPILE_COPIES") or ""))
   if count == nil or count < 0 then return fanout.most end
   return count
 end
 
---- The most copies where the host does not say what memory it has
---- available (neither /proc/meminfo nor the kernel answers): four of a
---- build's largest, 768 MB each, are 3 GB, which a host with 4 GB has.
+--- The maximum number of copies when the host does not report available memory (neither /proc/meminfo nor the kernel
+--- reports it): four of a build's largest copies, 768 MB each, take 3 GB, which fits on a 4 GB host.
 local unmeasured <const> = 4
 
---- The memory the host says is available, in bytes, nil where it does not
---- say: /proc/meminfo's MemAvailable on Linux, the kernel's estimate, or,
---- where the file is not there (a sandbox's own /proc), what
---- [`sys.memory_available`] returns, as it does on macOS; and what
---- [`fanout.meminfo`] says in place of either.
+--- Returns the memory the host reports as available, in bytes, or nil if unavailable. Uses [`fanout.meminfo`] if set;
+--- otherwise reads /proc/meminfo's MemAvailable (the kernel's estimate) on Linux, or falls back to
+--- [`sys.memory_available`] when that file is missing (such as in a sandbox's /proc or on macOS).
 local function host_available(): integer?
   local text = fanout.meminfo
   if text == nil then
@@ -96,15 +82,14 @@ local function host_available(): integer?
   return kilobytes * 1024
 end
 
---- The integer a control group file holds, nil where there is no such
---- file or it holds none ("max", which is no limit).
+--- Returns the integer stored in a control group file, or nil if the file is missing or holds no integer (such as
+--- "max", meaning no limit).
 local function cgroup_integer(path: string): integer?
   local text, _ = Fs.read(path)
   return math.tointeger(tonumber((text or ""):match("^%s*(%d+)")))
 end
 
---- The bytes of `key` in a control group's memory.stat, 0 where it does
---- not say.
+--- Returns the byte count for `key` in a control group's memory.stat, or 0 if absent.
 local function cgroup_stat(dir: string, key: string): integer
   local text, _ = Fs.read(dir .. "/memory.stat")
   return math.tointeger(tonumber(("\n" .. (text or "")):match("\n" .. key .. " (%d+)"))) or 0
@@ -114,15 +99,11 @@ end
 --- the largest page-aligned 64-bit count.
 local unlimited <const> = 1 << 60
 
---- What one control group directory has room for under its memory
---- limit, nil where it sets none: the limit less what its processes use,
---- where page cache they could give back (inactive files) is not counted
---- as used. A v2 group says it in memory.max, memory.current and
---- inactive_file; a v1 group in memory.limit_in_bytes,
---- memory.usage_in_bytes and total_inactive_file. A v2 group's
---- memory.high, where it is below memory.max, is the limit: past it the
---- kernel throttles the group with reclaim stalls, so copies made to
---- fill memory.max thrash.
+--- Returns the available memory under a control group directory's limit, or nil if it sets no limit. This is the
+--- limit minus what its processes use, excluding reclaimable page cache (inactive files). A v2 group reports these in
+--- memory.max, memory.current and inactive_file; a v1 group uses memory.limit_in_bytes, memory.usage_in_bytes and
+--- total_inactive_file. For a v2 group, memory.high is used as the limit when it is below memory.max, because past
+--- memory.high the kernel throttles the group with reclaim stalls and copies sized to memory.max thrash.
 local function cgroup_room(dir: string, v2: boolean): integer?
   local limit = cgroup_integer(dir .. (if v2 then "/memory.max" else "/memory.limit_in_bytes" end))
   if v2 then
@@ -136,17 +117,15 @@ local function cgroup_room(dir: string, v2: boolean): integer?
   return math.max(0, limit - live)
 end
 
---- The least room any control group of this process has, from its own
---- group up to the root of each hierarchy, nil where none limits its
---- memory: a container's limit is one a host's MemAvailable does not
---- see, and a build that forks past it is killed or freezes the
---- container. /proc/self/cgroup names the groups: "0::/path" in v2,
---- "N:memory:/path" in v1, under [`fanout.cgroup_root`]. A group whose
---- directory is not there (one outside a container's view) is passed by.
+--- Returns the smallest available memory across this process's control groups, from its own group up to the root of
+--- each hierarchy, or nil if none limits memory. A host's MemAvailable does not reflect a container's limit, and
+--- forking past that limit kills the build or freezes the container. /proc/self/cgroup lists the groups ("0::/path"
+--- in v2, "N:memory:/path" in v1) under [`fanout.cgroup_root`]. Groups whose directory is missing (outside a
+--- container's view) are skipped.
 local function cgroup_available(): integer?
   local text = fanout.cgroup
   if text == nil then
-    -- A test that says what meminfo has says all the memory there is.
+    -- A test that sets meminfo specifies all available memory, so ignore control groups.
     if fanout.meminfo ~= nil then return nil end
     local read, _ = Fs.read("/proc/self/cgroup")
     text = read
@@ -156,8 +135,8 @@ local function cgroup_available(): integer?
     local controllers, path = line:match("^%d+:([^:]*):(/.*)$")
     local dir: string? = nil
     if controllers == "" then
-      -- v2 is mounted at the root only where the root says its controllers: a hybrid host mounts it elsewhere,
-      -- with no memory controller, and its v1 line says the limit.
+      -- v2 is mounted at the root only when the root lists its controllers; a hybrid host mounts it elsewhere without
+      -- a memory controller, and its v1 line gives the limit.
       local unified, _ = Fs.status(fanout.cgroup_root .. "/cgroup.controllers")
       if unified ~= nil and unified.exists then dir = fanout.cgroup_root end
     elseif controllers ~= nil then
@@ -178,9 +157,8 @@ local function cgroup_available(): integer?
   return least
 end
 
---- The memory available to this process, in bytes, nil where nothing
---- says: the least of what the host has available and what its control
---- groups have room for.
+--- Returns the memory available to this process, in bytes, or nil if unknown: the smaller of what the host has
+--- available and what its control groups allow.
 local function available(): integer?
   local host = host_available()
   local group = cgroup_available()
@@ -189,20 +167,17 @@ local function available(): integer?
   return math.min(host, group)
 end
 
---- How many copies of `each` bytes the host has room for: `unmeasured`
---- where it does not say what it has.
+--- Returns how many copies of `each` bytes fit in available memory, or `unmeasured` if available memory is unknown.
 local function room(each: integer): integer
   local bytes = available()
   if bytes == nil then return unmeasured end
   return bytes // each
 end
 
---- How many copies do `count` pieces of work on `processors`, each copy
---- holding `each` bytes: none below two, since one copy is no quicker
---- than the process itself; no more than the host has memory for; and no
---- more than COSMIC_COMPILE_COPIES asks for. `bound` stands in for those
---- last two, for a test. `least`, when given, stands in for
---- [`fanout.least`], for pieces each worth a copy of its own.
+--- Returns the number of copies for `count` pieces of work on `processors`, with each copy holding `each` bytes.
+--- Returns 0 if the result is below two, because one copy is no quicker than the process itself. The result is no
+--- more than the host has memory for and no more than COSMIC_COMPILE_COPIES asks for. `bound` replaces those last two
+--- limits, for a test. When given, `least` replaces [`fanout.least`], for pieces each worth a copy of its own.
 function fanout.copies(count: integer, processors: integer, each: integer, bound?: integer, least?: integer): integer
   local wanted = math.min(processors, fanout.most, bound or math.min(asked(), room(each)), count // (least or fanout.least))
   return if wanted < 2 then 0 else wanted end
@@ -211,12 +186,10 @@ end
 --- How long the process waits between two looks at its copies.
 local look_ns <const> = 20 * 1000000
 
---- Runs `work` in `copies` copies of this process, forked after a full
---- collect, each given its number from 1, and waits for them all. A copy ends well where `work` returns; one
---- that raises, that could not be forked, or that was ended did not.
---- `watch`, when given, is called while the copies run, some fifty times
---- a second, and once more when they have all ended: what a copy leaves
---- for the process to read as it goes is read there.
+--- Runs `work` in `copies` forked copies of this process after a full garbage collection, passing each copy its
+--- 1-based number, and waits for all of them. A copy ends normally if `work` returns; a copy that raises, could not
+--- be forked, or was killed does not. When given, `watch` is called about fifty times a second while copies run, and
+--- once more after all copies have ended, to read output that copies leave as they go.
 function fanout.run(copies: integer, work: function(copy: integer), watch?: function()): fanout.Ran
   local pids: mut {integer:integer} = {}
   -- Garbage the process holds when it forks is held in each copy too: collected first, the process and its copies
@@ -246,7 +219,8 @@ function fanout.run(copies: integer, work: function(copy: integer), watch?: func
     for copy = 1, copies do
       local pid = pids[copy]
       if pid ~= nil then
-        -- Looked at before it is ended: a copy that ended in time is told as it ended, however late the look.
+        -- Check status before killing: a copy that finished in time is recorded as finished, however late the check
+        -- runs.
         local status, _ = process.waitpid(pid, true)
         local over = false
         if status ~= nil and status.pid ~= pid and out_of_patience then

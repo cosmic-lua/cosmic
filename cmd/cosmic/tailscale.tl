@@ -325,7 +325,7 @@ local function reached(peer: Tailscale.Peer): string
   return table.concat(how, "; ")
 end
 
---- The columns of `peer`'s line.
+--- Returns the columns of `peer`'s line.
 local function peer_line(status: Tailscale.Status, peer: Tailscale.Peer, state: string): {string}
   local user = status.users[peer.user_id]
   local owner = if #peer.tags > 0 then table.concat(peer.tags, ",")
@@ -356,7 +356,7 @@ local function status_json(status: Tailscale.Status): Json.Value
   return out
 end
 
---- `cosmic tailscale status`.
+--- Runs `cosmic tailscale status`.
 local function show_status(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                            parsed: Flags.Parsed): integer
   if #parsed.words > 0 then
@@ -393,7 +393,7 @@ local function show_status(to: verb.Io, complain: function(line: string), ts: Ta
   return if wrote ~= bare.ok or running then wrote else bare.failed end
 end
 
---- `cosmic tailscale whois <address>`.
+--- Runs `cosmic tailscale whois <address>`.
 local function show_whois(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                           parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
@@ -476,7 +476,7 @@ local record Output
   mode: integer
 end
 
---- `cosmic tailscale cert [domain]`.
+--- Runs `cosmic tailscale cert [domain]`.
 local function write_cert(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                           parsed: Flags.Parsed): integer
   if #parsed.words > 1 then
@@ -552,7 +552,7 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
       return bare.undone
     end
   end
-  -- The key first, then the chain, where both go to standard output.
+  -- The key first, then the chain, if both go to standard output.
   for _, file in ipairs(files) do
     if file.path == "-" and not bare.delivered(complain, to.out(file.data)) then
       return bare.undone
@@ -561,13 +561,13 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
   return bare.ok
 end
 
---- `cosmic tailscale ping <address>`.
+--- Runs `cosmic tailscale ping <address>`.
 local function show_ping(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                          parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
     return refuse(complain, ("ping takes one address, not %d"):format(#parsed.words), "ping")
   end
-  -- The option's choices, which Flags.parse holds it to, are KINDS' keys.
+  -- Flags.parse restricts `--kind` to the keys of KINDS.
   local kind = assert(KINDS[parsed.values["--kind"] or "disco"], "--kind takes only its choices")
   local address, unknown = address_of(ts, assert(parsed.words[1]))
   if address == nil then
@@ -648,7 +648,7 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
   return bare.written(complain, to.out(aligned(lines)))
 end
 
---- `file send <file|-> <target>`.
+--- Runs `file send <file|-> <target>`.
 local function file_send(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                          parsed: Flags.Parsed): integer
   if #parsed.words ~= 2 then
@@ -741,7 +741,7 @@ local function numbered(name: string, n: integer): string
   return stem .. " (" .. tostring(n) .. ")" .. extension
 end
 
---- `file get <dir>`.
+--- Runs `file get <dir>`.
 local function file_get(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                         parsed: Flags.Parsed): integer
   if #parsed.words ~= 1 then
@@ -753,7 +753,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
     complain(dir .. ": not a directory")
     return bare.refused
   end
-  -- One of the option's choices, which Flags.parse holds it to.
+  -- Flags.parse restricts `--conflict` to its choices.
   local conflict = parsed.values["--conflict"] or "skip"
   local files: {Tailscale.WaitingFile}
   while true do
@@ -765,7 +765,7 @@ local function file_get(to: verb.Io, complain: function(line: string), ts: Tails
     end
     files = got
     if #files > 0 or parsed.set["--wait"] ~= true then break end
-    -- If the daemon responds at once, as one that holds no call does, wait a second before asking again.
+    -- If the daemon responds at once, as a daemon that holds no call does, wait a second before asking again.
     if Clock.monotonic_ns() - asked < 1000000000 then
       local _, _ = Clock.sleep(1000000000)
     end
@@ -845,7 +845,7 @@ local FILE_ACTIONS <const>: {string: function(verb.Io, function(string), Tailsca
   targets = file_targets, send = file_send, list = file_list, get = file_get,
 }
 
---- `cosmic tailscale file <targets|send|list|get> ...`: Taildrop.
+--- Runs `cosmic tailscale file <targets|send|list|get> ...` (Taildrop).
 local function file_action(to: verb.Io, complain: function(line: string), ts: Tailscale.Client,
                            parsed: Line): integer
   return assert(FILE_ACTIONS[parsed.action])(to, complain, ts, parsed.flags)
@@ -888,9 +888,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return assert(SUBCOMMANDS[line.command])(to, complain, ts, parsed)
 end
 
---- `cosmic tailscale <status|whois|cert|ping|file|proxy|...> ...`: returns the exit code, as [`run_read`] says.
---- `argv` is the command line with `tailscale` at slot 1. `io` sets where output goes and which daemon is asked, or
---- uses the process's own when nil.
+--- Runs `cosmic tailscale <status|whois|cert|ping|file|proxy|...> ...` and returns the exit code, as [`run_read`]
+--- says. `argv` is the command line with `tailscale` at slot 1. `io` sets where output goes and which daemon is
+--- asked, or uses the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("tailscale", Verb, argv, function(read: verb_spec.Read): integer
@@ -899,8 +899,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
---- The slot of the program of a `run` or an `exec` in `argv`; nil for none, and for
---- any other subcommand.
+--- Returns the slot of the program in `argv` for a `run` or `exec` subcommand. Returns nil if there is no program or
+--- if the subcommand is anything else.
 function verb.program_slot(argv: {string}): integer?
   local sub = argv[2]
   if sub ~= "run" and sub ~= "exec" then return nil end

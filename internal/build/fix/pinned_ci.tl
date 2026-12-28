@@ -1,14 +1,15 @@
---- The check of `internal/ci/` on the pinned release that a run of `fix` or `check` over the whole of cosmic's own tree starts beside its own.
---- `internal/ci/` is a part of the tree, which the tree's run checks as it does any other, but it runs in every CI job on the
---- release internal/ci/cosmic-driver.pin names, from a copy of `internal/ci/` staged outside the checkout
---- (internal/ci/stage.tl), since the release refuses cosmic's own tree as a project. A change in the tree
---- breaks it there: a stdlib API it uses, or a file of internal/ci/bootstrap-files.txt the release runs standalone. So the run
---- stages `internal/ci/` the same way and runs `check-islands` (internal/ci/islands.tl) on the release, fetched and verified by its digest
---- the first time: it checks the bootstrap's files, and the release's own `check` of the staged `internal/ci/`.
+--- Runs the `internal/ci/` check on the pinned release alongside a full `fix` or `check` of cosmic's own tree. The
+--- tree's own run checks `internal/ci/` like any other directory. However, every CI job runs `internal/ci/` on the
+--- release named in internal/ci/cosmic-driver.pin, using a copy staged outside the checkout (internal/ci/stage.tl)
+--- because that release refuses cosmic's own tree as a project. A tree change can break `internal/ci/` on that
+--- release, such as a stdlib API change or a change to a file in internal/ci/bootstrap-files.txt that the release
+--- runs standalone. This module stages `internal/ci/` the same way and runs `check-islands` (internal/ci/islands.tl)
+--- on the pinned release, fetching and verifying the release by digest on first use. That command checks the
+--- bootstrap files and runs the release's own `check` on the staged `internal/ci/`.
 ---
---- It starts before the tree's own checks and runs beside them, with a build base of its own; [`PinnedCi.finish`] waits
---- for it. `COSMIC_BOOTSTRAP` is left out of the release's environment: it names another host in place of the pin's,
---- which is not the check.
+--- The check starts before the tree's own checks and runs alongside them with its own build base. [`PinnedCi.finish`]
+--- waits for it. `COSMIC_BOOTSTRAP` is omitted from the release's environment because it names another host instead
+--- of the pinned release.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -22,34 +23,35 @@ local sys = require("cosmic.sys")
 local voice = require("internal.build.fix_voice")
 
 local record PinnedCi
-  --- The checks started, each with what it is called in a finding.
+  --- The started checks, with each check's name for findings.
   record Started
     names: mut {string}
     handles: mut {Child.Handle}
-    --- A check that could not start, in words: a finding.
+    --- Findings for checks that could not start.
     refused: mut {string}
     --- The lock on the checkout's own stage, held until the check ends, or nil.
     mut lock?: integer
-    --- A stage of this run's own and the release's build directory for it, both removed when the check ends, or nil.
+    --- A per-run stage and the release's build directory for it, both removed when the check ends, or nil.
     mut scratch?: string
     mut scratch_build?: string
   end
 end
 
---- How long [`PinnedCi.finish`] waits for the check, counted from when it starts to wait, not from the start: the tree's
---- own checks, beside which it runs, take up to 11 minutes cold. A cold fetch of the release and a cold build of `internal/ci/`
---- take well under a minute.
+--- Maximum time [`PinnedCi.finish`] waits for the check, measured from when waiting begins rather than when the check
+--- started. The tree's own checks run alongside it and can take up to 11 minutes cold, while a cold fetch of the
+--- release and a cold build of `internal/ci/` take well under a minute.
 local TIMEOUT_NS <const> = Clock.seconds(600)
 
---- Whether `root`, cosmic's own tree, holds the `internal/ci/` driver this check runs.
+--- Returns true if `root` (cosmic's own tree) contains the `internal/ci/` driver that this check runs.
 function PinnedCi.applies(root: string): boolean
   local driver, _ = Fs.status(root .. "/cmd/ci/main.tl")
   local bootstrap, _ = Fs.status(root .. "/bin/cosmic-bootstrap")
   return driver ~= nil and driver.exists and bootstrap ~= nil and bootstrap.exists
 end
 
---- The build base the pinned release's check of `internal/ci/` uses, made private (a base that others can write is refused), or nil
---- where there is none to name: inside COSMIC_BUILD_HOME where it is set, else in the user's cache.
+--- Returns the build base for the pinned release's check of `internal/ci/`, or nil if there is no directory to put it
+--- in or it cannot be made. A new base is made private (mode 0700). An existing one keeps its mode, which is not
+--- checked here. Places it inside COSMIC_BUILD_HOME if set, otherwise in the user's cache.
 local function pinned_base(env: {string:string}): string?
   local given = env["COSMIC_BUILD_HOME"] or ""
   local parent: string
@@ -72,11 +74,14 @@ local function pinned_base(env: {string:string}): string?
   return base
 end
 
---- Where `root`'s `internal/ci/` is staged beneath `base`: a directory of its own for each checkout, at the same path each run, since
---- the release keys its build directory by its project's path, so a run there builds on the last one's. Two runs of
---- `fix` in one checkout at once would each remove that stage under the other, so the stage's lock file, `.lock`
---- beside it, is held until the check ends: a run that finds it held stages in a fresh directory of its own, whose
---- build starts cold, and removes it when its check ends. The lock fd and that directory go in `started`.
+--- Returns the directory beneath `base` where `root`'s `internal/ci/` is staged. Each checkout gets a fixed path
+--- across runs because the release keys its build directory by project path, letting each run reuse the previous
+--- build.
+---
+--- To prevent two concurrent `fix` runs in the same checkout from deleting each other's stage, a `.lock` file beside
+--- the stage is held until the check ends. If the lock is already held, this run stages in a fresh directory of its
+--- own (starting with a cold build) and removes it when the check ends. Stores the lock fd and that directory in
+--- `started`.
 function PinnedCi.stage_of(root: string, base: string, started: PinnedCi.Started): (string) | (nil, string)
   local stage = base .. "/stage-" .. Hash.hex_sha256(root):sub(1, 16)
   local fd, open_why = sys.open(stage .. ".lock", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
@@ -95,7 +100,7 @@ function PinnedCi.stage_of(root: string, base: string, started: PinnedCi.Started
   return scratch
 end
 
---- Stages the CI driver of `root` at `stage`, made afresh: a copy of `cmd/ci/` and `internal/ci/`.
+--- Stages the CI driver of `root` in a fresh `stage` directory by copying `cmd/ci/` and `internal/ci/`.
 local function staged(root: string, stage: string): (string) | (nil, string)
   local removed, remove_trouble = Fs.remove_tree(stage)
   if not removed then return nil, tostring(remove_trouble) end
@@ -116,9 +121,9 @@ function PinnedCi.start(root: string): PinnedCi.Started
   local name = "`check-islands` on the pinned release (internal/ci/ staged as CI runs it)"
   local env = Env.all()
   env["COSMIC_BOOTSTRAP"] = nil
-  -- Its own build base, apart from this tool's: a second tool finds a database another's writer made unreadable
-  -- (internal/build/writer.tl), answers from empty ones, and fails every link, as the release did when two started together
-  -- on a cold cache (queue run 45922217954).
+  -- Use a build base separate from this tool's. A second tool finds a database made unreadable by another tool's
+  -- writer (internal/build/writer.tl), uses empty databases, and fails every link. This happened in the release when
+  -- two tools started together on a cold cache (queue run 45922217954).
   local base = pinned_base(env)
   if base == nil then
     started.refused[#started.refused + 1] = "internal/ci/: " .. name .. " has no build base: set HOME or XDG_CACHE_HOME"
@@ -133,7 +138,7 @@ function PinnedCi.start(root: string): PinnedCi.Started
     started.refused[#started.refused + 1] = refusal
     return started
   end
-  -- In this process's group, so the interrupt that ends the run ends it too.
+  -- Keep the child in this process group so an interrupt that ends the run also ends the child.
   local handle, why = Child.start({ root .. "/bin/cosmic-bootstrap", stage .. "/cmd/ci/main.tl", "check-islands", root },
     { cwd = stage, env = env, stdout = "capture", stderr = "capture", timeout_ns = Child.FOREVER, process_group = false })
   if handle == nil then
@@ -146,11 +151,11 @@ function PinnedCi.start(root: string): PinnedCi.Started
   return started
 end
 
---- How many lines of a failing check a finding shows; the rest are counted.
+--- Maximum number of output lines from a failing check shown in a finding; remaining lines are counted.
 local SHOWN <const> = 30
 
---- The lines of `text`, a failing check's output, that a finding keeps: what it found, without its progress lines and the
---- links that do not resolve only because the build was refused, the other links last, at most [`SHOWN`] of them.
+--- Returns up to [`SHOWN`] lines from a failing check's output (`text`) for a finding. Drops progress lines and link
+--- errors caused only by a refused build, and places remaining link errors last.
 local function said(text: string): {string}
   local first: mut {string} = {}
   local links: mut {string} = {}
@@ -183,9 +188,10 @@ local function said(text: string): {string}
   return kept
 end
 
---- Waits for the check `started` and answers a finding where it failed, and the line that says it passed and how long
---- the run waited for it here. That wait is what it costs the run: it ran beside the tree's checks, and a time from its
---- start would be mostly those.
+--- Waits for the check `started`. Returns a finding for each part that did not start or that failed, and the line
+--- that says the check was made and how long the run waited for it here. The line is returned after a failure too, so
+--- the caller decides whether to print it. Only this wait is reported, because it is what the check costs the run:
+--- the check ran alongside the tree's checks, so the time from its start would mostly reflect those.
 function PinnedCi.finish(started: PinnedCi.Started): {string}, {string}
   local waiting = Clock.monotonic_ns()
   local findings: mut {string} = {}

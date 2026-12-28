@@ -9,7 +9,7 @@ local record trivia_fixture
     "eof"
   end
 
-  --- One item: its columns of the stream, and what the lexer says of the token or comment it is.
+  --- One item: its stream columns and the lexer's data for the token or comment.
   record Item
     kind: Kind
     token: integer
@@ -17,24 +17,24 @@ local record trivia_fixture
     offset: integer
     y: integer
     x: integer
-    --- The line the item ends on: that of its last byte, or, where the text ends in a line break, the line after.
-    --- It is worked out here: the stream shows it only in the `newlines` of the next item.
+    --- The line the item ends on: the line of its last byte, or the next line if the text ends in a line break.
+    --- Computed here: the stream shows it only in the `newlines` of the next item.
     yend: integer
     newlines: integer
     blank: boolean
     trailing: boolean
   end
 
-  --- A stream with its items one by one, the last the end of the file.
+  --- A stream with its items one by one, ending with the end of the file.
   record Stream
     items: {Item}
     shebang: string?
   end
 
-  --- The stream [`Trivia.of`] makes of `source`, whose tokens are `tokens`.
+  --- Returns the stream [`Trivia.of`] builds from `source` and `tokens`.
   of: function(source: string, tokens: Lexer.Tokens): Stream
 
-  --- `text` with each line break, as the lexer counts them (`\n`, `\r`, `\r\n` or `\n\r`), written `\n`.
+  --- Returns `text` with each line break recognized by the lexer (`\n`, `\r`, `\r\n` or `\n\r`) replaced by `\n`.
   normal_breaks: function(text: string): string
 end
 
@@ -53,7 +53,7 @@ function trivia_fixture.normal_breaks(text: string): string
   end
 end
 
---- How many line breaks `text` holds.
+--- Returns the number of line breaks in `text`.
 local function breaks_in(text: string): integer
   local _, count = trivia_fixture.normal_breaks(text):gsub("\n", "")
   return count

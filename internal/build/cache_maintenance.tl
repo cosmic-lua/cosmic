@@ -22,8 +22,8 @@ local record maintenance
     paths: {string}
     since_ns?: integer
     whole: boolean
-    --- How long a file's trim waits at a lock another connection holds,
-    --- its checkpoint's wait for readers included; ten seconds when nil.
+    --- Wait time for a lock held by another connection during a file's trim, including its checkpoint's wait for
+    --- readers. Defaults to ten seconds.
     lock_wait_ns?: integer
   end
   record File
@@ -86,7 +86,8 @@ local function count(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value}): i
   return row:integer(1), ""
 end
 
---- A column's shape, including hidden/generated columns that table_info omits.
+--- Returns each column's shape for table `name`, including hidden and generated columns that table_info omits.
+--- Returns nil and an error message if the query fails.
 local function columns(db: Sqlite.Handle, name: string): {string}?, string
   local rows, why = db:rows(
     'SELECT name, upper(type), "notnull", coalesce(dflt_value, \'\'), pk, hidden ' ..
@@ -104,8 +105,8 @@ local function columns(db: Sqlite.Handle, name: string): {string}?, string
   return shape, ""
 end
 
---- SQLite interprets our own creation statements once, outside any cache.
---- Recognition needs no second hand-maintained list of column constraints.
+--- SQLite interprets the creation statements once, outside any cache. Recognition needs no second hand-maintained
+--- list of column constraints.
 local record Shape
   columns: {string}
   sql: string

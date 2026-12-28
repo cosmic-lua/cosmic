@@ -1,25 +1,24 @@
---- The parts of `cosmic tailscale` that share one node between commands
---- ([`cmd/cosmic/tailnet.tl`] reads the command line): the unix socket
---- a running proxy also listens at, `run`, which gives a program the
---- proxy's variables, `connect`, a pipe to one port, `forward`, which
---- joins ports of the loopback to ports of the tailnet, and `exec`, which
---- runs a program on another machine.
+--- The parts of `cosmic tailscale` that share one node between commands ([`cmd/cosmic/tailnet.tl`] reads the command
+--- line):
 ---
---- THE SOCKET is `proxy.sock` in the node's state, a directory of its
---- user's alone (0700), so it asks for no password. One process at a
---- time runs a node: whoever listens there runs it, and `run` and
---- `connect` go through that one.
+--- - the unix socket that a running proxy also listens on
+--- - `run`, which gives a program the proxy's variables
+--- - `connect`, a pipe to one port
+--- - `forward`, which connects loopback ports to tailnet ports
+--- - `exec`, which runs a program on another machine
 ---
---- `run` serves a proxy of its own at a port the kernel chose, with a
---- password drawn for that run and given to the program alone, in its
---- environment. What the tailnet does not name goes out by the machine's
---- own network, as a tool given a proxy sends it every connection.
+--- The socket is `proxy.sock` in the node's state directory, which is accessible only to its user (0700), so it asks
+--- for no password. One process at a time runs a node. The process listening on the socket runs the node, and `run`
+--- and `connect` go through that process.
 ---
---- OpenSSH reads no proxy variable, so `run` gives it a configuration
---- file: the user's own, then a `ProxyCommand` that is `connect`, which
---- finds the run's proxy in [`INSIDE`]. ssh keeps the first value it
---- reads, so a `ProxyCommand` or `ProxyJump` of the user's wins (not one
---- under `Match final`, which ssh reads last).
+--- `run` serves its own proxy on a kernel-chosen port, with a password generated for that run and given only to the
+--- program in its environment. Hosts that the tailnet does not name go out over the machine's own network, because a
+--- tool given a proxy sends every connection to that proxy.
+---
+--- OpenSSH does not read proxy variables, so `run` gives it a configuration file with the user's configuration
+--- followed by a `ProxyCommand` that runs `connect`. `connect` finds the run's proxy in [`INSIDE`]. ssh keeps the
+--- first value it reads, so a user's `ProxyCommand` or `ProxyJump` wins (except one under `Match final`, which ssh
+--- reads last).
 
 local Failure = require("cosmic.failure")
 local Child = require("cosmic.child")
@@ -49,7 +48,7 @@ local sys = require("cosmic.sys")
 local pipe = require("internal.build.sandbox_connect")
 
 local record shared
-  --- The node a command is about.
+  --- The node a command uses.
   record Node
     hostname: string
     --- The state's directory; nil for an ephemeral node, which no other
@@ -59,7 +58,7 @@ local record shared
     control_url?: string
     --- The control server's public key; nil to ask it.
     control_key?: Key.Public
-    --- The exit node it reaches the internet through; nil for none.
+    --- The exit node used to reach the internet, or nil for none.
     exit_node?: string
     --- Whether to save the hostname as the default for later commands once the node joins (true when the hostname is
     --- given with the default state).
@@ -72,7 +71,7 @@ local record shared
     host: string
     port: integer
   end
-  --- One command's hold of a node, as [`shared.hold`] makes it.
+  --- A command's hold on a node, returned by [`shared.hold`].
   interface Held
     --- Finds the node, waits until it is up, and returns true if a node is ready. If this takes longer than
     --- `timeout_ns` (nil for no limit), returns false while the search continues.
@@ -88,21 +87,21 @@ local record shared
     mut borrowed: boolean
     --- Whether a node this hold used had an exit node routing public hosts.
     mut carried: boolean
-    --- Why the last [`take`] found no node.
+    --- The reason the last [`take`] found no node.
     mut why: string
   end
-  --- What `run` needs of a node: [`Tailnet.Node`], or a test's.
+  --- The node interface that `run` requires: [`Tailnet.Node`] or a test implementation.
   interface Joining is Router.Node
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
-  --- Makes a node, not joined yet.
+  --- Creates a node without joining it yet.
   type Make = function(of: shared.Node, err: function(line: string)): Joining
   --- The maximum idle time for a tunnel belonging to the node's user; an ssh session can stay open for days.
   idle_ns: integer
 end
 
---- How long `connect` and `exec` wait for the far side to take the connection.
+--- The maximum time `connect` and `exec` wait for the far side to accept the connection.
 local CONNECT_NS <const> = Clock.seconds(30)
 
 shared.idle_ns = Clock.hours(7 * 24)
@@ -175,7 +174,7 @@ function shared.running(state: string): boolean
 end
 
 --- Waits until the process holding the node in `state` serves its socket (once the node is up), reporting to `err` if
---- it takes long. Returns true, or false and why ("cancelled", or that it has ended).
+--- waiting takes long. Returns true, or false and a failure (such as "cancelled" or that the process has ended).
 function shared.up(state: string, err: function(line: string)): boolean, Failure
   local conn, why = Net.connect(shared.socket(state), { timeout_ns = Clock.seconds(3) })
   if conn == nil then return false, why end
@@ -345,8 +344,8 @@ end
 --- The programs of OpenSSH that take `-F`.
 local OPENSSH <const>: {string: boolean} = { ssh = true, scp = true, sftp = true }
 
---- Returns `argv` with OpenSSH configured to read `config` if it is an OpenSSH program, and updates `env` so git and
---- rsync do the same unless their ssh is already set. Any `-F` from the user comes later and wins.
+--- Returns `argv` with OpenSSH configured to read `config` if the command in `argv` is an OpenSSH program. Updates
+--- `env` so git and rsync read `config` unless their ssh is already set. Any `-F` from the user comes later and wins.
 function shared.with_ssh(argv: {string}, env: mut {string: string}, config: string): {string}
   local ssh = "ssh -F " .. quoted(config)
   if env["GIT_SSH_COMMAND"] == nil and env["GIT_SSH"] == nil then env["GIT_SSH_COMMAND"] = ssh end
@@ -713,8 +712,8 @@ function shared.connect(state: string?, host: string, port: integer, err: functi
   return status
 end
 
---- The dial to `host` through a proxy on this machine that the environment names: that of a `proxy`, of a `run` or of a
---- sandbox. Nil for none, and for a proxy elsewhere, which knows no tailnet of this user's.
+--- Returns a dial function to `host` through a proxy on this machine named by the environment (a `proxy`, a `run`, or
+--- a sandbox). Returns nil if no proxy is set, or if the proxy is elsewhere, which does not know this user's tailnet.
 local function near(host: string): NetProxy.Dial?
   local chosen, _ = HttpProxy.of("http", host)
   if chosen == nil or chosen.scheme == "https" or not Url.loopback(chosen.host) then return nil end
@@ -733,12 +732,12 @@ local function near(host: string): NetProxy.Dial?
   end
 end
 
---- Whether the environment names a proxy on this machine that reaches `host`.
+--- Returns true if the environment names a proxy on this machine that reaches `host`.
 function shared.proxied(host: string): boolean
   return near(host) ~= nil
 end
 
---- What a program of another machine reads: `io`'s input.
+--- A reader over `io`'s input for a program on another machine.
 local class Typed is Stream.Reader
   io: pipe.Io
 
@@ -752,17 +751,18 @@ local class Typed is Stream.Reader
   function close(self): (true) | (nil, Failure) return true end
 end
 
---- Whether the descriptor `fd` is one to read. Standard input may be closed, or write-only, as nohup makes it.
+--- Returns true if the descriptor `fd` is open for reading. Standard input may be closed or write-only, as nohup
+--- makes it.
 local function can_read(fd: integer): boolean
   local status, _ = sys.fd_status(fd)
   return status ~= nil and (status & (sys.O_WRONLY | sys.O_RDWR)) ~= sys.O_WRONLY
 end
 
---- Runs the program `words` of cosmic on the machine that `cosmic tailscale machine` serves at `port` of `host`, with
---- `out`'s input and output and `complaints`' output for its own (this process's where nil), and returns its status; 5
---- where the machine is not reached, or is lost. It goes through the proxy that the environment names where `of` is nil
---- ([`shared.proxied`]), and else through the node, found as [`shared.run`] finds it. A SIGHUP, SIGINT or SIGTERM is
---- passed to the program. `make` stands in for a test's node.
+--- Runs the cosmic program `words` on the machine that `cosmic tailscale machine` serves at `host` and `port`. Uses
+--- `out`'s input and output and `complaints`' output for the program's own (defaulting to this process's if nil).
+--- Returns the program's exit status, or 5 if the machine is not reached or is lost. Connects through the proxy the
+--- environment names if `of` is nil ([`shared.proxied`]), and otherwise through the node, found as [`shared.run`]
+--- finds it. Passes SIGHUP, SIGINT and SIGTERM to the program. `make` stands in for a test's node.
 function shared.exec(of: shared.Node?, host: string, port: integer, words: {string}, err: function(line: string),
                      make?: shared.Make, out?: pipe.Io, complaints?: pipe.Io): integer
   local say = shared.sayer(err)
@@ -799,7 +799,7 @@ function shared.exec(of: shared.Node?, host: string, port: integer, words: {stri
         return
       end
       local conn <close> = made
-      -- The dial's limit: a program may be quiet for longer.
+      -- Clear the dial timeout: a program may be quiet for longer.
       conn:set_timeout(nil)
       runs = true
       local typed: Typed = { io = here, skip = nil }
