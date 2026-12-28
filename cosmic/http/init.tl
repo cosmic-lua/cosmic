@@ -1576,6 +1576,10 @@ local function wanted_digests(opts: Http.DownloadOptions): {Given}
   return out
 end
 
+--- How many bytes of a download go to its file at once. The disk of a web page keeps each write as a transaction
+--- ([`cosmic.volume`]), which costs far more than its bytes, and a network gives a few KB at a time.
+local DOWNLOAD_PART <const> = 1 << 20
+
 --- [`Http.download`]'s work.
 local function downloading(url: string, path: string,
                            opts: Http.DownloadOptions, limit: integer): (true) | (nil, Failure)
@@ -1630,12 +1634,16 @@ local function downloading(url: string, path: string,
   end
   -- One byte past the limit tells a body that ends at it from a longer one.
   local body = if limit == math.maxinteger then response else Stream.limit(response, limit + 1) end
-  local copied, trouble = Stream.copy(body, sink)
+  local copied = 0
+  repeat
+    local part, trouble = Stream.read_up_to(body, DOWNLOAD_PART)
+    if part == nil then return nil, trouble end
+    local wrote, write_trouble = sink:write(part)
+    if not wrote then return nil, write_trouble end
+    copied = copied + #part
+  until #part < DOWNLOAD_PART
   local _, _ = response:close()
   pending.response = nil
-  if copied == nil then
-    return nil, trouble
-  end
   if copied > limit then return nil, Failure.new(over(limit)) end
   for _, check in ipairs(checks) do
     local digest, digest_trouble = check.hashing:digest()
