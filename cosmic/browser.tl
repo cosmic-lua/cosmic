@@ -88,7 +88,7 @@ local record Point
 end
 
 --- A rectangle in a page, in its pixels from the top left of the document.
-local record Box
+local record Area
   --- Its left.
   x: number
   --- Its top.
@@ -537,7 +537,7 @@ local class Page
   end
 
   --- A picture of what shows, or of `area` of the page, as the bytes of a PNG. [`Image.decode`] gives its pixels.
-  function screenshot(self, area?: Box): (string) | (nil, Failure)
+  function screenshot(self, area?: Area): (string) | (nil, Failure)
     local how: mut {string: Json.Value} = { format = "png" }
     if area ~= nil then
       how["clip"] = { x = area.x, y = area.y, width = area.width, height = area.height, scale = 1 }
@@ -643,7 +643,7 @@ local class Browser
   type ClickOptions = ClickOptions
   type Button = Button
   type Point = Point
-  type Box = Box
+  type Area = Area
   type Request = Request
   type Reply = Reply
 
