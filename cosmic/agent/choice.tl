@@ -67,8 +67,8 @@ local function model_in(line: string): string?
   return if name ~= nil then String.trim(name) else nil end
 end
 
---- Returns `text` with its model set to `name`, or without one if `name` is nil. Other lines and a comment after the
---- old name stay unchanged.
+--- Returns `text` with its model set to `name`, or without one if `name` is nil. The first line that names a model
+--- keeps its place and its comment, and later ones are removed. Other lines stay unchanged.
 local function with_model(text: string, name?: string): string
   local wanted = if name ~= nil then "agent: model " .. name else nil end
   local lines: mut {string} = {}
