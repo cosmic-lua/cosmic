@@ -14,6 +14,7 @@ local logger = require("internal.build.logger")
 local type verb_spec = require("cmd.cosmic.verb_spec")
 local type tree_type = require("internal.build.tree")
 
+local type Loading = require("internal.cosmic.loading")
 local log = logger.log
 
 -- Require modules lazily inside the code that needs them. A verb's command line then loads only that verb's module
@@ -152,6 +153,13 @@ local function with_tree_hint(trouble: string, root: Root): string
     "project's root"
 end
 
+--- Gives the program that is to run the checker, for [`cosmic.load`]: its code is read when the program first loads a file.
+local function lend_checker()
+  require("internal.build.standalone").lend(function(asked: Loading.Asked): Loading.Loaded
+    return require("internal.build.loading").load(asked)
+  end)
+end
+
 --- Runs module `name` (file `file` in `tree_root`) from the projection `database` written by a build of the tree.
 --- `argv` is the run's command line, with the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
@@ -186,6 +194,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   source_run.main = name
   source_run.projection = database
   standalone.measure()
+  lend_checker()
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
@@ -217,7 +226,7 @@ local function run_unlocked(file: string, argv: {string}, tree_root: Root, name:
     return nil
   end
   local run_stamp = require("internal.build.run_stamp")
-  local key = run_stamp.key(db, standing.own, run_stamp.own_tool(), name)
+  local key = run_stamp.key(db, standing.own, run_stamp.tool_as_written(), name)
   local _, _ = db:close()
   local database = build_paths.under(dir).projection
   if key == nil or not run_stamp.holds(dir, key, name, database) then return nil end
@@ -322,20 +331,19 @@ local function run(file: string, argv: {string}): integer
     end
   end
 
-  -- The compiler this binary is, as the build that made it recorded ([`run_stamp.own_tool`]).
   local run_stamp = require("internal.build.run_stamp")
-  local tool = run_stamp.own_tool()
-
   local database = build_paths.under(handle.dir).projection
 
   -- If nothing the build reads has changed since the last good run of this module, the projection that run left is
   -- the one a build would write again ([`internal.build.run_stamp`]).
-  local stamp_key = run_stamp.key(handle.db, standing.own, tool, name)
+  local stamp_key = run_stamp.key(handle.db, standing.own, run_stamp.tool_as_written(), name)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, name, database) then
     local _, _ = work.close(handle)
     return run_projected(file, argv, tree_root, name, database)
   end
 
+  -- The compiler this binary is, as the build that made it recorded.
+  local tool = run_stamp.own_tool()
   local outcome: importer.Outcome = { refused = false }
   local result, compile_trouble = require("internal.build.importer").compile_for(handle, tool, name,
     require("internal.build.shared_compiles").for_build(), outcome)
@@ -420,6 +428,7 @@ local function run_alone(file: string, argv: {string}): integer?
   for _, given in ipairs(argv) do
     shifted[#shifted + 1] = given
   end
+  lend_checker()
   return standalone.run(shifted, nil, name)
 end
 
@@ -566,6 +575,7 @@ function Dispatch.main(argv: {string}): integer
     -- internal.build.standalone). bin/zig and bin/vendor use this so a stale core never blocks the tool that rebuilds
     -- it.
     local standalone = require("internal.build.standalone")
+    lend_checker()
     return standalone.run(argv)
   end
   -- COSMIC_STANDALONE=1 runs a file (a first word ending in .tl, which no verb does) like `--standalone`, without
@@ -576,6 +586,7 @@ function Dispatch.main(argv: {string}): integer
     for _, given in ipairs(argv) do
       shifted[#shifted + 1] = given
     end
+    lend_checker()
     return require("internal.build.standalone").run(shifted, true)
   end
   if word ~= nil and word:sub(-3) == ".tl" and require("cosmic.env").get("COSMIC_STANDALONE") ~= "0" then

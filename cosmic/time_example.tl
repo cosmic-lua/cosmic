@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.time`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.time`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Store = require("cosmic.store")
 local Clock = require("cosmic.clock")
@@ -16,9 +15,8 @@ Test.policy{
 local record Example
 end
 
---- A duration as people write it: a calendar part (years, months, days)
---- and an exact part in nanoseconds, with one sign for the whole. Text
---- that is not one is refused with why.
+--- A duration as people write it: a calendar part (years, months, days) and an exact part in nanoseconds, with one
+--- sign for the whole. Invalid text is refused with a reason.
 function Example.parse_duration()
   local d = assert(Time.parse_duration("1y2mo3d4h5m6.5s"))
   print(d.years, d.months, d.days, d.ns)
@@ -31,9 +29,8 @@ function Example.parse_duration()
   print(why)
 end
 
---- What a person typed as a moment: local time on a zone's calendar, and
---- how a time its clocks repeat is read -- refused by default, or the
---- earlier or the later of its two moments as asked.
+--- Local time on a zone's calendar converted to a moment. A time that clocks repeat is refused by default, or
+--- resolved to the earlier or later moment as asked.
 function Example.from_civil()
   local tokyo = assert(Time.zone("Asia/Tokyo"))
   local midnight = assert(Time.parse_rfc3339("2026-09-25T00:00:00Z"))
@@ -79,9 +76,8 @@ function Example.parse_rfc3339()
   assert(refused == nil and tostring(reason):find("^time: ") ~= nil)
 end
 
---- A month past January 31 names no day unless asked to take the
---- month's last, and a duration's exact part, here an hour and a half, is
---- added to the moment the calendar part reaches.
+--- A month past January 31 names no day unless clamped to the month's last day. The duration's exact part, here an
+--- hour and a half, is added to the moment the calendar part reaches.
 function Example.add_calendar()
   local jan31 = assert(Time.parse_rfc3339("2024-01-31T09:00:00Z"))
   local overflowed, overflowed_why = Time.add_calendar(jan31, { months = 1 })
@@ -92,10 +88,8 @@ function Example.add_calendar()
   assert(Time.format_rfc3339(feb) == "2024-02-29T10:30:00Z")
 end
 
---- The whole years, months and days from one moment to another, and the
---- hours, minutes and seconds left over, as a duration that adds back
---- to the second moment. The months count as Java's do: January 31 to
---- February 29 is none.
+--- The whole years, months and days between two moments, plus the remaining hours, minutes and seconds, as a duration
+--- that adds back to the second moment. Months count as in Java: January 31 to February 29 is zero.
 function Example.between()
   local from = assert(Time.parse_rfc3339("2024-01-31T09:00:00Z"))
   local to = assert(Time.parse_rfc3339("2026-03-15T10:30:00Z"))
@@ -171,8 +165,8 @@ function Example.local_zone()
   assert(utc.day == 31 and utc.hour == 13 and utc.abbreviation == "UTC")
 end
 
---- A zone from TZif bytes -- here the binary's own copy of Tokyo's,
---- which could as well have been read from a file.
+--- A zone from TZif bytes. Here the bytes come from the binary's own copy of Tokyo's zone, but they could also be
+--- read from a file.
 function Example.zone_from_tzif()
   local tokyo = assert(Time.zone_from_tzif(assert(Store.zoneinfo("Asia/Tokyo")), "Asia/Tokyo"))
   print(Time.format_rfc3339(0, tokyo, { zone_name = true }))

@@ -6,7 +6,7 @@ local Settings = require("cosmic.settings")
 local record Example
 end
 
---- Each setting has a line, with what it may be behind it.
+--- Each setting gets one line, with its allowed values in a trailing comment.
 function Example.text()
   local text = Settings.text({
     { name = "wrap", value = "on", choices = { "on", "off" } },
@@ -16,7 +16,7 @@ function Example.text()
   assert(text == "wrap on        # on, off\nsize 14        # 10 to 30\ncity New York\n")
 end
 
---- One line sets one setting, and a value that it cannot have is refused with those that it can.
+--- Each line sets one setting. An invalid value is refused with the allowed values.
 function Example.changes()
   local list: {Settings.Setting} = {
     { name = "wrap", value = "on", choices = { "on", "off" } },
@@ -29,7 +29,7 @@ function Example.changes()
   assert(tostring(why) == "wrap is one of on, off at line 1")
 end
 
---- The later of two lines counts, so the narrow one stands below the wide one.
+--- When two matching lines set the same setting, the later line wins, so narrower patterns go below wider ones.
 function Example.defaults()
   local text = "editor: wrap on\n*.md: wrap off\n"
   local notes, code = Settings.defaults(text, { "editor", "notes.md" }), Settings.defaults(text, { "editor", "main.tl" })
@@ -38,7 +38,7 @@ function Example.defaults()
   assert(second ~= nil and second.value == "on")
 end
 
---- One line changes, and what a person wrote around it stays.
+--- Updating or removing one line leaves the surrounding lines and comments unchanged.
 function Example.keep()
   local text = "# mine\nagent: model opus\n*.md: wrap off\n"
   assert(Settings.keep(text, "agent", "model", "haiku") == "# mine\nagent: model haiku\n*.md: wrap off\n")

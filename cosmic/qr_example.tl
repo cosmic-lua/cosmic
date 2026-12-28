@@ -1,14 +1,12 @@
---- Worked examples for [`cosmic.qr`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.qr`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Qr = require("cosmic.qr")
 
 local record Example end
 
---- A code of an address, at the default level M: the smallest version
---- that holds it, and the mask of the lowest penalty. Text past what a
---- version allows is refused, not raised.
+--- Encodes an address at the default level M, picking the smallest version that holds it and the mask with the lowest
+--- penalty. Text longer than a version allows returns nil and a Failure instead of raising.
 function Example.encode()
   local code = assert(Qr.encode("https://example.com/"))
   print(code.version, code.size, code.level, code.mask)

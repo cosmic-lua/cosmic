@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.net`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.net`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
@@ -14,10 +13,9 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- A server on the loopback at a port the kernel chose: `close` (here, the
---- `<close>` variable going out of scope) closes its listener. Every wait is
---- bounded by `timeout_ns`, which a connection accepted inherits. A socket
---- file is made by [`Net.unix`]'s address instead.
+--- A loopback server on a kernel-chosen port: `close` (here, the `<close>` variable leaving scope) closes its
+--- listener. Every wait is bounded by `timeout_ns`, which accepted connections inherit. Use a [`Net.unix`] address
+--- for a socket file instead.
 function Example.listen()
   do
     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
@@ -31,13 +29,10 @@ function Example.listen()
   end
 end
 
---- A request and its response: `shutdown("write")` tells the server the
---- request is whole while the client still reads what comes back. This
---- suits a request that ends at end of file. After a framed request (HTTP,
---- a length prefix) do not half-close: a server may take the half-close as
---- the client closing and send nothing back. For HTTP over a unix socket
---- use [`Http.request`] with `via`. The server's end is closed when its
---- block ends, which the client's read of the response waits for.
+--- A request and response: `shutdown("write")` signals the end of the request while the client keeps reading the
+--- response. This suits a request that ends at end of file. Do not half-close after a framed request (HTTP or a
+--- length prefix): the server may treat it as a full close and send nothing back. For HTTP over a unix socket, use
+--- [`Http.request`] with `via`. The server closes its end when its block ends, which ends the client's read.
 function Example.connect()
   local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
   local client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
@@ -104,11 +99,9 @@ function Example.interfaces()
   assert(via:find("127.", 1, true) == 1, via)
 end
 
---- Multicast: a socket that joins a group receives what any socket
---- sends to the group at its port. Bound to the group and `shared`, it
---- leaves the port to the other members on the machine. The sender needs
---- no membership, only `set_multicast` to say which interface its
---- datagrams leave by, here the loopback, and how far they go.
+--- Multicast: a socket that joins a group receives datagrams sent to that group and port. Binding to the group with
+--- `shared` lets other members on the machine share the port. The sender does not need to join the group; it calls
+--- `set_multicast` to choose the outgoing interface (here the loopback) and the hop limit.
 function Example.multicast()
   local via = loopback_address()
   local group = "239.255.77.99"
@@ -123,9 +116,8 @@ function Example.multicast()
   assert(member:leave(group, via))
 end
 
---- A server that serves each connection in a task of its own, in a
---- task of [`Poll.run`]: while one connection waits to be read, the
---- others are served.
+--- A server that handles each connection in its own [`Poll.run`] task, so other connections are served while one
+--- waits to be read.
 function Example.accept()
   local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
   Poll.run(function()
@@ -153,9 +145,8 @@ function Example.accept()
   end)
 end
 
---- A line-echo server on the loopback, each connection served in a task of
---- its own until [`Server.stop`]: here `on_ready`, called once the server
---- listens, is its client, and stops it once the server has replied.
+--- A line-echo server on the loopback that handles each connection in its own task until [`Server.stop`]. Here
+--- `on_ready` runs as the client once the server listens, and stops the server after it replies.
 function Example.serve()
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -180,9 +171,8 @@ function Example.serve()
   })
 end
 
---- A line-echo server at a port of the loopback for as long as its
---- client runs: the second function is the client, given the port, and
---- the server is gone once it returns.
+--- A line-echo server on a loopback port that runs while its client runs. The second function receives the port as
+--- the client, and the server stops once it returns.
 function Example.with_loopback()
   Net.with_loopback(function(conn: Net.Conn)
     for line in Stream.lines(conn):each() do

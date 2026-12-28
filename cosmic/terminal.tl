@@ -1,9 +1,9 @@
 --- @public
 --- What a program asks of the person at its terminal.
 ---
---- [`Terminal.secret`] asks for a key, a password or a token, and shows nothing of what is typed. So the secret is not in
---- the terminal's text, nor in the history of a shell, and an agent that reads either does not find it. `read -s NAME`
---- does the same in a script of `cosmic sh`.
+--- [`Terminal.secret`] asks for a key, a password or a token without showing what is typed. The secret stays out of
+--- the terminal's text and shell history, so an agent that reads either does not find it. `read -s NAME` does the
+--- same in a `cosmic sh` script.
 ---
 ---     local token = Terminal.secret("Token of the server: ")!
 
@@ -17,11 +17,11 @@ local Wasm = require("internal.cosmic.wasm")
 local record Terminal
 end
 
---- The line that the person types after `question`, which stands on stderr. Backspace, Ctrl-U and Ctrl-C work as they do
---- in any line of the terminal, and Ctrl-D on an empty line ends the input. The end of the input is a failure of the kind
---- "closed". A terminal keeps no more than 4095 bytes of a line, on macOS 1024: a longer secret comes from a pipe.
+--- Writes `question` to stderr and returns the line the person types. Backspace, Ctrl-U and Ctrl-C work as usual in a
+--- terminal, and Ctrl-D on an empty line ends the input. End of input fails with kind "closed". A terminal holds at
+--- most 4095 bytes per line (1024 on macOS). Pipe longer secrets instead.
 ---
---- Where stdin is no terminal, this takes one line of it and asks nothing, so a script can give the secret:
+--- When stdin is not a terminal, reads one line from stdin without asking, so a script can pass the secret:
 --- `pass show server | cosmic deploy.tl`.
 function Terminal.secret(question: string): (string) | (nil, Failure)
   -- A signal acts once the terminal is as it was.

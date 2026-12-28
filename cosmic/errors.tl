@@ -42,8 +42,8 @@ local comparison: {string:boolean} = {
   string = true, number = true, integer = true, boolean = true, table = true,
 }
 
---- The significant words of `text`, in order: its runs of ASCII letters
---- and digits, lowercased, less `stopwords`.
+--- Returns the significant words of `text` in order: its runs of ASCII letters and digits, lowercased, without
+--- `stopwords`.
 local function significant(text: string): {string}
   local found: mut {string} = {}
   for word in text:gmatch("[%w]+") do
@@ -55,16 +55,13 @@ local function significant(text: string): {string}
   return found
 end
 
---- `message`'s significant words as an FTS5 query on the `message` column
---- matching a catalog row that shares any of them, each word quoted so
---- it reads as a string, not syntax; nil when it has none. The column
---- matters: `catalog_fts` also indexes the guidance prose, where an
---- ordinary word would match rows about something else. A catalog row's
---- message is pieces of a real one, so it is the message's words that are
---- sought in the row's, and `bm25` ranks a row sharing more, or rarer,
---- words first. At most sixteen words, and under 1024 bytes, those of paths
---- (runs without a space that hold a `/`) taken last.
---- `every` asks for the rows that hold all of the words instead.
+--- Returns an FTS5 query on the `message` column from `message`'s significant words, or nil when it has none. Each
+--- word is quoted so it reads as a string, not syntax, and the query matches any catalog row that shares one of them.
+--- The column matters because `catalog_fts` also indexes guidance prose, where an ordinary word would match unrelated
+--- rows. A catalog row's message holds pieces of a real one, so the query looks for `message`'s words in the row's,
+--- and `bm25` ranks rows sharing more or rarer words first. Takes at most sixteen words and stays under 1024 bytes,
+--- taking words from paths (runs without a space that hold a `/`) last. When `every` is true, matches only rows that
+--- hold all of the words.
 local function catalog_query(message: string, every?: boolean): string?
   local terms: mut {string} = {}
   local used = #"message: ()"
@@ -107,9 +104,8 @@ local errnos: {{ name: string, message: string }} = {
   { name = "EMFILE", message = errno.EMFILE },
 }
 
---- The field of [`cosmic.errno`] whose message the first line of `message`
---- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
---- and what comes before it; nil where it ends with none of them.
+--- Returns the [`cosmic.errno`] field whose message ends the first line of `message`, and the text before it. The
+--- errno message matches whole or after `: ` (`x.toml: No such file or directory`). Returns nil if none matches.
 local function errno_of(message: string): { symbol: string, before: string }?
   local line = message:match("^[^\n]*") or ""
   for _, one in ipairs(errnos) do
@@ -120,17 +116,14 @@ local function errno_of(message: string): { symbol: string, before: string }?
   return nil
 end
 
---- How many letters of `message` are the static text of the catalog row
---- message `candidate`, or nil where the message does not carry that text.
---- A row's message is the literal text of a failure, each dynamic part of
---- it one byte 1 (internal.build.syntax_analyzer), so a message is the
---- row's when it holds every literal piece, whole and in order. The text
---- must also say enough to be no one's: two significant words, one of
---- them no word of `comparison`. A number or a single letter is no word
---- here, and nor is a word of the errno the message ends with: `x: Permission
---- denied` is any function's.
+--- Returns how many letters of `message` match the static text of catalog row message `candidate`, or nil if
+--- `message` does not contain it. A row's message holds the literal text of a failure, with each dynamic part encoded
+--- as byte 1 (internal.build.syntax_analyzer). `message` matches when it contains every literal piece, whole and in
+--- order. The matched text must also contain at least two significant words, and at least one must not be a word of
+--- `comparison`. Numbers, single letters, and words from the trailing errno do not count: `x: Permission denied` can
+--- come from any function.
 local function carried_letters(message: string, candidate: string): integer?
-  -- The errno the message ends with is at these places of it.
+  -- Where the trailing errno starts on the first line.
   local ends = errno_of(message)
   local line = message:match("^[^\n]*") or ""
   local before = if ends ~= nil then #ends.before else #line end
@@ -160,10 +153,8 @@ local function carried_letters(message: string, candidate: string): integer?
   return if words >= 2 and telling >= 1 then letters else nil end
 end
 
---- The lines printed for a catalog row's guidance `text`: the first
---- opening with `head`, which says where the words come from, and every
---- `@param`/`@return` line left out, since those describe the signature,
---- not the failure.
+--- Formats a catalog row's guidance `text` for printing. Prefixes the first line with `head` to show its source, and
+--- omits `@param`/`@return` lines because they describe the signature, not the failure.
 local function guidance_lines(head: string, text: string): string
   local lines: mut {string} = {}
   local at = 1
@@ -188,8 +179,7 @@ local function guidance_lines(head: string, text: string): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- A catalog row's function as guidance names it: `symbol (file:line)`, a
---- `line` of 0 left out.
+--- Formats a catalog row's function for guidance as `symbol (file:line)`, omitting `line` when it is 0.
 local function place(symbol: string, file: string, line: integer): string
   if line > 0 then
     return symbol .. " (" .. file .. ":" .. tostring(line) .. ")"
@@ -197,8 +187,8 @@ local function place(symbol: string, file: string, line: integer): string
   return symbol .. " (" .. file .. ")"
 end
 
---- The words of a row message, in order, lowercased: the same for two rows
---- that word a failure alike, whatever their punctuation.
+--- Returns the words of a row message in order, lowercased, so two rows with the same wording match regardless of
+--- punctuation.
 local function wording(message: string): string
   local words: mut {string} = {}
   for word in message:gmatch("[%w]+") do
@@ -207,10 +197,9 @@ local function wording(message: string): string
   return table.concat(words, " ")
 end
 
---- The functions of the rows without guidance of their own that word a
---- failure as the row message `message` does, each once, as `place` names
---- them, in the catalog's order. `within` is the end of the query's WHERE,
---- which reads `values` from slot 2 on.
+--- Lists the functions of catalog rows without their own guidance that match the wording of `message`. Each function
+--- appears once, formatted by `place`, in catalog order. `within` appends to the query's WHERE clause and reads
+--- `values` from slot 2 on.
 local function alike(handle: Sqlite.Handle, message: string, within: string, values: {Sqlite.Value}): {string}
   local named: mut {string} = {}
   local query = catalog_query(message, true)
@@ -239,13 +228,11 @@ local function alike(handle: Sqlite.Handle, message: string, within: string, val
   return named
 end
 
---- Whether the first line of `message`, less a `chunk:line: ` location,
---- is one of the runtime messages the Lua VM and its argument checks write:
---- `attempt to ...`, `module '...' not found` or `bad argument #n to ...`
---- (whose `X expected, got Y` is theirs too), which cosmic's own bindings
---- raise as well. The catalog is for the messages cosmic's own code
---- returns, so none is looked up for them. The location is `file:N: `, or `[string "..."]:N: ` for a
---- chunk `load` made; a file name with a space in it is not seen.
+--- Returns whether the first line of `message`, after stripping a `chunk:line: ` location, is a runtime message from
+--- the Lua VM or its argument checks. These include `attempt to ...`, `module '...' not found`, and
+--- `bad argument #n to ...` (along with `X expected, got Y`), which cosmic's own bindings also raise. The catalog
+--- only covers messages from cosmic's own code, so these are skipped. The location prefix is `file:N: `, or
+--- `[string "..."]:N: ` for a chunk created by `load`; file names with spaces are not matched.
 local function lua_wrote(message: string): boolean
   local newline = message:find("\n", 1, true)
   local line = if newline == nil then message else message:sub(1, newline - 1) end
@@ -257,10 +244,9 @@ local function lua_wrote(message: string): boolean
     line == "the value before `!` is nil"
 end
 
---- What [`cosmic.errno`] says of the message `message` ends with
---- ([`errno_of`]), in the lines [`Errors.guidance`] prints. A program built
---- with `cosmic build` does not carry the library's docs, so there it is a
---- line naming the page.
+--- Returns the [`cosmic.errno`] guidance for the trailing errno of `message` ([`errno_of`]), formatted as lines for
+--- [`Errors.guidance`]. A program built with `cosmic build` does not carry the library's docs, so in that case it
+--- returns a line naming the page.
 local function errno_guidance(handles: {Sqlite.Handle}, message: string): string?
   local ends = errno_of(message)
   if ends == nil then
@@ -278,21 +264,17 @@ local function errno_guidance(handles: {Sqlite.Handle}, message: string): string
   return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
 end
 
---- What the catalog of the one database `handle` says beneath an
---- uncaught error's `message`, in the lines [`Errors.guidance`] prints: the
---- best row's guidance, or nil when it has none -- no catalog, no row
---- whose static text the message carries (see [`carried_letters`]), or an
---- empty guidance on that row. Of several such rows the one with the most
---- letters of static text is the best, and then the one bm25 ranks first. A row with no guidance of
---- its own gets one line, naming its function and `cosmic docs`: the
---- function's whole doc comment describes its use, not this failure, and
---- would bury the message. Where functions word a failure alike, that line
---- names the first three at most and counts the rest, with no `cosmic docs`.
---- A message Lua itself wrote (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
---- or the core's `must` (`e!` of a nil `e`), has none: the catalog is for the messages cosmic's own code raises.
---- [`Errors.guidance`] asks each database the store holds in turn. A program run from its source
---- (`cosmic cmd/spam/main.tl`) is guided by the rows of the modules it would carry built alone, as the built program
---- is, and by none of another program's.
+--- Returns the guidance from the catalog in database `handle` for an uncaught error's `message`, formatted as lines
+--- for [`Errors.guidance`]. Returns nil if there is no catalog, no row whose static text appears in `message` (see
+--- [`carried_letters`]), or the best row has empty guidance. Among matching rows, the one with the most letters of
+--- static text wins, with bm25 rank breaking ties. A row without its own guidance gets one line naming its function
+--- and `cosmic docs`; showing the function's full doc comment would describe its use rather than this failure and
+--- bury the message. When multiple functions share the same failure wording, that line lists at most the first three
+--- and counts the rest, without `cosmic docs`. Messages written by Lua (`attempt to ...`, `module '...' not found`,
+--- `bad argument #n to ...`) or by the core's `must` (`e!` of a nil `e`) return nil, because the catalog only covers
+--- messages cosmic's own code raises. [`Errors.guidance`] queries each database in the store in turn. A program run
+--- from source (`cosmic cmd/spam/main.tl`) uses only the rows of the modules it would carry if built alone, matching
+--- the built program and excluding other programs.
 function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   if lua_wrote(message) then
     return nil
@@ -301,10 +283,11 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   if query == nil then
     return nil
   end
-  -- The program's modules, where the run is a program's main run from source (internal.cosmic.source_run) and
-  -- `handle` holds that main: those its main requires, directly or not, those under its own `cmd/<name>/`, and the
-  -- module it names as its pages, as internal.build.embed carries them; internal.build.embed and cosmic.doc's scope_to_program hold
-  -- the same rule, which a change to one changes in all. A build that does not hold the main is read whole.
+  -- Scope to the program's modules when running a program's main from source (internal.cosmic.source_run) and
+  -- `handle` holds that main. This includes modules that main requires (directly or transitively), modules under its
+  -- `cmd/<name>/`, and the module it names as its pages, as internal.build.embed carries them. internal.build.embed
+  -- and cosmic.doc's scope_to_program share this rule, so update all three together. A build that does not hold the
+  -- main is read whole.
   local carried = ""
   local main = source_run.main
   local name = if main ~= nil then main:match("^cmd%.([^%.]+)%.main$") else nil end
@@ -330,8 +313,8 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
       "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts)",
     values)
   if rows == nil then
-    -- A test's pure store leaves the catalog out ([`internal.build.closure_store`]): that is no database without guidance, which
-    -- yields none, but a store a test was not given the text of, and the lookup says so.
+    -- A test's pure store omits the catalog ([`internal.build.closure_store`]). Unlike a database without guidance
+    -- (which returns nil), this means the test lacks access to store text, so the lookup raises an error.
     local pure, _ = handle:rows("SELECT 1 FROM meta WHERE key = 'pure_store'")
     if pure ~= nil and #pure > 0 then
       error("the catalog of the store is withheld, so guidance on an error cannot be read from it: a test that reads " ..
@@ -367,13 +350,11 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   return guidance_lines(head, text)
 end
 
---- What cosmic says beneath an uncaught error's `message`, one
---- `cosmic: ` line per line: the guidance the first database
---- in search order (a project's own ahead of the binary's) holds for
---- the error it matches, a row's own text or a line naming the function
---- the message came from; else what [`cosmic.errno`] says to check, where
---- the message ends with one of its own; or nil. The core prints
---- it for an error nothing caught.
+--- Returns the guidance cosmic prints beneath an uncaught error's `message`, with each line prefixed by `cosmic: `.
+--- Searches databases in order (the project's before the binary's) and returns the first match: either the row's own
+--- text or a line naming the function the message came from. If no row matches and `message` ends with a
+--- [`cosmic.errno`] message, returns what [`cosmic.errno`] says to check. Returns nil otherwise. The core prints this
+--- for an uncaught error.
 function Errors.guidance(message: string): string?
   local handles = Store.databases()
   for _, handle in ipairs(handles) do
@@ -385,7 +366,7 @@ function Errors.guidance(message: string): string?
   return errno_guidance(handles, message)
 end
 
---- Line `line` of `text` without its indent, or "" where it has none.
+--- Returns line `line` of `text` without leading indentation, or "" if that line does not exist.
 local function line_of(text: string, line: integer): string
   local at = 1
   for _ = 2, line do
@@ -399,11 +380,9 @@ local function line_of(text: string, line: integer): string
   return found or ""
 end
 
---- `cosmic: at <file>:<line>: <that line>` for line `line` of the chunk
---- `name`: a module some database holds, or else the file a run without a
---- tree loaded -- the one `cosmic <file.tl>` was given, whose chunk is named
---- as its module, or the path that ends in `.tl` which `--standalone`
---- names its chunk by. Nil where the line cannot be read.
+--- Returns `cosmic: at <file>:<line>: <that line>` for line `line` of chunk `name`, or nil if the line cannot be
+--- read. Looks up `name` in the loaded databases first. Otherwise uses the file loaded without a tree: either the
+--- file given to `cosmic <file.tl>` (whose chunk is named after its module) or the `.tl` path used by `--standalone`.
 local function shown(name: string, line: integer): string?
   local held = Store.module_source(name)
   local file = name
@@ -426,18 +405,16 @@ local function shown(name: string, line: integer): string?
   return "cosmic: at " .. file .. ":" .. tostring(line) .. ": " .. said .. "\n"
 end
 
---- How long a chunk's name is that Lua cut to fit a message, `...` before
---- its end: `LUA_IDSIZE`, less the NUL.
+--- Length of a chunk name truncated by Lua to fit a message (prefixed with `...`): `LUA_IDSIZE` minus the NUL byte.
 local CUT_NAME <const> = 59
 
---- The line `message` opens with where the name before it is one Lua cut,
---- or nil: a text of its own may start with three dots too.
+--- Returns the leading line number in `message` when Lua truncated the chunk name before it, or nil. Plain message
+--- text can also start with three dots.
 local function cut_line(message: string): string?
   return if message:sub(1, 3) == "..." then message:match("^:(%d+):", CUT_NAME + 1) else nil end
 end
 
---- The line `message` opens with as one of the chunk `chunk`, `chunk:line: `,
---- or nil.
+--- Returns the leading line number in `message` if it starts with `chunk:line: ` for `chunk`, or nil.
 local function line_said(message: string, chunk: string): string?
   if message:sub(1, #chunk + 1) == chunk .. ":" then
     return message:match("^(%d+):", #chunk + 2)
@@ -447,15 +424,12 @@ local function line_said(message: string, chunk: string): string?
   return if line ~= nil and chunk:sub(-#tail) == tail then line else nil end
 end
 
---- Where the uncaught error whose text is `message` was raised, as the line
---- `cosmic: at <file>:<line>: <that line>` cosmic prints beneath it, or nil.
---- The place is the `chunk:line: ` a Lua error opens with, where it names a
---- module or the chunk of `raised`. Otherwise it is `raised`, the "chunk:line" the
---- error was raised at, since a value raised by `!`, `assert` or `error(e, 0)`
---- names none; so it is too where the message names a module of the standard
---- library, since the program's own line is the one to look at. A place
---- whose source cannot be read is told as it is, unless the message opens
---- with it already.
+--- Returns the `cosmic: at <file>:<line>: <that line>` line for where an uncaught error with text `message` was
+--- raised, or nil. Uses the `chunk:line: ` prefix of `message` when it names a module or matches the chunk of
+--- `raised`. Otherwise uses `raised`, the "chunk:line" where the error was raised, because values raised by `!`,
+--- `assert`, or `error(e, 0)` include no location. Also uses `raised` when `message` names a standard library module,
+--- so the program's own line is shown. If the source cannot be read, returns the location as-is unless `message`
+--- already starts with it.
 function Errors.position(message: string, raised?: string): string?
   local chunk, number = (raised or ""):match("^(.*):(%d+)$")
   local name, line = message:match("^([%w%._%-]+):(%d+):")
@@ -463,7 +437,8 @@ function Errors.position(message: string, raised?: string): string?
   if own ~= nil then
     name, line = chunk, own
   elseif cut_line(message) ~= nil then
-    -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
+    -- Another chunk's truncated name: its line is already in the message, and `raised` would point to a different
+    -- one.
     return nil
   elseif name ~= nil and (Store.module_source(name) == nil or
       (chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk))) then
@@ -487,10 +462,9 @@ function Errors.position(message: string, raised?: string): string?
   return "cosmic: at " .. at_line .. "\n"
 end
 
---- The call stack as text, with `message` at the top when one is given.
---- `level` says how many frames to skip; 1, the default, is the caller,
---- and a level past the stack gives just `stack traceback:`. A `level`
---- below 1 raises: it would name this wrapper or the binding's own frame.
+--- Returns the call stack as text, with `message` at the top when given. `level` sets how many frames to skip; 1 (the
+--- default) starts at the caller, and a level past the stack returns only `stack traceback:`. Raises if `level` is
+--- below 1, because that would include this wrapper or the binding's own frame.
 function Errors.trace(message?: string, level?: integer): string
   local skip = level or 1
   if skip < 1 then
@@ -500,13 +474,10 @@ function Errors.trace(message?: string, level?: integer): string
   return errors.trace(message, skip + 1)
 end
 
---- The call stack of coroutine `co` as text, from its top, with
---- `message` at the top when one is given. For a coroutine that raised,
---- it is where it raised, which `coroutine.resume` does not say (it
---- returns only the error) and which stays until the coroutine is
---- closed. One that returned, or was closed, has no frames: the text is
---- just `stack traceback:`. For the running coroutine the first frame is
---- the caller's, as [`trace`]'s is.
+--- Returns the call stack of coroutine `co` as text, from its top, with `message` at the top when given. For a
+--- coroutine that raised, this shows where it raised, which `coroutine.resume` omits (it returns only the error) and
+--- which remains available until the coroutine is closed. A coroutine that returned or was closed has no frames and
+--- returns only `stack traceback:`. For the running coroutine, the first frame is the caller's, as in [`trace`].
 function Errors.trace_of(co: Coroutine, message?: string): string
   -- The binding counts this frame as level 1.
   return errors.trace_of(co, message, 2)

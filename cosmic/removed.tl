@@ -1,42 +1,31 @@
---- The standard globals cosmic removes (`io`, `os`, `debug`, `dofile`,
---- `loadfile`) and the fields of `package` it removes (`path`, `cpath`,
---- `loadlib`, `searchpath`), and what to write instead of each. Using
---- one is refused at compile time (`unknown variable: os`, `invalid key
---- 'path' in record 'package'`), and a program that reaches for one, a
---- `require` of a removed library included, fails at run time; both
---- errors say what to use instead, naming the replacement for the very
---- field used (`os.getenv` is [`Env.get`]). `cosmic docs os` (or any
---- field below) prints the same thing directly.
---- Help on the language's other libraries is in the checked examples
---- that ordinary documentation search returns.
+--- Lists the standard globals cosmic removes (`io`, `os`, `debug`, `dofile`, `loadfile`), the fields of `package` it
+--- removes (`path`, `cpath`, `loadlib`, `searchpath`), and their replacements. Using one fails at compile time
+--- (`unknown variable: os`, `invalid key 'path' in record 'package'`). Reaching for one at run time, including via
+--- `require`, also fails. Both errors name the replacement for the exact field used (`os.getenv` is [`Env.get`]).
+--- `cosmic docs os` (or any field below) prints the same guidance directly.
+---
+--- Help on the language's other libraries is in the checked examples returned by ordinary documentation search.
 local record Removed
-  --- unavailable; see cosmic.fs for byte/file operations and standard-stream
-  --- descriptors, cosmic.stream to read or write a file in chunks, and
-  --- cosmic.child for io.popen
+  --- Unavailable. See cosmic.fs for byte and file operations and standard-stream descriptors, cosmic.stream to read
+  --- or write a file in chunks, and cosmic.child for io.popen.
   io: string
-  --- unavailable; see cosmic.time, cosmic.env, cosmic.proc, cosmic.fs and
-  --- cosmic.child. os.date is cosmic.time's calendar, in UTC or a zone
-  --- (Time.local_zone() for the host's), and there is no os.setlocale
-  --- equivalent
+  --- Unavailable. See cosmic.time, cosmic.env, cosmic.proc, cosmic.fs and cosmic.child. os.date is cosmic.time's
+  --- calendar, in UTC or a zone (Time.local_zone() for the host's). There is no os.setlocale equivalent.
   os: string
-  --- a traceback is cosmic.errors.trace, or cosmic.errors.trace_of for
-  --- a coroutine's. The debug library's hooks, registry, locals,
-  --- upvalues and getinfo are unavailable
+  --- A traceback is cosmic.errors.trace, or cosmic.errors.trace_of for a coroutine. The debug library's hooks,
+  --- registry, locals, upvalues and getinfo are unavailable.
   debug: string
-  --- a module comes from require, and a file's bytes come from
-  --- cosmic.fs.read
+  --- A module comes from require, and a file's bytes come from cosmic.fs.read.
   dofile: string
-  --- a module comes from require, and a file's bytes come from
-  --- cosmic.fs.read
+  --- A module comes from require, and a file's bytes come from cosmic.fs.read.
   loadfile: string
 end
 
 local record Module
   --- One field per removed global, named for it: what to write instead.
   fields: Removed
-  --- The removed globals, the same five `fields` names. Each fails to
-  --- resolve at compile time rather than when a running program reaches
-  --- for it.
+  --- The removed globals, the same five that `fields` lists. Each fails to resolve at compile time rather than when a
+  --- running program uses it.
   order: {string}
   --- The removed fields of `package`, the same four names the dotted
   --- `package.` entries of `replacements` have.
@@ -44,12 +33,11 @@ local record Module
   --- What to write instead of one removed field, by its dotted name
   --- (`os.getenv`), including the `require` that brings it in.
   replacements: {string:string}
-  --- Where to look for a removed name, or a field of it `replacements`
-  --- has no entry for.
+  --- Where to look for a removed name, or for a field of it that `replacements` has no entry for.
   names: {string:string}
-  --- What to write instead of `name` (`os`), or of its field `field` (`getenv`) when one is given: one
-  --- line, the text a compile error and a run-time failure both show. For a name with no entry, it
-  --- says only that the name is not available, or where to look.
+  --- Returns a one-line message saying what to write instead of `name` (`os`), or its field `field` (`getenv`) when
+  --- given. Both compile errors and run-time failures show this text. For a name with no entry, it says only that the
+  --- name is not available, or where to look.
   message: function(name: string, field?: string): string
 end
 

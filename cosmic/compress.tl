@@ -1,15 +1,12 @@
---- Compression and expansion in six formats -- the raw, zlib and gzip
---- framings of deflate, zstd, xz and bzip2 -- through four functions,
---- each taking the format first:
---- [`Compress.encode`] and [`Compress.decode`] for data whole,
---- [`Compress.encoder`] and [`Compress.decoder`] for a stream of it.
+--- Compression and expansion in six formats: raw, zlib and gzip deflate, plus zstd, xz and bzip2. Four functions
+--- cover them, each taking the format first: [`Compress.encode`] and [`Compress.decode`] for whole data, and
+--- [`Compress.encoder`] and [`Compress.decoder`] for streams.
 ---
 ---     local packed = assert(Compress.encode("zstd", text, { level = 19 }))
 ---     local back = assert(Compress.decode("zstd", packed, { max_bytes = #text }))
 
--- The raw module behind the streaming codecs lives under the reserved
--- `internal.cosmic.` namespace -- see cosmic/store.tl for why it is off
--- the public surface.
+-- The raw module behind the streaming codecs lives under the reserved `internal.cosmic.` namespace. See
+-- cosmic/store.tl for why it is off the public surface.
 local type raw_compress = require("internal.cosmic.compress")
 
 local type Codec = require("cosmic.codec")
@@ -23,32 +20,30 @@ local class Coder is Stream.Transform
   --- The core's codec this one stands over.
   raw: raw_compress.Stream
 
-  --- Feeds `chunk`; the output that is ready, at most `max_bytes` of
-  --- it for a decoder (1 MiB when not given). Nil and a Failure for data
-  --- a decoder refuses, or where the codec fails or runs out of memory.
-  --- The stream is finished then: a later `update` or `finish` raises.
+  --- Feeds `chunk` and returns the ready output, at most `max_bytes` bytes for a decoder (default 1 MiB). Returns nil
+  --- and a Failure if a decoder refuses the data, or if the codec fails or runs out of memory. The stream is then
+  --- finished, and a later `update` or `finish` raises.
   function update(self, chunk: Codec.Bytes, max_bytes?: integer): (Codec.Bytes) | (nil, Failure)
     return self.raw:update(chunk, max_bytes)
   end
 
-  --- No more input: what is left. Nil and a Failure when a decoder's
-  --- data ended early, or as `update` says. It raises while `pending` is
-  --- true.
+  --- Signals the end of input and returns any remaining output. Returns nil and a Failure if a decoder's data ended
+  --- early, or for the same reasons as `update`. Raises while `pending` is true.
   function finish(self): (Codec.Bytes) | (nil, Failure)
     return self.raw:finish()
   end
 
-  --- Whether a decoder holds output that `update("")` gives out.
+  --- Returns whether a decoder holds output that `update("")` gives out.
   function pending(self): boolean
     return self.raw:pending()
   end
 
-  --- Whether a decoder has seen the end of the compressed data.
+  --- Returns whether a decoder has seen the end of the compressed data.
   function done(self): boolean
     return self.raw:done()
   end
 
-  --- The input fed after the end of the compressed data, "" if none.
+  --- Returns the input fed after the end of the compressed data, or "" if none.
   function rest(self): Codec.Bytes
     return self.raw:rest()
   end
@@ -63,10 +58,9 @@ local function coder(raw_stream: raw_compress.Stream): Coder
 end
 
 local record Compress
-  --- The formats: bare "raw" deflate (RFC 1951, as zip stores it),
-  --- "zlib" (RFC 1950), "gzip" (RFC 1952), "zstd" (RFC 8878), "xz" (the
-  --- .xz container) and "bz2" (bzip2). Use "zstd" where the reader may be
-  --- chosen: it is the fastest both ways. "xz" is the smallest.
+  --- The formats: bare "raw" deflate (RFC 1951, as zip stores it), "zlib" (RFC 1950), "gzip" (RFC 1952), "zstd" (RFC
+  --- 8878), "xz" (the .xz container) and "bz2" (bzip2). Use "zstd" when you can choose the format: it is the fastest
+  --- both ways. "xz" is the smallest.
   enum Format
     "raw"
     "zlib"
@@ -76,28 +70,20 @@ local record Compress
     "bz2"
   end
 
-  --- One incremental transform, a chunk at a time: a
-  --- [`Stream.Transform`], so [`Stream.transform`],
-  --- [`Stream.transform_writer`] and [`Stream.run`] drive it. Every
-  --- method that can fail, and each constructor, returns its value or
-  --- nil and a [`Failure`].
+  --- An incremental transform that processes one chunk at a time. It is a [`Stream.Transform`], so
+  --- [`Stream.transform`], [`Stream.transform_writer`] and [`Stream.run`] can drive it. Each constructor and every
+  --- method that can fail returns its value, or nil and a [`Failure`].
   ---
-  --- `update(chunk, max_bytes?)` feeds `chunk` and returns output,
-  --- possibly "". A decoder returns at most `max_bytes` bytes per
-  --- call (default 1 MiB), however far a small input expands: input it
-  --- has not got to yet stays inside the stream, and [`pending()`] turns
-  --- true.
-  --- While [`pending()`] is true, `update("")` returns the next piece
-  --- without new input (it may return "" once, when the limit fell
-  --- exactly at the end). An encoder returns all of its output and
-  --- is never pending. On corrupt data, and where the codec's library
-  --- fails (it can be out of memory), `update` returns nil and a
-  --- Failure, and the stream is finished.
+  --- `update(chunk, max_bytes?)` feeds `chunk` and returns output, possibly "". A decoder returns at most `max_bytes`
+  --- bytes per call (default 1 MiB), no matter how far the input expands. Unread input stays inside the stream and
+  --- [`pending()`] turns true. While [`pending()`] is true, `update("")` returns the next piece without new input (it
+  --- may return "" once if the limit fell right at the end). An encoder returns all of its output and is never
+  --- pending. On corrupt data or a codec library failure (such as out of memory), `update` returns nil and a Failure,
+  --- and finishes the stream.
   ---
-  --- [`finish()`] says no more input follows and returns what is left:
-  --- an encoder's last block and trailer, and for a decoder only what
-  --- follows its drained output (in practice ""). It raises while
-  --- [`pending()`] is true, so its output is bounded too; drain first:
+  --- [`finish()`] signals the end of input and returns what is left: an encoder's last block and trailer, or for a
+  --- decoder only what follows its drained output (in practice ""). It raises while [`pending()`] is true so its
+  --- output stays bounded. Drain first:
   ---
   ---     local out = assert(s:update(chunk))   -- use out
   ---     while s:pending() do
@@ -106,57 +92,44 @@ local record Compress
   ---     -- at end of input:
   ---     local last = assert(s:finish())       -- a small tail at most
   ---
-  --- `finish` fails as `update` does, and a decoder's also when the
-  --- compressed data stopped early ("truncated ... stream"). After `finish`, after an error,
-  --- after a raise inside `update` or `finish` (out of memory: the
-  --- codec may have taken input it can no longer account for), or
-  --- once closed, `update` and `finish` throw. A stream is closeable:
-  --- `local s <close> = assert(Compress.decoder("gzip"))` frees its
-  --- codec at the end of the scope; [`rest()`] still works after.
+  --- `finish` fails for the same reasons as `update`. A decoder's `finish` also fails if the compressed data ended
+  --- early ("truncated ... stream"). `update` and `finish` raise after `finish`, after an error, after a raise inside
+  --- `update` or `finish` (out of memory, where the codec may have taken input it cannot account for), or once the
+  --- stream is closed. A stream is closeable: `local s <close> = assert(Compress.decoder("gzip"))` frees its codec at
+  --- the end of the scope. [`rest()`] still works after closing.
   ---
-  --- [`done()`] turns true once a decoder has seen the end of the
-  --- compressed data, and [`rest()`] returns the input bytes fed after
-  --- that end ("" if none). Raw deflate and zlib hold exactly one
-  --- stream, so both end the moment it does. gzip, xz, bzip2 and zstd
-  --- allow one member (for zstd, a frame or a skippable frame) after
-  --- another, so after a member ends the decoder
-  --- waits for the next input: bytes that begin that format's magic
-  --- start another member, and anything else ends the data there and
-  --- goes, in full, to [`rest()`] -- however the input was split into
-  --- chunks. Until such a byte (or `finish`) arrives, [`done()`] stays
-  --- false. At `finish`, a partial magic after at least one member is
-  --- trailing bytes, not truncation. xz stream padding (NUL bytes in
-  --- multiples of four between and after streams) is skipped; NULs
-  --- that are not a whole multiple of four are trailing bytes.
+  --- [`done()`] turns true once a decoder has seen the end of the compressed data. [`rest()`] returns the input bytes
+  --- fed after that end, or "" if none. Raw deflate and zlib hold one stream, so both end as soon as that stream
+  --- ends. gzip, xz, bzip2 and zstd allow concatenated members (for zstd, frames or skippable frames). After a member
+  --- ends, the decoder waits for the next input. Bytes matching the format's magic start another member; any other
+  --- byte ends the data and goes, in full, to [`rest()`], regardless of chunk boundaries. Until such a byte or
+  --- `finish` arrives, [`done()`] stays false. At `finish`, partial magic bytes after at least one member count as
+  --- trailing bytes, not truncation. The decoder skips xz stream padding (NUL bytes in multiples of four between and
+  --- after streams). NUL bytes that are not a multiple of four are trailing bytes.
   type Stream = Coder
 
   --- How [`Compress.encode`] and [`Compress.encoder`] compress.
   record EncodeOptions
-    --- How hard to compress, by the format's own scale: 1 to 9 for
-    --- all but "zstd" (default 6, and 9 for "bz2", as the `gzip`, `xz` and
-    --- `bzip2` commands'); 1 to 19 for "zstd" (default 3, the `zstd`
-    --- command's). A level out of range raises. An "xz" encoder of level 6
-    --- takes about 100 MB of memory, and one of level 9 about 800 MB, unless
-    --- [`Compress.encode`] has less data than that window; a "bz2" one takes
-    --- about 1 MB for each level.
+    --- Compression level on the format's scale. All formats except "zstd" use 1 to 9 (default 6, or 9 for "bz2",
+    --- matching the `gzip`, `xz` and `bzip2` commands). "zstd" uses 1 to 19 (default 3, matching the `zstd` command).
+    --- A level out of range raises. An "xz" encoder takes about 100 MB of memory at level 6 and about 800 MB at level
+    --- 9, unless [`Compress.encode`] has less data than that window. A "bz2" encoder takes about 1 MB per level.
     level?: integer
   end
 
   --- How [`Compress.decode`] and [`Compress.decoder`] expand. An option
   --- the format does not read raises.
   record DecodeOptions
-    --- [`Compress.decode`] alone: the most bytes of output; more is a
-    --- failure rather than a result. Under 0 raises.
+    --- For [`Compress.decode`] only: the maximum output size in bytes. Exceeding it fails instead of returning a
+    --- result. A value under 0 raises.
     max_bytes?: integer
-    --- "xz" alone: the most bytes of dictionary a stream's headers may
-    --- ask for (default 256 MiB; `xz -9` needs a little over 64 MiB); more fails
-    --- with "xz memory limit exceeded". Not positive raises.
+    --- For "xz" only: the maximum dictionary size in bytes that a stream's headers may request (default 256 MiB;
+    --- `xz -9` needs a little over 64 MiB). A larger dictionary fails with "xz memory limit exceeded". A non-positive
+    --- value raises.
     max_memory?: integer
-    --- "zstd" alone: the largest window a frame's header may declare
-    --- (default 128 MiB, which every level the `zstd` command writes
-    --- without `--long` or `--ultra` fits); a larger one fails with
-    --- "zstd window larger than the limit", however the input is split.
-    --- Under 1024 raises.
+    --- For "zstd" only: the largest window a frame's header may declare (default 128 MiB, which covers every level
+    --- the `zstd` command writes without `--long` or `--ultra`). A larger window fails with "zstd window larger than
+    --- the limit", regardless of chunk boundaries. A value under 1024 raises.
     max_window?: integer
   end
 end
@@ -172,11 +145,9 @@ local levels <const>: {string: Range} = {
   zstd = { low = 1, high = 19 }, xz = { low = 1, high = 9 }, bz2 = { low = 1, high = 9 },
 }
 
---- Raises, blaming the caller of the public function that calls it, on
---- a format that is not one of [`Compress.Format`]'s, which a
---- caller past the checker can pass, or a level out of its range. The
---- level 3 counts the frames from here to that caller, so each public
---- function calls this directly.
+--- Raises if `format` is not in [`Compress.Format`] (possible when a caller bypasses the type checker) or if
+--- `opts.level` is out of range. Uses error level 3 to blame the caller of the public function, so each public
+--- function must call this directly.
 local function check_encode(format: Compress.Format, opts?: Compress.EncodeOptions)
   local range = levels[format]
   if range == nil then
@@ -192,8 +163,7 @@ local function check_encode(format: Compress.Format, opts?: Compress.EncodeOptio
   end
 end
 
---- As [`check_encode`], for decoding, and on an option `format` does
---- not read.
+--- Like [`check_encode`], for decoding. Also raises if `opts` sets an option that `format` does not use.
 local function check_decode(format: Compress.Format, opts?: Compress.DecodeOptions)
   if levels[format] == nil then
     error("compress: unknown format " .. string.format("%q", format), 3)
@@ -217,9 +187,8 @@ local function deflate_family(format: Compress.Format): boolean
   return format == "raw" or format == "zlib" or format == "gzip"
 end
 
--- The core's encoder for `format`. `size`, when given, is the whole
--- input's length, which a zstd frame then declares, and which spares an xz
--- encoder the memory of a larger window.
+-- Returns the core's encoder for `format`. When given, `size` is the total input length: zstd declares it in the
+-- frame header, and xz uses it to avoid allocating a larger window.
 local function raw_encoder(format: Compress.Format, opts?: Compress.EncodeOptions, size?: integer): (raw_compress.Stream) | (nil, Failure)
   local level = if opts ~= nil then opts.level else nil end
   if format == "zstd" then return raw.zstd_encoder(level, size) end
@@ -238,15 +207,12 @@ local function raw_decoder(format: Compress.Format, opts?: Compress.DecodeOption
   return raw.bz2_decoder()
 end
 
---- A streaming encoder for `format`, at `opts.level` ([`Compress.EncodeOptions`]).
---- Each writes what its format's own command writes, the same from run
---- to run however the input is split:
+--- Returns a streaming encoder for `format`, at `opts.level` ([`Compress.EncodeOptions`]). Each produces the same
+--- output as its format's command, identically across runs regardless of how the input is split:
 ---
---- - "gzip": a ten-byte header (mtime 0, OS 255, no extra fields) and
----   the CRC-32/ISIZE trailer.
+--- - "gzip": a ten-byte header (mtime 0, OS 255, no extra fields) and the CRC-32/ISIZE trailer.
 --- - "zstd": one frame with a checksum of its content.
---- - "xz": one stream of one block, LZMA2 with no other filter, and its
----   CRC-64.
+--- - "xz": one stream of one block, LZMA2 with no other filter, and its CRC-64.
 --- - "bz2": one stream.
 ---
 ---     local gz <close> = assert(Compress.encoder("gzip", { level = 9 }))
@@ -257,21 +223,16 @@ function Compress.encoder(format: Compress.Format, opts?: Compress.EncodeOptions
   return coder(value)
 end
 
---- A streaming decoder for `format`, held to `opts` ([`Compress.DecodeOptions`]).
---- Each reads every member of a multi-member input and checks what its
---- format carries:
+--- Returns a streaming decoder for `format`, held to `opts` ([`Compress.DecodeOptions`]). Each reads every member of
+--- a multi-member input and checks what its format carries:
 ---
---- - "gzip": the header (FEXTRA, FNAME, FCOMMENT and FHCRC too) and the
----   CRC-32 and ISIZE trailer.
---- - "zstd": frames one after another, skippable frames among them,
----   and each frame's checksum where it has one.
---- - "xz": streams and stream padding; LZMA2, with delta filters or one
----   BCJ filter before it (a BCJ filter beside any other is refused, a
----   combination `xz` writes only when asked), and the checks CRC32, CRC64 and SHA-256, each verified,
----   or none (`xz --check=none`). A stream that names a check the
----   format reserves is refused, since none of it could be verified.
---- - "bz2": streams one after another. The randomized blocks of
----   bzip2 0.9.0 (1998) and older are refused.
+--- - "gzip": the header (including FEXTRA, FNAME, FCOMMENT and FHCRC) and the CRC-32 and ISIZE trailer.
+--- - "zstd": concatenated frames, including skippable frames, and each frame's checksum when present.
+--- - "xz": streams and stream padding, using LZMA2 with optional delta filters or one BCJ filter before it. A BCJ
+---   filter combined with any other filter is refused (a combination `xz` writes only when asked). Verifies CRC32,
+---   CRC64 and SHA-256 checks, and accepts none (`xz --check=none`). A stream with a reserved check type is refused
+---   because it cannot be verified.
+--- - "bz2": concatenated streams. Randomized blocks from bzip2 0.9.0 (1998) and older are refused.
 function Compress.decoder(format: Compress.Format, opts?: Compress.DecodeOptions): (Compress.Stream) | (nil, Failure)
   if opts ~= nil and opts.max_bytes ~= nil then
     error("compress: max_bytes is an option of Compress.decode, not of a decoder", 2)
@@ -282,12 +243,9 @@ function Compress.decoder(format: Compress.Format, opts?: Compress.DecodeOptions
   return coder(value)
 end
 
---- `data` compressed whole in `format`, as [`Compress.encoder`] writes
---- it; an "xz" stream made here names a dictionary no larger than `data`
---- needs. A "zstd" frame made here also declares `#data` as its content
---- size and keeps its window to 8 MiB (2^23): the frame that a decoder
---- which refuses any other, such as the portable artifact's decode
---- stub, takes.
+--- Returns `data` compressed whole in `format`, as [`Compress.encoder`] writes it. An "xz" stream uses a dictionary
+--- no larger than `data` needs. A "zstd" frame declares `#data` as its content size and keeps its window to 8 MiB
+--- (2^23). That matches decoders that refuse any other frame, such as the portable artifact's decode stub.
 ---
 ---     local packed = assert(Compress.encode("gzip", page))
 function Compress.encode(format: Compress.Format, data: Codec.Bytes, opts?: Compress.EncodeOptions): (Codec.Bytes) | (nil, Failure)
@@ -301,9 +259,8 @@ function Compress.encode(format: Compress.Format, data: Codec.Bytes, opts?: Comp
   return out
 end
 
---- `data` expanded whole from `format`, as [`Compress.decoder`] reads
---- it. More than `opts.max_bytes` bytes of output fails, as do bytes
---- after the end of the compressed data.
+--- Returns `data` expanded whole from `format`, as [`Compress.decoder`] reads it. Fails if the output exceeds
+--- `opts.max_bytes` bytes, or if bytes follow the end of the compressed data.
 ---
 ---     local text = assert(Compress.decode("gzip", body, { max_bytes = 1 << 20 }))
 function Compress.decode(format: Compress.Format, data: Codec.Bytes, opts?: Compress.DecodeOptions): (Codec.Bytes) | (nil, Failure)

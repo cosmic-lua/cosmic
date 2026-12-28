@@ -1,22 +1,21 @@
---- Worked examples for [`cosmic.mdns`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.mdns`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See the `examples` table in doc/design.md.
 
 local Clock = require("cosmic.clock")
 local Mdns = require("cosmic.mdns")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 
---- Each example asks a stand-in for a printer on the worker's own loopback, not the network.
+--- Each example queries a stand-in printer on the worker's loopback, not the network.
 Test.policy{ loopback = { "127.0.0.1" } }
 
 local record Example end
 
---- The group the stand-in joins on the loopback interface: one of a site's own.
+--- The site-local multicast group the stand-in joins on the loopback interface.
 local GROUP <const> = "239.255.53.99"
 
---- A stand-in for a printer: a responder that publishes one, named with a dot and a space, on the
---- loopback at a port the system chooses, which its `address` says. It responds once `serve` runs.
+--- Returns a stand-in printer responder on loopback, named with a dot and a space. The system chooses its port, which
+--- `address` reports. It responds once `serve` runs.
 local function stand_in(): Mdns.Responder
   return (assert(Mdns.responder({
     { service = "_ipp._tcp", name = "Front Desk. Printer", host = "printer.local", port = 631,
@@ -24,10 +23,9 @@ local function stand_in(): Mdns.Responder
   }, { address = GROUP, port = 0, via = { "127.0.0.1" } })))
 end
 
---- The printers of the network: [`Mdns.browse`] returns each instance of the service type with
---- where it is. On a real network the call is `Mdns.browse("_ipp._tcp")`, which searches for three
---- seconds. Here `address` and `port` send the question to the stand-in instead, and `limit` ends
---- the search at the first printer.
+--- Browse for printers on the network: [`Mdns.browse`] returns each instance of the service type and where to reach
+--- it. On a real network, `Mdns.browse("_ipp._tcp")` searches for three seconds. Here `address` and `port` send the
+--- query to the stand-in instead, and `limit` ends the search after the first printer.
 function Example.browse()
   Poll.run(function()
     local device <close> = stand_in()
@@ -46,10 +44,10 @@ function Example.browse()
   end)
 end
 
---- Several service types in one search: a device is often known by more than one, and each
---- instance says in `service` which it is one of. The stand-in is a printer and no web server, so
---- nothing publishes `_http._tcp`. `settle_ns` ends the search a tenth of a second after the
---- printer has described itself, where it would wait five seconds for the other type.
+--- Browse several service types in one search. A device often advertises more than one type, and each instance's
+--- `service` field says which type it matched. The stand-in is a printer, not a web server, so nothing publishes
+--- `_http._tcp`. `settle_ns` ends the search a tenth of a second after the printer responds, instead of waiting five
+--- seconds for the other type.
 function Example.several()
   Poll.run(function()
     local device <close> = stand_in()
@@ -64,8 +62,8 @@ function Example.several()
   end)
 end
 
---- Instances as they are found: `found` is called with each while the search goes on, so a program
---- can show the first before the time limit has passed.
+--- Handle instances as they arrive: `found` runs for each instance during the search, so a program can show the first
+--- one before the time limit passes.
 function Example.found()
   Poll.run(function()
     local device <close> = stand_in()
@@ -84,8 +82,8 @@ function Example.found()
   end)
 end
 
---- The addresses of a host of the `local` domain, IPv4 first: [`Mdns.resolve`] ends soon after the
---- first response, not at its time limit.
+--- Resolve a host in the `local` domain, with IPv4 addresses first. [`Mdns.resolve`] ends soon after the first
+--- response instead of waiting for the time limit.
 function Example.resolve()
   Poll.run(function()
     local device <close> = stand_in()
@@ -100,11 +98,11 @@ function Example.resolve()
   end)
 end
 
---- Listening as a member of the group, [`Mdns.Listen`]'s "group": the search binds the port,
---- shared, joins the group on the interfaces `via` names and hears what is sent to the group. Here
---- the group is one of a site's own on the loopback interface, where the stand-in is a member too
---- and responds to a member at the group. On a real network `{ listen = "group" }` is enough: the
---- group of multicast DNS, port 5353 and the machine's interfaces are the defaults.
+--- Listen as a member of the multicast group ("group" in [`Mdns.Listen`]). The search binds the port as shared, joins
+--- the group on the interfaces `via` lists, and receives traffic sent to the group. Here the group is a site-local
+--- group on loopback, where the stand-in is also a member and responds to the group. On a real network,
+--- `{ listen = "group" }` is enough: the multicast DNS group, port 5353, and the machine's interfaces are the
+--- defaults.
 function Example.group()
   Poll.run(function()
     local device <close> = stand_in()
@@ -117,11 +115,10 @@ function Example.group()
   end)
 end
 
---- Publishing a service: [`Mdns.responder`] binds the port and joins the group, and `serve`
---- responds to the questions about the instances until the responder is closed, here by
---- `<close>` as the function ends. On a real network the options are left out, for the group of
---- multicast DNS and port 5353; here the group is one of a site's own on the loopback interface
---- and the port is the system's choice, which a search is told.
+--- Publish a service: [`Mdns.responder`] binds the port and joins the group, and `serve` responds to questions about
+--- the instances until the responder closes (here via `<close>` when the function returns). On a real network, omit
+--- the options to use the multicast DNS group and port 5353. Here the responder uses a site-local group on loopback
+--- and lets the system choose a port, which the search passes in.
 function Example.responder()
   Poll.run(function()
     local responder <close> = assert(Mdns.responder({

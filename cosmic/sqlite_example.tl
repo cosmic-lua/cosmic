@@ -8,9 +8,8 @@ local Failure = require("cosmic.failure")
 local record Example
 end
 
---- A file database is read-only until `writable` creates it; `immutable`
---- reads one that nothing changes while it is open, leaving no `-wal`,
---- `-shm` or journal beside it. Asking for both raises.
+--- A file database is read-only until `writable` creates it. `immutable` reads a database that nothing changes while
+--- it is open, leaving no `-wal`, `-shm` or journal beside it. Asking for both raises.
 function Example.open()
   local dir = assert(Fs.mkdtemp("cosmic-sqlite-example-"))
   local path = dir .. "/notes.db"
@@ -33,10 +32,9 @@ function Example.open()
   assert(Fs.remove_tree(dir))
 end
 
---- A database its owner alone reads: `mode` makes the file with those
---- bits, and the `-wal` and `-shm` files take them too. `migrate` makes
---- a new database from `fresh` at once, and an older one through the
---- steps past its version; `check_fresh`, in a test, keeps the two alike.
+--- A database only its owner can read. `mode` creates the file with those bits, and the `-wal` and `-shm` files take
+--- them too. `migrate` builds a new database from `fresh` at once and migrates an older one through the steps past
+--- its version. In a test, `check_fresh` keeps the two alike.
 function Example.private_and_migrated()
   local dir = assert(Fs.mkdtemp("cosmic-sqlite-example-"))
   local path = dir .. "/notes.db"
@@ -54,9 +52,8 @@ function Example.private_and_migrated()
   assert(Fs.remove_tree(dir))
 end
 
---- A copy of a database that others may be writing, for a backup:
---- `snapshot` writes it whole or not at all, at 0600 unless `mode` says
---- otherwise, and keeps a file already there unless `replace`.
+--- Back up a database while others may write to it. `snapshot` writes the whole database or nothing at all. It uses
+--- mode 0600 unless `mode` sets another, and keeps an existing file unless `replace` is true.
 function Example.snapshot()
   local dir = assert(Fs.mkdtemp("cosmic-sqlite-example-"))
   local db = assert(Sqlite.open(dir .. "/notes.db", { writable = true, wal = true }))
@@ -81,10 +78,8 @@ function Example.typed_row()
   assert(db:close())
 end
 
---- A row is read a column at a time, by the type the caller expects. A
---- column of another type raises, so a query that does not yield what
---- the reader assumed fails where it is read; ask `null` or `kind`
---- first where a column may hold something else.
+--- Read a row one column at a time using the type you expect. A column of another type raises, so a mismatch is
+--- caught where you read it. Check `null` or `kind` first when a column may hold another type.
 function Example.read_a_row()
   local db = assert(Sqlite.memory())
   local rows = assert(db:rows("SELECT 7, 'seven', NULL, x'ff00'"))
@@ -98,8 +93,8 @@ function Example.read_a_row()
   assert(db:close())
 end
 
---- A record per row: `map` runs a projection over each row and returns
---- the projection's results as a list, or nil and why the query failed.
+--- A record per row. `map` applies a function to each row and returns the results as a list, or nil and a failure if
+--- the query fails.
 function Example.map()
   local db = assert(Sqlite.memory())
   assert(db:exec("CREATE TABLE t (name TEXT, n INTEGER); INSERT INTO t VALUES ('a', 1), ('b', 2)"))
@@ -130,16 +125,14 @@ function Example.rowid_and_changes()
   assert(id == 1)
   assert(db:run("DELETE FROM items WHERE id = ?1", { { integer = id } }))
   assert(db:changes() == 1)
-  -- Deleting an id that is no longer there changes nothing: this is
-  -- how a caller tells "removed" from "was never there" without a
-  -- SELECT of its own first.
+  -- Deleting an id that is not there changes nothing. This lets a caller tell "removed" from "was never there"
+  -- without running a SELECT first.
   assert(db:run("DELETE FROM items WHERE id = ?1", { { integer = id } }))
   assert(db:changes() == 0)
   assert(db:close())
 end
 
---- A result too large to hold whole, read a row at a time: `query`
---- gives the rows `rows` would, one by one, and a `<close>` variable
+--- Read a large result one row at a time. `query` yields the same rows as `rows`, one by one. A `<close>` variable
 --- finalizes the statement however the loop ends, so the handle closes.
 function Example.query()
   local db = assert(Sqlite.memory())
@@ -158,9 +151,8 @@ function Example.query()
   assert(db:close())
 end
 
---- Two inserts that stand or fall together. When the work returns nil
---- and why, nothing is kept and `transact` returns nil and why; when it raises,
---- the rollback happens first and the same error is raised again.
+--- Two inserts that succeed or roll back together. When the function returns nil and a failure, `transact` rolls back
+--- and returns them. When the function raises, `transact` rolls back first and raises the same error.
 function Example.transact()
   local db = assert(Sqlite.memory())
   assert(db:exec("CREATE TABLE t (n INTEGER)"))
@@ -202,7 +194,8 @@ function Example.captured_results()
   assert(none == nil and invalid.code ~= Sqlite.OK, "malformed JSON is refused")
   assert(invalid.code ~= Sqlite.CORRUPT and invalid.code ~= Sqlite.NOTADB)
   assert(invalid.code ~= Sqlite.BUSY and invalid.code ~= Sqlite.LOCKED)
-  -- A duplicate is told from any other failure by its extended code: one for the primary key, one for any other key.
+  -- The extended code distinguishes a duplicate from other failures: one code for the primary key, another for any
+  -- other key.
   assert(db:exec("CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE); INSERT INTO tags VALUES (1, 'new')"))
   for id = 1, 2 do
     local ran, why = db:run("INSERT INTO tags VALUES (?1, 'new')", { id })
@@ -214,10 +207,9 @@ function Example.captured_results()
   assert(db:close())
 end
 
---- Vector search in SQL: store each chunk's embedding as a blob of
---- floats, normalized once, then rank by distance under any filter. A
---- real program stores what an embedding API responds with; these three
---- dimensions stand in for its hundreds.
+--- Vector search in SQL: store each chunk's embedding as a blob of floats, normalized once, then rank by distance
+--- under any filter. A real program stores what an embedding API returns. These three dimensions stand in for
+--- hundreds.
 function Example.vector_search()
   local db = assert(Sqlite.memory())
   assert(db:exec([[

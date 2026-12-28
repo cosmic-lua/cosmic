@@ -14,49 +14,36 @@
 ---     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
 ---     local port = server.address.port -- the one the kernel chose
 ---
---- A server at a fixed socket file that only its own user may reach,
---- which takes the file's name from a server of its own that died
---- without removing it, is [`ListenOptions`]' `mode` and `stale`:
+--- Use [`ListenOptions`]' `mode` and `stale` for a server at a fixed socket file that only its own user may reach,
+--- replacing a stale socket left by a previous server that died without removing it:
 ---
 ---     local opts: Net.ListenOptions = { mode = 0x180, stale = "replace" }
 ---     local server <close> = assert(Net.listen(Net.unix("/run/app/app.sock"), opts))
 ---
---- A connection is one object for both directions; `shutdown("write")`
---- tells the peer the end of what was sent while its response is still
---- read. That suits a protocol whose request ends at end of file. After a
---- framed request (HTTP, a length prefix) do not half-close: a server may
---- take the half-close as the client closing and send no reply. HTTP over
---- a unix socket is [`Http.request`] with `via`. The direction is a
---- [`Net.Shutdown`], one of "read", "write" or "both", and any other
---- string does not compile.
+--- A connection is one object for both directions. `shutdown("write")` signals the end of what you sent while you
+--- still read the peer's response, which suits a protocol whose request ends at end of file. Do not half-close after
+--- a framed request (HTTP or a length prefix): a server may treat the half-close as the client closing and send no
+--- reply. For HTTP over a unix socket, use [`Http.request`] with `via`. The direction is a [`Net.Shutdown`] ("read",
+--- "write" or "both"), and any other string does not compile.
 ---
---- Every wait -- to connect, to accept, to read -- lasts at most the
---- object's timeout (no limit by default; [`set_timeout`] changes it),
---- and so does a whole write, however many waits it takes, so that a
---- peer taking a byte a wait cannot hold one for ever. Each fails with
---- [`Poll.TIMEOUT`], and ends with
---- "interrupted", within a tenth of a second, when the innermost open
---- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM, as [`cosmic.http`]'s do
---- outside a task. A listener's and a UDP socket's methods, and a
---- connection's `read`, `write` and `close`, return these as a [`Failure`] with the same
---- message: of kind "timeout" for a timeout, "cancelled" for
---- "interrupted" and "cancelled".
+--- Every wait (connect, accept, read) lasts at most the object's timeout, which has no limit by default and is
+--- changed with [`set_timeout`]. A whole write also shares that single timeout across all its waits, so a peer
+--- reading one byte per wait cannot hold a write forever. Each wait fails with [`Poll.TIMEOUT`] on timeout. Outside a
+--- task, each wait also ends with "interrupted" within a tenth of a second when the innermost open [`Signal.guard`]
+--- catches SIGHUP, SIGINT or SIGTERM, as in [`cosmic.http`]. A listener's and a UDP socket's methods, and a
+--- connection's `read`, `write` and `close`, return these as a [`Failure`] with the same message: kind "timeout" for
+--- a timeout, and kind "cancelled" for "interrupted" and "cancelled".
 ---
---- In a task of [`Poll.run`] ([`cosmic.poll`]), a wait to connect, to
---- accept, to read or to write waits through the run, so its other
---- tasks go on meanwhile: a server serves each connection in a task of
---- its own. A cancelled task's wait there fails "cancelled", and a
---- signal does not end one. A cancelled task's accept, receive and read
---- fail so even where they would not wait. Anywhere else a wait holds
---- the thread until it ends.
+--- Inside a [`Poll.run`] ([`cosmic.poll`]) task, connect, accept, read and write wait through the run so other tasks
+--- continue; a server handles each connection in its own task. In a task, a signal does not end a wait, and a
+--- cancelled task's wait fails with "cancelled". A cancelled task's accept, receive and read fail with "cancelled"
+--- even when they would not wait. Outside a task, a wait blocks the thread until it ends.
 ---
---- [`Net.serve`] is that server, for any protocol: a function of a
---- connection, run for each one accepted at any of its listeners, whose
---- failure closes that connection alone.
+--- [`Net.serve`] runs that server for any protocol: it calls a handler function for each connection accepted at any
+--- of its listeners, and a handler failure closes only that connection.
 ---
---- [`Net.datagram`] binds a UDP socket, which sends and receives whole
---- datagrams, each to or from an address of its own, with no connection
---- and no promise that one arrives.
+--- [`Net.datagram`] binds a UDP socket, which sends and receives whole datagrams, each to or from its own address,
+--- with no connection and no guarantee of delivery.
 ---
 ---     local socket <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
 ---     assert(socket:send("ping", Net.udp("127.0.0.1", 9000)))
@@ -100,28 +87,21 @@ local raw = require("internal.cosmic.socket")
 
 local waited = Connection.waited
 
---- Asked each time before a call takes a connection or a datagram: one
---- that finds its answer there never waits, where a cancel is otherwise
---- seen, and one whose wait has ended may be cancelled before it goes on.
+--- Checked before taking a connection or datagram: an immediate hit never waits (where cancellation is otherwise
+--- noticed), and a call whose wait just ended may have been cancelled before it resumes.
 local task_cancelled = assert(Waits.cancelled, "net: cosmic.poll sets cancelled as it loads")
 
---- Called before accept or receive takes anything: a loop whose socket
---- always has something queued never waits, so no other task could run to
---- cancel it. The socket's timeout is read before it, for another task
---- may set that meanwhile, and whether it is open after it.
+--- Called before accept or receive takes anything: a loop whose socket always has data queued never waits, so no
+--- other task could run to cancel it. Read the socket's timeout before calling `give_way` (another task may change
+--- the timeout meanwhile) and check whether the socket is still open after.
 local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
--- How a listener is made: a class ([`SocketListener`]) implementing the
--- public interface it is returned as, so one costs one table and no
--- closure: its methods are defined once, on the class, which an object
--- reaches through `__index`, and its state is in fields. (A connection is
--- the class [`Connection.Conn`] of internal/cosmic/connection.tl.) The
--- note on how an object is made in cosmic/stream.tl says why Teal makes
--- the public types interfaces. One dropped unclosed needs no __gc: its
--- socket, which only the object holds, is closed by the collector.
+-- A listener is an instance of [`SocketListener`], which implements the public interface. Each instance costs one
+-- table and no closure: methods live on the class via `__index` and state lives in fields. (A connection is
+-- [`Connection.Conn`] in internal/cosmic/connection.tl.) See the note in cosmic/stream.tl on why the public types are
+-- interfaces. An unclosed listener needs no __gc because the collector closes the socket it exclusively holds.
 
---- What `address` is called in a failure: its path, or its host and
---- port, an IPv6 host in brackets.
+--- Returns `address` formatted for a failure: its path, or its host and port (with an IPv6 host in brackets).
 local function named(address: raw_socket.Address): string
   if address.kind == "unix" then
     local path = assert(address.path, "a unix address has the path Net.unix gave it")
@@ -130,10 +110,9 @@ local function named(address: raw_socket.Address): string
   return Ip.authority(assert(address.host), address.port)
 end
 
---- What a failed call says: its own words for a deadline or a signal, the
---- bound a name too long ran past, what a host must be, and why a
---- connect to a unix listener failed with EAGAIN (its backlog is full),
---- which errno's words leave unsaid.
+--- Returns the message for a failed call. Uses specific wording for a deadline or signal, and adds details errno
+--- omits: the length bound for a name too long, what a host must be, and that EAGAIN on a unix listener means its
+--- backlog is full.
 local function said(trouble: string, errno: integer, address?: raw_socket.Address): string
   if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
   if errno == raw.EINTR then return Poll.INTERRUPTED end
@@ -151,8 +130,7 @@ local function said(trouble: string, errno: integer, address?: raw_socket.Addres
   return trouble
 end
 
---- The failure of a call that failed with `errno`, 0 where no system call
---- did, worded `text`.
+--- Returns a Failure worded `text` for a call that failed with `errno` (0 when no system call failed).
 local function refusal(errno: integer, text: string): Failure
   -- An interrupted call was stopped, as `said` words it.
   return if errno ~= 0 and errno ~= raw.EINTR then Failure.system(errno, nil, text) else Failure.of_words(text) end
@@ -173,22 +151,19 @@ local class SocketListener
   -- Nil for no limit.
   mut limit?: integer
 
-  --- Sets how long `accept` waits by default, in nanoseconds, from 0;
-  --- nil for no limit. A value no wait can last raises, naming
-  --- `timeout_ns`, at the caller. The connections accepted after start
-  --- with the same.
+  --- Sets the default wait time for `accept`, in nanoseconds (0 or more, or nil for no limit). Raises an error naming
+  --- `timeout_ns` at the caller for a value no wait can last. Connections accepted afterward start with the same
+  --- timeout.
   function set_timeout(self, timeout_ns: integer?)
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     self.limit = timeout_ns
   end
 
-  --- The next connection, waiting for one as long as `timeout_ns`
-  --- (this call's, or the listener's). Nil and a [`Failure`] where none
-  --- comes: of kind "timeout" when the wait ends, "cancelled" in a task of
-  --- [`Poll.run`] that is cancelled or for a signal a [`Signal.guard`]
-  --- caught (message "interrupted"), "closed" for a closed listener, else
-  --- "system", with the errno and the system's words. A cancelled task's call fails so even
-  --- where a connection is there to take, and leaves it to the next call.
+  --- Returns the next connection, waiting up to `timeout_ns` (or the listener's default). Returns nil and a
+  --- [`Failure`] if no connection arrives: "timeout" when the wait ends, "cancelled" if the [`Poll.run`] task is
+  --- cancelled or a [`Signal.guard`] catches a signal (message "interrupted"), "closed" if the listener is closed, or
+  --- "system" with the errno and the system's message. In a cancelled task, `accept` fails even if a connection is
+  --- ready, leaving that connection for the next call.
   function accept(self, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     timeout_ns = timeout_ns or self.limit
@@ -243,23 +218,20 @@ local INDEX_MAX <const> = 2147483647
 --- How a [`Net.Datagram`] sends to a multicast group, given to its
 --- [`set_multicast`]. A field left nil leaves that setting as it is.
 local record Multicast
-  --- The interface the datagrams leave by: one of its IPv4 addresses
-  --- for a socket bound to an IPv4 address, its index for one bound to an
-  --- IPv6 address ([`Net.interfaces`] lists both).
+  --- The interface that datagrams leave by. Use one of its IPv4 addresses for an IPv4 socket, or its index for an
+  --- IPv6 socket ([`Net.interfaces`] lists both).
   via?: string | integer
-  --- How many hops a datagram lives, from 0 to 255 (IPv4's TTL, IPv6's
-  --- hop limit): 1, the system's default, keeps it on the interface's own
-  --- network, and 0 on this machine.
+  --- How many hops a datagram lives, from 0 to 255 (IPv4's TTL, IPv6's hop limit). The system default of 1 keeps it
+  --- on the interface's own network, and 0 keeps it on this machine.
   hops?: integer
-  --- Whether this machine's own members of the group receive the
-  --- datagrams too, this socket among them if it joined. They do by the
-  --- system's default. On Linux, what leaves by a loopback interface
-  --- reaches them whatever this says.
+  --- Whether local members of the group receive the datagrams too, including this socket if it joined. Enabled by the
+  --- system's default. On Linux, datagrams leaving on a loopback interface reach local members regardless of this
+  --- setting.
   loop?: boolean
 end
 
---- Raises, `level` above the caller, for a `via` that names no interface
---- as its family does: an index for IPv6, an address for IPv4.
+--- Raises at `level` above the caller if `via` does not match the address family: an integer index for IPv6, or an
+--- address string for IPv4.
 local function checked_via(via: (string | integer)?, ipv6: boolean, level: integer)
   if via == nil then return end
   if ipv6 then
@@ -271,8 +243,7 @@ local function checked_via(via: (string | integer)?, ipv6: boolean, level: integ
   end
 end
 
---- What a refused membership says: errno's words, and for EINVAL what
---- they leave unsaid.
+--- Returns the failure message for a refused membership: errno's wording, plus what EINVAL leaves unsaid.
 local function membership_trouble(group: string, why: string, errno: integer): string
   if errno == raw.EINVAL then
     return group .. ": " .. why .. " (the group must be a numeric IPv4 or IPv6 multicast address, " ..
@@ -281,9 +252,8 @@ local function membership_trouble(group: string, why: string, errno: integer): s
   return group .. ": " .. why
 end
 
---- A bound UDP socket, returned by [`Net.datagram`]. A class, so a
---- `<close>` local holds one. One dropped unclosed needs no __gc: its
---- socket, which only the object holds, is closed by the collector.
+--- A bound UDP socket, returned by [`Net.datagram`]. It is a class, so a `<close>` local can hold it. An unclosed
+--- instance needs no __gc because the garbage collector closes its underlying socket.
 local class UdpSocket
   --- Where it is bound, with the port the kernel chose for port 0.
   address: raw_socket.Address
@@ -296,22 +266,18 @@ local class UdpSocket
   -- Set by [`set_timeout`]. Nil for no limit.
   mut limit?: integer
 
-  --- Sets how long `send` and `receive` wait by default, in nanoseconds,
-  --- from 0; nil for no limit. A value no wait can last raises, naming
-  --- `timeout_ns`, at the caller.
+  --- Sets the default wait time for `send` and `receive`, in nanoseconds (0 or more, or nil for no limit). Raises an
+  --- error naming `timeout_ns` at the caller for a value no wait can last.
   function set_timeout(self, timeout_ns: integer?)
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     self.limit = timeout_ns
   end
 
-  --- Sends `data`, possibly empty, as one datagram to `to`, a
-  --- [`Net.udp`] address: true once the system has taken it whole, which
-  --- says nothing of its arrival. Nil and a [`Failure`] sends none of
-  --- it: of kind "timeout" when the wait ends, "cancelled" in a task of
-  --- [`Poll.run`] that is cancelled or for a caught signal, "closed" for
-  --- a closed socket, else "system", with the errno. Raises on `data` over
-  --- 65535 bytes and on an address of another kind or with a port past
-  --- 65535.
+  --- Sends `data` (which may be empty) as one datagram to the [`Net.udp`] address `to`. Returns true once the system
+  --- accepts the whole datagram, which does not guarantee arrival. Returns nil and a [`Failure`] without sending if
+  --- the call fails: "timeout" when the wait ends, "cancelled" if the [`Poll.run`] task is cancelled or a signal is
+  --- caught, "closed" if the socket is closed, or "system" with the errno. Raises if `data` is over 65535 bytes, if
+  --- `to` is not a UDP address, or if its port is past 65535.
   function send(self, data: string, to: raw_socket.Address): (true) | (nil, Failure)
     -- mutation: redundant: raw.sendto (core/socket.c) raises on a datagram over 65535 bytes too
     if #data > DATAGRAM_MAX then
@@ -335,18 +301,13 @@ local class UdpSocket
     end
   end
 
-  --- The next datagram whole, with the address it came from, waiting for
-  --- one as long as `timeout_ns` (this call's, or the socket's). Nil and a
-  --- [`Failure`] where none comes: of kind "timeout" when the wait ends,
-  --- "cancelled" in a task of [`Poll.run`] that is cancelled or for a
-  --- caught signal, "closed" for a closed socket, else "system", with
-  --- the errno. A cancelled task's call fails so even
-  --- where a datagram is there to take, and leaves it to the next call.
-  --- Datagrams arrive in no promised order, and one the network or a full
-  --- buffer dropped never does. With `into`, a packet an earlier call
-  --- returned, that table and its address are filled and returned, not
-  --- new ones: a loop that reads each datagram before the next makes no
-  --- tables for each.
+  --- Returns the next whole datagram and the address it came from, waiting up to `timeout_ns` (or the socket's
+  --- default). Returns nil and a [`Failure`] if no datagram arrives: "timeout" when the wait ends, "cancelled" if the
+  --- [`Poll.run`] task is cancelled or a signal is caught, "closed" if the socket is closed, or "system" with the
+  --- errno. In a cancelled task, `receive` fails even if a datagram is ready, leaving that datagram for the next
+  --- call. Datagrams arrive in no guaranteed order, and datagrams dropped by the network or a full buffer never
+  --- arrive. If `into` is a packet returned by an earlier call, `receive` reuses and returns that table and its
+  --- address instead of allocating new ones.
   function receive(self, timeout_ns?: integer, into?: raw_socket.Packet): (raw_socket.Packet) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
     timeout_ns = timeout_ns or self.limit
@@ -363,16 +324,13 @@ local class UdpSocket
     end
   end
 
-  --- Joins the multicast `group`, a numeric IPv4 or IPv6 address, on the
-  --- interface `via` names (see [`cosmic.net`]; nil for the one the
-  --- system chooses), so that the socket receives the datagrams sent to
-  --- the group at its port. To receive them the socket is bound to the
-  --- wildcard host ("0.0.0.0" or "::") or to the group itself, not to an
-  --- address of the machine. A socket may join many groups, and one group
-  --- on several interfaces; closing it leaves them all. Nil and a
-  --- [`Failure`] where it cannot: a group that is no multicast address, one already
-  --- joined there ("Address in use"), or no such interface. Raises on a
-  --- `via` of the wrong form for the group's family.
+  --- Joins the multicast `group` (a numeric IPv4 or IPv6 address) on the interface named by `via` (see
+  --- [`cosmic.net`], or nil for the system's choice), so the socket receives datagrams sent to that group at its
+  --- port. To receive them, bind the socket to the wildcard host ("0.0.0.0" or "::") or to the group itself, not to
+  --- an address of the machine. A socket can join many groups, and one group on several interfaces. Closing the
+  --- socket leaves all groups. Returns nil and a [`Failure`] if it cannot join: when `group` is not a multicast
+  --- address, is already joined on that interface ("Address in use"), or the interface does not exist. Raises if
+  --- `via` has the wrong form for the group's address family.
   function join(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
     if not self.open then return nil, Failure.closed("net: the socket is closed") end
@@ -381,10 +339,8 @@ local class UdpSocket
     return true
   end
 
-  --- Leaves `group` on the interface `via` names, as it was given to
-  --- `join`. Nil and a [`Failure`] where the socket is no member of it
-  --- there.
-  --- Raises as `join` does.
+  --- Leaves `group` on the interface named by `via`, matching the call to `join`. Returns nil and a [`Failure`] if
+  --- the socket is not a member of `group` on that interface. Raises on the same invalid arguments as `join`.
   function leave(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
     if not self.open then return nil, Failure.closed("net: the socket is closed") end
@@ -393,12 +349,10 @@ local class UdpSocket
     return true
   end
 
-  --- Sets how the datagrams this socket sends to a multicast group
-  --- leave: each field of `opts` that is not nil, in the order `via`,
-  --- `hops`, `loop`. Nil and a [`Failure`] at the first the system refuses, such
-  --- as a `via` that is no interface of the machine; the ones before it
-  --- stay set. Raises on a `via` of the wrong form for the family of the
-  --- socket's address, and on `hops` outside 0 to 255.
+  --- Sets how this socket sends datagrams to a multicast group. Applies each non-nil field of `opts` in the order
+  --- `via`, `hops`, `loop`. Returns nil and a [`Failure`] at the first setting the system refuses (such as a `via`
+  --- that is not an interface on this machine), leaving earlier fields set. Raises if `via` has the wrong form for
+  --- the socket's address family, or if `hops` is outside 0 to 255.
   function set_multicast(self, opts: Multicast): (true) | (nil, Failure)
     local via, hops, loop = opts.via, opts.hops, opts.loop
     checked_via(via, assert(self.address.host):find(":", 1, true) ~= nil, 2)
@@ -436,10 +390,8 @@ local class UdpSocket
 end
 
 local record Net
-  --- Where a socket is, as [`Net.unix`] and [`Net.tcp`] build one: a
-  --- `kind` of "unix", with the socket file's `path`, or "tcp" or "udp",
-  --- with a numeric `host` and a `port`. It is the raw socket module's own
-  --- record.
+  --- A socket address, as built by [`Net.unix`] and [`Net.tcp`]. Has a `kind` of "unix" with a socket file `path`, or
+  --- "tcp" or "udp" with a numeric `host` and a `port`. This is the raw socket module's own record.
   type Address = raw_socket.Address
 
   --- A bound UDP socket, returned by [`Net.datagram`]. A class, so a
@@ -451,21 +403,16 @@ local record Net
   type Packet = raw_socket.Packet
 
   record DatagramOptions
-    --- How long `send` and `receive` wait, in nanoseconds, from 0; nil
-    --- for no limit.
+    --- How long `send` and `receive` wait, in nanoseconds (0 or more, or nil for no limit).
     timeout_ns?: integer
-    --- Lets other sockets, of this process or another, bind the same
-    --- address and port, where each of them asks the same: how several
-    --- programs receive one multicast group at its port. Each member
-    --- gets every datagram sent to the group. A datagram sent to the
-    --- port alone, not to a group, goes to one of the sockets, whichever
-    --- the system picks.
+    --- Lets other sockets, in this process or another, bind the same address and port if they also set this. Several
+    --- programs use this to receive one multicast group at its port, and each member gets every datagram sent to the
+    --- group. A datagram sent to the port alone, not to a group, goes to whichever socket the system picks.
     shared?: boolean
-    --- That a socket of an IPv6 address takes no IPv4 datagram. Where the
-    --- system says nothing else, one at "::" takes IPv4 ones too, from a
-    --- mapped address (`::ffff:192.0.2.1`), and so holds its port for both
-    --- families: a program with a socket for each, at one port, sets this
-    --- for the IPv6 one. Nothing for an IPv4 address.
+    --- Prevents an IPv6 socket from receiving IPv4 datagrams. Unless the system defaults otherwise, a socket at "::"
+    --- also accepts IPv4 datagrams from mapped addresses (`::ffff:192.0.2.1`) and holds its port for both families.
+    --- Set this on the IPv6 socket when binding separate IPv4 and IPv6 sockets to the same port. Ignored for an IPv4
+    --- address.
     ipv6_only?: boolean
   end
 
@@ -478,7 +425,7 @@ local record Net
   record Interface
     --- Its name: "lo", "en0".
     name: string
-    --- Its index, from 1: what names it as the `via` of an IPv6 group.
+    --- Its index, from 1. Used as `via` for an IPv6 group.
     index: integer
     --- Whether it is up.
     up: boolean
@@ -486,9 +433,8 @@ local record Net
     loopback: boolean
     --- Whether it carries multicast.
     multicast: boolean
-    --- Its IPv4 and IPv6 addresses, numeric, a link-local IPv6 one
-    --- without its zone; none for an interface that has no address. An
-    --- IPv4 one names the interface as the `via` of an IPv4 group.
+    --- Its numeric IPv4 and IPv6 addresses, empty if the interface has none. Link-local IPv6 addresses omit their
+    --- zone. An IPv4 address can be used as `via` for an IPv4 group.
     addresses: {Resolved}
   end
 
@@ -504,62 +450,45 @@ local record Net
   type ConnectOptions = Connection.ConnectOptions
 
   record ListenOptions
-    --- How long `accept` waits, in nanoseconds, from 0; nil for no
-    --- limit. The connections it accepts start with the same.
+    --- How long `accept` waits, in nanoseconds (0 or more, or nil for no limit). Accepted connections start with the
+    --- same timeout.
     timeout_ns?: integer
-    --- How many connections may wait to be accepted (64 by default).
-    --- A unix connection past it fails at once rather than waiting,
-    --- and a TCP one waits or is reset, as the kernel has it (see
-    --- [`ConnectOptions.timeout_ns`]).
+    --- How many connections can wait to be accepted (64 by default). Beyond this limit, a unix connection fails at
+    --- once, while a TCP connection waits or is reset depending on the kernel (see [`ConnectOptions.timeout_ns`]).
     backlog?: integer
-    --- A unix socket file's permission bits, from 0 to 0x1ff (0x180
-    --- for 0600: its owner alone): set before the socket listens, so
-    --- no connection is made before they hold. Nil keeps the umask's.
-    --- Linux checks them at each connect (write permission); POSIX
-    --- leaves that to the system, so a directory others cannot search
-    --- is the guard that holds everywhere. In a sandbox it needs the
-    --- `fattr` calls. A TCP listener ignores it.
+    --- A unix socket file's permission bits, from 0 to 0x1ff (for example, 0x180 for 0600, owner only). Set before
+    --- the socket listens, so no connection is made before the permissions apply. Nil uses the umask. Linux checks
+    --- write permission at each connect. POSIX leaves this to the system, so a directory that others cannot search is
+    --- the portable guard. In a sandbox, this needs the `fattr` calls. A TCP listener ignores it.
     mode?: integer
     --- What a unix listener does where a file is at its path already
     --- (see [`Stale`]): "refuse", the default, or "replace". A TCP
     --- listener ignores it.
     stale?: Stale
-    --- Each accepted TCP connection's keepalive, as
-    --- [`ConnectOptions.keepalive_ns`] says: 60 seconds by default, 0
-    --- for none. Set on the listener, whose connections take it. A
-    --- listener [`Net.listener_from`] or [`Net.receive_listeners`] adopts
-    --- shares its socket with `fd`'s holder, so the setting, the default
-    --- included, is that holder's too, and every other process's that
-    --- holds it (an inherited systemd socket). A unix listener ignores it.
+    --- Keepalive for each accepted TCP connection, as [`ConnectOptions.keepalive_ns`] describes: 60 seconds by
+    --- default, or 0 for none. Set on the listener, so accepted connections inherit it. A listener adopted by
+    --- [`Net.listener_from`] or [`Net.receive_listeners`] shares its socket with `fd`'s holder. This setting
+    --- (including the default) therefore applies to that holder and every other process holding the socket, such as
+    --- an inherited systemd socket. A unix listener ignores it.
     keepalive_ns?: integer
   end
 
-  --- What a unix listener does with a file already at its path.
-  --- "refuse" fails "Address in use". "replace" takes the name of a
-  --- stale socket file, one at which a connect is refused since no
-  --- server listens there: it removes that file and binds once more.
-  --- The connect is a real one, which a live server accepts and sees
-  --- end at once. Anything but a refused connect is taken for a live
-  --- server, and fails "Address in use", as does a file that changed
-  --- while it was asked; a connect the file's bits refuse fails
-  --- "Permission denied", and a file that is no socket file, a symlink
-  --- included, which is never followed, "Not a socket" (ENOTSOCK).
-  --- Each file is left alone. Of two that replace one name at once, one
-  --- listens and the other finds it there: each holds a lock (`flock`) on
-  --- the directory from its look at the file until it listens, and waits
-  --- up to 5 seconds, as a sleep does, for whoever has it. Without the
-  --- lock two starters at once can take the name from each other, as a
-  --- listener bound but not yet listening reads as stale, and one that
-  --- finds its file gone fails "Address in use". The lock is not held where
-  --- the directory cannot be read or locked, where another keeps it past
-  --- the 5 seconds, and by a starter that does not replace. A cancel
-  --- ends the wait, and so does, outside a task, a signal the innermost
-  --- [`Signal.guard`] caught: the listen then fails.
-  --- A process that may write the directory can put a socket file of its
-  --- own at the name between the last check and the remove, and so lose it;
-  --- it could remove the file any time. On macOS a connect to a server
-  --- whose backlog is full is refused as well, so such a server reads as
-  --- stale.
+  --- What a unix listener does when a file already exists at its path. "refuse" fails with "Address in use".
+  --- "replace" takes over a stale socket file (one that refuses a connect because no server listens there) by
+  --- removing it and binding again. The probe is a real connect, so a live server accepts it and sees it close at
+  --- once. Any result other than a refused connect counts as a live server and fails with "Address in use", as does a
+  --- file that changes during the check. A connect refused by file permissions fails with "Permission denied". A
+  --- non-socket file fails with "Not a socket" (ENOTSOCK), including symlinks, which are never followed. In every
+  --- failure case, the existing file is left alone. When two listeners replace the same path at once, one listens and
+  --- the other finds it there. Each holds a directory lock (`flock`) from checking the file until it listens, waiting
+  --- up to 5 seconds (like a sleep) for the holder. Without the lock, two starters can take the path from each other
+  --- because a bound listener not yet listening reads as stale, and one that finds its file gone fails with "Address
+  --- in use". The lock is not held when the directory cannot be read or locked, when another holder keeps it past 5
+  --- seconds, or when the starter does not replace. Cancellation ends the wait. Outside a task, a signal caught by
+  --- the innermost [`Signal.guard`] also ends the wait. In both cases, the listen fails. A process with write access
+  --- to the directory can put its own socket file at the path between the last check and the remove and lose it (it
+  --- could already remove the file at any time). On macOS, a connect to a server with a full backlog is also refused,
+  --- so that server reads as stale.
   enum Stale
     "refuse"
     "replace"
@@ -569,16 +498,14 @@ local record Net
   --- so a `<close>` local holds one.
   type Listener = SocketListener
 
-  --- What hands a server its connections: a [`Listener`], or a listener
-  --- of another carrier's ([`cosmic.netstack`]'s), which
-  --- [`Net.ServeSpec.listening`] takes.
+  --- A source of connections for a server, taken by [`Net.ServeSpec.listening`]: either a [`Listener`] or a listener
+  --- from another carrier such as [`cosmic.netstack`].
   interface Acceptor
     --- Where it listens.
     address: Address
-    --- The next connection, waiting as long as `timeout_ns` (nil for the
-    --- acceptor's own limit); nil and a [`Failure`] where none comes, of
-    --- kind "cancelled" in a cancelled task, and of kind "closed" where
-    --- none will come again ([`Failure.closed`]).
+    --- Returns the next connection, waiting up to `timeout_ns` (nil for the acceptor's own limit). Returns nil and a
+    --- [`Failure`] if no connection arrives: kind "cancelled" in a cancelled task, or kind "closed" when no more
+    --- connections will arrive ([`Failure.closed`]).
     accept: function(Acceptor, timeout_ns?: integer): (Conn) | (nil, Failure)
     --- Stops listening; a wait in `accept` ends. Safe to call more than once.
     close: function(Acceptor): (true) | (nil, Failure)
@@ -602,13 +529,10 @@ local record Net
     mut servers?: {Endpoint}
     --- A hosts file to read in place of the system's.
     mut hosts_file?: string
-    --- Fail where one family's query failed (a server failure or a
-    --- timeout, not "no such name" or "no address") while the other's
-    --- did not, rather than return the addresses of the one that
-    --- answered: for a caller that must see every address a name has.
-    --- The failure's message
-    --- names the family: "the IPv6 lookup: name server failed". A name the hosts file holds is answered
-    --- by the file for both families.
+    --- When true, fail if one address family's query fails (server failure or timeout, not "no such name" or "no
+    --- address") while the other succeeds, instead of returning partial results. Use this when you need every address
+    --- a name has. The failure message names the family, such as "the IPv6 lookup: name server failed". A name in the
+    --- hosts file is resolved from that file for both families.
     complete?: boolean
   end
 
@@ -625,15 +549,13 @@ local record Net
 
   --- What [`Net.dial`] takes.
   record DialOptions
-    --- How long looking the host up and connecting wait together, in
-    --- nanoseconds, from 0, where `connect_ns` is nil, and then, as
-    --- [`ConnectOptions.timeout_ns`], each wait of the TLS handshake and
-    --- any one read or write; nil for no limit.
+    --- Timeout in nanoseconds, from 0; nil for no limit. When `connect_ns` is nil, this bounds host lookup and
+    --- connecting together. Like [`ConnectOptions.timeout_ns`], it also bounds each wait of the TLS handshake and any
+    --- single read or write.
     timeout_ns?: integer
-    --- How long looking the host up, connecting and the TLS handshake
-    --- wait together, in place of `timeout_ns`, which still bounds the
-    --- handshake with one address, and each wait after: for a caller with
-    --- one deadline over more steps than the dial.
+    --- Total timeout for host lookup, connecting, and the TLS handshake combined, replacing `timeout_ns` for those
+    --- steps. `timeout_ns` still bounds the handshake with one address and each wait after. Use this when one
+    --- deadline covers more steps than the dial.
     connect_ns?: integer
     --- Connects over TLS as this client, once a connection is made, as
     --- [`ConnectOptions.tls`] does. Nil to connect in the clear.
@@ -645,27 +567,21 @@ local record Net
     --- `servers` and `hosts_file`. Its `timeout_ns`, where shorter than
     --- what is left of `timeout_ns`, bounds the lookup.
     resolve?: ResolveOptions
-    --- Numeric addresses to dial in place of the host's, which is then
-    --- not looked up but still names the server for `tls`: an address
-    --- learned elsewhere, such as a DERP map's. One or more.
+    --- One or more numeric addresses to dial instead of looking up the host, such as an address from a DERP map. The
+    --- host is not looked up but still names the server for `tls`.
     addresses?: {string}
     --- How long a connection attempt goes unanswered before the next
     --- address is tried beside it: RFC 8305's Connection Attempt Delay,
     --- 250 ms by default, from 10 ms to 2 seconds. An attempt that fails
     --- starts the next one at once.
     attempt_delay_ns?: integer
-    --- Whether to connect to public addresses alone, for a host that is
-    --- not trusted, such as one in a URL a user gave: each address, just
-    --- before it is dialed and whether looked up or given, is held to the
-    --- classes the sandbox's network relay refuses: loopback and
-    --- unspecified, private, carrier-grade NAT, link-local, multicast and
-    --- broadcast, cloud metadata services, documentation, benchmarking,
-    --- reserved and other special ranges, every IPv6 address outside
-    --- 2000::/3, and an IPv6 address that carries an IPv4 one (mapped,
-    --- NAT64, 6to4). It is held to this machine's own addresses too
-    --- ([`Net.interfaces`]). One refused is passed over, and
-    --- the dial fails where none is left. No second lookup is made, so a
-    --- name cannot show one address to the check and another to the
+    --- When true, connects only to public addresses. Use this for untrusted hosts, such as a URL from a user. Just
+    --- before dialing, each address (whether looked up or given) is checked against the classes the sandbox's network
+    --- relay refuses: loopback and unspecified, private, carrier-grade NAT, link-local, multicast and broadcast,
+    --- cloud metadata services, documentation, benchmarking, reserved and other special ranges, every IPv6 address
+    --- outside 2000::/3, and any IPv6 address carrying an IPv4 address (mapped, NAT64, 6to4). It is also checked
+    --- against this machine's own addresses ([`Net.interfaces`]). Refused addresses are skipped, and the dial fails
+    --- if none remain. No second lookup is made, so a name cannot return one address to the check and another to the
     --- connection. False by default.
     public_only?: boolean
   end
@@ -674,21 +590,15 @@ local record Net
   --- listener, an address no listener can take, a limit under 1, a
   --- timeout out of range) raises, naming the field.
   record ServeSpec
-    --- Where to listen, one address or more: each is listened at, and
-    --- each listener closed, by the server, which so owns every socket
-    --- file it makes and removes it on stopping. Empty where `listening`
-    --- gives every listener.
+    --- One or more addresses to listen on. The server opens and closes each listener, so it owns every socket file it
+    --- creates and removes it on stop. Leave empty when `listening` provides all listeners.
     listeners: {Address}
-    --- Listeners already open, beside `listeners`, that the server
-    --- accepts at with their own `accept` and closes on stopping: a
-    --- [`cosmic.netstack`] stack's, so a protocol serves over a tunnel
-    --- as over a socket. Their connections are served over TLS where
-    --- `tls` is given, as `listeners`' are (`clear` is for a listener in
-    --- the clear beside them), and in the clear otherwise,
-    --- and count against `limits.connections`; at the
-    --- limit a connection waits in its listener, `on_full` not called.
-    --- Their addresses follow those of `listeners` and `clear` in what
-    --- `on_ready` is given.
+    --- Already-open listeners, in addition to `listeners`. The server accepts from each using its own `accept` and
+    --- closes it on stop. For example, passing a [`cosmic.netstack`] stack's listeners lets a protocol serve over a
+    --- tunnel as over a socket. Their connections use TLS when `tls` is given (as `listeners` do; use `clear` for a
+    --- listener in the clear beside them) and are in the clear otherwise. They count against `limits.connections`. At
+    --- the limit, a connection waits in its listener and `on_full` is not called. Their addresses follow those of
+    --- `listeners` and `clear` in what `on_ready` receives.
     listening?: {Acceptor}
     --- The protocol: run once for each connection accepted, in a task of
     --- its own, which closes the connection once it returns or raises.
@@ -697,123 +607,87 @@ local record Net
     serve: function(conn: Conn)
     --- What a server takes on at most.
     record Limits
-      --- The most connections open at once, from 1; nil for no limit.
-      --- At the limit no listener accepts: a connection that comes waits
-      --- in its listener's backlog until one open closes. Past the
-      --- backlog a unix one fails at once, and a TCP one waits or is
-      --- reset, as the kernel has it (see [`ConnectOptions.timeout_ns`]).
+      --- Maximum number of connections open at once, from 1; nil for no limit. At the limit, no listener accepts, so
+      --- incoming connections wait in the listener's backlog until an open connection closes. Past the backlog, a
+      --- unix connection fails at once, and a TCP connection waits or is reset by the kernel (see
+      --- [`ConnectOptions.timeout_ns`]).
       connections?: integer
     end
     --- Bounds on what the server takes on; nil for none.
     limits?: Limits
-    --- Serves every connection of `listeners` over TLS, presenting
-    --- these certificates: see [`cosmic.tls`]. Where they are not loaded
-    --- yet, the server loads them once every listener listens, and before
-    --- it accepts at `listeners` or calls `on_ready`: a connection waits in
-    --- its listener's backlog meanwhile, and `clear`'s listeners serve, so
-    --- a source may wait on what `clear` serves, an ACME http-01 check
-    --- ([`Acme.auto`]). A source that fails fails [`Net.serve`], unless
-    --- [`Tls.CertsOptions.again`] says to try again, as [`Acme.auto`]'s
-    --- does where the CA did not answer: the why goes to `on_error`, and the
-    --- server tries until it has them. A stop or a signal meanwhile stops
-    --- the server as at any other time. It renews them in a task of its
-    --- run as they come due, a failure given to `on_error` and the old ones
-    --- served meanwhile. A connection's handshake happens at its first read or
-    --- write, or at [`Net.Conn`]'s `handshake`, under its timeout like
-    --- any read; one that fails fails that read, and every one after.
-    --- With no `timeout_ns` it is done before `serve` is given the
-    --- connection, within `handshake_ns`; one that fails for another
-    --- reason is still given to `serve`. Nil to serve in the clear.
+    --- Serves every connection of `listeners` over TLS using these certificates (see [`cosmic.tls`]). Nil to serve in
+    --- the clear. If the certificates are not loaded yet, the server loads them once every listener is listening,
+    --- before accepting on `listeners` or calling `on_ready`. Meanwhile, connections wait in their listener's backlog
+    --- while `clear` listeners serve, so a source can wait on what `clear` serves, such as an ACME http-01 check
+    --- ([`Acme.auto`]). If a source fails, [`Net.serve`] fails unless [`Tls.CertsOptions.again`] says to retry, as
+    --- [`Acme.auto`] does when the CA does not answer. In that case, the failure goes to `on_error` and the server
+    --- retries until it has the certificates. A stop or signal meanwhile stops the server as at any other time. The
+    --- server renews certificates in a task during its run as they come due. Renewal failures go to `on_error`, and
+    --- the old certificates stay in use meanwhile. A connection's handshake runs on its first read or write, or on
+    --- [`Net.Conn`]'s `handshake`, under its timeout like any read. A handshake that fails causes that read and every
+    --- read after to fail. With no `timeout_ns`, the handshake runs before `serve` receives the connection, within
+    --- `handshake_ns`. A connection whose handshake fails for another reason is still given to `serve`.
     tls?: Tls.Certs
-    --- Where to listen in the clear beside `listeners`, which `tls`
-    --- serves: port 80 for HTTP's redirect to HTTPS and ACME's http-01
-    --- check. Their connections go to `serve` too, and [`Net.Conn`]'s
-    --- `tls` tells them apart. Raises without `tls`, which would serve
-    --- every listener in the clear.
+    --- Addresses to listen on in the clear beside `listeners` when `tls` is set, such as port 80 for HTTP redirects
+    --- to HTTPS and ACME's http-01 check. Their connections go to `serve` too, and [`Net.Conn`]'s `tls` tells them
+    --- apart. Raises without `tls`, which already serves every listener in the clear.
     clear?: {Address}
-    --- How each of `listeners` and `clear` is listened at: a unix
-    --- socket file's `mode` and what is done with a `stale` one, the
-    --- `backlog`, and `accept`'s `timeout_ns` (which only bounds each
-    --- wait of the server's accepts). Nil for [`Net.listen`]'s defaults.
+    --- Options for listening on each address in `listeners` and `clear`: a unix socket file's `mode` and `stale`
+    --- handling, `backlog`, and `accept`'s `timeout_ns` (which only bounds each wait of the server's accepts). Nil
+    --- uses [`Net.listen`]'s defaults.
     listen?: ListenOptions
-    --- Each connection's `timeout_ns`: how long any one wait of a read,
-    --- or any one write in all, takes, from 0; nil for no limit.
+    --- Each connection's `timeout_ns`, from 0: how long any one read wait or any whole write may take. Nil sets no
+    --- limit.
     timeout_ns?: integer
-    --- How long a connection's TLS handshake may take in all where
-    --- `timeout_ns` is nil, from 0: 30 seconds by default. A connection
-    --- whose handshake runs out is closed and never served. Where
-    --- `timeout_ns` is set, it bounds each read of the handshake instead.
+    --- Total time a connection's TLS handshake may take when `timeout_ns` is nil, from 0 (30 seconds by default). A
+    --- connection whose handshake times out is closed and never served. When `timeout_ns` is set, it bounds each read
+    --- of the handshake instead.
     handshake_ns?: integer
-    --- On stopping, how long open connections have to finish, from 0,
-    --- before they are closed and their tasks killed
-    --- ([`Poll.Task.kill`]); nil to wait for every one. A load of `tls`
-    --- under way, which the stop cancels, has as long.
+    --- How long open connections have to finish on stop, from 0, before they are closed and their tasks killed
+    --- ([`Poll.Task.kill`]). Nil waits for every connection to finish. An in-progress `tls` load, which stopping
+    --- cancels, has the same grace period.
     grace_ns?: integer
-    --- Called once every listener listens, in a task of the server's
-    --- run, with where each listens -- a port the kernel chose for one
-    --- at port 0 included -- in the order of `listeners` and then of
-    --- `clear`, and the server, to stop it by: once `tls` has first
-    --- loaded too. A server stopped first never calls it. It may spawn
-    --- tasks of its own there, which
-    --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
-    --- having closed every listener.
+    --- Called in a task of the server's run once every listener is listening and `tls` has first loaded. Receives
+    --- each bound address (including kernel-chosen ports for port 0) in the order of `listeners` then `clear`, and
+    --- `server` to stop it. Never called if the server stops first. Tasks it spawns are part of the run, so
+    --- [`Net.serve`] waits for them too. If it raises, [`Net.serve`] closes every listener and raises the error.
     on_ready?: function(addresses: {Address}, server: Server)
-    --- Called once every listener listens, with what `on_ready` is
-    --- given. It runs before `tls` first loads, while a source may wait on
-    --- what `clear` serves: here a caller learns the port the kernel
-    --- chose for a `clear` listener at port 0, so that what checks it (a
-    --- test's own ACME server) can reach it. Not called where a listener
-    --- cannot be opened. What it raises, [`Net.serve`] raises, having
-    --- closed every listener.
+    --- Called once every listener is listening, with the same arguments as `on_ready`. Runs before `tls` first loads,
+    --- while a source may wait on what `clear` serves. Use it to learn the kernel-chosen port for a `clear` listener
+    --- at port 0, so a checker (such as a test's ACME server) can reach it. Not called if a listener cannot be
+    --- opened. If it raises, [`Net.serve`] closes every listener and raises the error.
     on_listen?: function(addresses: {Address}, server: Server)
-    --- Called once, before anything else: in a task of the server's
-    --- run, before its signal guard is held, `tls` first loads or any
-    --- listener opens. It is where a protocol readies what it serves
-    --- -- opens a database, fetches what it needs -- and it may wait on
-    --- [`cosmic.poll`] to do so. A [`Failure`] it returns stops
-    --- [`Net.serve`] before it listens, which returns it; what it
-    --- raises, [`Net.serve`] raises, as a message with its stack. A
-    --- signal while it runs does what it would with no server. A task
-    --- it spawns is of the run, which [`Net.serve`] waits for: it must
+    --- Called once in a task of the server's run before its signal guard is held, `tls` first loads, or any listener
+    --- opens. A protocol uses it to ready what it serves, such as opening a database or fetching data, and may wait
+    --- on [`cosmic.poll`]. If it returns a [`Failure`], [`Net.serve`] stops before listening and returns that
+    --- failure. If it raises, [`Net.serve`] raises the message with its stack. Signals during `on_start` behave as
+    --- they would without a server. Any task it spawns belongs to the run, so [`Net.serve`] waits for it and it must
     --- end once the server stops (see `on_stop`).
     on_start?: function(): (true) | (nil, Failure)
-    --- Called once in a task of the server's run where `on_start` did
-    --- not fail, once serving has ended -- stopped, or failed before it
-    --- served (a first load of `tls` that failed) -- and before the run
-    --- waits for its tasks: where what `on_start` began ends (a
-    --- [`cosmic.tailnet`] node's tasks), so the run can. What it raises,
-    --- [`Net.serve`] raises.
+    --- Called once in a task of the server's run if `on_start` did not fail. Runs after serving ends (whether
+    --- stopped, or failed before serving such as a failed first `tls` load) and before the run waits for its tasks.
+    --- Use it to end what `on_start` started, such as a [`cosmic.tailnet`] node's tasks, so the run can finish. If it
+    --- raises, [`Net.serve`] raises the error.
     on_end?: function()
-    --- Called once, as the server begins to stop -- at [`Server.stop`],
-    --- or at a SIGHUP, SIGINT or SIGTERM its guard caught -- in a task of the
-    --- server's run, with the server, once every listener is closed;
-    --- never where the server fails or raises before it stops. It is
-    --- where a protocol ends what need not finish, closing the idle
-    --- connections it tracks, so a client holding one idle does not
-    --- hold the drain for all of `grace_ns`, or for ever where it is
-    --- nil. It is to close, not to wait: the drain, and `grace_ns`,
-    --- begin once it returns, and a wait it makes holds them. A second
-    --- signal cancels its wait ([`Poll.Task.cancel`]) as it ends the
-    --- grace, though not the wait of a task it spawned, which
-    --- [`Net.serve`] waits for too. What it raises goes to
-    --- [`Net.ServeSpec.on_error`], with its stack, and the server stops all
-    --- the same.
+    --- Called once in a task of the server's run when the server begins to stop (via [`Server.stop`] or a caught
+    --- SIGHUP, SIGINT, or SIGTERM), after every listener closes. Receives `server`. Never called if the server fails
+    --- or raises before stopping. A protocol uses it to close idle connections it tracks, so idle clients do not
+    --- stall the drain for `grace_ns` (or forever when `grace_ns` is nil). Close connections here rather than
+    --- waiting: the drain and `grace_ns` start only after `on_stop` returns. A second signal cancels its wait
+    --- ([`Poll.Task.cancel`]) when ending the grace period, but not waits in tasks it spawned, which [`Net.serve`]
+    --- also waits for. Errors it raises go to [`Net.ServeSpec.on_error`] with their stack, and the server still
+    --- stops.
     mut on_stop?: function(server: Server)
-    --- Called when the server is at `limits.connections` and a
-    --- connection waits in a listener's backlog, in a task of the
-    --- server's run: where a protocol closes a connection it holds idle,
-    --- so that the one waiting is served once that one has closed. A
-    --- listener calls it once when a connection comes to it full, and
-    --- again only after a connection has closed, if it is full again
-    --- with one waiting: about once for each client waiting. It is to
-    --- close, not to wait. What it raises goes to
-    --- [`Net.ServeSpec.on_error`], with its stack. Nil, and a connection
-    --- waits until one open closes by itself.
+    --- Called in a task of the server's run when the server is at `limits.connections` and a connection waits in a
+    --- listener's backlog. A protocol uses it to close an idle connection so the waiting one can be served. A
+    --- listener calls it once when full with a waiting connection, and again only after a connection closes if it is
+    --- still full with one waiting (about once per waiting client). Close a connection here rather than waiting.
+    --- Errors it raises go to [`Net.ServeSpec.on_error`] with their stack. When nil, a waiting connection waits until
+    --- an open one closes on its own.
     on_full?: function()
-    --- Given what the protocol raised for a connection, with its stack,
-    --- or why a listener failed to accept; nil to write each to stderr.
-    --- What it raises, [`Net.serve`] raises, having closed every listener
-    --- and connection, as an error in [`Poll.run`] ends it.
+    --- Called with the error and stack a protocol raised for a connection, or why a listener failed to accept. When
+    --- nil, each error is written to stderr. If `on_error` raises, [`Net.serve`] closes every listener and connection
+    --- and raises the error, as an error in [`Poll.run`] does.
     on_error?: function(trouble: string)
   end
 
@@ -822,12 +696,10 @@ local record Net
   record Server
     --- Where each listener listens, as [`Net.ServeSpec.on_ready`] was given.
     addresses: {Address}
-    --- Stops the server, from any task of its run: every listener is
-    --- closed at once, [`Net.ServeSpec.on_stop`] is called in a task of its
-    --- own, and [`Net.serve`] returns once every task of its run has
-    --- ended, the connections still open after `grace_ns` closed and
-    --- their tasks killed, as is a load of `tls` still under way. Stopping a server that is stopping does
-    --- nothing.
+    --- Stops the server from any task of its run. Closes every listener at once and calls [`Net.ServeSpec.on_stop`]
+    --- in its own task. [`Net.serve`] returns once every task of its run ends. Connections still open after
+    --- `grace_ns` are closed and their tasks killed, along with any `tls` load still under way. Stopping a server
+    --- that is already stopping does nothing.
     stop: function(Server)
     --- Closes every listener and connection at once, and goes on without one, as a machine does whose network is gone:
     --- a client is refused until [`resume`]. A test sees so what its program does without the server. The server's
@@ -858,18 +730,16 @@ function Net.tcp(host: string, port: integer): Net.Address
   return { kind = "tcp", host = host, port = port }
 end
 
---- Where a [`Net.datagram`] binds or a datagram goes: UDP `port` at
---- `host`, numeric as [`Net.tcp`]'s is.
+--- Returns the UDP address for `port` at `host` (numeric, as in [`Net.tcp`]), used to bind a [`Net.datagram`] or
+--- address a datagram.
 function Net.udp(host: string, port: integer): Net.Address
   return { kind = "udp", host = host, port = port }
 end
 
---- Whether `address` reaches only this machine: a socket file, or a
---- host on the loopback, 127.0.0.0/8 or ::1, the IPv4 ones also as an
---- IPv6 listener names them (`::ffff:127.0.0.1`). A host is read as a
---- number in the spelling the system writes a peer's in, never as a name,
---- so `localhost` and `127.0.0.1.example` are not the loopback; a bare
---- host string is read as [`Net.tcp`]'s is.
+--- Returns whether `address` reaches only this machine: a socket file, or a loopback host in 127.0.0.0/8 or ::1
+--- (including IPv4-mapped IPv6 forms such as `::ffff:127.0.0.1`). A host is parsed as a numeric address in the
+--- system's peer format, never as a name, so `localhost` and `127.0.0.1.example` are not loopback. A bare host string
+--- is read like [`Net.tcp`]'s host.
 function Net.loopback(address: Net.Address | string): boolean
   local host: string
   if address is string then
@@ -897,19 +767,16 @@ local function new_listener(socket: raw_socket.Socket, address: Net.Address,
   return { listener = listener, fd = fd }
 end
 
---- What [`connection`] made: the socket, or, where there is none, what
---- went wrong and its errno, which `said` words. `errno` is 0 for a
---- wait's own [`Poll.TIMEOUT`], "cancelled" in a task, or
---- [`Poll.INTERRUPTED`] outside one.
+--- Result of [`connection`]: the socket, or the error string and its `errno` (formatted by `said`). `errno` is 0 for
+--- a wait's own [`Poll.TIMEOUT`], "cancelled" in a task, or [`Poll.INTERRUPTED`] outside one.
 local record Attempt
   socket?: raw_socket.Socket
   trouble?: string
   errno?: integer
 end
 
---- A socket being connected in a task, closed when the task leaves it
---- unclaimed -- a run torn down while it waits included -- rather than
---- left to the collector.
+--- A socket being connected in a task. Closed if the task leaves it unclaimed (including when a run tears down while
+--- it waits) instead of waiting for garbage collection.
 local class Connecting
   --- Nil once the task has handed the socket on.
   mut socket?: raw_socket.Socket
@@ -944,9 +811,8 @@ local function datagram_trouble(address: Net.Address): string
   return "a udp address, from Net.udp, whose host is a string and port an integer from 0 to 65535"
 end
 
--- The servers `listed`, false for nil, the system's; or nil and a Failure
--- where a host is no address. Raises at `level` (counted from the caller)
--- for a list no lookup takes.
+-- Returns the validated servers from `listed`, false when `listed` is nil (use system servers), or nil and a Failure
+-- when a host is not an address. Raises at `level` (counted from the caller) for an invalid server list.
 local function server_list(listed: {Net.Endpoint}?, level: integer): ({Net.Endpoint} | false) | (nil, Failure)
   if listed == nil then return false end
   if #listed == 0 then
@@ -971,50 +837,34 @@ local function server_list(listed: {Net.Endpoint}?, level: integer): ({Net.Endpo
   return servers
 end
 
---- Resolves `name` and returns every address it has, IPv4
---- and IPv6, as the system's configuration (resolv.conf and hosts),
---- or `servers` and the hosts file, makes it: none is dropped
---- or filtered, so a caller that refuses some address can refuse the
---- name. The result is every address received: where one family's
---- query fails and the other's succeeds, the result holds the one that
---- did, unless [`ResolveOptions.complete`] asks for every family or
---- none. A caller
---- that checks addresses connects only to those returned and never looks
---- the name up again. A numeric IPv4 or IPv6 address, as [`Net.tcp`]
---- takes one, resolves to itself without a query. `HOSTALIASES` is
---- ignored. A name with fewer dots than resolv.conf's ndots may be tried
---- under its `search` domains first, so a single-label name may resolve
---- under one; `LOCALDOMAIN` names others, and with neither there is none,
---- as the host's own name gives none. Each server is asked twice, whatever
---- resolv.conf's `attempts` says. On macOS that file has the servers of the
---- default resolver: one that a VPN or a file of /etc/resolver gives for
---- one domain alone (`scutil --dns` lists them) is not asked. `servers` and `hosts_file` are for tests and trusted
---- callers, never for values a sandboxed program chose. A lookup given
---- `servers` reads none of the system's resolver configuration -- no
---- resolv.conf or nsswitch.conf, no `LOCALDOMAIN` or `RES_OPTIONS` -- so it asks the name as written,
---- under no `search` domain; the hosts file is still read.
+--- Resolves `name` and returns every IPv4 and IPv6 address from the system configuration (resolv.conf and hosts) or
+--- from `servers` and the hosts file. No address is dropped or filtered, so a caller that rejects an address can
+--- reject the name. If one family's query fails and the other succeeds, the result holds the addresses received,
+--- unless [`ResolveOptions.complete`] requires all families or none. A caller that checks addresses connects only to
+--- those returned and never looks the name up again. A numeric IPv4 or IPv6 address (as [`Net.tcp`] takes) resolves
+--- to itself without a query. `HOSTALIASES` is ignored. A name with fewer dots than resolv.conf's ndots may be tried
+--- under `search` domains first, so a single-label name can resolve under one. `LOCALDOMAIN` replaces them. With
+--- neither set, there are no search domains, and the host's own name supplies none. Each server is queried twice
+--- regardless of resolv.conf's `attempts`. On macOS, resolv.conf holds only the default resolver's servers.
+--- Domain-specific servers from a VPN or /etc/resolver (listed by `scutil --dns`) are not queried. `servers` and
+--- `hosts_file` are for tests and trusted callers, never for values chosen by a sandboxed program. When `servers` is
+--- given, system resolver configuration (resolv.conf, nsswitch.conf, `LOCALDOMAIN`, and `RES_OPTIONS`) is ignored.
+--- The name is queried as written with no `search` domain, though the hosts file is still read.
 ---
 ---     local found = assert(Net.resolve("localhost", { timeout_ns = Clock.seconds(5) }))
 ---     for _, resolved in ipairs(found) do print(resolved.address, resolved.family) end
 ---
---- Fails with "name not found" (no such name), "name has no address",
---- "name server failed" (an error or malformed response),
---- [`Poll.TIMEOUT`], "interrupted" (an open [`Signal.guard`] caught a
---- signal), or the system's words ("Connection refused" where every
---- server refuses). A `name` that is empty, over 254 bytes or holds a
---- NUL or a "%", and a `servers` list or `hosts_file` the resolver
---- refuses, fail "Invalid argument". In a task of [`Poll.run`] the call
---- waits through the run, so only that task waits for the result, and a
---- task cancelled in it ends the lookup and fails "cancelled"; anywhere
---- else it holds the thread until it returns. A `timeout_ns` out of range,
---- an empty `servers` list, a server port outside 1 to 65535, a
---- link-local server without an interface, and an `interface` that is
---- no interface name or is on any other server raise. A link-local server whose interface the host does not have,
---- or cannot name (a process held to a promises filter cannot ask), is
---- left out: with no other server the lookup fails.
---- The [`Failure`]'s kind is "timeout" for [`Poll.TIMEOUT`], "cancelled"
---- for "interrupted" and "cancelled", "system" with the errno for the
---- system's words and "Invalid argument", and else "other".
+--- Fails with "name not found" (no such name), "name has no address", "name server failed" (an error or malformed
+--- response), [`Poll.TIMEOUT`], "interrupted" (an open [`Signal.guard`] caught a signal), or the system message (such
+--- as "Connection refused" when every server refuses). Fails with "Invalid argument" if `name` is empty, over 254
+--- bytes, or contains a NUL or "%", or if the resolver refuses `servers` or `hosts_file`. In a [`Poll.run`] task, the
+--- lookup waits through the run so only that task waits. Cancelling the task ends the lookup and fails with
+--- "cancelled". Outside a task, the call holds the thread until it returns. Raises if `timeout_ns` is out of range,
+--- `servers` is empty, a server port is outside 1 to 65535, a link-local server lacks an interface, or `interface` is
+--- not an interface name or is set on a non-link-local server. A link-local server whose interface is missing on the
+--- host, or cannot be queried (such as under a promises filter), is skipped. If no other server remains, the lookup
+--- fails. The [`Failure`]'s kind is "timeout" for [`Poll.TIMEOUT`], "cancelled" for "interrupted" and "cancelled",
+--- "system" (with the errno) for system messages and "Invalid argument", and "other" otherwise.
 function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) | (nil, Failure)
   opts = opts or {}
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
@@ -1024,18 +874,14 @@ function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) 
     complete = opts.complete })
 end
 
---- Looks up the records of type `record_type` that `name` has, as
---- [`Net.resolve`] looks up its addresses: through the system's resolver
---- configuration, or `servers`, in one query of the internet class.
---- Returns the records of the answer that are of that type, decoded by
+--- Looks up the records of type `record_type` for `name`, as [`Net.resolve`] does for addresses: through the system's
+--- resolver configuration or `servers`, in one internet-class query. Returns the matching records from the answer,
+--- decoded by
 --- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`,
---- `caa` or `svcb`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
---- [`Dns.ANY`] returns every record of the answer. Each record's `name`
---- is the one that holds it, so where `name` is an alias it is the name
---- the alias leads to. The records are in the order of the answer: an SRV
---- or MX caller orders them by priority and weight, or preference,
---- itself. The hosts file answers no lookup of records, and what
---- nsswitch.conf says of hosts does not matter to one.
+--- `caa` or `svcb`, or only `rdata` for a type [`cosmic.dns`] does not read. [`Dns.ANY`] returns every record in the
+--- answer. Each record's `name` is the name that owns it, so when `name` is an alias, it is the target name. Records
+--- stay in answer order. An SRV or MX caller sorts them by priority and weight, or by preference. Record lookups
+--- ignore the hosts file and nsswitch.conf host rules.
 ---
 ---     local found = assert(Net.lookup("_imaps._tcp.example.com", Dns.SRV))
 ---     for _, record in ipairs(found) do
@@ -1043,12 +889,10 @@ end
 ---       if srv ~= nil then print(srv.target, srv.port) end
 ---     end
 ---
---- Fails as [`Net.resolve`] does, with "name has no record of that type"
---- where the name has no record of the type (or only an alias to a name
---- with none) in place of "name has no address", and "name server failed"
---- also where the response is not a DNS message [`Dns.decode`] reads. A
---- `record_type` outside 1 to 65535 raises, as do options
---- [`Net.resolve`] refuses.
+--- Fails like [`Net.resolve`], with two differences. When the name has no record of `record_type` (or only an alias
+--- to one with none), it fails with "name has no record of that type" instead of "name has no address". It also fails
+--- with "name server failed" when [`Dns.decode`] cannot read the response as a DNS message. Raises if `record_type`
+--- is outside 1 to 65535 or if `opts` has options [`Net.resolve`] refuses.
 function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions): ({Dns.Record}) | (nil, Failure)
   local dns = require("cosmic.dns")
   if math.type(record_type) ~= "integer" or record_type < 1 or record_type > 65535 then
@@ -1070,12 +914,10 @@ function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions
   return found
 end
 
---- The system's DNS servers, each at port 53, as [`ResolveOptions.servers`]
---- takes them: as the system's resolver
---- configuration gives them (resolv.conf). Where none is configured the resolver's
---- default, 127.0.0.1, stands. A link-local server written with its
---- interface (`fe80::1%eth0`) comes with its [`cosmic.net.Endpoint.interface`]; one with none
---- is left out, as such a server is reached on an interface alone.
+--- Returns the system's DNS servers from the resolver configuration (resolv.conf), each at port 53, in the form
+--- [`ResolveOptions.servers`] accepts. If none are configured, returns the resolver's default, 127.0.0.1. A
+--- link-local server with an interface (`fe80::1%eth0`) sets [`cosmic.net.Endpoint.interface`]. A link-local server
+--- without an interface is omitted because it can only be reached on an interface.
 ---
 ---     local servers = assert(Net.nameservers())
 ---     local found = assert(Net.resolve("localhost", { servers = servers }))
@@ -1083,9 +925,8 @@ function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
   return Resolver.nameservers()
 end
 
---- The seconds of keepalive `ns` asks for, rounded up; nil for nil.
---- Raises at `level` where it is no integer from 0 to 32767 seconds,
---- naming `field`.
+--- Returns `ns` in seconds, rounded up, or nil if `ns` is nil. Raises at `level`, naming `field`, if `ns` is not an
+--- integer from 0 to 32767 seconds.
 local function keepalive_seconds(ns: integer?, field: string, level: integer): integer?
   if ns == nil then return nil end
   if math.type(ns) ~= "integer" or ns < 0 or ns > KEEPALIVE_MAX_NS then
@@ -1115,8 +956,7 @@ local function connection(address: Net.Address, timeout_ns: integer?, keepalive:
   return { socket = socket }
 end
 
---- Which of `opts`' `mode` and `stale` is out of range, and what it
---- must be; "" and "" where neither is.
+--- Returns which field of `opts` (`mode` or `stale`) is invalid and what it must be, or "" and "" if both are valid.
 local function listen_trouble(opts: Net.ListenOptions): string, string
   local mode, stale = opts.mode, opts.stale
   if mode ~= nil and (math.type(mode) ~= "integer" or mode < 0 or mode > 0x1ff) then
@@ -1128,9 +968,8 @@ local function listen_trouble(opts: Net.ListenOptions): string, string
   return "", ""
 end
 
---- What a unix listener's failure `errno` leaves unsaid of a file at
---- its path: whether a server answers there, or the file is no socket
---- file, and that `stale` takes a stale one's name; "" for any other.
+--- Returns a hint explaining why a unix listener failed on an existing file (`ENOTSOCK` or `EADDRINUSE`), and how
+--- `stale` applies. Returns "" for any other `errno`.
 local function taken_hint(errno: integer, replace: boolean): string
   if errno == raw.ENOTSOCK then
     return " (the file there is not a socket file: stale = \"replace\" removes only a socket file with no listening server)"
@@ -1140,35 +979,31 @@ local function taken_hint(errno: integer, replace: boolean): string
   return " (a file is there: stale = \"replace\" replaces a socket file with no listening server)"
 end
 
---- How long a listener that replaces a stale socket file waits for
---- another that is at it in the same directory: far past what a bind and a
---- listen take, and short enough that a program that keeps the lock for
---- itself, as any that may read /tmp could, only delays a start.
+--- How long a listener replacing a stale socket waits for another listener doing the same in that directory. This is
+--- much longer than bind and listen take, yet short enough that a process holding the lock (as any reader of /tmp
+--- can) only delays startup.
 local REPLACE_WAIT_NS <const> = Clock.seconds(5)
 
 --- A directory's lock ([`sys.flock`]), let go as it closes.
 local class DirectoryLock
-  --- The directory, open; -1 where none is.
+  --- The open directory descriptor, or -1 if none is open.
   mut fd: integer
 
   function __close(self)
     if self.fd >= 0 then local _, _ = sys.close(self.fd) end
   end
 
-  --- Holds the directory of the socket file at `path` against another that
-  --- would replace a file there, or not, where it cannot be locked or
-  --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
-  --- wait for the lock is cancelled or, outside a task, a signal the
-  --- innermost [`Signal.guard`] caught ends it.
+  --- Locks the directory of `path` to serialize stale-socket replacement. Returns true once locked, or if the
+  --- directory cannot be locked or stays locked for [`REPLACE_WAIT_NS`]. Returns nil and a Failure if the wait is
+  --- cancelled or, outside a task, interrupted by a signal caught by the innermost [`Signal.guard`].
   function hold(self, path: string): (true) | (nil, Failure)
-    -- With the "/.", what is no directory is refused, not opened.
+    -- Appending "/." rejects non-directories instead of opening them.
     local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
     if fd == nil then return true end
     self.fd = fd
     local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
     while true do
-      -- Asked again and again, not waited for: the wait would hold up the
-      -- other tasks of a run.
+      -- Poll instead of blocking so other tasks in the run are not held up.
       local held, _, errno = sys.flock(fd, "exclusive", 0)
       if held then return true end
       -- In a run the signal is for the task that reads the guard, as a
@@ -1185,9 +1020,8 @@ local class DirectoryLock
   end
 end
 
---- What [`Net.listen`] opens, with its descriptor, or why not, with
---- the errno of the system call that failed; it raises at `level` above
---- its caller.
+--- Opens a listener like [`Net.listen`] and returns it with its descriptor, or nil and a Failure carrying the failing
+--- syscall's errno. Raises at `level` above its caller.
 local function listening(address: Net.Address, opts: Net.ListenOptions,
                          level: integer): (Opened) | (nil, Failure)
   local unusable = address_trouble(address)
@@ -1234,39 +1068,32 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)), opts.timeout_ns)
 end
 
---- Listens at `address`. A unix one makes its socket file, and fails
---- where the path is already there -- a socket file left behind by a
---- listener that did not close included -- rather than take the name
---- from whatever holds it. A TCP one fails "Address in use" at a port
---- another listens at; its `address` names the port it has. In a web page
---- a TCP one listens at the loopback alone, for the other programs of the
---- page and for the page itself, and there is no unix one.
---- A unix path too long to bind whole is bound from its directory,
---- and raises where the process cannot return to its working directory
---- after. With `opts.stale` "replace", a socket file at which no server
---- listens is removed first, which may wait for another starter (see
---- [`Net.Stale`]); with `opts.mode`, the
---- file's permission bits are set before it listens.
---- A failure a system call returned keeps its errno, which
---- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
---- has, EAFNOSUPPORT for IPv6 where the kernel has it off. An `address`
---- that is no [`Net.Address`] (a unix one with an empty path, a TCP
---- port past 65535) raises, as do a `backlog` below 1, a `mode` past
---- 0x1ff and a `stale` that is no [`Net.Stale`].
+--- Listens at `address`. A unix listener creates its socket file and fails if the path already exists (including a
+--- socket file left by a listener that did not close) rather than taking the path from whatever holds it. A TCP
+--- listener fails with "Address in use" if another listener holds the port. Its `address` holds the bound port. In a
+--- web page, a TCP listener binds only to loopback for the page and its other programs, and unix listeners are not
+--- available.
+---
+--- A unix path too long to bind as a whole is bound from its directory. This raises if the process cannot return to
+--- its working directory afterward. With `opts.stale` set to "replace", a socket file with no listening server is
+--- removed first, which may wait for another starter (see [`Net.Stale`]). With `opts.mode`, the socket file's
+--- permission bits are set before listening.
+---
+--- A failure from a system call keeps its errno, which [`sys.errno_name`] names: EADDRNOTAVAIL for an address no
+--- interface has, or EAFNOSUPPORT for IPv6 when the kernel disables it. Raises if `address` is not a valid
+--- [`Net.Address`] (such as an empty unix path or a TCP port past 65535), if `backlog` is below 1, if `mode` is past
+--- 0x1ff, or if `stale` is not a [`Net.Stale`].
 function Net.listen(address: Net.Address, opts?: Net.ListenOptions): (Net.Listener) | (nil, Failure)
   local opened, why = listening(address, opts or {}, 2)
   if opened == nil then return nil, why end
   return opened.listener
 end
 
---- Binds a UDP socket at `address`, a [`Net.udp`] one: port 0 takes a
---- port the kernel chooses, which the socket's `address` then names, and
---- the host "0.0.0.0" or "::" takes datagrams at every address of the
---- machine. Nil and a Failure where it cannot be bound: a port in use, or a
---- host that is no numeric address. With `shared`, a port in use by
---- sockets that are all `shared` is bound all the same
---- ([`DatagramOptions.shared`]). Raises on an address of another
---- kind or with a port past 65535, and on a `timeout_ns` no wait can last.
+--- Binds a UDP socket at `address`, which must be a [`Net.udp`] address. Port 0 lets the kernel choose a port, which
+--- the socket's `address` then holds. Host "0.0.0.0" or "::" receives datagrams on all addresses of the machine.
+--- Returns nil and a Failure if binding fails, such as when the port is in use or the host is not a numeric address.
+--- With `shared`, binding succeeds even if other `shared` sockets already use the port ([`DatagramOptions.shared`]).
+--- Raises if `address` is not UDP, if its port is past 65535, or if `timeout_ns` is invalid.
 function Net.datagram(address: Net.Address, opts?: Net.DatagramOptions): (Net.Datagram) | (nil, Failure)
   local trouble = datagram_trouble(address)
   if trouble ~= "" then error("net: address must be " .. trouble, 2) end
@@ -1287,14 +1114,13 @@ function Net.datagram(address: Net.Address, opts?: Net.DatagramOptions): (Net.Da
   return made
 end
 
---- The machine's network interfaces, each once with every IPv4 and IPv6
---- address it has, in the system's order: what a caller picks the `via`
---- of a multicast call from. An interface with no address is listed with
---- none. Nil and a Failure where the system does not say. On Linux it is asked
---- over a netlink socket, which a sandbox ([`cosmic.sandbox`]) allows only
---- where it allows IPv4 and IPv6 sockets, so the call fails in one that
---- has none. A sandbox that has them is in a network namespace of its
---- own, and lists that namespace's interfaces, not the machine's.
+--- Returns the machine's network interfaces in system order, each listed once with all of its IPv4 and IPv6
+--- addresses. Use this to pick `via` for a multicast call. An interface with no addresses is still listed. Returns
+--- nil and a Failure if the system cannot provide the list.
+---
+--- On Linux, this queries a netlink socket, which a sandbox ([`cosmic.sandbox`]) permits only when IPv4 and IPv6
+--- sockets are allowed. The call fails in a sandbox without them. A sandbox with network access runs in its own
+--- network namespace and lists that namespace's interfaces, not the machine's.
 function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
   local entries, why, errno = raw.interfaces()
   if entries == nil then return nil, Failure.within(refusal(errno, why), "net: interfaces") end
@@ -1318,19 +1144,14 @@ function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
   return listed
 end
 
---- The listener over a listening TCP socket this process already holds:
---- one it inherited, or one received over a Unix socket with
---- `sendfds`/`recvfds`. It takes a copy of `fd`, so closing the listener
---- never closes `fd`, which stays its holder's to close, and the
---- listener then behaves as one [`Net.listen`] returned: its `address` is
---- the socket's own, and `accept`, [`set_timeout`] and `close` are the same.
---- The copy shares `fd`'s open file description, so adopting makes `fd`
---- nonblocking, as every listener here is, for whoever else holds it.
---- Anything but a listening stream socket of IPv4 or IPv6 -- a file, a
---- pipe, a datagram or unconnected socket, a unix listener -- fails nil
---- and a Failure, naming `fd`. A descriptor the runtime retains raises, as it does
---- anywhere; so does an `fd` that is no integer from 0, or a
---- `timeout_ns` no wait can last.
+--- Returns a listener for a listening TCP socket this process already holds. The socket may be inherited or received
+--- over a Unix socket with `sendfds`/`recvfds`. It copies `fd`, so closing the listener leaves `fd` open for its
+--- holder to close. The listener behaves like one [`Net.listen`] returns: `address` is the socket's own, and
+--- `accept`, [`set_timeout`] and `close` work the same. Every listener here is nonblocking. Because the copy shares
+--- `fd`'s open file description, adopting `fd` makes it nonblocking for every holder. Returns nil and a Failure
+--- naming `fd` if `fd` is not a listening IPv4 or IPv6 stream socket. This includes a file, a pipe, a datagram or
+--- unconnected socket, or a unix listener. Raises if the runtime retains `fd`, `fd` is not an integer from 0, or
+--- `timeout_ns` is invalid for a wait.
 function Net.listener_from(fd: integer, opts?: Net.ListenOptions): (Net.Listener) | (nil, Failure)
   if math.type(fd) ~= "integer" or fd < 0 then
     error("net: fd must be an integer from 0", 2)
@@ -1359,19 +1180,13 @@ function Net.listener_from(fd: integer, opts?: Net.ListenOptions): (Net.Listener
     if opts ~= nil then opts.timeout_ns else nil end).listener
 end
 
---- The two listeners a sandbox's relay channel carries: the TCP sockets a
---- child bound in a network namespace of its own and sent over `channel`,
---- a descriptor this process holds, in the order they were sent. Each is
---- adopted as [`Net.listener_from`] does, and the descriptors received
---- are closed. A channel that carries no such pair, or sockets that are no
---- listening TCP, fails nil and a Failure; `channel` is left open for its holder
---- to close. The child sends both in one message before it runs its
---- program, so a channel whose start has returned holds them already and
---- this does not wait; a `timeout_ns` no wait can last raises.
+--- Receives the two TCP listeners from the receiving end of a sandbox's relay `channel`, in the order the child bound
+--- and sent them from its network namespace. Each socket is adopted as in [`Net.listener_from`] with `opts`, and the
+--- received descriptors are closed. Returns the listeners, or nil and a Failure if `channel` does not carry two
+--- listening TCP sockets. Leaves `channel` open for the caller to close.
 ---
---- `channel` is the descriptor of the channel's receiving end. `opts`
---- are the listeners' options. Returns the listeners, or nil and why
---- there are none.
+--- The child sends both descriptors in one message before running its program, so once startup returns, the
+--- descriptors are already waiting and this call does not block. Raises if `timeout_ns` is invalid.
 function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Net.Listener}) | (nil, Failure)
   if math.type(channel) ~= "integer" or channel < 0 then
     error("net: channel must be an integer from 0", 2)
@@ -1404,12 +1219,11 @@ function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Ne
   return listeners
 end
 
---- A connection in its handshake, closed however that ends but by
---- [`Securing.done`].
+--- A connection during its handshake. Closing this object closes the connection unless [`Securing.done`] was called.
 local class Securing
   mut conn?: Net.Conn
 
-  --- The handshake ended well: the connection is the caller's.
+  --- Marks the handshake complete and transfers ownership of the connection to the caller.
   function done(self) self.conn = nil end
 
   function __close(self)
@@ -1451,27 +1265,22 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   return conn
 end
 
---- Connects to `address`. A unix one fails "No such file or directory"
---- where there is no socket file and "Connection refused" where nothing
---- listens at it, and fails at once at a listener whose backlog is
---- full (see [`ConnectOptions.timeout_ns`]). A TCP one waits
---- for the connection to be made, and fails "Connection refused" where
---- nothing listens at the port. At a TCP listener whose backlog is full
---- it waits or, where the kernel replies to it, is reset, as it is made or
---- just after (see [`ConnectOptions.timeout_ns`]).
---- A unix path too long to connect to whole is connected to from its
---- directory, and raises where the process cannot return to its working
---- directory after. An `address` that is no [`Net.Address`] raises.
---- With `opts.tls` the connection is returned once its TLS handshake is
---- done and the server verified; one that fails is closed, and its why
---- returned. The failure keeps the errno of the system call that refused
---- the connection ([`sys.ECONNREFUSED`]) or broke it in the handshake,
---- and is of kind "timeout" once `opts.timeout_ns` passes, or the
---- system's own time to connect does ([`sys.ETIMEDOUT`]).
+--- Connects to `address`. A unix connection fails with "No such file or directory" if the socket file does not exist,
+--- "Connection refused" if nothing listens there, and fails immediately if the listener's backlog is full (see
+--- [`ConnectOptions.timeout_ns`]). A TCP connection waits to connect and fails with "Connection refused" if nothing
+--- listens at the port. If a TCP listener's backlog is full, the connection waits or is reset during or just after
+--- connecting if the kernel replies (see [`ConnectOptions.timeout_ns`]).
 ---
---- In a program that runs in a web page the page makes the connection:
---- a unix path leads to what the page offers there. The TLS is still
---- this program's.
+--- A unix path too long to connect to as a whole is connected to from its directory. This raises if the process
+--- cannot return to its working directory afterward. Raises if `address` is not a valid [`Net.Address`].
+---
+--- With `opts.tls`, the connection is returned after the TLS handshake completes and verifies the server. If the
+--- handshake fails, the connection is closed and the Failure is returned. A failure keeps the errno of the system
+--- call that refused the connection ([`sys.ECONNREFUSED`]) or broke the handshake. Its kind is "timeout" if
+--- `opts.timeout_ns` or the system connect timeout ([`sys.ETIMEDOUT`]) expires.
+---
+--- In a web page, the page makes the connection and a unix path connects to what the page offers there. This program
+--- still performs TLS.
 ---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
@@ -1487,37 +1296,30 @@ local ATTEMPT_DELAY_NS <const> = Clock.ms(250)
 local ATTEMPT_DELAY_LEAST_NS <const> = Clock.ms(10)
 local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 
---- RFC 8305's Resolution Delay: how long IPv4 addresses wait for the
---- IPv6 ones a lookup still asks for.
+--- RFC 8305's Resolution Delay: how long IPv4 addresses wait for IPv6 addresses from an ongoing lookup.
 local RESOLUTION_DELAY_NS <const> = Clock.ms(50)
 
---- How many attempts one dial keeps waiting at once, so that a name with
---- many addresses that do not answer holds no more descriptors: with that
---- many waiting, the next starts once the oldest has had
---- [`ATTEMPT_LEAST_NS`], and takes its place.
+--- Maximum concurrent attempts for one dial, capping the descriptors held when many addresses do not respond. At this
+--- limit, the next attempt starts once the oldest has waited [`ATTEMPT_LEAST_NS`] and replaces it.
 local ATTEMPTS_MOST <const> = 8
 
---- How long an attempt waits at least before another takes its place:
---- past the second after which a SYN that was lost is sent again.
+--- Minimum time an attempt waits before another replaces it: longer than the second before a lost SYN is sent again.
 local ATTEMPT_LEAST_NS <const> = Clock.seconds(2)
 
---- The addresses a dial has yet to try, taken in the order RFC 8305
---- (section 4) dials them: the families in turn, each family's addresses
---- in the order given, so that a family that does not answer costs one
---- attempt delay rather than a timeout.
+--- Addresses a dial has yet to try, ordered per RFC 8305 (section 4). Families alternate, keeping each family's given
+--- order, so an unresponsive family costs one attempt delay instead of a timeout.
 local class Untried
   four: mut {string}
   six: mut {string}
-  --- Whether the next is to be an IPv6 one, where any is left.
+  --- Whether the next address is IPv6, if any remains.
   mut six_next: boolean
   --- How many were taken.
   mut taken: integer
   --- The lookup that may find more, nil once it has ended.
   mut asking?: Resolver.Lookup
-  --- When the IPv4 addresses go without the IPv6 ones, which are still
-  --- asked for: 0 for no wait.
+  --- Time when IPv4 addresses start without waiting for pending IPv6 addresses, or 0 for no wait.
   mut four_at: integer
-  --- Why an address is not dialed, "" where it may be; nil where any may.
+  --- Returns why an address cannot be dialed, or "" if it is allowed; nil allows any address.
   mut barred?: function(address: string): string
 
   function __close(self)
@@ -1526,13 +1328,12 @@ local class Untried
     if asking ~= nil then asking:__close() end
   end
 
-  --- How many are left.
+  --- Returns how many addresses are left.
   function count(self): integer
     return #self.four + #self.six
   end
 
-  --- Adds what the lookup has found since, and is done with it once it
-  --- has ended.
+  --- Adds newly found addresses from the lookup and finishes with it once it ends.
   function learn(self)
     local asking = self.asking
     if asking == nil then return end
@@ -1556,8 +1357,8 @@ local class Untried
     return (assert(table.remove(if six then self.six else self.four end, 1), "net: no address is left to try"))
   end
 
-  --- Puts `addresses`, none of them known to fail, before the rest, the
-  --- first one's family next.
+  --- Prepends `addresses` (none known to fail) ahead of the remaining addresses, with the first address's family
+  --- tried next.
   function restore(self, addresses: {string})
     local first = addresses[1]
     if first == nil then return end
@@ -1569,15 +1370,15 @@ local class Untried
   end
 end
 
---- `addresses`, none of them tried, the first one's family first.
+--- Creates an untried set from `addresses`, with none tried yet and the first address's family first.
 local function untried(addresses: {string}): Untried
   local all: Untried = { four = {}, six = {}, six_next = false, taken = 0, asking = nil, four_at = 0, barred = nil }
   all:restore(addresses)
   return all
 end
 
---- The sockets a race is connecting, closed as it ends but for the one
---- it handed on, each with its host and its place in the order tried.
+--- Sockets a race is connecting, with each socket's host and attempt order. Closing the race closes every socket
+--- except the winner.
 local class Racing
   sockets: mut {raw_socket.Socket}
   hosts: mut {string}
@@ -1592,41 +1393,35 @@ local class Racing
   end
 end
 
---- What a race to connect made: a socket, or nil where it made none.
+--- Result of a connection race: a connected socket, or nil if none connected.
 local record Raced
   socket?: raw_socket.Socket
   --- The address `socket` reached.
   host?: string
-  --- Why there is no socket; with one, why the other addresses that
-  --- failed did, "" where none did, or none was left to try.
+  --- Why there is no socket, or why other addresses failed when a socket won. Empty if no other address failed or
+  --- none were left to try.
   trouble: string
   --- The kind of the last failure, where there is no socket.
   kind?: Failure.Kind
-  --- The errno of the last address that failed, 0 where no system call
-  --- refused it or the lookup failed; with a kind of neither "timeout"
-  --- nor "cancelled" alone.
+  --- The errno of the last failed address, or 0 if no system call refused it or the lookup failed. Only set when the
+  --- kind is neither "timeout" nor "cancelled".
   errno?: integer
 end
 
---- `why`, a lookup's failure, as a dial says it: with no errno, which
---- would read as the answer of the host, which nothing reached. That of a
---- system call is of the name server, and its words do not end as a
---- refusal by the host does; EINVAL is of what the lookup was given, such as
---- a `host` that is no name, and ENOMEM of this process.
+--- Rewrites a lookup failure `why` for a dial, dropping its errno so it does not look like a response from the
+--- unreachable host. System call errors here come from the name server and are wrapped to say so. EINVAL (invalid
+--- lookup input such as `host`) and ENOMEM (this process) keep their message as is.
 local function unasked(why: Failure): Failure
   if why.errno == 0 then return why end
   if why.errno == raw.EINVAL or why.errno == sys.ENOMEM then return Failure.new(why.message) end
   return Failure.new("the name server could not be queried (" .. why.message .. ")")
 end
 
---- Connects to `port` at each address `left` gives, the next started once
---- `delay_ns` passes with no attempt made or as one fails, at most
---- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC
---- 8305's Happy Eyeballs -- or `deadline` (a monotonic time, nil for
---- none) passes. The addresses the lookup of `left` finds meanwhile are
---- raced too. The others are closed, and those a win cut short put
---- back in `left`. Where several are made in one wait, the first started
---- wins.
+--- Connects to `port` across the addresses in `left` using RFC 8305's Happy Eyeballs. The next attempt starts after
+--- `delay_ns` with no connection or when an attempt fails, with at most [`ATTEMPTS_MOST`] concurrent attempts until
+--- one connects or `deadline` (a monotonic time, or nil for none) passes. Addresses found by `left`'s lookup join the
+--- race. Losing sockets are closed, and attempts cut short by a win are put back in `left`. If several connect in one
+--- wait, the earliest started wins.
 local function race(left: Untried, port: integer, deadline: integer?, delay_ns: integer): Raced
   -- An answer that came while the caller secured a connection is read
   -- before the lookup's timers run.
@@ -1677,8 +1472,8 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         return { trouble = why.message, kind = why.kind }
       end
     end
-    -- Where every address has failed that is the reason, however late, and
-    -- whether or not the lookup has ended.
+    -- If every address has failed, report that reason even after the deadline and whether or not the lookup has
+    -- ended.
     if left.asking == nil and left:count() == 0 and #racing.sockets == 0 then
       return all_failed()
     end
@@ -1742,12 +1537,12 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       end
       local had, why = Poll.wait_any(fds, masks, wait)
       if had == nil then
-        -- A wait that ran out with time left was the attempt delay's;
-        -- the loop starts the next attempt or finds the deadline passed.
+        -- A timeout with time remaining was the attempt delay. The loop starts the next attempt or finds the deadline
+        -- passed.
         if why.kind ~= "timeout" then return { trouble = why.message, kind = why.kind } end
       else
-        -- The first started that was made wins; every one that failed is
-        -- settled, last first, so a removal leaves the places before it.
+        -- The earliest started connection wins. Failed attempts are removed from last to first so earlier indices
+        -- stay valid.
         local won = 0
         if ongoing ~= nil then
           local events: mut {integer} = {}
@@ -1788,8 +1583,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
   end
 end
 
---- Why `opts` holds a value [`Net.dial`] cannot take, naming the field,
---- or "".
+--- Returns why `opts` has a value [`Net.dial`] cannot accept, naming the field, or "" if valid.
 local function dial_trouble(host: string, port: integer, opts: Net.DialOptions): string
   if not (host is string and host ~= "") then
     return "host must be a name or a numeric address, a string of at least one byte"
@@ -1802,7 +1596,7 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
       delay > ATTEMPT_DELAY_MOST_NS) then
     return "opts.attempt_delay_ns must be nil or an integer from Clock.ms(10) to Clock.seconds(2)"
   end
-  -- One of another type would leave the check out, unseen.
+  -- Another type would skip the check silently.
   if opts.public_only ~= nil and type(opts.public_only) ~= "boolean" then
     return "opts.public_only must be a boolean"
   end
@@ -1818,10 +1612,9 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
   return ""
 end
 
---- The addresses [`Net.dial`] races for `host`: those `opts` gives, or
---- those a lookup of `budget` nanoseconds at most finds, and goes on to
---- find. Nil and why where `opts` asks for a complete lookup, which is
---- waited for, and it fails.
+--- Returns the addresses [`Net.dial`] races for `host`: those from `opts`, or those found (and still being found) by
+--- a lookup bounded by `budget` nanoseconds. Returns nil and a failure if `opts` asks for a complete lookup and that
+--- lookup fails.
 local function targets(host: string, opts: Net.DialOptions, budget: integer?): (Untried) | (nil, Failure)
   local given = opts.addresses
   if given ~= nil then return untried(given) end
@@ -1852,8 +1645,8 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   }
 end
 
---- Says why an address is no public one, "" for one that is: by the
---- classes the sandbox's relay refuses, and this machine's addresses.
+--- Returns a function that explains why an address is not public, or "" if it is, using the sandbox relay's refused
+--- classes and this machine's addresses.
 local function public_alone(): (function(address: string): string) | (nil, Failure)
   local found, why = Net.interfaces()
   if found == nil then
@@ -1891,8 +1684,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local client = opts.tls
   -- Why the addresses tried failed.
   local lost: mut {string} = {}
-  -- The failure of the last handshake, the dial's where no address is
-  -- left after it.
+  -- The failure of the last handshake, returned by the dial if no address remains after it.
   local unsecured: Failure? = nil
   while true do
     local raced = race(left, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
@@ -1927,9 +1719,8 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
       context = where .. ": " .. before .. reached
     end
     unsecured = Failure.within(why, context)
-    -- What a peer said of itself, a certificate that does not verify
-    -- above all, is the host's answer, and no other address is asked for a
-    -- better one.
+    -- What a peer reports about itself, especially a certificate that fails verification, counts as the host's
+    -- response, so no other address is tried.
     if not unanswered or (left:count() == 0 and left.asking == nil) or Clock.left(deadline) == 0 then
       return nil, unsecured
     end
@@ -1972,46 +1763,31 @@ local function dialing_in_page(host: string, port: integer, opts: Net.DialOption
   return conn
 end
 
---- Connects to TCP `port` at `host`, a name or a numeric address, as
---- RFC 8305's Happy Eyeballs does: the name is looked up
---- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn (those
---- of `opts.addresses` from the first one's family), and each started 250 ms
---- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
---- last fails, those left waiting raced until one is made and the rest
---- closed. So a host whose IPv6 is broken, or a first address that does
---- not answer, costs one attempt delay, not a whole timeout. At most 8
---- wait at once: past that, the next address waits until the oldest has
---- had 2 seconds, and takes its place.
---- With `opts.tls` the connection that won is secured, as
---- [`Net.connect`]'s is, against `opts.server_name` or `host`. Where the
---- server closes or resets it in the handshake, or `opts.timeout_ns`
---- ends the handshake, and the time to connect (`opts.connect_ns`, or
---- else `opts.timeout_ns`) is not over, the addresses not yet known to
---- fail are raced in turn; a handshake that fails in any
---- other way, a certificate that does not verify above all, ends the
---- dial. The race starts before the lookup ends:
---- with the first IPv6 address, or 50 ms after the IPv4 ones where the
---- IPv6 lookup is not done (RFC 8305's Resolution Delay), and what it
---- finds after joins in. A name asked under search domains first, and a
---- lookup [`ResolveOptions.complete`], are waited for whole.
+--- Connects to TCP `port` at `host` (a name or numeric address) using RFC 8305's Happy Eyeballs. It looks up the name
+--- with [`Net.resolve`] and alternates IPv6 and IPv4 addresses (or starts with the first address's family for
+--- `opts.addresses`). Each attempt starts 250 ms ([`DialOptions.attempt_delay_ns`]) after the previous one, or
+--- immediately when the previous one fails. Pending attempts race until one connects, and the rest are closed. A host
+--- with broken IPv6, or an unresponsive first address, costs one attempt delay instead of a full timeout. At most 8
+--- attempts wait at once; past that limit, the next address waits until the oldest has had 2 seconds, then replaces
+--- it. With `opts.tls`, the winning connection is secured like [`Net.connect`] against `opts.server_name` or `host`.
+--- If the server closes or resets the connection during the handshake, or `opts.timeout_ns` ends the handshake, the
+--- dial races the remaining addresses while `opts.connect_ns` (or `opts.timeout_ns`) remains. Any other handshake
+--- failure, especially a certificate that does not verify, ends the dial. The race starts before the lookup finishes:
+--- with the first IPv6 address, or 50 ms after IPv4 addresses arrive if IPv6 is still pending (RFC 8305's Resolution
+--- Delay). Addresses found later join the race. A name tried under search domains first, or a lookup with
+--- [`ResolveOptions.complete`], waits for the full lookup.
 ---
---- It fails with a [`Failure`] whose message starts with `host:port`:
---- of kind "timeout" once `opts.timeout_ns` or `opts.connect_ns` passes, "cancelled" in a
---- cancelled task or, outside a task, once the innermost
---- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
---- naming why each address failed, in the order they were tried, its
---- errno the last one's ([`sys.ECONNREFUSED`]; [`sys.ETIMEDOUT`], of kind
---- "timeout" too where it was connecting; 0 where no system call
---- refused that one or broke its handshake, and where
---- the lookup failed, which reached no address). A
---- `host` that is no string or empty, a port out of 1 to 65535, an
---- `attempt_delay_ns` out of range or an address in `opts.addresses`
---- that is not numeric raises.
+--- Fails with a [`Failure`] whose message starts with `host:port`. Its kind is "timeout" when `opts.timeout_ns` or
+--- `opts.connect_ns` passes, or "cancelled" in a cancelled task or outside a task when the innermost [`Signal.guard`]
+--- catches a signal ("interrupted"). Otherwise, the message lists why each address failed in the order tried, with
+--- the last address's errno: [`sys.ECONNREFUSED`], [`sys.ETIMEDOUT`] (also kind "timeout" when connecting), or 0 if
+--- no system call refused that address or broke its handshake, or if the lookup failed before reaching any address.
+--- Raises if `host` is not a non-empty string, the port is outside 1 to 65535, `attempt_delay_ns` is out of range, or
+--- an entry in `opts.addresses` is not numeric.
 ---
---- A program that runs in a web page has the page make the connection: the
---- page looks `host` up, tries `opts.addresses` one after the other, and
---- `opts.resolve` is not read. The TLS is still this program's. With
---- `opts.public_only` it fails there, as the page says no address.
+--- In a web page, the page makes the connection: it looks up `host`, tries `opts.addresses` in order, and ignores
+--- `opts.resolve`. TLS still runs in this program. `opts.public_only` fails in a page because the page does not
+--- report addresses.
 ---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))
@@ -2033,7 +1809,7 @@ local function spec_error(field: string, wanted: string): never
   error("net: spec." .. field .. " must be " .. wanted, 4)
 end
 
---- Raises, naming the field, where `spec` holds a value the server cannot take.
+--- Raises with the field name if `spec` holds a value the server cannot accept.
 local function checked_spec(spec: Net.ServeSpec)
   local listeners = spec.listeners
   if #listeners == 0 and #(spec.listening or {}) == 0 then
@@ -2076,28 +1852,23 @@ local function checked_spec(spec: Net.ServeSpec)
   Poll.checked_ns(spec.handshake_ns, "net", "spec.handshake_ns", 3)
 end
 
---- A listener a server accepts at, and the task accepting there while
---- there is one: none at the server's limit, or once it stops.
+--- A listener and its active accept task, if any. There is no task when the server is at its connection limit or
+--- stopping.
 local record Accepting
   mut listener: Net.Acceptor
-  --- The socket's descriptor; -1 for one of [`Net.ServeSpec.listening`],
-  --- which is accepted at with its own `accept`.
+  --- The socket's descriptor, or -1 for a listener from [`Net.ServeSpec.listening`], which uses its own `accept`.
   mut fd: integer
   --- Whether it serves in the clear: one of [`Net.ServeSpec.clear`].
   clear: boolean
   mut task?: Poll.Task
-  --- The errno the last accept failed with, reported once until another
-  --- accept returns; 0 after one that did not fail.
+  --- The errno of the last failed accept, reported once until another accept returns, or 0 after a successful accept.
   mut failing: integer
-  --- Set once an accept failed as closed for good ([`Failure.closed`]):
-  --- it is not accepted at again.
+  --- Set once accept fails as permanently closed ([`Failure.closed`]); no further accepts run on this listener.
   mut shut?: string
 end
 
---- A server's state for the length of its run. Closing it closes every
---- listener and connection, so a run that raises -- [`on_ready`] or
---- [`on_error`] did -- leaves no socket file behind, and no connection
---- to a task that never started open.
+--- A server's state for the length of its run. Closing it closes every listener and connection, so if [`on_ready`] or
+--- [`on_error`] raises, no socket file is left behind and no connection for an unstarted task stays open.
 local class Serving
   spec: Net.ServeSpec
   --- The most connections open at once.
@@ -2120,8 +1891,7 @@ local class Serving
   mut stopper?: Poll.Task
   --- Waits out the grace while the server drains.
   mut grace?: Poll.Task
-  --- Loads the certificates of `spec.tls` where none are, then renews
-  --- them.
+  --- Loads certificates for `spec.tls` if none are loaded, then renews them.
   mut renewer?: Poll.Task
   --- Set once a signal has ended the grace.
   mut hurried: boolean
@@ -2146,17 +1916,14 @@ local class Serving
       local _, _ = conn:close()
     end
     local guard = self.guard
-    -- Closed, so a signal caught is delivered as it would be without
-    -- the server's guard: this runs as the run raises, or after
-    -- `serving` has closed or released the guard itself, when closing
-    -- again does nothing.
+    -- Closed so any caught signal is delivered as it would be without the server's guard. This runs when the run
+    -- raises, or after `serving` has closed or released the guard, when closing again does nothing.
     if guard ~= nil then local _, _ = guard:close() end
   end
 end
 
---- How long a listener waits after an accept failed -- out of
---- descriptors, say -- before it tries again, so a failure that lasts is
---- not retried, and reported, without pause.
+--- How long a listener waits after an accept fails (for example, out of descriptors) before trying again. This keeps
+--- a lasting failure from being retried and reported without pause.
 local ACCEPT_PAUSE_NS <const> = Clock.ms(100)
 --- How long a TLS handshake may take by default ([`Net.ServeSpec`]'s
 --- `handshake_ns`).
@@ -2190,10 +1957,9 @@ function Accepts.serve(s: Serving, conn: Net.Conn)
   task = Poll.spawn(function()
     local held <close> = conn
     local ok, trouble: boolean, string? = true, nil
-    -- With no timeout, a peer that never finishes its hello would hold
-    -- the connection for ever, so the handshake comes first under a
-    -- deadline of its own. One that fails is served, and its first read
-    -- fails; one that runs out is closed.
+    -- With no timeout, a peer that never finishes its hello would hold the connection forever, so the handshake runs
+    -- first under its own deadline. A failed handshake is served and its first read fails. One that times out is
+    -- closed.
     local stalled = false
     if s.spec.timeout_ns == nil and held.session ~= nil then
       held:set_timeout(s.spec.handshake_ns or HANDSHAKE_NS)
@@ -2204,7 +1970,7 @@ function Accepts.serve(s: Serving, conn: Net.Conn)
     if not stalled then ok, trouble = xpcall(s.spec.serve, traced, held) end
     local _, _ = held:close()
     s.open = s.open - 1
-    -- [`Poll.spawn`] runs this once this waits, after it set `task`.
+    -- [`Poll.spawn`] does not run the task until the caller waits, after `task` is set.
     local mine = assert(task, "net: the task runs before Poll.spawn returned it")
     s.conns[mine] = nil
     Accepts.resume(s)
@@ -2291,8 +2057,7 @@ local function accepting_from(s: Serving, a: Accepting)
       local certs = s.spec.tls
       local refused: string? = nil
       if certs ~= nil and not a.clear then
-        -- The handshake waits for the connection's first read, as a
-        -- socket's of a TLS listener does.
+        -- The handshake waits for the connection's first read, as a TLS listener's socket does.
         local config = certs:config()
         if config == nil then
           refused = "no certificates are loaded; closed the connection"
@@ -2346,8 +2111,8 @@ local function accept_loop(s: Serving, a: Accepting)
     if own then accepting_from(s, a) else accepting(s, a) end
     local on_full = s.spec.on_full
     if s.stopping or s.suspended or a.shut ~= nil or a.fd < 0 or on_full == nil then break end
-    -- Full: once a connection comes, the protocol may close one idle.
-    -- One that closes meanwhile leaves room, and accepting goes on.
+    -- Full: once a connection arrives, the protocol may close an idle one. If a connection closes meanwhile, there is
+    -- room and accepting continues.
     local _, _ = Poll.readable(a.fd)
     if s.stopping or s.suspended then break end
     if s.open >= s.most then
@@ -2423,21 +2188,18 @@ local function resume(s: Serving): (true) | (nil, Failure)
   return true
 end
 
---- Kills `task` where it waits; what a `<close>` handler of it raises is
---- reported, without its stack: the handler raised as its coroutine
---- closed, past any handler that could have traced it.
+--- Kills `task` where it waits. If a `<close>` handler in `task` raises, the error is reported without a stack trace
+--- because the handler ran while the coroutine was closing, past any error handler that could trace it.
 local function kill(s: Serving, task: Poll.Task)
   local killed, trouble: boolean, any = pcall(function() task:kill() end)
   if not killed then report(s, tostring(trouble)) end
 end
 
---- Waits for every connection open to finish, and then for the renewer,
---- which `stop` cancelled. The tasks of those left once `grace_ns` has
---- passed, or a signal has ended the grace, are killed where they wait,
---- their connections closed first. The renewer ends here, before the
---- server's signal guard does: a guard its source holds in the same task,
---- as a child it runs does, closed after that one would deliver the signal
---- again.
+--- Waits for every open connection to finish, and then for the renewer that `stop` cancelled. Once `grace_ns` passes
+--- or a signal ends the grace period, any remaining connections are closed and their tasks are killed where they
+--- wait. The renewer ends here, before the server's signal guard does. If the renewer's source (for example, a child
+--- it runs) holds a signal guard in the same task, closing that guard after the server's guard would deliver the
+--- signal again.
 local function drain(s: Serving)
   local stopper = s.stopper
   if stopper ~= nil then local _, _ = stopper:join() end
@@ -2463,11 +2225,10 @@ local function drain(s: Serving)
     left[#left + 1] = task
   end
   for _, task in ipairs(left) do
-    -- Closed before the kill, so a `<close>` handler that reads or
-    -- writes it fails at once rather than wait; and done here, as a
-    -- killed task is not resumed to do what [`Accepts.serve`] does after the
-    -- protocol returns.
-    -- `left` was listed from `s.conns` above; only a task's own exit or this loop removes its entry.
+    -- Close the connection before killing the task so a `<close>` handler that reads or writes it fails at once
+    -- instead of waiting. Cleanup also happens here because a killed task does not resume to run what
+    -- [`Accepts.serve`] does after the protocol returns. `left` was listed from `s.conns` above; only a task's own
+    -- exit or this loop removes its entry.
     local conn = assert(s.conns[task], "net: a listed task lost its connection")
     local _, _ = conn:close()
     kill(s, task)
@@ -2497,8 +2258,7 @@ local function watch(s: Serving)
   end
 end
 
---- What `on_error` is told before why, while a server has no
---- certificate to serve and tries again for one.
+--- Prefix passed to `on_error` before the reason, while the server has no certificate and retries.
 local UNCERTIFIED <const> = "no certificate to serve yet, trying again: "
 
 --- The body of [`Net.serve`]'s run, over listeners of its own.
@@ -2542,10 +2302,9 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   s.waiter = waiter
   local on_stop = spec.on_stop
   if on_stop ~= nil then
-    -- Spawned here, not by `stop`, which may be called from a coroutine
-    -- a task made, where Poll.spawn raises. A task of its own, so the
-    -- watcher stays free to cancel a wait it makes at a second signal,
-    -- and what it raises is not taken for the failure of a connection
+    -- Spawned here instead of in `stop`, because `stop` may be called from a coroutine a task created, where
+    -- Poll.spawn raises. Running `on_stop` in its own task keeps the watcher free to cancel a wait `on_stop` makes on
+    -- a second signal. It also prevents anything `on_stop` raises from being treated as the failure of a connection
     -- whose protocol called `stop`.
     s.stopper = Poll.spawn(function()
       local _, _ = waiter:join()
@@ -2594,9 +2353,8 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local _, _ = waiter:join()
   drain(s)
   watcher:cancel()
-  -- Released where a signal stopped the server, which has acted on it;
-  -- closed otherwise, so one caught in a drain that `stop` began is
-  -- delivered as it would be without this guard.
+  -- Released when a signal stopped the server, since the server has acted on it. Closed otherwise, so a signal caught
+  -- during a drain that `stop` began is delivered as it would be without this guard.
   local restore_trouble: string
   if s.signalled then
     local _, trouble = guard:release()
@@ -2623,55 +2381,50 @@ local record Served
   mut failure?: Failure
 end
 
---- Serves `spec.serve` at each of `spec.listeners`, each connection in a
---- task of its own, in a [`Poll.run`] of its own: so it cannot be called
---- in a task of another. It returns true once [`Server.stop`] has been
---- called, or a signal has stopped it, and every task of the run has
---- ended -- each connection's, and any [`Net.ServeSpec.on_ready`] or
---- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having
---- called nothing but [`Net.ServeSpec.on_start`], where that returns
---- one, or a listener cannot listen (with the Failure [`Net.listen`]
---- gives, its errno kept) or its signal guard cannot be opened, or
---- where the first load of `spec.tls` fails for good
---- ([`Net.ServeSpec.on_listen`] called, and `clear` having served,
---- meanwhile), or, having served, where every listener is closed
---- for good (an accept fails [`Failure.closed`], as a
---- [`cosmic.net.passage`] listener's does once its starter closed it:
---- each is reported once, and the server stops as `stop` stops it), or
---- where the guard cannot restore the dispositions it found. What
---- [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, it raises,
---- having closed every listener and connection.
+--- Serves `spec.serve` on each listener in `spec.listeners`, with each connection in its own task inside a
+--- [`Poll.run`] of its own. Because it runs its own [`Poll.run`], it cannot be called from a task in another run.
 ---
---- One connection's failure is its own: what its protocol raises is
---- given to [`Net.ServeSpec.on_error`], the connection is closed, and the
---- rest are served on. A connection still open `grace_ns` after the
---- stop is closed, and its task killed where it waits
---- ([`Poll.Task.kill`]): the protocol is not resumed, but its `<close>`
---- variables are closed -- where a read or write of the connection
---- fails at once, and any other wait raises -- and what one of them
---- raises is reported the same way, without its stack.
---- A protocol that loops without waiting -- calling read after
---- "net: the connection is closed", which fails without waiting, or computing
---- without end -- cannot be killed: it holds the thread, and so every
---- task of the run and Net.serve's return, until it waits.
+--- Returns true once [`Server.stop`] or a signal stops the server and every task in the run has ended, including each
+--- connection and any task spawned by [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_stop`].
 ---
---- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
---- a [`Signal.guard`] for its run, and the first signal of either kind
---- stops it. One more while it drains ends `grace_ns` at once, the
---- connections still open and a load of certificates killed. Where a
---- signal stopped it, the guard is released, not closed, so Net.serve returns true
---- without the signal delivered again; a caller that would know of it,
---- or die of it, holds a [`Signal.guard`] of its own around the call,
---- which sees it too. A signal the server did not stop on, one in a
---- drain [`Server.stop`] began, is delivered again as the guard closes,
---- as it would be without it; so is any signal caught where a listener
---- cannot listen or [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`]
---- raises. A
---- [`Child.run`] in a protocol holds a guard inside the server's, so a
---- signal ends its child as it would anywhere, and a run begun after
---- the signal runs to its end. A wait that holds the thread rather than
---- waiting through the run (`h:wait` on a child a protocol started)
---- reads the server's guard, and ends at a signal.
+--- Returns nil and a Failure in these cases:
+--- - [`Net.ServeSpec.on_start`] returns a Failure (nothing else is called).
+--- - A listener cannot listen (returning the Failure from [`Net.listen`] with its errno kept) or the signal guard
+---   cannot be opened (only [`Net.ServeSpec.on_start`] is called).
+--- - The first load of `spec.tls` fails for good ([`Net.ServeSpec.on_listen`] has been called, and `clear` has served
+---   meanwhile).
+--- - Every listener closes for good after serving (an accept fails with [`Failure.closed`], as a
+---   [`cosmic.net.passage`] listener does once its starter closes it). Each is reported once, and the server stops as
+---   `stop` stops it.
+--- - The signal guard cannot restore the dispositions it found.
+---
+--- If [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, Net.serve closes every listener and connection
+--- and raises it.
+---
+--- One connection's failure is isolated: what its protocol raises is passed to [`Net.ServeSpec.on_error`], the
+--- connection is closed, and the remaining connections keep running. A connection still open `grace_ns` after the
+--- stop is closed, and its task is killed where it waits ([`Poll.Task.kill`]). The protocol is not resumed, but its
+--- `<close>` variables are closed. Inside those `<close>` handlers, a read or write on the connection fails at once,
+--- any other wait raises, and anything a handler raises is reported the same way, without a stack trace.
+---
+--- A protocol that loops without waiting cannot be killed. Examples include calling read after "net: the connection
+--- is closed" (which fails without waiting) or computing without end. Such a protocol holds the thread, blocking
+--- every task in the run and Net.serve's return, until it waits.
+---
+--- SIGHUP, SIGINT, and SIGTERM stop the server as [`Server.stop`] does. The server holds a [`Signal.guard`] for its
+--- run, and the first of these signals stops it. A second signal during the drain ends `grace_ns` at once, killing
+--- any open connections and any certificate load.
+---
+--- When a signal stops the server, the guard is released rather than closed, so Net.serve returns true without
+--- delivering the signal again. A caller that wants to observe or exit on the signal holds its own [`Signal.guard`]
+--- around the call, which sees the signal too. If the server did not stop on the signal (for example, a signal caught
+--- during a drain that [`Server.stop`] began), closing the guard delivers the signal again as it would without the
+--- guard. The same applies to a signal caught when a listener cannot listen, or when [`Net.ServeSpec.on_ready`] or
+--- [`Net.ServeSpec.on_error`] raises.
+---
+--- A [`Child.run`] inside a protocol holds a guard inside the server's guard, so a signal ends its child as it would
+--- anywhere, and a run started after the signal runs to completion. A wait that blocks the thread instead of waiting
+--- through the run (`h:wait` on a child started by a protocol) reads the server's guard and ends on a signal.
 function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
   checked_spec(spec)
   if Poll.in_task() then
@@ -2730,10 +2483,9 @@ local class Standing
     for _, task in ipairs(tasks) do
       local killed, why: boolean, any = pcall(function() task:kill() end)
       if not killed then
-        -- Nothing is killed from a task that is itself being killed, or
-        -- while the run closes its tasks: there a cancel ends the task
-        -- at its next wait. A kill that raised what a handler did has
-        -- ended the task, and the cancel does nothing.
+        -- A task cannot kill another task while it is being killed or while the run closes its tasks. Cancelling ends
+        -- the task at its next wait instead. If a kill raised an error from a handler, the task has already ended and
+        -- cancelling does nothing.
         task:cancel()
         if trouble == "" then trouble = tostring(why) end
       end
@@ -2746,14 +2498,10 @@ local class Standing
   end
 end
 
---- Serves `serve` at a TCP port of the loopback, 127.0.0.1, that the
---- kernel chooses, for as long as `body` runs: `body` is called with
---- the port, and each connection made to it meanwhile is given to
---- `serve` in a task of its own, which closes the connection once
---- `serve` returns. Once `body` returns or raises, the listener is
---- closed, and every connection still open is closed and its task
---- killed where it waits ([`Poll.Task.kill`]). A task `serve` spawned
---- itself is its own to end.
+--- Serves `serve` on a kernel-chosen TCP port on 127.0.0.1 while `body` runs. Calls `body` with the port, and runs
+--- `serve` in its own task for each connection, closing the connection when `serve` returns. When `body` returns or
+--- raises, the listener and every open connection close, and each connection's task is killed where it waits
+--- ([`Poll.Task.kill`]). `serve` is responsible for ending any task it spawns.
 ---
 ---     Net.with_loopback(function(conn: Net.Conn)
 ---       for line in Stream.lines(conn):each() do assert(conn:write(line .. "\n")) end
@@ -2763,23 +2511,17 @@ end
 ---       assert(Stream.lines(client):next() == "hello")
 ---     end)
 ---
---- `body` runs where [`Poll.within`] calls it: in the calling task where
---- a run is in progress, and in a run of its own otherwise, which ends
---- once every task `body` spawned has. The connections are served only
---- while `body` waits through the run -- a [`cosmic.net`] wait, a
---- [`Clock.sleep`], a join, [`Http.get`] -- so a call in it that holds
---- the thread never gets a response.
+--- `body` runs under [`Poll.within`]: in the calling task if a run is in progress, or in its own run otherwise. That
+--- run ends once every task `body` spawned has ended. Connections are served only while `body` waits in the run (such
+--- as a [`cosmic.net`] wait, [`Clock.sleep`], a join, or [`Http.get`]), so a call that blocks the thread never gets a
+--- response.
 ---
---- Unlike [`Net.serve`] it holds no failure apart: what `serve` raises
---- ends the run, as any task's error does, and so does a failure to
---- accept. What `body` raises it raises, the server ended first.
---- Where `body` returned, it raises the message of what a `<close>`
---- handler of `serve` raised as its task was killed, the first of
---- them. It raises where the loopback cannot be listened at, and in a
---- run but outside a task's own coroutine. Where the calling task is
---- itself killed while `body` waits, nothing can be killed from it:
---- each connection is closed and its task cancelled
---- ([`Poll.Task.cancel`]), to end at its next wait.
+--- Unlike [`Net.serve`], errors are not isolated. Any error raised by `serve` or by accepting a connection ends the
+--- run. If `body` raises, the server stops first and the error is re-raised. If `body` returns normally, it raises
+--- the message of the first error raised by a `<close>` handler in `serve` while its task was killed. It also raises
+--- if the loopback cannot be listened on, or if called during a run outside a task's own coroutine. If the calling
+--- task is killed while `body` waits, tasks cannot be killed from it; instead, each connection is closed and its task
+--- is cancelled ([`Poll.Task.cancel`]) to end at its next wait.
 function Net.with_loopback(serve: function(conn: Net.Conn), body: function(port: integer))
   Poll.within(function()
     local listener, refused = Net.listen(Net.tcp("127.0.0.1", 0))

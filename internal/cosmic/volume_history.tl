@@ -195,6 +195,8 @@ function History.restore(files: VolumeFiles, id: integer, name: string): (Snapsh
     return true
   end)
   if not done then return nil, failed end
+  local told = files.told
+  if told ~= nil then told() end
   return before!
 end
 

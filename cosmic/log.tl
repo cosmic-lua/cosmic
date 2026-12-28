@@ -15,8 +15,9 @@ local record Log
     --- The name `complain` prefixes to a line, as `name: line`.
     name: string
 
-    --- `line` on stdout, as it is. Nil when the write lands, and a [`cosmic.failure`] that says why when it fails,
-    --- as it does once a reader has closed the pipe; a caller that has nowhere else to say so may ignore it.
+    --- Writes `line` to stdout as it is. Returns nil on success, or a [`cosmic.failure`] explaining why the write
+    --- failed, such as when a reader has closed the pipe. A caller with nowhere else to report the error may ignore
+    --- it.
     say: function(self: Logger, line: string): Failure?
 
     --- Writes `line` to stderr, after the logger's name and ": ", and
@@ -40,8 +41,8 @@ local function complain(self: Log.Logger, line: string): Failure?
   return put(Fs.stderr, self.name .. ": " .. line .. "\n")
 end
 
---- A logger whose complaints carry `name`, as a program's own name.
---- Raises when the name is empty: a complaint must say whose it is.
+--- Returns a logger whose complaints carry `name` as the program's own name. Raises when `name` is empty, because a
+--- complaint must say whose it is.
 function Log.new(name: string): Log.Logger
   if name == "" then
     error("log: the logger's name is empty", 2)

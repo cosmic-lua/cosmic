@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.errors`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.errors`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Errors = require("cosmic.errors")
 local Sqlite = require("cosmic.sqlite")
@@ -50,9 +49,8 @@ function Example.guidance()
   assert(Errors.guidance("xyzzy plugh frobnicate quuxwiz") == nil)
 end
 
---- What one database's error catalog says of a message, asked of that
---- database alone: here a project's own catalog, one row whose text a
---- failure holds, indexed as a projection's is.
+--- Queries a single database's error catalog for a message. This example uses a project's own catalog with one row
+--- matching the failure text, indexed like a projection.
 function Example.guidance_in()
   local db = assert(Sqlite.memory())
   assert(db:exec([[
