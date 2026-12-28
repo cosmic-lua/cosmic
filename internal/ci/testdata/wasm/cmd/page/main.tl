@@ -43,6 +43,10 @@ local function in_child(word: string): integer
     local argv, env, _, _ = Proc.relaunch_command({ "safe" })
     if argv == nil then error(tostring(env)) end
     error(tostring(Proc.exec(argv, { env = env! })))
+  elseif word == "becomes given" or word == "becomes given twice" then
+    error(tostring(Proc.exec({ assert(Proc.executable()), if word == "becomes given" then "given" else "becomes given" end })))
+  elseif word == "given" then
+    print("child given " .. assert(sys.read(9, 100)))
   elseif word == "safe" then
     print("child read " .. assert(Fs.read("/safe/word")))
   elseif word == "long" then
@@ -129,6 +133,11 @@ local function family(): integer
   assert(Fs.write("/safe/word", "of its parent"))
   local _ = child("safe", { timeout_ns = Clock.seconds(20) })
   local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
+  -- What a child is given stays open in each program that it becomes.
+  assert(Fs.write("/tmp/word", "of its parent"))
+  local word = assert(sys.open("/tmp/word", sys.O_RDONLY, 0))
+  local _ = Child.run({ assert(Proc.executable()), "becomes given twice" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })!
+  assert(sys.close(word))
   return 0
 end
 

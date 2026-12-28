@@ -591,6 +591,7 @@ unlinked false, a terminal false
 mode 100750 through held
 child read of its parent
 child read of its parent
+child given of its parent
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
 a long name ENAMETOOLONG
