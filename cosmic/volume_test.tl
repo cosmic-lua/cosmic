@@ -155,7 +155,7 @@ local function test_the_smallest_steps_delete_whole_files(tmp: string)
   assert(Fs.remove(tmp .. "/v/empty"))
   local first, steps = 1, 0
   while first <= 2 do
-    first, steps = assert(volume.files:delete_some(ids, first, 1)), steps + 1
+    first, steps = assert(volume.files:delete_some(ids, math.maxinteger, first, 1)), steps + 1
     assert(steps < 10, "the steps do not end")
   end
   assert(steps == 6 and pieces(volume) == 0, tostring(steps) .. " steps")
@@ -170,10 +170,11 @@ local function test_a_step_leaves_a_file_that_is_named_or_open(tmp: string)
   assert(Fs.write(tmp .. "/v/open", "x"))
   local ids = { number(volume, "/named"), number(volume, "/open") }
   assert(Fs.remove(tmp .. "/v/open"))
+  assert(volume.files:delete_some(ids, 1, 1, 256) == 3 and pieces(volume) == 2, "a file went that had just lost its name")
   local told = tmp .. "/v.db-lock-" .. tostring(ids[2]!) .. "-open"
   local fd = assert(sys.open(told, sys.O_RDWR | sys.O_CREAT, 384))
   assert(sys.flock(fd, "shared", 0))
-  assert(volume.files:delete_some(ids, 1, 256) == 3)
+  assert(volume.files:delete_some(ids, math.maxinteger, 1, 256) == 3)
   assert(Fs.read(tmp .. "/v/named") == "x" and pieces(volume) == 2)
   assert(sys.stat(told) ~= nil, "the lock of who has it open is gone")
   assert(sys.close(fd))
@@ -189,7 +190,7 @@ local function test_snapshots_and_files_with_no_name(tmp: string)
   local id = number(volume, "/f")
   local with_it = assert(volume:snapshot("with it"))
   assert(Fs.remove(tmp .. "/v/f"))
-  assert(volume.files:delete_some({ id }, 1, 2) == 1)
+  assert(volume.files:delete_some({ id }, math.maxinteger, 1, 2) == 1)
   assert(volume:restore(with_it.id))
   assert(Fs.read(tmp .. "/v/f") == bytes)
   local _, _, got = volume.files:read(id, 0, 3)
@@ -199,7 +200,7 @@ local function test_snapshots_and_files_with_no_name(tmp: string)
   local other = number(volume, "/g")
   assert(Fs.remove(tmp .. "/v/g"))
   assert(volume:snapshot("without it"))
-  assert(volume.files:delete_some({ other }, 1, 256) == 2)
+  assert(volume.files:delete_some({ other }, math.maxinteger, 1, 256) == 2)
   assert(assert(db:one("SELECT count(*) FROM piece_was WHERE id >> 24 = ?1", { other }))!:integer(1) == 0)
 end
 

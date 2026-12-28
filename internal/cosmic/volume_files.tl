@@ -449,9 +449,9 @@ local class VolumeFiles is MountedFiles.Files
   end
 
   --- Deletes `most` pieces at most of the files `ids` from the one at `first` on, in one transaction, and each file that has none
-  --- left. Returns the place of the next to go on with. A file that got its name back is left alone, and so is one that a program
-  --- has told that it has open, but for one that is half gone.
-  function delete_some(self, ids: {integer}, first: integer, most: integer): (integer) | (nil, Failure)
+  --- left. Returns the place of the next to go on with. A file that did not lose its name before `before` is left alone, and so is
+  --- one that a program has told that it has open, but for one that is half gone.
+  function delete_some(self, ids: {integer}, before: integer, first: integer, most: integer): (integer) | (nil, Failure)
     local db = self.db
     local deleted: mut {integer} = {}
     local at = first
@@ -467,7 +467,7 @@ local class VolumeFiles is MountedFiles.Files
           end
         end
         -- Before its pieces go, so that the newest snapshot keeps the file, and not pieces, where it had no name there either.
-        local marked, mark_why = db:run("UPDATE file SET changed = ?2 WHERE id = ?1 AND path IS NULL", { id, GOING })
+        local marked, mark_why = db:run("UPDATE file SET changed = ?2 WHERE id = ?1 AND path IS NULL AND changed < ?3", { id, GOING, before })
         if not marked then return nil, mark_why end
         if db:changes() == 0 then
           at = at + 1
@@ -502,7 +502,8 @@ local class VolumeFiles is MountedFiles.Files
   --- Deletes the files that lost their name long enough ago, but for those that a program has open. It takes a few pieces in each
   --- transaction, so that a full disk has room for the journal of one. What it cannot delete now goes with a later change.
   function sweep(self)
-    local rows, _ = self.db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { self:unnamed_before(now()) })
+    local before = self:unnamed_before(now())
+    local rows, _ = self.db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
     local ids: mut {integer} = {}
     for _, row in ipairs(rows or {}) do
       local id = row:integer(1)
@@ -513,7 +514,7 @@ local class VolumeFiles is MountedFiles.Files
       -- A volume in memory has no journal on a disk.
       local most = if self.locks == nil then math.maxinteger else SWEPT_AT_ONCE[try] end
       if most == nil then return end
-      local next_one, why = self:delete_some(ids, first, most)
+      local next_one, why = self:delete_some(ids, before, first, most)
       if next_one ~= nil then
         first = next_one
       elseif why.code == SQLITE_FULL then
