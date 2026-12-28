@@ -446,6 +446,10 @@ local class Comparison
       for _, child in ipairs(node.children) do
         local its = self:shape(child, depth + 1)
         children[#children + 1] = its
+        -- A lone `</p>` or `</br>` in a `<foreignObject>` makes one of these there, but in Firefox it ends the `<svg>`.
+        if node.namespace ~= "html" and child.kind == "element" and (child.name == "p" or child.name == "br") and #child.children == 0 then
+          self.fails = true
+        end
         parts[#parts + 1] = tostring(its.number)
       end
     else

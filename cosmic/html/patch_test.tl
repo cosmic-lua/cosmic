@@ -174,6 +174,10 @@ local function test_what_no_change_can_make_replaces_the_piece()
   local nested = "<div><b>1&#13;2</b></div>"
   assert(said({ "<div></div>" }, { nested }) == assert(Json.encode_any({ { nodes = { nested, -1 } } })))
   assert(said({ "<p>a" }, { "<h1>a" }) == '[{"nodes":["<h1>a",-1]}]')
+  -- Firefox ends the `<svg>` at a lone `</p>`.
+  local svg = "<div><svg><foreignObject>a</p>"
+  assert(said({ svg }, { svg .. "b" }) == assert(Json.encode_any({ { nodes = { svg .. "b", -1 } } })))
+  assert(said({ "<svg><foreignObject><p>a" }, { "<svg><foreignObject><p>ab" }) == '[{"from":1,"gone":0,"path":[0,0,0,0],"text":"b"}]')
   assert(said({ "<template>a</template>" }, { "<template>b</template>" }):find("nodes", 1, true) ~= nil)
   local deep = ("<b>"):rep(300)
   assert(said({ "<p>" .. deep .. "a" }, { "<p>" .. deep .. "b" }):find("nodes", 1, true) ~= nil)

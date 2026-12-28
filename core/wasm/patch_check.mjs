@@ -7,15 +7,23 @@ async function check({script, cases}) {
   const root = document.body.appendChild(document.createElement('div'));
   const shown = pieces => pieces.map(piece => { const box = document.implementation.createHTMLDocument('').createElement('div'); box.innerHTML = piece; box.normalize(); return document.adoptNode(box.firstChild); });
   let count = 0;
+  // Browsers differ in how they read odd HTML, so one run tells more than the first case that fails.
+  const failed = [];
   for (const one of cases) {
-    root.replaceChildren(...shown(one.was));
-    const next = shown(one.now);
-    try { apply(root, one.changes); } catch (error) { fail(error.message, one); }
-    count += one.changes.length;
-    if (root.childNodes.length !== next.length || next.some((node, n) => !node.isEqualNode(root.childNodes[n]))) fail(`${root.innerHTML.slice(0, 2000)} is not the page`, one);
-    const values = at => [...at.querySelectorAll('input, textarea, option')].map(({value, checked, selected}) => [value, checked, selected]).join();
-    for (const [n, node] of next.entries()) { root.after(node); if (values(node) !== values(root.children[n])) fail(`a field shows ${values(root.children[n])}, not ${values(node)}`, one); node.remove(); }
+    try {
+      root.replaceChildren(...shown(one.was));
+      const next = shown(one.now);
+      apply(root, one.changes);
+      count += one.changes.length;
+      if (root.childNodes.length !== next.length || next.some((node, n) => !node.isEqualNode(root.childNodes[n]))) throw new Error(`${root.innerHTML.slice(0, 2000)} is not the page`);
+      const values = at => [...at.querySelectorAll('input, textarea, option')].map(({value, checked, selected}) => [value, checked, selected]).join();
+      for (const [n, node] of next.entries()) {
+        root.after(node); const wanted = values(node); node.remove();
+        if (wanted !== values(root.children[n])) throw new Error(`a field shows ${values(root.children[n])}, not ${wanted}`);
+      }
+    } catch (error) { failed.push([error.message, one]); }
   }
+  if (failed.length) fail(`${failed.length} of ${cases.length} cases fail`, failed.sort((a, b) => JSON.stringify(a).length - JSON.stringify(b).length).slice(0, 8));
   // What a person did stays.
   const is = (now, wanted, what) => { if (now !== wanted) fail(what, [String(now), String(wanted)]); };
   root.innerHTML = '<p>one two</p><details><summary>s</summary>t</details><p><input value="a"><textarea>b</textarea></p><div style="overflow: auto; height: 20px"><p>1<p>2<p>3<p>4</div>';
