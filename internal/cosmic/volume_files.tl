@@ -771,8 +771,12 @@ function Module.placeholder(db: Files, device: integer): VolumeFiles
   return files
 end
 
---- Makes the root of a new volume.
+--- Makes the root of a new volume. One that has its root is only read: a program opens its volumes as it starts, and a
+--- write would wait for every other one.
 function Module.begin(files: VolumeFiles): (true) | (nil, Failure)
+  local there, why = files.db:one("SELECT 1 FROM file WHERE path = '/'")
+  if there ~= nil then return true end
+  if why ~= nil then return nil, why end
   local at = now()
   return files.db:run("INSERT INTO file (path, kind, mode, modified, changed) SELECT '/', 'dir', 493, ?1, ?1 " ..
       "WHERE NOT EXISTS (SELECT 1 FROM file WHERE path = '/')", { at })

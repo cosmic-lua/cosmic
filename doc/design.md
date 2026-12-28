@@ -374,6 +374,21 @@ Firefox, and Chrome, where cosmic checks and runs a program whose files
 persist across a reload, and where the app starts with its server
 stopped.
 
+A reload ends every worker of a page. `Host.save` writes the whole
+machine into the pool first, and `Host.resume` goes on from there in the
+next page. A program that waits has nothing on the stack of wasm, since
+its Lua coroutine has yielded, so its linear memory is all of it. The
+host adds what it holds for the programs: descriptors, pipes, locks,
+connections within the page, and files in memory. A program that comes
+to no wait within 500 ms after the others is ended: one that computes,
+or waits in another coroutine or under a call of C. A connection that
+leaves the page is reset. An image is used once, only by the same cosmic
+in a page that grants the same, and is gone as soon as a file of a
+mounted pool changes: a program that went on from an older one would
+hold what the files do not, or repeat its random numbers. It is sealed
+with AES-GCM, which browsers do in machine code, by a key derived from
+the pool's.
+
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
 forwards each request to its listening port. Files under `/data` are
@@ -2342,8 +2357,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
-  [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
+  [`cosmic.volume`] and [`cosmic.browser`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2441,6 +2456,7 @@ with the status `proposed`.
 [`cosmic.errors`]: ../cosmic/errors.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
+[`cosmic.browser`]: ../cosmic/browser.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`internal.cosmic.cipher`]: ../internal/cosmic/cipher.d.tl
