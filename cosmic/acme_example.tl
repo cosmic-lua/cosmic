@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.acme`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.acme`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test. See the `examples` table in doc/design.md.
 
 local Acme = require("cosmic.acme")
 local Key = require("cosmic.key")

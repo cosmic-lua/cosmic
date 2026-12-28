@@ -211,7 +211,7 @@ local record Check
     --- or takes what a function of the Lua library returns.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
-    --- `typed` false; kept by default): the type report the readers of the build take ([`internal.build.driver`]). A name, a
+    --- `typed` false; kept by default): the type report the readers of the build take ([`lang.driver`]). A name, a
     --- literal, a call (the first value of the first list it returns), an operator and each link of a chain has one, as the
     --- checker left it after the narrowing there; the callee of a call of an overloaded function has the overload taken. These
     --- have none: the target of an assignment, the string of a `require`, the head name of a `function M.f()` statement, a `...`,
@@ -220,7 +220,7 @@ local record Check
     --- The function each call and method call took, by the id of the call node (empty where `typed` is false): the type of
     --- the callee for a call of one function, the overload taken (instantiated, for a generic one) for a call of several.
     --- A method call has no node for its callee, so this is the only place its function type is kept
-    --- ([`internal.build.syntax_contracts`] reads whether a method returns a reason). A call whose callee is no function has none.
+    --- ([`lang.syntax_contracts`] reads whether a method returns a reason). A call whose callee is no function has none.
     callees: {integer: Type}
   end
 

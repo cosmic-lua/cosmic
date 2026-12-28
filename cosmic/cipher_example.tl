@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.cipher`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.cipher`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Cipher = require("cosmic.cipher")
 local Hash = require("cosmic.hash")
@@ -23,8 +22,8 @@ function Example.seal()
   assert(message == "attack at dawn")
 end
 
---- A sealed message that was changed on the way, or is opened with
---- another header, is refused: nil and why, and none of its plaintext.
+--- A sealed message that was changed in transit, or opened with another header, is refused: it returns nil and a
+--- Failure, and none of its plaintext.
 function Example.open()
   local key = assert(Rand.entropy(Cipher.key_length))
   local nonce = assert(Rand.entropy(Cipher.nonce_length))

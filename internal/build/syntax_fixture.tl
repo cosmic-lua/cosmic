@@ -1,8 +1,8 @@
 --- Sources and patterns that must parse. Test support.
 
 local Ast = require("lang.ast")
-local Node = require("internal.build.syntax_node")
-local Match = require("internal.build.syntax_match")
+local Node = require("lang.syntax_node")
+local Match = require("lang.syntax_match")
 
 local record syntax_fixture
 end

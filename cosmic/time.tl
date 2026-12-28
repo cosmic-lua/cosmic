@@ -1,26 +1,16 @@
---- The calendar, in UTC and in time zones. Every reading is in
---- nanoseconds, so nothing above this module carries a unit it has
---- to remember. A moment is an integer of nanoseconds since
---- 1970-01-01T00:00:00Z without leap seconds, so the calendar spans
---- what 64 bits hold: 1677-09-21T00:12:43.145224192Z through
---- 2262-04-11T23:47:16.854775807Z, on the proleptic Gregorian calendar.
+--- The calendar, in UTC and in time zones. Every reading is in nanoseconds, so callers do not track units. A moment
+--- is an integer of nanoseconds since 1970-01-01T00:00:00Z without leap seconds. On the proleptic Gregorian calendar,
+--- 64 bits span 1677-09-21T00:12:43.145224192Z through 2262-04-11T23:47:16.854775807Z.
 ---
---- A span of exact time is an integer of nanoseconds too, which
---- [`cosmic.clock`]'s `ms`, `seconds`, `minutes` and `hours` make from a
---- count (`Clock.seconds(5)`); the clocks live there as well, and this
---- module does not require it. A span the calendar
---- measures, whole years, months and days and a remainder, is a
---- [`Duration`]. [`add_calendar`] moves a moment by one, [`between`]
---- returns one, and [`parse_duration`] and [`format_duration`] read and
---- write one as text.
+--- A span of exact time is also an integer of nanoseconds. [`cosmic.clock`]'s `ms`, `seconds`, `minutes` and `hours`
+--- make one from a count (`Clock.seconds(5)`). The clocks live there too, and this module does not require it. A
+--- calendar span of whole years, months, days and a remainder is a [`Duration`]. [`add_calendar`] moves a moment by
+--- one, [`between`] returns one, and [`parse_duration`] and [`format_duration`] read and write one as text.
 ---
---- A zone says what offset from UTC, abbreviation and daylight saving
---- time each moment has somewhere: IANA's, by name (`zone`), from the
---- copy of the tz database the binary carries -- never the host's zone
---- files, so a name means the same rules on every host; the host's own
---- ([`local_zone`]), the carried zone `TZ`, /etc/localtime or
---- /etc/timezone names, or the POSIX TZ string `TZ` holds; or one read
---- from TZif bytes (RFC 8536).
+--- A zone gives the UTC offset, abbreviation and daylight saving state for each moment. `zone` loads an IANA zone by
+--- name from the tz database carried in the binary, never from the host's zone files, so a name uses the same rules
+--- on every host. [`local_zone`] loads the host's zone from the carried zone named by `TZ`, /etc/localtime or
+--- /etc/timezone, or from a POSIX TZ string in `TZ`. A zone can also be read from TZif bytes (RFC 8536).
 ---
 --- Every function that reads or writes the calendar takes its zone
 --- right after the data it works on, and its options last:
@@ -38,12 +28,12 @@ local Number = require("cosmic.number")
 local String = require("cosmic.string")
 
 local record Time
-  --- A moment, in nanoseconds since the Unix epoch: another name for `integer`, for the signatures here. The JavaScript modules of `js/` make a bigint
-  --- of it, as it is past the integers that a number of JavaScript holds.
+  --- A moment in nanoseconds since the Unix epoch, aliased to `integer` for the signatures here. The JavaScript
+  --- modules in `js/` use a bigint for it, because it exceeds the integers a JavaScript number can hold.
   type Instant = integer
 
-  --- The fields [`from_civil`] reads of a moment on a calendar, which a
-  --- caller writes without the rest ([`Wall`]). [`Civil`] has them all.
+  --- The calendar fields that [`from_civil`] reads. A caller passes these without the rest using [`Wall`]. [`Civil`]
+  --- has them all.
   interface CivilFields
     --- 1677 through 2262.
     mut year: integer
@@ -59,8 +49,8 @@ local record Time
     mut second: integer
     --- Nanoseconds after the second, 0 through 999999999.
     mut ns: integer
-    --- Seconds east of UTC the local time is, read only to choose between
-    --- the two moments a zone gives one local time when its clocks go back.
+    --- Seconds east of UTC for the local time. Read only to choose between the two moments that share one local time
+    --- when clocks go back.
     offset?: integer
   end
 
@@ -102,16 +92,15 @@ local record Time
     mut second: integer
     --- As [`Time.CivilFields.ns`].
     mut ns: integer
-    --- Seconds east of UTC the local time is: 0 on the UTC calendar.
+    --- Seconds east of UTC; 0 on the UTC calendar.
     offset: integer
     --- ISO 8601's: 1 (Monday) through 7 (Sunday).
     weekday: integer
     --- The day of the year, 1 through 366.
     yday: integer
-    --- What the zone calls its time then, as "EDT"; "UTC" on the UTC
-    --- calendar.
+    --- The zone's abbreviation at that moment, such as "EDT", or "UTC" on the UTC calendar.
     mut abbreviation: string
-    --- Whether the zone counts it daylight saving time.
+    --- Whether the zone is in daylight saving time.
     mut dst: boolean
   end
 
@@ -119,20 +108,16 @@ local record Time
   --- time it gives each moment. `zone`, [`local_zone`] and
   --- [`zone_from_tzif`] make one; a table made by hand is refused.
   record Zone
-    --- IANA's name for it, as "America/New_York" -- the one
-    --- [`format_rfc3339`]'s `zone_name` writes -- or else the POSIX TZ
-    --- string it was read from, or the name [`zone_from_tzif`] was given.
+    --- The IANA name (such as "America/New_York"), the POSIX TZ string it was read from, or the name given to
+    --- [`zone_from_tzif`]. [`format_rfc3339`] writes the IANA name when `zone_name` is set.
     name: string
   end
 
-  --- Which moment a zone's local time names when its clocks skipped it
-  --- (a gap, as spring forward) or passed it twice (a fold, as fall
-  --- back), as Temporal's `disambiguation` says. "reject" refuses both;
-  --- "earlier" and "later" take the earlier or later moment of a fold
-  --- and, in a gap, the local time as the offset after or before the
-  --- change would name it (so "earlier" lands before the gap and
-  --- "later" after it); "compatible" is "earlier" in a fold and "later"
-  --- in a gap, which is what a wall clock set forward does.
+  --- How to pick a moment when a zone's clocks skip a local time (a gap, such as spring forward) or pass it twice (a
+  --- fold, such as fall back), matching Temporal's `disambiguation`. "reject" refuses both. "earlier" and "later"
+  --- pick the earlier or later moment of a fold. In a gap, they use the offset from after or before the change, so
+  --- "earlier" lands before the gap and "later" lands after it. "compatible" uses "earlier" in a fold and "later" in
+  --- a gap, matching a wall clock set forward.
   enum Disambiguation
     "reject"
     "earlier"
@@ -140,18 +125,15 @@ local record Time
     "compatible"
   end
 
-  --- What [`add_calendar`] does with a day its month does not have, as
-  --- January 31 plus a month: "reject" refuses it, "clamp" takes the
-  --- month's last day.
+  --- What [`add_calendar`] does when the target month does not have that day, such as January 31 plus a month.
+  --- "reject" refuses it. "clamp" takes the month's last day.
   enum Overflow
     "reject"
     "clamp"
   end
 
-  --- What [`from_civil`] and [`add_calendar`], the functions that build
-  --- or move a moment, may be told beside the zone they take as an
-  --- argument. Every field is optional, and a function reads only the
-  --- fields it has use for.
+  --- Options for [`from_civil`] and [`add_calendar`], beside the zone argument. Every field is optional, and each
+  --- function reads only the fields it uses.
   record AddOptions
     --- For a local time in a gap or a fold of the zone; "reject" when
     --- absent.
@@ -160,23 +142,21 @@ local record Time
     overflow?: Time.Overflow
   end
 
-  --- What [`format_rfc3339`] may be told. Every field is optional.
+  --- Options for [`format_rfc3339`]. Every field is optional.
   record FormatOptions
-    --- Digits of fraction to write, 0 through 9, cut toward the past; by
-    --- default as many as the nanoseconds need, none when they are zero.
+    --- Fractional second digits to write (0 through 9), cut toward the past. By default, writes as many as the
+    --- nanoseconds need, or none when they are zero.
     digits?: integer
-    --- Also write the zone's IANA name after the offset, as RFC 9557
-    --- does: `[America/New_York]`.
+    --- Whether to write the zone's IANA name after the offset in RFC 9557 form: `[America/New_York]`.
     zone_name?: boolean
   end
 
-  --- What [`local_zone`] reads in place of the host's.
+  --- Overrides for what [`local_zone`] reads from the host.
   record LocalOptions
     --- The `TZ` value to read, in place of the environment's: nil reads
     --- the environment's, unless `unset` is set.
     tz?: string
-    --- With no `tz`, read as though `TZ` were unset rather than the
-    --- environment's.
+    --- When `tz` is nil, treats `TZ` as unset instead of reading the environment.
     unset?: boolean
     --- The link read in place of /etc/localtime.
     localtime?: string
@@ -188,9 +168,8 @@ local record Time
   record Zoned
     --- The moment, in nanoseconds since the Unix epoch.
     ns: Time.Instant
-    --- The zone its RFC 9557 suffix names or, with none, its offset's:
-    --- a zone always that offset, named "+05:30". UTC for `Z` and
-    --- `-00:00`, which say the local offset is unknown.
+    --- The zone named by the RFC 9557 suffix, or a fixed-offset zone for the offset (such as "+05:30") when there is
+    --- no suffix. Uses UTC for `Z` and `-00:00`, which indicate an unknown local offset.
     zone: Time.Zone
   end
 
@@ -206,9 +185,8 @@ local record Time
     months?: integer
     --- Whole days of the calendar part.
     days?: integer
-    --- The hours, minutes and seconds, as nanoseconds. [`between`]'s can
-    --- exceed a day, where the day step would overshoot into a fold or a
-    --- skipped day.
+    --- The hours, minutes and seconds, in nanoseconds. A value from [`between`] can exceed a day when a whole day
+    --- step would overshoot into a fold or a skipped day.
     ns?: integer
   end
 
@@ -225,11 +203,9 @@ local MIN_S <const> = math.mininteger // NS
 local MIN_NS <const> = math.mininteger % NS
 local MAX_S <const> = math.maxinteger // NS
 local MAX_NS <const> = math.maxinteger % NS
---- Nil and a [`Failure`] of `why` under the module's name. Only the
---- public functions return their failures through it: the private
---- readers (the parsers, the TZif reader, the zone cache) return a bare
---- `why`, so a message that quotes one -- a zone's, the footer's -- is
---- not prefixed twice.
+--- Returns nil and a [`Failure`] of `why` under the module's name. Only public functions return failures through it.
+--- Private readers (the parsers, the TZif reader, the zone cache) return a bare `why`, so a message that quotes one,
+--- such as a zone's or a footer's, is not prefixed twice.
 local refuse <const> = Failure.refuser("time")
 
 local RANGE <const> = "outside 1677-09-21T00:12:43.145224192Z through " ..
@@ -303,8 +279,8 @@ local function seconds_of(c: Time.CivilFields): integer?, string
     c.hour * 3600 + c.minute * 60 + c.second, ""
 end
 
---- The nanoseconds `s` seconds and `n` nanoseconds past the epoch
---- name, or nil and that they are outside what an integer holds.
+--- Returns the nanoseconds for `s` seconds and `n` nanoseconds past the epoch, or nil and a message if they are
+--- outside what an integer holds.
 local function instant(s: integer, n: integer): integer?, string
   if s < MIN_S or (s == MIN_S and n < MIN_NS) or s > MAX_S or (s == MAX_S and n > MAX_NS) then
     return nil, RANGE
@@ -345,8 +321,8 @@ local function fraction_ns(digits: string): integer
   return assert(Number.integer(digits .. ("0"):rep(9 - #digits)))
 end
 
---- The nanoseconds the digits of a fraction of a second spell, one to nine of them, or nil for text that
---- is not. It reads back what [`Time.fraction_text`] writes of a nonzero `ns` given no `digits`.
+--- Returns the nanoseconds represented by one to nine fractional-second digits, or nil for invalid text. Reads back
+--- what [`Time.fraction_text`] writes for a nonzero `ns` given no `digits`.
 ---
 ---     Time.fraction_ns("5") -- 500000000
 ---
@@ -356,9 +332,8 @@ function Time.fraction_ns(digits: string): integer?
   return fraction_ns(digits)
 end
 
---- The fraction `ns` nanoseconds past a second writes as: with `digits`
---- digits, cut toward the past, or with none given as few as hold it,
---- trailing zeros dropped, and nothing for none.
+--- Returns `ns` formatted as fractional-second digits. Writes `digits` digits, cut toward the past, or as few as
+--- needed with trailing zeros dropped when `digits` is nil, and "" for zero.
 local function fraction_text(ns: integer, digits?: integer): string
   if ns == 0 and digits == nil then return "" end
   local text = ("%09d"):format(ns)
@@ -366,9 +341,9 @@ local function fraction_text(ns: integer, digits?: integer): string
   return text:sub(1, digits)
 end
 
---- The digits the fraction `ns` nanoseconds past a second writes as after a decimal point: `digits` of
---- them, cut toward the past, or with none given as few as hold it, and "" for none. Raises for an `ns`
---- outside 0 to 999999999 or `digits` outside 0 to 9.
+--- Returns `ns` formatted as digits after a decimal point. Writes `digits` digits, cut toward the past, or as few as
+--- needed when `digits` is omitted, and "" for zero. Raises if `ns` is outside 0 to 999999999 or `digits` is outside
+--- 0 to 9.
 ---
 ---     Time.fraction_text(500000000)    -- "5"
 ---     Time.fraction_text(500000000, 3) -- "500"
@@ -430,13 +405,10 @@ local sub <const> = string.sub
 
 local lent: Cursor = cursor("")
 
---- A cursor over `text` that every caller shares, so the readers that
---- run on every request allocate none; hold it in a `<close>` variable.
---- It is safe because no code a reader calls borrows it again: nothing
---- reachable from `zone` (the store, and the TZif and POSIX readers,
---- which have a [`cursor`] of their own) calls `parse`, [`parse_date`] or
---- [`parse_http`], and the readers never yield. A module loaded in the
---- middle of one that came to call them would corrupt the read.
+--- Returns a shared cursor over `text` so per-request readers do not allocate; hold it in a `<close>` variable. It is
+--- safe because no code a reader calls borrows it again, and the readers never yield. Nothing reachable from `zone`
+--- (the store, or the TZif and POSIX readers, which use their own [`cursor`]) calls `parse`, [`parse_date`] or
+--- [`parse_http`]. A module loaded mid-read that called them would corrupt the read.
 local function borrow(text: string): Cursor
   lent.text, lent.at, lent.why = text, 1, nil
   return lent
@@ -447,10 +419,9 @@ local function fail(cur: Cursor, why: string)
   if cur.why == nil then cur.why = why end
 end
 
---- The integer of the `most` ASCII digits at the cursor, or of at least
---- `least` and at most `most` of them when `least` is given, naming the
---- field `what` where it fails. Once the cursor has failed it returns 0,
---- a value no caller reads: each checks `cur.why` before it uses one.
+--- Reads `most` ASCII digits at the cursor (or `least` to `most` when `least` is given) and returns their integer
+--- value. On failure, names the field `what`. Once the cursor has failed, returns 0; callers check `cur.why` before
+--- using the value.
 local function read_digits(cur: Cursor, most: integer, what: string, least?: integer): integer
   if cur.why ~= nil then return 0 end
   local text, first = cur.text, cur.at
@@ -492,8 +463,8 @@ local function accept(cur: Cursor, want: string): boolean
   return true
 end
 
---- The index in `names` of the one the text holds here, moved past, or
---- a failure that `what` is not there, and then 0.
+--- Matches an entry in `names` at the cursor, moves past it and returns its index. On failure, records that `what`
+--- was expected and returns 0.
 local function name_of(cur: Cursor, names: {string}, what: string): integer
   if cur.why ~= nil then return 0 end
   local text, at = cur.text, cur.at
@@ -566,7 +537,7 @@ end
 local record Changes
   --- Daylight saving time starts.
   dst_start: integer
-  --- It ends, and standard time returns.
+  --- Daylight saving time ends and standard time returns.
   dst_end: integer
 end
 
@@ -598,16 +569,15 @@ local record Rules
   --- The zone's name: what a zone's record holds, and what every message
   --- and `zone_name` write, whatever a caller does to the record.
   mut name?: string
-  --- Whether the name is one RFC 9557 can write, which `zone_name` can.
+  --- Whether the name is valid for RFC 9557, so `zone_name` can write it.
   mut named?: boolean
 end
 
 --- Each zone's rules, kept apart from the record a caller holds.
 local rules_of: mut {Time.Zone:Rules} = setmetatable({}, { __mode = "k" })
 
---- A zone for `rules`, named `name`. Zones are shared -- `zone` returns
---- one per name, to every caller in the process. Every message and
---- `zone_name` write the rules' name, not the record's.
+--- Returns a zone for `rules` named `name`. Zones are shared: `zone` returns one per name to every caller in the
+--- process. Every message and `zone_name` write the rules' name, not the record's.
 local function make_zone(name: string, rules: Rules): Time.Zone
   rules.name = name
   local zone: Time.Zone = { name = name }
@@ -615,14 +585,12 @@ local function make_zone(name: string, rules: Rules): Time.Zone
   return zone
 end
 
---- The zone a POSIX TZ string's rules make, with no transitions of its
---- own: `p` holds every moment.
+--- Returns a zone for POSIX TZ string `tz` and rules `p`, with no transitions of its own. `p` holds for every moment.
 local function posix_zone(tz: string, p: Posix): Time.Zone
   return make_zone(tz, { transitions = {}, kinds = {}, first = p.std, footer = p, named = false })
 end
 
---- The rules of `zone`; raises, on behalf of the public function's
---- caller, for a table no function here made.
+--- Returns the rules of `zone`. Raises on behalf of the public function's caller if no function here made `zone`.
 local function rules_for(zone: Time.Zone): Rules
   local rules = rules_of[zone]
   if rules == nil then
@@ -635,7 +603,7 @@ local UTC_KIND <const>: Kind = { offset = 0, abbreviation = "UTC", dst = false }
 
 Time.UTC = make_zone("UTC", { transitions = {}, kinds = {}, first = UTC_KIND, named = true })
 
---- The day, as days since the epoch, `r` names in `year`.
+--- Returns the day `r` names in `year`, as days since the epoch.
 local function rule_day(r: Rule, year: integer): integer
   local jan1 = days_from_civil(year, 1, 1)
   local form = r.form
@@ -654,10 +622,9 @@ local function rule_day(r: Rule, year: integer): integer
   return day
 end
 
---- What the TZ string `p` says of `s` seconds since the epoch: the
---- latest change at or before it, from the years around it, where a
---- start of daylight saving time wins a tie with an end, so a zone whose
---- rules end it the moment they start it again keeps it all year.
+--- Returns what TZ string `p` gives at `s` seconds since the epoch: the latest change at or before `s` from the
+--- surrounding years. A daylight saving time start wins a tie with an end. A zone whose rules end daylight saving
+--- time at the moment they restart it keeps it all year.
 local function posix_kind(p: Posix, s: integer): Kind
   local dst = p.dst
   if dst == nil then return p.std end
@@ -683,7 +650,7 @@ local function posix_kind(p: Posix, s: integer): Kind
   return if starts then dst else p.std end
 end
 
---- What `rules` say of `s` seconds since the epoch.
+--- Returns what `rules` give at `s` seconds since the epoch.
 local function kind_at(rules: Rules, s: integer): Kind
   local t = rules.transitions
   local n = #t
@@ -705,11 +672,9 @@ local function kind_at(rules: Rules, s: integer): Kind
   return Array.at(rules.kinds, lo)
 end
 
---- Every offset `rules` give some moment within two days of `s`
---- seconds since the epoch, which is every offset a local time `s` can
---- have been made with, since no offset a zone can have (26 hours at
---- most) reaches two days. A footer's two are both counted, near a
---- change or not.
+--- Returns every offset `rules` give within two days of `s` seconds since the epoch. No zone offset exceeds 26 hours,
+--- so this covers every offset that could have produced local time `s`. Both of a footer's offsets are included, near
+--- a change or not.
 local function offsets_near(rules: Rules, s: integer): {integer}
   local lo, hi = s - 2 * DAY, s + 2 * DAY
   local seen: mut {integer:boolean} = {}
@@ -740,8 +705,8 @@ local function offsets_near(rules: Rules, s: integer): {integer}
   return out
 end
 
---- `offset` seconds east of UTC as RFC 3339 writes one, `-05:00`, with
---- seconds after when it has any, as local mean time does.
+--- Formats `offset` seconds east of UTC in RFC 3339 form, such as `-05:00`. Appends seconds when `offset` has any, as
+--- local mean time does.
 local function offset_text(offset: integer): string
   local a = math.abs(offset)
   local text = ("%s%02d:%02d"):format(if offset < 0 then "-" else "+" end, a // 3600, (a % 3600) // 60)
@@ -749,18 +714,15 @@ local function offset_text(offset: integer): string
   return text
 end
 
---- `offset` rounded to the nearest whole minute, which is all an RFC 3339
---- offset can say.
+--- Returns `offset` rounded to the nearest whole minute, which is all an RFC 3339 offset can represent.
 local function whole_minutes(offset: integer): integer
   return ((offset + 30) // 60) * 60
 end
 
---- A POSIX TZ string as a [`Posix`], or nil and why: `EST5EDT`,
---- `EST5EDT,M3.2.0,M11.1.0`, `<+0330>-3:30`, `AEST-10AEDT,M10.1.0,M4.1.0/3`.
---- An offset is west of UTC, as POSIX has it, through 24 hours; a rule's
---- time may be negative and through 167 hours, as RFC 8536's version 3
---- allows. Daylight saving time with no rules takes the United States'
---- since 2007, `M3.2.0,M11.1.0`, as glibc and tzcode do.
+--- Parses a POSIX TZ string into a [`Posix`], or returns nil and a reason. Examples: `EST5EDT`,
+--- `EST5EDT,M3.2.0,M11.1.0`, `<+0330>-3:30`, `AEST-10AEDT,M10.1.0,M4.1.0/3`. Offsets are west of UTC up to 24 hours,
+--- as in POSIX. A rule's time may be negative and up to 167 hours, as RFC 8536 version 3 allows. Daylight saving time
+--- with no rules uses the United States rules since 2007 (`M3.2.0,M11.1.0`), as glibc and tzcode do.
 local function parse_posix(tz: string): Posix?, string
   if #tz > 256 then return nil, "a TZ string is at most 256 bytes, not " .. tostring(#tz) end
   local cur = cursor(tz)
@@ -893,13 +855,10 @@ local function tzif_counts(data: string, at: integer): Counts?, string
   return { isut = isut, isstd = isstd, leap = leaps, time = times, type = types, char = chars }, ""
 end
 
---- A TZif file (RFC 8536, versions 1 through 4) as [`Rules`], or nil and
---- why. A version 2 or later file is read from its 64-bit block and its
---- footer; a version 1 file from its 32-bit block alone. Every count is
---- checked against the bytes there are before anything is read, so the
---- work is bounded by the input's length, and nothing raises. A file
---- with leap second records (a `right/` zone) is refused: cosmic time
---- has no leap seconds.
+--- Parses a TZif file (RFC 8536, versions 1 through 4) into [`Rules`], or returns nil and a reason. Reads version 2
+--- and later files from their 64-bit block and footer, and version 1 files from their 32-bit block. Checks every
+--- count against the available bytes before reading, so work is bounded by input length and nothing raises. Refuses
+--- files with leap second records (a `right/` zone), because cosmic time has no leap seconds.
 local function parse_tzif(data: string): Rules?, string
   local counts, why = tzif_counts(data, 1)
   if counts == nil then return nil, why end
@@ -961,11 +920,9 @@ local function parse_tzif(data: string): Rules?, string
   end
   local kinds: mut {Kind} = {}
   local names_at = at + types * 6
-  -- An index is one byte, and cosmic caps an abbreviation at 255 bytes
-  -- -- its own limit, far past tzcode's 50 for all of them -- so only
-  -- the first 511 bytes of the abbreviations can hold one: each index's
-  -- NUL is found in one pass back over them, never by a search that
-  -- could run the length of the file once per type.
+  -- An index is one byte, and cosmic caps each abbreviation at 255 bytes (its own limit, far past tzcode's 50 for all
+  -- of them). Only the first 511 bytes of the abbreviations can hold an entry. One backward pass finds each index's
+  -- NUL, avoiding a search that could scan the whole file once per type.
   local window = math.min(chars, 511)
   local nul_after: mut {integer:integer} = {}
   local next_nul: integer? = nil
@@ -1035,15 +992,13 @@ local function parse_tzif(data: string): Rules?, string
   return rules, ""
 end
 
---- Files in a zoneinfo directory that are no zone of their own.
+--- Files in a zoneinfo directory that are not zones of their own.
 local NOT_ZONES <const>: {string:boolean} = { localtime = true, posixrules = true }
 
---- Why `name` is no zone name, or nil when it could be one: a relative
---- path of letters, digits and `_+-.`, no part of it empty, `.` or
---- `..`, so it can only ever name a file under a zoneinfo directory --
---- and not one of the files there that is no zone of its own:
---- `localtime` (on Debian a link to /etc/localtime, the host's zone),
---- `posixrules`, or a zone under `posix/` or `right/`.
+--- Returns why `name` is not a valid zone name, or nil if it is valid. A valid zone name is a relative path of
+--- letters, digits and `_+-.` with no empty, `.` or `..` part, so it only names a file under a zoneinfo directory. It
+--- also excludes files that are not zones of their own: `localtime` (on Debian a link to /etc/localtime, the host's
+--- zone), `posixrules`, and zones under `posix/` or `right/`.
 local function name_problem(name: string): string?
   if name == "" then return "the zone name is empty" end
   if #name > 255 then return ("a zone name is at most 255 bytes, not %d"):format(#name) end
@@ -1068,9 +1023,8 @@ local function name_problem(name: string): string?
   return nil
 end
 
---- Why RFC 9557 cannot write `name` in a suffix, or nil when it can: a
---- zone name each of whose parts begins with a letter, `.` or `_` (its
---- `time-zone-initial`).
+--- Returns why RFC 9557 cannot write `name` in a suffix, or nil when it can. A writable name is a valid zone name
+--- whose parts each begin with a letter, `.` or `_` (`time-zone-initial`).
 local function writable_problem(name: string): string?
   local problem = name_problem(name)
   if problem ~= nil then return problem end
@@ -1091,9 +1045,8 @@ end
 --- Every zone `zone` has loaded, by name.
 local zones: mut {string:Time.Zone} = {}
 
---- Why each name `zone` found no zone for was refused, so text naming
---- unknown zones over and over looks none up twice; emptied when it
---- reaches `REFUSED_KEPT` names, which bounds it.
+--- Caches refusal reasons for names `zone` could not find, so repeated lookups of unknown zones do not search twice.
+--- Clears at `REFUSED_KEPT` names to bound its size.
 local record Refused
   mut names: mut {string:string}
   mut count: integer
@@ -1109,9 +1062,8 @@ end
 
 local carried_zones: Carried = {}
 
---- What a zone the carried database lacks says after it: a zone IANA
---- added since the database was built is one a newer database has, and
---- this is how this binary, or a program built with it, gets one.
+--- Hint appended when the carried database lacks a zone: tells how to refresh the tz database on this binary or a
+--- program built with it for zones IANA added since the build.
 local NEWER_ZONES <const> = "if the zone is new, `cosmic pack <this program> " ..
   "-o <copy> --refresh tzdata` writes a copy with a newer tz database"
 
@@ -1126,8 +1078,7 @@ local function carried_set(): {string:boolean}?, string
   return names, ""
 end
 
---- The zone `name` names, as [`Time.zone`] returns for a name that is not
---- empty.
+--- Returns the zone for `name`, as [`Time.zone`] does for a non-empty name.
 local function zone_of(name: string): Time.Zone?, string
   local problem = name_problem(name)
   if problem ~= nil then return nil, problem end
@@ -1135,8 +1086,8 @@ local function zone_of(name: string): Time.Zone?, string
   if cached ~= nil then return cached, "" end
   local refusal = refused.names[name]
   if refusal ~= nil then return nil, refusal end
-  -- Only a result the database gave is remembered: a query that failed
-  -- (EMFILE, a locked file) is this call's failure, and asked again.
+  -- Only database results are cached. A failed query (such as EMFILE or a locked file) fails this call only and is
+  -- retried next time.
   local function remember(why: string): string
     if refused.count >= REFUSED_KEPT then
       refused.names, refused.count = {}, 0
@@ -1163,25 +1114,21 @@ local function zone_of(name: string): Time.Zone?, string
   return zone, ""
 end
 
---- IANA's zone `name`, as "America/New_York" or "UTC", from the copy of
---- the tz database the binary carries. The host's zone files are never
---- read, so a name gives the same rules on every host, whatever tz
---- release it has or whether it has one at all. Nil and a [`Failure`] when
---- `name` is no zone name (absolute, with a `..` part, or with a
---- character other than letters, digits and `_+-./`), when it is empty, or when the binary
---- carries no such zone. A zone is read once a
---- process and the same [`Zone`] returned from then on, and a name found
---- to be no zone is not looked for again.
+--- Returns IANA zone `name` (such as "America/New_York" or "UTC") from the tz database the binary carries. Never
+--- reads the host's zone files, so a name gives the same rules on every host regardless of its tz release or whether
+--- it has one.
+---
+--- Returns nil and a [`Failure`] if `name` is empty, is not a valid zone name (absolute, has a `..` part, or contains
+--- characters other than letters, digits and `_+-./`), or is not in the binary's database. Each zone is loaded once
+--- per process and the same [`Zone`] is returned thereafter. Unknown names are not looked up again.
 function Time.zone(name: string): (Time.Zone) | (nil, Failure)
   local zone, why = zone_of(name)
   if zone == nil then return nil, Failure.new("time: " .. why) end
   return zone
 end
 
---- The zone TZif bytes (RFC 8536) describe, named `name`, or nil and
---- a [`Failure`] when they are no TZif file cosmic reads. `name` is written by
---- [`format_rfc3339`]'s `zone_name` when it is a zone name RFC 9557 can
---- write.
+--- Returns a zone named `name` from TZif bytes `data` (RFC 8536), or nil and a [`Failure`] if `data` is not a TZif
+--- file cosmic reads. [`format_rfc3339`]'s `zone_name` writes `name` when it is a zone name RFC 9557 can write.
 function Time.zone_from_tzif(data: Codec.Bytes, name: string): (Time.Zone) | (nil, Failure)
   local rules, why = parse_tzif(data)
   if rules == nil then return refuse(why) end
@@ -1189,10 +1136,9 @@ function Time.zone_from_tzif(data: Codec.Bytes, name: string): (Time.Zone) | (ni
   return make_zone(name, rules)
 end
 
---- The zone name a path names by where it sits, as
---- `/usr/share/zoneinfo/Europe/Berlin` names Europe/Berlin: what
---- follows its last `zoneinfo/`, less a `posix/` or `right/` before it,
---- or nil when that is no zone name.
+--- Returns the zone name from `path`, such as Europe/Berlin from `/usr/share/zoneinfo/Europe/Berlin`. Takes what
+--- follows the last `zoneinfo/`, minus any leading `posix/` or `right/`, or returns nil if that is not a valid zone
+--- name.
 local function zoneinfo_name(path: string): string?
   local name = path:match(".*zoneinfo/(.+)$")
   if name == nil then return nil end
@@ -1201,9 +1147,8 @@ local function zoneinfo_name(path: string): string?
   return name
 end
 
---- The zone name the link at `path` names, as /etc/localtime's does,
---- following links that name none -- as NixOS's goes through
---- /etc/zoneinfo -- a few deep.
+--- Returns the zone name that the symlink at `path` points to, as with /etc/localtime. Follows intermediate links
+--- that do not name a zone (such as NixOS's /etc/zoneinfo) a few levels deep.
 local function linked_name(path: string): string?
   for _ = 1, 8 do
     local target, _ = Fs.readlink(path)
@@ -1218,9 +1163,8 @@ local function linked_name(path: string): string?
   return nil
 end
 
---- The zone name /etc/timezone holds, as Debian writes it: its first
---- line that is neither blank nor a `#` comment, less the space around
---- it and any byte order mark.
+--- Returns the zone name from a file like Debian's /etc/timezone: the first line that is neither blank nor a `#`
+--- comment, trimmed of surrounding space and any byte order mark.
 local function written_name(path: string): string?
   local text, _ = Fs.read(path)
   if text == nil then return nil end
@@ -1235,10 +1179,9 @@ local function written_name(path: string): string?
   return nil
 end
 
---- The host's zone when `TZ` is unset: the one the /etc/localtime link
---- names, else the one /etc/timezone names, else UTC. Nil and why where the
---- binary does not carry the zone named: the link's is never passed over for
---- /etc/timezone's, which may be stale.
+--- Returns the host's zone when `TZ` is unset: the zone the /etc/localtime link names, else the one /etc/timezone
+--- names, else UTC. Returns nil and a reason if the binary does not carry the named zone. Never falls back from the
+--- link to /etc/timezone, which may be stale.
 local function host_zone(localtime: string, timezone: string): Time.Zone?, string
   local path, name = localtime, linked_name(localtime)
   if name == nil then path, name = timezone, written_name(timezone) end
@@ -1248,15 +1191,13 @@ local function host_zone(localtime: string, timezone: string): Time.Zone?, strin
   return zone, ""
 end
 
---- `rest`, a name that is no path, less a `posix/` or `right/` before it.
+--- Returns non-path zone name `rest` with any leading `posix/` or `right/` removed.
 local function plain_name(rest: string): string
   return (rest:gsub("^posix/", ""):gsub("^right/", ""))
 end
 
---- The zone name a `TZ` of `:name` or `:/path` gives: a name as it is,
---- less a `posix/` or `right/` before it; a path by where it sits,
---- as [`zoneinfo_name`] reads it, else by where it links, as
---- `TZ=:/etc/localtime` does.
+--- Returns the zone name from a `TZ` value of `:name` or `:/path`. A name is returned as is, minus any leading
+--- `posix/` or `right/`. A path is read with [`zoneinfo_name`], or by its symlink target as in `TZ=:/etc/localtime`.
 local function tz_name(rest: string): string?
   if rest:sub(1, 1) ~= "/" then return plain_name(rest) end
   return zoneinfo_name(rest) or linked_name(rest)
@@ -1267,40 +1208,31 @@ end
 local locals: mut {string:Time.Zone} = {}
 local unset_local: mut {Time.Zone} = {}
 
---- The host's own zone, as Java and ICU find it: the host names a zone
---- and the binary's tz database gives its rules, as `zone` does. The
---- host's zone files are never read.
+--- Returns the host's own zone, as Java and ICU find it: the host names a zone and the binary's tz database gives its
+--- rules, as `zone` does. The host's zone files are never read.
 ---
---- With `TZ` unset, the zone is the one the /etc/localtime link names by
---- where it points (`.../zoneinfo/Europe/Berlin`), else the one the
---- first line of /etc/timezone names, else UTC. An /etc/localtime that is
---- a copy rather than a link, or is missing, names no zone.
+--- With `TZ` unset, uses the zone that the /etc/localtime link points to (`.../zoneinfo/Europe/Berlin`), else the
+--- first line of /etc/timezone, else UTC. An /etc/localtime that is missing or is a copy rather than a link names no
+--- zone.
 ---
 --- With `TZ` set:
 ---
---- - Empty, or `:`, is UTC.
---- - `:Name` is `zone(Name)`, less a `posix/` or `right/` before it.
---- - `:/path` or `/path` is the zone its path names the same way the
----   link does, else the one it links to, as `TZ=:/etc/localtime` does.
---- - `Name` is `zone(Name)` when the binary carries it, else a POSIX TZ
----   string, as `EST5EDT,M3.2.0,M11.1.0` or `<+0330>-3:30`, which names
----   the zone it describes (its `name` is the string). Offsets are west
----   of UTC, as POSIX has them; a rule's time may be negative or past 24
----   hours, as RFC 8536's version 3 allows; and daylight saving time
----   named with no rules takes the United States', `M3.2.0,M11.1.0`, as
----   glibc does.
+--- - Empty or `:` returns UTC.
+--- - `:Name` returns `zone(Name)` with any leading `posix/` or `right/` removed.
+--- - `:/path` or `/path` returns the zone named by the path (as with the link), else the zone it links to (as with
+---   `TZ=:/etc/localtime`).
+--- - `Name` returns `zone(Name)` if the binary carries it, else parses it as a POSIX TZ string (such as
+---   `EST5EDT,M3.2.0,M11.1.0` or `<+0330>-3:30`) whose `name` is the string itself. Offsets are west of UTC, as in
+---   POSIX. A rule's time may be negative or past 24 hours, as RFC 8536 version 3 allows. Daylight saving time named
+---   with no rules uses the United States rules (`M3.2.0,M11.1.0`), as glibc does.
 ---
---- Nil and a [`Failure`] where the host names a zone the binary does not carry,
---- one IANA added since its tz database was built, say: UTC in its place would be
---- a wrong time with nothing to show it. The link, /etc/timezone and a `TZ` of
---- `:Name` or a path each fail so, and /etc/timezone is not read where the link
---- names a zone. A bare `TZ` that is neither a carried zone nor a POSIX TZ string
---- fails too.
+--- Returns nil and a [`Failure`] if the host names a zone the binary does not carry (such as one IANA added since the
+--- tz database was built), rather than silently falling back to UTC. The /etc/localtime link, /etc/timezone, and a
+--- `TZ` of `:Name` or a path all fail this way. /etc/timezone is not read when the link names a zone. A bare `TZ`
+--- that is neither a carried zone nor a POSIX TZ string also fails.
 ---
---- `opts.tz` stands in for `TZ` (nil reads the environment's, unless
---- `opts.unset` reads as though it were unset), `opts.localtime` for
---- /etc/localtime and `opts.timezone` for /etc/timezone. With no options,
---- the result is read once a process.
+--- `opts.tz` overrides `TZ` (nil reads the environment unless `opts.unset` is true), `opts.localtime` overrides
+--- /etc/localtime, and `opts.timezone` overrides /etc/timezone. With no options, the result is read once per process.
 function Time.local_zone(opts?: Time.LocalOptions): (Time.Zone) | (nil, Failure)
   local tz: string? = nil
   local localtime, timezone = "/etc/localtime", "/etc/timezone"
@@ -1356,9 +1288,8 @@ function Time.local_zone(opts?: Time.LocalOptions): (Time.Zone) | (nil, Failure)
   return zone
 end
 
---- `ns` on the calendar of `zone`, UTC's by default, with the offset,
---- abbreviation and daylight saving time it has there. Every integer is
---- a moment in range. Raises for a `zone` no function here made.
+--- Returns `ns` on the calendar of `zone` (UTC by default), with its offset, abbreviation and daylight saving time.
+--- Every integer is in range. Raises if no function here made `zone`.
 function Time.civil(ns: Time.Instant, zone?: Time.Zone): Time.Civil
   local s, n = ns // NS, ns % NS
   local kind = if zone ~= nil then kind_at(rules_for(zone), s) else UTC_KIND end
@@ -1371,18 +1302,16 @@ local function disambiguation_in(opts: Time.AddOptions?): Time.Disambiguation
   return opts.disambiguation or "reject"
 end
 
---- The whole seconds since the epoch the local time of `c` names on the
---- calendar of `zone`, UTC's when nil, resolved as `how` says, or nil and
---- why: [`from_civil`] less its nanoseconds and their range.
+--- Returns the whole seconds since the epoch for local time `c` in `zone` (UTC when nil), resolved according to
+--- `how`, or nil and a reason. Acts like [`from_civil`] without nanoseconds or their range check.
 local function resolve(c: Time.CivilFields, zone: Time.Zone?, how: Time.Disambiguation): integer?, string
   if zone == nil then return seconds_of(c) end
   local rules = rules_for(zone)
   local s, why = seconds_of(c)
   if s == nil then return nil, why end
-  -- Each offset in effect near the local time makes a moment of it, and
-  -- one that has the offset it was made with is a moment it names. The
-  -- earliest such moment has the offset before any change there, and
-  -- the latest the offset after it.
+  -- Each offset active near `s` gives a candidate instant `s - offset`. A candidate is valid if that instant has that
+  -- offset. The earliest candidate has the offset before any transition there, and the latest has the offset after
+  -- it.
   local offsets = offsets_near(rules, s)
   local found: mut {integer} = {}
   -- [`offsets_near`] returns at least the offset at `s - 2 * DAY`.
@@ -1418,10 +1347,10 @@ local function resolve(c: Time.CivilFields, zone: Time.Zone?, how: Time.Disambig
   return chosen, ""
 end
 
---- The nanoseconds since 1970 of `s` whole seconds and `ns` nanoseconds past them, or a failure where
---- that is outside what an integer of nanoseconds holds (1677-09-21 through 2262-04-11). A negative
---- moment is still whole seconds toward the past and nanoseconds toward the future: -1.5 s is
---- `Time.instant(-2, 500000000)`. Raises for an `ns` outside 0 to 999999999.
+--- Returns the nanoseconds since 1970 for `s` whole seconds plus `ns` nanoseconds. Returns nil and a failure if the
+--- result falls outside the integer nanosecond range (1677-09-21 through 2262-04-11). For a negative instant, `s`
+--- counts toward the past and `ns` counts toward the future: -1.5 s is `Time.instant(-2, 500000000)`. Raises if `ns`
+--- is outside 0 to 999999999.
 ---
 ---     print(Time.instant(1700000000, 500000000)!) -- 1700000000500000000
 function Time.instant(s: integer, ns: integer): (Time.Instant) | (nil, Failure)
@@ -1433,17 +1362,13 @@ function Time.instant(s: integer, ns: integer): (Time.Instant) | (nil, Failure)
   return at
 end
 
---- The nanoseconds `c`, written as a [`Time.Wall`], names on the calendar of `zone`, UTC's by
---- default, or nil and a [`Failure`] naming which field is out of its range (month 13,
---- February 30, hour 24), or that the moment is outside what an integer
---- holds. Nothing is normalized: day 32 is refused,
---- not carried into the next month. For a plain date, [`Time.parse_date`]
---- returns its first moment. A local time a zone skipped or
---- passed twice is resolved as `opts.disambiguation` says, and refused
---- by default, naming the
---- change; passed twice, the moment whose offset is `c.offset` is taken
---- whatever the disambiguation, so `from_civil(civil(ns, zone), zone)`
---- is always `ns`. Raises for a `zone` no function here made.
+--- Returns the instant for civil time `c` (written as a [`Time.Wall`]) in `zone`, or UTC by default. Returns nil and
+--- a [`Failure`] naming any out-of-range field (month 13, February 30, hour 24), or if the instant is outside the
+--- integer range. Nothing is normalized: day 32 is refused, not carried into the next month. For a plain date,
+--- [`Time.parse_date`] returns its first moment. A local time that `zone` skipped or passed twice is resolved with
+--- `opts.disambiguation`, and is refused by default with a failure naming the transition. When a local time happens
+--- twice and one instant has offset `c.offset`, that instant is chosen regardless of `opts.disambiguation`, so
+--- `from_civil(civil(ns, zone), zone)` is always `ns`. Raises if `zone` was not created by this module.
 function Time.from_civil(c: Time.CivilFields, zone?: Time.Zone, opts?: Time.AddOptions): (Time.Instant) | (nil, Failure)
   local how = disambiguation_in(opts)
   local s, why = resolve(c, zone, how)
@@ -1453,20 +1378,14 @@ function Time.from_civil(c: Time.CivilFields, zone?: Time.Zone, opts?: Time.AddO
   return ns
 end
 
---- `ns` moved by the calendar part of `duration` on the calendar of
---- `zone`, UTC's by default: the years and months first, keeping the day
---- and the local time of day, then the days, and the local time reached
---- read back as [`from_civil`] reads it, with `opts.disambiguation`, so a
---- day across a change of offset is not 86400 seconds. Then its exact
---- part, `duration.ns`, is added as it is. A local time reached that the
---- zone passes twice is the moment with `ns`'s own offset when one of
---- the two has it, whatever the disambiguation. A missing field is zero.
---- Nil and a [`Failure`] when the day the years and months reach is past its
---- month's end and `opts.overflow` is not "clamp", when the local time
---- reached is in a gap or a fold the disambiguation refuses, when a
---- field is past its bound (which only keeps the arithmetic from
---- wrapping), or when the result is outside the range. Raises for a
---- `zone` no function here made.
+--- Returns `ns` moved by `duration` on the calendar of `zone`, or UTC by default. Years and months are added first,
+--- keeping the day and local time of day, then days. The resulting local time is resolved like [`from_civil`] with
+--- `opts.disambiguation`, so a day across an offset change is not 86400 seconds. Then `duration.ns` is added
+--- directly. If the resulting local time happens twice and one instant has `ns`'s offset, that instant is chosen
+--- regardless of `opts.disambiguation`. Missing fields in `duration` default to zero. Returns nil and a [`Failure`]
+--- if adding years and months lands past the month's end and `opts.overflow` is not "clamp", or if
+--- `opts.disambiguation` refuses a gap or fold. Also fails if a field exceeds its bound (which only prevents
+--- arithmetic wrap) or if the result is outside the integer range. Raises if `zone` was not created by this module.
 function Time.add_calendar(ns: Time.Instant, duration: Time.Duration, zone?: Time.Zone,
                            opts?: Time.AddOptions): (Time.Instant) | (nil, Failure)
   local years, months, days = duration.years or 0, duration.months or 0, duration.days or 0
@@ -1490,10 +1409,9 @@ function Time.add_calendar(ns: Time.Instant, duration: Time.Duration, zone?: Tim
   end
   local moved = civil_from_days(days_from_civil(c.year, c.month, c.day) + days)
   c.year, c.month, c.day = moved.year, moved.month, moved.day
-  -- The offset of the moment moved from still chooses, when the local
-  -- time reached is passed twice and one of the two has it -- cosmic's
-  -- own choice: Temporal resolves a nonzero amount "compatible", taking
-  -- the earlier -- so an amount of nothing moves nothing, even in a fold.
+  -- If the reached local time happens twice and one instant has the starting offset, keep that offset so a zero
+  -- duration moves nothing, even in a fold. This differs from Temporal, which resolves a nonzero duration as
+  -- "compatible" (taking the earlier instant).
   local s, trouble = resolve(c, zone, how)
   if s == nil then return refuse(trouble) end
   -- The range is checked on the sum, so a local time just outside it that
@@ -1507,19 +1425,17 @@ function Time.add_calendar(ns: Time.Instant, duration: Time.Duration, zone?: Tim
   return moved_ns
 end
 
---- The seconds of `ns` on the calendar of `zone`, UTC's when nil.
+--- Returns the local seconds of `ns` in `zone`, or UTC if `zone` is nil.
 local function local_seconds(ns: integer, zone: Time.Zone?): integer
   local s = ns // NS
   if zone == nil then return s end
   return s + kind_at(rules_for(zone), s).offset
 end
 
---- Whole calendar months from `from` to `to`, negative when `to` is
---- earlier, as Java's `ChronoUnit.MONTHS.between` counts them on the
---- calendar of `zone`: `to`'s date steps a day toward `from`'s when its
---- local time of day has not reached `from`'s, then a month counts once
---- the day of the month does. January 31 to February 29 is 0; to March
---- 31, 2.
+--- Returns whole calendar months from `from` to `to` in `zone`, matching Java's `ChronoUnit.MONTHS.between` (negative
+--- when `to` is earlier). If `to`'s local time of day has not reached `from`'s, `to`'s date steps one day toward
+--- `from`'s. A month counts once the day of the month reaches `from`'s: January 31 to February 29 is 0, and January
+--- 31 to March 31 is 2.
 local function whole_months(from: integer, to: integer, zone: Time.Zone?): integer
   local a_s, b_s = local_seconds(from, zone), local_seconds(to, zone)
   local a_day, b_day = a_s // DAY, b_s // DAY
@@ -1565,7 +1481,7 @@ function Time.between(from: Time.Instant, to: Time.Instant, zone?: Time.Zone): T
     end
     for days = first, 0, -dir do
       local moved, _ = Time.add_calendar(from, { months = months, days = days }, zone, options)
-      -- Out of the range is past `to`, or past `from`, for a step toward it.
+      -- An out-of-range result means the step overshot `to` (or `from`).
       if moved ~= nil and (to - moved) * dir >= 0 then
         return {
           years = dir * (math.abs(months) // 12), months = dir * (math.abs(months) % 12),
@@ -1579,17 +1495,14 @@ function Time.between(from: Time.Instant, to: Time.Instant, zone?: Time.Zone): T
   end
 end
 
---- `ns` as RFC 3339 text, `2026-09-25T04:09:21Z` in UTC, with a fraction
---- as `opts.digits` says (`2026-09-25T04:09:21.5Z` by default). With a
---- `zone`, its local time and its offset, `2026-09-25T00:09:21-04:00`,
---- and with `opts.zone_name` its IANA name after, as RFC 9557 has it:
---- `2026-09-25T00:09:21-04:00[America/New_York]`. An offset with seconds
---- (local mean time's, before a zone kept standard time) is rounded to
---- the minute, with the local time moved to match, so the text still
---- names `ns`. A cut in the range's first second names a moment before
---- it, which [`parse_rfc3339`] refuses. Raises when `digits` is not 0
---- through 9, when `zone_name` is set without a zone or for one with no
---- IANA name, or for a `zone` no function here made.
+--- Formats `ns` as RFC 3339 text, such as `2026-09-25T04:09:21Z` in UTC, with fractional digits controlled by
+--- `opts.digits` (`2026-09-25T04:09:21.5Z` by default). With `zone`, formats the local time and offset
+--- (`2026-09-25T00:09:21-04:00`). With `opts.zone_name`, appends the IANA zone name in RFC 9557 form
+--- (`2026-09-25T00:09:21-04:00[America/New_York]`). An offset with seconds (such as local mean time before standard
+--- time) is rounded to the minute and the local time shifts to match, so the text still names `ns`. Truncating the
+--- fraction in the range's first second names a moment before the range, which [`parse_rfc3339`] refuses. Raises if
+--- `digits` is not 0 through 9, if `zone_name` is set without a zone or for a zone with no IANA name, or if `zone`
+--- was not created by this module.
 function Time.format_rfc3339(ns: Time.Instant, zone?: Time.Zone, opts?: Time.FormatOptions): string
   local digits = if opts ~= nil then opts.digits else nil end
   local bad = if digits ~= nil then outside("digits", digits, 0, 9) else nil end
@@ -1616,7 +1529,7 @@ function Time.format_rfc3339(ns: Time.Instant, zone?: Time.Zone, opts?: Time.For
     (if fraction ~= "" then "." .. fraction else "" end) .. tail
 end
 
---- `YYYY-MM-DD` at the cursor into `c`.
+--- Parses `YYYY-MM-DD` at `cur` into `c`.
 local function date_into(cur: Cursor, c: Time.CivilFields)
   c.year = read_digits(cur, 4, "year")
   expect(cur, "-", "after the year")
@@ -1625,7 +1538,7 @@ local function date_into(cur: Cursor, c: Time.CivilFields)
   c.day = read_digits(cur, 2, "day")
 end
 
---- `hh:mm:ss` at the cursor into `c`.
+--- Parses `hh:mm:ss` at `cur` into `c`.
 local function clock_into(cur: Cursor, c: Time.CivilFields)
   c.hour = read_digits(cur, 2, "hour")
   expect(cur, ":", "after the hour")
@@ -1671,8 +1584,7 @@ local function offset_at(cur: Cursor, what: string): integer
   return if sign == "-" then -offset else offset end
 end
 
---- The zones a numeric RFC 9557 suffix names, by offset: each always
---- that offset, named as the suffix spells it.
+--- Cache of fixed-offset zones for numeric RFC 9557 suffixes, keyed by offset and named as the suffix spells them.
 local fixed: mut {integer:Time.Zone} = {}
 
 local function fixed_zone(offset: integer): Time.Zone
@@ -1686,8 +1598,7 @@ local function fixed_zone(offset: integer): Time.Zone
   return zone
 end
 
---- RFC 3339 text and its RFC 9557 suffix: [`parse_rfc3339`]'s and
---- [`parse_rfc3339_zoned`]'s work.
+--- Parses RFC 3339 text and any RFC 9557 suffix for [`parse_rfc3339`] and [`parse_rfc3339_zoned`].
 local function parse(text: string): Time.Zoned?, string
   local cur <close> = borrow(text)
   local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
@@ -1767,53 +1678,45 @@ local function parse(text: string): Time.Zoned?, string
   return { ns = ns, zone = named }, ""
 end
 
---- The nanoseconds an RFC 3339 timestamp names, as
---- `2026-09-25T04:09:21.5+05:30`: `T` or `t` between date and time, one
---- to nine digits of fraction, and `Z`, `z` or a numeric offset, where
---- `-00:00` is UTC too. An RFC 9557 suffix may follow: a zone,
---- `[America/New_York]` (or `[!America/New_York]`) or an offset,
---- `[+05:30]`, then any elective `[key=value]` tags, which are ignored.
---- The offset still names the moment, and must be the zone's then, to
---- the minute, unless it is `Z` or `-00:00`, which say the local offset
---- is unknown. Nil and a [`Failure`] for anything else, a leap second, a moment
---- outside the range, a zone the binary does not carry, an offset the
---- zone does not have then, or a critical `[!key=value]` tag.
+--- Parses an RFC 3339 timestamp such as `2026-09-25T04:09:21.5+05:30` and returns its instant in nanoseconds. Accepts
+--- `T` or `t` between date and time, one to nine fractional digits, and `Z`, `z` or a numeric offset (`-00:00` is
+--- also UTC). An RFC 9557 suffix may follow: a zone like `[America/New_York]` (or `[!America/New_York]`) or an offset
+--- like `[+05:30]`, then any elective `[key=value]` tags, which are ignored. The timestamp's offset still determines
+--- the instant and must match the zone's offset then to the minute, unless the offset is `Z` or `-00:00` (which mark
+--- the local offset as unknown). Returns nil and a [`Failure`] for invalid syntax, a leap second, an out-of-range
+--- instant, a zone the binary does not carry, an offset the zone does not have then, or a critical `[!key=value]`
+--- tag.
 function Time.parse_rfc3339(text: string): (Time.Instant) | (nil, Failure)
   local zoned, why = parse(text)
   if zoned == nil then return refuse(why) end
   return zoned.ns
 end
 
---- [`parse_rfc3339`]'s moment, with the zone the text names: its RFC
---- 9557 suffix's -- for an offset, `[+05:30]`, a zone always that offset,
---- named "+05:30" -- else its offset's, a zone named for it the same way
---- (`+05:30`), or UTC for `Z` and `-00:00`. Nil and a [`Failure`] for
---- any text [`parse_rfc3339`] refuses.
+--- Parses `text` like [`parse_rfc3339`] and returns the instant with the zone named by `text`. Uses the RFC 9557
+--- suffix if present: an offset suffix such as `[+05:30]` gives a fixed-offset zone named "+05:30". Otherwise uses
+--- the timestamp's offset as a fixed-offset zone named the same way (`+05:30`), or UTC for `Z` and `-00:00`. Returns
+--- nil and a [`Failure`] for any text [`parse_rfc3339`] refuses.
 function Time.parse_rfc3339_zoned(text: string): (Time.Zoned) | (nil, Failure)
   local zoned, why = parse(text)
   if zoned == nil then return refuse(why) end
   return zoned
 end
 
---- `ns`'s date on the calendar of `zone`, UTC's by default,
---- `2026-09-25`. Raises for a `zone` no function here made.
+--- Formats `ns` as a `YYYY-MM-DD` date (such as `2026-09-25`) in `zone`, or UTC by default. Raises if `zone` was not
+--- created by this module.
 function Time.format_date(ns: Time.Instant, zone?: Time.Zone): string
   return civil_text(Time.civil(ns, zone), "date")
 end
 
---- The first moment of the date `YYYY-MM-DD` names, as `2026-09-25`, on
---- the calendar of `zone`, UTC's by default, as Temporal's `startOfDay`
---- has it: its midnight -- the earlier, where midnight happens twice --
---- or, where the zone's clocks skipped midnight, the moment they moved,
---- which is the first the day has (Toronto's 1919-03-31 began at
---- 00:30-04:00). A day a zone skipped whole begins where the next one
---- does, so [`format_date`] of it can name the next day (Apia's
---- 2011-12-30 parses to 2011-12-31's first moment). Nil and a
---- [`Failure`] for anything else, a day its month does not have, or a
---- date whose first moment is outside the range, as the range's first,
---- 1677-09-21, in UTC. Raises for a `zone` no function here made.
+--- Returns the first instant of a `YYYY-MM-DD` date (such as `2026-09-25`) in `zone`, or UTC by default, matching
+--- Temporal's `startOfDay`. Usually this is midnight, taking the earlier instant if midnight happens twice. If `zone`
+--- skipped midnight, it returns the first instant the day has (for example, Toronto's 1919-03-31 began at
+--- 00:30-04:00). A day skipped completely begins where the next day begins, so [`format_date`] on the result can
+--- return the next day (Apia's 2011-12-30 parses to 2011-12-31's first moment). Returns nil and a [`Failure`] for
+--- invalid syntax, a day the month does not have, or a date whose first instant is outside the integer range (such as
+--- 1677-09-21 in UTC). Raises if `zone` was not created by this module.
 function Time.parse_date(text: string, zone?: Time.Zone): (Time.Instant) | (nil, Failure)
-  -- A table no function here made raises on behalf of this caller.
+  -- Validate `zone` here so a foreign zone raises at this caller.
   if zone ~= nil then local _ = rules_for(zone) end
   local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
   local cur <close> = borrow(text)
@@ -1852,28 +1755,22 @@ local LONG_DAYS <const> = { "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 local MONTHS <const> = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
   "Nov", "Dec" }
 
---- `ns` as an HTTP date, RFC 9110's IMF-fixdate: `Fri, 25 Sep 2026
---- 05:22:21 GMT`, the fraction of a second cut toward the past. A cut
---- in the range's first second names a moment before it, which
---- [`parse_http`] refuses.
+--- Formats `ns` as an RFC 9110 IMF-fixdate (`Fri, 25 Sep 2026 05:22:21 GMT`), truncating the fractional second toward
+--- the past. Truncating in the range's first second names a moment before the range, which [`parse_http`] refuses.
 function Time.format_http(ns: Time.Instant): string
   local c = Time.civil(ns)
   return ("%s, %02d %s %04d %s GMT"):format(SHORT_DAYS[c.weekday], c.day, MONTHS[c.month],
     c.year, civil_text(c, "clock"))
 end
 
---- The nanoseconds an HTTP date names, in any of RFC 9110's three forms
---- (section 5.6.7): IMF-fixdate, `Sun, 06 Nov 1994 08:49:37 GMT`; the
---- obsolete RFC 850 form, `Sunday, 06-Nov-94 08:49:37 GMT`; and
---- asctime's, `Sun Nov  6 08:49:37 1994`, whose day is two digits or
---- a space and one. Names are case-sensitive, as the grammar has them.
---- The day name must be one of the seven, in its form's length, but
---- need not be the date's: `Mon, 26 Jul 1997 05:00:00 GMT`, a Saturday,
---- is read as its date says, as recipients commonly do. An RFC 850 year
---- of 69 through 99 is 1969 through 1999 and one of 00 through 68 is
---- 2000 through 2068, as POSIX's `%y`, so the result does not hang on
---- the clock as RFC 9110's fifty years ahead would. Nil and a [`Failure`] for
---- anything else, a leap second, or a moment outside the range.
+--- Parses an HTTP date in any of RFC 9110 section 5.6.7's three forms and returns its instant in nanoseconds:
+--- IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), the obsolete RFC 850 form (`Sunday, 06-Nov-94 08:49:37 GMT`), or
+--- asctime (`Sun Nov  6 08:49:37 1994`, with a two-digit day or a space and one digit). Day and month names are
+--- case-sensitive. The day name must be a valid weekday in that form's length, but need not match the date:
+--- `Mon, 26 Jul 1997 05:00:00 GMT` (a Saturday) is parsed by its date. In RFC 850 dates, years 69 through 99 mean
+--- 1969 through 1999 and 00 through 68 mean 2000 through 2068, matching POSIX `%y` so the result does not depend on
+--- the current clock as RFC 9110's rule of fifty years ahead would. Returns nil and a [`Failure`] for invalid syntax,
+--- a leap second, or an out-of-range instant.
 function Time.parse_http(text: string): (Time.Instant) | (nil, Failure)
   local c: Time.Wall = { year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, ns = 0 }
   local cur <close> = borrow(text)
@@ -1934,14 +1831,11 @@ local record Spelled
   mut seconds: integer
 end
 
---- The duration `text` spells, or nil and a [`Failure`]. It is an optional sign
---- and then each of `y`, `mo`, `d`, `h`, `m` and `s` at most once, in
---- that order, after a whole number (the seconds may have a fraction
---- of one to nine digits): `1y2mo3d4h5m6s`, `90m`, `-1d12h`, `+0.5s`.
---- The sign belongs to the whole duration. A number has at most nine
---- digits and the exact part is at most what nanoseconds hold, about
---- 292 years; a calendar part the range of [`add_calendar`] refuses is
---- refused there, not here.
+--- Returns the duration `text` spells, or nil and a [`Failure`]. `text` starts with an optional sign, then each of
+--- `y`, `mo`, `d`, `h`, `m` and `s` at most once in that order, each after a whole number: `1y2mo3d4h5m6s`, `90m`,
+--- `-1d12h`, `+0.5s`. Seconds may have a fraction of one to nine digits. The sign applies to the whole duration. Each
+--- number has at most nine digits, and the exact part fits in nanoseconds (about 292 years). Calendar parts outside
+--- the range of [`add_calendar`] are refused there, not here.
 function Time.parse_duration(text: string): (Time.Duration) | (nil, Failure)
   local at = 1
   local sign = 1
@@ -2018,10 +1912,9 @@ function Time.parse_duration(text: string): (Time.Duration) | (nil, Failure)
   }
 end
 
---- `d` as [`parse_duration`] reads it, so the two round trip:
---- `1y2mo3d4h5m6.5s`, a `-` before a negative one, and `0s` for nothing.
---- Each calendar field is written as it is, `14mo` not `1y2mo`. Raises
---- for a duration whose fields are not all of one sign.
+--- Formats `d` as [`parse_duration`] reads it, so the two round trip: `1y2mo3d4h5m6.5s`, with `-` before a negative
+--- duration, and `0s` for zero. Each calendar field is written as it is, `14mo` not `1y2mo`. Raises if the fields of
+--- `d` do not all have the same sign.
 function Time.format_duration(d: Time.Duration): string
   local years, months, days, ns = d.years or 0, d.months or 0, d.days or 0, d.ns or 0
   local negative = years < 0 or months < 0 or days < 0 or ns < 0

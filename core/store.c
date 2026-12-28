@@ -235,7 +235,7 @@ static bool out_of_memory (int rc) { return (rc & 0xff) == SQLITE_NOMEM; }
  * returns the C table, which the module's declaration
  * (internal/cosmic/process.d.tl) types, and `require` caches it like any
  * other. What keeps a project from requiring one is the build, not the
- * store: a project's program is checked (internal/build/project_refusals.tl) and
+ * store: a project's program is checked (lang/project_refusals.tl) and
  * may not `require` anything under `internal.cosmic`, by a name it
  * computes, through `package`, `debug`, `_G` or `_ENV`, or in a chunk of
  * bytecode; a chunk that `load` builds with no environment has no

@@ -54,7 +54,7 @@
 --- full form (each body's first statement and each word that ends a body on a line of its own) unless it is to stay
 --- on one line. A statement that moves takes its continuation lines with it, as they are indented from the line the
 --- statement is on. The layout does not wrap, and removes no break. Neither break is added in a line a marker
---- holds (`-- checked: code`, [`internal.build.markers`]): the marker holds the findings of its line, and a break could leave it
+--- holds (`-- checked: code`, [`lang.markers`]): the marker holds the findings of its line, and a break could leave it
 --- on a line that has none, so a block written on such a line stays on it, a `for` loop too.
 
 local Ast = require("lang.ast")
@@ -63,7 +63,7 @@ local Breaks = require("internal.build.fix.breaks")
 local Continuation = require("internal.build.fix.continuation")
 local Equiv = require("internal.build.fix.equiv")
 local Lexer = require("lang.lexer")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")

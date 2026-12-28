@@ -7,7 +7,7 @@
 --- findings of its own is refused for what it holds, and its line is its diagnostic. One with none has the line of a file
 --- left out, which says that it was checked.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Findings = require("internal.build.findings")
 local identity = require("internal.build.identity")
 
@@ -176,7 +176,7 @@ function refusals.bounded(text: string, path: string): string
 end
 
 --- Whether `file` is a test or test support, which a tool carries none of and no module it carries may require
---- ([`internal.build.positions`]). By its path alone ([`analysis_schema.kind_of`]): a guide under `doc/guides/` is of the test
+--- ([`lang.positions`]). By its path alone ([`analysis_schema.kind_of`]): a guide under `doc/guides/` is of the test
 --- kind in `inputs`, but the tool carries its prose, so it is not one here.
 local function test_side(file: string): boolean
   return AnalysisSchema.kind_of(file) == "test" or AnalysisSchema.is_support(file)

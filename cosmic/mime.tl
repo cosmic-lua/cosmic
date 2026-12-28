@@ -42,26 +42,24 @@ local COMPRESSIBLE <const>: {string:boolean} = {
   ttf = true, otf = true, bmp = true, ico = true,
 }
 
---- The lowercase extension of the last component of `path`, without its dot;
---- nil for a name with none (a leading dot alone is no extension).
+--- Returns the lowercase extension of the last component of `path`, without its dot, or nil when there is none. A
+--- leading dot alone is not an extension.
 local function extension(path: string): string?
   local ext = path:match("[^/]+%.([^./]*)$")
   if ext == nil or ext == "" then return nil end
   return ext:lower()
 end
 
---- The Content-Type for a file called `path`, by its extension, in any
---- case: "text/css; charset=utf-8" for "css/app.CSS". Text, JSON (but a
---- `.webmanifest`), JavaScript, SVG and XML carry `charset=utf-8`; a
---- name with no known extension is "application/octet-stream". Content
---- is never sniffed.
+--- Returns the Content-Type for `path` by its extension, in any case: "text/css; charset=utf-8" for "css/app.CSS".
+--- Text, JSON (except `.webmanifest`), JavaScript, SVG and XML carry `charset=utf-8`. Returns
+--- "application/octet-stream" for a name with no known extension. Never sniffs content.
 function Mime.of(path: string): string
   local ext = extension(path)
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
 end
 
---- Whether each stream that the Ogg file `data` begins with is Opus or Vorbis: a video holds a stream of pictures too,
---- first or not.
+--- Returns whether every initial stream in the Ogg file `data` is Opus or Vorbis. A video also holds a picture
+--- stream, whether first or not.
 local function ogg_sound(data: string): boolean
   local sound = false
   local at = 1
@@ -81,8 +79,8 @@ local function ogg_sound(data: string): boolean
   return sound
 end
 
---- Whether `data`, a whole MP4 file, is of sound alone. The brand of an M4A file (`M4A`, `M4B`) is trusted. For any
---- other brand the kinds of the tracks are read, since a phone's recording often has the brand of a video.
+--- Returns whether `data`, a whole MP4 file, contains audio only. Trusts the `M4A` and `M4B` brands. For any other
+--- brand, reads the track kinds because a phone recording often carries a video brand.
 local function mp4_sound(data: string): boolean
   local brand = data:sub(9, 12)
   if brand == "M4A " or brand == "M4B " then return true end
@@ -98,11 +96,12 @@ local function mp4_sound(data: string): boolean
   return sound
 end
 
---- The media type the bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
---- `image/webp`, `audio/wav`, `audio/mpeg` (MP3, with an ID3 tag or from its first frame), `audio/flac`, `audio/ogg`
---- (Opus or Vorbis) or `audio/mp4` (M4A: an MP4 file of sound alone); nil for anything else. The first bytes are
---- enough but for two: an MP4 file of another brand than M4A's, whose tracks may be described at its end, and FLAC
---- behind an ID3 tag, which is MP3 where the tag is cut. So pass a sound whole.
+--- Returns the media type of `data` from its bytes, whatever its name, or nil if unrecognized: `image/png`,
+--- `image/jpeg`, `image/gif`, `image/webp`, `audio/wav`, `audio/mpeg` (MP3, with an ID3 tag or from its first frame),
+--- `audio/flac`, `audio/ogg` (Opus or Vorbis) or `audio/mp4` (M4A: an audio-only MP4 file).
+---
+--- The leading bytes are enough except in two cases: a non-M4A MP4 file may list its tracks at the end, and FLAC
+--- behind an ID3 tag looks like MP3 if the tag is truncated. Pass audio files whole.
 ---
 ---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
 function Mime.sniff(data: Codec.Bytes): string?
@@ -135,12 +134,10 @@ function Mime.sniff(data: Codec.Bytes): string?
   return nil
 end
 
---- Whether a file of `content_type` can carry script a browser runs when it
---- is opened as a page: SVG, XML (an XSLT stylesheet or an inline XHTML
---- namespace runs script) and XHTML. A server sends such a file under a
---- `Content-Security-Policy: sandbox`. Case and the whitespace around the
---- type are ignored, as a browser ignores them. `content_type` is a
---- Content-Type, with or without parameters.
+--- Returns whether `content_type` can carry script that a browser runs when opened as a page: SVG, XML (via an XSLT
+--- stylesheet or inline XHTML namespace) and XHTML. A server sends such a file under
+--- `Content-Security-Policy: sandbox`. Ignores case and surrounding whitespace, as a browser does. `content_type` may
+--- include parameters.
 function Mime.scripted(content_type: string): boolean
   -- Each pattern is anchored, so a run of blanks is read once.
   local kind = (assert(content_type:match("^[^;]*")):match("^.*%S") or ""):gsub("^%s+", ""):lower()
@@ -148,23 +145,19 @@ function Mime.scripted(content_type: string): boolean
     kind == "application/xhtml+xml"
 end
 
---- The most bytes of a file that are not worth compressing.
+--- Files at or below this size in bytes are not worth compressing.
 local MIN_BYTES <const> = 1024
 
---- The level the zstd of a file is written at. The projection writer keeps
---- each file's compressed pair by its bytes and the rules
---- (`compressed` in [`internal.build.work`]), so a file is compressed once per content
---- and a warm write pays nothing for it: on 10.6 MB of text in 693 files
---- (loaded machine) a write took 22.3 s cold and 0.5 s warm at level 12, and
---- 51.4 s cold and 0.6 s warm at level 19. Level 19 costs 2.3 times level 12
---- once, for the 10 points of size the earlier measurement on 5.9 MB of
---- source gave it (24% under gzip against 14%). Changing the level moves the
---- rules' digest and so compresses every file once more.
+--- The zstd compression level. The projection writer caches each file's compressed pair by its bytes and the rules
+--- (`compressed` in [`internal.build.work`]), so each content is compressed once and a warm write pays nothing. On
+--- 10.6 MB of text in 693 files (loaded machine), a write took 22.3 s cold and 0.5 s warm at level 12, against 51.4 s
+--- cold and 0.6 s warm at level 19. Level 19 costs 2.3 times level 12 once, for 10 percentage points of size on 5.9
+--- MB of source (24% smaller than gzip against 14%). Changing this level moves the rules' digest and recompresses
+--- every file once.
 local ZSTD_LEVEL <const> = 19
 
---- Whether a file called `path` with contents `data` is worth sending
---- compressed: the type is text or another format not compressed already,
---- and `data` is over 1 KiB.
+--- Returns whether `data` for `path` is worth sending compressed: its type is text or another format not already
+--- compressed, and `data` is over 1 KiB.
 local function compressible(path: string, data: Codec.Bytes): boolean
   local ext = extension(path)
   if ext == nil or #data <= MIN_BYTES then return false end
@@ -172,19 +165,17 @@ local function compressible(path: string, data: Codec.Bytes): boolean
   return kind ~= nil and (kind:sub(1, 5) == "text/" or COMPRESSIBLE[ext] == true)
 end
 
---- `packed` when it is at least 10% smaller than `data`, else false.
+--- Returns `packed` if it is at least 10% smaller than `data`, or false.
 local function worth(packed: Codec.Bytes, data: Codec.Bytes): Codec.Bytes | false
   if #packed * 10 > #data * 9 then return false end
   return packed
 end
 
---- The gzip of `data`, the contents of a file called `path`, when that is
---- worth sending in its place: the type is text or another format not
---- compressed already, `data` is over 1 KiB and the gzip is at least 10%
---- smaller. Level 9 and a header with no time make the bytes a function of
---- `data` alone, so a reproducible build stays so. False where gzip is
---- not worth it, and nil with the encoder's [`Failure`] where it failed,
---- which a caller that keeps the result must not keep.
+--- Returns the gzip of `data` (the contents of `path`) when it is worth sending. A file qualifies when its type is
+--- text or another format not already compressed, `data` is over 1 KiB, and the gzip output is at least 10% smaller.
+--- Uses level 9 and a header with no timestamp so the bytes depend only on `data`, keeping builds reproducible.
+--- Returns false if gzip is not worth sending, or nil and the encoder's [`Failure`] on error (a caller that caches
+--- results must not cache a failure).
 function Mime.gzip(path: string, data: Codec.Bytes): (Codec.Bytes | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local packed, trouble = Compress.encode("gzip", data, { level = 9 })
@@ -192,13 +183,10 @@ function Mime.gzip(path: string, data: Codec.Bytes): (Codec.Bytes | false) | (ni
   return worth(packed, data)
 end
 
---- The zstd of `data`, the contents of a file called `path`, when that is
---- worth sending in its place: the same rule as [`Mime.gzip`] (a type not
---- compressed already, over 1 KiB, at least 10% smaller). One frame at a
---- fixed level and no dictionary, so for the same zstd build the bytes are
---- those of `data` alone and a reproducible build stays so. False where
---- zstd is not worth it, and nil with the encoder's [`Failure`] where it
---- failed.
+--- Returns the zstd of `data` (the contents of `path`) when it is worth sending, using the same rules as
+--- [`Mime.gzip`] (a type not already compressed, over 1 KiB, at least 10% smaller). Writes one frame at a fixed level
+--- with no dictionary, so for the same zstd build the bytes depend only on `data`, keeping builds reproducible.
+--- Returns false if zstd is not worth sending, or nil and the encoder's [`Failure`] on error.
 function Mime.zstd(path: string, data: Codec.Bytes): (Codec.Bytes | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local encoder, trouble = Compress.encoder("zstd", { level = ZSTD_LEVEL })

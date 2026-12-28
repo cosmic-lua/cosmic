@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.srp`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.srp`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See the `examples` table in doc/design.md.
 
 local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
@@ -61,10 +60,9 @@ function Example.server()
   assert(again:verify(retry.public, assert(retry:prove(salt, again.public)).proof))
 end
 
---- The parameters are an agreement: a client under one hash or rule
---- set is, to a server under another, a client with the wrong password. The two rule sets part only where a digest leads with a
---- zero byte, as the SHA-256 of this identity does, so a mismatch can
---- pass every other test.
+--- Both sides must agree on the parameters: to a server using one hash or rule set, a client using another looks like
+--- a wrong password. The two rule sets differ only when a digest starts with a zero byte, as the SHA-256 of this
+--- identity does, so a mismatch can pass every other test.
 function Example.Rules()
   local rfc: Srp.Parameters = { group = Srp.group_2048, hash = "sha256", rules = "rfc5054" }
   local srptools: Srp.Parameters = { ...rfc, rules = "srptools" }

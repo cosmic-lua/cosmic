@@ -45,7 +45,7 @@ end
 --- What a page waits for beside the main module: to say the version, run a chunk or a file, check a file, start a shell, and serve programs as a
 --- machine. [`js/check.mjs`] holds the list to those: a module that one of them requires and that is not here comes late.
 local FIRST <const>: {string} = {
-  "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version", "cmd.cosmic.eval", "internal.build.chunk_requires", "internal.build.standalone",
+  "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version", "cmd.cosmic.eval", "lang.chunk_requires", "internal.build.standalone",
   "internal.build.pipeline", "lang.check.entry", "cmd.cosmic.verb_list", "cmd.cosmic.verb_help", "cmd.cosmic.tree_root", "cmd.cosmic.check",
   "cmd.cosmic.help.check", "cmd.cosmic.sh", "cmd.cosmic.help.sh", "internal.build.bare", "internal.build.line_editor", "internal.shell.session",
   "cmd.cosmic.machine", "cmd.cosmic.help.machine",
@@ -85,7 +85,7 @@ local function main(args: {string}): integer
     end
   end
   write(dir .. "/cosmic.wasm", wasm)
-  for _, name in ipairs({ "host.mjs", "passkey.mjs", "worker_http.mjs" }) do
+  for _, name in ipairs({ "host.mjs", "keys.mjs", "passkey.mjs", "worker_http.mjs" }) do
     write(dir .. "/" .. name, read("core/wasm/" .. name))
   end
   local core, count = read("js/core.js"):gsub("'@INTEGRITY@'", "'sha256-" .. Codec.base64(Hash.sha256(wasm)) .. "'")

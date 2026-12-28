@@ -1,98 +1,76 @@
---- Regular expressions with Perl's syntax on an engine that never
---- backtracks: one search takes a time linear in the text for every
---- pattern, so no pattern can make a search take exponential time.
+--- Regular expressions with Perl's syntax on an engine that never backtracks: one search takes a time linear in the
+--- text for every pattern, so no pattern can make a search take exponential time.
 ---
---- - [`Regex.compile`] makes a [`Regex.Pattern`] of a pattern, or a
----   [`Failure`] that names the byte of the pattern at fault.
---- - [`Pattern.test`], [`Pattern.find`] and [`Pattern.find_all`] search;
----   [`Pattern.spans`] gives where the matches are with no match made.
---- - [`Pattern.replace`], [`Pattern.replace_with`] and [`Pattern.split`]
----   change or cut a text at its matches.
+--- - [`Regex.compile`] makes a [`Regex.Pattern`] of a pattern, or a [`Failure`] that names the byte of the pattern at
+---   fault.
+--- - [`Pattern.test`], [`Pattern.find`] and [`Pattern.find_all`] search; [`Pattern.spans`] gives where the matches
+---   are with no match made.
+--- - [`Pattern.replace`], [`Pattern.replace_with`] and [`Pattern.split`] change or cut a text at its matches.
 --- - [`Regex.escape`] makes a pattern that matches a text as it is.
 ---
 ---     local date = Regex.compile([[(?<year>\d{4})-(?<month>\d\d)]])!
 ---     local m = date:find("due 2026-11")!
 ---     assert(m:group("year") == "2026" and m.start == 5)
 ---
---- The syntax is RE2's, which is Perl's without the parts that need
---- backtracking: there are no backreferences (`\1`), no lookaround
---- (`(?=`, `(?<=`), no atomic groups and no possessive repeats. A pattern
---- that uses one is refused at compile time, with a message that says so.
+--- The syntax is RE2's, which is Perl's without the parts that need backtracking: there are no backreferences (`\1`),
+--- no lookaround (`(?=`, `(?<=`), no atomic groups and no possessive repeats. A pattern that uses one is refused at
+--- compile time, with a message that says so.
 ---
---- - Characters: a literal, `.`, `\n` `\t` `\r` `\f` `\v` `\a` `\0`,
----   `\xHH`, `\x{H...}`, and `\` before any punctuation for itself.
---- - Classes: `[abc]`, `[^a-z]`, `[[:alpha:]]` (the POSIX names), and
----   `\d` `\w` `\s` with `\D` `\W` `\S` for what they lack. The POSIX
----   names are ASCII only, and so are these without the flag `u`.
---- - Unicode properties, of Unicode 17: `\pL` or `\p{L}` (a one-letter
----   general category: every category it begins), `\p{Lu}` (a two-letter
----   one), `\p{Greek}` (a script, as Scripts.txt names it), `\p{Any}`;
----   `\P{...}` and `\p{^...}` for what one lacks. They stand alone or in
----   a class. A character no version has assigned is in no category. The
----   names are the short ones: no `LC`, no long name (`Letter`) and no
----   four-letter alias (`Grek`).
---- - Repeats: `*` `+` `?` `{n}` `{n,}` `{n,m}` (m at most 1000), each
----   lazy with a `?` after it. A `{` that does not start a repeat is
----   itself.
---- - Groups: `(...)` captures, `(?<name>...)` and `(?P<name>...)` capture
----   by name, `(?:...)` does not capture, `(?#...)` is a comment.
---- - Anchors: `^` `$` (the text's ends, or a line's under `m`), `\A`
----   `\z` (always the text's), `\b` `\B` (the edge of a word of
----   `\w`s: an ASCII one without the flag `u`).
---- - Flags: `i` (case-insensitive), `m` (`^` and `$` at lines), `s` (`.`
----   matches a newline), `u` (`\d` `\w` `\s` `\b` and their capitals are
----   Unicode's: `\w` is a letter (a Latin one in a circle or a square too),
----   a mark, a decimal digit, a letter number (U+2160 ROMAN NUMERAL ONE), a
----   connector such as `_` or a zero-width joiner or non-joiner, in any
----   script; `\d` is `\p{Nd}`, `\s` is White_Space), `x` (white space and
----   `#` comments are ignored), given to [`Regex.compile`] or in the
----   pattern as `(?i)` or `(?i-s:...)`.
+--- - Characters: a literal, `.`, `\n` `\t` `\r` `\f` `\v` `\a` `\0`, `\xHH`, `\x{H...}`, and `\` before any
+---   punctuation for itself.
+--- - Classes: `[abc]`, `[^a-z]`, `[[:alpha:]]` (the POSIX names), and `\d` `\w` `\s` with `\D` `\W` `\S` for what
+---   they lack. The POSIX names are ASCII only, and so are these without the flag `u`.
+--- - Unicode properties, of Unicode 17: `\pL` or `\p{L}` (a one-letter general category: every category it begins),
+---   `\p{Lu}` (a two-letter one), `\p{Greek}` (a script, as Scripts.txt names it), `\p{Any}`; `\P{...}` and
+---   `\p{^...}` for what one lacks. They stand alone or in a class. A character no version has assigned is in no
+---   category. The names are the short ones: no `LC`, no long name (`Letter`) and no four-letter alias (`Grek`).
+--- - Repeats: `*` `+` `?` `{n}` `{n,}` `{n,m}` (m at most 1000), each lazy with a `?` after it. A `{` that does not
+---   start a repeat is itself.
+--- - Groups: `(...)` captures, `(?<name>...)` and `(?P<name>...)` capture by name, `(?:...)` does not capture,
+---   `(?#...)` is a comment.
+--- - Anchors: `^` `$` (the text's ends, or a line's under `m`), `\A` `\z` (always the text's), `\b` `\B` (the edge of
+---   a word of `\w`s: an ASCII one without the flag `u`).
+--- - Flags: given to [`Regex.compile`] or in the pattern as `(?i)` or `(?i-s:...)`. `i` is case-insensitive. `m` puts
+---   `^` and `$` at lines. `s` makes `.` match a newline. `x` ignores white space and `#` comments. `u` makes `\d`,
+---   `\w`, `\s`, `\b` and their capitals use Unicode: `\d` is `\p{Nd}`, `\s` is White_Space, and `\w` is a letter
+---   (including a Latin one in a circle or a square), a mark, a decimal digit, a letter number (U+2160 ROMAN NUMERAL
+---   ONE), a connector such as `_` or a zero-width joiner or non-joiner, in any script.
 ---
---- A match is the leftmost one, and of those the one Perl would find: the
---- first alternative that matches, a greedy repeat as long as it can be,
---- and a turn of a repeat that matches empty ends it (`(|a)*` finds "" in
---- "a"). A group in a repeat holds what it took last, an empty turn too:
---- `(a|)+` finds "aa" in "aa" with group 1 "". It keeps that where a later
---- turn does not enter it, which Perl may forget: `(?:(a)|b)*` finds "ab"
---- in "ab" with group 1 "a".
+--- A match is the leftmost one, and among ties the one Perl finds. The first matching alternative wins, and a greedy
+--- repeat matches as much as it can. A repeat turn that matches empty ends the repeat (`(|a)*` finds "" in "a"). A
+--- group in a repeat holds its last match, even when empty: `(a|)+` finds "aa" in "aa" with group 1 "". It keeps that
+--- value when a later turn does not enter it, which Perl may forget: `(?:(a)|b)*` finds "ab" in "ab" with group 1
+--- "a".
 ---
---- [`Pattern.find_all`] differs from Perl after a match: it passes over an
---- empty match where the last match ended, as Go does, so `|a` finds ""
---- twice in "a" and never "a".
+--- [`Pattern.find_all`] differs from Perl after a match. It skips an empty match where the last match ended, as Go
+--- does, so `|a` finds "" twice in "a" and never "a".
 ---
---- The text is UTF-8: `.` and a class match a character, never part of
---- one. A byte that does not begin a valid character is U+FFFD, one
---- byte wide, and `\xHH` is the character U+00HH, never a byte, so no
---- pattern matches one invalid byte apart from U+FFFD. `i` folds the
---- letters of every script by Unicode's simple case folding, each with
---- every character that folds with it (`k`, `K` and U+212A KELVIN SIGN),
---- and a class or property with it (`\p{Lu}` matches `a`), so under `i`
---- `\w` also matches U+212A and U+017F LATIN SMALL LETTER LONG S, which
---- fold with `k` and `s`, and `\W` matches neither.
+--- The text is UTF-8: `.` and a class match a character, never part of one. A byte that does not begin a valid
+--- character is U+FFFD, one byte wide. `\xHH` is the character U+00HH, never a byte, so no pattern can tell an
+--- invalid byte from U+FFFD.
 ---
---- The time of one search is at most a constant times the length of the
---- text times the size of the compiled program, and groups add to the
---- constant, as does each repeat of what can match empty within another
---- (`((a*)*)*`): a pattern of thousands of instructions, or of hundreds in
---- a deep nest of such repeats, takes seconds over 100 KB. A small
---- pattern where the next character always says which way to go
---- (`\d+-\d+`, not `\w+\d`) usually finds dense short matches up to several
---- times faster. A literal that every match holds
---- (`-foo-` in `\d+-foo-\d+`) is looked for first, a vector of bytes at a
---- time, so a text without it is passed over without the machine. A search
---- that cannot match where it starts goes on to the next byte, so
---- [`Pattern.find_all`], `replace` and `split` can take the square of the
---- text's length (`a.*z|a` over a run of `a`s). Bound the pattern's length
---- and the text's where both come from outside.
+--- `i` folds the letters of every script using Unicode's simple case folding, grouping each character with every
+--- character that folds with it (`k`, `K` and U+212A KELVIN SIGN). It folds classes and properties too (`\p{Lu}`
+--- matches `a`). Under `i`, `\w` also matches U+212A and U+017F LATIN SMALL LETTER LONG S (which fold with `k` and
+--- `s`), and `\W` matches neither.
 ---
---- A pattern is refused at compile time past 65536 bytes, 10000
---- instructions, 99 groups, a repeat count of 1000, groups nested 200 deep,
---- or about a million steps to build its classes: one for each range of
---- characters, and under `i` one for each letter whose case is folded (some
---- 250 of `\pL`; under `i`, 150 of `\pL` or 340 of `\D`). It is also
---- refused where `instructions * (2 * groups + 2)` is more than 131072, or
---- `instructions * (depth + 1)` more than 32768, `depth` being how deep its
---- repeats of what can match empty are nested.
+--- One search takes at most a constant times the text length times the compiled program size. Groups increase that
+--- constant, as does nesting repeats that can match empty (`((a*)*)*`). A pattern with thousands of instructions, or
+--- hundreds inside deep repeats like that, takes seconds over 100 KB.
+---
+--- A small pattern where the next character always decides the next step (`\d+-\d+`, not `\w+\d`) usually finds dense
+--- short matches up to several times faster. If every match must contain a literal (`-foo-` in `\d+-foo-\d+`), the
+--- engine scans for it first, a vector of bytes at a time, skipping the machine when the literal is absent. A search
+--- that fails at one position advances by one byte, so [`Pattern.find_all`], `replace` and `split` can take time
+--- quadratic in the text length (`a.*z|a` over a run of `a`s). Bound both the pattern length and the text length when
+--- both come from outside.
+---
+--- Compilation refuses a pattern past 65536 bytes, 10000 instructions, 99 groups, a repeat count of 1000, or groups
+--- nested 200 deep. It also refuses a pattern that takes more than about a million steps to build its classes: one
+--- step per character range, and under `i` one per case-folded letter (about 250 of `\pL`; under `i`, 150 of `\pL` or
+--- 340 of `\D`). Compilation also refuses a pattern if `instructions * (2 * groups + 2)` exceeds 131072, or if
+--- `instructions * (depth + 1)` exceeds 32768, where `depth` is the nesting depth of repeats that can match empty.
+---
 --- Offsets are 1-based bytes, as `string.sub` takes them.
 --- @computes
 
@@ -110,8 +88,8 @@ local record Span
   stop: integer
 end
 
---- The text group `n` (1 or more) took in `subject`, by the group
---- offsets `exec` returned, or nil where it took no part.
+--- Returns the text matched by group `n` (1 or more) in `subject` using the offsets from `exec`, or nil if the group
+--- did not participate.
 local function group_text(subject: string, groups: {integer}, n: integer): string?
   local start = groups[2 * n - 1]!
   if start == 0 then return nil end
@@ -139,14 +117,12 @@ local class Match
   --- Internal: the start and stop of each group from group 1, as `exec`
   --- returns them; nil where the pattern has no groups.
   groups: {integer}?
-  --- Internal: the text searched and the group names, which every match
-  --- of a search shares: a match is a table made per match, and each
-  --- field costs its time.
+  --- Internal: the text searched and the group names, shared across all matches of a search to keep each match table
+  --- small.
   search: Search
 
-  --- Where group `which` (a number, or a name) is: its first and last
-  --- byte, or nil where it took no part. Group 0 is the whole match.
-  --- Raises where the pattern has no such group.
+  --- Returns the first and last byte of group `which` (a number or name), or nil if the group did not participate.
+  --- Group 0 is the whole match. Raises if the pattern has no such group.
   function span(self, which: integer | string): Span?
     local n = self:index_of(which)
     if n == 0 then return { start = self.start, stop = self.stop } end
@@ -156,17 +132,15 @@ local class Match
     return { start = start, stop = groups[2 * n]! }
   end
 
-  --- The text group `which` (a number, or a name) took, or nil where it
-  --- took no part. Group 0 is the whole match. Raises where the pattern
-  --- has no such group.
+  --- Returns the text matched by group `which` (a number or name), or nil if the group did not participate. Group 0
+  --- is the whole match. Raises if the pattern has no such group.
   function group(self, which: integer | string): string?
     local n = self:index_of(which)
     if n == 0 then return self.text end
     return group_text(self.search.subject, self.groups!, n)
   end
 
-  --- Internal: the number of group `which`, raising at the caller of the
-  --- method that called this where the pattern has no such group.
+  --- Internal: returns the number of group `which`. Raises at the caller's caller if the pattern has no such group.
   function index_of(self, which: integer | string): integer
     local n: integer = if which is string then self.search.names[which] or -1 else which end
     local groups = self.groups
@@ -176,8 +150,7 @@ local class Match
     return n
   end
 
-  --- The text of each named group by name; a group that took no part is
-  --- left out.
+  --- Returns a table mapping each named group to its matched text. Omits groups that did not participate.
   function named(self): {string: string}
     local out: mut {string: string} = {}
     for name in pairs(self.search.names) do
@@ -191,8 +164,7 @@ end
 --- A piece of a replacement template: a literal, or a group's number.
 local type Piece = string | integer
 
---- The pieces of a replacement template, checked against a pattern's
---- `group_count` groups and their numbers by name, `names`.
+--- Parses a replacement `template` into pieces, checking group references against `group_count` and `names`.
 local function pieces_of(template: string, names: {string: integer}, group_count: integer): {Piece}
   local out: mut {Piece} = {}
   local literal: mut {string} = {}
@@ -253,18 +225,18 @@ local class Pattern
   --- Internal: the compiled program.
   program: raw_regex.Program
 
-  --- Whether the pattern matches anywhere in `text` from byte `init` (1
-  --- by default; negative counts from the end).
+  --- Returns whether the pattern matches anywhere in `text` from byte `init` (1 by default; negative counts from the
+  --- end).
   function test(self, text: string, init?: integer): boolean
     return self.program:test(text, init)
   end
 
-  --- Internal: what the matches of a search of `text` share.
+  --- Internal: returns the shared search state for `text`.
   function search_of(self, text: string): Search
     return { subject = text, names = self.names }
   end
 
-  --- Internal: the match `exec` returned, in the search `search`.
+  --- Internal: builds a match from `exec` results in `search`.
   function match_of(self, search: Search, start: integer, stop: integer, groups: {integer}?): Match
     local m: Match = {
       start = start, stop = stop, text = search.subject:sub(start, stop), groups = groups, search = search,
@@ -272,19 +244,16 @@ local class Pattern
     return m
   end
 
-  --- The first match in `text` at or after byte `init` (1 by default;
-  --- negative counts from the end), or nil.
+  --- Returns the first match in `text` at or after byte `init` (1 by default; negative counts from the end), or nil.
   function find(self, text: string, init?: integer): Match?
     local start, stop, groups = self.program:exec(text, init)
     if start == nil then return nil end
     return self:match_of(self:search_of(text), start, stop, groups)
   end
 
-  --- Each match in `text` from byte `init`, in order, none overlapping:
-  --- `for m in pattern:find_all(text) do ... end`. An empty match just
-  --- after the one before it is passed over, so `a*` matches "baaab"
-  --- three times ("" at 1, "aaa" at 2 and "" at 6), and not again just
-  --- after "aaa".
+  --- Returns an iterator over each non-overlapping match in `text` from byte `init`, in order:
+  --- `for m in pattern:find_all(text) do ... end`. Skips an empty match immediately after the previous match, so `a*`
+  --- matches "baaab" three times ("" at 1, "aaa" at 2 and "" at 6) and not again after "aaa".
   function find_all(self, text: string, init?: integer): function(): Match?
     local each = self.program:each(text, init)
     local search = self:search_of(text)
@@ -301,19 +270,17 @@ local class Pattern
     end
   end
 
-  --- The matches [`find_all`] finds, as numbers, with no [`Regex.Match`]
-  --- made: each match's first byte and last byte (`start - 1` where it is
-  --- empty), and, where the pattern has groups, a list of the first and
-  --- last byte of each group from group 1, 0 for both of a group that took
-  --- no part. A loop that needs only where the matches are takes a third of
-  --- [`find_all`]'s time on short matches:
-  --- `for start, stop in pattern:spans(text) do ... end`.
+  --- Returns an iterator over the same matches as [`find_all`], without allocating a [`Regex.Match`]:
+  --- `for start, stop in pattern:spans(text) do ... end`. Each step returns the match's first and last byte
+  --- (`start - 1` when empty). If the pattern has groups, it also returns a list of first and last bytes from group
+  --- 1, using 0 for both when a group did not participate. Loops that need only match positions take a third of
+  --- [`find_all`]'s time on short matches.
   function spans(self, text: string, init?: integer): function(): integer?, integer, {integer}?
     return self.program:each(text, init)
   end
 
-  --- Internal: `text` with at most `limit` matches replaced by what
-  --- `replace` makes of each, and how many were.
+  --- Internal: replaces up to `limit` matches in `text` using `replace`, returning the new string and the replacement
+  --- count.
   function substitute(self, text: string, limit: integer?,
                       replace: function(integer, integer, {integer}?): string): string, integer
     if limit ~= nil and limit < 0 then error("regex: the limit must not be negative", 3) end
@@ -334,13 +301,11 @@ local class Pattern
     return table.concat(out), count
   end
 
-  --- `text` with each match (or the first `limit`) replaced by
-  --- `template`, and how many were. In the template `$1` or `${1}` is
-  --- what group 1 took (`$0` the whole match), `$name` or `${name}` a
-  --- named group, and `$$` a `$`; `$name` takes every letter, digit and
-  --- `_` after the `$`, so write `${1}x` for group 1 and then `x`. A
-  --- group that took no part is empty. Raises where the template names a
-  --- group the pattern lacks, or has a `$` of none of these forms.
+  --- Replaces each match in `text` (or the first `limit`) with `template`, returning the new string and the
+  --- replacement count. In `template`, `$1` or `${1}` expands to group 1 (`$0` to the whole match), `$name` or
+  --- `${name}` to a named group, and `$$` to a literal `$`. `$name` consumes every letter, digit and `_` after `$`,
+  --- so write `${1}x` for group 1 followed by `x`. A group that did not participate expands to empty. Raises if
+  --- `template` refers to a group the pattern lacks or contains an invalid `$`.
   function replace(self, text: string, template: string, limit?: integer): string, integer
     local pieces = pieces_of(template, self.names, self.group_count)
     if limit ~= nil and limit < 0 then error("regex: the limit must not be negative", 2) end
@@ -385,8 +350,8 @@ local class Pattern
     return table.concat(out), count
   end
 
-  --- `text` with each match (or the first `limit`) replaced by what
-  --- `fn` returns for it, and how many were.
+  --- Replaces each match in `text` (or the first `limit`) with what `fn` returns for it, returning the new string and
+  --- the replacement count.
   function replace_with(self, text: string, fn: function(Match): string, limit?: integer): string, integer
     local search = self:search_of(text)
     return self:substitute(text, limit, function(start: integer, stop: integer, groups: {integer}?): string
@@ -394,11 +359,9 @@ local class Pattern
     end)
   end
 
-  --- The pieces of `text` between its matches, in order, and at most
-  --- `limit` of them, the last holding the rest. An empty match at
-  --- either end of the text does not cut, so `""` cuts "abc" into "a",
-  --- "b" and "c"; a text with no match is one piece. Raises where `limit`
-  --- is less than 1.
+  --- Splits `text` at each match into a list of pieces, in order. If `limit` is given, returns at most `limit`
+  --- pieces, with the last holding the rest. An empty match at either end of `text` does not split, so `""` splits
+  --- "abc" into "a", "b" and "c". Text with no match returns one piece. Raises if `limit` is less than 1.
   function split(self, text: string, limit?: integer): {string}
     if limit ~= nil and limit < 1 then error("regex: split's limit must be at least 1", 2) end
     local out: mut {string} = {}
@@ -430,13 +393,10 @@ local record Regex
   type Span = Span
 end
 
---- The pattern `source` compiled under `flags`, a string of any of `i`,
---- `m`, `s`, `u` and `x` (none by default); or a failure whose line is 1 and
---- whose column is the byte of `source` at fault. A pattern is refused
---- when it is not valid UTF-8, uses syntax the engine lacks, has more
---- than 99 groups, a repeat count over 1000, more than 200 nested
---- groups, or makes a program of more than 10,000 instructions. Raises
---- on a flag that is none of these.
+--- Compiles `source` with `flags` (any of `i`, `m`, `s`, `u` and `x`; none by default). On failure, returns nil and a
+--- failure with line 1 and column set to the offending byte of `source`. Refuses patterns that are invalid UTF-8, use
+--- unsupported syntax, exceed 99 groups, repeat over 1000 times, nest groups more than 200 deep, or compile to more
+--- than 10,000 instructions. Raises on any unknown flag.
 function Regex.compile(source: string, flags?: string): (Pattern) | (nil, Failure)
   if flags ~= nil and flags:find("[^imsux]") ~= nil then
     error("regex: the flags are i, m, s, u and x", 2)
@@ -451,8 +411,7 @@ function Regex.compile(source: string, flags?: string): (Pattern) | (nil, Failur
   return pattern
 end
 
---- A pattern that matches `text` and nothing else: each character a
---- pattern gives a meaning to is escaped.
+--- Returns a pattern that matches `text` literally by escaping every special pattern character.
 function Regex.escape(text: string): string
   return (text:gsub("[%^%$%.%[%]|%(%)%*%+%?{}\\#%s-]", function(ch: string): string
     if ch == "\n" then return "\\n" end

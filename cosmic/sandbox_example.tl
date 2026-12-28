@@ -8,10 +8,8 @@ local sys = require("cosmic.sys")
 local record Example
 end
 
---- Two policies joined: the letters of a path are summed in the order of
---- "rwxcu", the lists are unions without repeats, and two different
---- values for one limit are refused -- here, naming the limit, not the
---- policies.
+--- Joining two policies combines a path's letters in "rwxcu" order and unions the lists without repeats. Two
+--- different values for one limit are refused, naming the limit rather than the policies.
 function Example.union()
   local reads: Sandbox.Policy = { grants = { { path = "/srv", letters = "r" }, { calls = "fork" } } }
   local runs: Sandbox.Policy = { grants = { { path = "/srv", letters = "x" }, { calls = "jit" }, { calls = "fork" } } }
@@ -42,9 +40,8 @@ function Example.profile()
   assert(none == nil)
 end
 
---- What a program needs read and run to start, as real paths: itself, then
---- the interpreter of its `#!` line or its ELF header. A policy that does not
---- grant each of these `r` and `x` does not start the program.
+--- The real paths a program needs to read and run to start: itself, then the interpreter from its `#!` line or ELF
+--- header. A policy that does not grant each of these `r` and `x` cannot start the program.
 function Example.loaders()
   local dir = assert(sys.realpath((assert(Fs.mkdtemp("cosmic-sandbox-example-")))))
   assert(Fs.write(dir .. "/interpreter", "not a program"))

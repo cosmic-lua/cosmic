@@ -1,13 +1,12 @@
---- Worked examples for [`cosmic.highlight`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.highlight`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test. See doc/design.md's `examples` table.
 
 local Highlight = require("cosmic.highlight")
 local Html = require("cosmic.html")
 
 local record Example end
 
---- A program's text for a page: each part in an element whose class is its kind, and the rest escaped.
+--- Highlights code for a page: each span goes in an element whose class is its kind, and the rest is escaped.
 function Example.spans()
   local text = "return a < 1 -- small"
   local parts: mut {Html.SafeHtml} = {}
@@ -25,14 +24,14 @@ function Example.spans()
   assert(markup == "<i class=keyword>return</i> a <i class=operator>&lt;</i> <i class=number>1</i> <i class=comment>-- small</i>")
 end
 
---- A file's language is found by its name, and one that is not read stays plain.
+--- Detects a file's language from its name; unsupported files stay plain.
 function Example.language()
   local language = Highlight.language("notes/today.md")
   print(language)
   assert(language == "markdown" and Highlight.language("photo.png") == nil)
 end
 
---- For a terminal, each part is in one of the colors of the terminal's theme.
+--- Colors code for a terminal using the terminal's theme.
 function Example.terminal()
   local colored = Highlight.terminal('{"a": 1}', "json")
   print(colored)

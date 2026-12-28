@@ -1,8 +1,7 @@
---- Worked examples for [`cosmic.tailscale`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table. No daemon runs under
---- a test, so each asks a stand-in for one at a port of the loopback; a
---- program calls [`Tailscale.connect()`], which finds the machine's own.
+--- Worked examples for [`cosmic.tailscale`], shown by `cosmic docs` under the symbol each demonstrates and run by
+--- `cosmic test` like any other test (see doc/design.md's `examples` table). No daemon runs under a test, so each
+--- example talks to a stand-in server on a loopback port. A real program calls [`Tailscale.connect()`] to find the
+--- machine's daemon.
 
 local HttpServer = require("cosmic.http.server")
 local Net = require("cosmic.net")
@@ -14,7 +13,7 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- Runs `body` with a client of a stand-in that has `replies`, each by the path asked for.
+--- Runs `body` with a client connected to a stand-in server that returns `replies` keyed by request path.
 local function with_daemon(replies: {string: string}, body: function(ts: Tailscale.Client))
   local troubles = assert(HttpServer.serving({
     handle = function(req: HttpServer.Request): HttpServer.Reply
@@ -28,10 +27,9 @@ local function with_daemon(replies: {string: string}, body: function(ts: Tailsca
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- Who made a request, decided by the address it came from: `may` is what a
---- server asks before it does what only an admin may. An address that is no
---- node's, a daemon that fails to answer, and this machine's own address,
---- which any process on it may use, are each refused.
+--- Checks who made a request based on its source address: `may` is what a server calls before running an admin-only
+--- action. It refuses an unknown address, a daemon that fails to respond, and this machine's own address (which any
+--- local process may use).
 function Example.whois()
   local owner = '"UserProfile": {"ID": 42, "LoginName": "ada@example.com", "DisplayName": "Ada"}, ' ..
     '"CapMap": {"example.com/cap/admin": [{"level": "all"}]}'

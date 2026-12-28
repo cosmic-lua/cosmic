@@ -3,7 +3,7 @@
 --- A parse writes its result ([`internal.build.syntax_derivation`]), and coverage reads it ([`internal.build.coverage.syntax_lines`]).
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local type Scopes = require("lang.scopes")
 
 local record Executable

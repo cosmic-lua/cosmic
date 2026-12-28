@@ -8,8 +8,8 @@
 --- binding cannot exist without its type.
 
 local String = require("cosmic.string")
-local AnalysisSchema = require("internal.build.analysis_schema")
-local plural = require("internal.build.plural")
+local AnalysisSchema = require("lang.analysis_schema")
+local plural = require("lang.plural")
 
 local record Parameter
   name: string
@@ -781,6 +781,10 @@ local function fd_test_keys(fd_test: string, name: string): {string:boolean}
   end
   return out
 end
+
+-- TODO: have this module write `mut` on the fields of a binding's table that a program writes (a stand-in's), once
+-- a header's `@field` line can say which they are: it writes no `mut`, so a write to a stand-in's field (field_fixed) is
+-- refused, and the `checked` markers of the files that use the bindings hold those findings.
 
 --- What a boot would refuse in the binding headers, read before it
 --- compiles a line, so that a slip in an annotation costs no zig build:

@@ -43,7 +43,7 @@
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 local confine = require("internal.build.confine")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local test_inputs = require("internal.build.test_inputs")
 local test_sandbox = require("internal.build.test_sandbox")
 

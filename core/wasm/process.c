@@ -466,3 +466,56 @@ bool cosmic_wasm_has_child (void) {
   char text[4096];
   return answer(ask("children", O_RDONLY), text, sizeof text) > 0;
 }
+
+/* The changes of files, which a page's host queues ([`cosmic.watch`]). It
+ * is asked as for a child: what goes in is written, and an answer read. */
+int cosmic_sys_watch_open (lua_State *L) {
+  int fd = ask("watch", O_RDONLY | O_NONBLOCK);
+  if (fd < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, fd);
+  return 1;
+}
+
+int cosmic_sys_watch_add (lua_State *L) {
+  int queue = cosmic_checkfd(L, 1);
+  const char *path = cosmic_path(L, 2);
+  luaL_checktype(L, 3, LUA_TBOOLEAN);
+  if (path == NULL) return cosmic_fail(L, EINVAL);
+  char what[48], text[32];
+  snprintf(what, sizeof what, "watch-add:%d:%d", queue, lua_toboolean(L, 3));
+  int fd = ask(what, O_RDWR);
+  if (fd < 0) return cosmic_fail(L, errno);
+  size_t length = strlen(path);
+  if (length > 0 && write(fd, path, length) != (ssize_t)length) {
+    int number = errno;
+    close(fd);
+    return cosmic_fail(L, number);
+  }
+  if (answer(fd, text, sizeof text) <= 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, atoll(text));
+  return 1;
+}
+
+int cosmic_sys_watch_remove (lua_State *L) {
+  char what[64];
+  snprintf(what, sizeof what, "watch-remove:%d:%lld", cosmic_checkfd(L, 1), (long long)luaL_checkinteger(L, 2));
+  return tell(what) == 0 ? cosmic_ok(L) : cosmic_fail_effect(L, errno);
+}
+
+int cosmic_sys_watch_read (lua_State *L) {
+  int queue = cosmic_checkfd(L, 1);
+  lua_newtable(L);
+  char text[4096];
+  lua_Integer count = 0;
+  /* The host gives whole numbers, a space after each. */
+  for (ssize_t got; (got = read(queue, text, sizeof text - 1)) != 0;) {
+    if (got < 0 && errno == EAGAIN) break;
+    if (got < 0) return cosmic_fail(L, errno);
+    text[got] = '\0';
+    for (char *at = strtok(text, " "); at != NULL; at = strtok(NULL, " ")) {
+      lua_pushinteger(L, atoll(at));
+      lua_rawseti(L, -2, ++count);
+    }
+  }
+  return 1;
+}

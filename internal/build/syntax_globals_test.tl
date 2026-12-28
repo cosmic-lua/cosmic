@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.syntax_globals`]: where a source declares a global.
 local Globals = require("internal.build.syntax_globals")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Test = require("cosmic.test")
 
 Test.policy{}

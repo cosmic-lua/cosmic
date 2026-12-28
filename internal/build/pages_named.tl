@@ -12,7 +12,7 @@
 --- through, an index that is no written string, or a string made of others.
 
 local Ast = require("lang.ast")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 
 local record PagesNamed
   --- A module's file and its text.

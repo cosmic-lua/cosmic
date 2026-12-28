@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.syntax_places`]: where a source declares its types and their members.
 local Ast = require("lang.ast")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Places = require("internal.build.syntax_places")
 local Test = require("cosmic.test")
 

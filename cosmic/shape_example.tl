@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.shape`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.shape`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
@@ -58,9 +57,8 @@ function Example.record_of()
   assert(tostring(why) == "Entry: $.assets[0]: want string, got integer", why)
 end
 
---- Text that is JSON is decoded and checked in one call: the result is a
---- `Release`, or the reason the text is not one, whether it is not JSON
---- or is JSON of another shape.
+--- Decodes and checks JSON text in one call: returns a `Release`, or the reason the text is not JSON or has another
+--- shape.
 function Example.decode_into()
   local record Release
     tag: string
@@ -141,9 +139,8 @@ function Example.map()
   assert(weights["lua"] == 2 and weights["teal"] == 0.5)
 end
 
---- A list whose elements may be missing is not an array, which holds no
---- hole: [`sparse_list`] reads it as a map from the indexes that are
---- there, and `list(optional(...))` does not compile.
+--- A list with missing elements is not an array, because an array cannot have holes. [`sparse_list`] reads it as a
+--- map from the indexes that are present, and `list(optional(...))` does not compile.
 function Example.sparse_list()
   local SLOTS <const> = Shape.sparse_list(Shape.optional(Shape.integer))
   local got3, why3 = Json.decode('[1, null, 3]', { null_value = Json.null })
@@ -154,9 +151,8 @@ function Example.sparse_list()
   assert(slots[1] == 1 and slots[2] == nil and slots[3] == 3)
 end
 
---- A field that may be one string or a list of them: `any` takes the
---- value as it is, unchecked, and the caller tells the two forms apart,
---- checking a list with a second `into`.
+--- A field that may be one string or a list of strings. `any` takes the value unchecked, so the caller tells the two
+--- forms apart and checks a list with a second `into`.
 function Example.any()
   local record Target
     names: any

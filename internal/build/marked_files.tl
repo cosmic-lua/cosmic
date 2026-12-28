@@ -1,9 +1,9 @@
---- Which files may hold a marker ([`internal.build.markers`]). A marker lets a finding of the checker stand, so outside the tests it is
+--- Which files may hold a marker ([`lang.markers`]). A marker lets a finding of the checker stand, so outside the tests it is
 --- one of the few places where cosmic trusts itself: each file with one is a row of [`ROWS`], with the codes it holds and why the
 --- checker cannot be shown them. Every other file has its findings fixed. A test may hold any marker: many pass a wrong
---- value on purpose. A row limits the codes and not how many markers hold them: a new one in a listed file is for the review. That each marker holds a finding is judged elsewhere ([`internal.build.ceilings`]).
+--- value on purpose. A row limits the codes and not how many markers hold them: a new one in a listed file is for the review. That each marker holds a finding is judged elsewhere ([`lang.ceilings`]).
 local Fs = require("cosmic.fs")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 
 local record MarkedFiles
   --- What is wrong with the markers of `text`, the source of `file` (its path under the root): a line for each marker's
@@ -38,6 +38,8 @@ local ROWS <const>: {string: Row} = {
   ["cosmic/fuzz.tl"] = HANDED,
   ["cosmic/json.tl"] = { codes = { "is_on_record" },
     why = "distinguishes an object from an array in a decoded value without re-reading its items" },
+  ["cosmic/load.tl"] = { codes = { "cast_refused" },
+    why = "gives what a file returned the type that the checker has just checked the file against" },
   ["cosmic/shape.tl"] = { codes = { "cast_refused" }, why = "gives a value the type whose shape it has just checked" },
   ["cosmic/store.tl"] = HANDED,
   ["internal/build/artifact.tl"] = HANDED,
@@ -46,13 +48,13 @@ local ROWS <const>: {string: Row} = {
   ["internal/build/confine.tl"] = { codes = { "field_fixed" },
     why = "wraps the process-start function to record what the worker's sandbox refused, then restores it" },
   ["internal/build/coverage_hits.tl"] = HANDED,
-  ["internal/build/removed_fix.tl"] = { codes = { "is_on_record" },
+  ["lang/removed_fix.tl"] = { codes = { "is_on_record" },
     why = "checks a function by its type, whose parameters cannot be checked at run time" },
   ["internal/cosmic/volume_calls.tl"] = { codes = { "field_fixed" },
     why = "handles system calls for files on a mounted volume, then restores the system functions" },
   ["internal/build/standalone.tl"] = { codes = { "is_on_record", "cast_refused", "unchecked_binding" },
     why = ARG .. "; and checks a program's `main` by its type" },
-  ["internal/build/syntax_match.tl"] = { codes = { "any_use" },
+  ["lang/syntax_match.tl"] = { codes = { "any_use" },
     why = "gives a parsed tree node its type based on the kind it just read" },
   ["internal/build/test_worker.tl"] = { codes = { "any_use", "cast_refused", "unchecked_binding", "is_on_record" },
     why = HANDED.why .. "; it compares globals before and after a test by casting `_G`, and checks a test by its type" },

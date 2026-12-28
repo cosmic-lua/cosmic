@@ -19,7 +19,7 @@ local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("internal.build.bare")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

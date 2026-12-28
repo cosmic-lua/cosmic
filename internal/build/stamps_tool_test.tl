@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Stamp = require("internal.build.stamp")
 local artifact = require("internal.build.artifact")
+local code_identity = require("internal.build.code_identity")
 local schema = require("internal.build.schema")
 local link_index = require("internal.build.link_index")
 local stamps = require("internal.build.stamps")
@@ -67,6 +68,7 @@ test_child.register("stamped again", function(args: {string}): integer
     assert(Stamp.read(key) == carried[key], key .. " is not answered, though the database holds it")
     assert(Stamp.written(key) == carried[key], key .. " is not the program's own as its build wrote it")
   end
+  assert(code_identity.coded_as_written() == code_identity.coded(), "a file run does not find its last good build")
   local launched, _ = Proc.relaunch()
   local file = if launched ~= nil then launched.artifact else nil end
   if file == nil then return no_artifact end

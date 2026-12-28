@@ -3,20 +3,20 @@
 --- THIS MODULE IS A ROOT OF THE ANALYZER'S IDENTITY ([`internal.build.code_walk`]'s `analyzer_roots`), which keys every stored
 --- parse: a parse stands while the source of every module reached from here stands. So everything that decides the rows
 --- of a parse, or whether a source has any, is here or is required from here: which files of `inputs` are sources and
---- under what names ([`ParseDerive.entries`], [`ParseDerive.index`]), the lexer and the parser ([`internal.build.source_parse`]),
+--- under what names ([`ParseDerive.entries`], [`SourceParse.tree`]), the lexer and the parser ([`lang.source_parse`]),
 --- the readers of the syntax tree and the statements that write their rows ([`internal.build.syntax_derivation`]), the line a
 --- syntax error is told by ([`SourceParse.line`]) and the repair of one. [`internal.build.importer`] chooses when to run it and
 --- takes no part in what it writes.
 ---
 --- Nothing here requires the checker ([`lang.check`]) or a module that does, a type import included, so an edit to the
---- checker parses nothing again. [`internal.build.pipeline`], [`internal.build.tree_program`] and [`internal.build.error_render`] hold the pieces
+--- checker parses nothing again. [`internal.build.pipeline`], [`lang.tree_program`] and [`lang.error_render`] hold the pieces
 --- they share with a compile from here.
 local Analyzer = require("internal.build.syntax_analyzer")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local ShapeKey = require("internal.build.shape_key")
-local Node = require("internal.build.syntax_node")
-local SourceParse = require("internal.build.source_parse")
+local Node = require("lang.syntax_node")
+local SourceParse = require("lang.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
 local Doctest = require("internal.build.doctest")
@@ -29,17 +29,8 @@ local record ParseDerive
     mut refused: boolean
   end
 
-  --- Whether the programs of a tree leave out the file `file`: those of a `testdata/` directory, which are fixtures of a test.
-  skipped: function(file: string): boolean
-
-  --- The sources of `entries`: pairs of a path below the root and its text, or with the module and the name the
-  --- findings are told under as well for a source the build writes from another file ([`SourceParse.index`]), all in the new
-  --- grammar, less the programs of a `testdata/` directory. `kinds` says of a file what the working database says
-  --- of its input; a `test` has its functions called from outside.
-  index: function(entries: {{string}}, kinds: {string: string}): SourceParse.Index
-
   --- What `inputs` stages for the checker: the files and their text (the tree's own, and what is written from it) as
-  --- [`ParseDerive.index`] takes them, and the kind of each by its file.
+  --- [`SourceParse.tree`] takes them, and the kind of each by its file.
   record Staged
     entries: {{string}}
     kinds: {string: string}
@@ -56,17 +47,7 @@ local record ParseDerive
     made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: Refusal, given?: Staged): boolean, string
 end
 
-function ParseDerive.skipped(file: string): boolean
-  return file:find("^testdata/") ~= nil or file:find("/testdata/", 1, true) ~= nil
-end
-
-local skipped = ParseDerive.skipped
-
-function ParseDerive.index(entries: {{string}}, kinds: {string: string}): SourceParse.Index
-  return SourceParse.index(entries, skipped, function(file: string, _text: string): SourceParse.Extra
-    return { tests = kinds[file] == "test", entry = kinds[file] == "entry" }
-  end)
-end
+local skipped = SourceParse.skipped
 
 --- The complaints of [`SourceParse.declared`] for `entries` less the programs of a `testdata/` directory: "" for none. `own`
 --- says the tree is cosmic's own.
@@ -149,7 +130,7 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
   if staged == nil then
     return false, trouble
   end
-  local index = ParseDerive.index(staged.entries, staged.kinds)
+  local index = SourceParse.tree(staged.entries, staged.kinds)
   -- A source is found by the name of its file in the database, which for a declaration written from a header is the header's.
   local by_file: mut {string: SourceParse.Source} = {}
   for _, source in ipairs(index.sources) do

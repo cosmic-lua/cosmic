@@ -29,7 +29,7 @@ local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local StampRows = require("internal.cosmic.stamp_rows")
-local Warm = require("internal.build.warm")
+local Warm = require("lang.warm")
 local artifact = require("internal.build.artifact")
 
 local record stamp
@@ -65,8 +65,9 @@ local record stamp
 
   --- The `meta` row `key` of the running binary's database as its build wrote it, whatever COSMIC_STAMPS says, and
   --- without the check that the stamps are of its rows, which digests every module: nil for none, or an empty one.
-  --- Only for telling whether the tool is to be written again ([`internal.build.fresh_tool`]), where a stamp of other
-  --- rows costs that answer alone; what keys a result reads [`stamp.read`].
+  --- Only for telling whether the tool is to be written again ([`internal.build.fresh_tool`]), and for finding the last
+  --- good run of a file ([`internal.build.run_stamp`]'s `tool_as_written`), where a stamp of other rows gives
+  --- the answer of the tool that it is of; what keys a result reads [`stamp.read`].
   written: function(key: string): string?
 end
 

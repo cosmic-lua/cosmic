@@ -18,7 +18,7 @@ local type _tar = require("cosmic.tar")
 local type _archive = require("cosmic.archive")
 local type _json = require("cosmic.json")
 -- What a refusal says to write instead is [`cosmic.removed`]'s, which
--- internal.build.removed_fix reads: required here, it
+-- lang.removed_fix reads: required here, it
 -- is in this test's closure, which the worker lets it load and its key
 -- holds.
 local _ = require("cosmic.removed")
@@ -146,7 +146,7 @@ local function test_a_file_returns_what_takes_the_command_line(tmp: string)
   assert(chunk ~= nil)
 end
 
---- Each check of one name after the first is made by a checker that lives on ([`Pipeline.kept_alone`]): its answer to
+--- Each check of one name after the first is made by a checker that lives on ([`Alone.keeping`]): its answer to
 --- each text is the one a first check gives, whatever it checked before, and the entry point is held to its declaration
 --- as before.
 local function test_a_name_checked_again_is_answered_as_it_was_first(tmp: string)
@@ -157,7 +157,7 @@ local function test_a_name_checked_again_is_answered_as_it_was_first(tmp: string
     "return function(n: integer): integer\n  return n\nend\n",
     "local Json = require(\"cosmic.json\")\nreturn function(argv: {string}): integer\n  return #Json.encode(argv)\nend\n",
     "local unused = 1\nreturn function(argv: {string}): integer\n  return #argv\nend\n",
-    -- A name of the library the file does not require is bound for it ([`Pipeline.implied`]).
+    -- A name of the library the file does not require is bound for it ([`Alone.implied`]).
     "return function(argv: {string}): integer\n  return #Json.encode(argv)\nend\n",
   }
   local first: mut {string} = {}

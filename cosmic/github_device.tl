@@ -1,7 +1,7 @@
---- GitHub's device flow, for a program that acts as the person who runs it: it shows a code, the person enters it
---- at github.com/login/device, and the program gets a user access token of a GitHub App (or an OAuth App). No
---- client secret is needed, so a client id may ship in the program. A token of an App that expires lasts 8 hours,
---- and its refresh token, 6 months; a refresh of a token made by the device flow takes no secret either.
+--- GitHub's device flow for a program that acts as the person running it. The program shows a code, the person enters
+--- it at github.com/login/device, and the program gets a user access token for a GitHub App or OAuth App. No client
+--- secret is needed, so a client id can ship in the program. An expiring App token lasts 8 hours and its refresh
+--- token lasts 6 months. Refreshing a device-flow token also takes no secret.
 ---
 ---     local opts = { timeout_ns = Clock.seconds(30) }
 ---     local code = assert(GithubDevice.start(client_id, opts))
@@ -14,7 +14,7 @@
 ---       if got.interval_seconds ~= nil then code.interval_seconds = got.interval_seconds end
 ---     end
 ---
---- No error names a token or a code: what GitHub answers is shown, and what was sent is not.
+--- No error includes a token or code. Errors show what GitHub returns, never what was sent.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -36,9 +36,9 @@ local record GithubDevice
     api?: string
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
-    --- Whether each request, to github.com and to the API, takes a classical key exchange too
-    --- ([`Http.Options.classical`]): true when nil. The codes and tokens then rest on one where the host offers no
-    --- hybrid ML-KEM exchange. False fails at such a host, as api.github.com is.
+    --- Whether requests to github.com and the API also allow a classical key exchange ([`Http.Options.classical`]).
+    --- Defaults to true. When true, codes and tokens fall back to a classical exchange if the host offers no hybrid
+    --- ML-KEM exchange. When false, requests fail against such hosts, including api.github.com.
     classical?: boolean
     --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
     --- which changes the person's installation. False by default: reach only reports.
@@ -73,9 +73,9 @@ local record GithubDevice
 
   --- Whether a user token reaches a repository through the App, as [`GithubDevice.reach`] finds it.
   record Reach
-    --- "yes" (the App is installed on it), "added" (it was not, and was just added: `add` only), "account" (the App
-    --- is installed on its owner, but not on it: what reach answers without `add`, or where GitHub refused the add)
-    --- or "none" (not installed on its owner).
+    --- One of: "yes" (the App is installed on the repository), "added" (added to the installation; `add` only),
+    --- "account" (installed on the owner, not the repository; returned without `add` or when GitHub refuses the add),
+    --- or "none" (not installed on the owner).
     state: string
     --- The installation on its owner, where there is one.
     installation?: integer
@@ -84,8 +84,8 @@ local record GithubDevice
     fix?: string
   end
 
-  --- What a poll gives: a token once the person entered the code, else nothing yet, with a longer interval where
-  --- GitHub asked to slow down.
+  --- Result of a poll: a token once the person enters the code, or nil while waiting (with a longer interval if
+  --- GitHub asks to slow down).
   record Poll
     --- The token, once the person entered the code.
     token?: Token
@@ -101,7 +101,7 @@ local refuse <const> = Failure.refuser("github")
 
 -- TODO: take strict post-quantum TLS here by default once github.com and api.github.com offer a hybrid ML-KEM key
 -- exchange.
---- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test): the reply, whatever its status.
+--- POSTs `body` as JSON to `path` on github.com (or `opts.web` in tests) and returns the reply regardless of status.
 local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Reply) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
@@ -132,7 +132,7 @@ local function post(path: string, body: {string: Json.Value}, opts: GithubDevice
   return JsonApi.object("github", "POST " .. path, value)
 end
 
---- The token a reply `got` of `/login/oauth/access_token` grants, made at `now` (Unix seconds).
+--- Returns the token from a `/login/oauth/access_token` reply `got`, stamped at `now` (Unix seconds).
 local function token_of(got: Http.Reply, now: integer): (GithubDevice.Token) | (nil, Failure)
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "github") end
@@ -149,7 +149,7 @@ local function now_s(): integer
   return Clock.now_ns() // Clock.seconds(1)
 end
 
---- Starts the device flow for the App whose client id is `client_id`: the codes to show and poll with.
+--- Starts the device flow for `client_id` and returns the codes to show and poll with.
 function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (GithubDevice.Code) | (nil, Failure)
   local got, why = post("/login/device/code", { client_id = client_id }, opts)
   if got == nil then return nil, why end
@@ -163,9 +163,9 @@ function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (Git
     expires_in_seconds = Json.integer_of(got["expires_in"]) or 900, interval_seconds = Json.integer_of(got["interval"]) or 5 }
 end
 
---- Asks once whether the person entered the code of `device_code`: a token where they did, nothing yet where they
---- did not (with a new interval where GitHub asked to slow down), or why not: the code expired, the person denied
---- it, or the App has no device flow.
+--- Polls once to check whether the person entered the code for `device_code`. Returns a token if they did, or an
+--- empty result while waiting (with a new interval if GitHub asks to slow down). Fails if the code expired, the
+--- person denied it, or the App has no device flow.
 function GithubDevice.poll(client_id: string, device_code: string, opts: GithubDevice.Options, now?: integer):
     (GithubDevice.Poll) | (nil, Failure)
   local got, why = send_json("/login/oauth/access_token", { client_id = client_id, device_code = device_code,
@@ -190,7 +190,7 @@ function GithubDevice.poll(client_id: string, device_code: string, opts: GithubD
   return refuse("the token reply: " .. Oauth.refusal(err))
 end
 
---- A new token in place of the one `refresh` came with. A refresh token is used once: keep the new one.
+--- Exchanges `refresh` for a new token. A refresh token is single-use, so keep the new one.
 function GithubDevice.refresh(client_id: string, refresh: string, opts: GithubDevice.Options, now?: integer):
     (GithubDevice.Token) | (nil, Failure)
   local got, why = send_json("/login/oauth/access_token", { client_id = client_id, refresh_token = refresh,
@@ -202,12 +202,12 @@ function GithubDevice.refresh(client_id: string, refresh: string, opts: GithubDe
   return token_of(got, now or now_s())
 end
 
---- `opts` as [`Github.api`] takes them.
+--- Converts `opts` for [`Github.api`].
 local function on_api(opts: GithubDevice.Options): Github.Options
   return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request, classical = opts.classical }
 end
 
---- The login of the person `token` acts for: `octocat`.
+--- Returns the login of the person `token` acts for (for example, `octocat`).
 function GithubDevice.login(token: string, opts: GithubDevice.Options): (string) | (nil, Failure)
   local object, why = Github.api("GET", "/user", token, on_api(opts))
   if object == nil then return nil, why end
@@ -216,8 +216,8 @@ function GithubDevice.login(token: string, opts: GithubDevice.Options): (string)
   return login
 end
 
---- Each object of the array `field` of every page of `path` (100 a page), or a failure past 10 pages: a list cut
---- short would read as one without what was cut.
+--- Returns all objects from the `field` array across every page of `path` (100 per page). Fails past 10 pages,
+--- because a list cut short would read as if the items past the cut did not exist.
 local function pages(path: string, field: string, token: string, opts: GithubDevice.Options):
     ({{string: Json.Value}}) | (nil, Failure)
   local out: mut {{string: Json.Value}} = {}
@@ -234,7 +234,7 @@ local function pages(path: string, field: string, token: string, opts: GithubDev
   return refuse("GET " .. path .. ": more than 10 pages")
 end
 
---- Where on github.com the person picks the repositories of the installation `found` on `owner`.
+--- Returns the github.com URL where the person picks repositories for installation `found` on `owner`.
 local function settings_of(owner: string, owner_type: string?, found: integer): string
   if owner_type == "Organization" then
     return "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
@@ -242,10 +242,10 @@ local function settings_of(owner: string, owner_type: string?, found: integer): 
   return "https://github.com/settings/installations/" .. tostring(found)
 end
 
---- Whether `token`, a user token of the App whose install page is `install`
---- (`https://github.com/apps/<slug>/installations/new`), reaches `owner/name`. Where the App is installed on the
---- owner but not on the repository, `fix` says where the person adds it; with `opts.add`, it is added first where
---- GitHub lets the person (an admin of it) do so, a change to their installation. Without `add` it only reads.
+--- Checks whether `token` reaches `owner/name`. `token` is a user token for the App whose install page is `install`
+--- (`https://github.com/apps/<slug>/installations/new`). If the App is installed on the owner but not on the
+--- repository, `fix` says where the user can add it. With `opts.add`, the call adds the repository to the user's
+--- installation first if GitHub allows the user (an admin of it) to do so. Without `add`, the call only reads.
 function GithubDevice.reach(token: string, owner: string, name: string, install: string, opts: GithubDevice.Options):
     (GithubDevice.Reach) | (nil, Failure)
   -- Each goes into a path and a URL: only what GitHub allows in a name, so neither can climb out of its place.
@@ -289,13 +289,13 @@ function GithubDevice.reach(token: string, owner: string, name: string, install:
   return { state = "account", installation = found, fix = settings_of(owner, owner_type, found) }
 end
 
---- Whether `token` stops working within `margin` seconds of `now`: one that never expires never does.
+--- Returns true if `token` expires within `margin` seconds of `now`. Always returns false if `token` never expires.
 function GithubDevice.stale(token: GithubDevice.Token, now?: integer, margin?: integer): boolean
   if token.expires_at == nil then return false end
   return token.expires_at <= 0 or token.expires_at - (margin or 300) <= (now or now_s())
 end
 
---- `token` as one line of JSON, to keep; [`GithubDevice.decode`] reads it back.
+--- Encodes `token` as one line of JSON for storage. [`GithubDevice.decode`] reads it back.
 function GithubDevice.encode(token: GithubDevice.Token): string
   local object: mut {string: Json.Value} = { token = token.token }
   if token.refresh ~= nil then object["refresh"] = token.refresh end
@@ -306,7 +306,7 @@ function GithubDevice.encode(token: GithubDevice.Token): string
   return assert(Json.encode(object))
 end
 
---- The token [`GithubDevice.encode`] wrote, or nil where `text` is none.
+--- Decodes a token written by [`GithubDevice.encode`], or returns nil if `text` is invalid.
 function GithubDevice.decode(text: string): GithubDevice.Token?
   local object = Json.decode_object(text)
   if object == nil then return nil end
