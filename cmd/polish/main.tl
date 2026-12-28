@@ -11,6 +11,7 @@
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Gemini = require("cosmic.agent.gemini")
@@ -32,6 +33,9 @@ You edit the writing of a software project. Make it clear, direct and easy to un
 
 - Keep every fact, condition, limit, reason and warning. Do not add a fact. If you do not understand a text, leave it alone.
 - Copy each code span, link, number, file name and command exactly. Keep Markdown list markers and their indent.
+- When you split a sentence, keep each condition, "only", "else", "must" and exception with the clause it belongs to. Keep the subject of each verb, and which one takes and which one returns.
+- Read the source near the text before you replace "it", "one", "that", "none" or "answers for". Do not swap a plain word for a term that means something else ("iterator", "arrival order").
+- After a list, keep the blank line before a sentence that is not part of the last item.
 - Leave a text alone if it already follows the rules. Do not change words for the sake of change.
 
 Each text has an id, a kind and the source near it, which is only for you to understand the text.
@@ -47,6 +51,10 @@ Return only the texts that you change, each with its id and its full new text. T
 local BATCH_WORDS <const> = 1500
 local AT_ONCE <const> = 16
 local TIMEOUT_NS <const> = Clock.seconds(900)
+
+--- How long a request waits after status 429, and how many times: three hours in all.
+local WAIT_NS <const> = Clock.seconds(60)
+local MOST_WAITS <const> = 180
 
 --- What is not this tree's own prose, or is tested as it stands.
 local SKIPPED <const> = { "^vendor/", "^testdata/", "/testdata/", "^internal/ci/fixtures/", "^eval/task/" }
@@ -221,6 +229,9 @@ local function ask(got: Flags.Parsed): integer
   assert(Fs.write(output, ""))
   local used: Used = { input = 0, output = 0 }
   local next_batch, failed, refused, made = 1, 0, 0, 0
+  -- Whether a request waits at the rate limit, and whether one waited to the end or found the
+  -- account without credit (402): then no other is sent.
+  local waiting, limited = false, false
 
   --- Asks for `batch`, and once more for each text whose rewrite was refused, with the reason.
   local function rewrite(index: integer, batch: {Found}, again: boolean): string?
@@ -228,9 +239,22 @@ local function ask(got: Flags.Parsed): integer
     for name, value in pairs(assert(sign())) do
       headers[name] = value
     end
-    local reply, why = Http.request("POST", url, { headers = headers, body = body_of(batch, rules, effort),
-      timeout_ns = TIMEOUT_NS, low_speed_bytes = 0 })
+    local body = body_of(batch, rules, effort)
+    local function send(): (Http.Reply) | (nil, Failure)
+      return Http.request("POST", url, { headers = headers, body = body, timeout_ns = TIMEOUT_NS, low_speed_bytes = 0 })
+    end
+    local reply, why = send()
+    -- 429 is the account's rate limit: wait until Google takes requests again.
+    for _ = 1, MOST_WAITS do
+      if reply == nil or reply.status ~= 429 then break end
+      if not waiting then complain("the rate limit is reached; waiting") end
+      waiting = true
+      local _, _ = Clock.sleep(WAIT_NS)
+      reply, why = send()
+    end
     if reply == nil then return tostring(why) end
+    waiting = reply.status == 429
+    limited = limited or waiting or reply.status == 402
     if reply.status ~= 200 then
       return "status " .. tostring(reply.status) .. ": " .. reply.body:sub(1, 400)
     end
@@ -276,7 +300,7 @@ local function ask(got: Flags.Parsed): integer
   Poll.run(function()
     for _ = 1, AT_ONCE do
       Poll.spawn(function()
-        while next_batch <= #batches do
+        while next_batch <= #batches and not limited do
           local index = next_batch
           next_batch = next_batch + 1
           local batch = assert(batches[index])
@@ -285,13 +309,17 @@ local function ask(got: Flags.Parsed): integer
             local ok, why = pcall(rewrite, index, batch, false)
             if ok and why == nil then break end
             complain(("request %d of %d, try %d: %s"):format(index, #batches, try, tostring(why)))
-            if try == 2 then failed = failed + 1 end
+            if try == 2 or limited then
+              failed = failed + 1
+              break
+            end
           end
         end
       end)
     end
   end)
 
+  failed = failed + #batches - next_batch + 1
   complain(("%d edits, %d refused, %d of %d requests failed; %d input and %d output tokens"):format(made, refused,
     failed, #batches, used.input, used.output))
   return if failed > 0 then 1 else 0 end

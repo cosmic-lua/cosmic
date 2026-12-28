@@ -30,8 +30,9 @@ const random = below => {
 };
 
 // The storage. A call after the stop fails, as nothing runs then. `room` is
-// what the disk still takes.
-const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity};
+// what the disk still takes. As in Chrome, an open file takes twice what it had when it needs more, or is
+// refused, and gives that back only as it is closed; with `exact` it takes what it is long.
+const pools = new Map(), storage = {stopped: false, calls: Infinity, room: Infinity, exact: false};
 class Stop extends Error {}
 const resized = (bytes, size) => {
   const copy = new Uint8Array(size);
@@ -53,7 +54,17 @@ class Handle {
   constructor(file) {
     if (file.held) throw new DOMException('held', 'NoModificationAllowedError');
     this.file = file;
+    this.taken = file.bytes.length;
     file.held = true;
+  }
+  /** Takes the place of `size` bytes, and says whether the disk has it. */
+  takes(size) {
+    let next = storage.exact ? size : this.taken;
+    if (!storage.exact && size > next) for (next = 65536; next < size;) next *= 2;
+    if (next - this.taken > storage.room) return false;
+    storage.room -= next - this.taken;
+    this.taken = next;
+    return true;
   }
   getSize() { return this.file.bytes.length; }
   read(into, {at}) {
@@ -63,19 +74,19 @@ class Handle {
   }
   write(from, {at}) {
     step();
-    const more = Math.max(0, at + from.length - this.file.bytes.length);
-    if (more > storage.room) {
+    if (!this.takes(Math.max(this.file.bytes.length, at + from.length))) {
       if (random(2)) throw new DOMException('full', 'QuotaExceededError');
-      from = from.subarray(0, Math.max(0, from.length - (more - storage.room)));
+      from = from.subarray(0, Math.max(0, this.file.bytes.length - at));
     }
-    storage.room -= Math.max(0, at + from.length - this.file.bytes.length);
     this.file.waiting.push({from: from.slice(), at});
-    this.file.bytes = written(this.file.bytes, from, at);
+    // In place, where no flush has these bytes too: a commit writes one block after another.
+    if (this.file.bytes !== this.file.kept && at + from.length <= this.file.bytes.length) this.file.bytes.set(from, at);
+    else this.file.bytes = written(this.file.bytes, from, at);
     return from.length;
   }
   truncate(size) {
     step();
-    storage.room += this.file.bytes.length - size;
+    if (!this.takes(size)) throw new DOMException('full', 'QuotaExceededError');
     this.file.waiting.push({size});
     this.file.bytes = resized(this.file.bytes, size);
   }
@@ -84,7 +95,10 @@ class Handle {
     this.file.kept = this.file.bytes;
     this.file.waiting = [];
   }
-  close() { this.file.held = false; }
+  close() {
+    this.file.held = false;
+    storage.room += this.taken - this.file.bytes.length;
+  }
 }
 const fileHandle = file => ({kind: 'file', createSyncAccessHandle: async () => new Handle(file)});
 const directory = files => ({
@@ -127,6 +141,8 @@ const contents = file => {
 };
 const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError';
 
+/** `n`, and now and then so much more that a commit comes in the middle of a write. */
+const large = n => random(40) ? n : n * (50 + random(600));
 /** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
 function change(pool, model) {
   const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
@@ -134,11 +150,11 @@ function change(pool, model) {
   model.set(path, before);
   const kind = random(12);
   if (kind < 6) {
-    const at = random(4) ? random(before.length + 1) : random(20000), from = new Uint8Array(1 + random(random(3) ? 300 : 12000)).fill(1 + random(255));
+    const at = random(4) ? random(before.length + 1) : random(large(20000)), from = new Uint8Array(1 + random(large(random(3) ? 300 : 12000))).fill(1 + random(255));
     file.write(from, at);
     model.set(path, written(before, from, at));
   } else if (kind < 8) {
-    const size = random(15000);
+    const size = random(large(15000));
     file.resize(size);
     model.set(path, resized(before, size));
   } else if (kind < 9) {
@@ -179,22 +195,24 @@ async function stops(seed) {
   state = seed;
   pools.clear();
   const power = seed % 3 > 0, full = seed % 4 === 0;
+  storage.exact = seed % 8 === 0;
   let last = [new Map()];
   for (let opening = 0; opening < 4; opening++) {
     const pool = await PrivateFiles.open('p', sealed);
     const found = new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)]));
     // Names change at once and bytes at a commit, so bytes are held to what some commit had under any name.
-    if (!full) for (const bytes of found.values()) {
+    for (const bytes of found.values()) {
       assert(last.some(kept => [...kept.values(), new Uint8Array()].some(one => Buffer.compare(one, bytes) === 0)), 'a file holds what no commit kept');
     }
     const model = new Map(found), commit = pool.commit;
     last = [new Map(found)];
     pool.commit = function () {
       last.push(new Map([...this.named].map(([path, file]) => [path, contents(file)])));
-      commit.call(this);
+      try { commit.call(this); } catch (error) { throw isFull(error) ? new Error('a commit was refused') : error; }
+      for (const file of this.named.values()) assert.equal(file.length, file.handle.getSize());
     };
     storage.calls = random(200);
-    if (full) storage.room = random(100000);
+    if (full) storage.room = random(random(2) ? 100_000 : 10_000_000);
     try {
       for (let i = 0; i < 100; i++) {
         try { change(pool, model); } catch (error) { if (!isFull(error)) throw error; }
@@ -203,6 +221,113 @@ async function stops(seed) {
     } catch (error) { if (!(error instanceof Stop)) throw error; }
     afterStop(power);
   }
+}
+
+/** A full storage refuses a write that needs more of it, and nothing else: what was accepted is kept, at a commit or by the
+ *  opening after a stop, and can be changed and made less. */
+async function fills() {
+  for (const exact of [false, true]) for (const [room, piece] of [[2 ** 20, 65536], [6 * 2 ** 20, 65536], [20 * 2 ** 20, 300_001], [20 * 2 ** 20, 7 * 2 ** 20]]) {
+    storage.exact = exact;
+    let pool = await PrivateFiles.open('full', sealed), size = 0;
+    const model = new Map(), write = (path, from, at) => {
+      pool.named.get(path).write(from, at);
+      model.set(path, written(model.get(path), from, at));
+    };
+    const holds = async stops => {
+      const left = storage.room;
+      if (stops) afterStop(stops === 'power'); else pool.close();
+      if (stops) storage.room = left;
+      pool = await PrivateFiles.open('full', sealed);
+      assert.deepEqual(new Map(pool.list().map(({path, bytes}) => [path, contents(bytes)])), model);
+    };
+    for (const path of ['/a.db', '/a.db-journal', '/b', '/empty']) { pool.create(path, 'file'); model.set(path, new Uint8Array()); }
+    write('/b', new Uint8Array(50_000).fill(9), 0);
+    storage.room = room;
+    const fill = () => assert.throws(() => { for (;; size += piece) write('/a.db', new Uint8Array(piece).fill(1 + size % 250), size); }, isFull);
+    fill();
+    const grown = size;
+    // Each of these is refused or done, whole, and holds up nothing that comes after it.
+    const tries = work => { try { work(); } catch (error) { assert(isFull(error), error); } };
+    tries(() => write('/a.db-journal', new Uint8Array(8 * 2 ** 20).fill(3), 0));
+    assert.throws(() => pool.named.get('/b').resize(2 ** 29), isFull);
+    write('/b', new Uint8Array(50_000).fill(8), 0);
+    if (grown) write('/a.db', new Uint8Array(grown).fill(2), 0);
+    pool.commit();
+    const kept = new Map(model);
+    // Room for what the next opening does not know of.
+    storage.room += 200_000;
+    tries(() => write('/b', new Uint8Array(3000).fill(7), 50_000));
+    model.clear();
+    for (const [path, bytes] of kept) model.set(path, bytes);
+    await holds('stop');
+    await holds('power');
+    pool.remove(pool.named.get('/empty'), '/empty');
+    model.delete('/empty');
+    for (const path of ['/a.db', '/a.db-journal']) {
+      pool.named.get(path).resize(100);
+      model.set(path, resized(model.get(path), 100));
+      pool.commit();
+    }
+    await holds();
+    write('/a.db', new Uint8Array(50_000).fill(4), 100);
+    await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+    // A commit comes in the middle of a write to a file that was cut before.
+    pool = await PrivateFiles.open('full', sealed);
+    model.clear();
+    pool.create('/c', 'file');
+    model.set('/c', new Uint8Array());
+    write('/c', new Uint8Array(8 * 2 ** 20).fill(1), 0);
+    pool.commit();
+    const c = pool.named.get('/c');
+    c.resize(0);
+    model.set('/c', new Uint8Array());
+    storage.room = 0;
+    write('/c', new Uint8Array(7 * 2 ** 20).fill(2), 0);
+    pool.commit();
+    write('/c', new Uint8Array(100).fill(3), 4_500_000);
+    pool.commit();
+    assert.equal(c.length, c.handle.getSize());
+    // One far away is refused, and takes nothing.
+    storage.room = Infinity;
+    assert.throws(() => c.write(new Uint8Array(1), 3 * 2 ** 30), isFull);
+    assert.equal(c.length, c.handle.getSize());
+    assert(c.length < 9 * 2 ** 20);
+    await holds();
+    pool.close();
+    pools.delete('full');
+    // A pool that is made where there is little: what it accepts it keeps.
+    model.clear();
+    storage.room = 3 * 2 ** 20;
+    pool = await PrivateFiles.open('full', sealed);
+    pool.create('/d', 'file');
+    model.set('/d', new Uint8Array());
+    size = 0;
+    tries(() => { for (; size < 2 ** 24; size += 65536) write('/d', new Uint8Array(65536).fill(1), size); });
+    await holds();
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+  }
+  // A shared database that has no place is not kept in part, whatever else is.
+  const shared = new SharedFiles(await PrivateFiles.open('full', sealed), {databases: ['/s.db'], most: 2 ** 26}), db = shared.create('/s.db', 'file');
+  db.write(new Uint8Array(2 ** 20).fill(1), 0);
+  shared.commit();
+  const other = shared.create('/other', 'file');
+  storage.room = 100_000;
+  db.write(new Uint8Array(4 * 2 ** 20).fill(2), 0);
+  assert.throws(() => db.flush(), isFull);
+  other.write(new Uint8Array(10), 0);
+  other.flush();
+  shared.store.close();
+  storage.room = Infinity;
+  const pool = await PrivateFiles.open('full', sealed);
+  assert.deepEqual(contents(pool.named.get('/s.db')), new Uint8Array(2 ** 20).fill(1));
+  pool.close();
+  pools.delete('full');
+  storage.exact = false;
 }
 
 async function refusals() {
@@ -238,7 +363,7 @@ async function tampering() {
     a.last = null;
     assert.throws(() => contents(a), {errno: 29}, what);
   };
-  for (let at = start; at < whole.length; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
+  for (let at = start; at < a.kept; at += 97) refused(`byte ${at}`, whole.map((byte, i) => i === at ? byte ^ 1 : byte));
   refused('a block moved', written(whole, whole.subarray(start + block, start + 2 * block), start));
   refused('a block of another file', written(whole, b.handle.file.bytes.subarray(start, start + block), start));
   a.handle.file.bytes = whole;
@@ -918,6 +1043,7 @@ function sleeps() {
 sleeps();
 await agrees();
 await asks();
+await fills();
 await refusals();
 await tampering();
 mounts();

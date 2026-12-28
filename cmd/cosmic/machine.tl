@@ -65,10 +65,13 @@ end
 --- Where a machine's own files are, for its programs: a name that no system has.
 local HOME <const> = "/machine"
 
---- Opens the volume at `file` and goes to its root, which is the home of the programs from here on. The volume stays
---- open as long as this program runs.
-local function live_in(file: string): (true) | (nil, Failure)
-  local volume, unopened = Volume.open(file)
+--- How many bytes the key of an encrypted disk has.
+local KEY <const> = 32
+
+--- Opens the volume at `file`, with `key` where it is encrypted, and goes to its root, which is the home of the programs
+--- from here on. The volume stays open as long as this program runs.
+local function live_in(file: string, key?: string): (true) | (nil, Failure)
+  local volume, unopened = Volume.open(file, { key = key })
   if volume == nil then return nil, unopened end
   local mounted, why = volume:mount(HOME)
   if not mounted then return nil, why end
@@ -90,14 +93,28 @@ local function run(read: verb_spec.Read): integer
   if given ~= nil then
     return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("takes one file, given also " .. bare.shown(given))
   end
-  if file ~= nil then
-    local home, homeless = live_in(file)
-    if home == nil then
-      bare.err("cosmic: machine: " .. bare.escape(homeless.message, { strict_utf8 = true }))
-      return bare.undone
-    end
+  local encrypted = read.line.set["--encrypted"] == true
+  if encrypted and file == nil then
+    return Flags.refuser(Verb, "cosmic machine", bare.complainer("machine", bare.err))("--encrypted needs the file of the disk")
+  end
+  local function undone(why: Failure): integer
+    bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
+    return bare.undone
   end
   local requests: Requests = { input = Stream.from_fd(0), skip = nil }
+  if file ~= nil then
+    -- Not by a variable or an argument, which the programs of the machine can read.
+    local key: string? = nil
+    if encrypted then
+      local given_key, unread = Stream.read_exact(requests, KEY)
+      if given_key == nil then
+        return undone(Failure.new("no key of the disk: " .. unread.message))
+      end
+      key = given_key
+    end
+    local home, homeless = live_in(file, key)
+    if home == nil then return undone(homeless) end
+  end
   local events: Events = { output = Stream.to_fd(1), over = false }
   -- A signal ends the programs first, and then this one.
   local guard <close> = assert(Signal.guard())
@@ -119,8 +136,7 @@ local function run(read: verb_spec.Read): integer
   local why = troubles[1]
   if why == nil then return 0 end
   if guard:count() > 0 then return bare.undone end
-  bare.err("cosmic: machine: " .. bare.escape(why.message, { strict_utf8 = true }))
-  return bare.undone
+  return undone(why)
 end
 
 verb.spec = {
