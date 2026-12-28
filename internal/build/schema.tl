@@ -80,13 +80,13 @@ local DECLS <const> = "CREATE TABLE decls " .. [[(path TEXT PRIMARY KEY,
 -- Each module a reader with the binary alone is told of: what a public
 -- source covers ([`internal.cosmic.symbols`]'s `public_only`). The projection
 -- writes it ([`internal.build.writer`]), the tool carries the standard library's
--- rows and a program its project's.
+-- rows and a program its project's, with the library's where it checks Teal ([`internal.build.embed`]).
 local PUBLIC_MODULES <const> = "CREATE TABLE public_modules (path TEXT PRIMARY KEY) WITHOUT ROWID"
 
 -- The stub of each of the standard library's modules (internal.build.syntax_stub),
 -- raw-deflated like a source: what a project's checker is given in
 -- place of the module's source. Only cosmic's own projection
--- and the tool fill it; a program has no checker to read it.
+-- and the tool fill it, and a program that checks Teal ([`internal.build.embed`]).
 local STUBS <const> = "CREATE TABLE stubs " .. [[(path TEXT PRIMARY KEY,
                 source BLOB NOT NULL) WITHOUT ROWID]]
 

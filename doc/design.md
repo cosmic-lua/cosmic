@@ -279,6 +279,15 @@ startup loads first ([`internal/build/page_parts.tl`]), and
 order comes from the program's import graph rather than a profiling run,
 so packing never runs the program.
 
+With `--app`, the page also gets a service worker
+([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
+Each load asks the network for that list and the page, and takes each
+file from what the browser keeps under its digest, so it also works
+without a network. The program's index names the digest of each part, and
+a part is asked for with it, so the service worker never mixes parts of
+two versions. Over a slow network this is also
+the fastest reload, because no kept file is asked about.
+
 A page can also offer a virtual file whose bytes it generates on demand
 (`Host.offer`). Opening it opens a stream. An open, read, or write
 pauses the program inside that call until the page responds, in any
@@ -365,7 +374,8 @@ trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
 random points and verifies the remaining state.
 [`core/wasm/page_check.mjs`] runs a `cosmic pack --page` page in Safari,
 Firefox, and Chrome, where cosmic checks and runs a program whose files
-persist across a reload.
+persist across a reload, and where the app starts with its server
+stopped.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -1886,11 +1896,13 @@ name is a literal already.
 
 [`cosmic.load`] is the one way for a program to run a Teal file that the
 build does not see. It is no `require`: the program names the type that
-the file must return, the checker of the `cosmic` that runs the program
-checks the file, and the program gets a value of that type or a failure
-([`internal.build.loading`]). No built program holds the checker, so the
-call fails there, and nothing that a build carries, keys or lists
-depends on a file loaded so.
+the file must return, the checker checks the file, and the program gets
+a value of that type or a failure ([`internal.cosmic.loading`]).
+[`cosmic.teal`] only checks. The checker is modules of `lang/`, which
+the library requires as any other, so a built program that requires one
+of the two carries it, with the whole standard library for the file to
+require, and no other program does. Nothing that a build carries, keys
+or lists depends on a file loaded so.
 
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
@@ -2495,6 +2507,7 @@ with the status `proposed`.
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/volume_vfs.c`]: ../core/volume_vfs.c
+[`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
@@ -2546,6 +2559,7 @@ with the status `proposed`.
 [`cosmic.stream`]: ../cosmic/stream.tl
 [`cosmic.string`]: ../cosmic/string.tl
 [`cosmic.tar`]: ../cosmic/tar.tl
+[`cosmic.teal`]: ../cosmic/teal.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
@@ -2571,11 +2585,11 @@ with the status `proposed`.
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
-[`internal.build.loading`]: ../internal/build/loading.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
+[`internal.cosmic.loading`]: ../internal/cosmic/loading.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
