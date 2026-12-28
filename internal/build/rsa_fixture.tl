@@ -1,8 +1,6 @@
---- Two fixed 2048-bit RSA keys for tests that need an RSA key but do
---- not test drawing one: drawing one takes a second or more of
---- CPU, which a suite run five tests at a time shares with every other
---- test. Made once by Python's cryptography (OpenSSL), e = 65537. Test
---- support.
+--- Two fixed 2048-bit RSA keys for tests that need an RSA key without testing key generation. Generating one takes a
+--- second or more of CPU, which competes with other tests when the suite runs five tests at a time. Generated with
+--- Python's cryptography (OpenSSL), e = 65537. Test support.
 
 local Codec = require("cosmic.codec")
 

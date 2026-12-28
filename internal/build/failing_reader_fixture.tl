@@ -21,7 +21,7 @@ local class FailingAfter is Stream.Reader
   function close(self): (true) | (nil, Failure) return true end
 end
 
---- A Reader that gives `data`, as one read, then fails with `failure`.
+--- Returns a reader that yields `data` in one read, then fails with `failure`.
 function failing_reader_fixture.after(data: string, failure: Failure): Stream.Reader
   local r: FailingAfter = { data = data, failure = failure, skip = nil }
   return r

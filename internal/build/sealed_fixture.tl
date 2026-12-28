@@ -1,6 +1,5 @@
---- For tests of a worker that runs the core on the sealed database of
---- its closure: whether this worker does, held to it where the runner
---- holds the worker.
+--- Test support for a worker that runs the core on the sealed database of its closure. Checks whether this worker
+--- runs on a sealed database, and requires it when the runner holds the worker.
 
 local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")
@@ -10,10 +9,9 @@ local confine = require("internal.build.confine")
 local record sealed_fixture
 end
 
---- This worker's relaunch, which runs the core on the sealed database
---- of its closure. A held worker (internal.build.confine's `held_variable`) that
---- does not fails the test; an unheld one is skipped. Returns the relaunch,
---- whose `database` is set.
+--- Returns this worker's relaunch, with `database` set, for running the core on the sealed database of its closure.
+--- If the worker does not run on a sealed database, a held worker (internal.build.confine's `held_variable`) fails
+--- the test, and an unheld worker skips the test.
 function sealed_fixture.relaunch(): Proc.Relaunch
   local relaunch, _ = Proc.relaunch()
   local on_database = relaunch ~= nil and relaunch.database ~= nil

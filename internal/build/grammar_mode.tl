@@ -2,9 +2,9 @@
 ---
 --- A module of its own, because [`internal.build.test_key`] reads it and a harness module reaches no more of the tree than it must.
 local record GrammarMode
-  --- What a checked compile writes, which every key of a checked run holds: the compile keys
-  --- ([`importer.checked_tool`]) and the verdict keys ([`internal.build.declared_key`]'s `checks`). A check
-  --- added to the compile (returns, fields) changes it, and so moves both at once.
+  --- Format tag written by a checked compile and included in every key of a checked run: both the compile keys
+  --- ([`importer.checked_tool`]) and the verdict keys ([`internal.build.declared_key`]'s `checks`). Adding a check to
+  --- the compile (returns, fields) changes this tag and moves both keys at once.
   mut checks_format: string
 end
 

@@ -1,7 +1,8 @@
---- A nested `cosmic test` a test of the tree runs on a project or tree of its own: this very program
---- ([`Test.cosmic`]) with `test` and the words given, its stdout and stderr captured together or written to one file. Its workers run
---- unsandboxed by default: a sandbox nested in the test's own is one a host may refuse (root nests one only two deep,
---- where its runner cannot run its workers as a user of their own), so the run means the same everywhere.
+--- Runs a nested `cosmic test` from a test of the tree on its own project or tree. It runs this program
+--- ([`Test.cosmic`]) with `test` and the given arguments, capturing stdout and stderr together or writing them to one
+--- file. Its workers run unsandboxed by default so the run behaves the same everywhere. A host may refuse a sandbox
+--- nested inside the test's own sandbox (root nests a sandbox only two levels deep, where its runner cannot run its
+--- workers as their own user).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -9,36 +10,36 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
 local record nested_test_fixture
-  --- How [`nested_test_fixture.run`] runs it.
+  --- Options for [`nested_test_fixture.run`].
   record Options
     --- The directory it runs in.
     cwd: string
-    --- Its whole environment; nil for this test's own ([`Test.environment`]) with its workers unsandboxed
-    --- (COSMIC_TEST_SANDBOX=0).
+    --- The full environment for the nested run. Defaults to this test's environment ([`Test.environment`]) with
+    --- workers unsandboxed (COSMIC_TEST_SANDBOX=0).
     env?: {string:string}
-    --- Variables taken from that environment, once it is made.
+    --- Variables removed from the environment after it is constructed.
     unset?: {string}
-    --- Variables then set on it.
+    --- Environment variables set on the run's environment.
     set?: {string:string}
-    --- How long it may run, in nanoseconds ([`Child.FOREVER`] for no limit but the test's own); 120 s by default.
+    --- Maximum run time in nanoseconds. Defaults to 120 s. Use [`Child.FOREVER`] for no limit except the test's own.
     timeout_ns?: integer
-    --- A file its stdout and stderr are written to in place of a capture, kept for the test to read again after;
-    --- `text` is what it holds once the run has ended.
+    --- File path to write stdout and stderr to instead of capturing them. The file is kept for the test to read
+    --- afterward, and `text` holds its contents once the run ends.
     output?: string
-    --- Captures its stdout and its stderr each by itself, in `result`; `text` is the one after the other. Nothing
-    --- where `output` is given, whose file holds both.
+    --- If true, captures stdout and stderr separately in `result`, and `text` holds stdout followed by stderr. Has no
+    --- effect if `output` is set (the output file holds both).
     apart?: boolean
   end
 
-  --- How a nested run ended and what it said.
+  --- Result and output of a nested run.
   record Ran
     result: Child.Result
-    --- Its stdout and stderr together, in the order it wrote them (but with `apart`).
+    --- Combined stdout and stderr in the order written (except when `apart` is true).
     text: string
   end
 end
 
---- The words of `cosmic test` with `words` after it, and the environment `opts` gives it.
+--- Returns the `cosmic test` command arguments with `words` appended, and the environment from `opts`.
 local function prepared(words: {string}, opts: nested_test_fixture.Options): {string}, {string:string}
   local env: mut {string:string} = {}
   if opts.env ~= nil then
@@ -62,8 +63,8 @@ local function prepared(words: {string}, opts: nested_test_fixture.Options): {st
   return argv, env
 end
 
---- Runs `cosmic test` with `words` after it as `opts` says, and returns how it ended and what it said. A run that
---- could not be started or supervised raises, saying why.
+--- Runs `cosmic test` with `words` appended according to `opts`, and returns its result and output. Raises an error
+--- with the reason if the run cannot be started or supervised.
 function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Options): nested_test_fixture.Ran
   local argv, env = prepared(words, opts)
   local timeout_ns = opts.timeout_ns or Clock.seconds(120)
@@ -88,14 +89,14 @@ function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Opti
   return { result = result, text = text }
 end
 
---- [`nested_test_fixture.run`] of `words` in `root`, with `tmp` as its temporary directory.
+--- Calls [`nested_test_fixture.run`] with `words` in `root`, using `tmp` as its temporary directory.
 function nested_test_fixture.run_in(root: string, tmp: string, words: {string}): nested_test_fixture.Ran
   return nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
 end
 
---- Starts `cosmic test` with `words` after it in `root`, its whole environment `env` and its stdout and stderr written
---- to the file `output`, for a test that ends it before it ends itself. It leads a process group of its own, as
---- [`nested_test_fixture.run`]'s does, which a signal to it reaches whole.
+--- Starts `cosmic test` with `words` appended in `root`, using `env` as its full environment and writing stdout and
+--- stderr to `output`. Use this for a test that stops the run before it exits on its own. Like
+--- [`nested_test_fixture.run`], the child leads its own process group, and a signal to it reaches the entire group.
 function nested_test_fixture.start(words: {string}, root: string, env: {string:string}, output: string): Child.Handle
   local argv, given = prepared(words, { cwd = root, env = env })
   local out = assert(Fs.open_write(output))
@@ -106,19 +107,19 @@ function nested_test_fixture.start(words: {string}, root: string, env: {string:s
   return (assert(handle, trouble))
 end
 
---- Waits until `begun` holds of the run `handle`, which it leaves running. A run that ends before, or takes over 60 s,
---- fails the test with what it wrote to `output`.
+--- Waits until `begun` returns true for `handle`, leaving the run alive. Fails the test with the contents of `output`
+--- if the run exits earlier or takes more than 60 s.
 function nested_test_fixture.await(handle: Child.Handle, output: string, begun: function(): boolean)
   local deadline = Clock.monotonic_ns() + Clock.seconds(60)
   while not begun() do
     assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    -- Leaves the runner running, as a timed `wait` would not.
+    -- Leaves the runner running, unlike a timed `wait`.
     local done, _ = Child.wait_any({ handle }, Clock.ms(10))
     assert(done == nil, "the runner ended before its tests started\n" .. assert(Fs.read(output)))
   end
 end
 
---- Sends `signal` to the run `handle`, checks that it ended by it as a cancelled run does, and returns what it wrote to
+--- Sends `signal` to `handle`, asserts that it exited from `signal` as a cancelled run, and returns the contents of
 --- `output`.
 function nested_test_fixture.cancel(handle: Child.Handle, output: string, signal: integer): string
   assert(handle:stop(signal))

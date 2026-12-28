@@ -1,14 +1,16 @@
---- What a check asks of the files main's checks already passed ([`internal.build.landed`]): an interface of its own, so that
---- the code of a check that asks does not hold what reads git, whose every change would then be a change to the check.
+--- Interface for querying files that main's checks already passed ([`internal.build.landed`]). It is separate so that
+--- a check using it does not depend on the git-reading code, whose every change would count as a change to the check.
 local record landed_base
   interface Base
-    --- Which of `paths`, from the root, hold the bytes they held at the base: true for each that does.
+    --- Returns which of `paths` (relative to the root) hold the same bytes as in the base, mapping each matching path
+    --- to true.
     same: function(Base, paths: {string}): {string: boolean}
-    --- Whether every one of `paths` holds the bytes it held at the base.
+    --- Returns true if every path in `paths` holds the same bytes as in the base.
     all: function(Base, paths: {string}): boolean
-    --- Whether a check made by `modules` runs as it did at the base.
+    --- Returns true if a check made by `modules` runs the same as at the base.
     runs: function(Base, modules: {string}): boolean
-    --- Whether the tree still holds every file of the base whose path matches one of `patterns`, whatever it holds now.
+    --- Returns true if the tree still has every file from the base whose path matches any of `patterns`, regardless
+    --- of its current contents.
     keeps: function(Base, patterns: {string}): boolean
   end
 end

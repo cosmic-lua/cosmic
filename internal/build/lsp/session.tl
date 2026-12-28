@@ -1,37 +1,35 @@
---- One editor's session of `cosmic lsp` ([`internal.build.lsp`]): what it opened, what it was told, and its
---- reply to each message it sends, as the protocol's lifecycle holds them
---- ([`internal.build.lsp.protocol`]).
+--- Manages one editor's `cosmic lsp` session ([`internal.build.lsp`]): its open documents, the state received from
+--- the editor, and its replies to messages according to the protocol lifecycle ([`internal.build.lsp.protocol`]).
 ---
 --- What it serves:
 ---
---- - Diagnostics, published as a document is opened, changed, saved or
----   closed, as [`internal.build.lsp.check`] finds them, with those of the other
----   open documents that may change with it ([`internal.build.lsp.publish`]).
---- - Hover: the docs of the symbol under the cursor ([`internal.build.lsp.hover`]).
+--- - Diagnostics: published when a document is opened, changed, saved, or closed ([`internal.build.lsp.check`]),
+---   along with any other open documents whose diagnostics change ([`internal.build.lsp.publish`]).
+--- - Hover: documentation for the symbol under the cursor ([`internal.build.lsp.hover`]).
 --- - Definition: where the name under the cursor is declared ([`internal.build.lsp.definition`]).
---- - Completion: the names in scope at the cursor, the members after a `.` or `:`, and the modules inside `require("`
----   ([`internal.build.lsp.completion`]), and what `completionItem/resolve` fills in of an item.
---- - Formatting: a document laid out as `cosmic fix` lays out a Teal file ([`internal.build.fix`]'s `format_text`), as one edit of the whole
----   text, or none where it is laid out already or the formatter refuses it, which the person is shown.
---- - Semantic tokens: what each part of a document is, for its color ([`internal.build.lsp.tokens`]).
+--- - Completion: names in scope at the cursor, members after `.` or `:`, modules inside `require("`
+---   ([`internal.build.lsp.completion`]), and details filled in by `completionItem/resolve`.
+--- - Formatting: formats a Teal file as `cosmic fix` does ([`internal.build.fix`]'s `format_text`) as one
+---   whole-document edit. Returns no edit if the document is already formatted or if the formatter refuses it; on
+---   refusal, the user is notified.
+--- - Semantic tokens: classifies each part of a document for coloring ([`internal.build.lsp.tokens`]).
 ---
---- The open documents that require one whose text changed are checked again once its own check is
---- published, where what it serves them changed, one at a time, while no other message waits
---- ([`internal.build.lsp.dependents`]). A root no build was started in has only its documents checked that
---- require no module of it ([`check.alone`]): none is published of another, and the person is shown, once, what to
---- run there ([`source.outside`]); a tool not checked against its tree, which stages nothing, says so once
---- too ([`source.unchecked`]).
+--- When a document's text changes what it provides to dependents, open documents that require it are rechecked one at
+--- a time after its own diagnostics are published, while no other message is waiting
+--- ([`internal.build.lsp.dependents`]). In a root where no build was started, only documents that require no module
+--- of that root are checked ([`check.alone`]). Nothing is published for other documents, and the user is shown once
+--- what to run there ([`source.outside`]). A tool not checked against its tree stages nothing and notifies the user
+--- once ([`source.unchecked`]).
 ---
---- A session whose process the tree's newer tool is to replace ([`session.Options`]'s `reenter`)
---- hands itself over before it handles the messages that stage the tree (`initialized`, a document
---- opened or saved, a watched file changed): the successor serves the same editor over the same
---- stream with the same open documents ([`internal.build.lsp.handoff`]), and first the message that was
---- about to be handled. A check or a rebuild that fails leaves the session serving, and the person
---- is told once. Where the editor takes a registration of the files to watch, the session registers
+--- When [`session.Options`]'s `reenter` replaces the process with a newer tool from the tree, the session hands
+--- itself over before handling any message that stages the tree (`initialized`, document open or save, or a watched
+--- file change). The successor serves the same editor over the same stream with the same open documents
+--- ([`internal.build.lsp.handoff`]), starting with the pending message. If a check or rebuild fails, the session
+--- keeps serving and notifies the user once. If the editor supports file-watcher registration, the session registers
 --- every `.tl` and `.tmpl` file at `initialized`.
 ---
---- A message with no method is a response to a request of the session's own, and gets no response,
---- whatever its id.
+--- A message with no method is a response to a request sent by the session itself and gets no response, regardless of
+--- its id.
 
 local Json = require("cosmic.json")
 local sys = require("cosmic.sys")
@@ -52,20 +50,19 @@ local source = require("internal.build.lsp.source")
 local tokens = require("internal.build.lsp.tokens")
 
 local record session
-  --- What a session is given beyond its root: what a test stands in for.
+  --- Optional inputs for a session beyond its root, which tests can replace.
   record Options
-    --- Where complaints go, without their newline: standard error when nil.
+    --- Receives error lines without a trailing newline; defaults to standard error.
     err?: function(line: string)
-    --- The databases docs are read from: [`Store.databases()`] when nil.
+    --- The databases from which docs are read; defaults to [`Store.databases()`].
     store?: {Sqlite.Handle}
-    --- The `built_from` the tool carries: the binary's when nil ([`tree.standing`]).
+    --- The `built_from` value the tool carries; defaults to the running binary's ([`tree.standing`]).
     carried?: string
-    --- Holds the tool to the tree and replaces the process by the rebuilt one where it is older,
-    --- given the root and, to be called only where the process is to be replaced, the session to
-    --- hand it ([`internal.build.lsp.handoff`]); it returns only where it did not, nil unless the check or
-    --- the rebuild failed, which it then returns as an exit code, having said why. A listener's,
-    --- which serves many editors, hands none of them on: it stops the server, which ends each
-    --- session, and returns nil.
+    --- Checks whether the tool matches the tree and replaces the process with a rebuilt binary if the running tool is
+    --- older. It receives the root and a `state` callback (called only when replacing the process) that produces the
+    --- session to hand off ([`internal.build.lsp.handoff`]). It returns only if it did not replace the process: nil
+    --- on success, or an exit code after reporting the error if the check or rebuild failed. A listener serving
+    --- multiple editors hands off no session: it stops the server (ending each session) and returns nil.
     reenter?: function(root: string, state: function(): handoff.Session): integer?
   end
 
@@ -73,7 +70,7 @@ local record session
   record State
     --- The workspace's root, below which a `require` is resolved.
     mut root: string
-    --- "utf-16" or "utf-8": what a position's character counts.
+    --- The position character encoding: "utf-16" or "utf-8".
     mut encoding: string
     mut initialized: boolean
     mut shut_down: boolean
@@ -81,13 +78,13 @@ local record session
     mut exit: integer?
     --- The open documents, by URI.
     documents: mut {string:check.Document}
-    --- Where complaints go, without their newline.
+    --- Receives error lines without a trailing newline.
     err: function(line: string)
     mut checker: check.Checker
-    --- Whether the editor takes a registration of the files to watch.
+    --- Whether the editor supports file-watcher registration.
     mut watch: boolean
-    --- What the editor does with a completion item: whether it takes a snippet, and whether it asks for the documentation
-    --- of an item when it is chosen ([`completion.Options`]).
+    --- Completion item capabilities: whether the editor accepts snippets and whether it requests an item's
+    --- documentation when chosen ([`completion.Options`]).
     mut snippets: boolean
     mut lazy: boolean
     store: {Sqlite.Handle}?
@@ -96,13 +93,13 @@ local record session
     mut docs: hover.Docs
     --- The dependents yet to be checked again.
     queue: dependents.Queue
-    --- Whether the person was shown that the root is no project, or that
-    --- the tool was not checked against the tree: one message a session.
+    --- Whether the user was already shown that the root is not a project or that the tool was not checked against the
+    --- tree. Shown once per session.
     mut told_outside: boolean
     reenter: (function(root: string, state: function(): handoff.Session): integer?)?
-    --- Whether the last check or rebuild of the tool failed, which the person was shown once for each run of failures.
+    --- Whether the last check or rebuild of the tool failed. The user is shown a message once per run of failures.
     mut told_stale: boolean
-    --- The messages a predecessor read and did not handle, framed, which the stream gives first
+    --- Framed messages that a predecessor read but did not handle. The stream yields these first
     --- ([`session.handed`]).
     mut inherited: string
   end
@@ -110,13 +107,10 @@ end
 
 local type Session = session.State
 
---- The id of the one request the server makes, which registers the
---- files it watches: its response is read as any response is, and
---- dropped.
+--- ID of the only request the server makes, which registers watched files. Its response is read and dropped.
 local WATCH_REQUEST <const> = 1
 
---- The databases a message's hint looks a name up in: the docs
---- databases of the session `held` holds.
+--- Returns a function that provides the docs databases of the session in `held` for looking up names in hints.
 local function hints_of(held: {Session}): function(): check.Hinted
   return function(): check.Hinted
     local s = held[1]
@@ -126,14 +120,14 @@ local function hints_of(held: {Session}): function(): check.Hinted
   end
 end
 
---- A session's checker and docs at `root`.
+--- Sets `s`'s root to `root` and initializes its checker and docs.
 local function checked_at(s: Session, root: string)
   s.root = root
   s.checker = check.new(root, s.err, hints_of({ s }), s.carried, s.store)
   s.docs = hover.new(root, s.checker.source, s.store, s.err)
 end
 
---- A new session, before `initialize`, serving below `root`.
+--- Returns a new session serving below `root`, before `initialize`.
 function session.new(root: string, options?: session.Options): Session
   local given: session.Options = options or {}
   local err = given.err or bare.err
@@ -164,7 +158,7 @@ function session.new(root: string, options?: session.Options): Session
   return made
 end
 
---- The document `params` names, opened as `text` when it is given.
+--- Returns the document named by `params`, opening it with `text` when `text` is given.
 local function document_of(s: Session, params: protocol.DocumentParams, text?: string): check.Document?
   local uri = params.textDocument.uri
   local document = s.documents[uri]
@@ -181,8 +175,8 @@ local function document_of(s: Session, params: protocol.DocumentParams, text?: s
   return document
 end
 
---- The session `handed` left, to be served by this process: the open documents are open again, with
---- the text the editor holds, and the messages the predecessor had not handled are read first.
+--- Returns the session left by `handed` for this process to serve. Open documents are reopened with the editor's
+--- text, and unhandled messages from the predecessor are read first.
 function session.handed(state: handoff.Session, options?: session.Options): Session
   local s = session.new(state.root, options)
   s.encoding = state.encoding
@@ -199,7 +193,7 @@ function session.handed(state: handoff.Session, options?: session.Options): Sess
   return s
 end
 
---- The hover for `params`, or nil when nothing is documented there.
+--- Returns the hover for `params`, or nil if nothing is documented there.
 local function hovered(s: Session, params: protocol.DocumentParams): protocol.Hover?
   local document = document_of(s, params)
   local where = params.position
@@ -207,7 +201,7 @@ local function hovered(s: Session, params: protocol.DocumentParams): protocol.Ho
   return hover.at(s.docs, document.text, where, s.encoding)
 end
 
---- The location of the declaration of the name `params` names, or nil where none is known.
+--- Returns the declaration location for the name in `params`, or nil if none is known.
 local function defined(s: Session, params: protocol.DocumentParams): protocol.Location?
   local document = document_of(s, params)
   local where = params.position
@@ -215,12 +209,12 @@ local function defined(s: Session, params: protocol.DocumentParams): protocol.Lo
   return definition.at(s.checker, document, where, s.encoding)
 end
 
---- What the editor takes of a completion in the document `uri`.
+--- Returns the completion options supported by the editor for the document `uri`.
 local function options_of(s: Session, uri: string): completion.Options
   return { uri = uri, snippets = s.snippets, lazy = s.lazy, only = nil }
 end
 
---- The completions for `params`, or nil where no such document is open.
+--- Returns the completions for `params`, or nil if the document is not open.
 local function completed(s: Session, params: protocol.DocumentParams): protocol.CompletionList?
   local document = document_of(s, params)
   local where = params.position
@@ -228,7 +222,8 @@ local function completed(s: Session, params: protocol.DocumentParams): protocol.
   return completion.at(s.checker, s.docs, document, where, s.encoding, options_of(s, params.textDocument.uri))
 end
 
---- What was left out of the item `params` names: nothing where the document is no longer open or the place has no such item.
+--- Resolves the omitted fields of the completion item in `params`. Leaves them nil if the document is not open or the
+--- position has no such item.
 local function resolved(s: Session, params: protocol.ResolveParams): protocol.ResolvedItem
   local data = params.data
   if data == nil then return { label = params.label, detail = nil, documentation = nil } end
@@ -237,25 +232,27 @@ local function resolved(s: Session, params: protocol.ResolveParams): protocol.Re
   return completion.resolve(s.checker, s.docs, document, params.label, data, s.encoding, options_of(s, data.uri))
 end
 
---- What formatting a document gave: its `edits`, encoded, and what to show the person in `shown`; or no `edits` and
---- `why` the request fails.
+--- The result of formatting a document: encoded `edits` and an optional user message in `shown`, or nil `edits` and
+--- the error reason in `why`.
 local record Formatted
   edits: string?
   why: string
   shown: string?
 end
 
---- The edits that format `params`' document, encoded, and what to show the person: of the text the editor holds, not the
---- file on disk, as [`internal.build.fix.format`] lays it out (a `.d.tl` name as a declaration file, as `cosmic fix` reads it). A
---- text already laid out takes no edits; any other takes one that replaces the whole text, from its first character to
---- the position of its end, whether or not its last line ends in a newline, in the units the session negotiated. A name that does not
---- end in `.tl` takes none. A text the formatter refuses takes no edits and a message saying why: a layout that was not checked is never offered. None, and why,
---- where no such document is open.
+--- Returns the encoded formatting edits for the document in `params` and any message to show the user. Formats the
+--- text held by the editor, not the file on disk, using [`internal.build.fix.format`] (treating a `.d.tl` name as a
+--- declaration file, as `cosmic fix` does).
+---
+--- Already formatted text and names not ending in `.tl` produce no edits. Any other text produces a single edit
+--- replacing the whole text, from its first character to its end position (whether or not the last line ends in a
+--- newline), in the session's negotiated units. If the formatter refuses the text, returns no edits and a message
+--- explaining why; an unchecked layout is never offered. Returns nil edits and a reason if the document is not open.
 local function formatting(s: Session, params: protocol.DocumentParams): Formatted
   local document = document_of(s, params)
   if document == nil then return { edits = nil, why = "no such document is open", shown = nil } end
   local text = document.text
-  -- Only Teal is laid out: a template or any other file the editor sends is none of the formatter's.
+  -- Only Teal files are formatted; ignore templates and other files.
   if document.name:sub(-3) ~= ".tl" then return { edits = "[]", why = "", shown = nil } end
   -- Loaded at the first request, not with the session: the fix verb is large.
   local fix = require("internal.build.fix")
@@ -273,7 +270,7 @@ local function formatting(s: Session, params: protocol.DocumentParams): Formatte
   return { edits = assert(Json.encode_any({ edit })), why = "", shown = nil }
 end
 
---- The workspace's root `params` names, if any.
+--- Returns the workspace root named in `params`, or nil if none is given.
 local function root_of(params: protocol.InitializeParams): string?
   local uri = params.rootUri
   local folders = params.workspaceFolders
@@ -287,7 +284,7 @@ local function root_of(params: protocol.InitializeParams): string?
   return (path:gsub("(.)/+$", "%1"))
 end
 
---- The response to `initialize`.
+--- Handles `initialize` and returns its response.
 local function initialize(s: Session, params: protocol.InitializeParams): protocol.InitializeResult
   local root = root_of(params)
   if root ~= nil and root ~= s.root then
@@ -338,8 +335,7 @@ local function initialize(s: Session, params: protocol.InitializeParams): protoc
   }
 end
 
---- The request that registers the files the server watches: every
---- module a `require` may read.
+--- Returns the request that registers the files the server watches (every module a `require` may read).
 local function watch_request(): string
   local params: protocol.RegistrationParams = { registrations = { {
     id = "cosmic.watch",
@@ -350,18 +346,16 @@ local function watch_request(): string
     ',"method":"client/registerCapability","params":' .. assert(Json.encode_any(params)) .. "}"
 end
 
---- What [`internal.build.lsp.publish`] reads of `s`.
+--- Returns the view of `s` that [`internal.build.lsp.publish`] reads.
 local function open_of(s: Session): publish.Open
   return { checker = s.checker, documents = s.documents, encoding = s.encoding }
 end
 
---- What `message` asks: each message to send in reply, encoded, in
---- order, a request's response among them.
+--- Handles `message` and returns the encoded replies to send in order, including any response to a request.
 local function handle(s: Session, message: protocol.Message): {string}
   local out: mut {string} = {}
   local method = message.method
-  -- A response, to the registration of the files watched: JSON-RPC
-  -- sends no reply to a response.
+  -- This is a response to the file-watching registration; JSON-RPC sends no reply to a response.
   if method == nil then return out end
   local id = protocol.id_of(message)
   local is_request = id ~= "null"
@@ -436,7 +430,7 @@ local function handle(s: Session, message: protocol.Message): {string}
       dependents.opened(s.queue, document)
     end
   elseif method == "textDocument/didChange" then
-    -- The server asked for whole texts, so the last is the document.
+    -- The server requested whole texts, so the last change is the full document.
     local none: {protocol.ContentChange} = {}
     local changes = params.contentChanges or none
     local last = changes[#changes]
@@ -476,7 +470,7 @@ local function handle(s: Session, message: protocol.Message): {string}
     local found = completed(s, params)
     local result = "null"
     if found ~= nil then
-      -- An empty table encodes as an object, which is no list of items.
+      -- An empty table encodes as a JSON object, not a list of items.
       if #found.items == 0 then
         result = '{"isIncomplete":false,"items":[]}'
       else
@@ -486,7 +480,7 @@ local function handle(s: Session, message: protocol.Message): {string}
     out[#out + 1] = protocol.response(id, result)
   elseif method == "textDocument/semanticTokens/full" then
     local document = document_of(s, params)
-    -- An empty table encodes as an object, which is no list of numbers.
+    -- An empty table encodes as a JSON object, not a list of numbers.
     local result = '{"data":[]}'
     if document ~= nil then
       local found = tokens.of(document.text, s.encoding)
@@ -509,15 +503,15 @@ local function handle(s: Session, message: protocol.Message): {string}
   return out
 end
 
---- Whether the message `method` stages the tree: the session holds the tool to the tree before it
---- handles one ([`reentering`]).
+--- Returns true if `method` stages the tree. The session ensures the tool matches the tree before handling such a
+--- message ([`reentering`]).
 local function stages(method: string?): boolean
   return method == "initialized" or method == "textDocument/didOpen" or method == "textDocument/didSave" or
     method == "workspace/didChangeWatchedFiles"
 end
 
---- What the editor was told of the session, to hand to a successor: the root, what was negotiated
---- and the open documents, in the order of their URIs, and `input`, the messages not handled.
+--- Returns the session state to hand to a successor: the root, negotiated settings, open documents sorted by URI, and
+--- the unhandled messages in `input`.
 local function handed_of(s: Session, input: string): handoff.Session
   local uris: mut {string} = {}
   for uri in pairs(s.documents) do
@@ -533,10 +527,10 @@ local function handed_of(s: Session, input: string): handoff.Session
     snippets = s.snippets, lazy = s.lazy, told_outside = s.told_outside, documents = opened, input = input }
 end
 
---- Holds the tool to the tree before the message `body` is handled, where this process can be
---- replaced: a rebuilt tool enters in its place and handles `body` first, so this returns only
---- where it did not. `unanswered` is the messages read after `body` and not handled. What to show
---- the person where a check or a rebuild failed, once, or nil.
+--- Keeps the tool in sync with the tree before `body` is handled, if this process can be replaced. A rebuilt tool
+--- takes over and handles `body` first, so this function returns only if no replacement happened. `unanswered`
+--- returns the messages read after `body` that have not been handled. Returns a message to show the user once if a
+--- check or rebuild failed, or nil.
 local function reentering(s: Session, body: string, unanswered: function(): string): string?
   local reenter = s.reenter
   if reenter == nil then return nil end
@@ -556,9 +550,8 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
     "changed or two minutes have passed"
 end
 
---- The messages to send in reply to the message `body`, encoded, and what to show the person of a
---- tool that could not be held to the tree. `unanswered` is the messages read after it and not
---- handled.
+--- Returns the encoded reply messages for `body`, and an optional user message if the tool could not be kept in sync
+--- with the tree. `unanswered` returns the messages read after `body` that have not been handled.
 local function answers(s: Session, body: string, unanswered: function(): string): {string}, string?
   local message, refusal = protocol.message_of(body)
   if message == nil then return { refusal }, nil end
@@ -569,8 +562,7 @@ local function answers(s: Session, body: string, unanswered: function(): string)
   -- A fault handling one message fails that message, not the session.
   local ok, handled = pcall(handle, s, message)
   if ok then
-    -- One message shown a session: a root outside any build has no stage
-    -- to leave unchecked.
+    -- Show at most one message per session: a root outside any build has no stage to leave unchecked.
     if not s.told_outside then
       local shown: string? = nil
       if source.outside(s.checker.source) then
@@ -581,7 +573,7 @@ local function answers(s: Session, body: string, unanswered: function(): string)
         shown = if alone then nil else s.root .. " is not built yet, so its modules " ..
             "are not found and a file that requires one is not checked: run `cosmic test` (or `cosmic build`) there" end
       else
-        -- Where a rebuild failed, that is why the tree is unchecked, and it was said ([`reentering`]).
+        -- If a rebuild failed, that is why the tree is unchecked, and [`reentering`] already reported it.
         if not s.told_stale then shown = source.unchecked(s.checker.source) end
         if shown ~= nil then s.err("cosmic: lsp: " .. shown) end
       end
@@ -604,8 +596,8 @@ local function answers(s: Session, body: string, unanswered: function(): string)
   return { protocol.failure(id, protocol.INTERNAL_ERROR, tostring(handled)) }, told
 end
 
---- The document the message `body` sends a whole new text of, or nil
---- when it is no `textDocument/didChange`.
+--- Returns the URI of the document whose full new text `body` sends, or nil if `body` is not a
+--- `textDocument/didChange` message.
 local function changed_uri(body: string): string?
   local message, _ = protocol.message_of(body)
   if message == nil or message.method ~= "textDocument/didChange" then return nil end
@@ -619,8 +611,7 @@ local record Ahead
   mut body: string?
 end
 
---- The next message to handle: the one read ahead, else the next of
---- `frames`.
+--- Returns the next message to handle: the one read ahead in `ahead`, or the next message from `frames`.
 local function next_body(frames: protocol.Frames, ahead: Ahead): string?, string
   local body = ahead.body
   if body ~= nil then
@@ -630,10 +621,9 @@ local function next_body(frames: protocol.Frames, ahead: Ahead): string?, string
   return frames:next()
 end
 
---- `body`, or, when it changes a document and the bytes read already hold
---- more changes of the same document right after it, the last of them:
---- each holds the whole text, so only the last is checked. What is read
---- past them waits in `ahead`.
+--- Returns `body`, or the last consecutive change for the same document if more changes are already buffered in
+--- `frames`. Because each change holds the whole text, only the last one needs to be checked. Any message read past
+--- those changes is saved in `ahead`.
 local function latest(frames: protocol.Frames, ahead: Ahead, body: string): string
   local uri = changed_uri(body)
   if uri == nil then return body end
@@ -649,12 +639,12 @@ local function latest(frames: protocol.Frames, ahead: Ahead, body: string): stri
   end
 end
 
---- Whether a message waits: read already, or arrived to be read.
+--- Returns true if a message is waiting, either already read ahead or ready to be read.
 local function waiting(frames: protocol.Frames, ahead: Ahead): boolean
   return ahead.body ~= nil or frames:waiting()
 end
 
---- The messages `reader` gives, those a predecessor left first ([`session.handed`]).
+--- Returns a frame stream over `reader`, yielding any messages left by a predecessor first ([`session.handed`]).
 local function frames_of(s: Session, reader: Stream.Reader, poll?: protocol.Poll): protocol.Frames
   local first: string? = s.inherited
   s.inherited = ""
@@ -672,7 +662,7 @@ local function frames_of(s: Session, reader: Stream.Reader, poll?: protocol.Poll
   end, poll)
 end
 
---- [`session.serve`]'s loop: its exit status.
+--- Runs the main loop for [`session.serve`] and returns its exit status.
 local function served(s: Session, frames: protocol.Frames,
                       write: function(text: string): boolean, string): integer
   local ahead: Ahead = { body = nil }
@@ -688,9 +678,8 @@ local function served(s: Session, frames: protocol.Frames,
       if s.shut_down then return 0 end
       return 1
     end
-    -- The responses go out before the dependents of a changed document
-    -- are checked, and each dependent's as it is checked: the editor
-    -- shows them without waiting for those after.
+    -- Send responses before checking dependents of a changed document, and send each dependent's diagnostics as it is
+    -- checked so the editor does not wait for the remaining ones.
     local sending, told = answers(s, latest(frames, ahead, body), function(): string
       local held = ""
       local read_ahead = ahead.body
@@ -726,13 +715,12 @@ local function served(s: Session, frames: protocol.Frames,
   end
 end
 
---- Serves `s` the messages `reader` holds, writing each response through
---- `write`, and asking `poll`, when given, what has arrived of them
---- without waiting, between the dependents it checks, until `exit` or
---- the end of the stream, then lets go of the databases the session
---- opened. Returns the exit status: 0 after `shutdown`, at `exit` or the
---- stream's end, and 1 at an `exit` or an end with no `shutdown` before
---- it, a stream that breaks or a write that fails.
+--- Serves messages from `reader` to `s` and writes each response with `write`, until `exit` or the end of the stream.
+--- Between dependent checks, calls `poll` if given to check for arrived messages without waiting. Closes the
+--- session's databases before returning.
+---
+--- Returns the exit status: 0 if `shutdown` was received before `exit` or the end of the stream, and 1 if `exit` or
+--- the end of the stream occurred without `shutdown`, or if the stream breaks or a write fails.
 function session.serve(s: Session, reader: Stream.Reader,
                        write: function(text: string): boolean, string, poll?: protocol.Poll): integer
   local code = served(s, frames_of(s, reader, poll), write)

@@ -1,28 +1,27 @@
---- What a file run (`cosmic f.tl` in a tree) keeps of its last good build: a run of a tree in which nothing a
---- build reads has moved runs the projection that build left, and derives, compiles and writes nothing.
+--- Tracks the last good build for a file run (`cosmic f.tl` in a tree). If nothing a build reads has changed, the run
+--- reuses the existing projection without deriving, compiling, or writing.
 ---
---- The writer leaves a projection as it is where the file's signature ([`internal.build.writer`]'s `signature_sql`) is the
---- one it would write. That signature is a function of rows of the working database: the
---- plan and inputs that derive and compile make of the staged files, the staged files, the zones, the web assets,
---- the identities in `meta`, and the digest of what the tree's links are resolved from ([`link_index.digest`]).
---- The key here is a digest of what those are made from, taken after the stage and before any derive:
+--- The writer leaves a projection untouched if its file signature ([`internal.build.writer`]'s `signature_sql`)
+--- matches what it would write. That signature depends on the working database rows: the plan and inputs derived and
+--- compiled from the staged files, the staged files themselves, the zones, the web assets, the identities in `meta`,
+--- and the link resolution digest ([`link_index.digest`]). The key here digests the inputs that produce those rows,
+--- taken after staging and before deriving:
 ---
---- - every staged file, link file, tool file, zone and web asset;
---- - the `derived` rows and the plan the last build left: a build that was refused, of a tree put back since, leaves
----   others, and the checks of the tree read what each compile of the plan kept
----   ([`internal.build.tree_checks.checked`]);
---- - the links' digest;
---- - the identities of the running binary: what compiles, writes, links against and boots;
---- - the module the run names.
+--- - every staged file, link file, tool file, zone, and web asset;
+--- - the `derived` rows and plan left by the last build (a refused build of a tree later reverted leaves different
+---   rows, and tree checks read what each compile in the plan kept, [`internal.build.tree_checks.checked`]);
+--- - the links digest;
+--- - the identities of the running binary (what compiles, writes, links against, and boots);
+--- - the module named by the run.
 ---
---- A run whose key is the one the last good run of its module kept, beside a projection whose signature is the one
---- that run wrote, would write that projection again. A run keeps its key only where its build left nothing out and
---- refused nothing, so a run that warned of a module builds, and warns, again.
+--- If a run's key matches the one kept by the last good run of its module, and the projection's signature matches the
+--- one that run wrote, the run would write that projection again. A run keeps its key only if its build left nothing
+--- out and refused nothing, so a run that warned of a module builds and warns again.
 ---
---- The key is taken again once a build has written its projection, over what that write signed: the digest of the rows
---- the build made, which are the rows the next run's stage finds, and the links' digest. Neither is read again from
---- the working database: the write has ended its transaction, so another run may have staged an edit there, and a key
---- over that edit beside this projection would hold for a tree this build never saw.
+--- After a build writes its projection, the key is computed again from what that write signed: the digest of the rows
+--- the build made (which the next run's stage finds) and the links digest. Neither is read again from the working
+--- database because the write has ended its transaction. Another run may have staged an edit there, and a key over
+--- that edit beside this projection would hold for a tree this build never saw.
 
 local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
@@ -34,49 +33,52 @@ local run_inputs = require("internal.build.run_inputs")
 local Store = require("cosmic.store")
 
 local record run_stamp
-  --- The identity a compile of this binary's own is keyed by ([`internal.build.code_identity`]'s `coded`), so a project's rows
-  --- made by another compiler are compiled again.
+  --- Returns the identity that keys a compile by this binary ([`internal.build.code_identity`]'s `coded`), so a
+  --- project's rows made by another compiler are compiled again.
   own_tool: function(): string
 
-  --- [`run_stamp.own_tool`] as the build that wrote this binary left it, not checked against the binary's rows
-  --- ([`internal.build.code_identity`]'s `coded_as_written`): that check digests every module, a third of a run that finds its
-  --- last good one. Only for the key of such a find: the runs kept are of tools whose stamp was checked, so a binary whose
-  --- rows were changed since may find a run of the tool it was made from, and not its own. No compile is keyed by it.
+  --- Returns [`run_stamp.own_tool`] as the build that wrote this binary left it, without checking it against the
+  --- binary's rows ([`internal.build.code_identity`]'s `coded_as_written`). That check digests every module, which is
+  --- a third of a run that finds its last good run. Use this only for the key of such a lookup: the kept runs belong
+  --- to tools whose stamp was checked, so a binary whose rows changed since may match a run of the tool it was made
+  --- from, not its own. No compile is keyed by it.
   tool_as_written: function(): string
 
-  --- The key of a run of the module `target` in a tree (cosmic's own where `own`), compiled with `tool`
-  --- (the tool string [`importer.compile_for`] is given), over the working database `db` as the stage left it, its
-  --- transaction open. Returns nil where `db` or the links cannot say.
+  --- Returns the key for a run of module `target` in a tree, compiled with `tool` (the tool string passed to
+  --- [`importer.compile_for`]). Set `own` to true for cosmic's own tree; `db` is the working database as the stage
+  --- left it, with its transaction open. Returns nil if `db` or the links cannot provide a key.
   key: function(db: Database, own: boolean, tool: string, target: string): string?
 
-  --- The key the next run of `target`, compiled with `tool`, finds after a write whose rows digested to `rows` and
-  --- links to `links` ([`writer.signed`]). Nil where the write ended with no digest of its rows.
+  --- Returns the key that the next run of `target`, compiled with `tool`, finds after a write whose rows digested to
+  --- `rows` and links to `links` ([`writer.signed`]). Returns nil if the write ended with no digest of its rows.
   key_of: function(tool: string, target: string, rows: string, links: string): string?
 
-  --- Keeps the build a stale tool rebuilt itself from as the last good one of the whole project, for the tool made of
-  --- the projection at `projection`: that tool finds the tree built, as itself would have built it. `tool` is what
-  --- compiled it and `signed` what the write signed. The key is of the identities `projection` records, which are those
-  --- the new tool carries. The caller has seen that the build refused nothing and that the tree's own writer wrote it. A
-  --- key for a tool that another compiler makes is no key of that tool, which so builds.
+  --- Records the build that a stale tool rebuilt itself from as the last good build of the whole project, for the
+  --- tool made from the projection at `projection`. That tool then finds the tree already built, as it would have
+  --- built it itself. `tool` is what compiled the build, and `signed` is what the write signed. The key uses the
+  --- identities recorded in `projection`, which are the identities the new tool carries. The caller has verified that
+  --- the build refused nothing and that the tree's own writer wrote it. A key for a tool made by another compiler
+  --- does not match that tool, so it builds.
   leave: function(dir: string, projection: string, tool: string, rows: string, links: string, signature: string)
 
-  --- Whether the run whose key is `key` is the last good one of `target` in the tree directory `dir`, and the
+  --- Returns true if the run with `key` is the last good run of `target` in the tree directory `dir`, and the
   --- projection at `projection` is the one that run left.
   holds: function(dir: string, key: string, target: string, projection: string): boolean
 
-  --- Keeps `key` as the last good run of `target` in `dir`, beside `signature`, that of the projection its build
-  --- wrote ([`writer.signed`]). A failure to keep it costs the next run its shortcut only, so it returns nothing.
+  --- Records `key` as the last good run of `target` in `dir`, beside `signature` from the projection its build wrote
+  --- ([`writer.signed`]). A failure to record it only costs the next run its shortcut, so this function returns
+  --- nothing.
   mark: function(dir: string, key: string, target: string, signature: string)
-  --- The target a build of the whole project keeps its last good run under: no module's name.
+  --- The target under which a build of the whole project records its last good run (not a module name).
   whole: string
 end
 
---- The file of `dir` that keeps the last good run of `target`.
+--- Returns the path in `dir` that stores the last good run of `target`.
 local function file_of(dir: string, target: string): string
   return dir .. "/runs/" .. Hash.hex_sha256(target)
 end
 
---- The signature the projection at `path` carries, or nil where there is none to read.
+--- Returns the signature carried by the projection at `path`, or nil if none can be read.
 local function signature_of(path: string): string?
   local db, _ = Sqlite.open(path)
   if db == nil then return nil end
@@ -96,8 +98,8 @@ function run_stamp.tool_as_written(): string
   return require("internal.build.code_identity").coded_as_written()
 end
 
---- The key of a build of `target` by `tool`, over the digest and the links of its rows and the `identities` of the tool
---- that finds it: the values of its `boot_hash`, `image_hash`, `runtime_basis` and `writer`.
+--- Returns the key for a build of `target` by `tool`, over the digest of its rows, its links, and the `identities` of
+--- the tool that finds it (`boot_hash`, `image_hash`, `runtime_basis` and `writer`).
 local function keyed(tool: string, target: string, rows: string, links: string, identities: {string}): string?
   if rows == "" then return nil end
   return Hash.hex_sha256(table.concat({ tool, target, rows, links, table.concat(identities, "\0") }, "\0"))

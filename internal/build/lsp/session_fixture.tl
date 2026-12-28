@@ -1,6 +1,5 @@
---- What the tests of `cosmic lsp`'s sessions share ([`internal.build.lsp.session`]):
---- the messages an editor sends, a session served them, and what the tests
---- read of the messages it sends back.
+--- Shared test helpers for `cosmic lsp` sessions ([`internal.build.lsp.session`]): editor messages, running a session
+--- against them, and reading the server's replies.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -39,7 +38,7 @@ local record session_fixture
   end
 
   record Diagnostic
-    --- Its `start` and its `end`, a name no record field can have.
+    --- Map of `start` and `end`, because `end` cannot be a record field name.
     range: {string: Place}
     --- 1, for an error.
     severity: integer
@@ -54,7 +53,7 @@ local record session_fixture
     diagnostics: {Diagnostic}
   end
 
-  --- Any message the server sends, but for its `result` and `params`.
+  --- Any message the server sends, except its `result` and `params`.
   record Sent
     id: integer?
     method: string?
@@ -97,12 +96,10 @@ local record session_fixture
     result: Initialized
   end
 
-  --- What a session produced: its exit status, the body of each message
-  --- it sent, its complaints, how it served each module, and how many
-  --- dependents it checked, all told ([`dependents.Queue`]), and as it
-  --- sent each message, where it was asked to tell, and how many times
-  --- it was asked to check each document (`checks`) and checked it for real
-  --- (`ran`), by name ([`internal.build.lsp.check`]).
+  --- The output of a session run: its exit status, the bodies of the messages it sent, its error output, its module
+  --- tally, and dependent check counts in total ([`dependents.Queue`]) and per sent message when recorded. Also
+  --- records how many times each document was requested to be checked (`checks`) and actually checked (`ran`), by
+  --- name ([`internal.build.lsp.check`]).
   record Ran
     code: integer
     sent: {string}
@@ -128,7 +125,7 @@ local INITIALIZE_SENT <const>: Shape.Typed<session_fixture.InitializeSent> = Sha
 session_fixture.SHUTDOWN = '{"jsonrpc":"2.0","id":99,"method":"shutdown"}'
 session_fixture.EXIT = '{"jsonrpc":"2.0","method":"exit"}'
 
---- `messages`, each JSON text, framed as an editor sends them.
+--- Returns `messages` (each a JSON string) framed as an editor sends them.
 function session_fixture.framed(messages: {string}): string
   local out: mut {string} = {}
   for _, message in ipairs(messages) do
@@ -137,7 +134,7 @@ function session_fixture.framed(messages: {string}): string
   return table.concat(out)
 end
 
---- Each message body `bytes` holds.
+--- Returns each message body framed in `bytes`.
 function session_fixture.bodies(bytes: string): {string}
   local frames = protocol.frames(Stream.from_string(bytes))
   local out: mut {string} = {}
@@ -151,7 +148,7 @@ function session_fixture.bodies(bytes: string): {string}
   end
 end
 
---- A copy of `tally`, as it stands now.
+--- Returns a copy of `tally`'s current counts.
 local function copied(tally: source.Tally): source.Tally
   return { database_stubs = tally.database_stubs, made_stubs = tally.made_stubs,
     sources = tally.sources, templates = tally.templates,
@@ -161,21 +158,19 @@ local function copied(tally: source.Tally): source.Tally
     shared_parses = tally.shared_parses }
 end
 
---- Makes the directory `root` a project to a session, as one a build has
---- been made of is ([`rebuild.stage`]): its build directory holds a
---- projection, here an empty one, which docs leave out
---- ([`docs.databases`]). Returns `root`.
+--- Prepares `root` so a session treats it as a built project ([`rebuild.stage`]). Writes an empty projection in its
+--- build directory, which docs ignore ([`docs.databases`]). Returns `root`.
 function session_fixture.made_project(root: string): string
   local directory = assert(build_paths.prepare(root))
   assert(Fs.write(build_paths.under(directory).projection, ""))
   return root
 end
 
---- A database as the tool carries one (the schema of [`internal.build.schema`]), holding the standard-library module `path`, its
---- file `file` and the text `text`, and `places` of it, each a `{ symbol, kind, line, column, length, plain }`, the last "1" for a name on an ASCII line, and the `members` rows of
---- its types, each a `{ owner, name, kind, scope, type, doc }`: what a session
---- given it as its `store` takes for the binary's own, where a test needs the module's text, places and members it names (the
---- default [`Store.databases`] carries the real ones).
+--- Returns an in-memory database matching [`internal.build.schema`] for a standard-library module `path` with file
+--- `file` and source `text`. `places` holds `{ symbol, kind, line, column, length, plain }` rows, with the last
+--- element "1" for a name on an ASCII line. Optional `members` holds `{ owner, name, kind, scope, type, doc }` rows
+--- for the module's types. Pass this database as a session's `store` when a test needs controlled module text,
+--- places, and members instead of the real ones in [`Store.databases`].
 function session_fixture.carrying(path: string, file: string, text: string, places: {{string}},
                                   members?: {{string}}): Sqlite.Handle
   local db = assert(schema.hold(assert(Sqlite.memory())))
@@ -199,8 +194,8 @@ function session_fixture.carrying(path: string, file: string, text: string, plac
   return db
 end
 
---- A database as the tool carries one for a module generated from a header: the module `path` has no `modules` row, its
---- `places` hold the lines of the header `file` (text `header`) and `origins` holds the header.
+--- Returns an in-memory database for a module generated from a header. The module `path` has no `modules` row;
+--- `places` holds the lines of the header `file` (with text `header`), and `origins` holds the header.
 function session_fixture.carrying_origin(path: string, file: string, header: string, places: {{string}}): Sqlite.Handle
   local db = session_fixture.carrying("cosmic.unused", "cosmic/unused.tl", "", places)
   assert(db:exec("DELETE FROM modules"))
@@ -210,15 +205,13 @@ function session_fixture.carrying_origin(path: string, file: string, header: str
   return db
 end
 
---- A new directory that is a project to a session ([`made_project`]).
+--- Creates and returns a temporary directory prepared as a project ([`made_project`]).
 function session_fixture.project(): string
   return session_fixture.made_project((assert(Fs.mkdtemp("cosmic-lsp-"))))
 end
 
---- A stream of `batches` of messages, each framed whole, that calls
---- `between` with a batch's number once the session has read all of it
---- and asks for more: what an editor sends with time between, within one
---- [`session.serve`].
+--- A stream of pre-framed message `batches` that calls `between` with the batch number after the session finishes
+--- reading a batch and asks for more. Simulates an editor sending messages over time within one [`session.serve`].
 local class Batches is Stream.Reader
   batches: {string}
   mut following: integer
@@ -244,7 +237,7 @@ local class Batches is Stream.Reader
     return true
   end
 
-  --- Passes over `n` bytes, read and dropped.
+  --- Reads and discards `n` bytes.
   function skip(self, n: integer): (true) | (nil, Failure)
     local left = n
     while left > 0 do
@@ -257,15 +250,15 @@ local class Batches is Stream.Reader
   end
 end
 
---- A session being served, with what it sent and complained of so far.
+--- A session being served, along with the messages and error lines it has produced so far.
 local record Serving
   session: session.State
   wrote: mut {string}
   complaints: mut {string}
 end
 
---- A session at `root` that nothing has been served yet, reading docs
---- from `store` when given, with `carried` as the `built_from` the tool carries.
+--- Returns a fresh serving state at `root`, reading docs from `store` if given and using `carried` as the tool's
+--- `built_from`.
 local function begin(root: string, store?: {Sqlite.Handle}, carried?: string): Serving
   local complaints: mut {string} = {}
   return {
@@ -279,8 +272,8 @@ local function begin(root: string, store?: {Sqlite.Handle}, carried?: string): S
   }
 end
 
---- What `serving` has sent after [`session.serve`] returned `code`;
---- `checked` tells how many dependents were checked as each message went.
+--- Returns the run summary for `serving` after [`session.serve`] returns `code`. `checked` records how many
+--- dependents were checked as each message was sent.
 local function ran_of(serving: Serving, code: integer, checked: {integer}): Ran
   local s = serving.session
   return { code = code, sent = session_fixture.bodies(table.concat(serving.wrote)),
@@ -288,9 +281,8 @@ local function ran_of(serving: Serving, code: integer, checked: {integer}): Ran
     dependents = s.queue.checked, checked = checked, checks = s.checker.checks, ran = s.checker.ran }
 end
 
---- Serves `reader` to `serving`'s session, `arrived` given when the
---- session polls for a message that has arrived since, and `after` called
---- with each message it sends.
+--- Serves `reader` to `serving`'s session and returns its exit status. Passes `arrived` as the poll function and
+--- calls `after` after each message sent.
 local function serve(serving: Serving, reader: Stream.Reader, arrived?: protocol.Poll,
                      after?: function()): integer
   return session.serve(serving.session, reader, function(text: string): boolean, string
@@ -300,9 +292,8 @@ local function serve(serving: Serving, reader: Stream.Reader, arrived?: protocol
   end, arrived)
 end
 
---- What one session at `root`, served `batches` of messages in one
---- stream, sends back, `between` called after each batch but the last,
---- reading docs from `store` when given.
+--- Runs a session at `root` over `batches` in one stream, calling `between` after each batch except the last, and
+--- returns the result. Reads docs from `store` if given.
 function session_fixture.served_between(root: string, batches: {{string}},
                                         between: function(after: integer), store?: {Sqlite.Handle}, carried?: string): Ran
   local framed: mut {string} = {}
@@ -314,16 +305,15 @@ function session_fixture.served_between(root: string, batches: {{string}},
   return ran_of(serving, serve(serving, reader), {})
 end
 
---- What a session at `root` responds to `messages` with, reading docs
---- from `store` when given.
+--- Runs a session at `root` on `messages` and returns the result. Reads docs from `store` if given.
 function session_fixture.served(root: string, messages: {string}, store?: {Sqlite.Handle}, carried?: string): Ran
   local serving = begin(root, store, carried)
   return ran_of(serving, serve(serving, Stream.from_string(session_fixture.framed(messages))), {})
 end
 
---- What a session at `root` responds to `messages` with, holding its tool to the tree through `reenter`
---- ([`session.Options`]); `resumed`, a session a predecessor handed over ([`session.handed`]), serves them instead,
---- after the messages it was left.
+--- Runs a session at `root` on `messages` with `reenter` ([`session.Options`]) to keep the tool in sync with the
+--- tree, and returns the result. If `resumed` is given, resumes that handed-off session ([`session.handed`]) instead,
+--- handling its inherited messages before `messages`.
 function session_fixture.served_holding(root: string, messages: {string},
                                         reenter: function(root: string, state: function(): handoff.Session): integer?,
                                         resumed?: handoff.Session): Ran
@@ -342,11 +332,10 @@ function session_fixture.served_holding(root: string, messages: {string},
   return ran_of(serving, serve(serving, Stream.from_string(session_fixture.framed(messages))), {})
 end
 
---- What a session at `root` responds to `messages` with, where `arrived`
---- returns, between the dependents it checks, the message that has
---- arrived since, if any, given how many it has checked: what an editor
---- sends while the session checks ([`protocol.Poll`]). It tells how many
---- dependents were checked as each message was sent.
+--- Serves `messages` to a session at `root` and returns its responses. Between checking dependents, `arrived`
+--- receives how many dependents have been checked and returns any message that has arrived since, modeling what an
+--- editor sends while the session checks ([`protocol.Poll`]). The result records how many dependents were checked as
+--- each message was sent.
 function session_fixture.served_arriving(root: string, messages: {string},
                                          arrived: function(checked: integer): string?): Ran
   local serving = begin(root)
@@ -361,8 +350,8 @@ function session_fixture.served_arriving(root: string, messages: {string},
   return ran_of(serving, code, checked)
 end
 
---- A session at `root` served one batch of messages after another, as an
---- editor sends them with time between: what it sent, all told.
+--- Returns a function that serves one batch of messages after another to a session at `root`, as an editor sends them
+--- with time between. Each call returns all that the session has sent.
 function session_fixture.serving(root: string): function(messages: {string}): Ran
   local serving = begin(root)
   return function(messages: {string}): Ran
@@ -371,17 +360,17 @@ function session_fixture.serving(root: string): function(messages: {string}): Ra
   end
 end
 
---- What the tests read of the message `body`.
+--- Decodes the message `body` into the fields that tests read.
 function session_fixture.sent(body: string): session_fixture.Sent
   return (assert(SENT:decode_into(body)))
 end
 
---- What the tests read of a response to `initialize`.
+--- Decodes the `initialize` response `body` into the fields that tests read.
 function session_fixture.initialized(body: string): session_fixture.Initialized
   return (assert(INITIALIZE_SENT:decode_into(body))).result
 end
 
---- The body of the message of `ran` responding to request `id`.
+--- Returns the body of the message in `ran` that responds to request `id`.
 function session_fixture.answer(ran: Ran, id: integer): string
   for _, body in ipairs(ran.sent) do
     local sent = session_fixture.sent(body)
@@ -391,13 +380,13 @@ function session_fixture.answer(ran: Ran, id: integer): string
   error("no answer to request " .. tostring(id) .. ": " .. table.concat(ran.sent, "\n") .. ran.err)
 end
 
---- The code of the error the message `body` responds with.
+--- Returns the error code that the message `body` responds with.
 function session_fixture.failed(body: string): integer
   local why = assert(session_fixture.sent(body).error, body)
   return why.code
 end
 
---- Each publication `ran` sent, in order.
+--- Returns the publications that `ran` sent, in order.
 function session_fixture.publications(ran: Ran): {session_fixture.Publication}
   local out: mut {session_fixture.Publication} = {}
   for _, body in ipairs(ran.sent) do
@@ -408,7 +397,7 @@ function session_fixture.publications(ran: Ran): {session_fixture.Publication}
   return out
 end
 
---- The diagnostics of each publication `ran` sent, in order.
+--- Returns the diagnostics from each publication that `ran` sent, in order.
 function session_fixture.published(ran: Ran): {{Diagnostic}}
   local out: mut {{Diagnostic}} = {}
   for _, publication in ipairs(session_fixture.publications(ran)) do
@@ -417,7 +406,7 @@ function session_fixture.published(ran: Ran): {{Diagnostic}}
   return out
 end
 
---- The messages of `diagnostics`, one a line.
+--- Returns the messages of `diagnostics`, one per line.
 function session_fixture.messages_of(diagnostics: {Diagnostic}): string
   local out: mut {string} = {}
   for _, diagnostic in ipairs(diagnostics) do
@@ -426,13 +415,13 @@ function session_fixture.messages_of(diagnostics: {Diagnostic}): string
   return table.concat(out, "\n")
 end
 
---- The diagnostics of publication `n` of those `ran` sent.
+--- Returns the diagnostics from publication `n` that `ran` sent.
 function session_fixture.nth(ran: Ran, n: integer): {Diagnostic}
   return (assert(session_fixture.published(ran)[n], "no publication " .. tostring(n)))
 end
 
---- How many diagnostics each publication `ran` sent holds, in order:
---- "1,0" for one then none.
+--- Returns the diagnostic count of each publication that `ran` sent, in order, separated by commas: "1,0" for one
+--- then none.
 function session_fixture.counts(ran: Ran): string
   local out: mut {string} = {}
   for _, diagnostics in ipairs(session_fixture.published(ran)) do
@@ -441,18 +430,18 @@ function session_fixture.counts(ran: Ran): string
   return table.concat(out, ",")
 end
 
---- The one diagnostic of `diagnostics`.
+--- Returns the single diagnostic in `diagnostics`.
 function session_fixture.only(diagnostics: {Diagnostic}): Diagnostic
   assert(#diagnostics == 1, session_fixture.messages_of(diagnostics))
   return assert(diagnostics[1])
 end
 
---- Where `diagnostic` starts or ends, as `side` ("start" or "end") says.
+--- Returns the start or end position of `diagnostic`, selected by `side` ("start" or "end").
 function session_fixture.edge(diagnostic: Diagnostic, side: string): session_fixture.Place
   return assert(diagnostic.range[side])
 end
 
---- The methods of the requests of its own a session sent.
+--- Returns the methods of the requests that the session itself sent in `ran`.
 function session_fixture.requests(ran: Ran): {string}
   local out: mut {string} = {}
   for _, body in ipairs(ran.sent) do
@@ -463,7 +452,7 @@ function session_fixture.requests(ran: Ran): {string}
   return out
 end
 
---- The `file:` URI of `name` below `root`, encoded.
+--- Returns the JSON-encoded `file:` URI for `name` below `root`.
 local function uri(root: string, name: string): string
   return Json.quote("file://" .. root .. "/" .. name)
 end
@@ -483,7 +472,7 @@ function session_fixture.change(root: string, name: string, text: string): strin
     uri(root, name) .. ',"version":2},"contentChanges":[{"text":' .. Json.quote(text) .. "}]}}"
 end
 
---- A change of the document `name` that sends each of `texts` whole.
+--- Returns a change notification for document `name` under `root` that sends each text in `texts` whole.
 function session_fixture.changes(root: string, name: string, texts: {string}): string
   local quoted: mut {string} = {}
   for _, text in ipairs(texts) do
@@ -503,13 +492,13 @@ function session_fixture.save(root: string, name: string): string
     uri(root, name) .. "}}}"
 end
 
---- The editor's word that the file `name` changed on disk.
+--- Returns a notification that the file `name` under `root` changed on disk.
 function session_fixture.changed_on_disk(root: string, name: string): string
   return '{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":' ..
     uri(root, name) .. ',"type":2}]}}'
 end
 
---- A request `id` of `method` about the document `name` at a position.
+--- Returns a request with `id` and `method` for document `name` under `root` at `line` and `character`.
 function session_fixture.at(id: integer, method: string, root: string, name: string, line: integer,
                             character: integer): string
   return '{"jsonrpc":"2.0","id":' .. tostring(id) .. ',"method":"' .. method ..

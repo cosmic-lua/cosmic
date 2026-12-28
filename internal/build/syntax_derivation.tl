@@ -1,10 +1,23 @@
---- The rows of one parse that the syntax tree gives, written where [`internal.build.derivation`] writes a parse's rows: what the
---- source requires, whether it returns a value and under what name, the tests it defines and the policy it declares,
---- the failure messages it catalogs, the symbols it documents, the members of other modules it refers to, the names it
---- binds to a module, its worked examples, the links of its comments, where it declares a global, where it declares a
---- type or a member of one, its stub, and which of its lines could ever run. It is the port of [`internal.build.derivation`]'s
---- `parse_fresh` for a source already parsed ([`internal.build.syntax_analyzer`] and [`internal.build.syntax_link_text`] read it), which
---- [`internal.build.parse_derive`]'s `derive` calls.
+--- Derives the parse rows from a syntax tree and writes them where [`internal.build.derivation`] writes a parse's
+--- rows. Those rows record:
+---
+--- - what the source requires
+--- - whether it returns a value and under what name
+--- - the tests it defines and the policy it declares
+--- - the failure messages it catalogs
+--- - the symbols it documents
+--- - the members of other modules it refers to
+--- - the names it binds to a module
+--- - its worked examples
+--- - the links in its comments
+--- - where it declares a global
+--- - where it declares a type or a type member
+--- - its stub
+--- - which lines could ever run
+---
+--- This is the syntax-tree equivalent of `parse_fresh` in [`internal.build.derivation`] for an already-parsed source.
+--- [`internal.build.syntax_analyzer`] and [`internal.build.syntax_link_text`] read the tree, and `derive` in
+--- [`internal.build.parse_derive`] calls this module.
 local Analyzer = require("internal.build.syntax_analyzer")
 local Ast = require("lang.ast")
 local Executable = require("internal.build.syntax_executable")
@@ -21,55 +34,58 @@ local SyntaxLinkText = require("internal.build.syntax_link_text")
 local bind = require("internal.build.bind")
 
 local record Derivation
-  --- What the tree gives of a source.
+  --- The rows derived from a source's syntax tree.
   record Rows
     requires: {string}
     globals: {Globals.Place}
-    --- Where it declares the types and members that other modules name. A source that is generated from another
-    --- (`mapped`) keeps those its `-- line` map names, at the line the map gives and column 1, length 0: its own lines are
-    --- not the file's, and the name's column in that file is not known here ([`internal.build.lsp.source`] finds it).
+    --- Locations where the source declares the types and members that other modules refer to. A generated source
+    --- (`mapped`) keeps the declarations listed in its `-- line` map, at the mapped line, column 1, and length 0. Its
+    --- own lines are not the original file's lines, and the name's column in that file is not known here
+    --- ([`internal.build.lsp.source`] finds it).
     places: {Places.Found}
     --- The types it declares and their members, with their types as written ([`internal.build.syntax_members`]).
     members: {Members.Found}
-    --- The stub of a source that returns a value, nil for one that returns nothing (a test, as a rule): it is no module
-    --- a checker reads in place of anything.
+    --- The stub of a source that returns a value, or nil if the source returns nothing (such as a test). Such a
+    --- source is not a module that a checker reads in place of anything.
     stub: Stub.Made?
-    --- Each place its text requires a module, one for a line, as a reference to the module itself (`member` ""). A
-    --- `local schema`, which requires cosmic.sqlite with no `require` written, has no place and is none of these.
+    --- Each place the source text requires a module, one per line, recorded as a reference to the module itself
+    --- (`member` ""). A `local schema`, which requires cosmic.sqlite without a written `require`, has no place and is
+    --- not included.
     required: {Analyzer.Reference}
     --- The tests, the policy, the catalog, the docs, the examples, the references and the bound names.
     analysis: Analyzer.Analysis
-    --- The links of its comments. A source that is generated from another (`mapped`) keeps none: they would name
+    --- The links in the source's comments. A generated source (`mapped`) keeps no links, because they would refer to
     --- lines the file does not have.
     links: {LinkText.Found}
     --- Which lines could ever run ([`internal.build.syntax_executable.of_chunk`]), as the `executable` table holds them.
     executable: string
   end
 
-  --- What a caller that analysed `chunk` already holds of it: its scopes and [`internal.build.syntax_analyzer`]'s analysis of it as
-  --- `source` named `file`, which [`rows_of`] otherwise makes again.
+  --- Precomputed results from a caller that already analyzed `chunk`: its scopes and
+  --- [`internal.build.syntax_analyzer`]'s analysis of `source` (named `file`). Passing this avoids recomputing them
+  --- in [`rows_of`].
   record Known
     scoped: Scopes.Scoped
     analysis: Analyzer.Analysis
   end
 
-  --- The rows of `chunk`, the tree of `source` named `file`; nil and why where the source declares a policy the build
-  --- cannot read. `mapped` says the source was derived rather than staged ([`internal.build.derivation`]'s `Fresh`), so that
-  --- its symbols stand at the lines of the file it was generated from where the source says them
-  --- (`-- line <symbol> <line>`). `known` is what the caller holds of this same `chunk` and `source`, which are then
-  --- not read again.
+  --- Returns the rows of `chunk`, the syntax tree of `source` named `file`. Returns nil and an error message if the
+  --- source declares a policy the build cannot read. Set `mapped` to true if the source was derived rather than
+  --- staged ([`internal.build.derivation`]'s `Fresh`), so its symbols use the lines of the file it was generated from
+  --- via `-- line <symbol> <line>` comments. Pass `known` to reuse scopes and analysis already computed for the same
+  --- `chunk` and `source`.
   rows_of: function(chunk: Ast.Chunk, source: string, file: string, mapped: boolean, known?: Known): Rows?, string
 
-  --- Writes the rows of the source `source_hash`, the tree of which is `chunk`, as [`internal.build.derivation`] writes them.
-  --- `file` names the source in a failure. With `stub` a source that returns a value has that stub, and not the one the tree
-  --- gives. `known` is as [`rows_of`] takes it.
+  --- Writes the rows for `source_hash`, whose syntax tree is `chunk`, as [`internal.build.derivation`] writes them.
+  --- `file` names the source in failure messages. If `stub` is given, a source that returns a value uses `stub`
+  --- instead of the stub derived from `chunk`. `known` has the same meaning as in [`rows_of`].
   insert: function(db: Sqlite.Handle, source_hash: string, file: string, source: string, chunk: Ast.Chunk,
                    mapped: boolean, stub?: Stub.Made, known?: Known): boolean, string
 
-  --- Writes the `stubs` row of the source `source_hash`, the tree of which is `chunk`, and no other row: not the `parsed`
-  --- row either, so the source is not taken for a parse of the rows [`insert`] writes. The source has a stub only when it
-  --- returns a value at its top level; it is written none otherwise. A source that is inserted whole afterwards has this row
-  --- removed first.
+  --- Writes only the `stubs` row for `source_hash`, whose syntax tree is `chunk`. It does not write the `parsed` row,
+  --- so the source is not treated as having the rows that [`insert`] writes. A stub is written only when the source
+  --- returns a value at its top level; otherwise no row is written. If the source is inserted whole later, this row
+  --- is removed first.
   insert_stub: function(db: Sqlite.Handle, source_hash: string, file: string, chunk: Ast.Chunk): boolean, string
 end
 
@@ -77,8 +93,8 @@ local text = bind.text
 
 --- Where a generated source's declarations sit in the file it was generated from, by symbol: its `-- line <symbol>
 --- <line>` comments, which [`internal.build.gen_syscalls`] writes. Its own lines say nothing about that file, so a symbol it
---- does not name has no line: 0. nil when the source names none -- a source written by hand, or generated with no such
---- map -- whose own lines stand.
+--- does not name has no line: 0. Returns nil when `source` names no symbol (a source written by hand, or generated
+--- without such a map). The source's own lines then stand.
 local function origin_lines(source: string): {string: integer}?
   local lines: mut {string: integer} = {}
   local any = false
@@ -137,7 +153,8 @@ function Derivation.rows_of(chunk: Ast.Chunk, source: string, file: string, mapp
   if not mapped then
     places = Places.found(chunk, source)
   elseif lines ~= nil then
-    -- A symbol is the dotted path from the module's record ([`sys.Stat.size`]), the map's key the path below it.
+    -- A symbol is the dotted path from the module's record ([`sys.Stat.size`]). The map's key is the path below that
+    -- record.
     local kept: mut {Places.Found} = {}
     local prefix = found.export .. "."
     for _, place in ipairs(Places.found(chunk)) do
@@ -189,8 +206,8 @@ local record InputRow
   value: string
 end
 
---- The rows `test_inputs` keeps of one parse (see [`internal.build.work`]): its `policy` declaration, as the `needs` it stands
---- for, field by field.
+--- Inserts the `test_inputs` rows for one parse (see [`internal.build.work`]): its `policy` declaration as the
+--- `needs` it stands for, field by field.
 local function insert_test_inputs(db: Sqlite.Handle, source_hash: string, declared: Analyzer.Declared?): boolean, string
   local rows: mut {InputRow} = {}
   local function each(field: string, list: {string})
@@ -199,7 +216,7 @@ local function insert_test_inputs(db: Sqlite.Handle, source_hash: string, declar
     end
   end
   if declared ~= nil then
-    -- The first row, so that a policy that grants nothing has one.
+    -- The first row, so a policy that grants nothing still has a row.
     local at = assert(declared.place, "the analyzer places each declaration it reads")
     table.insert(rows, { field = "place", value = table.concat({ at.y, at.x, at.offset, at.length }, " ") })
     each("reads", declared.reads)
@@ -331,7 +348,8 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
       return false, why
     end
   end
-  -- A declaration file's alone: the parser refuses a `global` in a program, an example of a guide included, at its own line.
+  -- Only a declaration file has `globals` rows. The parser refuses a `global` in a program, including a guide
+  -- example, at its own line.
   for ordinal, place in ipairs(rows.globals) do
     ok, why = put("INSERT INTO globals (source_hash, ordinal, line, column) VALUES (?1, ?2, ?3, ?4)",
       { hash, { integer = ordinal }, { integer = place.line }, { integer = place.column } })
@@ -357,7 +375,8 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
       return false, why
     end
   end
-  -- OR REPLACE: [`internal.build.coverage.syntax_lines.executable_cached`] writes a row of its own for a source it finds none of.
+  -- OR REPLACE: [`internal.build.coverage.syntax_lines.executable_cached`] writes its own row when it finds no row
+  -- for a source.
   ok, why = put("INSERT OR REPLACE INTO executable (source_hash, lines) VALUES (?1, ?2)", { hash, text(rows.executable) })
   if not ok then
     return false, why

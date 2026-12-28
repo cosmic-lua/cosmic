@@ -7,23 +7,22 @@ local type Net = require("cosmic.net")
 local record relay_wire_fixture
   --- What a synthetic ClientHello holds.
   record HelloOptions
-    --- The host name its server_name extension carries, none when nil.
+    --- Host name for the server_name extension; omitted when nil.
     name?: string
     --- Length of the session id, 0 to 255.
     session?: integer
-    --- Cipher suites, each two bytes; 1 when nil.
+    --- Number of cipher suites, each two bytes; defaults to 1.
     suites?: integer
-    --- Extensions written after the server_name one, whole, in order.
+    --- Extensions written after the server_name extension, whole and in order.
     extra?: {string}
-    --- The server_name extension's data in place of one built from `name`.
+    --- Data for the server_name extension, used instead of data built from `name`.
     server_name?: string
-    --- Bytes the hello's body is to hold, made up with a padding extension
-    --- last; nil for no padding.
+    --- Target length of the hello body in bytes, reached by appending a padding extension; defaults to no padding.
     size?: integer
   end
 end
 
---- The bytes the hex digits of `text` spell.
+--- Returns the bytes encoded by the hex digits in `text`.
 function relay_wire_fixture.bytes(text: string): string
   return (text:gsub("%x%x", function(pair: string): string
     -- The pattern matched two hex digits, so `tonumber` reads them.
@@ -31,7 +30,7 @@ function relay_wire_fixture.bytes(text: string): string
   end))
 end
 
---- A big-endian integer of `width` bytes.
+--- Returns `value` encoded as a big-endian integer of `width` bytes.
 function relay_wire_fixture.be(value: integer, width: integer): string
   local out: mut {string} = {}
   for i = width - 1, 0, -1 do
@@ -40,19 +39,19 @@ function relay_wire_fixture.be(value: integer, width: integer): string
   return table.concat(out)
 end
 
---- One extension of `kind` holding `data`.
+--- Returns one extension of `kind` holding `data`.
 function relay_wire_fixture.extension(kind: integer, data: string): string
   return relay_wire_fixture.be(kind, 2) .. relay_wire_fixture.be(#data, 2) .. data
 end
 
---- The data of a server_name extension naming `name`.
+--- Returns the data for a server_name extension naming `name`.
 function relay_wire_fixture.server_name(name: string): string
   local be = relay_wire_fixture.be
   local entry = "\0" .. be(#name, 2) .. name
   return be(#entry, 2) .. entry
 end
 
---- A ClientHello handshake message (its four-byte header and body).
+--- Returns a ClientHello handshake message (its four-byte header and body).
 function relay_wire_fixture.hello(opts?: relay_wire_fixture.HelloOptions): string
   local be = relay_wire_fixture.be
   opts = opts or {}
@@ -86,9 +85,8 @@ function relay_wire_fixture.hello(opts?: relay_wire_fixture.HelloOptions): strin
   return "\1" .. be(#body, 3) .. body
 end
 
---- `message` as handshake records: the first holds `sizes[1]` bytes of it,
---- the next `sizes[2]`, and the last all that is left. `version` is the
---- records' legacy version, 0x0301 when nil.
+--- Returns `message` split into handshake records: the first holds `sizes[1]` bytes, the next holds `sizes[2]` bytes,
+--- and the last holds the rest. `version` sets the records' legacy version and defaults to 0x0301.
 function relay_wire_fixture.records(message: string, sizes?: {integer}, version?: integer): string
   local out: mut {string} = {}
   local at = 1
@@ -108,15 +106,14 @@ function relay_wire_fixture.records(message: string, sizes?: {integer}, version?
   return table.concat(out)
 end
 
---- A MongoDB message (OP_MSG) of `size` bytes in all, whose request id is
---- `request`: a protocol that is not TLS, whose first bytes may look like a
---- ClientHello's record.
+--- Returns a MongoDB message (OP_MSG) of `size` total bytes with request id `request`. MongoDB is not TLS, but its
+--- first bytes can look like a ClientHello record.
 function relay_wire_fixture.mongodb(size: integer, request: integer): string
   local head = string.pack("<I4I4I4I4", size, request, 0, 2013)
   return head .. ("\0"):rep(size - #head)
 end
 
---- A CONNECT request for `target`, with `headers` (whole lines, no CRLF).
+--- Returns a CONNECT request for `target` with `headers` (whole lines, no CRLF).
 function relay_wire_fixture.connect(target: string, headers?: {string}, version?: string): string
   local lines = { "CONNECT " .. target .. " " .. (version or "HTTP/1.1") }
   for _, header in ipairs(headers or {}) do
@@ -125,8 +122,8 @@ function relay_wire_fixture.connect(target: string, headers?: {string}, version?
   return table.concat(lines, "\r\n") .. "\r\n\r\n"
 end
 
---- The sixteen bytes of the IPv6 address `text`, which is in the form
---- [`internal.cosmic.relay_wire`] writes (lower case, `::` at most once).
+--- Returns the sixteen bytes of the IPv6 address `text`, in the form [`internal.cosmic.relay_wire`] writes (lower
+--- case, `::` at most once).
 function relay_wire_fixture.ipv6_bytes(text: string): string
   local function side(part: string): {integer}
     local out: mut {integer} = {}
@@ -155,14 +152,14 @@ function relay_wire_fixture.ipv6_bytes(text: string): string
   return table.concat(out)
 end
 
---- A SOCKS5 request: version 5, `command`, reserved 0, `atyp`, `address`
---- (its bytes, with a domain's length in front) and `port`.
+--- Returns a SOCKS5 request: version 5, `command`, reserved 0, `atyp`, `address` (its bytes, with a domain's length
+--- in front) and `port`.
 function relay_wire_fixture.socks_request(command: integer, atyp: integer, address: string, port: integer): string
   return "\5" .. string.char(command) .. "\0" .. string.char(atyp) .. address .. relay_wire_fixture.be(port, 2)
 end
 
---- Reads exactly `count` bytes of `conn`, failing the test where it ends
---- first.
+--- Reads and returns exactly `count` bytes from `conn`, failing the test if `conn` ends before `count` bytes are
+--- read.
 function relay_wire_fixture.read_exact(conn: Net.Conn, count: integer): string
   local out = ""
   while #out < count do

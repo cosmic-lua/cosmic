@@ -1,7 +1,5 @@
---- Children for the tests of `spawn`'s `promises`: the sandboxes to start
---- the fake built from internal/build/promises_held_child_fake.tl in, a
---- socket of the host for it to reach for, and what its case said. Test
---- support.
+--- Test support for `spawn`'s `promises` tests: runs the fake built from internal/build/promises_held_child_fake.tl
+--- in sandboxes, provides a host socket for it to connect to, and captures its output.
 
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
@@ -29,7 +27,7 @@ end
 
 local type Outcome = promises_held_child_fixture.Outcome
 
---- `program` and the case `args` it runs, as its argv.
+--- Returns an argv list starting with `program` followed by `args`.
 function promises_held_child_fixture.argv_of(program: string, args: {string}): {string}
   local argv: mut {string} = { program }
   for _, word in ipairs(args) do
@@ -38,8 +36,8 @@ function promises_held_child_fixture.argv_of(program: string, args: {string}): {
   return argv
 end
 
---- Runs the case `args` in a fake held to no promise, in a directory of `tmp`'s: its
---- output and how it ended, with the host's own pid namespace.
+--- Runs `probe` with case `args` under no promises and the host's own PID namespace, capturing output in `tmp`.
+--- Returns its output and how it ended.
 function promises_held_child_fixture.under(tmp: string, probe: string, args: {string}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
@@ -51,10 +49,9 @@ function promises_held_child_fixture.under(tmp: string, probe: string, args: {st
   return { code = status.code, signal = status.signal, said = got or "" }
 end
 
---- Runs the case `args` in a fake started with `sandbox` (its `promises`
---- among them): its output and how it ended. Skips the test where the
---- start is refused, as the kernel gives no sandbox of that kind, which
---- only the start can tell.
+--- Runs the case `args` in a fake started with `sandbox` (including its `promises`) and returns its output and how it
+--- ended. Skips the test if starting the fake is refused, because the kernel provides no sandbox of that kind and
+--- only starting it can tell.
 function promises_held_child_fixture.in_sandbox(tmp: string, probe: string, sandbox: raw_process.Sandbox, args: {string},
                                                 fds?: {integer:integer}): Outcome
   local path = tmp .. "/said"
@@ -71,17 +68,16 @@ function promises_held_child_fixture.in_sandbox(tmp: string, probe: string, sand
   return { code = status.code, signal = status.signal, said = got or "" }
 end
 
---- A start that is isolated and held to `grants`: a root of its own that
---- shows the fake alone, and Landlock's ruleset over it, in a network
---- namespace of its own where `offline`.
+--- Returns an isolated sandbox held to `grants`: its own root showing only the fake, with a Landlock ruleset over it,
+--- and its own network namespace if `offline` is true.
 function promises_held_child_fixture.rooted(probe: string, offline: boolean): raw_process.Sandbox
   return { offline = offline, promises = {},
     unveil = root_fixture.of{ reads = { probe, "/proc", "/dev/null" }, bare = true },
     grants = { { path = probe, access = "rx" } } }
 end
 
---- `rooted`, whose root shows a /tmp of its own of a mebibyte, and each of
---- `shown`, files or directories of the host, at their own names.
+--- Returns a sandbox like `rooted`, whose root shows its own /tmp of a mebibyte and each host file or directory in
+--- `shown` at its own name.
 function promises_held_child_fixture.rooted_with(probe: string, shown: {string}): raw_process.Sandbox
   local reads: mut {string} = { probe, "/proc", "/dev/null" }
   for _, path in ipairs(shown) do
@@ -90,22 +86,20 @@ function promises_held_child_fixture.rooted_with(probe: string, shown: {string})
   return { ...promises_held_child_fixture.rooted(probe, true), unveil = root_fixture.of{ reads = reads } }
 end
 
---- A socket file of the host, made in a directory of `tmp`'s that holds
---- nothing else: its path and its listener, which stays open.
+--- Creates a host socket file in an otherwise empty directory under `tmp` and returns its path and open listener.
 function promises_held_child_fixture.host_socket(tmp: string): promises_held_child_fixture.Socket
   assert(Fs.mkdirs(tmp .. "/socks"))
   local path = tmp .. "/socks/host.sock"
   return { path = path, listener = assert(Net.listen(Net.unix(path), { timeout_ns = 1000000000 })) }
 end
 
---- Whether `said` is the filter's refusal of the socket call, which a
---- connect that reached the kernel is not.
+--- Returns true if `said` is the filter's refusal of the socket call, which a connect that reached the kernel is not.
 function promises_held_child_fixture.refused(said: string): boolean
   return said:find("not permitted", 1, true) ~= nil
 end
 
---- [`rooted_with`], as a start that promises `nest` makes it: no Landlock
---- ruleset holds it, so its root alone does.
+--- Returns a sandbox like [`rooted_with`] for a start that promises `nest`: no Landlock ruleset restricts it, so only
+--- its root does.
 function promises_held_child_fixture.nesting(probe: string, shown: {string}): raw_process.Sandbox
   return { ...promises_held_child_fixture.rooted_with(probe, shown), grants = nil, promises = { "nest" } }
 end

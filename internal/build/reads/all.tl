@@ -1,9 +1,10 @@
---- A module that requires this one declares that it reads any text of the store (sources, stubs, docs, places, links and the rest), so a test importing it is given the full store, not the pure one.
+--- A module that requires this module declares that it reads any text in the store (sources, stubs, docs, places,
+--- links and the rest), so a test importing it receives the full store instead of the pure store.
 ---
---- A test's pure store ([`internal.build.closure_store`]) keeps the text its closure's modules declare they read, found by which of
---- these modules the closure holds: the declaration is an import, so the key follows the importers with no run of them.
---- A query of text no module of the closure declares fails in the pure store. The vocabulary is
---- [`internal.build.code_walk`]'s `markers`.
+--- A test's pure store ([`internal.build.closure_store`]) keeps the text that modules in the test's closure declare
+--- they read, based on which of these modules the closure imports. Because the declaration is an import, the key
+--- follows importers without running them. Querying text that no module in the closure declares fails in the pure
+--- store. The vocabulary is [`internal.build.code_walk`]'s `markers`.
 ---
 --- @public
 local record reads

@@ -1,57 +1,42 @@
---- The compiles and parses every checkout shares: a SQLite database
---- under the cosmic cache directory, beside the `compiled` table and the
---- parse tables each checkout keeps in `build.db`. The file is
---- `build/cache.db` in [`Fs.cache_dir`]'s `$XDG_CACHE_HOME/cosmic`
---- (`~/.cache/cosmic`) by default, or the absolute path
---- `COSMIC_BUILD_CACHE` names; `0` turns the cache off. A module's key
---- ([`internal.build.importer`]'s) names no path: it covers the module's import
---- graph by name and content, and the compiler's identity. So a compile
---- one checkout made stands in another of the same content, and a fresh
---- worktree compiles only what no sibling has compiled already.
+--- Shared compiles and parses across checkouts, stored in a SQLite database under the cosmic cache directory beside
+--- the `compiled` table and parse tables each checkout keeps in `build.db`. By default the file is `build/cache.db`
+--- in [`Fs.cache_dir`]'s `$XDG_CACHE_HOME/cosmic` (`~/.cache/cosmic`). Set `COSMIC_BUILD_CACHE` to an absolute path
+--- to move it, or to `0` to turn the cache off. A module's key ([`internal.build.importer`]) names no path; it covers
+--- the module's import graph by name and content, and the compiler's identity. A compile from one checkout therefore
+--- applies to another with the same content, and a fresh worktree compiles only what no sibling has already compiled.
 ---
---- A row is keyed by more than the local key (`key`): also by what else
---- decides whether a compile is accepted, which a checkout's own cache
---- leaves out. That is whether the tree is cosmic's own
---- (lang.syntax_contracts runs only there) and whether the module was
---- extracted from a doc, so a row never stands where a compile of the
---- module here would refuse it. The file the module is read from is in
---- the local key already. A compile refused and kept only for the run
---- that made it (an unjudged run's, `seen = -1`) is never shared.
+--- A row's key includes the local key (`key`) plus the extra conditions that decide whether a compile is accepted,
+--- which a checkout's own cache omits: whether the tree is cosmic's own (lang.syntax_contracts runs only there) and
+--- whether the module was extracted from a doc. Because of this, a cached row is never reused where a local compile
+--- would refuse it. The file the module is read from is already in the local key. A refused compile kept only for the
+--- run that made it (an unjudged run, `seen = -1`) is never shared.
 ---
---- A row holds what a local compile writes: the Lua, the bytecode and
---- the record-field uses its checker found (`typed_refs`), so a
---- projection built from shared rows is the one a compile would have
---- made. It also holds a digest of the three. A row that does not decode
---- to what its digest says is a miss, and is deleted.
+--- A compile row holds what a local compile writes: the Lua, the bytecode, and the record-field uses its checker
+--- found (`typed_refs`), so a projection built from shared rows matches what a local compile would produce. Each row
+--- also stores a digest of those three values. A row whose decoded contents do not match its digest is treated as a
+--- miss and deleted.
 ---
---- A parse is shared the same way, a row per source: what one parse of
---- it wrote in every table [`internal.build.derivation`] fills from a parse, keyed
---- by the analyzer that parsed it ([`importer.analyzer_identity`]), the
---- source's hash, and whether its docs' lines are mapped to a file it
---- was generated from ([`internal.build.syntax_derivation`]'s `origin_lines`), with a digest of
---- the lot. [`internal.build.importer`]'s `derive` says when a row stands in for a
---- parse.
+--- Parses are shared the same way, with one row per source holding what a parse writes to every table filled by
+--- [`internal.build.derivation`]. Each row is keyed by the analyzer that parsed it ([`importer.analyzer_identity`]),
+--- the source's hash, and whether its doc lines are mapped to a file it was generated from (`origin_lines` in
+--- [`internal.build.syntax_derivation`]), along with a digest of the row. `derive` in [`internal.build.importer`]
+--- decides when a cached row stands in for a parse.
 ---
---- A static file's gzip and zstd ([`internal.build.writer`]'s `compressed`) are
---- shared too, a row per file by its path, SHA-256, the rules that chose
---- them and the core that compressed them, with a digest of the lot: a
---- write takes a pair its checkout lacks and offers each it makes, in a
---- short transaction of its own as the projection's payload is filled.
+--- A static file's gzip and zstd outputs (`compressed` in [`internal.build.writer`]) are shared too. Each row is
+--- keyed by the file's path, SHA-256, the rules that chose the compression, and the core that compressed it, along
+--- with a digest of the row. As the projection's payload is filled, a write reads any pair its checkout lacks and
+--- stores each pair it produces in its own short transaction.
 ---
---- A row's bytecode runs (a build of cosmic's own tree carries the
---- `build.*` modules' in its tool), so whoever can write the file
---- can run code as every user of it. The file and its directory are held
---- to what [`Fs.cache_dir`] holds its directories to, wherever the file
---- is: owned by this user, and writable by no one else.
+--- A row's bytecode is executed (a build of cosmic's own tree carries the bytecode of `build.*` modules in its tool),
+--- so anyone who can write the cache file can run code as every user of it. Wherever the file lives, both the file
+--- and its directory must meet the same rules [`Fs.cache_dir`] enforces: owned by the current user and not writable
+--- by anyone else.
 ---
---- Many builds share the file at once. It is in WAL mode, so a reader
---- never waits on a writer. A build reads a row at a time and writes
---- what it compiled and parsed in one short transaction as its compile
---- ends; two writers of one key write the same bytes. The file is
---- bounded: a row no build has used for `kept_ns` goes, and past
---- `kept_bytes`, the least lately used of any table go first. A
---- cache that cannot be opened, read or written is reported once and
---- done without: it never fails a build.
+--- Many builds share the file at once. It uses WAL mode, so readers never wait on writers. A build reads one row at a
+--- time and writes what it compiled and parsed in one short transaction when compiling ends; two writers for the same
+--- key write the same bytes. The cache is bounded: rows unused for `kept_ns` are removed, and past `kept_bytes`, the
+--- least recently used rows across all tables are removed first. If the cache cannot be opened, read, or written,
+--- cosmic reports the error once and continues without it; cache errors never fail a build.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -88,8 +73,8 @@ local record shared_compiles
     stale: {Markers.Spot}
   end
 
-  --- What a parse is shared under: the analyzer that made it, the
-  --- source's hash, and whether its docs' lines are mapped.
+  --- The key a parse is shared under: the analyzer that made it, the source's hash, and whether its doc lines are
+  --- mapped.
   record ParseKey
     analyzer: string
     source_hash: string
@@ -105,31 +90,28 @@ local record shared_compiles
   --- What a build owes the cache when its compile ends.
   record Owed
     kept: mut {Kept}
-    --- Keys the build took a compile from, which stay the longer for it.
+    --- Keys of cached compiles the build used, which stay in the cache longer as a result.
     used: mut {string}
-    --- Parses made here, none when nil.
+    --- Parses produced by this build; nil if there are none.
     parses?: mut {Parsed}
-    --- Parses the build took, which stay the longer for it; none when nil.
+    --- Keys of cached parses the build used, which stay in the cache longer as a result; nil if there are none.
     parses_used?: mut {ParseKey}
   end
 end
 
---- The variable that moves the cache, or turns it off with `0`.
+--- Environment variable that sets the cache path, or disables the cache when set to `0`.
 local variable <const>: Env.Name = "COSMIC_BUILD_CACHE"
 
---- How many bytes of compiles the cache keeps: some twenty whole
---- states of cosmic's own tree.
+--- Maximum size of cached compiles in bytes: about twenty whole states of cosmic's own tree.
 local kept_bytes <const> = 256 * 1024 * 1024
 
---- How long a row no build uses is kept.
+--- Duration an unused row is kept.
 local kept_ns <const> = shared_sqlite.KEPT_NS
 
---- The table rows are in, named by the format's version, which any
---- change to the table's shape or to what a row holds bumps. A later
---- format keeps a table of its own, so a binary of it sharing the file
---- never empties this one's; an earlier format's table is dropped
---- (`prepare`): only an older binary reads it, and this one's rows stand
---- in for it.
+--- Table names versioned by format. Any change to a table's schema or row contents bumps the version. A newer format
+--- uses its own table, so a newer binary sharing the cache file never clears the current format's table. `prepare`
+--- drops tables from earlier formats, because only an older binary reads them and the current format's rows replace
+--- them.
 local compiled <const> = cache_formats.compiled
 local parsed <const> = cache_formats.parsed
 local compressed <const> = cache_formats.compressed
@@ -141,21 +123,20 @@ local function text(value: string): Sqlite.Value
   return { text = value }
 end
 
---- Where the cache is: `COSMIC_BUILD_CACHE` when it names a path, else `cache.db` in `Fs.cache_dir("build")`
+--- Returns the cache path: `COSMIC_BUILD_CACHE` if it names a path, otherwise `cache.db` in `Fs.cache_dir("build")`
 --- ([`shared_sqlite.location`]).
 local function location(environment?: {string:string}): string?, string
   return shared_sqlite.location(variable, "build", "cache.db", environment)
 end
 
---- The key a compile is shared under: the module's own key
---- (`importer.Module.key`), what else decides whether the compile is
---- accepted (`own_tree`, `generated`), and the format's table (`format`,
---- this one's by default).
---- The file the module is read from is no salt here: the module's own
---- key holds it already (internal.build.plans' `dependency_keys`), so a
---- compile is never taken across a moved file. That key holds of a module it
---- requires what it names there ([`internal.build.compile_reads`]), so a
---- compile is taken across an edit to anything else of one.
+--- Returns the shared cache key for a compile from the module's own key (`importer.Module.key`), the extra acceptance
+--- flags (`own_tree`, `generated`), and the format table (`format`, defaulting to the current format).
+---
+--- The file the module is read from is not added separately here because the module's own key already includes it
+--- (`dependency_keys` in internal.build.plans), so a cached compile is never reused after a file moves. For each
+--- required module, that key includes only the names this module references from it
+--- ([`internal.build.compile_reads`]), so a cached compile is still reused when anything else in a required module
+--- changes.
 function shared_compiles.key(key: string, own_tree: boolean, generated?: boolean,
                              format?: string): string
   return Hash.hex_sha256((format or compiled) .. "\n" .. key .. "\n" ..
@@ -165,10 +146,11 @@ end
 
 local schema <const> = cache_formats.compiles
 
---- The record-field uses, a line each: module, member and line, by tabs, led for a checked compile by the line `#checks`
---- and the counts of the fact wraps and of the parameter checks it wrote. The line is part of what the row's digest is
---- of; a row without it is a compile of 0 checks. A line `#stale` for each stale marker comes next: stage, code, line and
---- count, without the file, which a compile's key holds.
+--- Encodes the record-field uses, check counts, and stale markers into tab-separated lines. If `fact_wraps` or
+--- `parameter_checks` is greater than 0, the first line is `#checks` followed by those two counts; this line is
+--- included in the row's digest, and its absence means 0 checks. Next comes a `#stale` line for each stale marker
+--- with its stage, code, line, and count (omitting the file, which is already in the compile's key). Finally come the
+--- record-field uses, one per line with module, member, and line.
 local function packed(references: {SyntaxReceivers.Reference}, fact_wraps: integer, parameter_checks: integer,
                       stale: {Markers.Spot}): string
   local out: mut {string} = {}
@@ -185,13 +167,13 @@ local function packed(references: {SyntaxReceivers.Reference}, fact_wraps: integ
   return table.concat(out)
 end
 
---- The counts `packed` led `refs` by: the fact wraps and the parameter checks, 0 and 0 for none.
+--- Returns the fact-wrap and parameter-check counts encoded by `packed` at the start of `refs`, or 0 and 0 if absent.
 local function checks_of(refs: string): integer, integer
   local wraps_text, checks_text = refs:match("^#checks\t(%d+)\t(%d+)\n")
   return math.tointeger(tonumber(wraps_text or "0")) or 0, math.tointeger(tonumber(checks_text or "0")) or 0
 end
 
---- The stale markers of the module read from `file` that `packed` wrote in `refs`.
+--- Returns the stale markers that `packed` encoded in `refs`, attaching `file` to each marker.
 local function stale_of(refs: string, file: string): {Markers.Spot}
   local out: mut {Markers.Spot} = {}
   for stage, code, line, count in refs:gmatch("#stale\t([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\n") do
@@ -201,7 +183,7 @@ local function stale_of(refs: string, file: string): {Markers.Spot}
   return out
 end
 
---- The uses `packed` wrote: nil for what `packed` never writes.
+--- Returns the record-field uses encoded by `packed` in `refs`, or nil if `refs` is not valid `packed` output.
 local function unpacked(refs: string): {SyntaxReceivers.Reference}?
   local out: mut {SyntaxReceivers.Reference} = {}
   local uses = refs:gsub("^#checks\t%d+\t%d+\n", "", 1):gsub("#stale\t[^\t\n]*\t[^\t\n]*\t%d+\t%d+\n", "")
@@ -216,13 +198,13 @@ local function unpacked(refs: string): {SyntaxReceivers.Reference}?
   return out
 end
 
---- What a row's digest is of: its Lua, bytecode and packed uses, each
---- but the last led by its length, so no two rows' parts run together.
+--- Returns a compile row's digest over `lua`, `bytecode`, and `refs`, prefixing all but the last with its length so
+--- parts cannot run together.
 local function digest_of(lua: string, bytecode: string, refs: string): string
   return Hash.hex_sha256(tostring(#lua) .. "\n" .. lua .. tostring(#bytecode) .. "\n" .. bytecode .. refs)
 end
 
---- The names a parse requires, a line each.
+--- Encodes the required module names of a parse, one per line.
 local function packed_requires(names: {string}): string
   local out: mut {string} = {}
   for _, name in ipairs(names) do
@@ -231,7 +213,7 @@ local function packed_requires(names: {string}): string
   return table.concat(out)
 end
 
---- [`packed_requires`] undone: nil for what it never writes.
+--- Decodes `requires` written by [`packed_requires`], or returns nil if `requires` is malformed.
 local function unpacked_requires(requires: string): {string}?
   local out: mut {string} = {}
   local rest = requires:gsub("([^\n]+)\n", function(name: string): string
@@ -242,18 +224,18 @@ local function unpacked_requires(requires: string): {string}?
   return out
 end
 
---- What a parse row's digest is of: its key, its packed requires and
---- its rows, each but the last led by its length.
+--- Returns a parse row's digest over `key`, its packed `requires`, and `rows`, prefixing all but the last with its
+--- length.
 local function parse_digest(key: shared_compiles.ParseKey, requires: string,
                             rows: string): string
   return Hash.hex_sha256(tostring(#key.analyzer) .. "\n" .. key.analyzer .. key.source_hash .. "\n" ..
       (if key.mapped then "mapped" else "own" end) .. "\n" .. tostring(#requires) .. "\n" .. requires .. rows)
 end
 
---- Whether `path` is `kind` (a "dir" or a "file"), this user's and
---- writable by no one else, as [`Fs.cache_dir`] holds its directories.
---- A file is taken as it is, never through a link: SQLite writes its
---- log beside where a link leads, which the directory checked is not.
+--- Returns true if `path` has type `kind` ("dir" or "file"), is owned by the current user, and is not writable by
+--- anyone else (the same rules [`Fs.cache_dir`] enforces). Returns false and an error message otherwise. A file is
+--- not followed through a symlink, because SQLite writes its log beside the symlink target, which is not the
+--- directory that was checked.
 local function private(path: string, kind: sys.Kind): boolean, string
   local look = if kind == "file" then sys.lstat else sys.stat end
   local st, trouble = look(path)
@@ -267,9 +249,8 @@ local function private(path: string, kind: sys.Kind): boolean, string
   return true, ""
 end
 
---- Makes each format's table when the file has none yet, and drops any
---- earlier format's table of either kind, in one transaction. A file
---- that has them all is only read.
+--- Creates each current format's table if missing and drops any table from an earlier format, all in one transaction.
+--- If no changes are needed, the database is only read.
 local function prepare(db: Sqlite.Handle): boolean, string
   local rows, trouble = db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND " ..
@@ -303,11 +284,10 @@ local function prepare(db: Sqlite.Handle): boolean, string
   end)
 end
 
---- Opens the cache at `path`, making it and its directory when missing.
---- The directory is made 0700 and the file 0600, the file before SQLite
---- opens it, so no build ever meets either wider. Both must be private
---- (`private`), one that already exists included. It is opened in
---- write-ahead mode ([`shared_sqlite.open`]).
+--- Opens the cache at `path` in write-ahead mode ([`shared_sqlite.open`]), creating the file and its directory if
+--- missing. The directory is created with mode 0700 and the file with mode 0600 before SQLite opens it, so neither is
+--- ever visible with wider permissions. Both the file and its directory must pass `private`, including when they
+--- already exist.
 function shared_compiles.open(path: string): shared_compiles.Cache?, string
   local dir = Fs.dirname(path)
   local made, made_trouble = Fs.mkdirs(Fs.dirname(dir))
@@ -315,8 +295,8 @@ function shared_compiles.open(path: string): shared_compiles.Cache?, string
   local _, _, _ = sys.mkdir(dir, 0x1c0)
   local dir_held, dir_trouble = private(dir, "dir")
   if not dir_held then return nil, dir_trouble end
-  -- Made here, whoever else is making it: O_EXCL takes no link, and a
-  -- file already there is held below.
+  -- Create the file here even if another process is also creating it. O_EXCL does not follow a symlink, and a file
+  -- that already exists is checked below.
   local fd, create_trouble, number = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180)
   if fd ~= nil then
     local _, _ = sys.close(fd)
@@ -334,26 +314,23 @@ function shared_compiles.close(cache: shared_compiles.Cache)
   local _, _ = cache.db:close()
 end
 
---- The bytes of column `index` of `row` when it holds text or a blob,
---- else nil: a damaged row can hold any type, and is a miss, not a
---- failure.
+--- Returns the bytes of column `index` of `row` if it holds text or a blob, or nil otherwise. A damaged row can hold
+--- any type, and is a miss, not a failure.
 local function bytes_at(row: Sqlite.Row, index: integer): string?
   local kind = row:kind(index)
   if kind == "blob" or kind == "text" then return row:bytes(index) end
   return nil
 end
 
---- The text of column `index` of `row`, or nil when it holds another
---- type.
+--- Returns the text of column `index` of `row`, or nil if it holds another type.
 local function text_at(row: Sqlite.Row, index: integer): string?
   if row:kind(index) == "text" then return row:text(index) end
   return nil
 end
 
---- The compile kept under the shared `key`, of the module read from `file`, or nil, and why when the
---- cache could not be read. A row that does not decode to what its digest
---- says -- damaged, or written by something else -- is a miss, and is
---- deleted, so a compile made here takes its place.
+--- Returns the compile kept under the shared `key` for the module read from `file`, or nil on a miss. Returns nil and
+--- an error message if the cache cannot be read. A row that does not decode to what its digest says (damaged, or
+--- written by something else) is a miss and is deleted so a compile made here takes its place.
 function shared_compiles.look(cache: shared_compiles.Cache, key: string,
                               file: string): importer.Shared.Compile?, string
   local rows, trouble = cache.db:rows(
@@ -367,7 +344,7 @@ function shared_compiles.look(cache: shared_compiles.Cache, key: string,
     local inflated, _ = Compress.decode("raw", packed_part)
     return inflated
   end
-  -- Each part is read only when the ones before it were found.
+  -- Each part is read only if the parts before it were found.
   local lua_text = inflated_part(1)
   local bytecode_text = if lua_text ~= nil then inflated_part(2) else nil end
   local refs_text = if bytecode_text ~= nil then inflated_part(3) else nil end
@@ -380,9 +357,8 @@ function shared_compiles.look(cache: shared_compiles.Cache, key: string,
   local stored = text_at(row, 4)
   if references == nil or lua_text == nil or bytecode_text == nil or refs_text == nil or
       stored ~= digest_of(lua_text, bytecode_text, refs_text) then
-    -- Only the row read, by its digest: a good one a build writes under
-    -- the key meanwhile stays. Best effort: a busy file leaves it for the
-    -- next build that looks, and the cache stays on.
+    -- Delete only the row that was read, matching by its digest, so a good row written under the key meanwhile stays.
+    -- This is best effort: a busy file leaves the row for the next build that looks, and the cache stays on.
     local _, _ = cache.db:run(
       "DELETE FROM " .. compiled .. " WHERE key = ?1 AND digest IS ?2",
       { text(key), if stored ~= nil then text(stored) else {} end })
@@ -392,17 +368,16 @@ function shared_compiles.look(cache: shared_compiles.Cache, key: string,
     parameter_checks = parameter_checks, stale = stale_of(refs_text, file) }, ""
 end
 
---- Whether a compile is kept under the shared `key`, its row not read:
---- false where there is none or the cache cannot be read, so a build that
---- asks before it compiles compiles.
+--- Returns true if a compile is kept under the shared `key`, without reading its row. Returns false if no compile is
+--- kept or the cache cannot be read, so a build that asks before it compiles still compiles.
 local function known(cache: shared_compiles.Cache, key: string): boolean
   local rows, _ = cache.db:rows("SELECT 1 FROM " .. compiled .. " WHERE key = ?1", { text(key) })
   return rows ~= nil and rows[1] ~= nil
 end
 
---- The parse kept under `key`, or nil, and why when the cache could not
---- be read. A row that does not decode to what its digest says is a miss,
---- and is deleted, as `look` deletes a compile's.
+--- Returns the parse kept under `key`, or nil on a miss. Returns nil and an error message if the cache cannot be
+--- read. A row that does not decode to what its digest says is a miss and is deleted, as `look` deletes a compile
+--- row.
 function shared_compiles.look_parse(cache: shared_compiles.Cache,
                                     key: shared_compiles.ParseKey): importer.Shared.Parse?, string
   local where: mut {Sqlite.Value} = { text(key.analyzer), text(key.source_hash),
@@ -433,11 +408,10 @@ function shared_compiles.look_parse(cache: shared_compiles.Cache,
   return { requires = names, rows = inflated }, ""
 end
 
---- Drops what the cache no longer keeps, at `now_ns`: rows of any
---- table unused for thirty days, then, of all at once, the least
---- lately used past `bound_bytes`. The rows' sizes are read only where the
---- file's pages in use pass the bound, since a row takes at least its size of them:
---- reading each walks past the row's blobs, some 0.4 s of a cache of 60 MB.
+--- Drops expired and excess rows from the cache at `now_ns`: first rows in any table unused for thirty days, then the
+--- least recently used rows across all tables past `bound_bytes`. Row sizes are read only if the file's pages in use
+--- exceed `bound_bytes`, because a row takes at least its own size in used pages. Reading each row's size walks past
+--- its blobs, taking about 0.4 s for a 60 MB cache.
 local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): boolean, string
   for _, name in ipairs({ compiled, parsed, compressed }) do
     local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",
@@ -464,8 +438,8 @@ local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): 
   return true, ""
 end
 
---- What a row of the static files' table ([`cache_formats.compressed`]) holds, as [`internal.build.writer`] keeps it: the
---- key, and the gzip and zstd, nil where one is not worth keeping.
+--- Returns the digest of a row in the static files table ([`cache_formats.compressed`]) as [`internal.build.writer`]
+--- keeps it: the key, and the gzip and zstd values, each nil if it is not worth keeping.
 local function compressed_digest(row: importer.Shared.Compressed): string
   local function part(value?: string): string
     if value == nil then return "-\n" end
@@ -475,9 +449,10 @@ local function compressed_digest(row: importer.Shared.Compressed): string
       part(row.gzip) .. part(row.zstd))
 end
 
---- The gzip and zstd another checkout kept of the static file `key` names (its path, SHA-256, rules and core, with
---- `gzip` and `zstd` unread), or nil and "" where none is kept or the row does not hold what its digest says, which is
---- deleted; nil and why where the cache cannot be read.
+--- Returns the gzip and zstd that another checkout kept for the static file named by `key` (using its path, SHA-256,
+--- rules and core; `gzip` and `zstd` on `key` are unread). Returns nil and "" if no row is kept, or if the row does
+--- not match its digest (in which case the row is deleted). Returns nil and an error message if the cache cannot be
+--- read.
 function shared_compiles.look_compressed(cache: shared_compiles.Cache, key: importer.Shared.Compressed):
     importer.Shared.Compressed?, string
   local where: {Sqlite.Value} = { text(key.path), text(key.sha256), text(key.rules), text(key.core) }
@@ -498,9 +473,9 @@ function shared_compiles.look_compressed(cache: shared_compiles.Cache, key: impo
   return found, ""
 end
 
---- Keeps `made` (each a static file's gzip and zstd, made here) where no row holds its key yet, and makes each of
---- `used` (taken from the cache) the latest, at `now_ns`, in one transaction; then drops what is no longer kept
---- ([`evict`]) under `bound_bytes` (256 MB by default) where anything was written.
+--- Stores each entry in `made` (a static file's gzip and zstd made here) if no row holds its key yet, and marks each
+--- entry in `used` (taken from the cache) as most recently used at `now_ns`, all in one transaction. If anything was
+--- written, drops expired and excess rows ([`evict`]) under `bound_bytes` (256 MB by default).
 function shared_compiles.keep_compressed(cache: shared_compiles.Cache, made: {importer.Shared.Compressed},
                                          used: {importer.Shared.Compressed}, now_ns: integer,
                                          bound_bytes?: integer): boolean, string
@@ -530,12 +505,10 @@ function shared_compiles.keep_compressed(cache: shared_compiles.Cache, made: {im
   end)
 end
 
---- Writes what a build owes the cache, at `now_ns`, in one transaction:
---- each compile kept where no row holds its key yet, each parse kept
---- over any row of its key, each row used made the latest, and, when
---- anything was written, what is no longer kept dropped (`evict`),
---- bounded by `bound_bytes` (by default 256 MB). A parse replaces its
---- key's row, since it was made here for want of one that reads whole.
+--- Writes what a build owes the cache at `now_ns` in one transaction. It stores each compile if no row holds its key
+--- yet, stores each parse over any existing row for its key, and marks each used row as most recently used. If
+--- anything was written, it drops expired and excess rows (`evict`) under `bound_bytes` (256 MB by default). A parse
+--- replaces its key's row because it was made here when no row could be read whole.
 function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compiles.Owed,
                                 now_ns: integer, bound_bytes?: integer): boolean, string
   local parses = owed.parses or {}
@@ -593,15 +566,16 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
   end)
 end
 
---- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 450 MB measured, of a cold
---- `cosmic check .` in two copies; one that parses, 200 MB. A host is given no more copies than it has memory for
---- ([`fanout.copies`]).
+--- Peak memory of a copy that compiles cosmic's own tree, with room to spare: 450 MB measured for a cold
+--- `cosmic check .` in two copies, and 200 MB for a copy that parses. A host runs no more copies than it has memory
+--- for ([`fanout.copies`]).
 local copy_bytes <const> = 768 * 1024 * 1024
 
---- A size no copy's file reaches: nothing is evicted from one.
+--- A size no copy's file reaches, so nothing is evicted from it.
 local unbounded <const> = 1 << 40
 
---- Says that `late` copies of the process were ended while `doing` their share, which the build then does itself.
+--- Logs that `late` copies of the process were ended while `doing` their share, and that the build does that work
+--- itself.
 local function said_late(late: integer, doing: string)
   if late == 0 then return end
   log:complain("build: " .. plural.count(late, "copy", "copies") .. " of the process still " .. doing ..
@@ -609,16 +583,18 @@ local function said_late(late: integer, doing: string)
       (if late == 1 then "was" else "were" end) .. " ended; the build does that work itself")
 end
 
---- Compiles `due` in copies of this process ([`internal.build.compile_fanout`]), `make` the compile of one module, `own_tree`
---- as a shared compile is keyed by: what [`importer.Shared`]'s `fan` returns. A compile of a module is a function of
---- the tree a build has read and of that module alone, and a build makes them one after another in one process: 1200
---- of them take 53 s of a cold boot on a four-core host. Each copy holds the tree as the process read it, compiles
---- every n-th module, keeps what it made in a file of its own in this module's form, and ends. `look` reads a
---- module's compile from the file of the copy that made it.
+--- Compiles `due` in copies of this process ([`internal.build.compile_fanout`]). `make` compiles one module, and
+--- `own_tree` sets how a shared compile is keyed. Returns what [`importer.Shared`]'s `fan` returns, or nil if no copy
+--- is started (too few modules, or one processor).
 ---
---- Nothing a copy does reaches the build but its file. A compile a copy could not make is not kept, and one of a
---- copy that ended badly is not read: the build makes each again itself, and says what the checker said, once. So this
---- only saves time. Nil where no copy is made: too few modules, or one processor.
+--- A module's compile depends only on the tree the build has read and that module. In one process, a build compiles
+--- modules one after another: 1200 modules take 53 s of a cold boot on a four-core host. Each copy holds the tree as
+--- the process read it, compiles every n-th module, writes its results to its own file in this module's format, and
+--- exits. `look` reads a module's compile from the file of the copy that made it.
+---
+--- Nothing a copy does reaches the build except its file. A compile that a copy could not make is not kept, and any
+--- compile from a copy that exited badly is not read. The build compiles each of those itself and reports the
+--- checker's output once, so fanning out only saves time.
 local function fan(due: {importer.Module}, own_tree: boolean,
                    make: function(m: importer.Module, rest: {string:boolean}): importer.Shared.Compile?,
                    watch?: function()): importer.Shared.Fanned?
@@ -635,7 +611,7 @@ local function fan(due: {importer.Module}, own_tree: boolean,
   local ran = fanout.run(copies, function(copy: integer)
     local cache = assert(shared_compiles.open(path_of(copy)))
     local kept: mut {shared_compiles.Kept} = {}
-    -- What this copy has yet to make, which `make` is told so that it forgets the rest.
+    -- Modules this copy still has to compile, passed to `make` so it forgets the rest.
     local rest: mut {string:boolean} = {}
     for index = copy, #due, copies do
       rest[assert(due[index], "an index within the list is a module").path] = true
@@ -683,14 +659,14 @@ local function fan(due: {importer.Module}, own_tree: boolean,
   }
 end
 
---- The analyzer a copy's parses are kept under in its own file: no analyzer's name, since the file is read by the build
---- that made the copy and by nothing else.
+--- The analyzer name under which a copy stores parses in its own file. It is not a real analyzer name because only
+--- the build that started the copy reads the file.
 local copy_analyzer <const> = "a copy of the build"
 
---- Parses `count` sources in copies of this process, as `fan` compiles modules in them: what [`importer.Shared`]'s
---- [`fan_parses`] returns. Each copy keeps the parses its call of `make` returns in a file of its own, as a shared
---- parse is kept, and `look` reads a source's from whichever copy made it. Nil where no copy is made. A copy that
---- parses holds less than one that compiles, and is counted against the host's memory as that one is.
+--- Parses `count` sources in copies of this process, as `fan` compiles modules. Returns what [`importer.Shared`]'s
+--- [`fan_parses`] returns, or nil if no copy is started. Each copy writes the parses that `make` returns to its own
+--- file in the shared-parse format, and `look` reads each source's parse from the copy that made it. A copy that
+--- parses uses less memory than a copy that compiles, but is counted against the host's memory in the same way.
 local function fan_parses(count: integer,
                           make: function(copy: integer, copies: integer): {importer.Shared.ParseMade}):
     importer.Shared.ParsesFanned?
@@ -741,13 +717,13 @@ end
 --- The cache a build holds open, which a failure closes and drops.
 local record Opened
   mut cache: shared_compiles.Cache?
-  --- Whether it was dropped as broken: a cache dropped during a build is not opened again for its write.
+  --- True if the cache was dropped as broken. A cache dropped during a build is not opened again for its write.
   mut dropped?: boolean
 end
 
---- The static files' compressions of the cache at `path`, opened for one write of a projection, or nil where it cannot
---- be opened (reported, and the write compresses what its own checkout lacks). A later failure to read or write it is
---- reported once, and the write goes on without it.
+--- Opens the static-file compression cache at `path` for one projection write. Returns nil if the cache cannot be
+--- opened, reports the error, and the write compresses what its own checkout lacks. Any later read or write failure
+--- is reported once, and the write continues without the cache.
 local function statics_at(path?: string): importer.Shared.Statics?
   if path == nil then return nil end
   local opened, trouble = shared_compiles.open(path)
@@ -798,10 +774,9 @@ local function statics_at(path?: string): importer.Shared.Statics?
   }
 end
 
---- The shared cache for one build, as [`importer.derive`] and
---- [`importer.compile`] take it, or nil where there is none: turned off,
---- or not to be opened. That is reported once, as is any later failure
---- to read or write it, and the build goes on without the cache.
+--- Opens and returns the shared cache for one build, as [`importer.derive`] and [`importer.compile`] expect. Returns
+--- nil if the cache is turned off or cannot be opened. An open failure is reported once, as is any later read or
+--- write failure, and the build continues without the cache.
 function shared_compiles.for_build(environment?: {string:string}): importer.Shared?
   local path, trouble = location(environment)
   local open: Opened = { cache = nil }

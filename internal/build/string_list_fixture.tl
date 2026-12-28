@@ -3,8 +3,7 @@
 local record string_list_fixture
 end
 
---- Whether `got` and `want` hold the same strings in the same order.
---- `got` is the list under test. Returns whether they are equal.
+--- Returns true if `got` (the list under test) and `want` hold the same strings in the same order.
 function string_list_fixture.same(got: {string}, want: {string}): boolean
   if #got ~= #want then return false end
   for i = 1, #want do
@@ -13,7 +12,7 @@ function string_list_fixture.same(got: {string}, want: {string}): boolean
   return true
 end
 
---- Checks that `got` and `want` hold the same strings in the same order, saying both where they do not.
+--- Checks that `got` and `want` hold the same strings in the same order, showing both if they do not.
 function string_list_fixture.check_same(got: {string}, want: {string})
   local a, b = table.concat(got, "\n"), table.concat(want, "\n")
   assert(a == b, "got:\n" .. a .. "\nwant:\n" .. b)

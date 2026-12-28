@@ -1,10 +1,8 @@
---- What a link names ([`internal.build.links`]), from what a [`Context`] says of
---- the project: the resolution `cosmic fix` checks every link by, and
---- the build indexes each link by ([`internal.build.link_index`]). Resolution
---- reads only through its context, so each of them hands it a world of
---- its own: `fix` the disk ([`on_disk`]) and the project's databases, the
---- build the files its stage found and the projection it is writing. See [`internal.build.links`]
---- for the order a target is resolved in.
+--- Resolves what a link names ([`internal.build.links`]) using a [`Context`] that describes the project. Both
+--- `cosmic fix` (to check links) and the build (to index links in [`internal.build.link_index`]) use this resolution.
+--- Because resolution reads only through its context, each caller provides its own view: `fix` uses the disk
+--- ([`on_disk`]) and the project's databases, while the build uses its staged files and the projection it is writing.
+--- See [`internal.build.links`] for the order in which a target is resolved.
 
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
@@ -17,75 +15,64 @@ local record link_resolve
   record Symbol
     module: string
     symbol: string
-    --- The file that declares it, from the root; nil or `""` when the
-    --- context does not say.
+    --- The file that declares the symbol, from the root, or nil or `""` if the context does not say.
     file?: string
-    --- What it is, as `docs` holds it (`"module"`, `"function"`), and
-    --- its name as its file declares it (`source_symbol`); nil where
-    --- the context does not say.
+    --- The symbol's kind, as `docs` holds it (`"module"`, `"function"`), and its name as its file declares it
+    --- (`source_symbol`), or nil if the context does not say.
     kind?: string
     source?: string
-    --- Whether its module keeps it to itself: a `local` declaration it
-    --- never hands out, or what is declared under one.
+    --- True if the symbol is private to its module: a `local` declaration the module never hands out, or what is
+    --- declared under one.
     private?: boolean
-    --- For a member named through an alias or an inheriting record, the
-    --- file that declares that, whose own the name is; `file` is the
-    --- member's.
+    --- For a member named through an alias or an inheriting record, the file that declares that alias or record
+    --- (which owns the name). `file` is the file that declares the member.
     alias_file?: string
   end
 
-  --- What resolution reads beyond the file, so a test can hand it a
-  --- world of its own.
+  --- What link resolution reads beyond the file, so a test can supply its own context.
   record Context
     --- The project's root, absolute.
     root: string
-    --- "file" or "dir" for what is at the absolute `path`, or nil.
+    --- Returns "file" or "dir" for what is at the absolute `path`, or nil.
     mut kind: function(path: string): string?
-    --- The text of the file at the absolute `path`, or nil.
+    --- Returns the text of the file at the absolute `path`, or nil.
     read: function(path: string): string?
-    --- Each symbol `query` names (step 2). Nil and why when the
-    --- databases cannot be read.
+    --- Returns each symbol that `query` names (step 2). Returns nil and an error message if the databases cannot be
+    --- read.
     symbols: function(query: string): {Symbol}?, string
-    --- The symbols of `module` whose name is `member`.
+    --- Returns the symbols of `module` named `member`.
     member: function(module: string, member: string): {Symbol}?, string
-    --- The absolute `path` with every symbolic link in it followed, or
-    --- nil when it cannot be.
+    --- Returns the absolute `path` with every symbolic link followed, or nil if it cannot be resolved.
     real: function(path: string): string?
-    --- Why `symbols` cannot cover the project's own code (it has
-    --- no database yet), or nil when it can.
+    --- Returns the reason `symbols` cannot cover the project's own code (it has no database yet), or nil if it can.
     unbuilt: function(): string?
-    --- Whether the build made for this resolution refused `module`, so
-    --- what `symbols` holds of it is an earlier build's, which says
-    --- nothing of its members now. Asked once `symbols` or `member` has
-    --- returned. Nil where no build was made.
+    --- Returns true if the build made for this resolution refused `module`, so what `symbols` holds for `module` is
+    --- from an earlier build and says nothing about its current members. Called after `symbols` or `member` has
+    --- returned. Nil if no build was made.
     mut refused?: function(module: string): boolean
-    --- Whether the tree ignores the path `relative` to the root, which
-    --- `kind` then returns nil for: no fresh checkout has it.
+    --- Returns true if the tree ignores the path `relative` to the root. `kind` returns nil for an ignored path; no
+    --- fresh checkout has it.
     mut ignored?: function(relative: string): boolean
-    --- The directories, from the root, that the file `relative` to the root
-    --- also runs alone from a copy of, so that a link it gains may name
-    --- only a file under one; nil where it runs only in the tree.
+    --- Returns the directories, from the root, that the file `relative` to the root also runs alone from a copy of,
+    --- so a link the file gains may name only a file under one of those directories. Returns nil if the file runs
+    --- only in the tree.
     mut apart?: function(relative: string): {string}?
-    --- Why what `symbols` and `member` hold is an earlier build's than
-    --- the tree's, as a clause (`"the build refused typed.tl"`), so a
-    --- module new since then is one they know nothing of; nil where it
-    --- is the tree's. Asked once either has returned.
+    --- Returns a clause (such as `"the build refused typed.tl"`) explaining why `symbols` and `member` hold data from
+    --- an earlier build than the tree, so they know nothing about a module new since then. Returns nil if they match
+    --- the tree. Called after either has returned.
     mut stale?: function(): string?
-    --- What the module `module` of the tree is to the build that
-    --- `symbols` and `member` are of: `"new"` where that build had no
-    --- such module and `"changed"` where it read another file or another
-    --- text for it, so the module may declare names they lack; nil where
-    --- it read the same. Nil where the context cannot compare them.
+    --- Returns how `module` in the tree differs from the build that `symbols` and `member` come from: `"new"` if that
+    --- build had no such module, `"changed"` if it read another file or different text for `module` (so `module` may
+    --- declare names they lack), or nil if it read the same. The field is nil if the context cannot compare them.
     mut since?: function(module: string): string?
-    --- The files of the tree named `basename`, each from the root: what
-    --- a path that names no file may have meant. Nil where the context
-    --- cannot list them.
+    --- Returns the files in the tree named `basename`, each from the root: what a path that names no file may have
+    --- meant. The field is nil if the context cannot list them.
     mut named_files?: function(basename: string): {string}
-    --- A digest of what `symbols` and `member` read, so that each answers a query as it did while the digest is the
-    --- same; nil where the context cannot say, and asked of it again for each query.
+    --- Returns a digest of what `symbols` and `member` read, so each returns the same result for a query while the
+    --- digest is unchanged. Nil if the context cannot say. Called again for each query.
     mut symbols_said?: function(): string?
-    --- Whether the caller reads only what a link names, of links `cosmic check` finds the faults of: an anchor of a
-    --- Markdown file is taken as written, and no question is asked for a hint in why a link names nothing.
+    --- True if the caller reads only what a link names, for links `cosmic check` checks: a Markdown file's anchor is
+    --- taken as written, and no question is asked for a hint on why a link names nothing.
     mut checked?: boolean
   end
 
@@ -99,12 +86,12 @@ local record link_resolve
     mut trouble?: string
     --- The root with its links followed, once asked.
     mut real_root?: string
-    --- How many links named no symbol while `context.unbuilt` said
-    --- the symbols were incomplete, and so were not reported.
+    --- The number of links that named no symbol while `context.unbuilt` said the symbols were incomplete, and so were
+    --- not reported.
     mut unchecked: integer
-    --- Where given, each question asked of the context since, by its kind and what it asked ([`link_resolve.answer`]),
-    --- whether a cache answered it or the context: what a file's links read beyond its text, so a verdict kept of them
-    --- stands only while each answer does.
+    --- If set, records each question asked of the context since, by its kind and what it asked
+    --- ([`link_resolve.answer`]), whether a cache or the context answered it. This tracks what a file's links read
+    --- beyond its text, so a verdict kept for them stands only while each answer does.
     mut heard?: mut {string: boolean}
   end
 
@@ -129,31 +116,32 @@ local record link_resolve
   end
 end
 
---- A resolver over `context`.
+--- Returns a resolver over `context`.
 function link_resolve.resolver(context: link_resolve.Context): link_resolve.Resolver
   return { context = context, kinds = {}, headings = {}, symbols = {}, members = {},
     unchecked = 0 }
 end
 
---- Notes that `resolver` was asked `ask` of the `kind` [`link_resolve.answer`] names, where it listens.
+--- Records that `resolver` was asked `ask` of the `kind` named by [`link_resolve.answer`], if `resolver.heard` is
+--- set.
 local function hear(resolver: link_resolve.Resolver, kind: string, ask: string)
   local heard = resolver.heard
   if heard ~= nil then heard[kind .. "\0" .. ask] = true end
 end
 
---- Whether `ignores`, the context's [`Context.ignored`], ignores `relative`.
+--- Returns true if `ignores` (the context's [`Context.ignored`]) ignores `relative`.
 local function ignored_by(resolver: link_resolve.Resolver, ignores: function(string): boolean, relative: string): boolean
   hear(resolver, "i", relative)
   return ignores(relative)
 end
 
---- Why the context's symbols lack the project's own code, or nil ([`Context.unbuilt`]).
+--- Returns the reason the context's symbols lack the project's own code, or nil ([`Context.unbuilt`]).
 local function unbuilt_why(resolver: link_resolve.Resolver): string?
   hear(resolver, "u", "")
   return resolver.context.unbuilt()
 end
 
---- What `resolver`'s context says is at `path`, asked once.
+--- Returns what `resolver`'s context says is at `path`, asking once.
 local function kind_at(resolver: link_resolve.Resolver, path: string): string?
   hear(resolver, "k", path)
   local cached = resolver.kinds[path]
@@ -164,15 +152,14 @@ local function kind_at(resolver: link_resolve.Resolver, path: string): string?
   return if cached ~= "" then cached else nil end
 end
 
---- Whether the code point `code` is a pictograph or a mark that
---- joins or varies one: what GitHub leaves out of an anchor.
+--- Returns true if `code` is a pictograph or a mark that joins or varies one (which GitHub leaves out of an anchor).
 local function pictograph(code: integer): boolean
   return (code >= 0x2190 and code <= 0x2BFF) or (code >= 0x1F000 and code <= 0x1FAFF) or
     (code >= 0xFE00 and code <= 0xFE0F) or code == 0x200D or code == 0x20E3
 end
 
---- A heading's anchor as GitHub makes it: lowercased, its punctuation
---- but `-` and `_` and its pictographs dropped, each space a `-`.
+--- Returns a heading's anchor as GitHub makes it: lowercased, with pictographs and punctuation except `-` and `_`
+--- dropped, and each space replaced by `-`.
 function link_resolve.slug(heading: string): string
   local text = heading:gsub("%[([^%]]*)%]%b()", "%1")
   local out: mut {string} = {}
@@ -201,9 +188,8 @@ function link_resolve.slug(heading: string): string
   return table.concat(out)
 end
 
---- Every anchor Markdown `text` gives, GitHub's way: each heading's,
---- `#` or underlined, a repeated one's taking `-1`, `-2` and so on,
---- and each `<a id>` or `<a name>`.
+--- Returns every anchor in Markdown `text`, GitHub's way: each `#` or underlined heading (with repeated headings
+--- taking `-1`, `-2` and so on), and each `<a id>` or `<a name>`.
 function link_resolve.anchors(text: string): {string: boolean}
   local out: mut {string: boolean} = {}
   local count: mut {string: integer} = {}
@@ -240,8 +226,8 @@ function link_resolve.anchors(text: string): {string: boolean}
   return out
 end
 
---- The anchors of the headings of the file at `path`, read once: none for a file the
---- context cannot read.
+--- Returns the anchors of the file at `path`, reading it once. Returns an empty table if the context cannot read the
+--- file.
 local function headings_of(resolver: link_resolve.Resolver, path: string): {string: boolean}
   hear(resolver, "h", path)
   local cached = resolver.headings[path]
@@ -255,9 +241,8 @@ local function headings_of(resolver: link_resolve.Resolver, path: string): {stri
   return read
 end
 
---- Why `anchor` names nothing in the file at `path`, or nil when it
---- names a heading of it. A file other than Markdown takes only a line
---- anchor (`L12`, `L12-L20`).
+--- Returns the reason `anchor` names nothing in the file at `path`, or nil if it is valid. A file other than Markdown
+--- takes only a line anchor (`L12`, `L12-L20`).
 local function anchor_problem(resolver: link_resolve.Resolver, path: string, anchor: string): string?
   if not String.ends_with(path, ".md") then
     if anchor:match("^L%d+$") ~= nil or anchor:match("^L%d+%-L%d+$") ~= nil then
@@ -273,8 +258,7 @@ local function anchor_problem(resolver: link_resolve.Resolver, path: string, anc
   return "no heading of " .. Fs.basename(path) .. " has the anchor #" .. anchor
 end
 
---- `path` with each `.` and `..` taken out, or nil when it climbs past
---- the top.
+--- Returns `path` with each `.` and `..` resolved, or nil if it climbs past the top.
 local function normalized(path: string): string?
   local parts: mut {string} = {}
   for part in path:gmatch("[^/]+") do
@@ -288,22 +272,19 @@ local function normalized(path: string): string?
   return "/" .. table.concat(parts, "/")
 end
 
---- Whether `path` is `root` or under it.
+--- Returns true if `path` is `root` or under it.
 local function within(path: string, root: string): boolean
   return path == root or String.starts_with(path, root .. "/")
 end
 
---- The file or directory the path `target` names from the file at
---- `from`: relative to its directory, then to the root (and a path
---- that starts with `/` to the root alone). Nil and why when there is
---- none there: the reason the first place gives, of none, the root's
---- `o/` (a stale build directory an older tool wrote), a `.git` (git's
---- metadata), a path the tree ignores ([`Context.ignored`]), a place
---- outside the root, or a link that leads out of it. Only the first
---- place can be outside: `../x` from `doc/` is `x`, absent, whatever
---- `../x` from the root is. A path with a `/` that is nowhere it was
---- looked for says where that was; any other may be a name as well, and
---- gets the reason a name does.
+--- Returns the file or directory that `target` names from the file at `from`: first relative to `from`'s directory,
+--- then relative to the root (or relative to the root alone if `target` starts with `/`).
+---
+--- Returns nil and an error message if nothing is found, using the reason from the first place checked: absent, the
+--- root's `o/` (a stale build directory), `.git` (git's metadata), a path the tree ignores ([`Context.ignored`]), a
+--- place outside the root, or a link that leads outside the root. Only the first place can be outside: `../x` from
+--- `doc/` is `x` (absent), whatever `../x` from the root is. A path with a `/` that is absent says where it was
+--- looked for; any other path may be a name as well, and gets the reason a name does.
 local function located(resolver: link_resolve.Resolver, from: string, target: string): string?, string
   local root = resolver.context.root
   local ignores = resolver.context.ignored
@@ -356,7 +337,7 @@ local function located(resolver: link_resolve.Resolver, from: string, target: st
   return nil, why or "no declaration, symbol or file by that name"
 end
 
---- The path from the directory `from` to `to`, both from the root.
+--- Returns the relative path from directory `from` to `to`, both given from the root.
 function link_resolve.relative_path(from: string, to: string): string
   local from_parts: mut {string} = {}
   for part in from:gmatch("[^/]+") do
@@ -381,17 +362,15 @@ function link_resolve.relative_path(from: string, to: string): string
   return table.concat(out, "/")
 end
 
---- Whether `content` is shaped as a path: the characters of one, and a
---- `/` or an extension.
+--- Returns true if `content` is shaped like a path: path characters only, with a `/` or an extension.
 local function path_shaped(content: string): boolean
   return content:match("^[%w_%-%./]+$") ~= nil and
     (content:find("/", 1, true) ~= nil or content:match("%.%a%w*$") ~= nil)
 end
 
---- What a path `target`, linked from the file at `from` and naming no
---- file, may have meant: `"; <path> has that name: link it as <link>"`
---- where exactly one file of the tree has its last part's name
---- ([`Context.named_files`]), else `""`.
+--- Returns a hint for a path `target` linked from `from` that names no file:
+--- `"; <path> has that name: link it as <link>"` if exactly one file in the tree has `target`'s basename
+--- ([`Context.named_files`]), or `""` otherwise.
 local function elsewhere(resolver: link_resolve.Resolver, from: string, target: string): string
   local listed = resolver.context.named_files
   local basename = target:match("([^/]+)$")
@@ -403,7 +382,7 @@ local function elsewhere(resolver: link_resolve.Resolver, from: string, target: 
     link_resolve.relative_path(Fs.dirname(from):sub(#resolver.context.root + 2), named[1]!)
 end
 
---- `path` as the project's root sees it.
+--- Returns `path` relative to the project root, or `path` unchanged if it is not under the root.
 local function shown(resolver: link_resolve.Resolver, path: string): string
   local root = resolver.context.root
   if String.starts_with(path, root .. "/") then
@@ -412,7 +391,7 @@ local function shown(resolver: link_resolve.Resolver, path: string): string
   return path
 end
 
---- The symbols the context names `query` by, asked once.
+--- Returns the symbols that the context names for `query`, asking once.
 local function symbols_named(resolver: link_resolve.Resolver, query: string): {link_resolve.Symbol}
   hear(resolver, "s", query)
   local cached = resolver.symbols[query]
@@ -428,7 +407,7 @@ local function symbols_named(resolver: link_resolve.Resolver, query: string): {l
   return cached
 end
 
---- The members of `module` named `member`, asked once.
+--- Returns the members of `module` named `member`, asking once.
 local function members_named(resolver: link_resolve.Resolver, module: string,
                              member: string): {link_resolve.Symbol}
   local key = module .. "\n" .. member
@@ -446,9 +425,8 @@ local function members_named(resolver: link_resolve.Resolver, module: string,
   return cached
 end
 
---- A symbol spelled in full: its module, then its name with a
---- method's `:` read as `.`, joined by `.`; a module's own row is the
---- module alone.
+--- Returns `symbol` spelled in full: its module and name joined by `.`, with a method's `:` replaced by `.`. For a
+--- module's own row, returns the module name alone.
 function link_resolve.spelled(symbol: link_resolve.Symbol): string
   if symbol.symbol == "" then
     return symbol.module
@@ -456,17 +434,18 @@ function link_resolve.spelled(symbol: link_resolve.Symbol): string
   return symbol.module .. "." .. symbol.symbol:gsub(":", ".")
 end
 
---- What a name in full `dotted`, which names nothing, may have meant: `"; <symbol> has that name: link it in full"`
---- where exactly one symbol is declared under its last name (a function that moved to another module), else `""`. The
---- symbols a file of the tree declares are counted alone where there are any, so a library's symbol of a common name
---- does not hide the project's one. The link is left as written: only its writer knows whether that symbol is meant.
+--- Returns a hint for a full name `dotted` that names nothing: `"; <symbol> has that name: link it in full"` if
+--- exactly one symbol is declared under its last name (a function that moved to another module), or `""` otherwise.
+--- If any file in the tree declares matching symbols, only those are counted, so a library symbol with a common name
+--- does not hide the project's symbol. The link is left as written: only its writer knows whether that symbol is
+--- meant.
 local function moved(resolver: link_resolve.Resolver, dotted: string): string
   local last = dotted:match("%.([^.]+)$")
   if last == nil or resolver.context.checked == true then return "" end
   local every: mut {link_resolve.Symbol} = {}
   local own: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(symbols_named(resolver, last)) do
-    -- Asked by one name, the symbols also give a module of that name by its first row, which is not named so.
+    -- A single-name query also returns a module of that name by its module row, whose symbol name is not `last`.
     if (symbol.symbol:gsub(":", ".")):match("([^.]+)$") == last then
       every[#every + 1] = symbol
       local file = symbol.file
@@ -481,7 +460,8 @@ local function moved(resolver: link_resolve.Resolver, dotted: string): string
   return "; " .. link_resolve.spelled(only) .. " has that name: link it in full"
 end
 
---- Why `found` is not one result: none, or more than one.
+--- Returns nil if `found` has one result, `none` if it has zero, or an error message listing the matches if it has
+--- more than one.
 local function one_of(found: mut {string}, none: string): string?
   if #found == 1 then
     return nil
@@ -494,15 +474,12 @@ local function one_of(found: mut {string}, none: string): string?
     (if #found > 5 then ", ..." else "" end) .. "; link the one meant in full"
 end
 
---- Whether the dotted `name` is a value the running tool's globals
---- hold (`string.format`, `print`, `warn`), read from `_G` as it is
---- now: a project checked by one version of cosmic resolves against
---- that version's globals, not those of the one its programs run on.
---- Each step is a `rawget`, so a name the core refuses (`io`,
---- `dofile`), which only its metatable supplies, does not resolve. Nor
---- does a step back into `_G` (`_G._G.print`) or into
---- `package.loaded` or `package.preload`, which hold what this process
---- happened to load, and `_G` again.
+--- Returns true if the dotted `name` is a value in the running tool's globals (`string.format`, `print`, `warn`),
+--- read from `_G` as it is now. A project checked by one version of cosmic resolves against that version's globals,
+--- not those of the version its programs run on. Each step uses `rawget`, so names refused by the core (`io`,
+--- `dofile`), which only its metatable supplies, do not resolve. Steps back into `_G` (`_G._G.print`) or into
+--- `package.loaded` or `package.preload` (which hold what this process happened to load, and `_G` again) also return
+--- false.
 local function standard_in(globals: any, package_table: any, name: string): boolean
   local value: any = globals
   local steps = 0
@@ -527,8 +504,8 @@ local function standard(name: string): boolean
   return standard_in(Globals.table(), package, name)
 end
 
---- `path`, a link's path, as the file it names is spelled: a query
---- (`?plain=1`) left off and each `%XX` escape read.
+--- Returns a link's `path` as the file name it points to, with any query (`?plain=1`) stripped and each `%XX` escape
+--- decoded.
 local function unescaped(path: string): string
   path = path:gsub("%?.*$", "")
   return (path:gsub("%%(%x%x)", function(hex: string): string
@@ -546,10 +523,11 @@ local record TargetFields
   file?: string
 end
 
---- Why a name in full `dotted` names nothing known, where the build made for this resolution refused the module it is
---- of ([`Context.refused`]): that module is `dotted`'s longest prefix that is a module of the tree, its file `p.tl` or
---- `p/init.tl` there, or that the build refused. A module that built covers its own members even under a parent
---- that did not, whether or not an earlier build knew it. Nil where it built, or where no build was made.
+--- Returns an error message explaining why the full name `dotted` is unknown if the build made for this resolution
+--- refused its module ([`Context.refused`]). That module is `dotted`'s longest prefix that is a module in the tree
+--- (with file `p.tl` or `p/init.tl`) or that the build refused. A module that built covers its own members even under
+--- a parent that did not, whether or not an earlier build knew it. Returns nil if the module built or if no build was
+--- made.
 local function refused_prefix(resolver: link_resolve.Resolver, dotted: string): string?
   local refused = resolver.context.refused
   if refused == nil then return nil end
@@ -570,7 +548,8 @@ local function refused_prefix(resolver: link_resolve.Resolver, dotted: string): 
   end
 end
 
---- The file of the tree that holds the module `module`, from the root: `p.tl` or `p/init.tl`; nil where neither is.
+--- Returns the path from the root to the file in the tree that holds `module` (`p.tl` or `p/init.tl`), or nil if
+--- neither exists.
 local function module_file(resolver: link_resolve.Resolver, module: string): string?
   local path = (module:gsub("%.", "/"))
   for _, file in ipairs({ path .. ".tl", path .. "/init.tl" }) do
@@ -579,7 +558,7 @@ local function module_file(resolver: link_resolve.Resolver, module: string): str
   return nil
 end
 
---- The longest prefix of the dotted `name` that is a module of the tree ([`module_file`]), or nil.
+--- Returns the longest prefix of the dotted `name` that is a module in the tree ([`module_file`]), or nil.
 local function tree_module(resolver: link_resolve.Resolver, name: string): string?
   local module = name
   while true do
@@ -590,9 +569,9 @@ local function tree_module(resolver: link_resolve.Resolver, name: string): strin
   end
 end
 
---- Why a name of the module `module`, a module of the tree, names nothing where what the symbols hold is an earlier
---- build's ([`Context.stale`]) and the module is new or changed since that build ([`Context.since`]): the name may be one it
---- declares now. A name that a module with the same text lacks fails for its own reason.
+--- Returns a message explaining why a name in tree module `module` is not found when the symbols are from an earlier
+--- build ([`Context.stale`]) and `module` is new or changed since that build ([`Context.since`]), because `module`
+--- may declare the name now. Returns nil otherwise: a missing name in an unchanged module fails for its own reason.
 local function stale_for(resolver: link_resolve.Resolver, module: string?): string?
   local stale, since = resolver.context.stale, resolver.context.since
   if stale == nil or since == nil or module == nil then return nil end
@@ -606,9 +585,9 @@ local function stale_for(resolver: link_resolve.Resolver, module: string?): stri
     " since the last build, which links are checked against while " .. why .. "; fix that first"
 end
 
---- `symbol` as a link spells it alone, other than as [`link_resolve.spelled`] does, or nil where the context names no
---- other: a module's own row by its file, `./<file>`; any other by its module and its name as its file declares it,
---- where that names `symbol` and nothing else.
+--- Returns an alternative link spelling that uniquely identifies `symbol`, other than [`link_resolve.spelled`], or
+--- nil if the context has none. A module's own row uses its file (`./<file>`). Any other symbol uses its module and
+--- its name as declared in its file, if that names `symbol` and nothing else.
 local function respelled(resolver: link_resolve.Resolver, symbol: link_resolve.Symbol, spelled: string): string?
   if symbol.symbol == "" then
     local file = symbol.file
@@ -627,9 +606,10 @@ local function respelled(resolver: link_resolve.Resolver, symbol: link_resolve.S
   return nil
 end
 
---- Why the symbols `candidates`, more than one, are not one result for the name `written`, where spelling one in full
---- would not tell it from the rest: two spell alike, or one is spelled as written. Each is named by its kind and file,
---- with how a link spells it alone where one can. Nil where each has a spelling of its own, which [`one_of`] says.
+--- Returns a message explaining why multiple `candidates` for `written` cannot be distinguished by their full
+--- spellings: either two spell alike, or one is spelled as `written`. Each candidate is listed by its kind and file,
+--- with a unique link spelling if one exists. Returns nil otherwise, leaving [`one_of`] to handle candidates with
+--- distinct spellings.
 local function alike(resolver: link_resolve.Resolver, written: string, candidates: {link_resolve.Symbol}): string?
   if #candidates < 2 then return nil end
   local count: mut {string: integer} = {}
@@ -659,14 +639,17 @@ local function alike(resolver: link_resolve.Resolver, written: string, candidate
     table.concat(each, "; ", 1, math.min(#each, 5)) .. (if #each > 5 then "; ..." else "" end)
 end
 
---- Of `named`, the symbols the name `dotted` matches, those a link in
---- the file `from`, a path from the root, may mean: the ones it names in
---- full, by their module, that the module hands out, and the file's own;
---- else the ones it names by their last names that their modules hand
---- out; else the private ones it names in full. With them, the private
---- ones it does not reach. So a `local` declaration new in one file
---- changes no link of another, even where the module's name and its own
---- spell what the link meant.
+--- Filters `named` (the symbols matching `dotted`) for a link in `from` (a path from the root). Returns two lists:
+--- the reachable symbols and the unreachable private symbols.
+---
+--- Reachable symbols come from the first non-empty group:
+---
+--- - symbols declared in `from`, and non-private symbols named in full by their module;
+--- - non-private symbols named by their last names;
+--- - private symbols named in full.
+---
+--- Because of this order, adding a `local` declaration in one file changes no link in another file, even if its
+--- module name and declaration name spell what the link meant.
 local function reachable(named: {link_resolve.Symbol}, dotted: string,
                          from: string): {link_resolve.Symbol}, {link_resolve.Symbol}
   local first: mut {link_resolve.Symbol} = {}
@@ -688,13 +671,11 @@ local function reachable(named: {link_resolve.Symbol}, dotted: string,
   return if #first > 0 then first elseif #open > 0 then open else spelled end, private
 end
 
---- What `target`, linked from the file at the absolute path `from`,
---- resolves to; nil and why when it resolves to nothing or to more
---- than one thing. `declared` gives what that file declares where the
---- link is ([`link_text.Declarations`]), asked only when the target
---- could be a name. A `path_first` target, an inline link's or a
---- definition's, is a URL or a path first, as in Markdown: a file it
---- names wins over a name.
+--- Resolves `target` as linked from the file at the absolute path `from`. Returns the resolved target, or nil and an
+--- error message if `target` resolves to nothing or to more than one thing. `declared` returns what that file
+--- declares where the link is ([`link_text.Declarations`]) and is called only when `target` could be a name. When
+--- `path_first` is true (for an inline link or a definition), `target` is treated as a URL or a path first, as in
+--- Markdown, so a file it names wins over a symbol name.
 function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, target: string,
                               declared: function(): link_text.Declared,
                               path_first: boolean): link_resolve.Target?, string
@@ -747,7 +728,7 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
     if link_text.sees(own, dotted) then
       return made("declared", { name = dotted }), ""
     end
-    -- A global comes before a symbol, so one a later core adds shadows a symbol of its name.
+    -- A global comes before a symbol, so a global added by a later core shadows a symbol of the same name.
     if standard(dotted) then
       return made("standard", { name = dotted }), ""
     end
@@ -759,10 +740,9 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
       if #members == 0 and not_built ~= nil then
         return nil, not_built
       end
-      -- Unbuilt, the members of a module the symbols do not know yet
-      -- (the project's own) may be ones the build would record, as for
-      -- a name in full below; a known module's (the standard library's)
-      -- are all there, so a member it lacks still fails.
+      -- When the project is unbuilt, a module missing from the symbol table (one of the project's own) may have
+      -- members that a build would record, as with a full name below. A known module (the standard library) already
+      -- has all its members recorded, so a missing member still fails.
       if #members == 0 and not path_first and unbuilt_why(resolver) ~= nil and
           #symbols_named(resolver, module) == 0 then
         resolver.unchecked = resolver.unchecked + 1
@@ -782,14 +762,13 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
       if problem ~= nil then
         return nil, problem
       end
-      -- [`one_of`] found no fault, so `spelled`, one to a member, holds exactly one.
+      -- [`one_of`] returned no error, so `spelled` (one entry per member) has exactly one element.
       local member = assert(members[1], "one member was spelled")
       return made("symbol", { module = member.module, symbol = member.symbol,
         file = member.file }), ""
     end
-    -- A name alone is its own file's: another module's symbol is
-    -- written in full, so a link does not start naming another thing
-    -- when some module comes to document a name of its own.
+    -- A bare name refers only to its own file. Another module's symbol must be written in full so a link does not
+    -- change meaning when another module documents the same name.
     if bare then
       local held_in = if file == nil then module_file(resolver, dotted) else nil end
       if held_in ~= nil then
@@ -821,7 +800,7 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
     return nil, "only a declaration that its module keeps to itself has that name; write it in full: " ..
       table.concat(each, " or ", 1, math.min(#each, 5)) .. (if #each > 5 then " or ..." else "" end)
   end
-  -- A module the build refused is said so whether or not the symbols are complete.
+  -- Report a module that the build refused even when the symbol table is incomplete.
   if #found == 0 and name ~= nil and not bare then
     local not_built = refused_prefix(resolver, (name:gsub(":", ".")))
     if not_built ~= nil then
@@ -870,20 +849,18 @@ function link_resolve.resolve(resolver: link_resolve.Resolver, from: string, tar
   if file ~= nil then
     return in_file(file)
   end
-  -- [`one_of`] found no fault and no file is named, so `found` holds one symbol's spelling.
+  -- [`one_of`] returned no error and no file matched, so `found` holds one symbol's spelling.
   local symbol = assert(symbols[assert(found[1], "one symbol was found")], "a spelling found is one of the symbols")
   return made("symbol", { module = symbol.module, symbol = symbol.symbol, file = symbol.file }), ""
 end
 
---- What the name or path `content` names as a link's code span would,
---- from the file at the absolute path `from`: a symbol, or a file of
---- the tree; nil for anything else -- a name the file declares, the
---- standard library, a directory, an anchor, what names nothing or more
---- than one thing. With `in_tree`, a symbol only when the file that
---- declares it is a file of the tree: what a Markdown file's definition
---- of a code-span label must name ([`internal.build.links`]). A name no symbol
---- matches is not counted among those left unchecked
---- ([`Resolver.unchecked`]): it is asked, not linked.
+--- Resolves `content` (a name or path) from the file at the absolute path `from` as a link's code span would. Returns
+--- a symbol or a file in the tree. Returns nil for anything else: a name declared in `from`, the standard library, a
+--- directory, an anchor, or anything that resolves to zero or multiple targets.
+---
+--- When `in_tree` is true, a symbol is returned only if the file that declares it is in the tree, matching what a
+--- Markdown code-span link definition must name ([`internal.build.links`]). An unmatched name is not counted in
+--- [`Resolver.unchecked`], because it is queried rather than linked.
 function link_resolve.meant(resolver: link_resolve.Resolver, from: string, content: string,
                             declared: function(): link_text.Declared,
                             in_tree: boolean): link_resolve.Target?
@@ -907,39 +884,33 @@ function link_resolve.meant(resolver: link_resolve.Resolver, from: string, conte
   return nil
 end
 
---- The extensions a file of the tree is named with: a span that ends
---- in one reads as a file's name, whatever symbol it also spells.
+--- File extensions used in the tree. A code span ending in one of these is treated as a file name, even if it also
+--- matches a symbol.
 local FILE_EXTENSIONS <const>: {string: boolean} = {
   tl = true, lua = true, c = true, h = true, zig = true, md = true, sh = true, yml = true,
   yaml = true, json = true, txt = true, pin = true, tsv = true, py = true, toml = true,
 }
 
---- What a plain code span holding `content`, in the file at the
---- absolute path `from`, is to become a link to, by the rule `cosmic
---- fix` rewrites such a span by; nil to leave it as written.
+--- Returns the target that a plain code span holding `content` in the file at the absolute path `from` should be
+--- rewritten into a link for by `cosmic fix`, or nil to leave it as written. `in_tree` has the same meaning as in
+--- `meant`.
 ---
---- A span is linked when its link would name exactly one thing and that
---- thing is what the span means:
+--- A span is linked when it resolves to a single unambiguous target:
 ---
---- - a name alone (no `.`), only when the file declares it at its top
----   level and nowhere else (`module_level`): a local, a parameter, a
----   loop's variable or a field by its own name may be what the span
----   means, and another module's symbol is written in full;
---- - a name in full (`module.member`, `Type.member`, `alias.member`
----   through a `require` of the file, a module's whole name) that names
----   one symbol of the project ([`cosmic.doc.exact`]'s rule), or one member the
----   file declares;
---- - a path of a file of the tree, one with a `/` in it.
+--- - a bare name (no `.`), only when the file declares it at the top level and nowhere else (`module_level`), because
+---   a local, parameter, loop variable, or field name could otherwise be meant, and another module's symbol is
+---   written in full;
+--- - a full name (`module.member`, `Type.member`, `alias.member` through a `require` in the file, or a module's full
+---   name) that resolves to one project symbol ([`cosmic.doc.exact`]'s rule) or one member declared in the file;
+--- - a path to a file in the tree that contains `/`.
 ---
---- Left as written: a span that is neither a name nor a path (a command,
---- a flag, an assignment, a pattern, a call with arguments); a name
---- alone that is one plain lowercase word (`path`, `run`), which reads
---- as prose or a variable as often as a declaration of its file, unless
---- it is written as a call (`run()`), which says it is the function; a
---- file's name alone (`vendor.tl`), which as often means the module a
---- file of that name holds, or another file of the name elsewhere; the
---- standard library, a directory, and what names nothing or more than
---- one thing. `in_tree` is `meant`'s.
+--- A span is left as written if it is any of the following:
+---
+--- - neither a name nor a path (a command, flag, assignment, pattern, or call with arguments);
+--- - a single plain lowercase word (`path`, `run`), which often reads as prose or a variable rather than a file
+---   declaration, unless written as a call (`run()`) to show it is a function;
+--- - a bare file name (`vendor.tl`), which may mean the module it holds or a file of the same name elsewhere;
+--- - a standard library value, a directory, or anything that resolves to zero or multiple targets.
 function link_resolve.linkable(resolver: link_resolve.Resolver, from: string, content: string,
                                declared: function(): link_text.Declared,
                                module_level: function(): {string: boolean},
@@ -976,7 +947,7 @@ function link_resolve.linkable(resolver: link_resolve.Resolver, from: string, co
   return target
 end
 
---- The symbols `found` as one text, each field of each.
+--- Returns `found` serialized as a single string containing every field of each symbol.
 local function said_of(found: {link_resolve.Symbol}): string
   local parts: mut {string} = {}
   for _, symbol in ipairs(found) do
@@ -986,12 +957,22 @@ local function said_of(found: {link_resolve.Symbol}): string
   return table.concat(parts, "\2")
 end
 
---- What `resolver` answers now to `ask` of `kind`, as [`Resolver.heard`] notes a question, as one text: "k" what is at
---- the path `ask`, "h" the anchors of its headings, "s" the symbols the query `ask` names, "m" the members of
---- `module\nmember`, "i" whether the tree ignores the relative path, "r" the path with its links followed, "n" the
---- files of that name, "f" whether the build refused the module, "t" why the symbols are an earlier build's, "c" what
---- the module is to that build, "u" why they lack the project's code. A verdict kept with each answer its links were given
---- stands while each is the same.
+--- Returns the current result from `resolver` for query `ask` of `kind` as a single string, matching the questions
+--- recorded in [`Resolver.heard`]:
+---
+--- - "k": what is at the path `ask`
+--- - "h": the heading anchors of `ask`
+--- - "s": the symbols named by the query `ask`
+--- - "m": the members of `module\nmember`
+--- - "i": whether the tree ignores the relative path
+--- - "r": the path with its links followed
+--- - "n": the files with that name
+--- - "f": whether the build refused the module
+--- - "t": why the symbols are from an earlier build
+--- - "c": what the module is to that build
+--- - "u": why the symbols lack the project's code
+---
+--- A verdict stored with the answers its links received remains valid while each answer stays the same.
 function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask: string): string
   local context = resolver.context
   if kind == "k" then
@@ -1031,9 +1012,8 @@ function link_resolve.answer(resolver: link_resolve.Resolver, kind: string, ask:
   return "\0" .. kind
 end
 
---- A context over the project at `root` as it is on disk, its
---- symbols given by `symbols` and `member`, and `unbuilt` saying
---- why they lack the project's own code, or nil.
+--- Returns a context for the project on disk at `root`. `symbols` and `member` supply its symbols, and `unbuilt`
+--- returns why the symbols lack the project's own code, or nil.
 function link_resolve.on_disk(root: string,
                               symbols: function(query: string): {link_resolve.Symbol}?, string,
                               member: function(module: string, member: string): {link_resolve.Symbol}?, string,
@@ -1059,8 +1039,8 @@ function link_resolve.on_disk(root: string,
   }
 end
 
---- Resolves links in the file at the absolute `path` as though it held
---- `text`: its own headings are read from it, not from the context.
+--- Treats the file at the absolute `path` as holding `text` during link resolution, reading its headings from `text`
+--- instead of from the context.
 function link_resolve.holds(resolver: link_resolve.Resolver, path: string, text: string)
   resolver.headings[path] = link_resolve.anchors(text)
 end

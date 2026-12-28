@@ -9,20 +9,15 @@
 ---     cosmic --standalone internal/build/patch.tl <root> <cache>
 ---     cosmic --standalone internal/build/patch.tl --zig-lib <root> <lib> <out>
 ---
---- The second writes zig's library directory with `patch/zig-lib/`'s records
---- applied ([`Patch.zig_lib`]).
+--- The second form writes zig's library directory with the records in `patch/zig-lib/` applied ([`Patch.zig_lib`]).
 ---
---- For every `vendor/<name>/PIN` under `root` it prints `<name>`, a tab,
---- and the directory holding `vendor/<name>` with every record under
---- `patch/<name>/` applied, in name order. The directory is
---- `<cache>/<name>-<key>`, `<key>` a hash of the patched tree itself --
---- its directories, and each file's path, permission bits and bytes as
---- written -- so it is named by its contents alone: the same from every
---- checkout, and from every version of this file that writes the same
---- bytes, which is what lets zig's cache, keyed by a source's path,
---- compile a vendored file once for all of them. One
---- already there is used as it is; one is written beside it first and
---- renamed into place, so a directory at that name is always whole.
+--- The first form prints one line for every `vendor/<name>/PIN` under `root`: `<name>`, a tab, and the path to the
+--- directory holding `vendor/<name>` with every record under `patch/<name>/` applied in name order. That directory is
+--- `<cache>/<name>-<key>`, where `<key>` hashes the patched tree itself: its directories, and each file's path,
+--- permission bits and bytes as written. Because the path depends only on the contents, it is the same across
+--- checkouts and across versions of this file that produce the same bytes. That lets zig's cache, which is keyed by
+--- source path, compile each vendored file once for all of them. An existing directory at that path is reused as is;
+--- a new directory is written beside it and renamed into place, so a directory at that name is always complete.
 ---
 --- A record is a text file:
 ---
@@ -34,33 +29,26 @@
 ---     the bytes to put there
 ---     --- end
 ---
---- The `---` prefix is the default fence. A record whose own bytes hold
---- a fence line declares another with a `fence: <token>` line first.
---- Both blocks are exact bytes, each running to the line break before
---- its closing fence, and the find must match exactly once: none or
---- more than one is an error naming the record. A record holds one edit
---- and ends at its closing fence: anything after it is an error, not a
---- second edit left out. Only a `.txt` in `patch/<name>/` is a record.
+--- The `---` prefix is the default fence. A record whose own bytes contain a fence line declares another fence with a
+--- `fence: <token>` line first. Both blocks are exact bytes, each running to the line break before its closing fence.
+--- The find block must match exactly once; zero or multiple matches are an error naming the record. A record holds
+--- one edit and ends at its closing fence: anything after it is an error, not an ignored second edit. Only `.txt`
+--- files in `patch/<name>/` are records.
 ---
---- The copy replaces the vendored tree whole rather than sitting beside
---- it, because a quoted `#include` finds its neighbour first, and a
---- half-applied patch would build green. It holds the tree's regular
---- files, 0755 where its owner may run one and 0644 elsewhere, and its
---- directories; a link or anything else is not upstream source and is left
---- out.
+--- The copy replaces the vendored tree whole rather than sitting beside it, because a quoted `#include` finds its
+--- neighbour first and a half-applied patch would still build. It holds the tree's directories and regular files
+--- (0755 if its owner can execute it and 0644 otherwise). Links and other entries are not upstream source and are
+--- left out.
 ---
---- This file's own source is in no key: an edit to it that writes the
---- same trees (a comment, a refactor) names every tree as before, and
---- zig compiles none of vendor/ again; one that changes a tree's bytes
---- names that tree anew. Every byte written under a tree's name is
---- decided by the [`Tree`] its key hashes, so a change to how a tree is
---- written must go through that record to reach the disk. Since the file
---- is in the image fingerprint (internal/build/work.tl), an edit still boots the
---- tool.
+--- This file's own source is not in any key. An edit to this file that writes the same trees (a comment or a
+--- refactor) keeps every tree name unchanged, so zig does not recompile vendor/. An edit that changes a tree's bytes
+--- gives that tree a new name. Every byte written under a tree's name is determined by the [`Tree`] that its key
+--- hashes, so any change to how a tree is written must go through that record to reach disk. Because this file is in
+--- the image fingerprint (internal/build/work.tl), an edit still boots the tool.
 ---
---- Like [`internal/build/zig.tl`], which runs it before every `zig build`, this runs
---- standalone -- against the running binary's own standard library,
---- never the tree it sits in -- so it requires `cosmic.*` modules only.
+--- This module runs standalone against the running binary's own standard library, never the tree it sits in, like
+--- [`internal/build/zig.tl`], which runs it before every `zig build`. Because of that, it requires `cosmic.*` modules
+--- only.
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -70,9 +58,8 @@ local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 
 local record Patch
-  --- One record, parsed: `note` is its `note:` line's value, and
-  --- `find_at` and `replace_at` are where in the record's text the find
-  --- and replace blocks start (the byte after each fence's line).
+  --- A parsed record. `note` holds the value of its `note:` line. `find_at` and `replace_at` are where the find and
+  --- replace blocks start in the record's text (the byte after each fence's line).
   record Record
     file: string
     note: string
@@ -85,15 +72,14 @@ end
 
 local log = Log.new("patch")
 
---- A line found in a record: what it holds (a header's value), where it
---- starts, and where the line after it does.
+--- A line found in a record: its value (a header's value), where the line starts, and where the next line starts.
 local record Line
   value: string
   start: integer
   after: integer
 end
 
---- The `key: value` line at `at` in `text`, or nil when it is not one.
+--- Returns the `key: value` line at `at` in `text`, or nil if there is no `key: value` line there.
 local function header(text: string, at: integer, key: string): Line?
   local eol = text:find("\n", at, true)
   if eol == nil then
@@ -107,7 +93,7 @@ local function header(text: string, at: integer, key: string): Line?
   return { value = line:sub(#prefix + 1), start = at, after = eol + 1 }
 end
 
---- The first line from `at` on that is exactly `fence` and `word`, or nil.
+--- Returns the first line from `at` on that is exactly `fence` and `word`, or nil if no line matches.
 local function fence_line(text: string, at: integer, fence: string,
                           word: string): Line?
   local wanted = fence .. " " .. word
@@ -126,9 +112,8 @@ local function fence_line(text: string, at: integer, fence: string,
   return nil
 end
 
---- Parses the record `text`, named `name` in what it says of it. What
---- it takes as a record decides the TODOs lang.todo_scan keeps of one,
---- so a change to that bumps internal/build/work.tl's `version`.
+--- Parses the record `text`, using `name` in error messages. What this function accepts as a record decides the TODOs
+--- lang.todo_scan keeps from a record, so changing that bumps internal/build/work.tl's `version`.
 function Patch.parse(text: string, name: string): Patch.Record?, string
   local at = 1
   local fence = "---"
@@ -179,8 +164,8 @@ function Patch.parse(text: string, name: string): Patch.Record?, string
     replace = replaced, find_at = find.after, replace_at = replace.after }, ""
 end
 
---- `source` with the record's one match replaced, or nil and why when it
---- matches other than once. `name` names the record.
+--- Returns `source` with the single match of `record` replaced. Returns nil and an error message if `record` does not
+--- match exactly once. `name` names the record.
 function Patch.apply(source: string, record: Patch.Record,
                      name: string): string?, string
   local first = source:find(record.find, 1, true)
@@ -207,21 +192,17 @@ local record Input
   data: string
 end
 
---- Everything a patched tree is made of, each byte read once, so the
---- name the tree is given ([`key_of`]) and what is written under it
---- ([`write_tree`]) are of the same bytes whatever changes meanwhile: the
---- vendored tree's directories and regular files, in path order, and its
---- records, in name order.
+--- All inputs to a patched tree: the vendored tree's directories and regular files in path order, and its records in
+--- name order. Each byte is read once, so the tree's name ([`key_of`]) and what is written under it ([`write_tree`])
+--- are of the same bytes whatever changes meanwhile.
 local record Inputs
   dirs: mut {string}
   files: mut {Input}
   records: mut {Input}
 end
 
---- Appends to `inputs` everything under `dir`, which is `relative` under
---- the vendored tree: directories and regular files, never following a
---- link, and nothing else -- a link, a device -- which is not upstream
---- source.
+--- Appends to `inputs` all directories and regular files under `dir`, which is `relative` under the vendored tree,
+--- never following a link. Includes nothing else, such as a link or a device, which is not upstream source.
 local function read_dir(dir: string, relative: string, inputs: Inputs): boolean, string
   local names, trouble = Fs.list(dir)
   if names == nil then
@@ -248,9 +229,8 @@ local function read_dir(dir: string, relative: string, inputs: Inputs): boolean,
       if data == nil then
         return false, tostring(read_trouble)
       end
-      -- As git keeps a mode: whether its owner may run the file. The
-      -- other bits are the umask's of whoever checked the tree out, and
-      -- would name one tree by several keys.
+      -- Keeps only whether the owner may execute the file, as git does. The other bits depend on the umask of whoever
+      -- checked the tree out, and would give one tree several keys.
       local mode = if (st.mode & 0x40) ~= 0 then 0x1ed else 0x1a4 end
       inputs.files[#inputs.files + 1] = { path = under, mode = mode, data = data }
     end
@@ -258,9 +238,8 @@ local function read_dir(dir: string, relative: string, inputs: Inputs): boolean,
   return true, ""
 end
 
---- Reads what `name`'s patched tree under `root` is made of: the records
---- are every `.txt` in `patch/<name>/`, none when there is no such
---- directory.
+--- Reads the inputs for `name`'s patched tree under `root`. The records are every `.txt` file in `patch/<name>/`, or
+--- none if that directory does not exist.
 local function read_inputs(root: string, name: string): Inputs?, string
   local inputs: Inputs = { dirs = {}, files = {}, records = {} }
   local read, trouble = read_dir(root .. "/vendor/" .. name, "", inputs)
@@ -293,8 +272,8 @@ local function read_inputs(root: string, name: string): Inputs?, string
   return inputs, ""
 end
 
---- `path` opened with `flags`, `mode` for a file it makes: its descriptor,
---- or nil and why, naming the path.
+--- Opens `path` with `flags` (and `mode` if creating a file) and returns its descriptor. Returns nil and an error
+--- message naming `path` if opening fails.
 -- TODO: read, write and sync through an Fs.File, here and in what calls
 -- this, once internal/ci/cosmic-driver.pin names a release whose Fs.File has write:
 -- bin/zig runs this module on the pinned release.
@@ -306,9 +285,8 @@ end
 
 --- Writes `data` to a new file at `path` with exactly `mode`, and syncs
 --- it, its mode included, before closing it.
--- One fsync per file rather than one syncfs(2): it costs about half a
--- second on a cold miss of every tree, syncfs would wait on everything
--- else dirty on the filesystem, and macOS has none.
+-- Uses one fsync per file rather than one syncfs(2): it costs about half a second on a cold miss of every tree,
+-- syncfs would wait on everything else dirty on the filesystem, and macOS has no syncfs(2).
 local function write_synced(path: string, data: string,
                             mode: integer): boolean, string
   local fd, trouble = opened(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, mode)
@@ -350,23 +328,21 @@ local function sync_dir(path: string): boolean, string
   return true, ""
 end
 
---- A patched tree as it is to be written, every byte of it decided:
---- each directory, by its path under the tree and its permission bits,
---- and each file, by its path, permission bits and bytes, the records
---- applied. Its key ([`key_of`]) hashes all of it and [`write_tree`]
---- writes all of it and nothing else, so two trees of one key are the
---- same bytes, whatever version of this file wrote them.
+--- A patched tree ready to write, with every byte decided: each directory has its path under the tree and permission
+--- bits, and each file has its path, permission bits, and patched bytes. [`key_of`] hashes all of it and
+--- [`write_tree`] writes all of it and nothing else, so two trees with the same key have the same bytes, whatever
+--- version of this file wrote them.
 local record Tree
   dir_mode: integer
   dirs: {string}
   files: {Input}
 end
 
---- What every directory of a tree is given, whatever the umask.
+--- The mode given to every directory in a tree, whatever the umask.
 local dir_mode <const> = 0x1ed
 
---- `inputs` with its records applied, or nil and why, naming the record
---- that failed.
+--- Returns `inputs` with its records applied. Returns nil and an error message naming the record that failed if a
+--- record fails.
 local function patched(inputs: Inputs): Tree?, string
   local contents: mut {string:string} = {}
   for _, file in ipairs(inputs.files) do
@@ -441,12 +417,10 @@ function Patch.tree(root: string, name: string, out: string): boolean, string
   return write_tree(tree, out)
 end
 
---- The hash that names a patched tree: all of `tree`, as it is to be
---- written -- the directories' permission bits, then every directory,
---- and every file with its permission bits and the hash of its patched
---- bytes, in path order. Neither the records nor the source doing the
---- patching is in it but through what they write, so an edit to either
---- that writes the same bytes names the same tree.
+--- Returns the hash that names a patched tree. It hashes all of `tree` as it will be written: the directories'
+--- permission bits, every directory, and every file with its permission bits and the hash of its patched bytes, in
+--- path order. Neither the records nor the patching code enters the hash except through what they write, so an edit
+--- to either that writes the same bytes produces the same key.
 local function key_of(tree: Tree): string
   local lines: mut {string} = { "dirs " .. tostring(tree.dir_mode) .. "\n" }
   for _, dir in ipairs(tree.dirs) do
@@ -459,9 +433,8 @@ local function key_of(tree: Tree): string
   return Hash.hex_sha256(table.concat(lines))
 end
 
---- Dates the use of the tree at `dir` now, as internal/build/zig.tl's
---- [`Zig.mark_used`] does: this runs standalone, on the bootstrap binary's
---- standard library, and requires no file of the tree.
+--- Records the current time as the last use of the tree at `dir`, as internal/build/zig.tl's [`Zig.mark_used`] does.
+--- This module runs standalone on the bootstrap binary's standard library and requires no file from the tree.
 local function mark_used(dir: string)
   local stamp = dir .. ".used"
   local fd, _ = sys.open(stamp, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x1a4)
@@ -470,19 +443,14 @@ local function mark_used(dir: string)
   local _, _ = sys.utimensat(stamp, nil, nil, now, 0)
 end
 
---- The directory under `cache` holding `name`'s patched tree, written
---- there first when it is not yet. Every file and directory of the tree
---- is fsynced before it takes its name. On Darwin, a full device-cache
---- flush is requested too; the device still decides what reaches stable
---- storage.
+--- Returns the directory under `cache` holding `name`'s patched tree, writing it there first if it does not exist
+--- yet. Every file and directory of the tree is fsynced before it takes its name. On Darwin, a full device-cache
+--- flush is requested too; the device still decides what reaches stable storage.
 ---
---- The tree's use is dated first, in a sibling `<dir>.used` whose
---- modification time is now, before it is looked for: a tree no build
---- names any more (each edit that changes a tree's bytes leaves the one
---- before, tens of MB when every tree changes at once) is removed once no
---- run has dated it for thirty days, by
---- [`internal/build/retire.tl`], which puts back at once one dated between its
---- look and its removal. A stamp that cannot be written is no failure.
+--- Before checking for the tree, this records its use by setting the modification time of a sibling `<dir>.used` file
+--- to now. Each edit that changes a tree's bytes leaves the previous tree behind (tens of MB when every tree changes
+--- at once). [`internal/build/retire.tl`] removes any tree that no run has dated for thirty days, and restores at
+--- once a tree dated between its check and its removal. Failing to write the stamp is not an error.
 function Patch.prepare(root: string, name: string, cache: string): string?, string
   local inputs, trouble = read_inputs(root, name)
   if inputs == nil then
@@ -531,22 +499,19 @@ function Patch.prepare(root: string, name: string, cache: string): string?, stri
     end
     return nil, tostring(move_trouble)
   end
-  -- The rename itself, so the next build finds the tree rather than
-  -- writing it again. Best effort: the tree at its name is whole
-  -- whether or not the rename lasts.
+  -- Syncs the rename itself, so the next build finds the tree rather than writing it again. Best effort: the tree at
+  -- its name is whole whether or not the rename lasts.
   local _, _ = sync_dir(cache)
-  -- Dated again: the cache may not have been there for the first.
+  -- Records use again because the cache directory may not have existed for the first attempt.
   mark_used(dir)
   return dir, ""
 end
 
---- Writes zig's library directory `lib` into `out`, which must not
---- exist, with every record under `root/patch/zig-lib/` applied in name
---- order, each `file:` a path under `lib`: what bin/zig points zig at
---- (internal/build/zig.tl's `patched_lib`). The copy is `cp -Rp`'s
---- ([`Fs.copy_tree`]), made under a scratch directory beside `out` and
---- renamed into place whole, so a directory at that name is always a
---- whole patched library. One another build put there first is kept.
+--- Writes zig's library directory `lib` into `out` (which must not exist) with every record under
+--- `root/patch/zig-lib/` applied in name order. Each `file:` is a path under `lib`; this is what bin/zig points zig
+--- at (internal/build/zig.tl's `patched_lib`). The copy uses `cp -Rp` ([`Fs.copy_tree`]) into a scratch directory
+--- beside `out` and renames it into place whole, so `out` is always a whole patched library. If another build puts a
+--- library there first, that copy is kept.
 function Patch.zig_lib(root: string, lib: string, out: string): boolean, string
   local dir = root .. "/patch/zig-lib"
   local names, list_trouble = Fs.list(dir)
@@ -586,7 +551,7 @@ function Patch.zig_lib(root: string, lib: string, out: string): boolean, string
       if applied == nil then
         return false, apply_trouble
       end
-      -- A fresh file, for one the copy keeps read-only.
+      -- Removes the file first so writing a fresh file succeeds even if the copy is read-only.
       local removed, remove_trouble = Fs.remove(path)
       if not removed then
         return false, tostring(remove_trouble)
@@ -609,8 +574,7 @@ function Patch.zig_lib(root: string, lib: string, out: string): boolean, string
   return true, ""
 end
 
---- Every vendored tree's name under `root`: each `vendor/<name>` with a
---- PIN, in name order.
+--- Returns the name of every vendored tree under `root` (each `vendor/<name>` with a PIN), in name order.
 function Patch.names(root: string): {string}?, string
   local entries, trouble = Fs.list(root .. "/vendor")
   if entries == nil then
@@ -626,7 +590,7 @@ function Patch.names(root: string): {string}?, string
   return names, ""
 end
 
---- The whole entry point, over the words after this script's path.
+--- Runs the command-line entry point with `argv` (the arguments after this script's path).
 function Patch.main(argv: {string}): integer
   if argv[1] == "--zig-lib" then
     local root, lib, out = argv[2], argv[3], argv[4]

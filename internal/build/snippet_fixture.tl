@@ -1,16 +1,16 @@
---- A snippet of Teal for a test whose subject is a module's types, not the checker: the checker reads it as a file
---- alone ([`Alone.checked`]), whichever grammar the run asks for, so the verdict and its words are one in both.
---- One checker lives as long as the module ([`Alone.keeping`]), so what a snippet lowers of the standard library
---- is lowered once for the test's snippets, not once for each.
+--- Checks a Teal snippet for a test whose subject is a module's types rather than the checker itself. The checker
+--- reads each snippet as a standalone file ([`Alone.checked`]), regardless of the grammar the run asks for, so the
+--- verdict and its messages are the same in both. One checker lives for the life of the module ([`Alone.keeping`]),
+--- so standard-library declarations are lowered once for all snippets in the test.
 ---
---- The module that uses it declares `profiles = { "cosmic" }` and the grant `{ path = "o/bin", letters = "rx" }`, which put
---- the declarations of the standard library the tool carries in its store, and requires the `cosmic.*` modules the snippets
---- name with `local type _ = require(...)`, so that the store holds them.
+--- A test module that uses this fixture declares `profiles = { "cosmic" }` and the grant
+--- `{ path = "o/bin", letters = "rx" }` to make the tool's standard-library declarations available in its store. It
+--- also requires each `cosmic.*` module the snippets name with `local type _ = require(...)` so the store holds them.
 local Alone = require("lang.alone")
 
 local record SnippetFixture
-  --- Whether `text`, a module of its own, passes the checker: true and "", or false and the lines that
-  --- refuse it.
+  --- Returns true and "" if `text` passes the checker as a standalone module, or false and the error lines if it
+  --- fails.
   compiles: function(text: string): boolean, string
 
 end
@@ -21,7 +21,7 @@ end
 
 local held: Held = { kept = nil }
 
---- The checker of a file alone, made once for the module.
+--- Returns the standalone-file checker, creating it once for the module.
 local function kept(): Alone.Kept
   local made = held.kept
   if made == nil then

@@ -1,96 +1,70 @@
---- Links in comments and Markdown, and whether each one resolves:
---- what `cosmic fix` holds Teal, C, Zig and Markdown to, in any
---- project. A link is what CommonMark would show as one; anything else
---- is prose, and never fails.
+--- Checks that each link in comments and Markdown resolves. `cosmic fix` applies these rules to Teal, C, Zig and
+--- Markdown files in any project. A link is what CommonMark shows as a link. Anything else is prose and never fails.
 ---
---- A link takes one of three forms, as Markdown and rustdoc write them:
+--- A link takes one of three forms, as in Markdown and rustdoc:
 ---
---- - `` [`x`] ``, a shortcut, whose target is `x`;
---- - `[text][label]` (or `[text][]`, or `[label]` alone), whose target
----   a `[label]: target` line gives, in the same comment block (a run
----   of comments on consecutive lines) or, in Markdown, anywhere in the
----   file. A label may be a code span, and then `` [`x`] `` is this
----   form, not a shortcut;
---- - `[text](target)`, inline, whose target is a URL or a path: no
----   space (but inside `<>`), none of `+*^$[]{}|\()`, and a `%` only in
----   a `%XX` escape, with at most a quoted title after it.
+--- - `` [`x`] ``, a shortcut whose target is `x`.
+--- - `[text][label]`, `[text][]`, or `[label]` alone. A `[label]: target` line gives its target, either in the same
+---   comment block (a run of comments on consecutive lines) or, in Markdown, anywhere in the file. A label may be a
+---   code span. If it is, `` [`x`] `` is this form, not a shortcut.
+--- - `[text](target)`, an inline link whose target is a URL or a path. The target contains no spaces (except inside
+---   `<>`), none of `+*^$[]{}|\()`, and `%` only in a `%XX` escape, followed by at most a quoted title.
 ---
---- Prose, never checked: a name in backticks alone (`` `x` ``); a
---- reference whose label nothing defines (`[i][j]`, `[%a_][%w_]*`), as
---- CommonMark shows it as written; brackets in any other shape
---- (`[options]`); a footnote (`[^1]`); a code span (which ends with its
---- paragraph), a fenced block, and a Teal long comment (`--[[ ]]`,
---- code set aside). A `[` right after a word, a `]`, a `)` or a `%`
---- opens an index or a pattern, never a link. A line shaped as a
---- definition is prose where words follow its target that are no quoted
---- title (`[0]: the first slot`), as CommonMark reads it, and where its
---- target is a number (`[1,0,0]: -25.0`), which names no place. Any
---- other is a definition, and one that does not resolve and that no
---- link of its block uses says what it was read as, and how to write
---- the brackets as text. A URL (`http://`, `https://`, `mailto:`) is
---- not checked.
+--- The following are prose and are never checked:
+---
+--- - a name in backticks alone (`` `x` ``)
+--- - a reference whose label is undefined (`[i][j]`, `[%a_][%w_]*`), because CommonMark shows it as written
+--- - brackets in any other shape (`[options]`)
+--- - a footnote (`[^1]`)
+--- - a code span (which ends with its paragraph), a fenced block, and a Teal long comment (`--[[ ]]`, code set aside)
+---
+--- A `[` right after a word, a `]`, a `)` or a `%` opens an index or a pattern, never a link. A line shaped as a
+--- definition is prose if words other than a quoted title follow its target (`[0]: the first slot`), as CommonMark
+--- reads it. It is also prose if its target is a number (`[1,0,0]: -25.0`), which names no place. Any other such line
+--- is a definition. If a definition does not resolve and no link in its block uses it, the check reports what the
+--- line was read as and how to write the brackets as text. A URL (`http://`, `https://`, `mailto:`) is not checked.
 ---
 --- A shortcut's target resolves, in order, to:
 ---
---- 1. a name the file itself declares: a local, a function, a
----    parameter, a record's field or member (`Rec.field`), an enum's
----    value; and `alias.member` where `local alias = require("m")`,
----    which is `m`'s member `member`; or a value of the Lua standard
----    library this program carries (`string.format`, `print`; not
----    `io`, `os` or `debug`, which cosmic leaves out);
---- 2. for a name with a `.` or a `:` ([`Fs.read`], [`cosmic.fs`]), a symbol
----    the project's databases know, by the rule `cosmic docs <word>`
----    applies to an exact query ([`Doc.exact`], a type's member
----    through an alias included), or a module's member written in full
----    ([`cosmic.fs.read`]). A name alone names no symbol of another
----    module: it links to a declaration of its own file, the standard
----    library or a file, and another module's symbol is written in
----    full, so that a link does not come to name another thing when
----    some module documents a name of its own. A name in full, and a
----    symbol of the linking file, come before a symbol another module
----    hands out by those last names; what a module keeps to itself
----    (a `local` declaration it never hands out) is linked from
----    another file only in full, and only where nothing handed out has
----    the name;
---- 3. a file or directory of the tree, relative to the linking file's
----    directory and then to the project's root (a leading `/`: the root
----    alone), inside the root once links are followed and not under
----    the root's `o/` (a stale build directory an older tool wrote). An `#anchor` must name a
----    Markdown file's heading, `#` or underlined, or an `<a id>` or
----    `<a name>`, as GitHub makes anchors; `#anchor` alone names the
----    linking file's own. A `?query` is left off and `%XX` read.
+--- 1. a name declared by the file itself: a local, function, parameter, record field or member (`Rec.field`), or enum
+---    value; `alias.member` when `local alias = require("m")`, which refers to `m`'s member `member`; or a value in
+---    the Lua standard library carried by cosmic (`string.format`, `print`; not `io`, `os` or `debug`, which cosmic
+---    leaves out);
+--- 2. for a name with `.` or `:` ([`Fs.read`], [`cosmic.fs`]), a symbol known to the project's databases, using the
+---    rule `cosmic docs <word>` applies to an exact query ([`Doc.exact`], including a type's member through an
+---    alias), or a module's member written in full ([`cosmic.fs.read`]). A bare name never resolves to another
+---    module's symbol; it links only to a declaration in its own file, the standard library, or a file. Write another
+---    module's symbol in full so a link does not change meaning when another module documents the same name. A full
+---    name or a symbol from the linking file takes precedence over a symbol exported by another module under those
+---    last names. A private symbol (a `local` declaration not exported by its module) can be linked from another file
+---    only in full, and only if no exported symbol has that name;
+--- 3. a file or directory in the tree, checked relative to the linking file's directory and then to the project root
+---    (a leading `/` checks only the root). The resolved path must stay inside the root after following links and
+---    must not be under the root's `o/` (a stale build directory). An `#anchor` must match a Markdown heading (`#` or
+---    underlined), an `<a id>`, or an `<a name>`, following GitHub's anchor rules; `#anchor` alone refers to the
+---    linking file. A `?query` suffix is stripped and `%XX` escapes are decoded.
 ---
---- A name the file declares wins outright, so a local shadows a symbol
---- of the same name. Past that, a shortcut must match exactly one
---- symbol or file: one that matches two symbols, or a symbol and a
---- file, fails and lists what it matched, each spelled in full (a file
---- as `./path`), so the link can name the one it means. An inline
---- link's or a definition's target is a path first, as in Markdown: a
---- file it names wins, and only a target that names no file is a name.
---- A name in full that names nothing is offered the one symbol declared
---- under its last name, where there is exactly one (a function that
---- moved to another module), counting those of the tree's own files
---- alone where there are any, as a path is offered the one file of its
---- name; the link is never rewritten to it.
+--- A name the file declares wins outright, so a local shadows a symbol of the same name. Otherwise, a shortcut must
+--- match exactly one symbol or file. A shortcut that matches two symbols, or a symbol and a file, fails and lists
+--- each match spelled in full (a file as `./path`), so the link can name the target it means. The target of an inline
+--- link or a definition is treated as a path first, as in Markdown: a file it names wins, and only a target that
+--- names no file is resolved as a name. If a full name matches nothing and exactly one symbol is declared under its
+--- last name (such as a function that moved to another module), that symbol is suggested. If the tree's own files
+--- declare any matches, only those are counted. Likewise, a path that matches nothing is offered the single file of
+--- its name. The link is never rewritten to the suggestion.
 ---
---- Where the project has no database of its own yet
---- ([`Context.unbuilt`]), a shortcut that resolves to nothing is counted
---- rather than failed: its symbol may be one the build would record.
+--- When the project has no database of its own yet ([`Context.unbuilt`]), a shortcut that resolves to nothing is
+--- counted instead of failing. Its symbol may be one the build would record.
 ---
---- `cosmic fix` also makes links of plain code spans (`rewrite`): a
---- `` `x` `` whose `x` is a name in full naming one symbol, a file of
---- the tree, or a top-level declaration of its own file becomes
---- `` [`x`] ``, by the
---- rule [`link_resolve.linkable`] gives, and `cosmic check` fails on each
---- it would make. A Markdown file also gets the definitions GitHub
---- needs to show such a link, in a block at its end; a definition
---- whose label is a code span must name the file the label names, or
---- the file that declares its symbol.
+--- `cosmic fix` also turns plain code spans into links (`rewrite`). By the rule in [`link_resolve.linkable`],
+--- `` `x` `` becomes `` [`x`] `` when `x` is a full name matching one symbol, a file in the tree, or a top-level
+--- declaration in its own file. `cosmic check` fails on each link `cosmic fix` would make. A Markdown file also gets
+--- the definitions GitHub needs to show those links, in a block at its end. A definition whose label is a code span
+--- must name the file the label names, or the file that declares its symbol.
 ---
---- The parse is [`internal.cosmic.link_text`]'s, C's, Zig's and Markdown's text
---- [`internal.build.link_files`]', and the resolution [`internal.build.link_resolve`]'s,
---- which the build shares to index each link ([`internal.build.link_index`]);
---- this module looks symbols up in the project's databases.
+--- [`internal.cosmic.link_text`] handles parsing, [`internal.build.link_files`] extracts text from C, Zig and
+--- Markdown files, and [`internal.build.link_resolve`] handles resolution, which the build shares to index each link
+--- ([`internal.build.link_index`]). This module looks symbols up in the project's databases.
 
 local Fs = require("cosmic.fs")
 local Doc = require("cosmic.doc")
@@ -108,28 +82,26 @@ local record Brackets
 end
 
 local record links
-  --- What a file declares, for resolution where a comment on a line
-  --- stands (`at`) and for linking a plain span (`module_level`,
-  --- [`link_resolve.linkable`]); `parsed` false for Teal that does not
-  --- parse.
+  --- What a file declares, used for resolution at a comment's line (`at`) and for linking plain spans
+  --- (`module_level`, [`link_resolve.linkable`]). `parsed` is false for Teal that does not parse.
   record Known
     at: function(line: integer): link_text.Declared
     module_level: {string: boolean}
     parsed: boolean
-    --- What every line sees ([`link_text.Declarations`]'s `everywhere`), where the reader keeps it.
+    --- What every line sees (`everywhere` in [`link_text.Declarations`]), if the reader keeps it.
     everywhere?: {string: boolean}
   end
 
-  --- What `check` and `rewrite` read of a Teal file, taken from a
-  --- parse the caller already has (`facts`): good for `source` alone.
+  --- What `check` and `rewrite` read from a Teal file, taken from a parse the caller already has (`facts`). Valid
+  --- only for `source`.
   record Facts
     source: string
     blocks: {link_text.Block}
     known: Known
   end
 
-  --- What `rewrite` made of a file: its new text, and each span it linked
-  --- as `file:line: link: ...`, the file as named.
+  --- The result of `rewrite` for a file: its new text, and each span it linked as `file:line: link: ...`, with the
+  --- file as named.
   record Rewritten
     mut source: string
     mut linked: mut {string}
@@ -155,18 +127,15 @@ end
 local type Known = links.Known
 local type Rewritten = links.Rewritten
 
---- The file from the root that a link to `target` names: the file
---- itself, or the one that declares its symbol.
+--- Returns the file path from the root that `target` names: the file itself, or the file that declares its symbol.
 local function file_of(target: link_resolve.Target): string
   return if target.kind == "symbol" then target.file else target.path end
 end
 
---- What is wrong with `link`, a definition in the file at the absolute
---- path `absolute`, when its label is one code span naming a symbol or
---- a file ([`link_resolve.meant`]): the label decides what the link names,
---- so its target must be the file the label names or the one that
---- declares its symbol. Nil when it is, and for any other definition,
---- whose target is checked as a path.
+--- Checks a link definition `link` in the file at the absolute path `absolute` when its label is a single code span
+--- naming a symbol or file ([`link_resolve.meant`]). The label decides what the link names, so its target must be the
+--- file the label names or the file that declares its symbol. Returns an error message if the target does not match,
+--- or nil if it matches or for any other definition (whose target is checked as a path).
 local function misdefined(resolver: link_resolve.Resolver, absolute: string, link: link_text.Link,
                           declared: function(): link_text.Declared): string?
   local named = link_text.shortcut_target(link.label or "")
@@ -187,19 +156,21 @@ local function misdefined(resolver: link_resolve.Resolver, absolute: string, lin
     " is " .. what .. expected
 end
 
---- What a definition no link of its block reads is said to be, before why its target does not resolve: the line may
---- be prose that opens with a bracket and a colon, and its writer is told what it was read as.
+--- Returns the prefix explaining that `link` is a definition no link in its block uses, shown before the reason its
+--- target does not resolve. The line may be prose that starts with a bracket and a colon, so the message tells the
+--- writer what it was read as.
 local function unused_definition(link: link_text.Link): string
   return "`[" .. (link.label or "") .. "]: " .. link.target ..
     "` reads as a link definition (`[label]: target`) that no link uses, and "
 end
 
---- How brackets that are no definition are written, said after such a definition's failure.
+--- Hint appended after an unused definition's failure, showing how to write literal brackets that are not a
+--- definition.
 local LITERAL_BRACKETS <const> = "; to write the brackets as text, put them in a code span or put a word before them"
 
---- What is wrong with the links of `source`, a file of `kind` at the absolute path `absolute`, each as
---- `file:line: link: ...` with `file` as it was named, the file read by `reader`. Nothing when it holds no link, or every
---- link resolves to one thing.
+--- Checks the links in `source`, a file of `kind` at the absolute path `absolute` read by `reader`. Returns a list of
+--- problems, each formatted as `file:line: link: ...` with `file` as named, or an empty table if `source` has no
+--- links or every link resolves to one thing.
 function links.check(reader: links.Reader, resolver: link_resolve.Resolver, file: string, absolute: string,
                      kind: string, source: string, facts?: links.Facts): {string}
   if facts ~= nil and facts.source ~= source then
@@ -212,7 +183,7 @@ function links.check(reader: links.Reader, resolver: link_resolve.Resolver, file
   if kind == "markdown" then
     link_resolve.holds(resolver, absolute, source)
   end
-  -- What the file declares, once a link asked for it.
+  -- What the file declares, loaded once a link asks for it.
   local own: mut {Known} = {}
   if facts ~= nil then own[1] = facts.known end
   local blocks = if facts ~= nil then facts.blocks else reader.blocks(kind, source, file) end
@@ -255,14 +226,13 @@ end
 --- one line each: `` [`x`]: path ``.
 local definition_line = "^%[(`+[^`]+`+)%]:[ \t]+(%S+)[ \t]*$"
 
---- Line `number` of `lines`, which is one of them.
+--- Returns line `number` of `lines`, asserting that it exists.
 local function line_at(lines: {string}, number: integer): string
   return (assert(lines[number], "a line number is one of the lines"))
 end
 
---- `text`, a Markdown file, split before the block of definitions at
---- its end (`definition_line`, each label a code span), trailing blank
---- lines and all; the block is "" when there is none.
+--- Splits a Markdown file `text` before the block of definitions at its end (`definition_line`, each label a code
+--- span), including trailing blank lines. Returns the body and the block, or "" for the block if there is none.
 local function split_definitions(text: string): string, string
   local lines: mut {string} = {}
   for line in String.lines(text) do
@@ -281,22 +251,17 @@ local function split_definitions(text: string): string, string
   return table.concat(lines, "\n", 1, first - 1), table.concat(lines, "\n", first, last)
 end
 
---- `source`, a file of `kind` at the absolute path `absolute`, with each
---- plain code span [`link_resolve.linkable`] names a target for made a
---- shortcut link (`` `x` `` to `` [`x`] ``); the rule is that
---- function's, and [`link_text.plain_spans`] says which spans could be one.
---- A span whose label a definition in its block already holds, or, in
---- Markdown, whose label two spans would give different targets, stays
---- as written. Teal that does not parse is left as it is.
+--- Rewrites `source`, a file of `kind` at the absolute path `absolute`, turning each plain code span matched by
+--- [`link_resolve.linkable`] into a shortcut link (`` `x` `` to `` [`x`] ``). [`link_resolve.linkable`] defines the
+--- matching rule, and [`link_text.plain_spans`] selects the candidate spans. A span stays as written if a definition
+--- in its block already uses its label, or if, in Markdown, two spans with the same label would resolve to different
+--- targets. Teal that does not parse is left as it is.
 ---
---- GitHub shows a shortcut with no definition as the text it is, so a
---- Markdown file also gets a block of definitions at its end, sorted,
---- one for each label of a code span its shortcuts use that names a
---- symbol or a file of the tree ([`link_resolve.meant`]): the path, from
---- the file's directory, of the file the label names or of the one that
---- declares its symbol. That block is rewritten whole each time: a
---- definition no link uses goes, and one that names another file than
---- its label is set right.
+--- GitHub shows a shortcut with no definition as plain text, so a Markdown file also gets a sorted block of
+--- definitions at its end. The block has one definition for each code-span label used by the file's shortcuts that
+--- names a symbol or a file in the tree ([`link_resolve.meant`]). Its target is the path, from the file's directory,
+--- of the file the label names or the file that declares its symbol. The block is rewritten whole each time: unused
+--- definitions are removed, and a definition that names a different file than its label is corrected.
 function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, file: string, absolute: string,
                        kind: string, source: string, facts?: links.Facts): Rewritten
   local out: Rewritten = { source = source, linked = {}, redefined = false }
@@ -431,9 +396,8 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
     return out
   end
 
-  -- The definitions the shortcuts of the linked text need. One of the
-  -- block's own whose label names nothing `meant` finds is another's
-  -- to set right, and is kept while a link uses it.
+  -- The definitions needed by shortcuts in the linked text. An existing definition in the block whose label `meant`
+  -- does not resolve is not rewritten here and is kept while a link uses it.
   local root = resolver.context.root
   local here = Fs.dirname(absolute):sub(#root + 2)
   local wanted: mut {string: string} = {}
@@ -491,10 +455,9 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   return out
 end
 
---- The rows of `view` that `cosmic docs` shows, each from the database
---- that owns its module, held in memory as a link's name asks for their
---- module: a file's few links name a few modules of the library's
---- hundreds.
+--- Returns an index over the rows of `view` that `cosmic docs` shows, each from the database that owns its module.
+--- Rows are loaded into memory as links ask for their module, because a file's few links name only a few of the
+--- library's hundreds of modules.
 local function index_of(view: Doc.View): symbol_index.Index?, string
   local held: mut {symbol_index.Held} = {}
   for index, db in ipairs(view.databases) do
@@ -503,11 +466,10 @@ local function index_of(view: Doc.View): symbol_index.Index?, string
   return symbol_index.over(held)
 end
 
---- A context over the project at `root` as it is on disk, with symbols
---- from the view `open` gives, opened the first time a link asks for
---- one: a file with no link to a symbol reads no database. `unbuilt`
---- says why the view lacks the project's own code, or nil. A name is
---- looked up in the view's rows held in memory ([`internal.build.symbol_index`]).
+--- Returns a context over the project at `root` as it is on disk, with symbols from the view returned by `open`. The
+--- view is opened the first time a link asks for a symbol, so a file with no symbol links reads no database.
+--- `unbuilt` returns why the view lacks the project's own code, or nil. Names are looked up in the view's rows held
+--- in memory ([`internal.build.symbol_index`]).
 function links.context(root: string, open: function(): Doc.View?, string,
                        unbuilt: function(): string?): link_resolve.Context
   local asked = symbol_index.asked(function(): symbol_index.Index?, string

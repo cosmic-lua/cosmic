@@ -1,53 +1,39 @@
---- `cosmic --standalone <file.tl> [args...]`: one file, run against
---- this binary's own embedded standard library and nothing else.
+--- `cosmic --standalone <file.tl> [args...]`: runs one file against this binary's own embedded standard library and
+--- nothing else.
 ---
---- `cosmic <file.tl>` of a file that requires a module of its project
---- builds the tree the file sits in first -- stages it into its build
---- directory, compiles every module it holds, and refuses to go on when
---- the running binary is stale against that tree; of one that requires
---- only `cosmic.*` modules, it runs as this does ([`standalone.runs_alone`]).
---- Building is right for a project, and wrong for a script whose job is
---- to repair the tree: [`bin/zig`], which rebuilds a stale core, cannot itself need a
---- fresh one. A standalone run reads the one file, checks and compiles
---- it in memory with the embedded compiler, and calls it. Nothing is
---- staged, no build directory is written, the tree around the file is
---- never read, and the binary's age against that tree does not matter.
+--- When `cosmic <file.tl>` runs a file that requires a project module, it builds the tree the file sits in first. It
+--- stages the tree into its build directory, compiles every module in it, and refuses to proceed when the running
+--- binary is stale against that tree. When a file requires only `cosmic.*` modules, `cosmic <file.tl>` runs it
+--- standalone ([`standalone.runs_alone`]). Building fits a project, not a script whose job is to repair the tree:
+--- [`bin/zig`] rebuilds a stale core, so it cannot require a fresh core to run. A standalone run reads only the one
+--- file, checks and compiles it in memory with the embedded compiler, and calls it. Nothing is staged, no build
+--- directory is written, the tree around the file is never read, and the binary's age against that tree does not
+--- matter.
 ---
---- Checking a file types every standard module it requires, which
---- costs far more than running it, so a clean compile is remembered:
---- its Lua is kept under `$XDG_CACHE_HOME/cosmic/standalone` (default
---- `$HOME/.cache/cosmic/standalone`), named by the sha256 of this
---- binary's own boot hash, the kind of source (a file, or a chunk of
---- `cosmic -e`) and its bytes, so a different binary or a single changed
---- byte compiles afresh. That cache is the one
---- thing a run writes; one that cannot be written is skipped. Cached
---- Lua is run without another check, so the cache lives only where
---- [`Fs.cache_dir`] vouches no other user can write -- a directory of
---- this user's own, 0700 when made, never a shared fallback such as
---- `/tmp` -- and each file is written 0600; with no such directory
---- (neither variable set, say), or a binary that records no boot hash
---- (a test's closure store), every run compiles afresh. A kept compile
---- is removed thirty days after its use was last dated, as
---- [`internal.build.cache_lifetime`] removes a build directory: a run that reads
---- one dates its use (the file's modification time) when that is over a
---- day old, so one read in the last 29 days stays, and a run that
---- compiles afresh sweeps the directory, at most once a day.
+--- Checking a file types every standard module it requires, which costs far more than running it, so clean compiles
+--- are cached. Compiled Lua is stored under `$XDG_CACHE_HOME/cosmic/standalone` (defaults to
+--- `$HOME/.cache/cosmic/standalone`). Each cache file is named by the sha256 of this binary's own boot hash, the kind
+--- of source (a file or a `cosmic -e` chunk), and its bytes, so a different binary or a single changed byte compiles
+--- afresh. That cache is the only thing a run writes; if it cannot be written, caching is skipped.
 ---
---- The file may require `cosmic.*` modules only -- the binary's own,
---- typed from its own sources -- and a `require` of anything else is
---- refused by the checker. The checker is as strict as a tree build's,
---- but for a name the file
---- never uses, which a run lets pass and `cosmic check --standalone <file.tl>`
---- refuses ([`standalone.refusal`]), which never calls the file: a gate on one script that reads neither the tree around
---- it nor its siblings.
+--- Cached Lua runs without another check, so the cache lives only where [`Fs.cache_dir`] guarantees no other user can
+--- write: a directory owned by this user, created with mode 0700, never a shared fallback such as `/tmp`. Each cache
+--- file is written with mode 0600. If no such directory exists (for example, neither variable is set) or the binary
+--- records no boot hash (a test's closure store), every run compiles afresh. A cached compile is removed thirty days
+--- after its use was last dated, as [`internal.build.cache_lifetime`] removes a build directory. A run that reads a
+--- cache file updates its modification time when that time is over a day old, so a file read in the last 29 days
+--- stays. A run that compiles afresh sweeps the directory at most once a day.
+---
+--- The file may require only `cosmic.*` modules (the binary's own, typed from its own sources). The checker refuses
+--- any other `require`. The checker is as strict as a tree build, except for unused names. A run lets an unused name
+--- pass. `cosmic check --standalone <file.tl>` ([`standalone.refusal`]) refuses it and never calls the file: a gate
+--- on one script that reads neither the tree around it nor its siblings.
 ---
 --- What the file returns is its entry point, called as `cosmic
 --- <file.tl>` calls one (see `argv`): a function, or a record whose
---- `main` field is one -- the shape that lets a test `require` the same
---- file for its parts. What that returns is the exit status, judged as
---- a file run's is (internal/build/exit_status.tl): nil is 0, and anything but a
---- whole number from 0 to 255, or text naming one, is complained about
---- with the file's name and exits 2.
+--- `main` field is a function. That shape lets a test `require` the same file for its parts. Its return value is the
+--- exit status, judged like a file run's (internal/build/exit_status.tl): nil is 0, and anything other than a whole
+--- number from 0 to 255 (or text naming one) reports an error with the file's name and exits 2.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -66,25 +52,23 @@ local source_run = require("internal.cosmic.source_run")
 local sys = require("cosmic.sys")
 
 local record standalone
-  --- A loaded chunk, or the entry point one returns.
+  --- A loaded chunk, or the entry point a chunk returns.
   type Main = OwnRequire.Main
-  --- What [`standalone.refusal`] says of a file.
+  --- The result of [`standalone.refusal`] for a file.
   record Refusal
-    --- Why the checker refuses it, "" where it is clean.
+    --- Why the checker refuses the file, or "" if the file is clean.
     why: string
-    --- How many errors `why` tells, and how many of them `cosmic fix` rewrites ([`lang.rewrite`]).
+    --- The number of errors `why` reports, and how many of them `cosmic fix` rewrites ([`lang.rewrite`]).
     errors: integer
     mended: integer
-    --- How many of the errors are of the syntax, 0 in a file that parses: `mended` counts none of these.
+    --- The number of syntax errors, or 0 if the file parses. `mended` does not count syntax errors.
     syntax: integer
   end
 end
 
---- Where a clean compile of `source` by this binary is kept: nil when
---- there is no cache directory [`Fs.cache_dir`] will vouch for, or the
---- binary records no boot hash, and so no cache. A database with no boot
---- hash (a test's closure store) names no build its sources are fixed in,
---- so a key without one would outlive an edit of the modules the source was
+--- Returns the cache path for a clean compile of `source` by this binary, or nil if [`Fs.cache_dir`] returns no cache
+--- directory or the binary records no boot hash. A database with no boot hash (such as a test's closure store) does
+--- not tie its sources to a build, so a cache key without a boot hash would outlive edits to the modules `source` was
 --- checked against.
 local function cached_path(source: string, variables?: {string:string}, own?: boolean, strict?: boolean): string?
   local boot = Store.meta("boot_hash") or ""
@@ -103,20 +87,20 @@ local function cached_path(source: string, variables?: {string:string}, own?: bo
   return dir .. "/" .. key .. ".lua"
 end
 
---- A day, in seconds: how old a kept compile's date of use gets before a run that reads it dates it again.
+--- One day in seconds: how old a cached compile's mtime gets before a run that reads it updates the mtime.
 local day_s <const> = 24 * 3600
 
---- The file whose modification time dates the last sweep of the directory.
+--- The file whose modification time records the last sweep of the directory.
 local swept_name <const> = ".swept"
 
---- The time, in whole seconds, by sys alone: a cache hit loads no more modules for it.
+--- Returns the current time in whole seconds using sys alone, so a cache hit loads no extra modules.
 local function seconds_now(): integer
   local ns, _ = sys.clock_gettime(sys.CLOCK_REALTIME)
   return (ns or 0) // 1000000000
 end
 
---- Dates the use of the kept compile at `path` now, where its date is over a day old: one stat on most runs, and a
---- write once a day.
+--- Updates the modification time of the cached compile at `path` to now if it is over a day old: one stat on most
+--- runs, and a write once a day.
 local function used(path: string)
   local st, _ = sys.lstat(path)
   local now = seconds_now()
@@ -125,11 +109,11 @@ local function used(path: string)
   end
 end
 
---- Removes from `dir` each kept compile (a SHA-256 in lower-case hex, then `.lua`, a regular file) whose use was last
---- dated over thirty days ago, and each temporary a killed write of one left ([`Fs.write`]'s `.writing.` name) as old,
---- unless a sweep ran in the day before. What cannot be removed stays for the next sweep. A run that writes or dates
---- an entry between the sweep's look and its removal loses it, and the next run compiles it again: the key names
---- the bytes, so nothing else is lost.
+--- Removes cached compiles and temporary files from `dir` that are over thirty days old, unless a sweep ran within
+--- the last day. A cached compile is a regular file named with a lower-case hex SHA-256 and `.lua`; a temporary file
+--- is an interrupted write's `.writing.` file ([`Fs.write`]) for one. Files that cannot be removed stay for the next
+--- sweep. If a run writes or updates an entry between the sweep's check and its removal, the entry is lost and the
+--- next run compiles it again: the key names the bytes, so nothing else is lost.
 local function sweep(dir: string)
   local retire = require("internal.build.retire")
   local now = seconds_now()
@@ -147,7 +131,7 @@ local function sweep(dir: string)
   end
 end
 
---- What [`checked`] holds: the keys checked once, and one checker that lives on, for the key last checked again.
+--- State held by [`checked`]: the keys checked once, and one retained checker for the last key checked again.
 local record Held
   mut seen: mut {string: boolean}
   mut count: integer
@@ -155,20 +139,20 @@ local record Held
   mut kept: Checker.Kept?
 end
 local held: Held = { seen = {}, count = 0, key = nil, kept = nil }
---- How many keys [`held`] remembers as seen; past this they are forgotten, so a process that checks many names keeps
---- a small table. Only one checker is ever kept.
+--- The maximum number of keys [`held`] remembers as seen. Past this limit the table is cleared, so a process that
+--- checks many names keeps a small table. Only one checker is ever kept.
 local HELD_MOST <const> = 64
 
---- What the checker makes of `source`, the file `file`, alone ([`Alone.checked`]) as [`standalone.code`] asks:
---- with the tool's own modules where `own`, and an unused name refused where `strict`; `own` and not `strict`, a chunk
---- of `-e`, also lets a `c and x or y` (and_ternary) and operators that mix (mixed_operators) pass. nil and why where
---- the options of a file alone cannot be had.
+--- Checks `source` (named `file`) alone ([`Alone.checked`]) as [`standalone.code`] requests. If `own` is true, the
+--- tool's own modules are available. If `strict` is true, unused names are refused. If `own` is true and `strict` is
+--- false (a `-e` chunk), `c and x or y` (and_ternary) and mixed operators (mixed_operators) are also allowed. Returns
+--- nil and an error message if the standalone options cannot be obtained.
 local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Made?, string
   local Alone = require("lang.alone")
   local key = file .. "\0" .. tostring(own) .. tostring(strict)
   local kept = held.kept
   if kept ~= nil and held.key == key then
-    -- Taken while it checks, so a check that raises leaves no half-made build to answer the next.
+    -- Cleared during the check so a check that raises leaves no half-built state for the next call.
     held.kept, held.key = nil, nil
     local made = kept:check(source)
     held.kept, held.key = kept, key
@@ -182,15 +166,15 @@ local function checked(file: string, source: string, own: boolean, strict: boole
     options = { globals = options.globals, types = options.types,
       standard = Alone.carried_own(), project = options.project }
   end
-  -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `cosmic check`, `cosmic fix`
-  -- and a tree's tests still refuse it.
+  -- A run is not a review: unused names are allowed, as in an agent's snippet. `cosmic check`, `cosmic fix` and a
+  -- tree's tests still refuse them.
   options.lax = not strict
-  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` or a mix of operators in it is let pass too.
+  -- A `-e` chunk is a throwaway that no tree keeps, so `c and x or y` and mixed operators are also allowed.
   options.throwaway = own and not strict
-  -- What a tree's build holds the file to besides the checker, `cosmic check` holds it to as well, so a file that passes
-  -- alone passes in its tree.
+  -- Apply the tree build's extra contracts during `cosmic check` as well, so a file that passes alone passes in its
+  -- tree.
   options.contracts = strict
-  -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
+  -- A file's entry point must have a declaration, as `cosmic fix` requires in a tree; a chunk's exit code does not.
   local entry = not own
   if held.seen[key] == nil then
     if held.count >= HELD_MOST then
@@ -200,7 +184,7 @@ local function checked(file: string, source: string, own: boolean, strict: boole
     held.count = held.count + 1
     return Alone.checked(file, source, options, nil, entry, entry), ""
   end
-  -- The checker kept before is dropped first, so two are never held at once.
+  -- Drop the previous checker first so two are never held at once.
   held.kept, held.key = nil, nil
   local made = Alone.keeping(file, options, nil, entry, entry)
   local answer = made:check(source)
@@ -208,20 +192,22 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   return answer, ""
 end
 
---- `file`'s Teal, checked and compiled to Lua -- from the cache when this
---- binary compiled these exact bytes cleanly before, and kept there when
---- not. The cache is found through `variables` when given (as
---- [`Fs.cache_dir`] finds it), and this process's own otherwise. nil and
---- every complaint of the checker when the file is not clean. The first
---- check of a file name in a process builds a program of its own and drops it, so a run that checks one file holds no
---- checker while the file runs; a later check of that name, as the same `own` and `strict` ask, keeps a checker that
---- lives on ([`Alone.keeping`]), so what the earlier texts lowered of the standard library is not lowered again.
---- One such checker is kept at a time: that of the name last checked again. The new
---- checker ([`internal.build.pipeline`]) holds the file to no ceiling and takes `cosmic.*` from this binary. With `own`, as `cosmic -e` asks, the file
---- may also require the tool's own modules, which the checker types from their sources ([`lang.standard_text`]'s `own`):
---- the binary's database holds those as it holds the standard library's, so its Lua is kept as a file's is, under a
---- key of its own kind ([`cached_path`]). A run lets a name the file never uses pass, and a failure returned as no reader expects one
---- ([`lang.syntax_contracts`]); `strict`, as `cosmic check` asks, refuses both, as a tree build does.
+--- Checks and compiles `source` (the file `file`) from Teal to Lua. Uses the cache if this binary compiled these
+--- exact bytes cleanly before, and caches the result otherwise. Finds the cache through `variables` if given (as
+--- [`Fs.cache_dir`] does), or this process's environment otherwise. Returns nil and all checker errors if the file is
+--- not clean.
+---
+--- The first check of a file name in a process builds and drops its own program, so a run that checks one file holds
+--- no checker while the file runs. A later check of that name with the same `own` and `strict` flags keeps a checker
+--- alive ([`Alone.keeping`]), avoiding re-lowering the standard library. Only one checker is kept at a time: the one
+--- for the last file name checked more than once.
+---
+--- The new checker ([`internal.build.pipeline`]) imposes no ceiling on the file and takes `cosmic.*` from this
+--- binary. If `own` is true (as `cosmic -e` requests), the file may also require the tool's own modules, typed from
+--- their sources ([`lang.standard_text`]'s `own`). The binary's database holds those sources alongside the standard
+--- library, so the compiled Lua is cached under its own key kind ([`cached_path`]). A run allows unused names and
+--- unexpected failure returns ([`lang.syntax_contracts`]); `strict` (as `cosmic check` requests) refuses both, as a
+--- tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
                          outcome?: importer.Outcome, strict?: boolean): string?, string
   local cached = cached_path(source, variables, own, strict)
@@ -233,9 +219,9 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     if read ~= nil then used(cached) end
   end
   if code == nil then
-    -- What the checker reads besides the file is the declarations of the standard library (and for `own` the tool's
-    -- modules), which the tool carries, read only for a file the cache does not hold. So is the checker itself: a
-    -- cached run loads none of its hundred modules (cmd/cosmic/standalone_cache_tool_test.tl holds it to that).
+    -- Only a cache miss loads the checker and the embedded declarations for the standard library (and the tool's
+    -- modules when `own` is true). A cached run loads none of the checker's hundred modules
+    -- (cmd/cosmic/standalone_cache_tool_test.tl enforces this).
     local made, trouble = checked(file, source, own == true, strict == true)
     if made == nil then
       return nil, trouble
@@ -265,18 +251,22 @@ function standalone.code(file: string, source: string, variables?: {string:strin
   return code, ""
 end
 
---- The modules `source`, which is `file`'s Teal, requires by a literal name, in the order they stand: read by the syntax tree
---- of the checker that compiles the file ([`standalone.code`]). nil and why where the file does not parse.
+--- Returns the modules that `source` (the Teal file `file`) requires by literal name, in source order, parsed using
+--- the same checker syntax tree as [`standalone.code`]. Returns nil and an error message if the file does not parse.
 function standalone.requires(file: string, source: string): {string}?, string
   return require("lang.alone").requires(file, source)
 end
 
---- Whether `cosmic <file>` runs `file` as `--standalone` does, by its path and `source` alone: where it is no
---- program's main (`cmd/<name>/main.tl`, whose run serves its `static/` and documents its program from the build)
---- and no test (`_test.tl`, whose tests the tree's compile gives it), and requires by a literal name only
---- `cosmic.*` modules ([`internal.build.code_text`]'s `requires`), which the binary carries. Such a file
---- compiles alone as it would in its tree, and a standalone run of it builds nothing. Whether the tree is
---- cosmic's own, whose `cosmic.*` modules are its sources and not the binary's, the caller says.
+--- Returns true if `cosmic <file>` can run `file` as `--standalone` based on its path and `source` alone. That holds
+--- when `file`:
+---
+--- - is not a program's main (`cmd/<name>/main.tl`, which serves `static/` and documents its program from the build)
+--- - is not a test (`_test.tl`, whose tests come from the tree compile)
+--- - requires by literal name only `cosmic.*` modules ([`internal.build.code_text`]'s `requires`), which the binary
+---   carries
+---
+--- Such a file compiles alone as it would in its tree, and a standalone run builds nothing. The caller decides
+--- whether the tree is cosmic's own (where `cosmic.*` modules come from its sources rather than the binary).
 function standalone.runs_alone(file: string, source: string): boolean
   if file:match("_test%.tl$") ~= nil or ("/" .. file):match("/cmd/[^/]+/main%.tl$") ~= nil then
     return false
@@ -293,11 +283,11 @@ function standalone.runs_alone(file: string, source: string): boolean
   return true
 end
 
---- `source`, a chunk of `cosmic -e` named `file`, checked as a file at the root of the working directory's tree is (but
---- for an unused name and a `c and x or y`, which a chunk lets pass), and compiled to a
---- loaded chunk: it requires that tree's modules ([`lang.chunk_requires`]) as well as `cosmic.*` and the tool's own, and each it
---- reaches is checked with it and runs at its first `require`. Not cached: the modules it reaches may change under it.
---- `outcome` as [`standalone.code`] says.
+--- Checks and compiles `source` (a `cosmic -e` chunk named `file`) to a loaded chunk. It checks `source` like a file
+--- at the root of the working directory's tree, except that unused names and `c and x or y` are allowed. The chunk
+--- may require that tree's modules ([`lang.chunk_requires`]) as well as `cosmic.*` and the tool's own modules; each
+--- reached module is checked with the chunk and runs on its first `require`. Results are not cached because reached
+--- modules may change. `outcome` works as in [`standalone.code`].
 function standalone.compile_nearby(file: string, source: string, outcome?: importer.Outcome):
     standalone.Main?, string
   local Alone = require("lang.alone")
@@ -347,9 +337,9 @@ function standalone.compile_nearby(file: string, source: string, outcome?: impor
   return OwnRequire.load(file, code, own)
 end
 
---- `file`'s Teal, checked and compiled to a loaded chunk ([`standalone.code`],
---- loaded as `file`'s, or as the module `module`'s where given, as its tree loads it), `own` and `outcome` as it says
---- there.
+--- Checks and compiles `source` (the Teal file `file`) with [`standalone.code`] and loads the result as a chunk.
+--- Loads it under `module` if given (as a tree build does), or `file` otherwise. `own` and `outcome` work as in
+--- [`standalone.code`].
 function standalone.compile(file: string, source: string, variables?: {string:string}, own?: boolean,
                             outcome?: importer.Outcome, module?: string, strict?: boolean): standalone.Main?, string
   local code, trouble = standalone.code(file, source, variables, own, outcome, strict)
@@ -359,15 +349,15 @@ function standalone.compile(file: string, source: string, variables?: {string:st
   return OwnRequire.load(module or file, code, Globals.table())
 end
 
---- What `fn`, the top level or the main of a program the tool runs, returns for the arguments after it: called as [`Compiled.call`]
---- calls it, so an `error(e, 2)` in it blames no line of the tool's.
+--- Calls `fn` (the top level or main of a program the tool runs) with the remaining arguments and returns its result.
+--- Calls `fn` through [`Compiled.call`] so an `error(e, 2)` inside `fn` does not blame any line of the tool.
 function standalone.call(fn: standalone.Main, ...: any): any
   local value: any = Compiled.call(fn, ...)
   return value
 end
 
---- The entry point `produced` names: itself when it is a function, its
---- `main` field when that is one, nil otherwise.
+--- Returns the entry point of `produced`: `produced` itself if it is a function, its `main` field if that field is a
+--- function, or nil otherwise.
 function standalone.entry(produced: any): standalone.Main?
   if produced is standalone.Main then -- checked: is_on_record
     return produced
@@ -381,11 +371,11 @@ function standalone.entry(produced: any): standalone.Main?
   return nil
 end
 
---- The first module `file` requires by a literal name that is no `cosmic.*` module but a file of the project the file sits
---- in: found as `<name>.tl`, `<name>/init.tl` or `<name>.tmpl` (the name's dots as slashes) beside the file or in a directory
---- above it, as far up as the root `cosmic <file>` would build as the project: the working directory when the file sits
---- under it, the file's own directory otherwise (`root_of` in [`cmd/cosmic/dispatch.tl`]). nil where there is none, or the file does
---- not parse.
+--- Returns the first non-`cosmic.*` module that `file` requires by literal name and that resolves to a file in the
+--- enclosing project. A module resolves as `<name>.tl`, `<name>/init.tl` or `<name>.tmpl` (with dots as slashes)
+--- beside `file` or in an ancestor directory up to the project root that `cosmic <file>` would build: the working
+--- directory if `file` is under it, or `file`'s own directory otherwise (`root_of` in [`cmd/cosmic/dispatch.tl`]).
+--- Returns nil if no such module exists or if the file does not parse.
 local function project_module(file: string, source: string): string?
   local required, _ = standalone.requires(file, source)
   if required == nil then
@@ -420,8 +410,8 @@ local function project_module(file: string, source: string): string?
   return nil
 end
 
---- What `file`, refused alone, is told where it requires a module of its project ([`project_module`]), or "";
---- `by_environment` as [`standalone.run`] says.
+--- Returns the hint shown when `file` is refused standalone and requires a module of its project
+--- ([`project_module`]), or "". `by_environment` has the same meaning as in [`standalone.run`].
 local function project_hint(file: string, source: string, by_environment?: boolean): string
   local needed = project_module(file, source)
   if needed == nil then return "" end
@@ -434,7 +424,7 @@ local function project_hint(file: string, source: string, by_environment?: boole
     "finds only cosmic.* modules: drop --standalone, or check it with `cosmic check " .. file .. "`"
 end
 
---- Whether `file` requires, by a literal name, a module that is not `cosmic.*`.
+--- Returns true if `file` requires, by a literal name, a module that is not `cosmic.*`.
 local function requires_other(file: string, source: string): boolean
   local required, _ = standalone.requires(file, source)
   for _, name in ipairs(required or {}) do
@@ -443,8 +433,8 @@ local function requires_other(file: string, source: string): boolean
   return false
 end
 
---- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for what `strict` refuses
---- ([`standalone.code`]), as a tree's build does. The file is not run.
+--- Returns why the checker refuses `source` (the file `file`) when checked alone. It checks as a standalone run does,
+--- and also refuses what `strict` refuses ([`standalone.code`]), as a tree's build does. The file is not run.
 function standalone.refusal(file: string, source: string): standalone.Refusal
   local outcome: importer.Outcome = { refused = false }
   local code, trouble = standalone.code(file, source, nil, nil, outcome, true)
@@ -462,27 +452,28 @@ function standalone.set_arg(argv: {string}, file: string): {integer: string}
     arguments[slot - 2] = assert(argv[slot])
   end
   arguments[0] = file
-  -- Its top level finds them in `arg`, as `lua file a b` gives them.
+  -- The script's top level finds the arguments in `arg`, as `lua file a b` gives them.
   rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   return arguments
 end
 
---- Has the program that is to run measure itself where `COSMIC_MEASURE` names a file for that ([`cosmic.measure`]). One that cannot
---- be written stops no program.
+--- Starts measuring the program if `COSMIC_MEASURE` names a file ([`cosmic.measure`]). A file that cannot be written
+--- does not stop the program.
 function standalone.measure()
   if sys.getenv("COSMIC_MEASURE") == nil then return end
   local begun, why = require("cosmic.measure").begin()
   if begun == nil then log:complain("COSMIC_MEASURE: " .. tostring(why)) end
 end
 
---- Runs `argv[2]` standalone: `argv` is the whole command line, `--standalone`
---- at slot 1, so the file sees what follows its own path, and its path at
---- `argv[0]`. `by_environment` says that COSMIC_STANDALONE=1 made this run
---- standalone, not the command line, so that a file refused for a module that is
---- not `cosmic.*` is told of it. One that is a module of the file's project is all that such a file is told: the
---- checker's own finding, that the project has no such module, is wrong of it. A file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
---- `name`, where given, is the module the file is, as a file run that runs it alone names it: its chunk is loaded as
---- that module's, as its tree loads it (a traceback and coverage name the module).
+--- Runs `argv[2]` standalone. `argv` is the whole command line with `--standalone` at slot 1, so the file sees the
+--- arguments after its own path, and its path at `argv[0]`. `by_environment` says that COSMIC_STANDALONE=1, and not
+--- the command line, made this run standalone. The message for a file refused for a module that is not `cosmic.*`
+--- then names that variable. If the module belongs to the file's project, the message says so and how to run the
+--- file. It leaves out the checker's own finding, that the project has no such module, because that is wrong there. A
+--- file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
+---
+--- When given, `name` is the file's module name, as passed by a file run that runs it
+--- alone. Its chunk is loaded as that module, as its tree loads it (a traceback and coverage name the module).
 function standalone.run(argv: {string}, by_environment?: boolean, name?: string): integer
   local file = argv[2]
   if file == "--check" then
@@ -524,7 +515,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
   end
   standalone.measure()
   local arguments = standalone.set_arg(argv, file)
-  -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.
+  -- The arguments become `...` at the file's top level, as in a `cosmic -e` chunk.
   local main = standalone.entry(standalone.call(chunk, table.unpack(argv, 3)))
   if main == nil then
     return 0

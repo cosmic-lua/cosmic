@@ -1,53 +1,54 @@
---- The scopes of a chunk as [`internal.build.syntax_analyzer`]'s references through an alias and [`internal.cosmic.link_text`]'s names a comment
---- sees read them, over [`lang.scopes`]: the bindings it resolved, with where each is in scope, and each `alias.member`
---- whose `alias` is still the module a direct `require` bound.
+--- Exposes chunk scopes from [`lang.scopes`] for [`internal.build.syntax_analyzer`] (references through an alias) and
+--- [`internal.cosmic.link_text`] (names visible to a comment). It provides the resolved bindings with their scope
+--- ranges, and each `alias.member` whose `alias` is still the module bound by a direct `require`.
 ---
---- [`lang.scopes`] decides what a name refers to; this module only puts its result in the two shapes those readers ask
---- for, so the one place that decides is the scope builder. It requires nothing of the analyzer's own, so what reaches
---- link_text (the writer's identity, [`internal.build.work`]) does not reach the analyzer.
+--- [`lang.scopes`] decides what a name refers to. This module only puts that result into the two shapes those readers
+--- need, so the scope builder is the single place that decides. It requires nothing from the analyzer, so what
+--- reaches link_text (the writer's identity, [`internal.build.work`]) does not reach the analyzer.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("lang.syntax_node")
 local Resolved = require("lang.scopes")
 
 local record Lexical
-  --- A name a block binds, and the places it is in scope, from [`position`] `from` to `to`: from past the statement
-  --- that declares it (from its name, for a function's or a type's, which its own body sees; from itself, for a
-  --- parameter or a loop's variable) to the end of the block that binds it (`math.maxinteger` for the chunk's own).
+  --- A name a block binds and the range where it is in scope, from [`position`] `from` to `to`. Scope starts after
+  --- the declaring statement and runs to the end of the binding block (`math.maxinteger` for the chunk's own block).
+  --- For a function or type, whose own body sees it, scope starts at its name. For a parameter or loop variable,
+  --- scope starts at the binding itself.
   record Binding
     name: string
-    --- The module a `local name = require("m")` binds it to; "" for any other binding.
+    --- The module bound by `local name = require("m")`, or "" for any other binding.
     module: string
     from: integer
     to: integer
-    --- The start of the line of the statement that declares it, where a doc comment above that statement stands
-    --- ([`in_scope`]'s `heading`); 0 for a parameter or a loop's variable.
+    --- The start of the line of the declaring statement, where a doc comment above that statement stands
+    --- ([`in_scope`]'s `heading`), or 0 for a parameter or loop variable.
     head: integer
     --- Whether the chunk's own block binds it.
     top: boolean
-    --- Whether its declaration gives it a type of its own (`local B: T = require("m")`), which a type written `B.X`
-    --- names instead of the module's.
+    --- Whether the declaration gives the binding its own type (`local B: T = require("m")`). If true, a type written
+    --- `B.X` refers to that type instead of the module's.
     annotated: boolean
   end
 
-  --- A place in the source as one integer, ordered as the places are: columns stay below 2^20.
+  --- Returns a source position (`y`, `x`) as one integer, preserving source order. Columns stay below 2^20.
   position: function(y: integer, x: integer): integer
 
-  --- Every name `chunk` binds, which `scoped` resolved: each local, local function, type declaration, parameter and
-  --- loop variable, at any depth, with where its scope starts and ends, in the order the scope builder
-  --- declared them. Ask it once of a file and [`Lexical.in_scope`] of it for each place.
+  --- Returns every name bound in `chunk` that `scoped` resolved: each local, local function, type declaration,
+  --- parameter, and loop variable at any depth, with its scope start and end, in the order the scope builder declared
+  --- them. Call this once per file, then call [`Lexical.in_scope`] on the result for each position.
   bindings_of: function(chunk: Ast.Chunk, scoped: Resolved.Scoped): {Binding}
 
-  --- As [`Lexical.bindings_of`], and, with `member`, each `alias.member` whose `alias` still resolves to a lexical
-  --- direct require binding and each `require("module").member` while `require` is not shadowed, handed to it with the
-  --- line it is on. An assignment to the alias ends the reads that count, from the end of its statement, wherever
-  --- the assignment is.
+  --- Returns the same bindings as [`Lexical.bindings_of`]. If `member` is given, calls it with the module, field
+  --- name, and line for each `alias.member` whose `alias` still resolves to a lexical direct-require binding, and for
+  --- each `require("module").member` while `require` is not shadowed. An assignment to the alias stops counting reads
+  --- from the end of that statement, wherever the assignment appears.
   walk: function(chunk: Ast.Chunk, scoped: Resolved.Scoped,
                  member: (function(module: string, name: string, line: integer))?): {Binding}
 
-  --- The names `bindings` holds in scope at line `y`, column `x`, each with the module it is an alias of, or "": the
-  --- innermost binding of each, as Lua reads it there. With `heading`, the place is a doc comment's above a statement
-  --- starting on line `y`, which sees the names that statement declares too.
+  --- Returns the names from `bindings` in scope at line `y`, column `x`, mapping each to the module it aliases or "".
+  --- Each name resolves to its innermost binding, as Lua reads it there. If `heading` is true, the position is a doc
+  --- comment above a statement starting on line `y`, which also sees the names that statement declares.
   in_scope: function(bindings: {Binding}, y: integer, x: integer, heading: boolean): {string: string}
 end
 
@@ -55,13 +56,13 @@ function Lexical.position(y: integer, x: integer): integer
   return y * 1048576 + x
 end
 
---- What a binding of the declared kinds is for the readers: a name a block binds. A type parameter, a type nested in
---- another and a global of a declaration file are no binding of a block.
+--- Returns true if `v` is a name bound by a block. A type parameter, a nested type, and a global in a declaration
+--- file are not block bindings.
 local function counted(v: Resolved.Var): boolean
   return v.kind ~= "typeparam" and not v.nested and not v.exported
 end
 
---- What the statements say of the bindings they declare.
+--- Statement details for a declared binding.
 local record Declared
   head: integer
   annotated: boolean
@@ -104,7 +105,8 @@ function Lexical.bindings_of(chunk: Ast.Chunk, scoped: Resolved.Scoped): {Lexica
       end
       local start = Lexical.position(Lexer.y(tokens, from), Lexer.x(tokens, from))
       if v.kind == "local" and (v.from == v.to or tokens.kind[from] == "$EOF$") then
-        -- The last local of a block is in scope from the end of the word that closes it, and the chunk's last from nowhere.
+        -- The last local of a block is in scope from the end of the word that closes the block, and the chunk's last
+        -- local is never in scope.
         start = if tokens.kind[from] == "$EOF$" then math.maxinteger else
           Lexical.position(Lexer.yend(tokens, from), Lexer.xend(tokens, from)) end
       end
@@ -117,7 +119,7 @@ function Lexical.bindings_of(chunk: Ast.Chunk, scoped: Resolved.Scoped): {Lexica
   return out
 end
 
---- A read `object.name` found, to settle once every assignment is known.
+--- A recorded `object.name` read, resolved once every assignment is known.
 local record Read
   var: integer
   module: string
@@ -133,9 +135,9 @@ function Lexical.walk(chunk: Ast.Chunk, scoped: Resolved.Scoped,
     return bindings
   end
   local reads: mut {Read} = {}
-  -- The token an assignment to each variable ends at, the first.
+  -- The end token of the first assignment to each variable.
   local ends: mut {integer: integer} = {}
-  -- What an assignment's targets hold is written, not read: `Fs.stderr = fd` is no reference to `stderr`.
+  -- Assignment targets are written, not read: `Fs.stderr = fd` is not a reference to `stderr`.
   local written: mut {integer: boolean} = {}
   Node.walk(chunk, function(node: Ast.Node)
     if (node.kind == "Assign") then

@@ -1,17 +1,22 @@
---- The source analyzer on the new syntax tree: what one parse of a module's source tells the importer about it -- its
---- own test names, whether it returns its own value at the top level and under what name, the failure messages it
---- catalogs, the symbols it documents, its worked examples, the members of other modules it refers to, and the
---- `policy` a test module declares. It gives the rows of an analysis ([`Analyzer.Analysis`]), read off a tree of
---- [`lang.parser`] ([`lang.ast`]) and the names [`lang.scopes`] resolved.
+--- Analyzes a module's source on the new syntax tree. From a [`lang.parser`] tree ([`lang.ast`]) and the names
+--- [`lang.scopes`] resolved, it produces the rows of an analysis ([`Analyzer.Analysis`]) for the importer:
 ---
---- A declaration's doc comment is on the node ([`Ast.Binding`], [`Ast.Function`], [`Ast.FieldDecl`], [`Ast.Method`],
---- [`Ast.EnumValue`]) as the parser attached it, and the source of a signature or an example is read off the lines by
---- the places of the tokens. What the grammar changes of the rows, each deliberately:
+--- - the module's own test names
+--- - whether the module returns its own value at the top level and under what name
+--- - the failure messages it catalogs
+--- - the symbols it documents
+--- - its worked examples
+--- - the members of other modules it refers to
+--- - the `policy` a test module declares
 ---
---- - A class is documented as a record, and a method it declares is the `method`
----   row `Class:name`, as `function Class:name()` was: its signature is the head as written, with `self` as its
----   first parameter.
---- - A field or a method named `__x` is a metamethod, as the `metamethod` keyword made it; the signature has no keyword.
+--- A declaration's doc comment sits on its node ([`Ast.Binding`], [`Ast.Function`], [`Ast.FieldDecl`],
+--- [`Ast.Method`], [`Ast.EnumValue`]) as the parser attached it. The source of a signature or an example is read from
+--- the lines using the token positions. The grammar changes the rows in three deliberate ways:
+---
+--- - A class is documented as a record. A method it declares is a `method` row `Class:name`, like
+---   `function Class:name()`. Its signature is the head as written, with `self` as its first parameter.
+--- - A field or method named `__x` is a metamethod, like one declared with the `metamethod` keyword. The signature
+---   has no keyword.
 --- - A source cannot jump (`goto`), so a policy is never refused for a jump past its call.
 local Ast = require("lang.ast")
 local BuildCodes = require("lang.build_codes")
@@ -28,11 +33,11 @@ local SourceParse = require("lang.source_parse")
 local String = require("cosmic.string")
 
 local record Analyzer
-  --- One catalog entry: a literal `return nil, ...`/`return false, ...` (or `return refuse(...)`, a module's own
-  --- `nil, "module: ..."`) message under a top-level function, with the function it is in. The guidance a match
-  --- prints is that function's own documentation, found in `docs` by symbol. A message that a method of the object a
-  --- function returns gives has the symbol of the method, where the module documents it ([`Srp.Client.prove`]), and else
-  --- the function's.
+  --- One catalog entry: a literal `return nil, ...`, `return false, ...`, or `return refuse(...)` (a module's own
+  --- `nil, "module: ..."`) message inside a top-level function, paired with that function. When matched, the printed
+  --- guidance is that function's documentation, looked up in `docs` by symbol. A message from a method on an object
+  --- returned by a function uses the method's symbol if the module documents that method ([`Srp.Client.prove`]), and
+  --- the function's symbol otherwise.
   record CatalogEntry
     symbol: string
     --- The literal text of the returned message, each dynamic part left as one byte 1, so that
@@ -55,8 +60,8 @@ local record Analyzer
     --- `"module"`, `"function"`, `"method"`, `"record"`, `"interface"`, `"enum"`, `"type"`, `"field"`, `"metamethod"`,
     --- `"value"`.
     kind: string
-    --- The declaration as the source wrote it, one line. A template's function has the types it takes and returns by
-    --- the path of their module.
+    --- The declaration as written in the source, on one line. A template function names its parameter and return
+    --- types by their module path.
     signature: string
     --- The doc comment, leaders stripped, one line per source line.
     text: string
@@ -71,8 +76,8 @@ local record Analyzer
     line: integer
   end
 
-  --- A name the chunk's own block binds to a module, once and to nothing else: `Stream` of
-  --- `local Stream = require("cosmic.stream")` or of `local type Stream = require("cosmic.stream")`.
+  --- A name bound once and exclusively to a module in the chunk's own block, such as `Stream` in
+  --- `local Stream = require("cosmic.stream")` or `local type Stream = require("cosmic.stream")`.
   record Bound
     name: string
     module: string
@@ -95,11 +100,11 @@ local record Analyzer
   --- What a single parse of a module's source tells the importer.
   record Analysis
     tests: {string}
-    --- The chunk's `Test.policy { ... }` declaration, or nil for none.
+    --- The chunk's `Test.policy { ... }` declaration, or nil if it has none.
     inputs: PolicyRules.Declared?
     has_top_level_return: boolean
-    --- The name the chunk's top-level `return` hands back, when it is a plain name (`return Fs`): what a reference
-    --- through an alias of this module resolves against. `""` otherwise.
+    --- The name the chunk's top-level `return` returns when it is a plain name (`return Fs`), or `""` otherwise.
+    --- References through an alias of this module resolve against this name.
     export: string
     catalog: {CatalogEntry}
     docs: {DocEntry}
@@ -108,43 +113,44 @@ local record Analyzer
     bound: {Bound}
   end
 
-  --- The facts of `chunk`, the tree of `source` named `name`, whose names `scoped` resolved ([`Node.scope`]): nil and
-  --- the refusal where its `policy` declaration is one the build cannot read.
+  --- Returns the analysis of `chunk`, parsed from `source` (named `name`) with names resolved in `scoped`
+  --- ([`Node.scope`]). Returns nil and the problem if the build cannot read its `policy` declaration.
   analysis_of: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string,
                         name: string): (Analysis) | (nil, SourceParse.Problem)
 
-  --- The facts of the text `source`, a file named `name`; nil and why where it does not parse or its policy is
-  --- refused.
+  --- Parses and returns the analysis of `source` from a file named `name`. Returns nil and an error message if
+  --- `source` does not parse or its policy is refused.
   analyze: function(source: string, name: string): Analysis?, string
 
-  --- A chunk's doc entries, as [`Analyzer.analysis_of`] gives them but for the module entry's signature, and no more
-  --- of its analysis; of a template's compiled source, the entries of that source.
+  --- Returns the doc entries of `chunk` from `source`, matching [`Analyzer.analysis_of`] except for the module
+  --- entry's signature, without running the rest of the analysis. For a template's compiled source, returns the
+  --- entries of that source.
   docs: function(chunk: Ast.Chunk, source: string): {DocEntry}
 
 end
 
 local type Entry = Analyzer.DocEntry
 
---- The element `at` of `list`, which the caller knows to be there: a token index of the tree names a token, and a list
---- is asked only where its length was.
+--- Returns element `at` of `list`, asserting that it exists: a token index in the tree always names a token, and a
+--- list is only queried after its length is checked.
 local function nth<T>(list: {T}, at: integer): T
   local found = list[at]
   assert(found ~= nil, "the list holds an element at " .. tostring(at))
   return found
 end
 
---- Token `at` of `tokens`, which the caller knows to be there ([`nth`]).
+--- Returns token `at` of `tokens`, asserting that it exists ([`nth`]).
 local function token_at(tokens: Lexer.Tokens, at: integer): Lexer.Token
   assert(tokens.kind[at] ~= nil, "the tokens hold an element at " .. tostring(at))
   return Lexer.token(tokens, at)
 end
 
---- The first token of `node`.
+--- Returns the first token of `node`.
 local function first_token(chunk: Ast.Chunk, node: Ast.Node): Lexer.Token
   return token_at(chunk.tokens, Node.base(node).first)
 end
 
---- The first name of the path of a `function Owner.name()` statement, or "" for any other statement or path.
+--- Returns the first name in the path of a `function Owner.name()` statement, or "" for any other statement or path.
 local function owner_of(stat: Ast.Stat): string
   if (stat.kind == "Function") and #stat.path == 2 then
     return nth(stat.path, 1).text
@@ -152,7 +158,7 @@ local function owner_of(stat: Ast.Stat): string
   return ""
 end
 
---- The last name of the path of a `function Owner.name()` statement, or "" for any other statement or path.
+--- Returns the last name in the path of a `function Owner.name()` statement, or "" for any other statement or path.
 local function member_of(stat: Ast.Stat): string
   if (stat.kind == "Function") and #stat.path == 2 then
     return nth(stat.path, 2).text
@@ -160,7 +166,8 @@ local function member_of(stat: Ast.Stat): string
   return ""
 end
 
---- The place the statement after `index` of `stats` starts at (line, column), or the end of a source of `count` lines.
+--- Returns the line and column where the statement after `index` in `stats` starts, or the end of a source with
+--- `count` lines.
 local function next_place(chunk: Ast.Chunk, stats: {Ast.Stat}, index: integer, count: integer): integer, integer
   local after = stats[index + 1]
   if after == nil then
@@ -173,20 +180,25 @@ end
 --- What stands in a cataloged message for a part the source does not write out.
 local HOLE <const> = "\1"
 
---- `text`, or "" where it holds no literal part.
+--- Returns `text`, or "" if it holds no literal part.
 local function literal(text: string): string
   return if text:find("[^\1]") ~= nil then text else "" end
 end
 
---- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
---- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
---- the two with any text, a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like)
---- reads as its message, `Failure.within(why, $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` and
---- `Failure.of_errno(errno, $MSG)` as their message, `refuse(...)` as its argument with the most text,
---- `($FORMAT):format(...)` as the format with each directive a [`HOLE`], a call of a function that `said_by` knows as the
---- value it returns, and anything else (another call, a variable)
---- contributes nothing, a [`HOLE`] beside literal text. A message built entirely from such a case reduces to `""`,
---- which nothing is cataloged for.
+--- Reduces the message expression of a `return nil, $MSG`-shaped statement to its literal text:
+---
+--- - a plain string literal returns its own text
+--- - a `..` concatenation joins both sides
+--- - `a or b` returns the first side that has any text
+--- - a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like) returns its message
+--- - `Failure.within(why, $CONTEXT)` returns its context
+--- - `Failure.system(errno, path, $MSG)` and `Failure.of_errno(errno, $MSG)` return their message
+--- - `refuse(...)` returns its argument with the most text
+--- - `($FORMAT):format(...)` returns the format string with each directive replaced by [`HOLE`]
+--- - a call to a function known to `said_by` returns its returned value
+--- - anything else (another call, a variable) contributes nothing, becoming [`HOLE`] beside literal text
+---
+--- A message built entirely from non-literal parts reduces to `""`, which is not cataloged.
 local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Exp?): string
   if node == nil then
     return ""
@@ -202,7 +214,8 @@ local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Ex
   elseif (node.kind == "Call") then
     local callee = node.callee
     if (callee.kind == "Name") and callee.text == "refuse" then
-      -- A module's own `refuse` may take a place or a name beside the message, and [`Failure.refuser`]'s a path.
+      -- A module's own `refuse` may take a place or a name beside the message, and [`Failure.refuser`]'s may
+      -- take a path.
       local most = ""
       for _, given in ipairs(node.args) do
         local text = static_text(given, said_by)
@@ -213,7 +226,7 @@ local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Ex
       if callee.name == "within" then
         return static_text(node.args[2], said_by)
       elseif callee.name == "system" then
-        -- `Failure.system(errno, path, $MSG)`: the errno's words where no message is given.
+        -- `Failure.system(errno, path, $MSG)` uses the errno's words if no message is given.
         return static_text(node.args[3], said_by)
       elseif callee.name == "of_errno" then
         return static_text(node.args[2], said_by)
@@ -235,21 +248,21 @@ local function static_text(node: Ast.Node?, said_by?: function(Ast.Name): Ast.Ex
   return ""
 end
 
---- The line of the first token of `node`.
+--- Returns the line of the first token of `node`.
 local function line_of(chunk: Ast.Chunk, node: Ast.Node): integer
   return first_token(chunk, node).y
 end
 
---- Whether a statement is a function declaration, whose own doc comment sits directly above it. A run of comments
---- ending right above a record or a type is the module's as well as that declaration's, when it opens the file;
---- above a function it is the function's alone.
+--- Returns true if `stat` is a function declaration, whose own doc comment sits directly above it. A run of comments
+--- opening the file right above a record or type documents both the module and that declaration; above a function it
+--- documents the function alone.
 local function takes_a_doc_comment(stat: Ast.Stat): boolean
   return (stat.kind == "LocalFunction") or (stat.kind == "Function")
 end
 
---- The module's own documentation: the run of comment lines that opens the file, read off the first token, which
---- carries every comment before it, and the line it starts on. A run that ends right above a function declaration is
---- that function's, not the module's; above a record or a type it is both's.
+--- Returns the module's own documentation and the line it starts on. This is the run of comment lines opening the
+--- file, read from the first token, which carries every comment before it. A run ending right above a function
+--- declaration belongs only to that function, not the module; above a record or type it belongs to both.
 local function module_doc(chunk: Ast.Chunk): string, integer
   local comments = chunk.tokens.comments[1]
   if comments == nil or #comments == 0 then
@@ -271,8 +284,8 @@ local function module_doc(chunk: Ast.Chunk): string, integer
   return table.concat(DocComment.bodies(run), "\n"), nth(comments, 1).y
 end
 
---- `source` split into its lines, once per analysis: a line ends at `\n`, `\r`, `\r\n` or `\n\r`, as the lexer reads it, so
---- that a token's line numbers a line of the list.
+--- Splits `source` into lines once per analysis. A line ends at `\n`, `\r`, `\r\n` or `\n\r`, matching the lexer, so
+--- a token's line number indexes the returned list.
 local function lines_of(source: string): {string}
   local lines: mut {string} = {}
   local pos = 1
@@ -291,17 +304,17 @@ local function lines_of(source: string): {string}
   end
 end
 
---- One line of `source`, trimmed, or `""` past its end.
+--- Returns line `y` of `source`, trimmed, or `""` if `y` is past its end.
 local function line_at(lines: {string}, y: integer): string
   local line = lines[y]
   if line == nil then
     return ""
   end
-  -- A marker of the checker ([`lang.markers`]) is no part of what the line declares.
+  -- A marker of the checker ([`lang.markers`]) is not part of what the line declares.
   return String.trim(Markers.bare(line))
 end
 
---- The name a path of names spells, `Thing.Box`.
+--- Returns the first `count` names of `path` joined by `.`, such as `Thing.Box`.
 local function dotted(path: {Ast.Name}, count: integer): string
   local parts: mut {string} = {}
   for i = 1, count do
@@ -310,8 +323,8 @@ local function dotted(path: {Ast.Name}, count: integer): string
   return table.concat(parts, ".")
 end
 
---- A declared function's own name: a `local function`'s name alone, or a `function`'s path joined by `.` the way it
---- was declared, e.g. `"Sqlite.open"`.
+--- Returns a declared function's name: a `local function`'s name alone, or a `function`'s path joined by `.` as
+--- declared, such as `"Sqlite.open"`.
 local function symbol_of(stat: Ast.Stat): string
   if (stat.kind == "LocalFunction") then
     return stat.name.name
@@ -321,9 +334,9 @@ local function symbol_of(stat: Ast.Stat): string
   return ""
 end
 
---- A declaration's head, the tokens `first` to `final`, on one line. It ends at the head's own last token, so a comment
---- that opens the body is not read as part of the head; a comment inside the head is left out too, as it would swallow
---- the words after it once the lines are joined.
+--- Returns a declaration's head from token `first` to `final` on one line. It stops at the head's last token so a
+--- comment opening the body is excluded. Comments inside the head are also omitted because they would swallow the
+--- words after them once the lines are joined.
 local function head_text(chunk: Ast.Chunk, lines: {string}, first: integer, final: integer): string
   local tokens = chunk.tokens
   local opener, last = token_at(tokens, first), token_at(tokens, final)
@@ -358,15 +371,16 @@ local function head_text(chunk: Ast.Chunk, lines: {string}, first: integer, fina
   return (joined:gsub("%( ", "("):gsub(" %)", ")"))
 end
 
---- A function's head, from the token `first` (`local` or `function`) to just before `body`:
+--- Returns a function's head from token `first` (`local` or `function`) to the token before `body`, such as
 --- `function Fs.read(path: string): string?, string`.
 local function function_head(chunk: Ast.Chunk, lines: {string}, first: integer, body: Ast.Block): string
   return head_text(chunk, lines, first, Node.base(body).first - 1)
 end
 
---- The signature of the type declaration `node`: all of one written on one line and of an alias, the head of one that lists
---- the types it is, to the end of that list, which may be on other lines or have members after it, and the first line of
---- any other. The docs read the list and an alias's target from here ([`internal.cosmic.alias_members`]).
+--- Returns the signature of the type declaration `node`. For an alias or a single-line declaration, it returns the
+--- full declaration. For a declaration that lists the types it is, it returns the head through the end of that list,
+--- which may span lines or have members after it. For any other declaration, it returns the first line. The docs read
+--- the list and an alias's target from here ([`internal.cosmic.alias_members`]).
 local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node): string
   local base = Node.base(node)
   local declared = Node.declared(node)
@@ -381,7 +395,7 @@ local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node)
   return line_at(lines, line_of(chunk, node))
 end
 
---- The head of a function declaration `stat`.
+--- Returns the head of the function declaration `stat`.
 local function function_signature(chunk: Ast.Chunk, lines: {string}, stat: Ast.Stat): string
   if (stat.kind == "LocalFunction") then
     return function_head(chunk, lines, Node.base(stat).first, stat.fn.body)
@@ -391,8 +405,8 @@ local function function_signature(chunk: Ast.Chunk, lines: {string}, stat: Ast.S
   return ""
 end
 
---- The `return` statements in `body` that are `body`'s own: in its blocks, however deep, but not in a function
---- declared inside it, whose returns are that function's.
+--- Returns the `return` statements belonging to `body`, including those in nested blocks at any depth, but not those
+--- inside a function declared in `body`.
 local function returns_of(body: Ast.Block): {Ast.Return}
   local out: mut {Ast.Return} = {}
   Ast.walk(body, function(node: Ast.Node): boolean
@@ -404,8 +418,9 @@ local function returns_of(body: Ast.Block): {Ast.Return}
   return out
 end
 
---- The message of a `return nil, $MSG` (`which` "nil"), `return false, $MSG` ("false") or `return refuse(...)`
---- ("refuse", the call itself, which [`static_text`] reads) statement, or nil where `stat` is none.
+--- Returns the message expression of `stat` when it is `return nil, $MSG` (`which` "nil"), `return false, $MSG`
+--- ("false") or `return refuse(...)` ("refuse", returning the call itself for [`static_text`] to read). Returns nil
+--- if `stat` does not match.
 local function failure_message(stat: Ast.Return, which: string): Ast.Exp?
   local values = stat.values
   if which == "refuse" then
@@ -430,10 +445,10 @@ local function failure_message(stat: Ast.Return, which: string): Ast.Exp?
   return nil
 end
 
---- Every honest-return failure inside the function body `body` that carries literal text: `return nil, ...` (a value)
---- and `return false, ...` (an effect) alike, then `return refuse(...)`, its text after `lead` (the `prefix: ` of the
---- chunk's [`Failure.refuser`], or ""), each read through the functions `said_by` knows. Searches the whole
---- body, nested blocks included, but never crosses into a function declared inside it.
+--- Returns every honest-return failure in `body` that carries literal text: `return nil, ...` (a value),
+--- `return false, ...` (an effect) and then `return refuse(...)`. Each `refuse` message is prefixed with `lead` (the
+--- `prefix: ` of the chunk's [`Failure.refuser`], or ""), and each message is read through the functions `said_by`
+--- knows. Searches `body` and its nested blocks, but does not enter a function declared inside it.
 local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string, lead: string,
                                said_by: function(Ast.Name): Ast.Exp?): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
@@ -456,8 +471,8 @@ local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string
   return out
 end
 
---- The `prefix: ` a chunk's top-level `local refuse = Failure.refuser("prefix")` gives every refusal, or "" where it
---- has none.
+--- Returns the `prefix: ` that a chunk's top-level `local refuse = Failure.refuser("prefix")` gives every refusal, or
+--- "" if the chunk has none.
 local function refuser_lead(chunk: Ast.Chunk): string
   for _, stat in ipairs(chunk.body.stats) do
     if (stat.kind == "Local") and #stat.bindings == 1 and #stat.values == 1 then
@@ -474,13 +489,14 @@ local function refuser_lead(chunk: Ast.Chunk): string
   return ""
 end
 
---- A function that a function returns: alone, with `field` "", or as the field `field` of the table it returns.
+--- A function returned by another function, either alone (with `field` "") or as the field `field` of a returned
+--- table.
 local record Handed
   field: string
   body: Ast.Block
 end
 
---- The value `e` is, past parentheses, a cast and `setmetatable`.
+--- Returns `e` after unwrapping parentheses, casts and `setmetatable` calls.
 local function made_by(e: Ast.Exp): Ast.Exp
   local at = e
   while true do
@@ -502,8 +518,8 @@ local function made_by(e: Ast.Exp): Ast.Exp
   end
 end
 
---- The functions that the function with `body` returns, as the first value of a `return` or in a table that is one. A name
---- in either place is followed to the `local` that binds it, where nothing assigns it after.
+--- Returns the functions that `body` returns as the first value of a `return` or inside a table returned as the first
+--- value. Follows a name in either place to the `local` that binds it, if nothing assigns to it afterward.
 --
 -- TODO: see a function stored into the object after it is made (`client.send = function`, `function client.send()`), once
 -- a module of the tree returns an object made so.
@@ -524,7 +540,7 @@ local function handed_by(scoped: Scopes.Scoped, body: Ast.Block): {Handed}
     end
     return not Node.is_function(node)
   end)
-  --- The table or function `e` is, or the body of the `local function` it names.
+  --- Returns the table or function that `e` resolves to, or the body of the `local function` it names.
   local function resolved(e: Ast.Exp): Ast.Exp, Ast.Block?
     local value = made_by(e)
     if (value.kind == "Name") then
@@ -563,8 +579,8 @@ local function handed_by(scoped: Scopes.Scoped, body: Ast.Block): {Handed}
   return out
 end
 
---- The names of the types that the return list `rets` declares as its first result, as the source spells them:
---- [`Srp.Client`] of `(Srp.Client | false) | (nil, Failure)` or of `Srp.Client?`.
+--- Returns the type names that `rets` declares as its first result, as the source spells them: for example,
+--- [`Srp.Client`] from `(Srp.Client | false) | (nil, Failure)` or `Srp.Client?`.
 local function returned_types(rets: Ast.Rets?): {string}
   local out: mut {string} = {}
   local function go(t: Ast.Type)
@@ -588,8 +604,8 @@ local function returned_types(rets: Ast.Rets?): {string}
   return out
 end
 
---- What a call of a `local function` of `chunk` returns, by the name it is called by: its value, where its body has one
---- `return`, of one value. Nil for any other name.
+--- Returns a function that maps a `local function` name in `chunk` to the expression it returns, if its body has a
+--- single `return` of one value. The returned function returns nil for any other name.
 local function said_in(chunk: Ast.Chunk, scoped: Scopes.Scoped): function(Ast.Name): Ast.Exp?
   local bodies: mut {integer: Ast.Block} = {}
   Ast.walk(chunk.body, function(node: Ast.Node): boolean
@@ -607,11 +623,11 @@ local function said_in(chunk: Ast.Chunk, scoped: Scopes.Scoped): function(Ast.Na
   end
 end
 
---- Every catalog entry a chunk's own top-level functions carry, each paired with the literal text of every
---- honest-return failure its own body returns, and those of the functions it returns ([`handed_by`]), each under the
---- field of the type it declares where `docs` holds that field. A function nested in one and not returned has no
---- entry. A test or a fixture (`fake`) has none of the functions it returns: they stand in for another module's, in its
---- words.
+--- Returns every catalog entry from the chunk's top-level functions. Each entry pairs a function with the literal
+--- text of every honest-return failure in its body. It also includes failures from functions that a top-level
+--- function returns ([`handed_by`]), recorded under the declared return type's field if `docs` holds that field. A
+--- nested function that is not returned has no entry. When `fake` is true (a test or fixture), returned functions are
+--- skipped because they stand in for another module's functions, in its words.
 local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyzer.DocEntry}, fake: boolean): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}
   local lead = refuser_lead(chunk)
@@ -655,13 +671,14 @@ local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyz
   return out
 end
 
---- A record member's declaration on one line, however many the source spent on it and whatever else its line holds.
+--- Returns a record member's declaration on one line, regardless of how many lines the source spans or what else is
+--- on its line.
 local function member_signature(chunk: Ast.Chunk, lines: {string}, member: Ast.Member): string
   local base = Node.base(member)
   return head_text(chunk, lines, base.first, base.last)
 end
 
---- The kind a type declaration is documented as.
+--- Returns the kind that a type declaration is documented as.
 local function type_kind(node: Ast.Node): string
   if (node.kind == "Record") or (node.kind == "Class") then
     return "record"
@@ -673,7 +690,7 @@ local function type_kind(node: Ast.Node): string
   return "type"
 end
 
---- What adds the entries of a type, which [`members_docs`] calls and which calls that.
+--- Holds the type-doc walker that calls [`members_docs`] and is called by it.
 local record Docs
 end
 
@@ -721,7 +738,8 @@ end
 local escapes: {string:string} = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["\\"] = "\\\\",
   ["\""] = "\\\"" }
 
---- `text` as a string literal is written in source: `"\r\n"` on one line, where `%q` gives a backslash and a line break.
+--- Returns `text` formatted as a source string literal, keeping `"\r\n"` on one line (unlike `%q`, which emits a
+--- backslash and a line break).
 local function written_string(text: string): string
   local escaped = text:gsub("[%c\\\"]", function(c: string): string
     return escapes[c] or string.format("\\%03d", c:byte()!)
@@ -751,14 +769,14 @@ function Docs.type_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, decl:
   end
 end
 
---- Whether `stat` is a top-level `function Example.<name>()`: [`examples_of`]'s own shape, kept out of [`docs_of`] so a
---- worked example is never also shipped as a trivial doc entry of its own.
+--- Returns true if `stat` is a top-level `function Example.<name>()`. [`docs_of`] skips this shape, which belongs to
+--- [`examples_of`], so a worked example is not also shipped as a trivial doc entry.
 local function is_example_function(stat: Ast.Stat): boolean
   return owner_of(stat) == "Example"
 end
 
---- Whether `doc` is a `---` doc with text that is not blank, which displaces a record field's doc where a plain `--`
---- note does not ([`canonicalize_docs`]).
+--- Returns true if `doc` is a `---` doc with non-blank text. Such a doc displaces a record field's doc, while a plain
+--- `--` note does not ([`canonicalize_docs`]).
 local function is_triple_doc(doc: {Lexer.Comment}?): boolean
   if doc == nil or DocComment.text(doc):match("%S") == nil then
     return false
@@ -771,11 +789,11 @@ local function is_triple_doc(doc: {Lexer.Comment}?): boolean
   return false
 end
 
---- Every documented symbol a chunk declares at its top level, in source order: the module itself when the file opens
---- with a comment of its own, each function, each record, class, interface, enum or alias and the members and values
---- under it, and each `local` whose declaration carries a doc comment. Every function is here, whether or not it is
---- documented; a bare `local x = ...` is not. A worked example ([`examples_of`]) is left out too: it documents
---- another module's symbol, not this one's. The second result holds each function's entry whose doc is a `---` one
+--- Returns every documented symbol declared at the top level of `chunk`, in source order: the module itself when the
+--- file opens with a module comment, each function, each type (record, class, interface, enum or alias) with its
+--- members and values, and each `local` that carries a doc comment. Every function is included whether or not it is
+--- documented, while a bare `local x = ...` is not. Worked examples ([`examples_of`]) are excluded because they
+--- document another module's symbol. The second result marks each function entry that has a `---` doc
 --- ([`is_triple_doc`]).
 local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: boolean}
   local out: mut {Entry} = {}
@@ -826,13 +844,12 @@ local function docs_of(chunk: Ast.Chunk, lines: {string}): {Entry}, {Entry: bool
   return out, triple
 end
 
---- What the canonical addressing and the reachability make of the entries, kept apart from them: an entry is never
---- changed after it is made, and [`settle`] makes the entries the analysis gives.
+--- Side table holding the canonical addressing and reachability results for doc entries. Entries are not mutated
+--- after creation; [`settle`] builds the final entries from these marks.
 local record Marks
   exported: mut {Entry: boolean}
   symbol: mut {Entry: string}
-  --- The entry an entry takes its kind, signature, text and line from: a callable implementation lends them to the
-  --- field row it implements.
+  --- Maps a field entry to the callable implementation entry that lends it its kind, signature, text and line.
   lent: mut {Entry: Entry}
 end
 
@@ -840,7 +857,7 @@ local function new_marks(): Marks
   return { exported = {}, symbol = {}, lent = {} }
 end
 
---- Whether `entry` is reachable through the module's value.
+--- Returns true if `entry` is reachable through the module's value.
 local function is_exported(marks: Marks, entry: Entry): boolean
   local set = marks.exported[entry]
   if set ~= nil then
@@ -849,14 +866,15 @@ local function is_exported(marks: Marks, entry: Entry): boolean
   return entry.exported
 end
 
---- The entry whose kind, signature, text and line `entry` has.
+--- Returns the entry that supplies `entry`'s kind, signature, text and line.
 local function shown(marks: Marks, entry: Entry): Entry
   return marks.lent[entry] or entry
 end
 
---- The record the module's returned value is typed as. A module that returns a variable declared `local x: Thing =
---- ...` hands out `Thing`'s fields, so `Thing` and what is declared under it are the module's surface, though the
---- returned name is `x`; otherwise the returned name itself. Its rows stay under their own names.
+--- Returns the record name that the module's returned value is typed as, or `export` itself if it has no such type.
+--- When a module returns a variable declared `local x: Thing = ...`, callers see `Thing`'s fields, so `Thing` and its
+--- nested declarations form the module's surface even though the returned name is `x`. Those rows stay under their
+--- own names.
 local function surface_of(chunk: Ast.Chunk, marks: Marks, export: string, entries: {Entry}): string
   if export == "" then
     return ""
@@ -877,11 +895,11 @@ local function surface_of(chunk: Ast.Chunk, marks: Marks, export: string, entrie
   return export
 end
 
---- Marks as exported what a module hands out without naming it in its returned value: the record its returned
---- variable is typed as (see [`surface_of`]), and every `local` record, enum, interface or type an exported row's
---- signature names, again for each one that joins, since a caller meets those names in the signatures it reads. A
---- `local` type no exported signature reaches stays private; a member named `_x` is no caller's to read, so its
---- signature reaches nothing.
+--- Marks as exported the types a module exposes without naming them in its returned value: the record its returned
+--- variable is typed as (see [`surface_of`]) and every `local` record, enum, interface or type named in an exported
+--- row's signature. This repeats for each newly exported type because callers encounter those names in the signatures
+--- they read. Any `local` type not reached by an exported signature stays private. A member named `_x` is hidden from
+--- callers, so its signature does not mark anything as exported.
 local function mark_reachable_types(entries: {Entry}, marks: Marks, surface: string, export: string)
   local function under(entry: Entry, root: string): boolean
     return entry.source_symbol == root or String.starts_with(entry.source_symbol, root .. ".")
@@ -923,7 +941,7 @@ local function mark_reachable_types(entries: {Entry}, marks: Marks, surface: str
   end
 end
 
---- The name of an expression when it is a plain name.
+--- Returns the identifier text of `exp` if it is a plain name, or nil otherwise.
 local function name_of(exp: Ast.Exp?): string?
   if exp ~= nil and (exp.kind == "Name") then
     return exp.text
@@ -947,10 +965,10 @@ local function canonicalize_docs(entries: {Entry}, triple: {Entry: boolean}, mar
     if export ~= "" and source == export then
       marks.exported[entry] = true
     elseif export ~= "" and String.starts_with(source, dot) then
-      -- A method on a nested record (`Thing.Box:grow`) is the member `Box.grow`, as a record field and a use of it are
-      -- spelled: the `:` says how it is called, not where it lives, just as `Thing:write` is the member `write`. Only
-      -- a method's `:` is that separator: an enum value's row (`Thing.Mode.a:b`) spells the value itself, which may
-      -- hold one.
+      -- A method on a nested record (`Thing.Box:grow`) becomes the member `Box.grow`, matching how a record field and
+      -- its uses are spelled. The `:` says how it is called, not where it lives, just as `Thing:write` becomes
+      -- `write`. Only a method's `:` is rewritten: an enum value (`Thing.Mode.a:b`) spells the value itself, which
+      -- may contain a `:`.
       local member = source:sub(#dot + 1)
       if entry.kind == "method" then
         member = (member:gsub(":", "."))
@@ -1083,8 +1101,8 @@ local function canonicalize_docs(entries: {Entry}, triple: {Entry: boolean}, mar
   return out
 end
 
---- The entries the analysis gives: `entries` with what `marks` settled, and with `module_signature` for the row of the
---- module itself where there is one.
+--- Returns the final entries by applying `marks` to `entries`, using `module_signature` for the module entry if both
+--- are present.
 local function settle(entries: {Entry}, marks: Marks, module_signature: string?): mut {Entry}
   local out: mut {Entry} = {}
   for _, entry in ipairs(entries) do
@@ -1100,9 +1118,9 @@ local function settle(entries: {Entry}, marks: Marks, module_signature: string?)
   return out
 end
 
---- The source from one position up to just before another, its lines and indentation kept. A trailing blank or
---- comment-only line belongs to whatever sits after it, not to this statement, so it is trimmed rather than shown as
---- part of the example.
+--- Returns the source text from (`y`, `x`) up to just before (`until_y`, `until_x`), keeping its lines and
+--- indentation. Trailing blank or comment-only lines belong to what follows, not to this statement, so they are
+--- trimmed rather than shown as part of the example.
 local function block_text(lines: {string}, y: integer, x: integer, until_y: integer, until_x: integer): string
   local parts: mut {string} = {}
   for line_no = y, until_y do
@@ -1123,11 +1141,11 @@ local function block_text(lines: {string}, y: integer, x: integer, until_y: inte
   return table.concat(parts, "\n")
 end
 
---- Every name the code under `root` refers to, as `used`: the free variables of its expressions (a name that a
---- `local`, a parameter or a loop variable under `root` binds is no reference to a file's own declaration, and neither
---- is a word in a string or a comment) and the first name of each type it writes (`Release` in `x: Release`, `Fs` in
---- [`Fs.Stat`]). A type's name is not scoped, since a local rarely shadows a type, and the path a function declares
---- is no use of its owner.
+--- Records in `used` every name that the code under `root` refers to: the free variables of its expressions and the
+--- first name of each type it writes (`Release` in `x: Release`, `Fs` in [`Fs.Stat`]). A name bound by a `local`,
+--- parameter or loop variable under `root` is not a reference to a file's own declaration, and neither is a word in a
+--- string or comment. Type names are not scoped because a local rarely shadows a type, and the path a function
+--- declares is not a use of its owner.
 local function uses_of(scoped: Scopes.Scoped, root: Ast.Node, used: mut {string: boolean})
   local base = Node.base(root)
   local skipped: mut {integer: boolean} = {}
@@ -1161,9 +1179,9 @@ local record Helper
   node: Ast.Stat
 end
 
---- The longest helper an example carries above its function, in lines, and the most all its helpers together carry. A
---- longer one is not carried: the example then does not compile as shown, and [`internal.build.example_checks`] asks its
---- author to inline it.
+--- The maximum line count of a helper carried above an example function, and the maximum total lines for all helpers
+--- an example carries. A longer helper is not carried. The example then does not compile as shown, and
+--- [`internal.build.example_checks`] asks its author to inline it.
 local MAX_HELPER_LINES <const> = 15
 local MAX_HELPER_TOTAL <const> = 30
 
@@ -1181,7 +1199,8 @@ local record Preamble
   helpers: mut {Helper}
 end
 
---- `code`, a statement's text cut at the next statement's start, less the comment lines above that next statement.
+--- Returns `code`, a statement's text cut at the next statement's start, without the comment lines above that next
+--- statement.
 local function own_text(code: string): string
   local kept: mut {string} = {}
   for line in String.lines(code) do
@@ -1244,11 +1263,11 @@ local function preamble_of(chunk: Ast.Chunk, lines: {string}): Preamble
   return out
 end
 
---- The text an example's own `function` is shown below: the top-level `require` lines its body (or a top-level call
---- carried with it) names, the short file-local helpers ([`Helper`]) its body names, and those they name, then those
---- calls. An example is a function copied out of its file, and without these lines it does not run. The file's
---- top-level calls (a `Test.policy{...}` a test module makes once, at its top) are carried by the file's first
---- example, since they are not inside any example of their own.
+--- Returns the preamble text shown above an example's `function`. It includes the top-level `require` lines used by
+--- the body or by a carried top-level call, the short file-local helpers ([`Helper`]) used by the body and the
+--- helpers they use, and then those calls. An example is a function copied out of its file, and it does not run
+--- without these lines. The file's first example carries the file's top-level calls (a `Test.policy{...}` a test
+--- module makes once at its top), because they are not inside any example of their own.
 local function preamble_text(scoped: Scopes.Scoped, pre: Preamble, body_node: Ast.Node, first: boolean): string
   local calls: {string} = {}
   if first then
@@ -1261,8 +1280,8 @@ local function preamble_text(scoped: Scopes.Scoped, pre: Preamble, body_node: As
       uses_of(scoped, node, used)
     end
   end
-  -- Helpers the body names, and those they name in turn, until no more is asked for. One too long to carry is left
-  -- out, and so is what only it names.
+  -- Collect helpers used by the body, and those they use in turn, until no more are needed. A helper that is too long
+  -- to carry is left out, along with anything that only it uses.
   local carried: mut {integer: boolean} = {}
   local refused: mut {integer: boolean} = {}
   local total = 0
@@ -1316,10 +1335,11 @@ local function preamble_text(scoped: Scopes.Scoped, pre: Preamble, body_node: As
   return table.concat(out, "\n") .. "\n\n"
 end
 
---- Every worked example a chunk declares at its top level: a `function Example.<name>()`. The shape of the declaration
---- is the only marker, as for the functions [`docs_of`] finds; `name` is a free label. Its doc comment is read as
---- [`docs_of`] reads one: what the example is for in the comment, how in the code below it. Which symbol it
---- demonstrates is decided when [`cosmic.doc`] reads it, by matching this text and source against a symbol's name.
+--- Returns every worked example `chunk` declares at its top level as `function Example.<name>()`. The shape of the
+--- declaration is the only marker, as with the functions [`docs_of`] finds. `name` is a free label. The example's doc
+--- comment is read the same way [`docs_of`] reads a doc comment: the comment says what the example is for, and the
+--- code below it shows how. [`cosmic.doc`] decides which symbol an example demonstrates when reading it, by matching
+--- the comment text and source against a symbol's name.
 local function examples_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, lines: {string}): {Analyzer.ExampleEntry}
   local out: mut {Analyzer.ExampleEntry} = {}
   local stats = chunk.body.stats
@@ -1336,9 +1356,9 @@ local function examples_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, lines: {stri
   return out
 end
 
---- Every `alias.member` whose `alias` still resolves to a lexical direct require binding, and every
+--- Returns every `alias.member` whose `alias` still resolves to a lexical direct require binding, and every
 --- `require("module").member` while `require` is not shadowed. This is deliberately bounded: indirect aliases and
---- unknown receiver types produce no edge rather than one guessed from spelling.
+--- unknown receiver types produce no edge rather than an edge guessed from spelling.
 local function references_of(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Analyzer.Reference}, {Lexical.Binding}
   local seen: mut {string: boolean} = {}
   local out: mut {Analyzer.Reference} = {}
@@ -1361,10 +1381,11 @@ local function references_of(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Analyzer
   return out, bindings
 end
 
---- The names the chunk's own block binds to a module, in source order: each bound once there, by `local name =
---- require("m")` or `local type name = require("m")`. A name the block binds twice, or to anything else besides, is
---- left out: which binding a type declared under it reads depends on where, and a reader of the rows knows only the
---- type's module. So is one declared with a type of its own (`local B: T = require("m")`), whose `B.X` is `T`'s.
+--- Returns the names the chunk's own block binds to a module, in source order. Each name is bound once there by
+--- `local name = require("m")` or `local type name = require("m")`. A name bound twice, or bound to anything else, is
+--- left out: which binding a type declared under it reads depends on position, and a reader of the rows knows only
+--- the type's module. A binding declared with a type of its own (`local B: T = require("m")`) is also left out,
+--- because its `B.X` is `T`'s.
 local function bound_of(bindings: {Lexical.Binding}): {Analyzer.Bound}
   local count: mut {string: integer} = {}
   for _, each in ipairs(bindings) do
@@ -1381,7 +1402,7 @@ local function bound_of(bindings: {Lexical.Binding}): {Analyzer.Bound}
   return out
 end
 
---- Whether `node` is `require("cosmic.test")`.
+--- Returns true if `node` is `require("cosmic.test")`.
 local function requires_test(node: Ast.Exp?): boolean
   if node ~= nil and (node.kind == "Call") then
     local callee, first = node.callee, node.args[1]
@@ -1391,7 +1412,8 @@ local function requires_test(node: Ast.Exp?): boolean
   return false
 end
 
---- Whether `node` names [`Test.policy`] through one of `names`, the locals a chunk binds `require("cosmic.test")` to.
+--- Returns true if `node` names [`Test.policy`] through one of `names`, the locals a chunk binds
+--- `require("cosmic.test")` to.
 local function names_policy(node: Ast.Node?, names: {string: boolean}): boolean
   if node ~= nil and (node.kind == "Field") and node.name == "policy" then
     local object = node.object
@@ -1400,7 +1422,8 @@ local function names_policy(node: Ast.Node?, names: {string: boolean}): boolean
   return false
 end
 
---- `node` as a string written plainly, or nil and why, naming `path`.
+--- Returns `node` as a plain string literal. Returns nil and an error message naming `path` if `node` is not a plain
+--- string literal.
 local function plain_string(chunk: Ast.Chunk, node: Ast.Exp, path: string): string?, string
   if not ((node.kind == "String")) then
     return nil, path .. " takes a string written out as a literal"
@@ -1414,8 +1437,8 @@ local function plain_string(chunk: Ast.Chunk, node: Ast.Exp, path: string): stri
   return node.value, ""
 end
 
---- The name an entry of a table literal is written with, in `name = ...` or `["name"] = ...`, or nil for an entry with
---- none.
+--- Returns the name written on a table literal entry (`name = ...` or `["name"] = ...`), or nil if the entry has no
+--- name.
 local function entry_name(item: Ast.Item): string?
   if (item.kind == "Named") then
     return item.name
@@ -1428,7 +1451,8 @@ local function entry_name(item: Ast.Item): string?
   return nil
 end
 
---- The string literals of a list written out as a literal, or nil and why.
+--- Returns the string literals from a list written out as a literal. Returns nil and an error message if `node` is
+--- not a valid list of string literals.
 local function string_list(chunk: Ast.Chunk, node: Ast.Exp, path: string): {string}?, string
   if not ((node.kind == "Table")) then
     return nil, path .. " takes a list of string literals, written out"
@@ -1447,7 +1471,8 @@ local function string_list(chunk: Ast.Chunk, node: Ast.Exp, path: string): {stri
   return out, ""
 end
 
---- The names and string literals of a table written out as a literal, or nil and why.
+--- Returns the names and string literals from a table written out as a literal. Returns nil and an error message if
+--- `node` is not a valid table of named string literals.
 local function string_map(chunk: Ast.Chunk, node: Ast.Exp, path: string): {string: string}?, string
   if not ((node.kind == "Table")) then
     return nil, path .. " takes a table, written out"
@@ -1467,7 +1492,8 @@ local function string_map(chunk: Ast.Chunk, node: Ast.Exp, path: string): {strin
   return out, ""
 end
 
---- A `policy` table literal as [`PolicyRules.PolicyData`], or nil and why.
+--- Returns a `policy` table literal as [`PolicyRules.PolicyData`]. Returns nil and an error message if `node` is
+--- invalid.
 local function policy_data(chunk: Ast.Chunk, node: Ast.Table): PolicyRules.PolicyData?, string
   local profiles: {string}?
   local isolate: {string}?
@@ -1591,18 +1617,19 @@ end
 --- What to do for a policy whose table the build does not take.
 local POLICY_FIX <const> = "correct the policy: `cosmic docs Test.Policy` lists its fields and what each takes"
 
---- The chunk's `Test.policy { ... }` (see [`cosmic.test`]), read as data, never run: empty when there is none, and
---- nil and the refusal, at the call, for one the build cannot read so. The call is a statement at the chunk's top
---- level, once, on a name a top-level `local` binds `require("cosmic.test")` to, with one table literal: `policy`
---- reached any other way -- inside a function, under another name, handed a value computed -- is refused. The policy
---- is held to the rules its own fields are ([`Test.needs_of`]'s), and read as the declaration it stands for.
+--- Returns the chunk's `Test.policy { ... }` (see [`cosmic.test`]), read as data and never run. Returns an empty list
+--- if the chunk has no [`Test.policy`] call, or nil and a refusal at the call if the build cannot read the policy as
+--- data. The call must appear once as a statement at the chunk's top level, on a name bound by a top-level `local` to
+--- `require("cosmic.test")`, with one table literal argument. Any other use of `policy` (inside a function, under
+--- another name, or with a computed value) is refused. The policy is held to the same field rules as
+--- [`Test.needs_of`] and read as the declaration it stands for.
 local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, SourceParse.Problem)
   local tokens = chunk.tokens
-  --- Where a call stands.
+  --- Returns the source span of `call`.
   local function place_of(call: Ast.Call): Lexer.Place
     return Lexer.span(tokens, Node.base(call).first, Node.base(call).last)
   end
-  --- The refusal of the policy for `why`, at the tokens of `node`.
+  --- Returns the policy refusal for `why`, at the tokens of `node`.
   local function refusal(node: Ast.Node, why: string, fix: string): SourceParse.Problem
     local base = Node.base(node)
     return BuildCodes.problem("policy_unread", tokens, base.first, base.last, "test.policy: " .. why, fix)
@@ -1648,7 +1675,7 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
     return refusal(declares, "takes one table, which the build reads",
       "hand it one table written out as a literal: Test.policy { grants = { ... } }")
   end
-  --- The refusal of what the table says.
+  --- Returns a refusal for what the policy table says.
   local function refused_for(why: string): SourceParse.Problem
     return refusal(declares, why, POLICY_FIX)
   end
@@ -1730,7 +1757,7 @@ function Analyzer.docs(chunk: Ast.Chunk, source: string): {Entry}
   return settle(entries, marks, nil)
 end
 
---- Whether `docs` holds the module's own row.
+--- Returns true if `docs` holds the module's own row.
 local function has_module_row(docs: {Entry}): boolean
   for _, entry in ipairs(docs) do
     if entry.kind == "module" then return true end
@@ -1738,9 +1765,9 @@ local function has_module_row(docs: {Entry}): boolean
   return false
 end
 
---- The type `node` as a reader of another module spells it: a name read through a module the chunk requires
---- (`markup_data.Token`) with that module's path ([`cosmic.web.markup_data.Token`]), any other as written. `modules` holds
---- the path each name of the chunk is bound to.
+--- Returns the type `node` as a reader of another module spells it. A name accessed through a required module
+--- (`markup_data.Token`) uses that module's full path ([`cosmic.web.markup_data.Token`]); any other type is returned
+--- as written. `modules` maps each bound name in the chunk to its module path.
 local function spelled_type(chunk: Ast.Chunk, lines: {string}, modules: {string: string}, node: Ast.Node): string
   if node.kind == "TypeName" and #node.path == 2 then
     local module = modules[nth(node.path, 1)]
@@ -1750,9 +1777,10 @@ local function spelled_type(chunk: Ast.Chunk, lines: {string}, modules: {string:
   return (lines[first.y] or ""):sub(first.x, last.xend)
 end
 
---- The entries of a template's module ([`cosmic.template`]), read from the source generated for it: the module, which
---- says what it is, and each function it exports, `render` and one for each `{{define}}`, with the types it takes and
---- returns by the path of their module. The rest of the source is the template compiled, which documents nothing.
+--- Returns the doc entries of a template module ([`cosmic.template`]), read from its generated source. The entries
+--- include the module itself (saying what it is) and each exported function (`render` and one for each `{{define}}`),
+--- with parameter and return types spelled by their module path. The rest of the source is the compiled template,
+--- which documents nothing.
 local function template_docs(chunk: Ast.Chunk, lines: {string}): mut {Entry}
   local modules: mut {string: string} = {}
   local functions: mut {Entry} = {}
@@ -1807,10 +1835,10 @@ function Analyzer.analysis_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: s
   local export = facts.export
   local surface = surface_of(chunk, marks, export, entries)
   mark_reachable_types(entries, marks, surface, export)
-  -- The record the value is typed as, when the returned name is not that record, is the module's row's signature, as
-  -- its declaration reads: a lookup finds the module's members under it ([`alias_members.value_record`]), since their
-  -- rows keep the record's name. A module with no doc comment of its own gets a row with no text, which holds that
-  -- signature, at the file's start.
+  -- When the returned name is not the record it is typed as, the module row's signature holds that declaration as
+  -- written. Lookup finds the module's members under it ([`alias_members.value_record`]), because their rows keep the
+  -- record's name. A module with no doc comment of its own gets a row with no text at the start of the file to hold
+  -- that signature.
   local module_signature: string? = nil
   if surface ~= export then
     module_signature = "local " .. export .. ": " .. surface

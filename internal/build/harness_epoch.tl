@@ -1,57 +1,43 @@
---- The test harness's epoch, which every sandboxed verdict key holds
---- ([`internal.build.declared_key`]'s `epoch` part) beside a digest of the
---- harness's own code: what every worker loads ([`internal.build.test_worker`]'s
---- `loads`), the sandbox's maker ([`internal.build.test_key`]'s `harness_own`), and
---- the code that makes a key and looks a verdict up under one
---- ([`internal.build.test_key`] and its `key_code`). That digest ([`internal.build.test_key`]'s
---- `harness`, over each module's bytecode stripped of debug information)
---- moves every key by itself when an edit changes what the harness does, and
---- not for a comment, a blank line or a moved line, so a change to a harness
---- module needs nothing recorded here. `epoch` moves every key by hand, and
---- is bumped for what no module's code says: a change to the host or the
---- toolchain the harness stands on that can alter a pass or a fail, or a
---- verdict cached wrongly under the keys as they were. The runner around
---- the harness, [`internal.build.test`], is no module of it: it schedules the workers
---- and keeps the history, the coverage and the summary, makes no key, and an
---- edit to it moves no digest.
+--- The test harness epoch, stored in every sandboxed verdict key ([`internal.build.declared_key`]'s `epoch` part)
+--- alongside a digest of the harness code. That digest covers what every worker loads
+--- ([`internal.build.test_worker`]'s `loads`), the sandbox builder ([`internal.build.test_key`]'s `harness_own`), and
+--- the code that builds keys and looks up verdicts ([`internal.build.test_key`] and its `key_code`).
 ---
---- `epoch` is one token, a date and 8 random hex digits: the digits make each
---- bump its own value, so two branches that each bump it conflict on the
---- line. On a conflict, keep neither side, as under either stand the
---- verdicts that side earned without the other's change (the shared
---- verdict cache is keyed without the tree's location): set it to "" and
---- run internal/build/harness_epoch_test.tl, which fails and prints a fresh
---- value. A train puts off a change that kept one (internal/ci/train.tl's `epoch_kept`).
+--- That digest ([`internal.build.test_key`]'s `harness`) is computed over each module's bytecode stripped of debug
+--- information. It changes every key automatically when an edit changes harness behavior, and ignores comments, blank
+--- lines, and moved lines. Because of that, editing a harness module requires no change here.
 ---
---- The rule the harness keeps, which `library` and its test hold it to.
---- Its modules are:
+--- Bump `epoch` by hand only for changes that module code does not capture: a host or toolchain change that can alter
+--- test results, or a verdict cached wrongly under existing keys. The test runner ([`internal.build.test`]) is not
+--- part of the harness. It schedules workers and records history, coverage, and summaries without building keys, so
+--- editing it changes no digest.
 ---
---- * what every worker loads ([`worker.loads`], which [`worker.judge`] holds
----   each worker to);
---- * the sandbox's maker (`harness_own`);
---- * internal.build.test_key itself, cosmic.child, which applies a worker's
----   sandbox, and cosmic.sandbox and cosmic.sandbox.policy, which decide a
----   policy worker's grants (`harness_alone`), each held alone;
---- * the closure of the key's roots (`key_roots`) over the requires each
----   makes by value, as its bytecode names them (all but [`test_key.type_only_imports`]).
----   A `local type` require is not followed, since Teal erases it and
----   what the imported type does at run time is compiled into the
----   importer's bytecode, which the digests hold.
+--- `epoch` is a single token: a date followed by 8 random hex digits. The random digits give each bump a unique
+--- value, so two branches that both bump it conflict on that line. On a conflict, keep neither side, because each
+--- side's value already holds verdicts earned without the other's change (the shared verdict cache is keyed without
+--- the tree's location). Instead, set `epoch` to "" and run internal/build/harness_epoch_test.tl, which fails and
+--- prints a fresh value. A train defers a change that kept an existing value (internal/ci/train.tl's `epoch_kept`).
 ---
---- A module of the harness reaches the host through the core's raw
---- bindings, which the runtime's identity keys, and through the
---- standard-library modules `library` names, each with its reason, and no
---- other `cosmic.*` module. What else of the tree the runner calls is its
---- plumbing -- the probe of whether to sandbox
---- ([`internal.build.test_sandbox_probe`]), and what cosmic.child requires to start
---- a worker -- which must fail loudly, as a failure or a refusal, never
---- as a pass. What a module of the harness calls through a library table
---- a test can replace, it takes as a local when it loads.
+--- The harness modules, enforced by `library` and its test, are:
+---
+--- * what every worker loads ([`worker.loads`], enforced on each worker by [`worker.judge`]);
+--- * the sandbox builder (`harness_own`);
+--- * internal.build.test_key itself, cosmic.child (which applies a worker's sandbox), and cosmic.sandbox and
+---   cosmic.sandbox.policy (which decide a policy worker's grants), listed in `harness_alone` and each held alone;
+--- * the transitive closure of the key roots (`key_roots`) over value `require` calls recorded in bytecode (all
+---   except [`test_key.type_only_imports`]). A `local type` require is not followed, because Teal erases it and any
+---   runtime behavior of the imported type is compiled into the importer's bytecode, which the digests already cover.
+---
+--- A harness module reaches the host only through the core's raw bindings (keyed by the runtime's identity) and the
+--- standard-library modules listed in `library` (each with its reason), and no other `cosmic.*` module. Other tree
+--- code that the runner calls is plumbing, such as the sandbox probe ([`internal.build.test_sandbox_probe`]) and what
+--- cosmic.child requires to start a worker. That plumbing must fail loudly as a failure or refusal, never as a pass.
+--- Any library-table function that a test can replace must be captured in a local when the harness module loads.
 local record harness_epoch
   mut epoch: string
-  --- The standard-library modules the harness's modules may reach, each
-  --- by why it must. An edit to one moves every key, so a module whose use
-  --- is a line or two is written out where the harness uses it instead.
+  --- The standard-library modules that harness modules may use, mapped to the reason each is needed. Editing one of
+  --- these modules changes every key, so if the harness needs only a line or two from a module, write it inline
+  --- instead.
   mut library: {string:string}
 end
 
@@ -104,13 +90,11 @@ harness_epoch.library = {
   ["cosmic.sandbox.policy"] = "the policy layer cosmic.sandbox exposes under its own " ..
     "name: its `merge` and the profiles it joins decide the grants a worker is held to " ..
     "(`internal.build.test_key`'s `police`); held alone, what it requires is not walked",
-  -- Kept, though an edit to it moves every key: the harness reads rows
-  -- through its typed row accessors (`text`, `blob`) and binds through
-  -- its checked values, in some 90 places across internal.build.test_key,
-  -- internal.build.shared_verdicts, internal.build.shared_sqlite, internal.build.declared_key and
-  -- internal.build.bind, and a copy of those over the raw binding
-  -- (internal.cosmic.sqlite) would be a second SQLite layer inside the
-  -- key's code to keep in step with this one.
+  -- Kept even though editing it changes every key. The harness uses its typed row accessors (`text`, `blob`) and
+  -- checked value bindings in about 90 places across internal.build.test_key, internal.build.shared_verdicts,
+  -- internal.build.shared_sqlite, internal.build.declared_key, and internal.build.bind. Reimplementing those over the
+  -- raw binding (internal.cosmic.sqlite) would create a second SQLite layer inside the key code to keep in sync with
+  -- this one.
   ["cosmic.sqlite"] = "the key's code digests the rows it reads of the store, and " ..
     "shared verdicts are stored and looked up under exact keys through it",
   ["cosmic.test"] = "a test's declaration (`Test.policy`), which the worker judges, and " ..

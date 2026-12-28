@@ -1,6 +1,6 @@
---- A stand-in for GitHub's REST API over one repository on disk: it tells refs, commits, trees and files, takes the
---- objects and refs a push makes, and opens pull requests, each as GitHub's own API does, the zone of a commit's times
---- left out of what it tells. No network. Test support.
+--- Stand-in for GitHub's REST API backed by one repository on disk. It serves refs, commits, trees and files, accepts
+--- the objects and refs a push makes, and opens pull requests, matching GitHub's API, omitting time zones from commit
+--- timestamps. No network. Test support.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -14,7 +14,7 @@ local Json = require("cosmic.json")
 local Time = require("cosmic.time")
 local Url = require("cosmic.url")
 
---- What the stand-in answers.
+--- A reply from the stand-in.
 local record Reply
   --- Its status.
   status: integer
@@ -22,7 +22,7 @@ local record Reply
   body: string
 end
 
---- The most commits a page of `commits` tells.
+--- The maximum number of commits a page of `commits` returns.
 local PAGE <const> = 100
 
 local function json(status: integer, value: Json.Value): Reply
@@ -44,11 +44,11 @@ local class Host
   mut asked: mut {string}
   --- The pull requests opened, each request's body.
   mut pulls: mut {{string: Json.Value}}
-  --- Turns the times of a commit it is sent to UTC, as a host that does not keep zones would.
+  --- Converts commit timestamps it receives to UTC, like a host that does not keep time zones.
   mut forgets_zones: boolean
   --- Lists trees one directory at a time only.
   mut cuts_trees: boolean
-  --- What the next file or blob asked for holds in place of its own bytes.
+  --- Bytes returned for the next requested file or blob instead of its own.
   mut wrong_file?: string
 
   function repo(self): Git.Repo
@@ -64,7 +64,7 @@ local class Host
     return out
   end
 
-  --- A commit as the API tells it.
+  --- Returns the commit `oid` formatted as the API returns it.
   function told(self, oid: string): {string: Json.Value}
     local data = assert(self:repo():read(oid)).data
     local c = assert(self:repo():commit_info(oid))
@@ -109,7 +109,7 @@ local class Host
     return { sha = oid, tree = Json.array(out), truncated = deep and self.cuts_trees }
   end
 
-  --- The bytes of a file, or the wrong ones once where the test asked for them.
+  --- Returns the bytes of file `oid`, or `wrong_file` once if set.
   function file(self, oid: string): string
     local wrong = self.wrong_file
     self.wrong_file = nil
@@ -188,7 +188,7 @@ local class Host
     return json(200, { content = Codec.base64(self:file(oid)), encoding = "base64" })
   end
 
-  --- What GitHub answers `method` on `url`, with `authorization` and the JSON `body`.
+  --- Returns the reply GitHub sends for `method` on `url` with `authorization` and JSON `body`.
   function answer(self, method: string, url: string, authorization: string?, body: string?): Reply
     local parts = assert(Url.parse(url))
     self.asked[#self.asked + 1] = method .. " " .. parts.host .. parts.path
@@ -209,7 +209,7 @@ local class Host
       assert(self.name == tostring(owner) .. "/" .. tostring(name), query)
       local out: mut {string: Json.Value} = {}
       for alias, oid in query:gmatch('(b%d+):object%(oid:"(%x+)"%){%.%.%.on Blob{text}}') do
-        -- Wrong bytes stay for the request of one file, which comes after.
+        -- Keeps `wrong_file` set for the single-file request that follows.
         local text = self.wrong_file or assert(self:repo():read(oid)).data
         out[alias] = { text = if text:find("\0", 1, true) == nil then text else Json.null end }
       end
@@ -251,7 +251,7 @@ local record github_host_fixture
   type Host = Host
 end
 
---- A stand-in that holds the repository at `root` as `name` (`owner/name`), and takes `token`.
+--- Returns a stand-in serving the repository at `root` as `name` (`owner/name`) with `token`.
 function github_host_fixture.host(root: string, name: string, token: string, private: boolean): Host
   return { root = root, name = name, token = token, private = private, asked = {}, pulls = {}, forgets_zones = false,
     cuts_trees = false, wrong_file = nil }

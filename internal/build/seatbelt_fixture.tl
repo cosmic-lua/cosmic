@@ -1,7 +1,5 @@
---- What the tests of Seatbelt's hold on a program share: the skip off
---- macOS, the check there of the Teal a test gives a child, the system
---- log's account of what was denied, and the wait for a process to go.
---- Test support.
+--- Shared test support for Seatbelt tests: skipping off macOS, checking the Teal code a test gives a child on
+--- non-macOS hosts, reading Seatbelt denials from the system log, and waiting for a process to exit.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -12,8 +10,8 @@ local Fake = require("cosmic.fake")
 local record seatbelt_fixture
 end
 
---- Ends the test where Seatbelt does not hold `held`. `held` is what
---- Seatbelt holds in the test's subject, a child where nil.
+--- Skips the test if the host is not macOS, because Seatbelt holds `held` only on macOS. `held` describes what
+--- Seatbelt holds in the test's subject, and defaults to "a child".
 function seatbelt_fixture.macos_only(held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
     Test.skip("Seatbelt holds " .. (held or "a child") .. " only on macOS")
@@ -30,12 +28,10 @@ local function accepted(words: {string})
           tostring(result.signal) end) .. ": " .. (result.stdout or ""))
 end
 
---- Ends the test off macOS, as [`seatbelt_fixture.macos_only`] does, once
---- this program has checked `chunk`, which the test runs by `-e` on macOS: a
---- type error in it fails the test on every host. The test declares what
---- starting this program needs, and calls this before anything only macOS
---- can do. `chunk` is the Teal the test gives `-e`, whole. `held` is what
---- Seatbelt holds in the test's subject, a child where nil.
+--- Skips the test off macOS, like [`seatbelt_fixture.macos_only`], after type-checking `chunk` (the full Teal code
+--- the test passes to `-e` on macOS). A type error in `chunk` fails the test on every host. The test declares what
+--- starting this program needs, and calls this function before anything that only macOS can do. `held` describes what
+--- Seatbelt holds in the test's subject, and defaults to "a child".
 function seatbelt_fixture.macos_only_chunk(chunk: string, held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
     -- `-e` checks all of what it is given, then runs it: this returns first.
@@ -44,16 +40,16 @@ function seatbelt_fixture.macos_only_chunk(chunk: string, held?: string)
   seatbelt_fixture.macos_only(held)
 end
 
---- [`seatbelt_fixture.macos_only_chunk`] of a program the test runs by
---- `--standalone` on macOS. `path` is the program's file. `held` is what
---- Seatbelt holds in the test's subject, a child where nil.
+--- Checks the `--standalone` program at `path` off macOS and then skips the test, like
+--- [`seatbelt_fixture.macos_only_chunk`]. `held` describes what Seatbelt holds in the test's subject, and defaults to
+--- "a child".
 function seatbelt_fixture.macos_only_script(path: string, held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then accepted({ "check", "--standalone", path }) end
   seatbelt_fixture.macos_only(held)
 end
 
---- Whether `pid` names no process now, waiting up to 5 s for it to go
---- (an orphan killed is reaped by launchd); where one does, false and which.
+--- Waits up to 5 s for process `pid` to exit (a killed orphan is reaped by launchd). Returns true and "" if the
+--- process exits, or false and a message naming `pid` if it is still running.
 function seatbelt_fixture.goes(pid: integer): boolean, string
   local deadline = Clock.monotonic_ns() + Clock.seconds(5)
   while true do
@@ -66,11 +62,10 @@ function seatbelt_fixture.goes(pid: integer): boolean, string
   end
 end
 
---- What Seatbelt denied lately, as the system's log names it, which says
---- what a profile lacks. The read is bounded to 4 s, well under the 10 s of the tests that call it, so
---- a check that fails on a busy runner still reports its own message. `window` is how far back `log
---- show` reads, as its `--last` takes it; "1m" where nil. Returns "\nlog: " and the last 60 lines of
---- the log.
+--- Returns "\nlog: " followed by the last 60 lines of recent Seatbelt denials from the system log, showing what a
+--- profile lacks. `window` sets how far back `log show` reads (passed to `--last`) and defaults to "1m". The read
+--- times out after 4 s, well under the 10 s timeout of calling tests, so a failing check on a busy runner still
+--- reports its own message.
 function seatbelt_fixture.denials(window?: string): string
   local result, _ = Child.run({ "/usr/bin/log", "show", "--last", window or "1m", "--style", "compact",
     "--predicate", "eventMessage CONTAINS \"Sandbox: \"" },
@@ -83,8 +78,8 @@ function seatbelt_fixture.denials(window?: string): string
   return "\nlog: " .. table.concat(lines, "\n", math.max(1, #lines - 60), #lines)
 end
 
---- The reporting program the children run (internal/build/seatbelt_fake.tl), built into `tmp`, by its real path. A test
---- requires that module itself, so that its main is of the test's closure.
+--- Builds the reporting program that children run (internal/build/seatbelt_fake.tl) into `tmp` and returns its real
+--- path. A test requires that module itself so its main is in the test's closure.
 function seatbelt_fixture.program(tmp: string): string
   return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
 end

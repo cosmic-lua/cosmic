@@ -1,8 +1,6 @@
---- What the tests of [`Sandbox.restrict`] on a live process share
---- (cosmic/sandbox_restrict_test.tl, cosmic/sandbox_restrict_refusal_test.tl):
---- a child of this program (`cosmic -e`, started past its launcher) that
---- restricts itself and prints what it could and could not do, and what
---- the test reads of that. Test support.
+--- Shared test support for [`Sandbox.restrict`] tests on a live process (cosmic/sandbox_restrict_test.tl and
+--- cosmic/sandbox_restrict_refusal_test.tl). Runs a child of this program (`cosmic -e`, started past its launcher)
+--- that restricts itself and prints what it can and cannot do, then parses its output.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -11,26 +9,27 @@ local Test = require("cosmic.test")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 
 local record sandbox_restrict_fixture
-  --- What a child said: its lines, `name=value`, by name, and how it ended.
+  --- A child's exit code and output, with `name=value` lines indexed by name.
   record Said
     code: integer
     lines: mut {string:string}
     raw: string
   end
 
-  --- How [`in_child`] starts its child: held to `policy` where it has one, whose env is then its whole environment;
-  --- else with `env` beside the test's.
+  --- Options for [`in_child`]. If `policy` is set, the child runs under it and uses only the policy's environment;
+  --- otherwise, `env` is merged with the test's environment.
   record Options
     policy?: Sandbox.Policy
     env?: {string:string}
   end
 end
 
---- What the child runs first: the modules it uses, loaded before it is
---- restricted since it may read nothing after, and the helpers that
---- report. `say(name, ...)` prints `name=` and its values; `reads(path)`
---- is what a file holds or why it cannot be read; `writes(path)` makes
---- it, or says why not; `limit(resource)` is a limit as "soft hard".
+--- Prelude run by the child before restricting itself. It preloads the modules the child uses (because it may not be
+--- able to read anything after) and defines reporting helpers:
+--- - `say(name, ...)` prints `name=` and its values.
+--- - `reads(path)` returns a file's contents or an error message.
+--- - `writes(path)` creates a file or returns an error message.
+--- - `limit(resource)` returns a resource limit as "soft hard".
 local PRELUDE <const> = [[
 local sys = require("cosmic.sys")
 local Sandbox = require("cosmic.sandbox")
@@ -65,9 +64,8 @@ end
 local _, _, _, _, _, _, _ = Child, Net, Store.alone, Fs, reads, writes, limit
 ]]
 
---- Runs `chunk`, after `PRELUDE`, in a child of this program, and returns
---- what it printed. Skips the test where the child reports `skip=` and
---- why, which it does where this host's kernel gives no Landlock.
+--- Runs `chunk` after `PRELUDE` in a child of this program and returns its output. Skips the test if the child
+--- reports `skip=` with a reason, which happens when the host kernel lacks Landlock.
 function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restrict_fixture.Options): sandbox_restrict_fixture.Said
   local env: mut {string:string} = {}
   for name, value in pairs(Test.environment()) do
@@ -76,7 +74,7 @@ function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restric
   for name, value in pairs((opts and opts.env) or {}) do
     env[name] = value
   end
-  -- A policy's env and set_env are a held child's whole environment.
+  -- A policy's `env` and `set_env` are a restricted child's whole environment.
   local started = Test.cosmic({ "-e", PRELUDE .. chunk }, {
     env = if opts ~= nil and opts.policy ~= nil then nil else env end, stdout = "capture", stderr = "stdout", policy = opts and opts.policy,
     timeout_ns = Clock.seconds(60) })

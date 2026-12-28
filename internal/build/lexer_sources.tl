@@ -1,9 +1,9 @@
---- Sources for the properties of the lexer ([`lang.lexer`]): bytes of every kind, and runs of pieces that reach
---- each branch of the lexer, with a `#!` first line now and then. Every property over lexed sources draws from here.
+--- Input sources for lexer properties ([`lang.lexer`]): raw bytes, and sequences of pieces that reach every branch of
+--- the lexer, occasionally starting with a `#!` line. Every property over lexed sources draws from here.
 local Fuzz = require("cosmic.fuzz")
 
 local record Sources
-  --- One source drawn from `src`: a quarter of them are raw bytes, the rest a run of pieces.
+  --- Returns a source generated from `src`: one quarter are raw bytes, and the rest are sequences of pieces.
   source: function(src: Fuzz.Source): string
 end
 

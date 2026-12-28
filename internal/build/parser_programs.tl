@@ -1,20 +1,25 @@
---- Programs of the grammar for the properties of the parser ([`lang.parser`]) and of the code that reads its trees: a
---- program drawn from the grammar (the tokens it is written in, or joined by spaces), the same with a few tokens
---- deleted, repeated, swapped or replaced, any run of tokens of the grammar's vocabulary, and any bytes. Every generator
---- draws from a [`Fuzz.Source`], so a failing input shrinks.
+--- Generators of grammar programs for property tests of the parser ([`lang.parser`]) and of code that reads its
+--- trees:
+---
+--- - a program drawn from the grammar, as tokens or joined by spaces
+--- - a program with a few tokens deleted, repeated, swapped or replaced
+--- - any run of tokens from the grammar's vocabulary
+--- - any bytes
+---
+--- Every generator draws from a [`Fuzz.Source`], so a failing input shrinks.
 local Fuzz = require("cosmic.fuzz")
 
 local record Programs
-  --- A program of the grammar, as the tokens it is written in; a token `"\n"` is a line break the grammar needs
-  --- (the end of a header, or of a declaration's member).
+  --- Returns a program of the grammar as a list of tokens. A `"\n"` token is a line break the grammar needs (the end
+  --- of a header or of a declaration's member).
   program: function(src: Fuzz.Source): {string}
-  --- [`Programs.program`] with its tokens joined by spaces.
+  --- Returns [`Programs.program`] with its tokens joined by spaces.
   valid: function(src: Fuzz.Source): string
-  --- A run of tokens that make the parser meet each of its branches, well and ill placed.
+  --- Returns a run of tokens that exercise each branch of the parser, both well and ill placed.
   pieces: function(src: Fuzz.Source): string
-  --- A program with a few of its tokens deleted, repeated, swapped or replaced.
+  --- Returns a program with a few of its tokens deleted, repeated, swapped or replaced.
   mutated: function(src: Fuzz.Source): string
-  --- Up to a hundred bytes.
+  --- Returns up to a hundred bytes.
   bytes: function(src: Fuzz.Source): string
 end
 
@@ -41,7 +46,7 @@ local function add(out: mut {string}, ...: string)
   end
 end
 
---- Between one and `max` of what `item` writes, separated by `,`.
+--- Calls `item` between one and `max` times, separating its output in `out` with `,`.
 local function gen_list(src: Fuzz.Source, max: integer, out: mut {string}, item: function(i: integer))
   local n = 0
   while n == 0 or Fuzz.more(src, n, max) do
@@ -315,7 +320,7 @@ function Gen.block(src: Fuzz.Source, depth: integer, loop: boolean, out: mut {st
   end
 end
 
---- A program of the grammar, as the tokens it is written in.
+--- Returns a program of the grammar as a list of tokens.
 function Programs.program(src: Fuzz.Source): {string}
   local out: mut {string} = {}
   Gen.block(src, 3, false, out)
@@ -343,7 +348,7 @@ function Programs.pieces(src: Fuzz.Source): string
   return table.concat(out, " ")
 end
 
---- A program with a few of its tokens deleted, repeated, swapped or replaced.
+--- Returns a program with a few of its tokens deleted, repeated, swapped or replaced.
 function Programs.mutated(src: Fuzz.Source): string
   local tokens: mut {string} = {}
   for _, token in ipairs(Programs.program(src)) do

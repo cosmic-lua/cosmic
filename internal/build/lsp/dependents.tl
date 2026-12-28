@@ -1,39 +1,28 @@
---- When `cosmic lsp` ([`internal.build.lsp.session`]) checks again the open
---- documents that require one whose text changed ([`publish.dependents`]):
---- only where what that document serves them changed, and one at a time,
---- each only while no message waits.
+--- Schedules rechecks in `cosmic lsp` ([`internal.build.lsp.session`]) for open documents that require a changed
+--- document ([`publish.dependents`]). Dependents are rechecked only if what the changed document serves them changed,
+--- one at a time, and only while no message is waiting.
 ---
---- What a module serves the modules that require it is its served form
---- ([`source.served`]: its stub, a template's Teal, or its source), whose
---- type is all a `require` of it reads. Its key ([`key_of`]) is
---- the form's tokens and where each is, which leaves out its comments
---- and its whitespace but where they move a token: an edit that moves
---- none, such as one to a comment's words or to the spaces ending a
---- line, checks no dependent, and any change of a type changes a token.
---- A dependent is checked again once a token moves, though no message of
---- the checker names a place in another module today: the key stays exact
---- so that one which does is never stale. The comments the key holds are
---- the line `--- @public`, which says who may require the module
---- ([`internal.build.lsp.graph`]), the line `--- @computes`, which a module
---- that only computes asks of it ([`lang.computes`]), and in cosmic's own tree the markers
---- of its scopes and declarations ([`held_by`]), since a dependent is told
---- of an error there that no marker holds.
+--- A module serves its dependents its served form ([`source.served`]: its stub, a template's Teal, or its source). A
+--- `require` of the module reads only that form's type. Its key ([`key_of`]) is the form's tokens and their
+--- positions, leaving out comments and whitespace except where they move a token. An edit that moves no token, such
+--- as changing comment words or trailing spaces on a line, rechecks no dependent, while any type change changes a
+--- token. Moving a token rechecks dependents even though no checker message names a place in another module today;
+--- the key stays exact so a message that does is never stale. The key also includes `--- @public`, which controls who
+--- may require the module ([`internal.build.lsp.graph`]), and `--- @computes`, which a module that only computes
+--- requires of it ([`lang.computes`]). In cosmic's own tree, the key also includes scope and declaration markers
+--- ([`held_by`]), because a dependent is reported any error there that no marker holds.
 ---
---- What the dependents were last checked against is what was keyed of
---- the module, by its file: closing a document compares that with what
---- the module serves once closed, its stage's form, and so a change and
---- the close that reverts it, read together, still check the dependents
---- that were checked against the change.
+--- Each module's key records what its dependents were last checked against, keyed by file. Closing a document
+--- compares that key with what the module serves from the stage once closed, so a change followed by a close that
+--- reverts it still rechecks dependents that were checked against the change.
 ---
---- A document opened with another text than its file's, as an editor
---- that restores its buffers opens one, serves the documents opened
---- before it something else than the file they were checked against: so
---- what it serves as it opens is compared with what its file serves.
+--- A document opened with text different from its file, such as when an editor restores its buffers, serves earlier
+--- open documents something different from the file they were checked against. On open, what the document serves is
+--- compared with what its file serves.
 ---
---- An editor typing sends a change at each key, and a dependent can take
---- seconds to check: so a dependent is checked only while no message is
---- read and waiting, nor has arrived to be read ([`protocol.Frames`]'s
---- `waiting`), and those left are checked once that message is handled.
+--- An editor sends a change on each keystroke, and a dependent can take seconds to check. A dependent is therefore
+--- checked only while no message is waiting to be handled or ready to be read ([`protocol.Frames`]'s `waiting`).
+--- Remaining dependents are checked after that message is handled.
 
 local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
@@ -52,21 +41,19 @@ local record dependents
     --- the set of them.
     waiting: mut {string}
     queued: mut {string:boolean}
-    --- The key of what each open document served when last keyed, by
-    --- URI, and the documents to key yet, by URI: "open" for one just
-    --- opened, "change" for one whose text changed since.
+    --- The last key of what each open document served, by URI, and the documents still to key, by URI: "open" for a
+    --- newly opened document, "change" for a document whose text changed since.
     served: mut {string:string}
     mut keying: mut {string:string}
-    --- The files of the documents closed, by name, and the key their
-    --- dependents were last checked against: "?", which no key is, where
-    --- that is not known.
+    --- The files of closed documents, by name, mapped to the key their dependents were last checked against, or "?"
+    --- (never a valid key) if that key is not known.
     mut closing: mut {string:string}
-    --- How many dependents were checked, all told: what a test reads.
+    --- Total number of dependents checked, for tests.
     mut checked: integer
   end
 
-  --- What one step of [`dependents.next`] did: the publications of the
-  --- dependent it checked, and whether it checked one.
+  --- The result of one [`dependents.next`] step: the publications for the dependent it checked, and whether a
+  --- dependent was checked.
   record Step
     publications: {string}
     checked: boolean
@@ -75,16 +62,15 @@ end
 
 local type Queue = dependents.Queue
 
---- A session's queue, with nothing due.
+--- Returns an empty session queue.
 function dependents.new(): Queue
   return { due = {}, waiting = {}, queued = {}, served = {}, keying = {}, closing = {}, checked = 0 }
 end
 
---- The comments of `text` that name a marker of its scopes or its
---- declarations ([`lang.markers`]), each from the line's first `--`,
---- since the words before a marker say whether it is one, and numbered by
---- its line. More are among them than hold an error a dependent is told of:
---- one inside a function's body, the words in a string.
+--- Returns the comments in `text` that contain a scope or declaration marker ([`lang.markers`]), each prefixed with
+--- its line number and taken from the line's first `--`, because words before a marker affect whether it counts as
+--- one. This includes more lines than hold errors reported to dependents, such as a marker in a function body or text
+--- inside a string.
 local function held_by(text: string): string
   if not text:find("-- declared:", 1, true) and not text:find("-- scoped:", 1, true) then
     return ""
@@ -100,11 +86,10 @@ local function held_by(text: string): string
   return table.concat(out, "\n")
 end
 
---- What the file `name` serves the modules that require it, where `open`
---- gives the texts of the documents open ([`source.Open`]), as its
---- tokens and their places, whether it says it is open and that it
---- only computes, and in cosmic's own tree its markers: "" where it is no
---- module the stage lists, which no `require` reads.
+--- Returns the key for what file `name` serves to modules that require it, using `open` for open document texts
+--- ([`source.Open`]). The key covers its tokens and their positions, whether it declares itself open or compute-only,
+--- and in cosmic's own tree its markers. Returns "" if the stage does not list `name` as a module (no `require` reads
+--- it).
 local function key_of(checker: check.Checker, name: string, open: source.Open): string
   local listed = source.module(checker.source, name)
   if listed == nil then return "" end
@@ -130,18 +115,16 @@ local function drop(q: Queue, uri: string)
   end
 end
 
---- Notes that `document` was just opened and checked: what it serves is
---- keyed once its diagnostics are out ([`dependents.next`]), and its
---- dependents are due where that is not what its file serves.
+--- Records that `document` was just opened and checked. What it serves is keyed once its diagnostics are sent
+--- ([`dependents.next`]), and its dependents become due if that differs from what its file serves.
 function dependents.opened(q: Queue, document: check.Document)
   drop(q, document.uri)
   q.keying[document.uri] = "open"
 end
 
---- Notes that `document`'s text changed, just checked: its dependents are
---- due where what it serves changed, as is found once its diagnostics are
---- out ([`dependents.next`]); and where what it served before was never
---- keyed, as a change read right after the open finds it.
+--- Records that `document`'s text changed and was just checked. Once its diagnostics are sent ([`dependents.next`]),
+--- its dependents become due if what it serves changed, or if what it served before was never keyed (as happens when
+--- a change arrives right after open).
 function dependents.changed(q: Queue, document: check.Document)
   drop(q, document.uri)
   q.keying[document.uri] = "change"
@@ -149,9 +132,8 @@ end
 
 --- Notes that the document `document` is closing, before the close is
 --- checked: its dependents are due where what its file serves now is
---- not what they were last checked against, as is found once the close
---- is handled ([`dependents.next`]); but not where the close checks
---- every other open document again ([`check.regraphs`]).
+--- not what they were last checked against, as [`dependents.next`] finds once the close is handled. Dependents are
+--- not queued if the close rechecks every other open document ([`check.regraphs`]).
 function dependents.closed(q: Queue, checker: check.Checker, document: check.Document)
   local uri = document.uri
   drop(q, uri)
@@ -162,23 +144,21 @@ function dependents.closed(q: Queue, checker: check.Checker, document: check.Doc
   q.keying[uri] = nil
 end
 
---- No document, open: what a file serves as it was staged.
+--- Returns nil for every file, representing no open documents so the staged form is used.
 local function none_open(_file: string): source.Text?
   return nil
 end
 
---- What the stage serves of the file of `document`, just opened: the key
---- `now` of what the document serves where its text is the file's, or the
---- stage lists no such file.
+--- Returns the key of what the stage serves for the newly opened `document`. Returns `now` if `document`'s text
+--- matches the staged file or if the stage does not list the file.
 local function staged_key(checker: check.Checker, document: check.Document, now: string): string
   local listed = source.module(checker.source, document.name)
   if listed == nil or listed.source_hash == check.hash(document) then return now end
   return key_of(checker, document.name, none_open)
 end
 
---- Keys what each document to key serves now, and finds which of those
---- that changed, were closed, or were opened with another text than their
---- file's, serve their dependents something else.
+--- Keys what each pending document serves now and marks files due if what they serve changed after an edit, a close,
+--- or an open with text different from their file's.
 local function keyed(q: Queue, o: publish.Open)
   local open = check.open_files(o.checker)
   for name, before in pairs(q.closing) do
@@ -197,10 +177,8 @@ local function keyed(q: Queue, o: publish.Open)
   q.keying = {}
 end
 
---- Checks the next dependent, unless none is left to check or `waiting`
---- says a message waits. What each document opened or changed serves is
---- keyed first, then the dependents of each file due are found, in
---- order of name.
+--- Checks the next dependent, unless no dependents remain or `waiting` reports a waiting message. Keys any opened or
+--- changed documents first, then finds the dependents of each due file in name order.
 function dependents.next(q: Queue, o: publish.Open, waiting: function(): boolean): dependents.Step
   local none: dependents.Step = { publications = {}, checked = false }
   if waiting() then return none end

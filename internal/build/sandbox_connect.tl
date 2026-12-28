@@ -1,37 +1,29 @@
---- `cosmic sandbox connect HOST PORT`: the SOCKS5 client of the network
---- relay that `cosmic sandbox --connect` runs, for a program that speaks
---- no proxy protocol of its own and takes a command to reach a host
---- through: ssh's `ProxyCommand='cosmic sandbox connect %h %p'`.
+--- `cosmic sandbox connect HOST PORT` is the SOCKS5 client for the network relay that `cosmic sandbox --connect`
+--- runs. Use it for a program that speaks no proxy protocol of its own and takes a command to reach a host, such as
+--- ssh's `ProxyCommand='cosmic sandbox connect %h %p'`.
 ---
---- It runs inside the sandbox, where the relay's variables are set: it
---- reads `ALL_PROXY` (`all_proxy` where that is unset), which must be the
---- relay's own SOCKS5 listener, `socks5h://127.0.0.1:1080`, or with the
---- sandbox's token `socks5h://user:token@127.0.0.1:1080` (the host is
---- exactly 127.0.0.1, and the userinfo is percent-decoded), and refuses any
---- other, naming it, and never one that carries credentials; a command line
---- or an environment that is not a sandbox's, with no such variable, is
---- refused saying what this is for.
---- It connects there, offers no authentication, or with a userinfo only
---- username and password, which it sends (RFC 1929; an empty user name is
---- sent as "cosmic", as the relay takes any) and which the relay may refuse,
---- exiting 5 with "the relay refused the sandbox's token", and asks the relay to
---- connect to HOST and PORT with HOST as a name for the relay to resolve
---- and judge, never resolved here (the sandbox has no DNS), or as an
---- address where HOST is a literal. A reply other than success exits 5
---- with one line naming what the reply code means; the relay's own line,
---- on the standard error of the `cosmic sandbox` that started it, says
---- which grant would allow the connection.
+--- It runs inside the sandbox, where the relay's variables are set. It reads `ALL_PROXY` (or `all_proxy` if
+--- `ALL_PROXY` is unset), which must be the relay's own SOCKS5 listener: `socks5h://127.0.0.1:1080`, or
+--- `socks5h://user:token@127.0.0.1:1080` with the sandbox's token. The host must be exactly 127.0.0.1, and the
+--- userinfo is percent-decoded. It refuses any other value, naming it unless it carries credentials. A command line
+--- or an environment outside a sandbox, with no such variable, is refused with a message stating what this command is
+--- for.
 ---
---- On success it copies standard input to the connection and the
---- connection to standard output, until both have ended: an end of one
---- side's bytes is passed on to the other as a half-close (a `shutdown` of
---- the connection's write side, and a close of standard output), and the
---- bytes the relay sent after its reply, in the same read, are the
---- connection's first. It exits 0 when both sides ended in order, 5 when
---- the connection failed.
+--- It connects to the relay and offers no authentication, or only username and password authentication if userinfo is
+--- present. It sends the credentials per RFC 1929 (an empty user name is sent as "cosmic", because the relay accepts
+--- any); if the relay refuses them, it exits 5 with "the relay refused the sandbox's token". It then asks the relay
+--- to connect to HOST and PORT, sending HOST as a name for the relay to resolve and judge (never resolved here,
+--- because the sandbox has no DNS), or as an address if HOST is a literal. On any reply other than success, it exits
+--- 5 with one line stating what the reply code means. The relay's own line on the standard error of the
+--- `cosmic sandbox` that started it says which grant would allow the connection.
 ---
---- Exit status: 0 for a connection that ended, 2 for a command line or an
---- environment it refuses, 5 for a refusal or a failure of the connection.
+--- On success, it copies standard input to the connection and the connection to standard output until both end. The
+--- end of one side's bytes is passed to the other as a half-close (a `shutdown` of the connection's write side, or a
+--- close of standard output). Any bytes the relay sent after its reply in the same read are the connection's first.
+--- It exits 0 when both sides end in order, and 5 when the connection fails.
+---
+--- Exit status: 0 for a connection that ended, 2 for a refused command line or environment, and 5 for a refused or
+--- failed connection.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
@@ -45,49 +37,47 @@ local plural = require("lang.plural")
 
 --- The pieces of the process the client uses: what a test stands in for.
 local record sandbox_connect
-  --- The process's own standard input and output as [`Io`], given the descriptors.
+  --- Returns the process's own standard input and output as an [`Io`], given the descriptors.
   standard_io: function(input: integer, output: integer): sandbox_connect.Io
-  --- Passes standard input to `conn` and `conn` to standard output until
-  --- both have ended, `first` the connection's first bytes, already read;
-  --- closes `conn`. False and why where either side failed. Runs in a task.
+  --- Copies standard input to `conn` and `conn` to standard output until both end, then closes `conn`. `first` holds
+  --- the connection's first bytes, already read. Returns false and an error message if either side fails. Runs in a
+  --- task.
   splice: function(conn: Net.Conn, first: string, io: sandbox_connect.Io,
                    trace: function(step: string)): boolean, string
-  --- Where the client reads, writes and complains.
+  --- The I/O hooks the client uses to read, write, and report errors.
   record Io
-    --- A variable of the environment, or nil.
+    --- Returns the value of the environment variable `name`, or nil if unset.
     getenv: function(name: string): string?
-    --- Writes one complaint line, without its newline.
+    --- Writes one error line, without its newline.
     err: function(line: string)
-    --- The next bytes of the standard input the connection is sent, "" at
-    --- its end; nil and why where it fails.
+    --- Returns the next bytes of standard input to send to the connection, or "" at end of input. Returns nil and an
+    --- error message if reading fails.
     read: function(): string?, string
-    --- Writes all of `data` to the standard output the connection is
-    --- written to. False and why where it fails.
+    --- Writes all of `data` to standard output. Returns false and an error message if writing fails.
     write: function(data: string): boolean, string
-    --- Closes that standard output, which its reader hears as the end.
+    --- Closes standard output, signaling end of input to its reader.
     finish: function(): boolean, string
-    --- Puts the standard output's mode back as it was found, once, wherever
-    --- the run ended; the process's own has one.
+    --- Restores standard output's mode to its original state once, however the run ends. The process's own provides
+    --- one.
     restore?: function()
-    --- How long the relay has to reply to the greeting and the request,
-    --- each, in nanoseconds: 30 seconds when nil.
+    --- Timeout in nanoseconds for the relay to reply to the greeting and to the request, each. Defaults to 30 seconds
+    --- when nil.
     answer_ns?: integer
   end
 end
 
---- The most bytes read from either side at a time.
+--- The maximum number of bytes read from either side at a time.
 local CHUNK <const> = 4096
---- How long connecting to the relay may take: it listens in this network.
+--- Timeout for connecting to the relay, which listens in this network.
 local CONNECT_NS <const> = Clock.seconds(10)
---- How long the relay has to reply to the greeting and the request,
---- each: its own connect timeout is 10 seconds, and a resolve comes
---- before it.
+--- Timeout for the relay to reply to the greeting and to the request, each. Its own connect timeout is 10 seconds,
+--- and a resolve comes before it.
 local ANSWER_NS <const> = Clock.seconds(30)
 
 --- The relay's listener as the sandbox sets `ALL_PROXY` to it.
 local PROXY <const> = "socks5h://127.0.0.1:" .. tostring(RelayConfig.socks_port)
 
---- The port of `text`, a whole number from 1 to 65535, or nil.
+--- Returns the port number parsed from `text` (an integer from 1 to 65535), or nil if invalid.
 local function port_of(text: string): integer?
   if not text:match("^%d+$") or #text > 5 then return nil end
   local port = math.tointeger(tonumber(text))
@@ -95,12 +85,10 @@ local function port_of(text: string): integer?
   return port
 end
 
---- Reads exactly what `reader` decides from `conn`, as the relay's reply to
---- one step: the bytes fed until it is no longer `more`. `relay` is its
---- name, for what is said of it. `feed`: feeds the next bytes to a reader,
---- and returns its status, how many bytes it took and why it refused.
---- Returns the bytes read beyond what the reader took, or nil; the second
---- value is why it refused or the connection failed, when nil.
+--- Reads the relay's reply to one step from `conn`, calling `feed` until the status is no longer `more`. `relay` is
+--- the relay's name, used in error messages. `feed` passes the next bytes to `reader`, returning `reader`'s status,
+--- how many bytes it took, and why it refused. Returns the bytes read beyond what `reader` took. If `reader` refuses
+--- or the connection fails, returns nil and the reason.
 local function answered(conn: Net.Conn, relay: string, feed: function(string): string, integer, string?): string?, string
   while true do
     local data, why = conn:read(CHUNK)
@@ -117,14 +105,13 @@ local function answered(conn: Net.Conn, relay: string, feed: function(string): s
   end
 end
 
---- Writes all of `data` to the descriptor `fd`, waiting where it takes no
---- more. False and why when it fails.
+--- Writes all of `data` to descriptor `fd`, waiting when it cannot accept more. Returns false and an error message if
+--- writing fails.
 local function write_all(fd: integer, data: string): boolean, string
   local at = 1
   while at <= #data do
-    -- The descriptor is the caller's own: [`standard_io`] made it
-    -- non-blocking where it could, so the wait for room is ours, and a write takes what
-    -- there is room for at once, a socket's as a pipe's.
+    -- The descriptor belongs to the caller. [`standard_io`] made it non-blocking if possible, so this loop waits for
+    -- space and each write takes whatever there is room for at once, for both sockets and pipes.
     local ready, ready_why = Poll.writable(fd)
     if not ready then return false, ready_why.message end
     local count, why, errno = sys.write(fd, data, at, CHUNK)
@@ -137,16 +124,12 @@ local function write_all(fd: integer, data: string): boolean, string
   return true, ""
 end
 
---- The standard input and output of this process, as descriptors: a read
---- waits for the descriptor in the run, so that the other tasks go on.
---- The output is made non-blocking, so that a full socket (not a pipe) does
---- not hold the whole run for one write; it belongs to an open file shared
---- with the caller's shell, so `restore` puts its mode back as found (once,
---- where the run returns or raises; a signal that kills the process skips it).
---- TODO: standard error shares that open file where both are one terminal or
---- `2>&1`, so a complaint written while it is full is lost, as [`bare.err`]
---- does not retry; a write that makes the mode non-blocking only around each
---- write would avoid it.
+--- Returns the I/O hooks for this process's standard input and output descriptors. Reads wait on the descriptor so
+--- other tasks continue to run. The output is made non-blocking so a full socket (not a pipe) does not block the
+--- whole run on one write. Because it belongs to an open file shared with the caller's shell, `restore` restores its
+--- original mode once when the run returns or raises (a signal that kills the process skips it). TODO: standard error
+--- shares that open file when both are one terminal or `2>&1`, so an error message written while it is full is lost
+--- because [`bare.err`] does not retry; making the mode non-blocking only around each write would avoid this.
 local function standard_io(input: integer, output: integer): sandbox_connect.Io
   local made = false
   local status, _ = sys.fd_status(output)
@@ -187,15 +170,14 @@ end
 --- The relay `ALL_PROXY` names.
 local record Proxy
   port: integer
-  --- The percent-decoded userinfo's user and password, or nil for none.
+  --- The percent-decoded user and password from userinfo, or nil if absent.
   user?: string
   password?: string
 end
 
---- The relay `ALL_PROXY` names, a `socks5h` proxy on 127.0.0.1 (the
---- sandbox's has the relay's port, and its network holds nothing else), with
---- the userinfo that is the sandbox's token where it has one, or nil and why
---- not. The reason never holds the value where it has a userinfo.
+--- Returns the `socks5h` proxy on 127.0.0.1 named by `ALL_PROXY`, with its userinfo (the sandbox's token) if present.
+--- The sandbox's `ALL_PROXY` has the relay's port, and its network holds nothing else. Returns nil and an error
+--- message on failure; the message never includes the value if it contains userinfo.
 local function proxy_of(io: sandbox_connect.Io): Proxy?, string
   local value: string = io.getenv("ALL_PROXY") or io.getenv("all_proxy") or ""
   if value == "" then
@@ -223,12 +205,11 @@ local function proxy_of(io: sandbox_connect.Io): Proxy?, string
   return { port = port, user = if name ~= "" then name else "cosmic" end, password = token }, ""
 end
 
---- Passes standard input to `conn` and `conn` to standard output, `first`
---- the bytes that came after the relay's reply, until both sides have
---- ended. False and why when either side failed.
+--- Passes standard input to `conn` and `conn` to standard output until both sides end, with `first` as the bytes that
+--- came after the relay's reply. Returns true on success, or false and an error message if either side fails.
 local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trace: function(step: string)): boolean, string
-  -- Whether the far side has ended what it sends (`far_ended`), after which
-  -- a write to it that fails is its closing and no fault of the connection.
+  -- `far_ended` tracks whether the far side has finished sending; after that, a failed write is the far side closing,
+  -- not a connection fault.
   local carry_trouble: string = ""
   local far_ended: boolean = false
   local write_failed: string = ""
@@ -245,7 +226,7 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
         return fail("standard input: " .. why)
       end
       if data == "" then
-        -- What the program sends has ended: the far side hears it as one.
+        -- The program has finished sending; shut down writes so the far side sees EOF.
         local shut, shut_why = conn:shutdown("write")
         trace("up: end of input, shutdown(write) " .. (if shut then "ok" else "failed: " .. tostring(shut_why) end))
         return
@@ -253,8 +234,8 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
       local sent, send_why = conn:write(data)
       trace("up: wrote " .. plural.count(#data, "byte") .. " to the relay: " .. (if sent then "ok" else tostring(send_why) end))
       if not sent then
-        -- Whether this is a fault or the far side's closing is known once
-        -- the other task has read to the end of what it sends.
+        -- Whether this is a fault or the far side closing is known only after the other task finishes reading from
+        -- the far side.
         write_failed = "writing to the connection: " .. tostring(send_why)
         return
       end
@@ -273,8 +254,7 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
       trace("down: read " .. (if more is string then plural.count(#more, "byte") else "end or failure: " .. tostring(why) end))
       if more == nil then return fail("reading from the connection: " .. tostring(why)) end
       if more == false then
-        -- The far side has ended what it sends: ours hears it as the end of
-        -- standard output.
+        -- The far side has finished sending; close standard output to signal EOF.
         far_ended = true
         local closed, closed_why = io.finish()
         trace("down: standard output closed " .. (if closed then "ok" else tostring(closed_why) end))
@@ -286,9 +266,8 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
   local reading = Poll.spawn(up)
   local writing = Poll.spawn(down)
   local _, _ = writing:join()
-  -- A failure of the connection ends both; otherwise the side that sends
-  -- has until standard input ends: a far side that has ended what it sends
-  -- may still be reading, so the client does not stop at its end.
+  -- A connection failure stops both tasks. Otherwise, the sending task runs until standard input ends, because a far
+  -- side that stops sending may still be reading.
   if carry_trouble ~= "" then reading:cancel() end
   local _, _ = reading:join()
   if write_failed ~= "" and not far_ended then fail(write_failed) end
@@ -297,11 +276,11 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
   return true, ""
 end
 
---- Runs the client for `args`, the words after `connect`: the status.
+--- Runs the client for `args` (the words after `connect`) and returns its exit status.
 local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local complain = bare.complainer("sandbox connect", io.err)
-  -- COSMIC_CONNECT_TRACE=1 says each step on standard error, with the time
-  -- since the start: for a hang that only a host's own behaviour explains.
+  -- `COSMIC_CONNECT_TRACE=1` prints each step and its elapsed time to standard error, for diagnosing hangs that only
+  -- a host's own behavior explains.
   local tracing = io.getenv("COSMIC_CONNECT_TRACE") == "1"
   local began = Clock.monotonic_ns()
   local function trace(step: string)
@@ -407,13 +386,12 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   return bare.ok
 end
 
---- Runs the client for `args`, the words after `connect` on the command
---- line, and returns its exit status. `io` is the environment, descriptors and
---- complaints; the process's own when nil.
+--- Runs the client for `args` (the words after `connect` on the command line) and returns its exit status. `io`
+--- supplies the environment, descriptors and error output, defaulting to the process's own when nil.
 function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
   local here = io or standard_io(0, 1)
   local exit_status: integer = bare.undone
-  -- A caller that is a task of a run already (a test) has the run it needs.
+  -- A caller that is already a task in a Poll run (such as a test) reuses that run.
   local ok, raised = pcall(Poll.within, function()
     exit_status = run_in(args, here)
   end)

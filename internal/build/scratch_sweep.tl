@@ -1,61 +1,52 @@
---- The one place that removes the scratch directories earlier `cosmic
---- test` runs left in the temporary directory.
+--- Removes scratch directories left in the temporary directory by earlier `cosmic test` runs.
 ---
---- A test's scratch directory ([`internal.build.test_key`]'s `scratch`) goes with
---- its worker, unless the test failed: then it is kept to look at. A run
---- that is stopped leaves the directories of the tests it was running.
---- Nothing removed them later, and a container that ran many suites held
---- 1428 of them (many 166 MB each) when its disk filled.
+--- A worker removes a test's scratch directory ([`internal.build.test_key`]'s `scratch`) when it finishes, unless the
+--- test fails. A failed test's directory stays for inspection. A stopped run leaves the scratch directories of the
+--- tests it was running. Without this sweep, those directories accumulate: a container that ran many suites held 1428
+--- of them (many 166 MB each) when its disk filled.
 ---
---- A pass runs at the start of each `cosmic test` that holds its
---- checkout's rebuild lock. It removes an entry of the temporary
---- directory only when all of these hold:
+--- A pass runs at the start of each `cosmic test` that holds its checkout's rebuild lock. It removes an entry in the
+--- temporary directory only if all of these hold:
 ---
---- - its name is a scratch directory's: `cosmic-test-`, then the `_`s
----   that pad it, then mkdtemp's six letters and digits;
---- - it is a directory (not a link) of this user's;
---- - it was last modified over a day ago. Its modification time is when
----   its worker made it, not its last use, so this holds only while no
----   worker runs for a day (a test's limit is 10 s by default; a run
----   given a far longer `--timeout`, or a host suspended for a day, can
----   lose a directory it still uses).
+--- - Its name matches a scratch directory: `cosmic-test-`, then padding `_`s, then mkdtemp's six letters and digits.
+--- - It is a directory (not a link) owned by the current user.
+--- - It was last modified over a day ago. Its modification time is when the worker created it, not its last use, so
+---   this holds only while no worker runs for a day. A test's limit is 10 s by default. A run given a much longer
+---   `--timeout`, or a host suspended for a day, can lose a directory it still uses.
 ---
---- A failed test's directory is so kept for a day, and a later run
---- removes it. A removal never follows a link ([`Fs.remove_tree`]). A
---- pass stops starting removals after five seconds; the next run goes on.
+--- So a failed test's directory is kept for a day, and a later run removes it. A removal never follows a link
+--- ([`Fs.remove_tree`]). A pass stops starting removals after five seconds. The next run continues.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 
 local record scratch_sweep
-  --- What a pass did.
+  --- The result of a sweep pass.
   record Report
-    --- How many scratch directories it removed.
+    --- The number of scratch directories removed.
     mut removed: integer
-    --- What it could not do, one line each.
+    --- Errors encountered during the pass, one line each.
     troubles: mut {string}
   end
-  --- How old a scratch directory is before a pass removes it: a day,
-  --- in seconds.
+  --- The minimum age of a scratch directory before a pass removes it: one day, in seconds.
   kept_s: integer
 end
 
 scratch_sweep.kept_s = 24 * 3600
 
---- How long a pass goes on starting removals.
+--- The maximum duration a pass spends starting removals.
 local budget_ns <const> = Clock.seconds(5)
 
---- Whether `name` is a scratch directory's.
+--- Returns true if `name` is a scratch directory name.
 function scratch_sweep.named(name: string): boolean
   return name:find("^cosmic%-test%-_*%w%w%w%w%w%w$") ~= nil
 end
 local named = scratch_sweep.named
 
---- Removes the scratch directories in `base` (default the temporary
---- directory) that earlier runs left, as the module's doc says, at `now`
---- (default the present, in seconds), starting no removal after `budget`
---- nanoseconds (default five seconds).
+--- Removes scratch directories in `base` left by earlier runs, as the module doc describes. Starts no removal after
+--- `budget` nanoseconds. `base` defaults to the temporary directory, `now` defaults to the current time in seconds,
+--- and `budget` defaults to five seconds.
 function scratch_sweep.prune(base?: string, now?: integer, budget?: integer): scratch_sweep.Report
   local report: scratch_sweep.Report = { removed = 0, troubles = {} }
   local dir = base or Fs.temp_dir()

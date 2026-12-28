@@ -1,7 +1,6 @@
---- The Language Server Protocol as `cosmic lsp` ([`internal.build.lsp`]) speaks it:
---- the base layer's framing (a `Content-Length` header, then a JSON-RPC
---- 2.0 body) and the shapes of the messages it reads and writes. A
---- position in a text is [`internal.build.lsp.lines`]'s.
+--- The Language Server Protocol as `cosmic lsp` ([`internal.build.lsp`]) speaks it: base-layer framing (a
+--- `Content-Length` header followed by a JSON-RPC 2.0 body) and the shapes of the messages it reads and writes. Text
+--- positions are handled in [`internal.build.lsp.lines`].
 
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
@@ -12,30 +11,27 @@ local plural = require("lang.plural")
 local record protocol
   --- A reader of framed messages.
   record Frames
-    --- The next message's body: nil and "" at the end between messages,
-    --- nil and why for a stream that ends inside one or holds a header
-    --- the protocol does not.
+    --- Returns the next message body. Returns nil and "" at end of stream between messages, or nil and an error
+    --- message if the stream ends mid-message or has a header the protocol does not allow.
     next: function(Frames): string?, string
-    --- The next message's body when the bytes read already hold all of
-    --- it, without reading; nil otherwise, with nothing taken.
+    --- Returns the next message body without reading if the buffered bytes already hold a complete message. Otherwise
+    --- returns nil and consumes nothing.
     buffered: function(Frames): string?
-    --- Whether bytes of another message are read already, or have
-    --- arrived to be read: the stream's `poll` is asked, without waiting.
+    --- Returns true if bytes of another message are already buffered or have arrived to be read, checking the
+    --- stream's `poll` without waiting.
     waiting: function(Frames): boolean
-    --- The bytes read already and not yet taken as a message: what a
-    --- process that hands the stream on must give its successor first.
+    --- Returns the buffered bytes not yet consumed as a message, which a process handing off the stream must pass to
+    --- its successor first.
     unread: function(Frames): string
   end
 
-  --- What has arrived of a stream, read without waiting: nil and "" when
-  --- nothing has, nil and why where the stream broke.
+  --- Reads bytes that have arrived on a stream without waiting. Returns nil and "" when nothing has arrived, or nil
+  --- and an error message if the stream failed.
   type Poll = function(): string?, string
 
-  -- What the server reads of the messages it is sent, each checked by its
-  -- shape before it is read.
+  -- Incoming message types read by the server, each checked against its shape before use.
 
-  --- A message's envelope: `id` and `params` are read by what the method
-  --- says they are.
+  --- A message envelope. `id` and `params` are interpreted according to the method.
   record Message
     method: string?
     id: any
@@ -56,7 +52,7 @@ local record protocol
     text: string
   end
 
-  --- The params of every `textDocument/` method read.
+  --- Parameters for every `textDocument/` method the server reads.
   record DocumentParams
     textDocument: DocumentIdentifier
     position: Position?
@@ -138,7 +134,7 @@ local record protocol
     semanticTokensProvider: SemanticTokensOptions
   end
 
-  --- What a kind of token is called, by its number from 0.
+  --- Names for token kinds, indexed from 0.
   record SemanticTokensLegend
     tokenTypes: {string}
     tokenModifiers: {string}
@@ -149,8 +145,8 @@ local record protocol
     full: boolean
   end
 
-  --- Five numbers for each token: how many lines after the one before it, how many characters after that one's start where
-  --- it is on the same line (else after the line's), its length, its type and its modifiers.
+  --- Five numbers for each token: lines after the previous token, characters after the previous token's start if on
+  --- the same line (otherwise from the start of the line), length, type, and modifiers.
   record SemanticTokens
     data: {integer}
   end
@@ -167,7 +163,7 @@ local record protocol
   --- A range: its `start` and its `end`, a name no record field can have.
   type Range = {string: Position}
 
-  --- A second place a diagnostic is about, and what it is there.
+  --- A related location for a diagnostic and a message describing it.
   record DiagnosticRelatedInformation
     location: Location
     message: string
@@ -208,12 +204,13 @@ local record protocol
     uri: string
     line: integer
     character: integer
-    --- The SHA-256 of the document's text, which an item is completed again only for.
+    --- The SHA-256 of the document's text; an item is completed again only for a matching document.
     hash: string
   end
 
-  --- One completion: `kind` is the protocol's CompletionItemKind, and `textEdit` replaces the text typed of the name, as a
-  --- snippet where `insertTextFormat` is 2. `data` is given back at `completionItem/resolve`, which fills in what was left out.
+  --- One completion item. `kind` is the protocol's CompletionItemKind, and `textEdit` replaces the typed text of the
+  --- name (as a snippet if `insertTextFormat` is 2). `data` is sent back to `completionItem/resolve`, which fills in
+  --- the omitted fields.
   record CompletionItem
     label: string
     kind: integer
@@ -225,15 +222,15 @@ local record protocol
     mut data: ResolveData?
   end
 
-  --- What `completionItem/resolve` responds with: the label of the item and what was left out of it, which the client puts
-  --- in the item it holds. Nothing is left out where the item cannot be completed again.
+  --- The response to `completionItem/resolve`: the item's label and the fields left out of it, which the client adds
+  --- to the item it holds. Nothing is left out if the item cannot be completed again.
   record ResolvedItem
     label: string
     detail: string?
     documentation: MarkupContent?
   end
 
-  --- The params of `completionItem/resolve`: the item the client holds, of which the label and `data` are read.
+  --- The parameters of `completionItem/resolve`: the item the client holds. Only the label and `data` are read.
   record ResolveParams
     label: string
     data: ResolveData?
@@ -289,9 +286,9 @@ local type Range = protocol.Range
 --- JSON-RPC's code for a message that is not JSON.
 local PARSE_ERROR <const> = -32700
 
---- The most header bytes ahead of a body.
+--- The maximum number of header bytes before a body.
 local MAX_HEADER <const> = 8192
---- The largest message body taken, in bytes.
+--- The maximum message body size, in bytes.
 local MAX_BODY <const> = 64 * 1024 * 1024
 
 local MESSAGE <const>: Shape.Typed<protocol.Message> = Shape.record_of("protocol.Message")
@@ -302,7 +299,7 @@ local RESOLVE_PARAMS <const>: Shape.Typed<protocol.ResolveParams> = Shape.record
 
 local INITIALIZE_PARAMS <const>: Shape.Typed<protocol.InitializeParams> = Shape.record_of("protocol.InitializeParams")
 
---- `body` with its header, as one message on the wire.
+--- Returns `body` with its header as one message on the wire.
 function protocol.frame(body: string): string
   return "Content-Length: " .. tostring(#body) .. "\r\n\r\n" .. body
 end
@@ -324,8 +321,8 @@ local function too_long(): string
   return "a header longer than " .. plural.count(MAX_HEADER, "byte")
 end
 
---- The header `buffer` begins with: nil and "" while the bytes of its end
---- have not all come, nil and why for one the protocol refuses.
+--- Parses and returns the header at the start of `buffer`. Returns nil and "" if the end of the header has not
+--- arrived yet, or nil and an error message if the protocol refuses the header.
 local function header_of(buffer: string): Header?, string
   local finish = buffer:find("\r\n\r\n", 1, true)
   if finish == nil then
@@ -357,13 +354,12 @@ local function header_of(buffer: string): Header?, string
   return { finish = finish, length = length }, ""
 end
 
---- The messages `read` gives, one body at a time ([`protocol.Frames`]):
---- `read` returns the next chunk of the stream, as a [`Stream.Reader`]'s
---- `read` does, and `poll`, when given, what has arrived of it.
+--- Returns a [`protocol.Frames`] that reads messages from `read`, one body at a time. `read` returns the next chunk
+--- of the stream, like [`Stream.Reader`]'s `read`. When given, `poll` returns what has arrived of the stream.
 function protocol.frames_of(read: function(): string?, string, poll?: protocol.Poll): protocol.Frames
   local held: FrameState = { buffer = "", ended = false }
-  --- The next chunk `read` gives: nil and "" at its end, nil and why
-  --- where it breaks.
+  --- Returns the next chunk from `read`, nil and "" at the end of the stream, or nil and an error message if reading
+  --- fails.
   local function more(): string?, string
     if held.ended then return nil, "" end
     local chunk, trouble = read()
@@ -373,8 +369,8 @@ function protocol.frames_of(read: function(): string?, string, poll?: protocol.P
     end
     return chunk, ""
   end
-  --- The next message's header, read until its end is in the buffer:
-  --- nil and "" at the stream's end between messages.
+  --- Reads and returns the next message's header, reading until its end is in the buffer. Returns nil and "" if the
+  --- stream ends between messages.
   local function read_header(): Header?, string
     while true do
       local found, trouble = header_of(held.buffer)
@@ -434,8 +430,8 @@ function protocol.frames_of(read: function(): string?, string, poll?: protocol.P
   }
 end
 
---- The messages `reader` holds, one body at a time ([`protocol.Frames`]),
---- and what has arrived of them, as `poll` says, when given.
+--- Returns a [`protocol.Frames`] that reads messages from `reader`, one body at a time. When given, `poll` reports
+--- what has arrived of the stream.
 function protocol.frames(reader: Stream.Reader, poll?: protocol.Poll): protocol.Frames
   return protocol.frames_of(function(): string?, string
     local chunk, why = reader:read()
@@ -445,7 +441,7 @@ function protocol.frames(reader: Stream.Reader, poll?: protocol.Poll): protocol.
   end, poll)
 end
 
---- The path a `file:` URI names, or nil for another scheme.
+--- Returns the path named by a `file:` URI, or nil for any other scheme.
 function protocol.path_of(uri: string): string?
   local rest = uri:match("^file://[^/]*(/.*)$")
   if rest == nil then return nil end
@@ -453,7 +449,7 @@ function protocol.path_of(uri: string): string?
   return path
 end
 
---- The `file:` URI of the absolute path `path`, each segment percent-escaped.
+--- Returns the `file:` URI for the absolute path `path`, with each segment percent-escaped.
 function protocol.uri_of(path: string): string
   local out: mut {string} = {}
   for segment in path:gmatch("[^/]+") do
@@ -462,10 +458,9 @@ function protocol.uri_of(path: string): string
   return "file:///" .. table.concat(out, "/")
 end
 
---- The segments of the absolute path `path`, the first as many of them
---- as the count it returns, its `.` and `..` segments resolved and its
---- slashes collapsed, as the path reads with no symlink in it: what is a
---- link is not asked, which would read the disk.
+--- Returns the segments of the absolute path `path` and their count, with `.` and `..` resolved and slashes
+--- collapsed; only the returned count of leading segments are valid. Symlinks are not checked, because that would
+--- read the disk.
 local function segments(path: string): {string}, integer
   local kept: mut {string} = {}
   local depth = 0
@@ -483,9 +478,8 @@ local function segments(path: string): {string}, integer
   return kept, depth
 end
 
---- `path` below `root`, both read as [`segments`] reads them, or nil when
---- it is not below it: `<root>/../x.tl` is not, and
---- `<root>/../<root's name>/x.tl` and `<root>/./x.tl` are `x.tl`.
+--- Returns `path` relative to `root` (both normalized by [`segments`]), or nil if `path` is not below `root`. For
+--- example, `<root>/../x.tl` returns nil, while `<root>/../<root's name>/x.tl` and `<root>/./x.tl` return `x.tl`.
 function protocol.below(path: string, root: string): string?
   local base, base_depth = segments(root)
   local full, depth = segments(path)
@@ -496,43 +490,42 @@ function protocol.below(path: string, root: string): string?
   return table.concat(full, "/", base_depth + 1, depth)
 end
 
---- The range from `start` to `finish`.
+--- Returns the range from `start` to `finish`.
 function protocol.range(start: Position, finish: Position): Range
   return { ["start"] = start, ["end"] = finish }
 end
 
---- The notification that publishes `diagnostics`, each encoded, for `uri`.
+--- Returns the notification that publishes the already-encoded `diagnostics` for `uri`.
 function protocol.publication(uri: string, diagnostics: {string}): string
   return '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":' ..
     Json.quote(uri) .. ',"diagnostics":[' .. table.concat(diagnostics, ",") .. "]}}"
 end
 
---- The notification that shows the person `message`, of the type
---- `kind` (3 is information).
+--- Returns the notification that shows `message` to the user with type `kind` (3 is information).
 function protocol.shown(kind: integer, message: string): string
   return '{"jsonrpc":"2.0","method":"window/showMessage","params":{"type":' .. tostring(kind) ..
     ',"message":' .. Json.quote(message) .. "}}"
 end
 
---- The response to the request `id` (encoded) carrying `result` (encoded).
+--- Returns the response to the encoded request `id` carrying the encoded `result`.
 function protocol.response(id: string, result: string): string
   return '{"jsonrpc":"2.0","id":' .. id .. ',"result":' .. result .. "}"
 end
 
---- The response to the request `id` (encoded) failing with `code`.
+--- Returns the error response to the encoded request `id` with `code` and `why`.
 function protocol.failure(id: string, code: integer, why: string): string
   local said: protocol.ResponseError = { code = code, message = why }
   return '{"jsonrpc":"2.0","id":' .. id .. ',"error":' .. assert(Json.encode_any(said)) .. "}"
 end
 
---- The `id` of `message`, encoded: "null" for a notification.
+--- Returns the JSON-encoded `id` of `message`, or "null" for a notification.
 function protocol.id_of(message: protocol.Message): string
   local id, _ = Json.encode_any(message.id)
   return id or "null"
 end
 
---- The message `body` holds: nil and its error response where it is not
---- JSON (-32700) or not a message (-32600).
+--- Decodes and returns the message in `body`. Returns nil and an error response if `body` is not valid JSON (-32700)
+--- or not a valid message (-32600).
 function protocol.message_of(body: string): protocol.Message?, string
   local decoded, trouble = Json.decode(body)
   if decoded == nil then
@@ -545,21 +538,23 @@ function protocol.message_of(body: string): protocol.Message?, string
   return message, ""
 end
 
---- The params of a `textDocument/` method, or nil and why they do not fit.
+--- Validates and returns the parameters of a `textDocument/` method. Returns nil and an error message if `params` is
+--- invalid.
 function protocol.document_params(params: any): protocol.DocumentParams?, string
   local found, why = DOCUMENT_PARAMS:into(params)
   if found == nil then return nil, tostring(why) end
   return found, ""
 end
 
---- The params of `completionItem/resolve`, or nil and why they do not fit.
+--- Validates and returns the parameters of `completionItem/resolve`. Returns nil and an error message if `params` is
+--- invalid.
 function protocol.resolve_params(params: any): protocol.ResolveParams?, string
   local found, why = RESOLVE_PARAMS:into(params)
   if found == nil then return nil, tostring(why) end
   return found, ""
 end
 
---- The params of `initialize`, or nil and why they do not fit.
+--- Validates and returns the parameters of `initialize`. Returns nil and an error message if `params` is invalid.
 function protocol.initialize_params(params: any): protocol.InitializeParams?, string
   local found, why = INITIALIZE_PARAMS:into(params)
   if found == nil then return nil, tostring(why) end

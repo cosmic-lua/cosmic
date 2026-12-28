@@ -1,23 +1,18 @@
 --- The staged tree, read by position into modules.
 ---
---- A source's path relative to the root is its import path, so nothing
---- lists what a module is: [`cosmic/fs.tl`] is [`cosmic.fs`]. A `*.d.tl`
---- declares a module the core provides and holds no code, so it is read
---- for its type and never stored.
+--- A source's path relative to the root is its import path, so nothing lists what a module is: [`cosmic/fs.tl`] is
+--- [`cosmic.fs`]. A `*.d.tl` declares a module the core provides and holds no code, so it is read for its type and
+--- never stored.
 ---
---- Nothing here reads a path: [`internal.build.work`] has already staged every
---- input into the working database, and the tree is the rows of its
---- `files` table, which its `inputs` view reads by position. What a
---- build derives beyond that -- the test module a doc guide extracts
---- to, the declaration the syscall header generates to, and what one
---- parse of each source finds -- is written back as rows too, each
---- keyed so it is redone only when what it came from changed, and the
---- modules to compile are a query over them.
+--- Nothing here reads a path. [`internal.build.work`] has already staged every input into the working database, and
+--- the tree is the rows of its `files` table, which its `inputs` view reads by position. Derived data is written back
+--- as rows too: the test module extracted from a doc guide, the declaration generated from the syscall header, and
+--- what parsing each source finds. Each derived row is keyed so it is recomputed only when its inputs change, and the
+--- modules to compile come from a query over those rows.
 ---
---- A module's key is its kind, the content hash of its source, the
---- keys of everything it imports, and the identity of the code
---- that compiled it ([`internal.build.code_identity`]). An unchanged
---- key is a stat; a changed one recompiles what depended on it.
+--- A module's key is its kind, the content hash of its source, the keys of everything it imports, and the identity of
+--- the code that compiled it ([`internal.build.code_identity`]). An unchanged key is a stat. A changed key recompiles
+--- what depends on it.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -29,16 +24,17 @@ local CodeWalk = require("internal.build.code_walk")
 local type Markers = require("lang.markers")
 local Stamp = require("internal.build.stamp")
 local identities = require("internal.build.identity")
--- The pipeline is required where a build in cosmic's grammar asks for it: `cosmic boot` compiles what the tool requires at load
--- with the bootstrap release, which reads the checker's closure otherwise than the tree's checker does.
+-- The pipeline is required when a build in cosmic's grammar asks for it. `cosmic boot` compiles what the tool
+-- requires at load with the bootstrap release, which reads the checker's closure differently than the tree's checker
+-- does.
 local type Pipeline = require("internal.build.pipeline")
 local type Alone = require("lang.alone")
 local Warm = require("lang.warm")
--- A test worker loads it ahead of its fork all the same ([`lang.warm`]): each copy whose test compiles from source
--- would load it again, and parse what the pipeline names to do once a process.
+-- A test worker still loads the pipeline before forking ([`lang.warm`]). Otherwise, each copy whose test compiles
+-- from source would load it again and parse what the pipeline does once per process.
 Warm.add(function() local _ = require("internal.build.pipeline") end)
--- Required where a parse runs, for the same reason: it is a root of the analyzer's identity ([`CodeWalk.analyzer_roots`]),
--- which is walked from the roots and not from this module.
+-- Required when a parse runs, for the same reason. It is a root of the analyzer's identity
+-- ([`CodeWalk.analyzer_roots`]), which is walked from the roots and not from this module.
 local type ParseDerive = require("internal.build.parse_derive")
 local analysis_schema = require("lang.analysis_schema")
 local positions = require("lang.positions")
@@ -62,10 +58,10 @@ local type tree = require("internal.build.tree")
 local record importer
   type Module = plans.Module
 
-  --- Where the code that analyzes is read from (`read`: [`CodeHash.carried`] for the binary,
-  --- [`CodeHash.staged`] for the tree, [`importer.tree_code`]), and `basis`, the runtime basis it runs on: Lua's pin and
-  --- patches and the declarations the checker types a program with
-  --- ([`internal.build.identity`]'s [`Identities.runtime_basis`]).
+  --- The source of the analyzer code and its runtime basis. `read` reads the analyzer code ([`CodeHash.carried`] for
+  --- the binary, [`CodeHash.staged`] for the tree, [`importer.tree_code`]). `basis` is the runtime basis it runs on:
+  --- Lua's pin and patches, and the declarations the checker types a program with ([`internal.build.identity`]'s
+  --- [`Identities.runtime_basis`]).
   record Code
     basis: string
     read: CodeHash.Reader
@@ -78,102 +74,102 @@ local record importer
     --- The tree's identities, as a self-build recorded them ([`importer.compile_tree`]).
     mut identities?: identities.Identities
     mut main?: string
-    -- One message per `kind = "test"` module refused compilation
-    -- because it both defines its own tests and returns its own value;
-    -- every module NOT in this list compiled and is in `modules`.
+    -- One message per `kind = "test"` module refused compilation because it both defines its own tests and returns
+    -- its own value. Every module not in this list compiled and is in `modules`.
     refused: mut {string}
-    --- The files of the modules `refused` names for what they hold, in the
-    --- order named, not those left out only for requiring one of them.
+    --- The files of the modules refused for their own contents, in the order they appear in `refused`. Excludes
+    --- modules left out only because they require a refused module.
     own_refused?: mut {string}
-    --- For each file the run left out as refused, whether for what it holds or for requiring a module that was, the
-    --- positions in `refused` of the refusals that hold it out: its own, or those of every refused module it rests on.
-    --- A run that named a file uses it to show why that file did not compile.
+    --- Maps each refused file, whether refused for its own contents or because it requires a refused module, to the
+    --- positions in `refused` of the refusals that exclude it: its own, or those of every refused module it depends
+    --- on. A run that named a file uses this map to show why that file did not compile.
     refusal_roots?: mut {string:{integer}}
-    --- One line per module a file run ([`importer.compile_for`]) left
-    --- out, since it does not parse or compile and the file does not
-    --- reach it. A module left out only because it requires one of
-    --- these has no line, nor is it in `modules`.
+    --- One line per module that a file run ([`importer.compile_for`]) left out because the module does not parse or
+    --- compile and the file does not reach it. A module left out only because it requires one of these modules has no
+    --- line and is not in `modules`.
     left_out: mut {string}
-    -- How many modules were compiled this run, and how many came back
-    -- from `compiled` under a key that stood.
+    -- The number of modules compiled in this run, and the number reused from `compiled` under a valid key.
     mut compiled: integer
     mut cached: integer
-    --- How many reads of a narrowed place and how many typed parameters the Lua of the modules checks, summed over
-    --- the modules compiled and those a cache supplied (the counts are kept with a compile): what a checked compile
-    --- wrote, 0 for an unchecked one.
+    --- The number of narrowed-place reads and typed parameters checked by the generated Lua, summed over compiled and
+    --- cached modules (the counts are stored with each compile). This reflects what a checked compile wrote, and is 0
+    --- for an unchecked compile.
     mut fact_wraps: integer
     mut parameter_checks: integer
-    --- The modules a checked compile wrote no checks in, by path ([`Wanted`]): nil where every module has them, as in
-    --- one that writes none.
+    --- The modules in which a checked compile wrote no checks, keyed by path ([`Wanted`]). Nil if every module has
+    --- checks, or if the compile writes no checks.
     mut unchecked?: {string:boolean}
-    --- The modules the compile left out for its caller needing none of them ([`importer.compile`]'s `wanted`), by path,
-    --- sorted: nil where it made the whole tree. They are not in `modules`, so what is written of such a result is a part of the
-    --- tree, which never stands where the projection does ([`internal.build.writer`]'s `write_result`).
+    --- The sorted paths of modules the compile left out because its caller did not need them ([`importer.compile`]'s
+    --- `wanted`), or nil if it compiled the whole tree. These modules are not in `modules`, so writing this result
+    --- produces only part of the tree and never stands in the projection's place ([`internal.build.writer`]'s
+    --- `write_result`).
     mut apart?: {string}
-    --- How many of those `cached` came from the compiles every
-    --- checkout shares ([`Shared`]) rather than this one's own.
+    --- The number of `cached` modules that came from the shared cache ([`Shared`]) rather than this checkout's own
+    --- cache.
     mut shared: integer
-    --- What the derive the compile began with parsed.
+    --- What the derive step at the start of the compile parsed.
     parses: derivation.Parses
-    --- Writes the rows the checker that compiled adds to the shipped catalog (`catalog` of the attached schema `schema`,
-    --- "" for the main one), after the extracted ones: the rule behind each code the checker emits
-    --- ([`internal.build.error_catalog`]). nil where the compile adds none.
+    --- Writes the rows that the compiling checker adds to the shipped catalog (`catalog` in the attached schema
+    --- `schema`, or "" for the main schema), after the extracted rows. Each row holds the rule behind a code the
+    --- checker emits ([`internal.build.error_catalog`]). Nil if the compile adds no rows.
     catalog?: Catalog
-    --- The static files' compressions every checkout shares, for the write of the projection ([`Shared`]'s `statics`):
-    --- nil where the compile had no shared cache.
+    --- Returns the shared static-file compressions for writing the projection ([`Shared`]'s `statics`), or nil if the
+    --- compile had no shared cache.
     mut statics?: function(): Shared.Statics?
   end
 
-  --- Writes rows to the `catalog` table of `db` (of the attached schema `schema`, "" for the main one): how many, or nil and
-  --- why.
+  --- Writes rows to the `catalog` table of `db` in the attached schema `schema` (or "" for the main schema). Returns
+  --- the number of rows written, or nil and an error message on failure.
   type Catalog = function(db: Sqlite.Handle, schema: string): integer?, string
 
-  --- What a derive parsed ([`importer.derive`]): how many sources it
-  --- parsed, and how many more another checkout's parse stood in for.
+  --- Parse counts for [`importer.derive`]: how many sources it parsed, and how many were reused from another
+  --- checkout.
   type Parses = derivation.Parses
 
-  --- The databases a hint looks a name up in, and whether each is read
-  --- as the public standard library's (importer.said).
+  --- Returns the databases a hint searches for a name, and whether each is read as the public standard library
+  --- (importer.said).
   type Hints = function(): {Sqlite.Handle}, {boolean}
 
-  --- Whether a compile that returned nothing stopped on a refusal of the source -- a file the run needs that does not parse
-  --- or that the checker refuses -- and not on a trouble of the host (a database, a missing tool). A caller that takes one
-  --- hands it to [`importer.compile_for`], which sets `refused`.
+  --- Records whether a compile that returned nil stopped because of a source refusal (a required file that does not
+  --- parse or that the checker refuses) rather than a host error (a database error or a missing tool). A caller
+  --- passes an outcome to [`importer.compile_for`], which sets `refused`.
   ---
-  --- With `tell`, a compile over a tree that goes on past the first module it refuses says so through it, once, ahead of
-  --- its report ([`importer.due`]), `patience_ns` after the refusal, two seconds where that is nil. The verbs that build
-  --- on purpose hand one in ([`importer.telling`]); a lookup, which says a refusal in a line of its own, does not.
+  --- If `tell` is set, a tree compile that continues past the first refused module reports the refusal once through
+  --- `tell` ahead of its report ([`importer.due`]). It waits `patience_ns` after the refusal, defaulting to two
+  --- seconds if `patience_ns` is nil. Commands that explicitly build pass a `tell` callback ([`importer.telling`]); a
+  --- lookup does not, because it reports a refusal on a line of its own.
   record Outcome
     mut refused: boolean
-    --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
+    --- True if a file checked alone was refused for a `require` of a missing module. Left nil by a tree compile.
     mut unfound?: boolean
-    --- How many errors a file checked alone has, how many of them are of its syntax, and how many errors of its types
-    --- `cosmic fix` rewrites ([`lang.rewrite`]); a tree's compile says none.
+    --- For a file checked alone: the total number of errors, the number of syntax errors, and the number of type
+    --- errors that `cosmic fix` rewrites ([`lang.rewrite`]). Left nil by a tree compile.
     mut errors?: integer
     mut syntax?: integer
     mut mended?: integer
     ---
-    --- With `roots_only`, a module that requires a refused one is left unchecked: the caller builds the tree again once
-    --- the refused ones are mended, and has no use before then for what else is wrong.
+    --- If `roots_only` is true, modules that require a refused module are left unchecked. The caller rebuilds the
+    --- tree once the refused modules are fixed and does not need downstream errors before then.
     tell?: function(string)
     patience_ns?: integer
     roots_only?: boolean
   end
 
-  --- Which of `modules`, every module of the tree staged in `db`, a checked compile writes its checks in, by path: the
-  --- others are compiled as an unchecked compile does, so they stand on what one made before, unless this checkout holds
-  --- them compiled with checks already. Of an unchecked compile, which modules its caller needs ([`importer.compile`]).
-  --- Nil for every module, with why where the caller cannot say, which stops the compile.
+  --- Returns a set of module paths from `modules` (every module of the tree staged in `db`). For a checked compile,
+  --- these are the modules that get checks; the others are compiled without checks so they reuse prior unchecked
+  --- compiles, unless this checkout already holds them compiled with checks. For an unchecked compile, these are the
+  --- modules the caller needs ([`importer.compile`]). Returns nil for every module, or nil and an error message if
+  --- the caller cannot decide, which stops the compile.
   type Wanted = function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
 
-  --- What a checked compile is told: the compiler that writes no checks, and which modules want them.
+  --- Inputs for a checked compile: the compiler that writes no checks, and which modules want checks.
   record Checked
     plain_tool: string
     wanted?: Wanted
   end
 
-  --- The first module a compile over a tree refused for what it holds, which the compile goes on past: its file, what
-  --- the checker said of it, when, and whether the run has said so yet ([`importer.due`]).
+  --- The first module that a tree compile refused for its own contents before continuing: its file, the checker's
+  --- message, when it was refused, and whether the run has reported it yet ([`importer.due`]).
   record Early
     file: string
     trouble: string
@@ -181,11 +177,9 @@ local record importer
     mut told: boolean
   end
 
-  --- The compiles and parses every checkout shares
-  --- ([`internal.build.shared_compiles`]), as the caller that opened them hands
-  --- them to `derive` and `compile`: looked in when a source or a
-  --- module misses this checkout's own, and given every parse, and
-  --- every compile that is not refused, made here.
+  --- The compiles and parses shared across checkouts ([`internal.build.shared_compiles`]), passed by the caller to
+  --- `derive` and `compile`. Checked when a source or module misses this checkout's own cache, and offered every
+  --- parse and every non-refused compile made here.
   record Shared
     --- One compile: what a compile writes of a module.
     record Compile
@@ -193,47 +187,42 @@ local record importer
       bytecode: string
       --- The record-field uses its checker found (`typed_refs`).
       references: {SyntaxReceivers.Reference}
-      --- How many reads of a narrowed place and how many typed parameters the Lua checks: 0 and 0 for an
+      --- The number of narrowed-place reads and typed parameters checked by the generated Lua. Both are 0 for an
       --- unchecked compile.
       fact_wraps: integer
       parameter_checks: integer
       --- The markers of the module that hold more than their line has (`stale_marks`).
       stale: {Markers.Spot}
     end
-    --- One parse: what a parse writes of a source in every table
-    --- `analysis_tables` names.
+    --- One parse: what a parse writes for a source in every table listed by `analysis_tables`.
     type Parse = derivation.Parse
-    --- The parse `analyzer` made of the source `hash`, its docs' lines
-    --- `mapped` or not ([`internal.build.syntax_derivation`]'s `origin_lines`), or nil.
+    --- Returns the parse that `analyzer` made of the source `hash`, with doc lines mapped according to `mapped`
+    --- ([`internal.build.syntax_derivation`]'s `origin_lines`), or nil.
     parse: function(analyzer: string, hash: string, mapped: boolean): derivation.Parse?
     --- Offers a parse `analyzer` made here to every other checkout.
     offer: function(analyzer: string, hash: string, mapped: boolean, made: derivation.Parse)
-    --- The compile another checkout made of `m` in a tree that is or
-    --- is not cosmic's own, or nil.
+    --- Returns the compile that another checkout made of `m`, for a tree that is or is not cosmic's own (`own_tree`),
+    --- or nil.
     look: function(m: Module, own_tree: boolean): Compile?
-    --- Whether another checkout made a compile of `m`, its Lua not
-    --- read: what a build asks before it compiles many modules at once
-    --- ([`internal.build.compile_fanout`]). A cache that does not say is taken to
-    --- hold none.
+    --- Returns true if another checkout compiled `m`, without reading its Lua. Used before compiling many modules at
+    --- once ([`internal.build.compile_fanout`]). If nil, the cache is assumed to hold no compiles.
     known?: function(m: Module, own_tree: boolean): boolean
     --- The compiles of many modules, made at once.
     record Fanned
-      --- The compile made of `m`, or nil where none was.
+      --- Returns the compile made for `m`, or nil if `m` was not compiled.
       look: function(m: Module): Compile?
       --- Drops what was made. Nothing is looked up after it.
       close: function()
     end
-    --- Compiles `due` in copies of this process, `make` the compile of
-    --- one module (nil where it makes none), or nil where no copy is
-    --- made: too few modules, or one processor
-    --- ([`internal.build.compile_fanout`]). `make` is told, with a module, the
-    --- paths its copy has yet to make after it. `watch` is called in
-    --- this process while the copies run.
+    --- Compiles `due` in copies of this process, calling `make` to compile each module (returning nil if it produces
+    --- no compile). Returns nil if no copies are made, such as when there are too few modules or only one processor
+    --- ([`internal.build.compile_fanout`]). `make` receives each module and `rest`, the set of paths its copy has yet
+    --- to compile after it. `watch` is called in this process while the copies run.
     fan?: function(due: {Module}, own_tree: boolean,
                    make: function(m: Module, rest: {string:boolean}): Compile?, watch?: function()): Fanned?
     --- Offers a compile of `m` made here to every other checkout.
     keep: function(m: Module, own_tree: boolean, made: Compile)
-    --- A parse a copy of this process made, and of which source.
+    --- A parse made by a copy of this process, along with its source.
     record ParseMade
       source_hash: string
       mapped: boolean
@@ -241,21 +230,21 @@ local record importer
     end
     --- The parses of many sources, made at once.
     record ParsesFanned
-      --- The parse made of the source `source_hash`, or nil where none was.
+      --- Returns the parse made for `source_hash`, or nil if none was made.
       look: function(source_hash: string, mapped: boolean): Parse?
       --- Drops what was made. Nothing is looked up after it.
       close: function()
     end
-    --- Parses `count` sources in copies of this process, or nil where no
-    --- copy is made, as [`fan`] makes none. `make` returns the parses of
-    --- the sources that are its copy's, each `copies`-th from `copy`.
+    --- Parses `count` sources in copies of this process. Returns nil if no copies are made, under the same conditions
+    --- as [`fan`]. `make` returns the parses assigned to its copy, taking every `copies`-th source starting at
+    --- `copy`.
     fan_parses?: function(count: integer, make: function(copy: integer, copies: integer): {ParseMade}): ParsesFanned?
-    --- Writes what was offered; `compile` calls it once, as it ends,
-    --- whether or not it compiled everything, and after it nothing is
-    --- looked up or offered.
+    --- Writes what was offered. `compile` calls it once when it ends, whether or not it compiled everything. Nothing
+    --- is looked up or offered afterward.
     finish: function()
-    --- A static file's gzip and zstd as [`internal.build.writer`] keeps them in `compressed`, by the file's path in the tree,
-    --- its SHA-256, the rules that chose them and the core that compressed it; nil where one is not worth keeping.
+    --- A static file's gzip and zstd outputs as [`internal.build.writer`] stores them in `compressed`, keyed by the
+    --- file's path in the tree, its SHA-256, the rules that chose them, and the core that compressed it. Either
+    --- `gzip` or `zstd` is nil if that compression is not worth keeping.
     record Compressed
       path: string
       sha256: string
@@ -264,27 +253,27 @@ local record importer
       gzip?: string
       zstd?: string
     end
-    --- The static files' compressions every checkout shares, open for one write of a projection.
+    --- The shared static-file compressions across checkouts, open for one projection write.
     record Statics
-      --- The compression another checkout kept under `key`'s path, SHA-256, rules and core, or nil.
+      --- Returns the compression another checkout stored under `key`'s path, SHA-256, rules, and core, or nil.
       look: function(key: Compressed): Compressed?
       --- Offers a compression made here to every other checkout.
       keep: function(made: Compressed)
-      --- Writes what was offered and taken, and closes; nothing is looked up or offered after it.
+      --- Writes what was offered and taken, then closes. Nothing is looked up or offered afterward.
       finish: function()
     end
-    --- Opens the static files' compressions for a write that compressed a file its own checkout had not: nil where
-    --- there is no cache. Called after `finish`, by the writer, so it opens a connection of its own.
+    --- Opens the shared static-file compressions for a write that compressed a file this checkout had not, or returns
+    --- nil if there is no cache. Called by the writer after `finish`, so it opens its own connection.
     statics?: function(): Statics?
   end
 
-  --- The statement that drops the record-field uses of every compile
-  --- `compiled` no longer holds, run at the end of each compile.
+  --- The statement that drops record-field uses for compiles not in `compiled`, run at the end of each compile.
   mut prune_references: string
-  --- How many modules a run compiles though its caller needs none of them, before it leaves them out
-  --- ([`importer.compile`]'s `wanted`): an edit of a module that many require stays under it, one of the compiler does not.
+  --- The maximum number of modules unneeded by the caller that a run compiles before leaving them out
+  --- ([`importer.compile`]'s `wanted`). An edit to a widely required module stays under this limit; an edit to the
+  --- compiler does not.
   mut few: integer
-  --- The same of the stale markers.
+  --- The statement that drops stale markers for compiles not in `compiled`, run at the end of each compile.
   mut prune_stale: string
 end
 
@@ -292,44 +281,37 @@ local type Hints = importer.Hints
 
 importer.few = 256
 
--- `NOT IN (SELECT key FROM compiled)` leads SQLite to probe
--- `compiled`'s primary key once per `typed_refs` row ("USING INDEX
--- sqlite_autoindex_compiled_1 FOR IN-OPERATOR"), and that key is the
--- WITHOUT ROWID table itself, its `lua` and `bytecode` inline, so each
--- probe reads the overflow chain of every cell it compares: on
--- cosmic's own tree, about 5900 rows cost 200,000-780,000 pread64
--- calls (two measurements, by the database's layout) and 300-390 ms
--- of a warm build that otherwise takes about 200. The unary `+` makes
--- `key` an expression, which SQLite's documented rule keeps from
--- using an index, so the planner reads `compiled` once into a list
--- ("LIST SUBQUERY") and the statement takes about 2 ms. Neither `key`
--- is ever NULL (`typed_refs`' is declared so, `compiled`'s is a
+-- `NOT IN (SELECT key FROM compiled)` makes SQLite probe `compiled`'s primary key once per `typed_refs` row ("USING
+-- INDEX sqlite_autoindex_compiled_1 FOR IN-OPERATOR"). Because `compiled` is a WITHOUT ROWID table with `lua` and
+-- `bytecode` inline, each probe reads the overflow chain of every cell it compares. On cosmic's own tree, about 5900
+-- rows cost 200,000-780,000 pread64 calls (two measurements, depending on database layout) and 300-390 ms of a warm
+-- build that otherwise takes about 200 ms. The unary `+` turns `key` into an expression, which SQLite's documented
+-- rule prevents from using an index. The planner instead reads `compiled` once into a list ("LIST SUBQUERY"), and the
+-- statement takes about 2 ms. Neither `key` is ever NULL (`typed_refs` declares it NOT NULL, and `compiled`'s is a
 -- WITHOUT ROWID primary key), so `NOT IN` meets no NULL.
 importer.prune_references =
   "DELETE FROM typed_refs WHERE key NOT IN (SELECT +key FROM compiled)"
 importer.prune_stale =
   "DELETE FROM stale_marks WHERE key NOT IN (SELECT +key FROM compiled)"
 
---- The modules whose code decides what the analysis tables record, which
---- "the analyzer" means here (the source analyzer [`internal.build.syntax_analyzer`] is
---- one of them): the derivation, the parse ([`internal.build.parse_derive`]) and every module that
---- their extractors, generators, lexer and parser reach through `require`,
---- as `code` records it: the running binary's own `imports` table by
---- default. What a source parses to is a function of these and of the
---- runtime basis, and of nothing else in the tool: the checker is not
---- among them, since no module of the walk requires it. Cache coordination and
---- diagnostic presentation belong to the importer, outside this closure.
+--- The modules whose code decides what the analysis tables record, which "the analyzer" means here (the source
+--- analyzer [`internal.build.syntax_analyzer`] is one of them). This set includes the derivation, the parse
+--- ([`internal.build.parse_derive`]), and every module their extractors, generators, lexer, and parser reach through
+--- `require`, as recorded by `code` (the running binary's own `imports` table by default). What a source parses to is
+--- a function of these modules and the runtime basis, and nothing else in the tool. The checker is not among them,
+--- because no module in the walk requires it. Cache coordination and diagnostic presentation belong to the importer,
+--- outside this closure.
 local record Walk
   names: {string}?
   trouble: string
-  --- Whether the walk stopped at a module its reader refused ([`CodeHash.Reader`]): one held without its source
-  --- ([`Store.withheld`]), or one it could not read.
+  --- True if the walk stopped at a module its reader refused ([`CodeHash.Reader`]): a module held without its source
+  --- ([`Store.withheld`]) or a module the reader could not read.
   withheld: boolean
 end
 
 local function walk_analyzer(code?: importer.Code): Walk
-  -- A name at a time ([`Store.requires`]), not a query of a handle on
-  -- the binary's database, which would read every module's rows.
+  -- Looks up one name at a time ([`Store.requires`]) instead of querying a handle on the binary's database, which
+  -- would read every module's rows.
   local read = if code ~= nil then code.read else CodeHash.carried(Store.source, Store.withheld) end
   local reached, reach_trouble = CodeWalk.reach(CodeWalk.analyzer, read.requires)
   if reached == nil then
@@ -337,14 +319,14 @@ local function walk_analyzer(code?: importer.Code): Walk
   end
   local names: mut {string} = {}
   for _, name in ipairs(reached) do
-    -- What the binary holds a module or a declaration of: what
-    -- [`Store.source`] returns, of a name no hold holds.
+    -- Include names for which the binary holds a module or declaration and does not withhold the source
+    -- ([`Store.source`]).
     local source, refused = read.source(name)
     if source ~= nil then
       names[#names + 1] = name
     elseif refused ~= "" then
-      -- A module the binary holds without its source (a pure test store)
-      -- is held, not absent: its absence would shorten the set quietly.
+      -- A module the binary holds without its source (a pure test store) is held, not absent. Omitting it would
+      -- quietly shorten the set.
       return { names = nil, trouble = refused, withheld = true }
     end
   end
@@ -364,14 +346,11 @@ local text = bind.text
 --- The tables a parse or a generator fills ([`lang.analysis_schema`]).
 local analysis_tables = analysis_schema.tables
 
---- The code that analyzes as the tree holds it, staged in the working
---- database of `handle`: what [`importer.analyzer_modules`] and
---- [`importer.analyzer_identity`] read of the binary a boot writes, read
---- before that binary exists. A boot carries no database and runs the
---- tree's own code, so this is the code deriving in a boot. It is read
---- from the sources alone ([`CodeHash.staged`]), so it is named before a
---- parse as after one. The runtime basis is the tree's pins
---- ([`identities.runtime_basis`]).
+--- Returns the tree's analyzer code staged in `handle`'s working database. [`importer.analyzer_modules`] and
+--- [`importer.analyzer_identity`] use this to read the analyzer for the binary a boot writes, before that binary
+--- exists. A boot carries no database and runs the tree's own code, so this is the code deriving in a boot. It is
+--- read from the sources alone ([`CodeHash.staged`]), so it has the same name before and after a parse. The runtime
+--- basis is the tree's pins ([`identities.runtime_basis`]).
 function importer.tree_code(handle: work.Handle): importer.Code?, string
   local basis, trouble = identities.runtime_basis(handle.db)
   if basis == nil then
@@ -380,38 +359,35 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
   return { basis = basis, read = CodeHash.staged(handle.db) }, ""
 end
 
---- The identity of the analyzer `code` holds: the runtime basis it runs
---- on, and the source of every one of [`importer.analyzer_modules`].
---- `code` defaults to the running binary's, the code actually deriving;
---- in a stale tool rebuilding itself that is older than the tree's. A
---- boot names the tree's ([`importer.tree_code`]), the code it runs, so
---- the tool it writes finds the rows the boot derived as its own. A
---- binary that carries no source for one of them, or no record of what
---- they import, can only be named whole. What a parse runs is these
---- modules and the Lua and declarations of the basis, and nothing else of
---- the compiler's identity or of the code that checks ([`internal.build.code_identity`]'s
---- `coded`): an edit to internal.build.plans, internal.build.tree or the checker (lang/check/,
---- lang.driver, internal.build.pipeline) compiles again and parses nothing again. An
---- edit to the lexer, the parser or a reader of the syntax tree parses
---- everything again.
+--- Returns the identity of the analyzer held by `code`: its runtime basis and the source of every module in
+--- [`importer.analyzer_modules`]. `code` defaults to the running binary's code, which is the code actually deriving;
+--- in a stale tool rebuilding itself, that is older than the tree's code. A boot names the tree's code
+--- ([`importer.tree_code`]), which is what it runs, so the tool it writes recognizes the rows the boot derived as its
+--- own. A binary that carries no source for one of these modules, or no record of what they import, can only be named
+--- whole. A parse runs only these modules and the Lua and declarations of the runtime basis, and nothing else from
+--- the compiler's identity or the code that checks ([`internal.build.code_identity`]'s `coded`). An edit to
+--- internal.build.plans, internal.build.tree or the checker (lang/check/, lang.driver, internal.build.pipeline)
+--- compiles again without reparsing. An edit to the lexer, the parser or a reader of the syntax tree reparses
+--- everything.
 local function analyzer_named(code?: importer.Code): string?, string
   if code == nil then
-    -- The running binary's own, which the build that wrote its database
-    -- worked out from the same rows ([`internal.build.stamps`]).
+    -- The running binary's own identity, computed from the same rows by the build that wrote its database
+    -- ([`internal.build.stamps`]).
     local stamped = Stamp.read("stamp_analyzer")
     if stamped ~= nil then return stamped, "" end
   end
   local walk = walk_analyzer(code)
   local modules = walk.names
   if modules == nil then
-    -- A module the binary holds without its source is no binary that carries none of it: say so.
+    -- A binary that withholds a module's source is not a binary without sources; report the refusal.
     if walk.withheld then return nil, walk.trouble end
     return CodeHash.whole(), ""
   end
-  -- A tree that holds none of the analyzer (a fixture's) names no code, so no parse is shared under it ([`nameless`]).
+  -- A tree with no analyzer modules (such as a fixture) names no code, so no parse is shared under it ([`nameless`]).
   if code ~= nil and #modules == 0 then return CodeHash.whole(), "" end
   local read = if code ~= nil then code.read else CodeHash.carried(Store.source, Store.withheld) end
-  -- Its code text ([`internal.build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
+  -- Hashes only code text ([`internal.build.code_text`]), so an edit to a comment in the analyzer reparses only the
+  -- edited source.
   return CodeHash.identity({
     names = modules, whole = true,
     head = (if code ~= nil then code.basis else Store.meta("runtime_basis") end) or "",
@@ -422,23 +398,23 @@ local function analyzer_named(code?: importer.Code): string?, string
   })
 end
 
---- [`analyzer_named`] for a caller with no place to carry a refusal: it raises the reason a module's
---- source is withheld.
+--- Returns [`analyzer_named`] for a caller that cannot return a refusal. Raises the reason if a module's source is
+--- withheld.
 function importer.analyzer_identity(code?: importer.Code): string
   local identity, trouble = analyzer_named(code)
   if identity == nil then error(trouble, 0) end
   return identity
 end
 
---- Whether `identity` names an analyzer at all: one named by a binary
---- with no boot hash ([`importer.analyzer_identity`]) is every such
---- binary's, so no parse is shared under it.
+--- Returns true if `identity` does not name a specific analyzer. A binary with no boot hash
+--- ([`importer.analyzer_identity`]) produces the same identity as every other such binary, so no parse is shared
+--- under it.
 local function nameless(identity: string): boolean
   return identity == "binary "
 end
 
---- The identity of the analyzer that is running ([`importer.analyzer_identity`]):
---- the binary's, or in a boot, which carries no database, the tree's.
+--- Returns the identity of the running analyzer ([`importer.analyzer_identity`]): the binary's identity, or the
+--- tree's identity during a boot (which carries no database).
 local function running_analyzer(handle: work.Handle): string?, string
   local identity = ""
   if not Store.booting() then
@@ -457,7 +433,7 @@ local function running_analyzer(handle: work.Handle): string?, string
   return identity, ""
 end
 
---- Names the rows the analysis tables hold as derived by `identity`.
+--- Records `identity` as the analyzer that derived the rows in the analysis tables.
 local function record_analyzer(db: Database, identity: string): boolean, string
   local answered, answer_why = db:run(
     "INSERT OR REPLACE INTO meta (key, value) VALUES ('analyzer', ?1)",
@@ -466,8 +442,7 @@ local function record_analyzer(db: Database, identity: string): boolean, string
   return answered, ""
 end
 
---- What `meta` names the analysis tables' rows as derived by, "" for
---- none.
+--- Returns the analyzer identity recorded in `meta` for the analysis tables' rows, or "" if none is recorded.
 local function recorded_analyzer(db: Database): string?, string
   local last, trouble = db:rows(
     "SELECT value FROM meta WHERE key = 'analyzer'")
@@ -477,8 +452,7 @@ local function recorded_analyzer(db: Database): string?, string
   return if #last > 0 then last[1]:text(1) else "" end, ""
 end
 
---- Forgets every derived row: every parse, and every derivation but
---- the compiler's.
+--- Deletes every derived row: every parse and every derivation except the compiler's.
 local function forget_analysis(db: Database): boolean, string
   for _, table_name in ipairs(analysis_tables) do
     local ok, trouble = db:exec("DELETE FROM " .. table_name)
@@ -491,21 +465,15 @@ local function forget_analysis(db: Database): boolean, string
   return true, ""
 end
 
---- Forgets every derived row when the code that derives them has
---- changed since they were made, and returns the name of that code. A row
---- keyed by its source's hash is found again for as long as that
---- source stands, which is right only while the analyzer stands too: an
---- extractor that learns to see something new, or a generator that
---- emits differently, must see every source again. The analyzer is
---- named by the code that is running it ([`running_analyzer`]), not by
---- the tree: a stale tool rebuilding itself derives and parses with its
---- own, older code before the new tool re-enters, and must not leave
---- rows the new tool takes for its own. Only a change to that code
---- reparses everything; an edit anywhere else in the tool reparses just
---- what it edited. A boot does not forget as a side effect of being one:
---- the analyzer's name is a function of the compiler, the pins and the
---- Teal sources it reaches, and of nothing else, so a change to the
---- core's C or build.zig does not move it, by design.
+--- Deletes every derived row if the code that derives them has changed since they were made, and returns the name of
+--- that code. A row keyed by its source hash is reused while that source is unchanged, which is valid only while the
+--- analyzer is also unchanged. An extractor that sees something new, or a generator that emits differently, must see
+--- every source again. The analyzer is named by the code running it ([`running_analyzer`]), not by the tree. A stale
+--- tool rebuilding itself derives and parses with its own older code before the new tool re-enters, and must not
+--- leave rows the new tool takes for its own. Only a change to the analyzer code reparses everything; an edit
+--- anywhere else in the tool reparses only what it edited. A boot does not discard rows merely because it is a boot.
+--- The analyzer's name is a function of the compiler, the pins, and the Teal sources it reaches, and nothing else, so
+--- a change to the core's C or build.zig does not change it, by design.
 local function forget_stale_analysis(handle: work.Handle): string?, string
   local db = handle.db
   local identity, identity_trouble = running_analyzer(handle)
@@ -530,10 +498,8 @@ local function forget_stale_analysis(handle: work.Handle): string?, string
   return identity, ""
 end
 
---- Takes the parse another checkout made of each of `sources` with the
---- analyzer named `identity`, the one running, from `shared`, and
---- writes it as the parse would have, counting it in `tally`; the rest
---- are left to [`parse_new`].
+--- Copies parses for `sources` made by another checkout with the running analyzer `identity` from `shared`, writes
+--- them as a local parse would, and counts them in `tally`. The remaining sources are left to [`parse_new`].
 local function take_parses(db: Database, shared: importer.Shared, identity: string, sources: {Source},
                            tally: importer.Parses): boolean, string
   if #sources == 0 or nameless(identity) then return true, "" end
@@ -543,7 +509,7 @@ local function take_parses(db: Database, shared: importer.Shared, identity: stri
     local found = shared.parse(identity, source.source_hash, source.mapped)
     local rows = if found ~= nil then derivation.unpacked_parse(found.rows, widths) else nil end
     if found ~= nil and rows ~= nil then
-      -- One the tables refuse is left to the parse, which says why.
+      -- A parse the tables refuse is left to the local parse, which reports why.
       local put, _ = derivation.put_parse(db, source.source_hash, found.requires, rows)
       if put then tally.shared = tally.shared + 1 end
     end
@@ -551,8 +517,7 @@ local function take_parses(db: Database, shared: importer.Shared, identity: stri
   return true, ""
 end
 
---- Offers `shared` the parse of each of `made`, made here by the
---- analyzer named `identity`.
+--- Offers `shared` the parses for `made`, produced here by the analyzer `identity`.
 local function offer_parses(db: Database, shared: importer.Shared?, identity: string,
                             made: {Source}): boolean, string
   if shared == nil or #made == 0 or nameless(identity) then return true, "" end
@@ -565,9 +530,10 @@ local function offer_parses(db: Database, shared: importer.Shared?, identity: st
   return true, ""
 end
 
---- Parses every source no parse has seen, with the checker's syntax tree ([`internal.build.parse_derive`]), in this
---- process. Nothing here decides a row: which sources are fresh is [`internal.build.derivation`]'s to say and what each parses to
---- is [`internal.build.parse_derive`]'s, both roots of the analyzer's identity. The rows land in hash order. `broken`, when given, lists what does not parse rather than stopping there.
+--- Parses every unparsed source in this process using the checker's syntax tree ([`internal.build.parse_derive`]).
+--- Nothing here decides a row: [`internal.build.derivation`] decides which sources are fresh, and
+--- [`internal.build.parse_derive`] decides what each parses to; both are roots of the analyzer's identity. The rows
+--- are written in hash order. When `broken` is given, sources that do not parse are added to it instead of stopping.
 local function parse_new(handle: work.Handle, tally: importer.Parses, made: mut {Source},
                          broken: mut {derivation.Broken}?, outcome: importer.Outcome?): boolean, string
   local db = handle.db
@@ -585,13 +551,13 @@ local function parse_new(handle: work.Handle, tally: importer.Parses, made: mut 
   return true, ""
 end
 
---- Parses the sources no parse has seen in copies of this process, where there are many and `shared` makes copies
---- ([`importer.Shared`]'s `fan_parses`): a parse of a source is a function of the tree as staged and of that source.
---- Each copy parses its sources into a database of its own, in memory, with the tables a parse writes and nothing else, by the same
---- [`internal.build.parse_derive`] a build parses with, and hands back each as a shared parse holds one; they land here as a
---- parse taken from another checkout does ([`take_parses`]). A source a copy could not parse it hands back nothing of, and
---- [`parse_new`] parses it here and says why. Nothing is made at once where the tree cannot be read: that is
---- [`parse_new`]'s to say too.
+--- Parses unparsed sources in copies of this process when there are many and `shared` provides `fan_parses`
+--- ([`importer.Shared`]). A source's parse is a function of the staged tree and that source. Each copy parses its
+--- sources into its own in-memory database containing only the parse tables, using the same
+--- [`internal.build.parse_derive`] as a build. Each copy returns each result as a shared parse, and they are written
+--- here like parses taken from another checkout ([`take_parses`]). If a copy cannot parse a source, it returns
+--- nothing for that source, and [`parse_new`] parses it here and reports why. Nothing is parsed in copies if the tree
+--- cannot be read; [`parse_new`] reports that error too.
 local function parse_at_once(handle: work.Handle, tally: importer.Parses, made: mut {Source}, shared: importer.Shared)
   local fan_parses = shared.fan_parses
   if fan_parses == nil then return end
@@ -641,12 +607,10 @@ local function parse_at_once(handle: work.Handle, tally: importer.Parses, made: 
   fanned.close()
 end
 
---- Derives and parses what the staged tree holds that the tables do
---- not, and drops what no input refers to any more ([`importer.derive`]).
---- A source another checkout parsed is taken from `shared` rather than
---- parsed ([`take_parses`]). Counts what it parsed and took in `tally`,
---- lists what it parsed in `made`, and what does not parse in `broken`
---- when given ([`parse_new`]). `identity` names the analyzer running.
+--- Derives and parses staged-tree entries missing from the tables, and drops rows that no input refers to
+--- ([`importer.derive`]). Sources already parsed by another checkout are taken from `shared` instead of being parsed
+--- ([`take_parses`]). Counts what it parsed and took in `tally`, lists what it parsed in `made`, and lists what did
+--- not parse in `broken` when given ([`parse_new`]). `identity` names the running analyzer.
 local function derive_new(handle: work.Handle, identity: string, tally: importer.Parses,
                           made: mut {Source}, shared: importer.Shared?,
                           broken: mut {derivation.Broken}?, outcome: importer.Outcome?): boolean, string
@@ -689,25 +653,28 @@ local function derive_new(handle: work.Handle, identity: string, tally: importer
   return true, ""
 end
 
---- Brings `derived` and the parse tables up to the staged tree, inside
---- the run's transaction: a derived row whose file changed or vanished goes, and
---- only what is new is extracted, generated, or parsed. The compiler's
---- row has no file and is Lua, so it is neither dropped nor parsed
---- here; the plan carries it. What no input refers to any more is
---- dropped, so the tables describe this tree and nothing older.
---- Both compile entry points do this once before planning modules. `shared` is the parses every checkout shares, or
---- nil for none: a source another checkout parsed with the analyzer this one runs is taken from them rather than
---- parsed, and every parse made here is offered them. This borrows the cache; a compile entry point or the caller
---- must finish it. `broken` is where a source that does not parse is listed, rather than stopping the derive, or nil
---- to stop. `outcome`: set to `refused` where the derive stops on what the tree holds, not on the host: a template
---- that does not compile, two files of one import path, a source that does not parse (where `broken` is nil), a
---- directory reserved to cosmic's own tree, a module by the name of one of the checker's. Returns what it parsed and took, or nil and why it could not.
+--- Updates `derived` and the parse tables to match the staged tree inside the run's transaction. Derived rows whose
+--- files changed or vanished are dropped, and only new inputs are extracted, generated, or parsed. The compiler's row
+--- has no file and is Lua, so it is neither dropped nor parsed here; the plan carries it. Rows that no input refers
+--- to are dropped, so the tables describe only this tree.
+---
+--- Both compile entry points call this once before planning modules. This borrows the cache; a compile entry point or
+--- the caller must finish it.
+---
+--- - `shared`: optional parses shared across checkouts. A source parsed by another checkout with the running analyzer
+---   is taken from `shared` instead of being parsed, and every parse made here is offered to `shared`.
+--- - `broken`: collects sources that do not parse instead of stopping the derive, or nil to stop.
+--- - `outcome`: set to `refused` if the derive stops because of the tree's contents rather than a host error: a
+---   template that does not compile, two files with the same import path, a source that does not parse (when `broken`
+---   is nil), a directory reserved for cosmic's own tree, or a module with the same name as a checker module.
+---
+--- Returns what it parsed and took, or nil and an error message if it fails.
 function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
   local db = handle.db
   if not work.standing(handle).own then
-    -- The standard library's two directories, its public `cosmic/` and its internals' `internal/cosmic/`: a project's
-    -- module there would take a name the binary resolves first ([`internal.cosmic.library_names`]).
+    -- `cosmic/` and `internal/cosmic/` are the standard library's public and internal directories. A project module
+    -- in either would take a name the binary resolves first ([`internal.cosmic.library_names`]).
     for _, dir in ipairs({ "cosmic", "internal/cosmic" }) do
       local reserved_status, reserved_trouble = Fs.status(handle.root .. "/" .. dir)
       if reserved_status == nil then
@@ -731,8 +698,8 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
       return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved for " ..
         "cosmic's own tree, and only the tool built from it reads it; run bin/cosmic, which runs that tool"
     end
-    -- The checker's modules are `lang.*`, and a program that this one runs shares its loaded modules: a module of the
-    -- project by the name of one of those would be given the checker's instead.
+    -- The checker's modules are `lang.*`, and a program this process runs shares its loaded modules. A project module
+    -- with one of those names would get the checker's module instead.
     local near, near_trouble = db:rows(
       "SELECT path FROM files WHERE path GLOB 'lang/*.tl' OR path GLOB 'lang/*.tmpl' ORDER BY path")
     if near == nil then
@@ -775,22 +742,20 @@ local record Cache
   touch: Sqlite.Statement
   put: Sqlite.Statement
   plan: Sqlite.Statement
-  --- The counts of the checks the compile that [`cached_stands`] found last wrote (0 and 0 for none).
+  --- Counts of checks written by the compile that [`cached_stands`] last found, or 0 and 0 if no compile was found.
   mut wraps: integer
   mut checks: integer
 end
 
 local function prepare_cache(handle: work.Handle): Cache?, string
   local db = handle.db
-  -- A compile lang.syntax_contracts refused, kept anyway by an unjudged run,
-  -- is marked seen -1 and never reused: the next run compiles and
-  -- judges the module again. Changing which verdict may stand is a
-  -- semantic change: invalidate the stored keys or the cache schema,
-  -- rather than treating it as a transport-only edit.
-  -- By the index that holds `seen` and the counts of the checks beside the key
-  -- (`compiled_by_checks`, [`internal.build.work`]): a row holds the module's Lua and
-  -- bytecode before them, and SQLite reaches a column by reading through every
-  -- page of the ones before it, 27 MB a run for a tree's modules.
+  -- A compile refused by lang.syntax_contracts and kept by an unjudged run is marked `seen` -1 and never reused. The
+  -- next run compiles and judges the module again. Changing which verdict may stand is a semantic change: invalidate
+  -- the stored keys or the cache schema rather than treating it as a transport-only edit.
+  --
+  -- Queries through the `compiled_by_checks` index ([`internal.build.work`]), which holds `seen` and the check counts
+  -- beside the key. A row holds the module's Lua and bytecode before those columns, and SQLite reads every page of
+  -- the earlier columns to reach them (27 MB per run for a tree's modules).
   local look, look_trouble = db:prepare(
     "SELECT seen, fact_wraps, parameter_checks FROM compiled INDEXED BY compiled_by_checks " ..
       "WHERE key = ?1 AND seen >= 0")
@@ -830,21 +795,19 @@ local function finish_cache(cache: Cache)
   cache.plan:close()
 end
 
---- How many runs a compile stays cached after the last one that used
---- it. [`cached_stands`] writes a compile's `seen` only once it is
---- `refresh_after` runs old, so one goes between `kept_runs` and
---- `kept_runs + refresh_after` runs after its last use.
+--- Number of runs a compile stays cached after its last use. [`cached_stands`] updates a compile's `seen` only once
+--- it is `refresh_after` runs old, so a compile expires between `kept_runs` and `kept_runs + refresh_after` runs
+--- after its last use.
 local kept_runs = 100
 
---- How stale a cached compile's `seen` may be before a run that uses it
---- writes it again. A row holds the module's Lua and bytecode, so a write
---- of `seen` alone rewrites all of it: marking each of a tree's modules
---- on every run cost most of an idle run.
+--- Maximum age in runs of a cached compile's `seen` before a run that uses the compile updates `seen`. A row holds
+--- the module's Lua and bytecode, so updating `seen` rewrites the whole row; marking every module in a tree on every
+--- run costs most of an idle run.
 local refresh_after = 10
 
---- Whether a compile stands under `key`, marked as used by this run (see
---- `refresh_after`). Its Lua is not read: no caller of a compile asked
---- for that of a module it did not make ([`internal.build.module`]'s `lua`).
+--- Returns true if a cached compile stands under `key`, and marks it as used by this run (see `refresh_after`). Does
+--- not read the compile's Lua, because no caller needs the Lua of a module it does not compile
+--- ([`internal.build.module`]'s `lua`).
 local function cached_stands(cache: Cache, key: string): boolean, string
   local row, trouble = cache.look:one({ key })
   cache.wraps, cache.checks = 0, 0
@@ -862,8 +825,8 @@ local function cached_stands(cache: Cache, key: string): boolean, string
   return true, ""
 end
 
---- Puts one compile of `m`, made by `tool`, in the cache under its `key`, and the module in
---- this run's plan. A `refused` compile is kept for this run alone.
+--- Stores a compile of `m`, made by `tool`, in the cache under `key`, and adds `m` to this run's plan. A `refused`
+--- compile is kept for this run only.
 local function remember(cache: Cache, tool: string, m: Module, key: string, ordinal: integer,
                         lua: string?, bytecode: string?,
                         refused: boolean, fact_wraps: integer, parameter_checks: integer): boolean, string
@@ -881,8 +844,8 @@ local function remember(cache: Cache, tool: string, m: Module, key: string, ordi
   return true, ""
 end
 
---- What a compile with the checker reads ([`internal.build.pipeline`]): the options, and the program, made when the first module
---- that no cache holds needs it.
+--- Checker inputs ([`internal.build.pipeline`]): the options and the built program, created when the first uncached
+--- module needs them.
 local record Reading
   root: string
   own: boolean
@@ -890,9 +853,9 @@ local record Reading
   mut built: Pipeline.Built?
 end
 
---- The options `reading` is made over, made when the first module that no cache holds needs them. Nil and why where
---- they cannot be. The checker ([`internal.build.pipeline`]) is required where it is called, never at this module's top level: a
---- compile whose every module a cache holds loads none of its hundred modules.
+--- Returns the options for `reading`, creating them when the first uncached module needs them. Returns nil and an
+--- error message if creating them fails. The checker ([`internal.build.pipeline`]) is required when called rather
+--- than at this module's top level, so a fully cached compile loads none of the checker's hundred modules.
 local function options_of(reading: Reading): Alone.Options?, string
   local options = reading.options
   if options ~= nil then return options, "" end
@@ -902,17 +865,16 @@ local function options_of(reading: Reading): Alone.Options?, string
   return made, ""
 end
 
---- The databases a hint looks the name of a refused module up in, found
---- when the first refusal asks, and the projection among them that the
---- end of the compile closes.
+--- Databases that hints search for a refused module's name, found on the first refusal, and the projection among them
+--- to close at the end of the compile.
 local record Hinting
   mut databases?: {Sqlite.Handle}
   mut public?: {boolean}
   mut projection?: Sqlite.Handle
 end
 
---- A file that does not parse, with the text the checker reads in its place ([`derivation.Broken`]'s `repaired`), and the
---- position among the refusals of the message that refuses it.
+--- A file that does not parse, with the repaired text the checker reads in its place ([`derivation.Broken`]'s
+--- `repaired`) and the position of its refusal message among the refusals.
 local record Mended
   path: string
   file: string
@@ -924,10 +886,9 @@ local record Mended
   generated: boolean
 end
 
---- Every module path `target` reaches through what each source at a
---- path requires, itself included. A name no source of the tree is (a
---- standard-library module), or one whose only source does not parse,
---- reaches no further.
+--- Returns every module path reachable from `target` through what each source requires, including `target` itself. A
+--- name with no source in the tree (a standard-library module), or whose only source does not parse, reaches no
+--- further.
 local function reach(db: Database, target: string): {string:boolean}?, string
   local rows, trouble = db:rows(
     "SELECT i.path, r.name FROM inputs i JOIN requires r ON r.source_hash = i.source_hash " ..
@@ -955,7 +916,7 @@ local function reach(db: Database, target: string): {string:boolean}?, string
   return reached, ""
 end
 
---- Whether `m` requires a module the run left out (`failed`).
+--- Returns true if `m` requires a module the run left out (`failed`).
 local function leans_on(m: Module, failed: {string:boolean}): boolean
   for _, name in ipairs(m.requires) do
     if failed[name] == true then
@@ -965,12 +926,11 @@ local function leans_on(m: Module, failed: {string:boolean}): boolean
   return false
 end
 
---- The line [`importer.Result`]'s `left_out` holds for `file`, refused
---- with `trouble`, which names `named` -- `file`, or another file of the
---- same source -- at the start of its lines: why, from its first line
---- (`named: named:y:x: why`, a parse's), or from the line after it where
---- the first only says the checker refused it (`named: the compiler
---- refused it`, then a line per error), with `named` there read as `file`.
+--- Returns the line recorded in [`importer.Result`]'s `left_out` for `file` when it is refused with `trouble`.
+--- `trouble` begins its lines with `named` (either `file` or another file with the same source). Extracts the reason
+--- from the first line (`named: named:y:x: why` for a parse error), or from the second line if the first only says
+--- the checker refused it (`named: the compiler refused it`, followed by one line per error), replacing a leading
+--- `named` with `file`.
 local function left_out(file: string, named: string, trouble: string): string
   local first = trouble:match("^[^\n]*") or trouble
   local why = first
@@ -985,15 +945,15 @@ local function left_out(file: string, named: string, trouble: string): string
   return file .. " is left out of this run, which does not require it: " .. why
 end
 
---- How long a compile goes on past the first module it refused before it says so, where the caller names no other
---- ([`importer.Outcome`]'s `patience_ns`): a run that ends sooner has said it in its report by then.
+--- Default time a compile runs past the first refused module before reporting it early ([`importer.Outcome`]'s
+--- `patience_ns`). A run that finishes sooner reports the refusal in its final report instead.
 local patience_ns <const> = Clock.seconds(2)
 
---- What a compile that has gone on for `patience` past the first module it refused says of it, once, at `now_ns`:
---- the file and the first finding against it, ahead of the report that tells every refusal when the rest of the tree is
---- checked. A change to the checker compiles every module again, some minutes of them, and the module refused is most
---- often the one just edited. Nil before then, and after it is said. Exported for internal/build/importer_test.tl, which holds
---- it to times it chooses.
+--- Returns an early notice for the first refused module once `patience` has passed by `now_ns`, or nil before then
+--- and after the notice has been returned once. The notice names the file and its first finding, ahead of the full
+--- report that follows once the rest of the tree is checked. A change to the checker recompiles every module, which
+--- takes minutes, and the refused module is most often the one just edited. Exported for
+--- internal/build/importer_test.tl to test with chosen timestamps.
 function importer.due(early: importer.Early?, now_ns: integer, patience: integer): string?
   if early == nil or early.told or now_ns - early.at_ns < patience then return nil end
   early.told = true
@@ -1006,9 +966,9 @@ function importer.due(early: importer.Early?, now_ns: integer, patience: integer
     "the report that follows repeats it\n" .. finding
 end
 
---- An [`importer.Outcome`] that says a refusal ahead of the report on standard error, as the run's other lines are said:
---- what a verb that builds the tree on purpose hands its compile. `roots_only` is whether what requires a refused
---- module is left unchecked ([`importer.Outcome`]).
+--- Returns an [`importer.Outcome`] that writes an early refusal notice to standard error, like the run's other lines,
+--- for a verb that builds the tree on purpose. If `roots_only` is true, modules that require a refused module are
+--- left unchecked ([`importer.Outcome`]).
 function importer.telling(roots_only?: boolean): importer.Outcome
   return { refused = false, tell = function(line: string) log:complain(line) end, roots_only = roots_only }
 end
@@ -1022,20 +982,21 @@ local record Compiling
   plain_tool: string
   shared?: importer.Shared
   checks: boolean
-  --- The modules a run that writes checks (`checks`) compiles without them, by path, each under a key of the compiler
-  --- that writes none ([`importer.Checked`]).
+  --- Modules, by path, that a run with `checks` compiles without checks, each keyed under the compiler that writes no
+  --- checks ([`importer.Checked`]).
   mut unchecked: {string:boolean}
   --- Whether the compiles are judged: the opposite of the caller's `unjudged`.
   judged: boolean
   outcome?: importer.Outcome
   standing: tree.Standing
-  --- For a file run, what `target` reaches; a module outside it that does not parse or compile is left out (`failed`),
-  --- and so is each module that requires one, rather than stopping the run. Nil for a run over the tree.
+  --- For a file run, the modules reachable from `target`. A module outside this set that fails to parse or compile is
+  --- left out (`failed`), along with any module that requires it, instead of stopping the run. Nil for a run over the
+  --- tree.
   mut needed?: {string:boolean}
   failed: mut {string:boolean}
   left: mut {string}
-  --- A run with the checker reads every module and goes on past one it refuses, so that one refusal does not hide
-  --- the rest of the tree: a refused module, a module that does not parse and each module that requires one are named
+  --- If true, a run with the checker reads every module and continues past refused modules so one refusal does not
+  --- hide the rest of the tree. Refused modules, modules that do not parse, and modules that require them are listed
   --- in the result's `refused`, run no tests, and fail the run ([`internal.build.test`]).
   lenient: boolean
   refusals: mut {string}
@@ -1047,39 +1008,39 @@ local record Compiling
   --- The files that do not parse and have a repaired text ([`derivation.Broken`]'s `repaired`), which the checker reads
   --- once the modules are compiled.
   mended: mut {Mended}
-  --- Where the caller asked to be told of the first module this run refuses for what it holds, ahead of the report:
-  --- how, how long after, and that module (`noted`, one at most).
-  --- TODO: say a file that does not parse while the tree is still being derived, once [`importer.derive`] hands each
-  --- `broken` to its caller as it is found: the list is read here, when every source is parsed, 40 seconds into a boot
-  --- after a change to the checker.
+  --- Early reporting when the caller asks to be told of the first module this run refuses for its contents, ahead of
+  --- the report: the callback, the delay, and at most one recorded module (`noted`). TODO: report a file that does
+  --- not parse while the tree is still being derived, once [`importer.derive`] hands each `broken` to its caller as
+  --- it is found. Currently the list is read here only after every source is parsed, 40 seconds into a boot after a
+  --- change to the checker.
   tell?: function(string)
   patience: integer
   noted: mut {importer.Early}
-  --- The modules a run holds out for what they do, not for what they hold: a position rule they break, a `global`
-  --- they declare. A run that names a file stops at the first, as it always did; one over the tree refuses the modules
-  --- alone ([`importer.Result`]'s `refused`) and goes on, so that a module that breaks none still builds.
+  --- Modules held out for what they do rather than their contents, such as breaking a position rule or declaring a
+  --- `global`. A file run stops at the first violation. A run over the tree refuses only those modules
+  --- ([`importer.Result`]'s `refused`) and continues, so modules that break no rule still build.
   held_out: mut {string:boolean}
   mut order: {Module}
   mut keys: {string:plans.Keys}
-  --- Which modules an unchecked run's caller needs, where it needs less than the tree ([`leave_apart`]).
+  --- Modules needed by an unchecked run's caller, if it needs less than the whole tree ([`leave_apart`]).
   needs?: importer.Wanted
-  --- What the checker's compile is made over ([`internal.build.pipeline`]), read once the first module needs it. A module is
-  --- keyed by its text, which holds its markers.
+  --- Checker inputs ([`internal.build.pipeline`]), loaded when the first module needs them. A module is keyed by its
+  --- text, which holds its markers.
   reading: Reading
   hinting: Hinting
   hints: Hints
   result: importer.Result
-  --- The modules, by path, that no compile of this database stands for and that the run has yet to come to: what the build
-  --- may still be asked to compile or to examine.
+  --- Modules, by path, with no cached compile in this database that the run has not yet reached: modules the build
+  --- may still compile or examine.
   awaited: mut {string:boolean}
-  --- The modules this run is to compile itself, made in copies of this process where there are many.
+  --- Modules this run compiles itself, built in copies of this process when there are many.
   mut fanned?: importer.Shared.Fanned
   --- Whether a module stopped the compile, and why.
   mut stopped: boolean
   mut failure: string
 end
 
---- Notes `file`, refused with `why`, as the first module `c` refuses, where the caller asked to be told of it.
+--- Records `file`, refused with `why`, as the first module `c` refuses, if the caller asked to be told of it.
 local function note(c: Compiling, file: string, why: string)
   if c.tell ~= nil and #c.noted == 0 then
     c.noted[1] = { file = file, trouble = why, at_ns = Clock.monotonic_ns(), told = false }
@@ -1112,14 +1073,16 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.roots_by_file[file] = resting
 end
 
---- What the checker says of a file that does not parse, read with the fixes of its syntax errors written in ([`Mended`]): the findings the
---- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
---- said where `stands` says no of a module it requires, whose own fault would be told as this one's.
+--- Returns the checker findings for a file that does not parse, checked using its repaired text ([`Mended`]), to
+--- display under the parser's error line, or "" if there are none. These are the findings the next run would report
+--- once the syntax errors are fixed. Returns "" if `stands` returns false for any required module, because that
+--- module's fault would otherwise be reported against this file.
 local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
   local reading = c.reading
   local examined = reading.built
   if examined == nil then
-    -- Options that cannot be made leave the file not checked, its line kept, as a tree that cannot be read does.
+    -- If options cannot be created, skip checking the file and keep its parser line, just as when the tree cannot be
+    -- read.
     local options, _ = options_of(reading)
     if options ~= nil then
       local made_built, _ = require("internal.build.pipeline").build(c.handle.db, options)
@@ -1145,8 +1108,8 @@ local function told_repaired(c: Compiling, one: Mended, stands: function(name: s
   return "\n" .. require("lang.source_parse").repaired_heading(one.file) .. "\n" .. more
 end
 
---- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
---- nil where it has none.
+--- Returns a mended file entry for `one` using `row` (its path, file, kind, and origin) and `one`'s repaired text, or
+--- nil if `one` has no repaired text.
 local function mended_of(one: derivation.Broken, row: Sqlite.Row, position: integer): Mended?
   local repaired = one.repaired
   if repaired == nil then return nil end
@@ -1181,7 +1144,8 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
   return true, ""
 end
 
---- Whether the module `name` and all it reaches parse. `by_path` holds the modules that do, less the declaration files.
+--- Returns true if the module `name` and every module it reaches parse. `by_path` holds the modules that parse,
+--- except declaration files.
 local function parses_whole(c: Compiling, by_path: {string: Module}, name: string): boolean
   local seen: mut {string: boolean} = { [name] = true }
   local waiting: mut {string} = { name }
@@ -1200,9 +1164,10 @@ local function parses_whole(c: Compiling, by_path: {string: Module}, name: strin
   end
 end
 
---- What [`told_repaired`] says of `one` before any module is compiled. Where it says something, each module that the file requires
---- is checked here as well, and nothing is said where the declarations of one do not stand ([`Pipeline.Built.standing`]).
---- Those of a module further on are not asked for: that check is the whole of what the file reaches, before a word is told.
+--- Returns what [`told_repaired`] returns for `one` before any module is compiled. If that is not "", each module
+--- that the file requires is also checked here, and "" is returned if the declarations of any of them do not stand
+--- ([`Pipeline.Built.standing`]). Modules that the file reaches only through those are not checked: that would mean
+--- checking everything the file reaches before reporting anything.
 local function told_alone(c: Compiling, one: Mended, modules: {Module}): string
   local by_path: mut {string: Module} = {}
   for _, m in ipairs(modules) do
@@ -1226,9 +1191,9 @@ local function told_alone(c: Compiling, one: Mended, modules: {Module}): string
   return more
 end
 
---- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run, told with what the
---- checker says of its repaired text ([`told_repaired`]); each module of one it does not reach is left out. `modules` are those of
---- the tree that parse.
+--- Reads the modules that `target` reaches into `c.needed`. If a source that `target` reaches does not parse, stops
+--- the run and reports what the checker says about its repaired text ([`told_repaired`]). Each module of a broken
+--- source that `target` does not reach is left out. `modules` holds the modules in the tree that parse.
 local function reach_target(c: Compiling, target: string, broken: {derivation.Broken}, modules: {Module}): boolean, string
   local handle, outcome, failed, left = c.handle, c.outcome, c.failed, c.left
   local reached, reach_trouble = reach(handle.db, target)
@@ -1236,10 +1201,10 @@ local function reach_target(c: Compiling, target: string, broken: {derivation.Br
     return false, reach_trouble
   end
   c.needed = reached
-  -- Every source that does not parse is out before the first is told: one may require another.
+  -- Mark every source that does not parse before reporting the first one, because one may require another.
   local held: mut {{Sqlite.Row}} = {}
   for i, one in ipairs(broken) do
-    -- Each file holding the broken source: files alike are one source.
+    -- Every file holding the broken source: identical files share one source.
     local holders, holders_trouble = handle.db:rows(
       "SELECT path, file, kind, origin FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
     if holders == nil then
@@ -1268,14 +1233,17 @@ local function reach_target(c: Compiling, target: string, broken: {derivation.Br
   return true, ""
 end
 
---- Where a hint (with_docs_hint) looks up the name a refused module could not resolve, as [`docs.databases`] builds the
---- same list for `cosmic docs`, opened when the first refusal asks:
---- * This tree's last projection, `cosmic.db`, unrestricted. It is the only place cosmic's own `internal.build.*` symbols are
----   documented, since the tool carries only the public standard library's ([`writer.carried`]).
---- * Then the running binary's own, where a standard-library symbol such as one of [`cosmic.removed`]'s fields lives
----   for any tree but cosmic's.
---- The working database cannot stand in: its `docs` rows are keyed by source hash, with no module to name. A
---- projection that is missing or unreadable is left out, since the hint is best effort.
+--- Returns a function that supplies the databases where a hint (with_docs_hint) looks up a name a refused module
+--- could not resolve, matching the list [`docs.databases`] builds for `cosmic docs`. The databases are opened when
+--- the first refusal asks:
+---
+--- * This tree's last projection, `cosmic.db`, unrestricted. It is the only place cosmic's own `internal.build.*`
+---   symbols are documented, because the tool carries only the public standard library's ([`writer.carried`]).
+--- * The running binary's own database, where a standard-library symbol such as a field of [`cosmic.removed`] lives
+---   for any tree except cosmic's.
+---
+--- The working database cannot stand in: its `docs` rows are keyed by source hash, with no module name. A projection
+--- that is missing or unreadable is left out, because the hint is best effort.
 local function hints_of(dir: string, own: boolean, hinting: Hinting): Hints
   return function(): {Sqlite.Handle}, {boolean}
     local held_databases, held_public = hinting.databases, hinting.public
@@ -1306,9 +1274,10 @@ local function finish_all(c: Compiling, cache: Cache)
   finish_cache(cache)
 end
 
---- Compiles in copies of this process, where there are many ([`internal.build.compile_fanout`]), the modules this run is to
---- compile itself: each neither held out, nor standing here, nor made by another checkout. A module one of them
---- requires may yet fail, and [`compile_all`] then leaves it out as it does: its compile is made for nothing.
+--- Compiles the modules that this run must compile itself in copies of this process when there are many
+--- ([`internal.build.compile_fanout`]). This includes each module that is not held out, not already cached here, and
+--- not compiled by another checkout. A module that one of them requires may still fail, in which case [`compile_all`]
+--- leaves it out and its compile is discarded.
 local function fan_out(c: Compiling, shared: importer.Shared)
   local fan = shared.fan
   if fan == nil then return end
@@ -1327,8 +1296,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
       if not (known ~= nil and known(m, standing.own)) then due[#due + 1] = m end
     end
   end
-  -- The tree is read before the copies are made, so each holds it: the first module [`compile_all`] compiles would read
-  -- it anyway. One that cannot be read is [`compile_all`]'s to say, and nothing is made at once.
+  -- Read the tree before creating the copies so each copy holds it; the first module [`compile_all`] compiles would
+  -- read it anyway. If the tree cannot be read, [`compile_all`] reports the error and no copies run.
   local due_options: Alone.Options? = nil
   if #due > 0 then
     local made_options, _ = options_of(reading)
@@ -1338,17 +1307,18 @@ local function fan_out(c: Compiling, shared: importer.Shared)
     local made_built, _ = require("internal.build.pipeline").build(handle.db, due_options)
     if made_built ~= nil then
       reading.built = made_built
-      -- What a copy makes of each module it says at once, in a file every copy and this process read as they go, a
-      -- line a module: that it compiled, or that it could not and why. A copy compiles no module that requires one
-      -- that could not be, as [`compile_all`] leaves each out. This process tells of the first such module while
-      -- the copies still run ([`importer.due`]), once every module it requires is said to have compiled: a copy
-      -- reaches a module before another reaches what it requires, and fails it for what is wrong there, so a
-      -- module is told of only when the fault is its own. Each process takes up the file where it left it.
+      -- Each copy writes the result for each module immediately to a shared file that every copy and this process
+      -- read as they go, one line per module: whether it compiled, or that it failed and why. A copy skips any module
+      -- that requires one that failed, because [`compile_all`] leaves those out. This process reports the first
+      -- failed module while the copies still run ([`importer.due`]), once every module it requires has been reported
+      -- as compiled. A copy can reach a module before another copy reaches what it requires and fail it for a fault
+      -- there, so a module is reported only when the fault is its own. Each process resumes reading the file where it
+      -- left off.
       local said_dir, _ = Fs.mkdtemp("cosmic-refused-")
       local said_path = if said_dir ~= nil then said_dir .. "/said" else nil end
       local read_to = 0
-      --- The lines said since this process last asked: for each, whether its module compiled, the module's path,
-      --- its file and why it did not.
+      --- Returns the lines written since this process last read the file. Each entry contains whether the module
+      --- compiled, the module's path, its file, and why it failed.
       local function heard(): {{string}}
         local out: mut {{string}} = {}
         local data: string? = nil
@@ -1366,7 +1336,7 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         end
         return out
       end
-      --- Says of the module `m` that it compiled, or with `reason` that it could not be.
+      --- Records that module `m` compiled, or that it failed with `reason`.
       local function say(m: Module, reason?: string)
         if said_path == nil then return end
         local escaped = (reason or ""):gsub("[%%\t\n]", function(char: string): string
@@ -1376,17 +1346,17 @@ local function fan_out(c: Compiling, shared: importer.Shared)
             "\t" .. escaped .. "\n")
       end
       local refused_now: mut {string:boolean} = {}
-      -- Whether the copies are told to make no more (a line "stop"): a run of a file stops at the first module
-      -- it needs that does not build, so what a copy would compile after it is made for nothing. A copy keeps
-      -- what it made only as it ends, so the copies are told and left to end rather than ended.
+      -- True once the copies are told to stop (a line "stop"). Running a file stops at the first module it needs that
+      -- fails to build, so anything a copy compiles after that is wasted. A copy saves its results only when it
+      -- exits, so the copies are told to stop and allowed to finish rather than terminated.
       local stopped = false
-      -- Where each module the copies are to compile comes among them.
+      -- The index of each module in `due`.
       local place: mut {string:integer} = {}
       for index, m in ipairs(due) do
         place[m.path] = index
       end
       local leaning: mut {string:boolean} = {}
-      --- Whether the module at `path` requires, directly or not, one that does not build.
+      --- Returns true if the module at `path` directly or transitively requires a module that does not build.
       local function leans(path: string): boolean
         local known = leaning[path]
         if known ~= nil then return known end
@@ -1402,18 +1372,18 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         leaning[path] = found
         return found
       end
-      -- In this process: the modules the copies are to compile, those said to have compiled, and those said not to,
-      -- in the order they were said, each with its file and why.
+      -- Tracked in this process: the modules the copies are to compile, those reported as compiled, and those
+      -- reported as failed (in the order reported, each with its file and failure reason).
       local awaited: mut {string:boolean} = {}
       for _, m in ipairs(due) do
         awaited[m.path] = true
       end
       local compiled_now: mut {string:boolean} = {}
-      -- Those a copy said it left uncompiled, since each requires one that did not compile.
+      -- Modules that a copy left uncompiled because each requires a module that failed to compile.
       local left_now: mut {string:boolean} = {}
       local unsettled: mut {{string}} = {}
-      --- Whether every module `path` requires, directly or not, that the copies are to compile is said to have
-      --- compiled ("yes"), one is said not to have ("no"), or it is not known yet ("wait").
+      --- Checks every module that `path` directly or transitively requires among those the copies are to compile.
+      --- Returns "yes" if all have been reported as compiled, "no" if any failed, or "wait" if it is not yet known.
       local function requires_settled(path: string, seen: mut {string:boolean}): string
         local m = by_path[path]
         local required: {string} = if m ~= nil then m.requires else {} end
@@ -1442,18 +1412,18 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         end
         if stopped then return nil end
         if leans(m.path) then
-          -- Said, so that the process knows the module is not still to come.
+          -- Record the skip so the parent process knows the module is not still to come.
           if said_path ~= nil then
             local _, _ = Fs.append(said_path, "left\t" .. m.path .. "\t" .. m.file .. "\t\n")
           end
           return nil
         end
         made_built.rest = rest
-        -- No hints: what a copy is refused it does not keep, and the build says it with them.
+        -- Pass no hints: a copy does not keep a refused module, and the main build reports the refusal with hints.
         local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
           checks and unchecked[m.path] ~= true, judged)
-        -- A copy lowers the modules its own require, most of them another copy's to compile: it forgets each but those
-        -- it has yet to compile.
+        -- A copy lowers the modules that its own modules require, most of which belong to another copy; forget every
+        -- module except those this copy still has to compile.
         require("internal.build.pipeline").forget(made_built)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
@@ -1482,8 +1452,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         end
         unsettled = waiting
         if not stopped and needed ~= nil and said_path ~= nil then
-          -- [`compile_all`] stops at the first module the file needs that does not build: once one is said not
-          -- to, and every module before it is said either way, nothing a copy has yet to make is read.
+          -- [`compile_all`] stops at the first module the file needs that fails to build. Once such a module fails
+          -- and every module before it has reported a result, no further output from the copies will be read.
           local first: integer? = nil
           for path in pairs(refused_now) do
             local at = place[path]
@@ -1512,8 +1482,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
   end
 end
 
---- Refuses `m` of a run over the tree, which requires a module that did not build, and checks it all the same where
---- the declarations of every refused module it requires stand, unless the caller asked for the refused ones alone
+--- Refuses `m` during a whole-tree run when it requires a module that did not build. Checks `m` anyway if the
+--- declarations of every refused module it requires stand, unless the caller asked for root refusals alone
 --- ([`importer.Outcome`]'s `roots_only`).
 local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   local failed, roots_of, roots_by_file, own_refused = c.failed, c.roots_of, c.roots_by_file, c.own_refused
@@ -1536,8 +1506,8 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   end
   table.sort(resting)
   failed[m.path] = true
-  -- The module cannot be built, and is checked all the same where the declarations of every refused module it
-  -- requires stand: its own findings are told in this run, and nothing of it is written, kept or run.
+  -- The module cannot be built, but it is still checked if the declarations of every refused module it requires
+  -- stand. Its own findings are reported in this run, and nothing from it is written, kept, or run.
   local examined = reading.built
   local outcome = c.outcome
   local checked = examined ~= nil and not (outcome ~= nil and outcome.roots_only == true)
@@ -1556,8 +1526,8 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   end
   if own_trouble ~= "" then
     if checked then
-      -- A finding here holds of the declarations as they are written, which the fix of the other module may change:
-      -- the line says so, since the tree as written does disagree and either side may be the one to change.
+      -- A finding here applies to the declarations as written, which fixing the other module may change. The note
+      -- states this because the tree as written disagrees and either side may need to change.
       own_trouble = own_trouble .. "\n" .. m.file .. ": checked against the declarations of " .. lacking ..
         " as they are written, though it did not build: a fix there that changes a declaration may settle a finding here"
     end
@@ -1573,9 +1543,10 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
   roots_by_file[m.file] = resting
 end
 
---- Compiles `m`, the `ordinal`th module of the order, keyed `key`, which nothing holds out: takes the compile that stands, another
---- checkout's, or a copy's, or makes it, and remembers it. False and why where the cache cannot be read or written;
---- where the module stops the run, `c.stopped` says so and `c.failure` why. The caller finishes the cache.
+--- Compiles `m` (the `ordinal`th module in order, with key `key`), assuming nothing holds it out. Uses the cached
+--- compile, another checkout's compile, or a copy's compile if available; otherwise compiles `m` and saves the
+--- result. Returns false and an error message if the cache cannot be read or written. If the module stops the run,
+--- sets `c.stopped` and `c.failure`. The caller finishes the cache.
 local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Module, key: string): boolean, string
   local result, shared, standing, reading, db = c.result, c.shared, c.standing, c.reading, c.handle.db
   local lenient, needed, outcome, failed, fanned = c.lenient, c.needed, c.outcome, c.failed, c.fanned
@@ -1585,15 +1556,14 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   if not stands and look_trouble ~= "" then
     return false, look_trouble
   end
-  -- The Lua of a compile made or copied here, not of one that stands.
+  -- The generated Lua for a compile made or copied here; nil if the cached compile stands.
   local lua: string? = nil
   local bytecode: string? = nil
   local refused = false
-  -- What the Lua of the module checks: the counts of the compile that stands or was copied, or made here.
+  -- Runtime check counts for the module's Lua, taken from the cached, copied, or newly made compile.
   local fact_wraps, parameter_checks = cache.wraps, cache.checks
-  -- Another checkout's compile stands for one made here: its key
-  -- and what else decides it are the same ([`internal.build.shared_compiles`]),
-  -- and it lands as a compile does, uses and all.
+  -- Another checkout's compile can stand in for one made here: its key and other deciding inputs are the same
+  -- ([`internal.build.shared_compiles`]), and it is recorded like a local compile, including its uses.
   local elsewhere: importer.Shared.Compile? = nil
   if not stands and shared ~= nil then
     elsewhere = shared.look(m, standing.own)
@@ -1631,7 +1601,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     local made_generated, generate_trouble: plans.Generated?, string = nil, ""
     local taken = if fanned ~= nil then fanned.look(m) else nil end
     if taken ~= nil then
-      -- A copy of this process made it: the build has written the module, as if it had made it here.
+      -- A copy of this process compiled `m`; mark it as taken so the build treats it as compiled here.
       require("internal.build.pipeline").took(m, assert(reading.built))
       made_generated = { lua = taken.lua, bytecode = taken.bytecode, references = taken.references, refused = false,
         fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
@@ -1640,8 +1610,8 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       built.rest = c.awaited
       made_generated, generate_trouble = require("internal.build.pipeline").generate(m, built,
         checks and c.unchecked[m.path] ~= true, judged, hints)
-      -- The build has lowered what `m` requires, most of which stands and is never written here: a few modules that
-      -- reach the whole tree would hold it all.
+      -- The build has lowered the modules `m` requires, most of which are already cached and never written here;
+      -- otherwise a few modules that reach the whole tree would hold it all.
       require("internal.build.pipeline").forget(built)
     end
     if made_generated == nil then
@@ -1672,8 +1642,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       if not kept_refs then
         return false, m.file .. ": " .. refs_trouble
       end
-      -- A refused compile is this run's alone (`remember`), and
-      -- never another checkout's.
+      -- Keep a refused compile for this run only (`remember`); never share it with another checkout.
       if shared ~= nil and not refused then
         shared.keep(m, standing.own, { lua = generated.lua, bytecode = generated.bytecode,
           references = generated.references, fact_wraps = generated.fact_wraps,
@@ -1681,8 +1650,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       end
     end
   end
-  -- Nothing stands, and nothing is made, only for a module left out
-  -- above, of which nothing is kept.
+  -- Both `stands` and `lua` are unset only for a module left out above, for which nothing is kept.
   if stands or lua ~= nil then
     m.lua = lua
     result.fact_wraps = result.fact_wraps + fact_wraps
@@ -1700,11 +1668,12 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   return true, ""
 end
 
---- Checks the repaired text of each file that does not parse and has one ([`told_repaired`]), once the modules are compiled.
+--- Checks the repaired text of each unparseable file that has repaired text ([`told_repaired`]) once all modules are
+--- compiled.
 ---
 --- TODO: check the modules that require such a file against its repaired text too, once a source that does not parse
---- has a place in the order the modules are compiled in ([`plans.ordered`] plans only what was derived): they are met
---- before it here, and keep the line of a file not checked.
+--- has a place in the compile order ([`plans.ordered`] plans only derived modules): they are met before it here and
+--- keep the line of an unchecked file.
 local function check_mended(c: Compiling)
   local failed, result = c.failed, c.result
   for _, one in ipairs(c.mended) do
@@ -1718,9 +1687,10 @@ local function check_mended(c: Compiling)
   end
 end
 
---- Leaves out of `c`'s order what its caller needs none of ([`importer.compile`]'s `wanted`), with what each needed
---- module requires kept, where that spares the run more than [`importer.few`] compiles; `c.awaited` is every module no
---- compile stands for. Fewer are not worth a tree built in part, which the next run of the whole tree completes.
+--- Removes from `c`'s order any module that the caller does not need ([`importer.compile`]'s `wanted`), keeping
+--- everything required by a needed module, if doing so spares more than [`importer.few`] compiles. `c.awaited` holds
+--- every module without a cached compile. Sparing fewer modules is not worth a partial build, which the next
+--- whole-tree run must complete.
 local function leave_apart(c: Compiling): boolean, string
   local needs = c.needs
   if needs == nil then return true, "" end
@@ -1768,8 +1738,9 @@ local function leave_apart(c: Compiling): boolean, string
   return true, ""
 end
 
---- Compiles every module of `c`'s order, in order, many at once in copies where it can ([`fan_out`]), until a module
---- stops the run; checks the repaired texts ([`check_mended`]); then prunes the compiles and uses no later run reads.
+--- Compiles every module in `c`'s order, running multiple copies in parallel when possible ([`fan_out`]), until a
+--- module stops the run. Then checks the repaired texts ([`check_mended`]) and prunes compiles and uses that no later
+--- run will read.
 local function compile_all(c: Compiling): boolean, string
   local handle, failed, needed, lenient, db = c.handle, c.failed, c.needed, c.lenient, c.handle.db
   local cleared, clear_trouble = db:exec("DELETE FROM plan")
@@ -1805,10 +1776,10 @@ local function compile_all(c: Compiling): boolean, string
 
     local refusal = plans.refusal(m)
     if c.held_out[m.path] == true then
-      -- Told of already, with the rule it breaks.
+      -- Already reported with the rule it breaks.
       failed[m.path] = true
     elseif needed ~= nil and needed[m.path] ~= true and leans_on(m, failed) then
-      -- Left out quietly: the module it requires was told of.
+      -- Left out quietly: the required module was already reported.
       failed[m.path] = true
     elseif lenient and leans_on(m, failed) then
       refuse_leaning(c, m, refusal)
@@ -1850,7 +1821,7 @@ local function compile_all(c: Compiling): boolean, string
   return true, ""
 end
 
---- Closes the projection the hints opened, once a message earned one.
+--- Closes the projection opened for hints, if one was opened.
 local function close_hints(hinting: Hinting)
   local projection = hinting.projection
   if projection ~= nil then
@@ -1858,9 +1829,9 @@ local function close_hints(hinting: Hinting)
   end
 end
 
---- Plans each module of `c`'s order that is not `wanted` under its key of `plain`, the compiler that writes no checks,
---- but for one that already stands here with its checks: the projection of a tree compiled whole with them is kept,
---- until an unchecked run prunes its rows.
+--- Plans each module in `c`'s order that is not in `wanted` under its `plain` key (the compiler that writes no
+--- checks), except any module already cached here with checks. This preserves the projection of a tree compiled whole
+--- with checks until an unchecked run prunes its rows.
 local function leave_unchecked(c: Compiling, wanted: {string:boolean}, plain: {string:plans.Keys}): boolean, string
   local cache, trouble = prepare_cache(c.handle)
   if cache == nil then return false, trouble end
@@ -1946,7 +1917,7 @@ local function compile_derived(handle: work.Handle, tool: string,
     local bytecode, _ = Store.bytecode(name)
     return bytecode ~= nil
   end
-  -- Read once, and for a project alone: cosmic's own tree is held to none of it.
+  -- Read once, and only for a project: cosmic's own tree is exempt.
   local recorded: positions.Library? = nil
   if not standing.own then recorded = library_record.read() end
   if lenient then
@@ -1971,8 +1942,8 @@ local function compile_derived(handle: work.Handle, tool: string,
     return nil, globals_trouble
   end
   if #globals > 0 then
-    -- A `global` of a module is refused by the parser as that module's own (`global_in_program`), so one that reaches
-    -- here is a declaration file's, which no one module owns: it stops the tree.
+    -- The parser refuses a `global` in a module as that module's own (`global_in_program`). Any `global` that reaches
+    -- here is in a declaration file, which no single module owns, so it stops the tree.
     local lines: mut {string} = {}
     for _, one in ipairs(globals) do
       lines[#lines + 1] = one.message
@@ -2008,8 +1979,8 @@ local function compile_derived(handle: work.Handle, tool: string,
   return c.result, ""
 end
 
---- Derives, then compiles by `tool`; nil for a self-build ([`importer.compile_tree`]), which records the tree's identities
---- and names the code that compiles itself.
+--- Derives and compiles the tree with `tool`. When `tool` is nil, this is a self-build ([`importer.compile_tree`]),
+--- which records the tree's identities and determines the code that compiles it.
 local function prepare_compile(handle: work.Handle, tool: string?,
                                unjudged: boolean?, shared: importer.Shared?,
                                checks: importer.Checked?, target: string?,
@@ -2022,8 +1993,9 @@ local function prepare_compile(handle: work.Handle, tool: string?,
     local recorded, record_trouble = identities.record_identities(handle.db)
     if recorded == nil then return nil, record_trouble end
     own = recorded
-    -- A boot runs the tree's own code, which the tool it stands in for does not carry yet, so the tree says what it is;
-    -- a rebuild runs the tool's. Either reads the tree's declarations of the language, so the basis is the tree's.
+    -- A boot runs the tree's own code, which the tool it stands in for does not carry yet, so the tree provides the
+    -- code identity. A rebuild runs the tool's code. Both read the tree's language declarations, so both use the
+    -- tree's basis.
     local code_identity = require("internal.build.code_identity")
     if Store.booting() then
       local coded, coded_trouble = code_identity.coded_of(handle.db, recorded.runtime_basis)
@@ -2052,25 +2024,21 @@ local function consuming_compile(handle: work.Handle, tool: string?,
   return result, ""
 end
 
---- The identity of the compiler `tool` names when it writes the run-time
---- checks of a typed boundary into what it compiles ([`importer.compile`]'s
---- `checks`). Every key carries it in `tool`'s place, so a module compiled
---- with checks and one without share no row of the working database and no
---- entry of the compiles every checkout shares, and the verdict of a test
---- keyed by it is kept apart from a test run without.
+--- Returns the compiler identity for `tool` when it emits run-time typed boundary checks (`checks` in
+--- [`importer.compile`]). Every key carries this identity in place of `tool`, so checked and unchecked compiles share
+--- no row in the working database and no entry in the shared compile cache across checkouts. Test verdicts keyed by
+--- this identity stay separate from unchecked test runs.
 ---
---- The checks are the calls of `__fact` that the checker's code
---- generator writes at the reads a test narrowed ([`lang.fact_wraps`]) and the calls of
---- `__cosmic_tc` at the typed parameters of a function, the values of a `return` and the
---- fields written ([`lang.boundary_checks`]). The key holds
---- what the compile adds, so a list of checks that grows moves it and no entry compiled with fewer is used. A
---- compile cached with the one never serves a request for the other,
---- nor for none.
+--- The checks are calls to `__fact` that the code generator emits at reads narrowed by a test ([`lang.fact_wraps`]),
+--- and calls to `__cosmic_tc` at typed function parameters, `return` values, and field writes
+--- ([`lang.boundary_checks`]). The identity includes the list of checks that the compiler adds, so adding a check
+--- changes the identity and prevents reusing entries compiled with fewer checks. A cached compile with one set of
+--- checks never serves a request for another set or for an unchecked compile.
 function importer.checked_tool(tool: string): string
   return Hash.hex_sha256(tool .. "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-names\0counted")
 end
 
---- What a compile that asked to be reused stood on, and what it made.
+--- The inputs and result of a compile kept for reuse.
 local record Standing
   root: string
   tool: string
@@ -2081,16 +2049,15 @@ local record Standing
   result: importer.Result
 end
 
---- What this process holds of it, if anything.
+--- The reusable compile held by this process, if any.
 local record Held
   mut standing: Standing?
 end
 
 local kept: Held = { standing = nil }
 
---- A digest of what a compile reads of the working database and leaves in
---- it: each staged file by its hash, each derived source, and the plan of
---- modules and keys it wrote. Nil where the database will not say.
+--- Returns a digest of what a compile reads from and writes to the working database: each staged file and its hash,
+--- each derived source, and the plan of modules and keys. Returns nil if the database query fails.
 local function tree_state(db: Database): string?
   local rows, _ = db:rows(
     "SELECT lower(hex(sha256(" ..
@@ -2106,33 +2073,35 @@ local function tree_state(db: Database): string?
   return row:text(1)
 end
 
---- Compiles every module, in import order, into Lua and bytecode --
---- or finds it already compiled under the same key. The keys and the
---- compiles land in the working database inside the run's
---- transaction, kept even when a later module refuses, so a run that
---- fails still pays for each module once; a compile another tool
---- made, or one no run has used lately, is dropped.
+--- Compiles every module in import order into Lua and bytecode, or reuses an existing compile under the same key. The
+--- keys and compiles are written to the working database inside the run's transaction. They are kept even when a
+--- later module is refused, so a failed run still compiles each module only once. Compiles made by another tool, or
+--- not used recently, are dropped.
 ---
---- The tree is read, checked and written by the checker ([`internal.build.pipeline`]) in this process, by the code `tool`
---- names ([`code_identity.coded`]). `handle` is the working database the tree is staged in. `tool` is the identity of
---- the code doing the compiling, which every key carries. `unjudged` is whether a module
---- lang.syntax_contracts refuses is kept rather than refused: a stale tool rebuilding itself
---- ([`internal.build.reboot`]) judges the tree by its own, older rules and exemptions, so it leaves the last word to
---- the tool it builds, which re-enters the command. A compile the old rules refuse is kept only for this run's
---- database, never reused, so the next run compiles and judges the module again; one they pass is cached as any
---- other, since a change to the rules themselves moves the tool's identity, and with it every key. `shared` is the
---- compiles and parses every checkout shares, or nil for none: a module whose key misses here is taken from them
---- rather than compiled, and every compile made here but a refused one is offered them, as its derive takes and
---- offers parses ([`importer.derive`]). Finished before this returns, whatever it returns, with whatever an earlier
---- derive given them offered. `outcome`: set to `refused` where the compile returns nothing for a refusal of the
---- source: an import cycle, a global, a misplaced [`Test.policy`]; not for a trouble of the host. `checks` is whether
---- the compiled Lua checks a value against its declared kind: each read of a place a test narrowed is wrapped in a
---- call of `__fact` ([`lang.fact_wraps`]), and each function with typed parameters checks them
---- ([`lang.boundary_checks`]). It keys every compile by [`importer.checked_tool`], so no cache shares an entry
---- between the two. `wanted`: with `checks`, what says which modules need them; every module has them without it.
---- Without `checks`, what says which modules the caller needs: where more than [`importer.few`] of the others would have
---- to be compiled, as after an edit of the compiler, they are left out of the result, which names them (`apart`), and
---- of the plan. They stay staged and parsed, so the next compile of the whole tree makes them.
+--- The checker ([`internal.build.pipeline`]) reads, checks, and writes the tree in this process, using the code that
+--- `tool` names ([`code_identity.coded`]).
+---
+--- - `handle`: the working database where the tree is staged.
+--- - `tool`: the identity of the compiling code, included in every key.
+--- - `unjudged`: if true, keeps modules that lang.syntax_contracts refuses instead of failing the compile. A stale
+---   tool rebuilding itself ([`internal.build.reboot`]) judges the tree with its own older rules and exemptions, so
+---   it leaves the final decision to the rebuilt tool when it re-enters the command. A compile refused by the old
+---   rules is kept only in this run's database and never reused, so the next run compiles and judges the module
+---   again. A compile that passes is cached as usual, because a change to the rules changes `tool` and every key.
+--- - `shared`: the cache of compiles and parses shared across checkouts, or nil. On a local key miss, the module is
+---   taken from `shared` instead of compiled. Every non-refused compile made here is offered to `shared`, just as
+---   [`importer.derive`] takes and offers parses. `shared` is finished before this function returns, on success or
+---   failure, including anything offered by an earlier derive.
+--- - `outcome`: sets `refused` if the compile returns nil because the source was refused (an import cycle, a global,
+---   or a misplaced [`Test.policy`]), not because of a host error.
+--- - `checks`: if true, the compiled Lua checks values against their declared types. Each read of a place narrowed by
+---   a test is wrapped in a call to `__fact` ([`lang.fact_wraps`]), and each function with typed parameters checks
+---   them ([`lang.boundary_checks`]). Every compile is keyed by [`importer.checked_tool`], so no cache shares entries
+---   between checked and unchecked compiles.
+--- - `wanted`: with `checks`, selects which modules get checks; if nil, every module gets them. Without `checks`,
+---   selects which modules the caller needs. If more than [`importer.few`] unneeded modules would have to be compiled
+---   (for example, after editing the compiler), those modules are left out of the plan and of the result, which lists
+---   them in `apart`. They stay staged and parsed, so the next full compile builds them.
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
                           outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string
@@ -2145,8 +2114,8 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
     return consuming_compile(handle, tool, unjudged, shared, checked, nil, outcome,
       if checked == nil then wanted else nil end)
   end
-  -- The caller built this tree already, in this process, and asks for that
-  -- build where nothing it stands on has moved.
+  -- The caller already built this tree in this process and requests that build if none of its inputs or database
+  -- state have changed.
   local before = kept.standing
   if before ~= nil and before.root == handle.root and before.tool == tool and before.unjudged == (unjudged == true) and
       before.checks == (checks == true) and before.state == tree_state(handle.db) then
@@ -2173,32 +2142,30 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
   return result, ""
 end
 
---- Compiles every module as [`importer.compile`] does, for a file run
---- whose file is the module `target`: a source that does not parse, or a
---- module that does not compile, stops the build only where `target`
---- reaches it through what it requires. One it does not reach is left out,
---- with a line in the result's `left_out`, and so is each module that
---- requires it, so a broken file beside the one run does not stop it.
---- Where `target` reaches one, it fails as [`importer.compile`] does, with
---- the same message, and sets `outcome`'s `refused`. Consumes `shared` as that does.
+--- Compiles every module like [`importer.compile`] for a file run of module `target`. A source that does not parse or
+--- a module that does not compile stops the build only if `target` reaches it through what it requires. Any
+--- unreachable broken module is left out and recorded in the result's `left_out`, along with every module that
+--- requires it, so a broken file beside `target` does not stop the run. If `target` reaches a broken module, this
+--- fails like [`importer.compile`] with the same message and sets `outcome`'s `refused`. Consumes `shared` like
+--- [`importer.compile`].
 --
--- TODO: leave out a module outside `target`'s reach that a tree-wide check
--- refuses too -- a misplaced [`Test.policy`], a cycle of imports, a global, a
--- position breach (a private module required from outside its directory), an
--- unknown `cosmic.*` require -- once those checks name the modules they
--- refuse rather than giving one message for the tree: today any of them
--- stops a file run whatever the file reaches.
+-- TODO: also leave out a module outside `target`'s reach when a tree-wide check refuses it (a misplaced
+-- [`Test.policy`], an import cycle, a global, a position breach where a private module is required from outside its
+-- directory, or an unknown `cosmic.*` require), once those checks identify the modules they refuse instead of
+-- returning one message for the tree. Today any of these stops a file run regardless of what the file reaches.
 function importer.compile_for(handle: work.Handle, tool: string, target: string,
                               shared?: importer.Shared, outcome?: importer.Outcome): importer.Result?, string
   return consuming_compile(handle, tool, false, shared, nil, target, outcome)
 end
 
---- The build the working database `db` holds the plan of, its modules in their order and under their keys as
---- [`importer.compile`] returns them with every one cached, but with nothing only a write reads (the catalog, the
---- static files, each module's Lua): for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
---- so nothing is derived, compiled or written, and no key is made: each stands as the plan has it. It is the unchecked build
---- of the compiler `tool`, which refused nothing. Nil where the plan is not of the modules the database derives: the
---- caller builds.
+--- Returns the build from the plan stored in working database `db`, with its modules in order and under their planned
+--- keys, as [`importer.compile`] would return with every module cached. Omits fields that only a write reads (the
+--- catalog, static files, and each module's Lua).
+---
+--- This is for a caller that verified no build input has changed ([`internal.build.run_stamp`]'s `holds`). Nothing is
+--- derived, compiled, or written, and no keys are computed; each stays as the plan has it. The result is an unchecked
+--- build of compiler `tool` with no refused modules. Returns nil if the plan does not match the modules that `db`
+--- derives, in which case the caller builds.
 function importer.last_build(db: Database, tool: string): importer.Result?
   local modules, _ = plans.collect(db)
   if modules == nil then return nil end
@@ -2223,10 +2190,10 @@ function importer.last_build(db: Database, tool: string): importer.Result?
   }
 end
 
---- What a caller that runs no test but those it names itself needs of the tree staged in `db` ([`importer.Wanted`]):
---- every module but the tests, none of which the tool carries. A guide's module is a test that `cosmic docs` shows, so
---- the tool carries its page. And a test that a link of the tree may name is kept, since a link to a module that is not
---- there is written as one to its file, in what the tool carries of the docs too.
+--- Returns the [`importer.Wanted`] set of modules in `db` needed by a caller that runs no tests except those it names
+--- itself: every module except tests, which the tool does not carry. A guide's module is a test too, but it is kept,
+--- because `cosmic docs` shows it and so the tool carries its page. Any test that a link in the tree may name is also
+--- kept, because a link to an absent module is written as a link to its file, even in the docs that the tool carries.
 function importer.but_tests(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
   local needed: mut {string:boolean} = {}
   local tests: mut {string:boolean} = {}
@@ -2254,14 +2221,11 @@ function importer.but_tests(db: Sqlite.Handle, modules: {Module}): {string:boole
   return needed, ""
 end
 
---- Compiles a self-build after deriving its sources and recording its
---- complete identities, keyed by the code that compiles: the tree's for a
---- boot, the running tool's for a rebuild ([`internal.build.code_identity`]), on
---- the tree's runtime basis.
---- Like [`importer.compile`], consumes `shared`, finishing
---- it exactly once on success or failure. The working database and its
---- transaction remain the caller's, as does publishing the completed
---- projection. `needs`: what the caller needs of the tree, as an unchecked [`importer.compile`]'s `wanted`.
+--- Derives sources, records complete identities, and compiles a self-build. Keys compiles by the compiling code on
+--- the tree's runtime basis: the tree's code for a boot, or the running tool's code for a rebuild
+--- ([`internal.build.code_identity`]). Like [`importer.compile`], consumes `shared` and finishes it exactly once on
+--- success or failure. The caller still owns the working database, its transaction, and publishing the completed
+--- projection. `needs` selects the modules the caller needs, like `wanted` in an unchecked [`importer.compile`].
 function importer.compile_tree(handle: work.Handle, unjudged: boolean, shared?: importer.Shared,
                                outcome?: importer.Outcome, needs?: importer.Wanted): importer.Result?, string
   return consuming_compile(handle, nil, unjudged, shared, nil, nil, outcome, needs)

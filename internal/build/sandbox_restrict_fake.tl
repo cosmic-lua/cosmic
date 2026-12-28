@@ -1,13 +1,12 @@
---- The fake of cosmic/sandbox_restrict_test.tl, a [`cosmic.fake`] main
---- that a restricted child starts. Its first argument names the case and
---- the rest are that case's words.
+--- Test fake for cosmic/sandbox_restrict_test.tl: a [`cosmic.fake`] main started by a restricted child. Its first
+--- argument names the case, and the remaining arguments are passed to that case.
 
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 
---- Each case, handed the words past its name.
+--- Test cases, each receiving the arguments after its name.
 local cases: {string:function({string}): integer} = {
   print = function(words: {string}): integer
     return Steps.print(table.concat(words, " ")) or 0
@@ -15,14 +14,14 @@ local cases: {string:function({string}): integer} = {
   -- Sends signal `words[1]` to itself.
   signal = function(words: {string}): integer return Steps.signal(words[1]!) or 0 end,
   ["sleep-forever"] = function(_: {string}): integer return Steps.sleep_forever() end,
-  -- Its PR_GET_MDWE bits, which it has from the process that started it.
+  -- Prints its PR_GET_MDWE bits, inherited from the parent process.
   mdwe = function(_: {string}): integer
     local bits, why = process.mdwe()
     return Steps.print(if bits ~= nil then tostring(bits) else "none: " .. why end) or 0
   end,
-  -- In directory `words[1]`, restricts itself to `words[2]` with `rwc` and the relative grant `words[3]` with `r`
-  -- (the kernel's restriction itself: [`Sandbox.restrict`] names every path absolute first), and says
-  -- `restrict=<done> <why>`; where it held, cats `words[4]`.
+  -- Changes to `words[1]`, restricts itself to `words[2]` (`rwc`) and the relative grant `words[3]` (`r`), and prints
+  -- `restrict=<done> <why>`. This tests the kernel's restriction directly, because [`Sandbox.restrict`] makes every
+  -- path absolute first. If the restriction succeeds, prints the contents of `words[4]`.
   ["restrict-relative"] = function(words: {string}): integer
     local moved, moved_why = sys.chdir(words[1]!)
     if not moved then return Steps.fail("chdir", moved_why) end
@@ -32,7 +31,7 @@ local cases: {string:function({string}): integer} = {
     if said ~= nil or not done then return said or 0 end
     return Steps.cat(words[4]!) or 0
   end,
-  -- As "restrict-relative", then says `<path>=read` or `<path>=refused` for each of `words[4]` on.
+  -- Like "restrict-relative", then prints `<path>=read` or `<path>=refused` for each path from `words[4]` onward.
   ["restrict-reads"] = function(words: {string}): integer
     local moved, moved_why = sys.chdir(words[1]!)
     if not moved then return Steps.fail("chdir", moved_why) end

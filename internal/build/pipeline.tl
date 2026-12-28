@@ -1,25 +1,25 @@
---- The build's compile with the checker ([`internal.build.grammar_mode`]): a module of the staged tree is read, checked against
---- its markers and written as Lua and bytecode by [`lang.driver`] and [`lang.codegen`]. [`Pipeline.generate`] gives what
---- [`internal.build.importer`] asks of a compile. The rows of a parse are [`internal.build.parse_derive`]'s.
+--- Compiles staged-tree modules with the checker ([`internal.build.grammar_mode`]). [`lang.driver`] and
+--- [`lang.codegen`] read each module, check it against its markers, and write Lua and bytecode. [`Pipeline.generate`]
+--- provides what [`internal.build.importer`] needs from a compile. Parse rows come from
+--- [`internal.build.parse_derive`].
 ---
---- THE PROGRAM is every module of the staged tree (the `inputs` of the working database), in cosmic's grammar, set up as the
---- pins are measured ([`lang.tree_program`]); the `cosmic.*` modules the tree does
---- not hold (a project's `require` of the standard library) are the binary's own, each its stub or its source, and the
---- bindings of C are typed from the declarations the build writes of the headers ([`cosmic.sys`], the raw process and socket
---- tables), the tree's or the binary's. The globals of every module are the declarations of the Lua standard library: in
---- cosmic's tree the files [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`], in a project the ones the tool carries
+--- THE PROGRAM includes every module in the staged tree (the `inputs` of the working database), in cosmic's grammar,
+--- set up as the pins are measured ([`lang.tree_program`]). Any `cosmic.*` module not in the tree (a project's
+--- `require` of the standard library) comes from the binary, as its stub or its source. C bindings ([`cosmic.sys`],
+--- the raw process and socket tables) are typed from the header declarations the build writes, from the tree or the
+--- binary. Every module gets the Lua standard library declarations as globals: [`lang/prelude.d.tl`] and
+--- [`lang/stdlib.d.tl`] in cosmic's tree, or the declarations the tool carries in a project
 --- ([`lang.checker_declarations`]).
 ---
 --- A project written in a form only the fork read is refused with the checker's words and fix
 --- ([`internal.build.error_catalog`], [`lang.error_render`]).
 ---
---- A MODULE IS REFUSED for an error with no marker on its line ([`lang.ceilings`]), for a text that does
---- not parse and for a construct the generator does not write. The
---- other refusals are listed in internal.build.pipeline.residue.
+--- A module is refused for an error with no marker on its line ([`lang.ceilings`]), for text that does not parse, and
+--- for a construct the generator does not write. The other refusals are listed in internal.build.pipeline.residue.
 ---
---- A MODULE IS KEYED by its text, markers and all, and the whole compile by the code that compiles ([`code_identity.coded`]), so that
---- an edit to a module or to the checker judges a module another run compiled again. The standard library the module was
---- checked against is in that identity too, by the runtime basis.
+--- A module is keyed by its text, markers included. The whole compile is keyed by the code that compiles
+--- ([`code_identity.coded`]), so an edit to a module or to the checker judges a module from another run again. The
+--- standard library the module was checked against is in that identity too, through the runtime basis.
 local Alone = require("lang.alone")
 local AnalysisSchema = require("lang.analysis_schema")
 local Ceilings = require("lang.ceilings")
@@ -50,115 +50,124 @@ local StandardMeant = require("lang.standard_meant")
 local type Plans = require("internal.build.plans")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): pipeline, stubs.
 local _ = require("internal.build.reads.pipeline")
--- Required for no use here: the edge puts in the walk of the checker's readers ([`internal.build.code_walk`]), and in the closure
--- of each test that loads this module, the code that names every compile's key ([`code_identity.coded`]) and the
--- catalog a compile writes. A compile loads this module anyway, and a run that compiles nothing loads neither.
+-- Not used directly here. These requires add two modules to the walk of the checker's readers
+-- ([`internal.build.code_walk`]) and to the closure of each test that loads this module: the code that names every
+-- compile's key ([`code_identity.coded`]) and the catalog a compile writes. A compile loads this module anyway, and a
+-- run that compiles nothing loads neither.
 local _ = require("internal.build.code_identity")
 local _ = require("internal.build.error_catalog")
 local LibraryNames = require("internal.cosmic.library_names")
 local type Module = Plans.Module
 
--- Each build reads the globals of the declarations the binary carries, a parse kept for the process
--- ([`lang.source_parse`]'s `remembered`): a forking test worker parses them once, for each of its copies.
+-- Each build reads the globals from the declarations the binary carries. That parse is kept for the process
+-- ([`lang.source_parse`]'s `remembered`). A forking test worker parses them once for all of its copies.
 
 local record Pipeline
-  --- Whether [`Pipeline.build`] refused the tree for what it holds, rather than for a trouble reading it.
+  --- Whether [`Pipeline.build`] refused the tree for its contents rather than for an error reading it.
   type Refusal = ParseDerive.Refusal
 
   --- A build over the tree.
   record Built
     build: Driver.Build
-    --- The sources of the tree and the modules they go by, which a build that reads the stub of a standard-library module
-    --- in place of its source is made from.
+    --- The sources of the tree and their module names. Used to make a build that reads a standard-library module's
+    --- stub in place of its source.
     index: Driver.Index
-    --- The declarations and the provider [`Pipeline.options`] gave, which that build is made with.
+    --- The declarations and provider from [`Pipeline.options`], used to make that build.
     globals: TreeProgram.Globals
     standard: Driver.Provider
-    --- Whether the checker kept the type of each node, which the readers of the type report need.
+    --- Whether the checker kept the type of each node. Readers of the type report need this.
     types: boolean
-    --- Whether the build is a project's, outside cosmic's tree ([`Alone.Options`]'s `project`), whose programs are held to
-    --- what [`lang.project_refusals`] says.
+    --- Whether this is a project build outside cosmic's tree ([`Alone.Options`]'s `project`). Its programs are held
+    --- to the rules in [`lang.project_refusals`].
     project: boolean?
-    --- The stubs a caller gave ([`Pipeline.over`]), by module: none for a build that makes them of what it reads.
+    --- The stubs passed by the caller ([`Pipeline.over`]), keyed by module. Empty for a build that makes stubs from
+    --- the sources it reads.
     given: {string: string}
-    --- The stub of each standard-library module of the tree that a project's checker would read in its place, as a source that
-    --- stands for the module and its aliases, made when the first is judged.
+    --- The stub of each standard-library module in the tree that a project's checker would read in its place. Each
+    --- stub is a source for the module and its aliases, made when the first stub is judged.
     mut stubs: {string: Driver.Source}?
-    --- The stubs the stage derived of each standard-library module (the working database's `stubs` table), by the
-    --- SHA-256 of the source they were made from: what [`stubs_of`] would make of each, without parsing the library
-    --- again. Empty where none were read; a source whose hash is missing here is parsed.
+    --- The stubs derived by the stage for each standard-library module (from the working database's `stubs` table),
+    --- keyed by the SHA-256 of the source they were made from. Each matches what [`stubs_of`] would make without
+    --- parsing the library again. Empty if no stubs were read; any source whose hash is missing here is parsed.
     stored: mut {string: Stub.Made}
-    --- The build that reads those stubs where it reads their sources, made when the first stub is judged.
+    --- The build that reads those stubs in place of their sources, made when the first stub is judged.
     mut stubbed: Driver.Build?
-    --- Whether the declarations of a module stand, by path, for each module [`Pipeline.generate`] refused and each
-    --- [`Pipeline.examine`] read: it parsed, and no error of its scopes or its declarations lies outside the body of a
-    --- function, so what a module that requires it reads of it is what the module declares. A module that returns what
-    --- no declaration describes has none that stand, nor has one with an error in a `return`: a value that does not fit
-    --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
-    --- Absent for a module that was written.
+    --- Whether a module's declarations stand, keyed by path, for each module that [`Pipeline.generate`] refused or
+    --- [`Pipeline.examine`] read. Declarations stand when the module parsed and no scope or declaration error lies
+    --- outside a function body, so a module that requires it reads what the module declares. A module that returns a
+    --- value not described by a declaration has no standing declarations, nor does a module with an error in a
+    --- `return`: a value that does not fit the declared results is often fixed in the declaration, which findings in
+    --- the requiring module would rest on. Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write, which it sets before it compiles one and takes from as it goes: a compile
-    --- retires what its module requires as it lowers it, but these. Nil where the caller does not say, and what a module
-    --- requires is then held.
+    --- The modules the caller has yet to write. The caller sets this before compiling and removes each module as it
+    --- goes. A compile retires what its module requires when lowering it, except the modules in this set. Nil if the
+    --- caller does not set it, in which case required modules are held.
     mut rest?: {string: boolean}
-    --- The text of a module as it is written, nil of one that is not the tree's: given where the index does not hold the
-    --- tree (the language server's), whose modules the build has as the stubs they serve.
+    --- Returns the source text of a module in the tree, or nil if the module is not in the tree. Set when the index
+    --- does not hold the tree (such as in the language server), where the build holds those modules as the stubs they
+    --- serve.
     text_of?: function(name: string): string?
   end
 
-  --- The options for the tree at `root`, `own` when it is cosmic's own ([`internal.build.tree`]): the declarations and the
-  --- markers it holds; in any other tree, a project's, the declarations of the standard library the tool carries
-  --- ([`lang.checker_declarations`]) and no marker, so that every error of the checker refuses. nil and why where the
-  --- tool carries none of the declarations (a tool older than this one: boot it again).
+  --- Returns the options for the tree at `root`. Set `own` to true for cosmic's own tree ([`internal.build.tree`]) to
+  --- use its declarations and markers. For any other tree (a project), this uses the standard-library declarations
+  --- the tool carries ([`lang.checker_declarations`]) and no markers, so every checker error refuses the module.
+  --- Returns nil and an error message if the tool carries no declarations (the tool is older than this one; boot it
+  --- again).
   options: function(root: string, own: boolean): Alone.Options?, string
 
-  --- A build over the modules of `entries`: pairs of a file and its text, with the module and the name its findings are told
-  --- under for a source written from another file ([`Driver.index`]). `kinds` says of each file what the working database
-  --- says of its input (`test`, ...); a `test` has its functions called from outside. `stubs` gives the stub of a
-  --- standard-library module, by module, which a build otherwise makes of what it read of it.
+  --- Returns a build over the modules in `entries`. Each entry pairs a file with its text, plus the module name and
+  --- the name its findings are reported under for a source written from another file ([`Driver.index`]). `kinds` maps
+  --- each file to its input kind in the working database (`test`, ...); a `test` file has its functions called from
+  --- outside. `stubs` maps standard-library module names to their stubs; otherwise the build makes them from the
+  --- sources it reads.
   over: function(entries: {{string}}, kinds: {string: string}, options: Alone.Options, stubs?: {string: string}): Built
 
-  --- A build over the `inputs` of the working database `db`: the tree and what is written from it (the guides, the
-  --- templates, the bindings of C).
+  --- Returns a build over the `inputs` of the working database `db`, covering the tree and what is written from it
+  --- (the guides, templates, and C bindings). Returns nil and an error message on failure.
   build: function(db: Sqlite.Handle, options: Alone.Options, refusal?: Refusal): Built?, string
 
-  --- The Lua and the bytecode of the module `m`, checked and written by the checker: nil and why where the module is refused. A module is refused for a count over its ceiling
-  --- ([`Driver.Build.held`]), a call no rule of the discipline judged with no `untyped` marker, and the
-  --- generator's own refusals; and the compile holds besides:
-  --- a module of the error-slot discipline to it ([`lang.syntax_contracts`]), a standard-library module to its stub
-  --- ([`internal.build.syntax_stub`]), and it finds the record-field uses `cosmic uses` lists ([`internal.build.syntax_receivers`]). With
-  --- `facts` each read of a place a test narrowed is wrapped in a check ([`lang.fact_wraps`]). Where `judged` is false (a
-  --- stale tool rebuilding itself) a breach of the discipline or of the stub is kept and the compile marked `refused`. `built` must have kept the types ([`Alone.Options.types`]). The line of an error the docs cover
-  --- carries a pointer to them when `hints` is given (the databases to look in, as [`ErrorRender.Hints`]). The module is
-  --- retired from the build when it is written ([`Driver.Build.retire`]), so a build writes a module once, and the caller
-  --- asks for the modules in the order they require one another: the build then holds the declarations of the modules it has
-  --- written and the syntax of the one it is writing. The collector is generational from the first module.
+  --- Checks and compiles module `m`, returning its Lua and bytecode, or nil and an error message if the module is
+  --- refused. A module is refused for a count over its ceiling ([`Driver.Build.held`]), a call not judged by any
+  --- discipline rule without an `untyped` marker, or the generator's own refusals. The compile also checks error-slot
+  --- discipline modules against that discipline ([`lang.syntax_contracts`]), checks standard-library modules against
+  --- their stubs ([`internal.build.syntax_stub`]), and collects the record-field uses listed by `cosmic uses`
+  --- ([`internal.build.syntax_receivers`]). When `facts` is true, each read of a place narrowed by a test is wrapped
+  --- in a check ([`lang.fact_wraps`]). When `judged` is false (a stale tool rebuilding itself), a breach of the
+  --- discipline or the stub is kept and the compile is marked `refused`. `built` must have kept types
+  --- ([`Alone.Options.types`]). When `hints` is given (the databases to search, as in [`ErrorRender.Hints`]), an
+  --- error line covered by the docs includes a pointer to them. The module is retired from the build when written
+  --- ([`Driver.Build.retire`]), so a build writes each module once. The caller asks for modules in the order they
+  --- require one another: the build then holds the declarations of written modules and the syntax of the module being
+  --- written. The collector is generational from the first module.
   generate: function(m: Module, built: Built, facts?: boolean, judged?: boolean, hints?: function(): {Sqlite.Handle}, {boolean}):
       Plans.Generated?, string
 
-  --- [`Pipeline.generate`] for a build the caller keeps across edits of a module (`cosmic lsp`'s session): the module is
-  --- checked and judged as it is there, and it is neither retired nor written as bytecode (nor are its record-field uses read), so the caller may put
-  --- another text in its place ([`Driver.Build.replace`]) and ask again. The calls of [`Shape.record_of`] are resolved by the caller. The
-  --- types the checker kept of the module are let go once read. It returns the lines that refuse the module, each with
-  --- what it tells: none where [`Pipeline.generate`] would write it. The markers of such a module that hold more than their
-  --- lines have go in `stale`: none of a refused one, where a finding may be missing for the error alone.
+  --- Checks and judges `m` like [`Pipeline.generate`], for a build the caller keeps across edits (such as a
+  --- `cosmic lsp` session). Unlike [`Pipeline.generate`], it does not retire the module, write bytecode, or read
+  --- record-field uses, so the caller can replace the text ([`Driver.Build.replace`]) and call again. The caller
+  --- resolves [`Shape.record_of`] calls. The types the checker kept for the module are released once read. Returns
+  --- the lines that refuse the module with their messages, or an empty list if [`Pipeline.generate`] would write it.
+  --- For a module that would be written, markers that hold a higher count than their lines have are added to `stale`.
+  --- Nothing is added for a refused module, where a finding may be missing because of the error alone.
   review: function(m: Module, built: Built, hints?: ErrorRender.Hints, stale?: mut {Ceilings.Spot}): {Driver.Told}
 
-  --- What [`Pipeline.generate`] would refuse the module `m` for, "" where it would write it: `m` is checked and judged as
-  --- a compile does and nothing of it is written, for a module that cannot be built because it requires a refused one
-  --- whose declarations stand ([`Pipeline.Built.standing`]). Its own findings are then told in the run that refused the
-  --- other. The module is retired, as a compile retires it, and its own standing recorded. `text` is read in place of the
-  --- module's own where given: the repaired text of a source that does not parse ([`internal.build.derivation`]'s `Broken`).
+  --- Returns why [`Pipeline.generate`] would refuse module `m`, or "" if it would write `m`. Checks and judges `m` as
+  --- a compile does without writing anything, for a module that cannot be built because it requires a refused module
+  --- whose declarations stand ([`Pipeline.Built.standing`]). This reports `m`'s own findings in the same run that
+  --- refused its dependency. Retires `m` as a compile does and records its standing. If `text` is given, reads it in
+  --- place of the module's own text: the repaired text of a source that does not parse
+  --- ([`internal.build.derivation`]'s `Broken`).
   examine: function(m: Module, built: Built, judged?: boolean, hints?: ErrorRender.Hints, text?: string): string
 end
 
---- Whether the stub of the module `module` of the file `file` is held to its source's type: a standard-library module that
---- the error-slot discipline covers.
+--- Returns true if the stub of `module` in `file` is held to its source's type: a standard-library module covered by
+--- the error-slot discipline.
 local function judges_stub(file: string, module: string): boolean
   return AnalysisSchema.kind_of(file) == "module" and LibraryNames.has(module)
 end
 
---- Why the stub `made` of a module does not stand for its source `source` (the module read by `built`), or "" where it does.
+--- Returns why the stub `made` does not stand for its source `source` (the module read by `built`), or "" if it does.
 local function stub_verdict(made: Stub.Made, built: Driver.Build, source: Driver.Outcome, stubbed: Driver.Build): string
   if not made.pruned then
     return "its stub keeps every statement, so a project's checker would read and load all of it: a standard-library " ..
@@ -169,7 +178,7 @@ local function stub_verdict(made: Stub.Made, built: Driver.Build, source: Driver
   if result == nil then
     return "its stub is not a module"
   end
-  -- The stub may not add a refusal to the source's: a code it is refused for more often than the source is.
+  -- The stub must not add a refusal beyond the source's: an error code reported more often than in the source.
   local had: mut {string: integer} = {}
   for _, e in ipairs(source.errors) do
     had[e.code] = (had[e.code] or 0) + 1
@@ -178,8 +187,8 @@ local function stub_verdict(made: Stub.Made, built: Driver.Build, source: Driver
   for _, e in ipairs(result.errors) do
     local count = (has[e.code] or 0) + 1
     has[e.code] = count
-    -- A body the stub leaves out is a function that returns nothing and uses no name, and code after the `error()` that
-    -- stands for a body that never returns is unreachable: the stub is the declarations, and not the bodies.
+    -- A body left out of the stub returns nothing and uses no names, and code after the `error()` standing for a
+    -- non-returning body is unreachable. The stub holds only declarations, not bodies.
     if count > (had[e.code] or 0) and e.code ~= "missing_return" and e.code ~= "unreachable" and e.code ~= "unread" and
         e.code:find("^unused_") == nil then
       return tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. ")"
@@ -222,8 +231,9 @@ function Pipeline.over(entries: {{string}}, kinds: {string: string}, options: Al
   }
 end
 
---- `refusal`, when given, has `refused` set where the tree is refused for what it holds (a declaration beside its source,
---- a module named for one the binary carries) and not for a trouble reading it.
+--- Sets `refused` on `refusal` (if given) when the tree is refused because of what it holds: a declaration beside its
+--- source, or a module with the same name as a module the binary carries. A failure reading the tree does not set
+--- `refused`.
 function Pipeline.build(db: Sqlite.Handle, options: Alone.Options, refusal?: Pipeline.Refusal): Pipeline.Built?, string
   local staged, trouble = ParseDerive.entries(db, options.project ~= true, refusal)
   if staged == nil then
@@ -238,8 +248,9 @@ function Pipeline.build(db: Sqlite.Handle, options: Alone.Options, refusal?: Pip
     end
   end
   local built = Pipeline.over(entries, kinds, options)
-  -- Cosmic's own build judges each standard-library module's stub against a build of every other one's stub: the
-  -- stage keeps each by source already, so the first module compiled does not parse the whole library again.
+  -- Cosmic's own build judges each standard-library module's stub against a build of all other standard-library
+  -- stubs. The stage already stores each stub by source hash, so the first module compiled does not parse the whole
+  -- library again.
   if options.project ~= true then
     local rows, _ = db:rows("SELECT s.source_hash, s.text, s.pruned FROM inputs i JOIN stubs s ON s.source_hash = i.source_hash " ..
         "WHERE " .. LibraryNames.where("i.path") .. " AND i.kind = 'module'")
@@ -250,8 +261,9 @@ function Pipeline.build(db: Sqlite.Handle, options: Alone.Options, refusal?: Pip
   return built, ""
 end
 
---- The stub of each standard-library module of the tree that has a declaration-only one, as the source a build reads in place of
---- the module, under the module's own aliases: the ones `built` was given, or those it makes of what it read of each.
+--- Returns the stub of each standard-library module in the tree that has a declaration-only stub, as a source a build
+--- reads in place of the module under the module's aliases. Uses the stubs given in `built`, or makes them from the
+--- sources `built` read.
 local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   local held = built.stubs
   if held ~= nil then
@@ -264,12 +276,12 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   if next(built.given) == nil then
     for _, source in ipairs(built.index.sources) do
       if built.index.by_module[source.module] == source and judges_stub(source.filename, source.module) then
-        -- Looked up by the hash of the text judged, so a stub is taken only for the very source it was made of.
+        -- Looked up by the hash of the judged text, so a stub is used only for the exact source it was made from.
         local kept = if next(built.stored) ~= nil then built.stored[Hash.hex_sha256(source.text)] else nil end
         if kept ~= nil then
           if kept.pruned then texts[source.module] = kept.text end
         else
-          -- Read apart from the build, so that the tokens of the whole library are not held while a stub is made of each.
+          -- Parsed outside the build so tokens for the whole library are not held while making each stub.
           local read = Driver.parse(source)
           if #read.syntax == 0 then
             local made = Stub.made(read.chunk)
@@ -297,15 +309,16 @@ local function stubs_of(built: Pipeline.Built): {string: Driver.Source}
   return out
 end
 
---- [`stubs_of`], for a test: a stub `built.stored` holds stands in for the one made of the same source.
+--- Returns [`stubs_of`] for tests. A stub in `built.stored` replaces the stub made from the same source.
 function Pipeline.stubs_of(built: Pipeline.Built): {string: Driver.Source}
   return stubs_of(built)
 end
 
---- The stub of the standard-library module `m` is no stub a project's checker could read in its place: why, "" where it is
---- one that types the module as its source does. `result` is the module read from its source in `built`.
+--- Returns an error message if the stub of standard-library module `m` cannot be read by a project's checker in its
+--- place, or "" if the stub types the module as its source does. `result` is the module read from its source in
+--- `built`.
 local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Outcome): string
-  -- The stub is made of what the checker read of the module; a test may give its own ([`Pipeline.over`]).
+  -- The stub is made from what the checker read of the module. A test may supply its own ([`Pipeline.over`]).
   local given = m.stub
   local made: Stub.Made = Stub.made(result.chunk)
   if given ~= nil and next(built.given) ~= nil then
@@ -329,10 +342,10 @@ local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Out
   return ""
 end
 
---- Whether the declarations of the module `result` is of stand: it parsed, it returns what a declaration describes, and no
---- error of its scopes or its declarations lies outside the body of a function. `unheld` is what of its errors its markers
---- do not hold ([`Driver.unheld`]): an error a marker holds is one the module builds with, and leaves its declarations as
---- they stand when it builds.
+--- Returns true if the declarations of `result`'s module stand: the module parsed, returns what a declaration
+--- describes, and has no scope or declaration error outside a function body. `unheld` holds the errors not held by
+--- markers ([`Driver.unheld`]). An error held by a marker is one the module builds with and leaves its declarations
+--- as they stand when it builds.
 local function declarations_stand(result: Driver.Outcome, unheld: Driver.Unheld): boolean
   if result.broken then
     return false
@@ -382,14 +395,15 @@ local function declarations_stand(result: Driver.Outcome, unheld: Driver.Unheld)
   return true
 end
 
---- Whether a module that requires the module `result` is of can be checked against it ([`Pipeline.Built.standing`]): its
---- declarations stand, and no error its markers do not hold lies in a `return`.
+--- Returns true if a module requiring `result`'s module can be checked against it ([`Pipeline.Built.standing`]): its
+--- declarations stand, and no error not held by markers lies in a `return`.
 --
--- TODO: tell an error that leaves the declarations in doubt from one that does not by what the checker compared (a value
--- against a declared result or parameter), once an error carries the declaration it was judged by ([`Driver.Problem`] has
--- the call of a refused argument alone): an error in a body that uses a parameter as another type than it declares, or a
--- field its record does not declare, is mended in the declaration as often, and is not seen here. The refusal of the module
--- checked says it holds of the declarations as written ([`internal.build.importer`]).
+-- TODO: distinguish an error that leaves declarations in doubt from one that does not by what the checker compared (a
+-- value against a declared result or parameter), once an error carries the declaration it was judged by
+-- ([`Driver.Problem`] carries only the call of a refused argument). An error in a body that uses a parameter as a
+-- different type than it declares, or a field its record does not declare, is just as often fixed in the declaration
+-- and is not seen here. The refusal of the checked module states that it holds for the declarations as written
+-- ([`internal.build.importer`]).
 local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): boolean
   if not declarations_stand(result, unheld) then
     return false
@@ -416,10 +430,10 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
   return not doubted
 end
 
---- The breaches of the error-slot discipline in a module `m` that is refused already, with `result` its outcome: what a
---- compile of it would say once the refusals are fixed, so that one run tells both. Only the breaches that rest on typed
---- code are told ([`SyntaxContracts.check`]'s `errors`), and none where the declarations of the module do not stand
---- (the types every rule reads) or the discipline does not hold it.
+--- Returns the error-slot discipline breaches in an already-refused module `m` with outcome `result`. These are the
+--- breaches compiling `m` would report once its refusals are fixed, so one run reports both. Reports only breaches
+--- resting on typed code ([`SyntaxContracts.check`]'s `errors`). Returns an empty list if the module's declarations
+--- do not stand (the types every rule reads) or if the discipline does not apply to `m`.
 local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Driver.Outcome): {Driver.Told}
   if not declarations_stand(result, Driver.unheld(result, built.project ~= true)) or not built.types or
       not Rules.applies(m.kind, m.generated) then
@@ -433,8 +447,8 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
     SyntaxContracts.is_private(built.index, m.file)).problems)
 end
 
---- `line`, a line of text on a source [`internal.build.doctest`] made from a doc, with each place of that source as
---- [`in_the_doc`] tells it. A line that does not begin with the module's file is told as it is.
+--- Returns `line` for a source [`internal.build.doctest`] made from a doc, with each source location mapped as
+--- [`in_the_doc`] reports it. Returns `line` unchanged if it does not begin with the module's file.
 local function line_in_the_doc(m: Module, line: string): string
   local prefix = m.file .. ":"
   if line:sub(1, #prefix) ~= prefix then
@@ -466,9 +480,10 @@ local function line_in_the_doc(m: Module, line: string): string
   return mapped
 end
 
---- `told`, the refusal of a source [`internal.build.doctest`] made from a doc, as lines, each of which names a line of that
---- source, as the doc's own line and column, the places its words name as well, or, for a line of the helpers every doc's
---- source starts with, as those helpers: the source's lines are no line of the doc, and run past its end.
+--- Returns `told` (the refusal of a source [`internal.build.doctest`] made from a doc) as lines, with each source
+--- location and any location named in its text mapped to the doc's own line and column. Lines in the helpers at the
+--- start of every doc's source are reported as those helpers, because the generated source's lines are not lines of
+--- the doc and run past its end.
 local function in_the_doc(m: Module, told: {Driver.Told}): {string}
   if m.generated ~= true or not Doctest.made(m.source) then
     return Driver.texts(told)
@@ -487,10 +502,10 @@ local function in_the_doc(m: Module, told: {Driver.Told}): {string}
   return out
 end
 
---- What is wrong with the main of a program (`cmd/<name>/main.tl`), or "" where nothing is: the program is started by calling
---- what the module returns, so a module that runs its code at the top level and returns nothing is refused at the build, and
---- not by the binary at its first run ("the main module is not a function"). A value that is no function is the checker's
---- (`entry_signature`).
+--- Returns an error message if a program's main module (`cmd/<name>/main.tl`) is invalid, or "" if nothing is wrong.
+--- The program starts by calling what the module returns, so a module that runs at the top level and returns nothing
+--- is refused at build time instead of failing on first run ("the main module is not a function"). A non-function
+--- return value is handled by the checker (`entry_signature`).
 local function main_trouble(m: Module, result: Driver.Outcome): string
   if m.kind ~= "main" or m.path:match("^cmd%.[^.]+%.main$") == nil then
     return ""
@@ -504,23 +519,24 @@ local function main_trouble(m: Module, result: Driver.Outcome): string
     "return the function `function(argv: {string}): integer`"
 end
 
---- The most locals the main chunk of a module's Lua may hold ([`internal.build.main_locals`]) in cosmic's own tree. Lua
---- allows 200, and a file at the limit builds alone but fails once two changes that each add a top-level local are merged,
---- so the limit keeps well clear. The Lua counted is the one without the run-time checks (`facts`).
+--- The maximum number of locals the main chunk of a module's Lua may hold ([`internal.build.main_locals`]) in
+--- cosmic's own tree. Lua allows 200, and a file at the limit builds alone but fails when two changes that each add a
+--- top-level local are merged, so this limit leaves headroom. The count is taken on the Lua without run-time checks
+--- (`facts`).
 local MAIN_LOCALS_LIMIT <const> = 180
 
---- What [`generated_of`] refuses a module for.
+--- The reason [`generated_of`] refuses a module.
 local record Refused
-  --- Whether the compiler refused it: its errors and what they keep the rest from. The report then starts with
-  --- a line that says so.
+  --- True if the compiler refused the module, covering its errors and what they block. When true, the report starts
+  --- with a line saying so.
   compiler: boolean
   told: {Driver.Told}
 end
 
---- What a module that is not refused gives in the place of a refusal.
+--- The empty refusal returned when a module is not refused.
 local UNREFUSED <const>: Refused = { compiler = false, told = {} }
 
---- A refusal of `m` that no problem of the checker is behind: `why`, a line or several.
+--- Returns a refusal of `m` not caused by a checker problem, with `why` as one or more lines.
 local function plainly(m: Module, why: string): Refused
   local told: mut {Driver.Told} = {}
   for line in (why .. "\n"):gmatch("([^\n]*)\n") do
@@ -529,7 +545,7 @@ local function plainly(m: Module, why: string): Refused
   return { compiler = false, told = told }
 end
 
---- `refused`, of `m`, as the build tells it.
+--- Formats `refused` for `m` as the build reports it.
 local function report_of(m: Module, refused: Refused): string
   if refused.compiler then
     return m.file .. ": the compiler refused it\n" .. table.concat(in_the_doc(m, refused.told), "\n")
@@ -537,9 +553,10 @@ local function report_of(m: Module, refused: Refused): string
   return table.concat(Driver.texts(refused.told), "\n")
 end
 
---- [`Pipeline.generate`]'s work. With `kept` the build is one the caller keeps across modules ([`Pipeline.review`]): the
---- calls of [`Shape.record_of`] are resolved already, and the module is checked and not written as bytecode. With `examined`
---- ([`Pipeline.examine`]) the module is read as a compile reads it, and not written as bytecode either.
+--- Implements [`Pipeline.generate`]. When `kept` is true, the caller keeps the build across modules
+--- ([`Pipeline.review`]): calls to [`Shape.record_of`] are already resolved, and the module is checked without
+--- writing bytecode. When `examined` is true ([`Pipeline.examine`]), the module is read as a compile reads it, also
+--- without writing bytecode.
 local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, judged?: boolean, hints?: ErrorRender.Hints,
                             kept?: boolean, examined?: boolean): Plans.Generated?, Refused
   local build = built.build
@@ -551,7 +568,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
     local rest = built.rest
     if rest ~= nil then TreeProgram.lower_required(build, named, rest) end
-    -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, and the module is read again with them.
+    -- Resolve calls to [`Shape.record_of`] in the text the checker reads, and read the module again with them.
     local spliced, spec_trouble = TreeProgram.splice(build, named, m.file)
     if spliced == nil then
       return nil, { compiler = false, told = { spec_trouble } }
@@ -564,14 +581,15 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   end
   local told: mut {Driver.Told} = {}
   local stale: mut {Ceilings.Spot} = {}
-  -- What a broken text is held for is its syntax errors: a pin counts the errors of a translation that does not parse, and
+  -- A broken text is held for its syntax errors: a pin counts the errors of a translation that does not parse, and
   -- there is no syntax tree to write Lua from.
   for _, line in ipairs(build:held(result, built.project ~= true, nil, stale)) do
     told[#told + 1] = line
   end
   if not result.broken then
     if built.project == true then
-      -- No `kept` is given: the check of positions has refused a tree's module that requires a kept one before this.
+      -- `kept` is not passed here: the position check has already refused any tree module that requires a kept
+      -- module.
       for _, line in ipairs(Alone.filed(m.file, result, ProjectRefusals.places(result.chunk, result.scoped))) do
         told[#told + 1] = line
       end
@@ -589,7 +607,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   end
   if #told > 0 then
     if hints ~= nil then
-      -- A line of the checker's own carries what the docs show for it, as [`ErrorRender.lines`] writes it.
+      -- Each line from the checker carries what the docs show for it, formatted as [`ErrorRender.lines`] writes it.
       local pointed: mut {Driver.Told} = {}
       for _, line in ipairs(told) do
         local problem = line.problem
@@ -604,10 +622,10 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
     return nil, { compiler = true, told = told }
   end
-  -- The module that holds the hook the wraps and the parameter checks call is written without them: a checked call in the
-  -- hook would call the hook.
+  -- The module that holds the hook called by wraps and parameter checks is emitted without them, because a checked
+  -- call in the hook would call the hook again.
   if not unwritten then
-    -- Only a build writes the program; a check or a test of a tree reads a main as any module.
+    -- Only a build writes the program. A check or a test of a tree reads a main module like any other module.
     local main_wrong = main_trouble(m, result)
     if main_wrong ~= "" then
       return nil, plainly(m, main_wrong)
@@ -631,7 +649,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
   end
   local references: mut {Receivers.Reference} = {}
-  -- What a compile is held to besides the checker, over the type report of the module.
+  -- Additional checks beyond the checker that read the module's type report.
   local subject = Report.of(build.program, result)
   if subject == nil or not built.types then
     return nil, plainly(m, m.file .. ": the checker kept no type report of it, which the discipline and the record-field uses read")
@@ -689,7 +707,8 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       references[#references + 1] = { module = use.module, member = use.member, line = use.line }
     end
   end
-  -- What the readers took is read: the types of the module are of no use to the next, and a tree of them is the memory of a run.
+  -- All readers are done with this module's types: later modules do not need them, and keeping them across the tree
+  -- takes most of a run's memory.
   result.types = {}
   result.callees = {}
   if unwritten then
@@ -707,7 +726,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, UNREFUSED
 end
 
---- How many modules [`Pipeline.generate`] has written: the first switches the collector.
+--- The number of modules [`Pipeline.generate`] has written. The first switches the collector.
 local record Written
   mut modules: integer
 end
@@ -725,10 +744,11 @@ end
 
 function Pipeline.generate(m: Module, built: Pipeline.Built, facts?: boolean, judged?: boolean,
                            hints?: function(): {Sqlite.Handle}, {boolean}): Plans.Generated?, string
-  -- Between two modules there is the garbage of one and the live data of the build. The generational collector frees the
-  -- garbage of a module as it is made, where the default waits until the heap has doubled, and the memory it frees is not given
-  -- back: the resident set of the run stays near the live data and not near the garbage. The caller writes modules until it is
-  -- done, with no call after the last, so the collector stays in this mode for the rest of the process.
+  -- Between modules, the heap holds one module's garbage and the build's live data. The generational collector frees
+  -- each module's garbage as it is created, whereas the default collector waits until the heap doubles and freed
+  -- memory is not given back. This keeps the run's resident set near the live data rather than the garbage. The
+  -- caller writes modules until done, with no call after the last, so the collector stays in generational mode for
+  -- the rest of the process.
   if written.modules == 0 then
     collectgarbage("generational")
   end
@@ -744,16 +764,16 @@ function Pipeline.generate(m: Module, built: Pipeline.Built, facts?: boolean, ju
   return made, ""
 end
 
---- Retires `m` in `built` where its compile was made elsewhere, in a copy of this process
---- ([`internal.build.compile_fanout`]): whatever the build read of it for a module that requires it is forgotten, as it is of a
---- module written here.
+--- Retires `m` in `built` when `m` was compiled elsewhere in a copy of this process
+--- ([`internal.build.compile_fanout`]). Anything the build read from `m` for a requiring module is forgotten, as it
+--- is for a module written here.
 function Pipeline.took(m: Module, built: Pipeline.Built)
   built.build:retire(m.path)
 end
 
---- Retires every module `built` holds but those its `rest` names: what a copy of the process that compiles some of the
---- tree's modules calls after each, having lowered modules it will never write. The caller sets `rest` before the first
---- compile: without it that compile holds all its module requires at once.
+--- Retires every module `built` holds except those in `built.rest`. A process copy that compiles a subset of the tree
+--- calls this after each module, having lowered modules it will never write. The caller sets `rest` before the first
+--- compile. Without `rest`, that compile holds everything its module requires at once.
 function Pipeline.forget(built: Pipeline.Built)
   local rest = assert(built.rest, "the modules yet to write are set before a compile")
   built.build:retire_all(function(held: Driver.Outcome): boolean
@@ -789,17 +809,18 @@ function Pipeline.examine(m: Module, built: Pipeline.Built, judged?: boolean, hi
   return ""
 end
 
--- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
--- ([`Pipeline.generate`], [`internal.build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy
--- (unless the copy's collector fell back to major collections), which would otherwise collect what the worker loaded
--- at each. Done after the parse, so the parse is old at the fork: a copy's minor collections leave it, and its pages,
--- alone.
+-- Parsing and compiling both switch the collector to generational mode, which collects the whole heap
+-- ([`Pipeline.generate`], [`internal.build.parse_derive`]'s `derive`). Switching once before the fork avoids
+-- switching in each copy (unless a copy's collector falls back to major collections), which would otherwise collect
+-- what the worker loaded in each. Running this after the parse makes the parsed data old before the fork, so a copy's
+-- minor collections leave that data and its pages alone.
 Warm.add(function()
   local carried, _ = CheckerDeclarations.carried()
   if carried ~= nil then
     local globals = TreeProgram.globals(carried.prelude, carried.stdlib)
     local _ = TreeProgram.library_modules(globals)
-    -- A build of no module lowers the globals once, as every build in a copy would ([`lang.driver`]'s bases).
+    -- An empty build lowers the globals once here, as every build in a copy would otherwise do ([`lang.driver`]'s
+    -- bases).
     local index: Driver.Index = { sources = {}, by_module = {} }
     local _ = TreeProgram.build(index, globals, false, nil, Alone.carried()):provides("")
   end

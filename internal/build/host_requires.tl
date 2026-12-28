@@ -1,112 +1,81 @@
---- What a test may require of the host it runs on, as a closed table of
---- names, each with a probe, a class and the text a verdict key holds
---- while the requirement is met: the table [`Test.policy`]'s `requires`
---- names, which the build checks a declaration against (`check`) and the
---- runner asks of the host once a run, before any worker starts.
+--- Probes the closed table of host requirements that [`Test.policy`]'s `requires` can list. Each entry has a probe, a
+--- class and the text stored in a verdict key while the requirement is met. The build checks declarations against
+--- this table (`check`), and the runner probes the host once per run, before any worker starts.
 ---
---- The names, how they are read and refused, and the rules a declaration
---- breaks are [`internal.build.host_names`]'s, which reads nothing of the host; this
+--- [`internal.build.host_names`] defines the names, parsing and declaration rules without reading the host. This
 --- module probes each name:
 ---
---- - `sandbox`: this host can run a worker under a policy (the runner's
----   probe, [`internal.build.test_sandbox_probe`]'s `available`, handed in as
----   [`host_requires.Context`]'s `sandbox`);
---- - `landlock` or `landlock:N`: Landlock, of ABI version N or later
----   ([`confine.landlock_abi`]);
---- - `seccomp`: a child started under `spawn`'s `promises` gets its filter
----   ([`confine.seccomp_available`], which starts one);
---- - `userns`: the kernel's settings allow a user namespace (a sysctl a
----   container or a distribution turns off), and a start that makes one is
----   not refused, as a seccomp filter or a security module may refuse it
----   beyond them ([`confine.userns_available`]);
---- - `nest`: a sandboxed process may build a sandbox of its own: `userns`,
----   and, for a root, CAP_SETUID, CAP_SETGID and CAP_SETFCAP to map the
----   user its child runs as ([`confine.may_map_ids`]). It needs no Landlock:
----   the `nest` promise is for a program no ruleset holds, and a ruleset
----   would refuse the mounts a root of its own is made of;
+--- - `sandbox`: this host can run a worker under a policy (the runner's probe,
+---   [`internal.build.test_sandbox_probe`]'s `available`, passed in as [`host_requires.Context`]'s `sandbox`);
+--- - `landlock` or `landlock:N`: Landlock of ABI version N or later ([`confine.landlock_abi`]);
+--- - `seccomp`: a child started under `spawn`'s `promises` receives its filter ([`confine.seccomp_available`], which
+---   starts one);
+--- - `userns`: kernel settings allow a user namespace (a sysctl that a container or distribution can turn off), and
+---   creating one is not refused: a seccomp filter or security module may refuse it even if the settings allow it
+---   ([`confine.userns_available`]);
+--- - `nest`: a sandboxed process can build a sandbox of its own: `userns`, and for root, CAP_SETUID, CAP_SETGID and
+---   CAP_SETFCAP to map the user its child runs as ([`confine.may_map_ids`]). It does not need Landlock: the `nest`
+---   promise is for a program with no ruleset, and a ruleset would refuse the mounts that build its own root;
 --- - `own_proc`: a sandbox gets a procfs of its own ([`confine.own_proc_given`]);
 --- - `proc`: /proc is mounted;
---- - `portable`: this run is a portable artifact (`runtime_context`
----   "portable-v1", which the runner hands in as `portable`), not a native
----   start or a core with a database;
---- - `relaunch`: this program can start itself again ([`Proc.relaunch`]):
----   a portable artifact, a core run on a database or a host program. A
----   native start, a core run with no artifact, has none to start again
----   ([`Proc.NO_ARTIFACT`]), and the outcome there is `na`; a program that
----   has one and cannot reopen it is a defect, which raises;
---- - `checked`: this core is the checked build (`checked`, which the runner
----   reads from [`internal.cosmic.testing`]'s `configuration`): another
----   core has none of the instruments such a test uses, so it is n/a there;
---- - `all_cores`: the tool carries a core for every release target, which
----   `bin/zig build boot -Dboot-cores=all` gives it and a bare boot does not
----   (a placeholder stands where each other core goes: [`host_only`], which the
----   runner reads from the tool's prefix): only such a tool makes a
----   portable program. What tests one is skipped where it is not, saying
----   so, and a leg that promises `all_cores` fails the run that skips;
---- - `pinned_zig`: a test's worker can start the zig a check of the core's
----   C starts (the runner's probe, handed in as [`Context`]'s
----   [`pinned_zig`], which reads the zig pin and cache this module cannot):
----   where it is not installed a check falls back to bin/zig, which a
----   sandboxed worker cannot start or let fetch;
---- - `root`: a test's worker is root: the run's user is, and its workers run
----   unsandboxed, since a root run that sandboxes them starts each as a user of
----   its own;
---- - `processors`: the run has more than one processor ([`Proc.cpu_count`]),
----   so a copy of the process may be forked ([`internal.build.compile_fanout`]); a test
----   of the copies skips naming it ([`Test.skip`]'s `need`), and a leg that
----   promises it fails such a skip;
---- - `cpu:<feature>[+<feature>...]`: the processor has each feature
----   ([`cosmic.sys`]'s `cpu_features`);
---- - `unix_socket`: this host permits creation of a Unix stream socket,
----   without asserting permission to bind a path or connect to a peer;
---- - `loopback`: this host permits loopback sockets, a TCP listener and
----   a UDP socket bound to 127.0.0.1 ([`confine.loopback_available`]).
----   Only a refusal of permission means absent; any other failure of
----   the probe raises, since it cannot tell. A module declares it by
----   declaring loopback addresses, not by writing the name: the runner
----   derives it ([`internal.build.test_key`]'s `ask_host`). Where this run's
----   workers run sandboxed, each gets a loopback of its own in its own
----   network namespace ([`internal.build.test_sandbox`]), so the requirement is
----   present (`worker`) though the runner process's own namespace has no
----   loopback up, and absent where a filter the workers inherit refuses this process;
---- - `path:<absolute path>`: a file or directory of the host;
---- - `program:<name>`: a program the PATH finds ([`Proc.find`]);
---- - `env:<NAME>`: a worker's environment would hold NAME
----   ([`Context`]'s `getenv`), which `check` holds the module to pass.
----   Without it the outcome is `na`.
+--- - `portable`: this run is a portable artifact (`runtime_context` "portable-v1", which the runner passes in as
+---   `portable`), not a native start or a core with a database;
+--- - `relaunch`: this program can start itself again ([`Proc.relaunch`]): a portable artifact, a core run on a
+---   database, or a host program. A native start (a core run with no artifact) has nothing to start again
+---   ([`Proc.NO_ARTIFACT`]), and the outcome there is `na`. A program that has an artifact and cannot reopen it is a
+---   defect, which raises;
+--- - `checked`: this core is the checked build (`checked`, which the runner reads from [`internal.cosmic.testing`]'s
+---   `configuration`). Other cores lack the instruments such a test uses, so the outcome is n/a there;
+--- - `all_cores`: the tool carries a core for every release target, which `bin/zig build boot -Dboot-cores=all`
+---   produces and a bare boot does not (a placeholder stands in for each other core: [`host_only`], which the runner
+---   reads from the tool's prefix). Only such a tool makes a portable program. A test for a portable program skips if
+---   `all_cores` is absent, saying so, and a leg that promises `all_cores` fails a run that skips;
+--- - `pinned_zig`: a test's worker can start the zig used to check the core's C code (the runner's probe, passed in
+---   as [`Context`]'s [`pinned_zig`], which reads the zig pin and cache that this module cannot). If it is not
+---   installed, a check falls back to bin/zig, which a sandboxed worker cannot start or allow to fetch;
+--- - `root`: a test's worker runs as root: the run's user is root, and its workers run unsandboxed, because a root
+---   run that sandboxes workers starts each as its own user;
+--- - `processors`: the run has more than one processor ([`Proc.cpu_count`]), so a copy of the process can be forked
+---   ([`internal.build.compile_fanout`]). A test of the copies skips by naming it ([`Test.skip`]'s `need`), and a leg
+---   that promises it fails such a skip;
+--- - `cpu:<feature>[+<feature>...]`: the processor has each feature ([`cosmic.sys`]'s `cpu_features`);
+--- - `unix_socket`: this host permits creating a Unix stream socket, without asserting permission to bind a path or
+---   connect to a peer;
+--- - `loopback`: this host permits loopback sockets, a TCP listener and a UDP socket bound to 127.0.0.1
+---   ([`confine.loopback_available`]). Only a permission refusal means absent; any other probe failure raises,
+---   because the probe cannot tell. A module declares this by declaring loopback addresses, not by writing the name:
+---   the runner derives it ([`internal.build.test_key`]'s `ask_host`). When this run's workers run sandboxed, each
+---   gets its own loopback in its own network namespace ([`internal.build.test_sandbox`]), so the requirement is
+---   present (`worker`) even if the runner process's own namespace has no loopback up, and absent if a filter
+---   inherited by the workers refuses this process;
+--- - `path:<absolute path>`: a file or directory on the host;
+--- - `program:<name>`: a program found on PATH ([`Proc.find`]);
+--- - `env:<NAME>`: a worker's environment holds NAME ([`Context`]'s `getenv`), which `check` requires the module to
+---   pass. Without it, the outcome is `na`.
 ---
---- Every probe runs in the process that asks (the runner's), not in a
---- worker: `path:` and `program:` use its filesystem, which a
---- sandboxed worker may not see the same, and `program:` the PATH a
---- worker has ([`Context`]'s `path`), and `nest` and `userns` say what
---- that process may do, where a worker held by a Landlock ruleset and no
---- `nest` promise is refused the mounts a root of its own is made of.
+--- Every probe runs in the calling process (the runner's), not in a worker. `path:` and `program:` use the runner's
+--- filesystem, which a sandboxed worker may see differently. `program:` searches the worker's PATH ([`Context`]'s
+--- `path`). `nest` and `userns` report what the runner's process may do. A worker confined by a Landlock ruleset with
+--- no `nest` promise is refused the mounts needed for its own root.
 
---- A name's class ([`internal.build.host_names`]) says what an absence means: where
---- a `platform` requirement is one the platform never has, the outcome is
---- `na`; otherwise `skipped`. Whether a platform has a requirement at all
---- is the platform's own to say ([`confine.sandbox_platform`], which is
---- Linux's), never a probe's; whether a run has an `env:` variable is
---- what its workers' environment holds.
+--- A name's class ([`internal.build.host_names`]) determines what an absence means. If the platform never has a
+--- `platform` requirement, the outcome is `na`; otherwise it is `skipped`. The platform itself declares whether it
+--- has a requirement ([`confine.sandbox_platform`] for Linux), never a probe. Whether a run has an `env:` variable
+--- depends on its workers' environment.
 ---
---- A CI leg's run (`COSMIC_TEST_LEG`), and a held one (`COSMIC_TEST_SANDBOX=1`,
---- `COSMIC_CI_REQUIRE_SANDBOX=1`), fails a module for an absence only of a
---- requirement its leg promises (COSMIC_TEST_PROMISES, which internal/ci/capabilities.tl
---- lists per leg and [`internal.build.host_names`]'s `promised` reads): a test that
---- finds `jq` missing returned without a skip before, so failing each
---- `program:` or `path:` absence would fail hosts that never promised the
---- tool. What a held run holds beyond the promises is the sandbox, as it
---- always did.
---- Each probe runs once per [`host_requires.Host`], in the process that
---- asks (the runner's, never a test's), and a probe that cannot tell raises
---- rather than say present or absent, since a wrong "present" would run
---- a test that fails for the host and a wrong "absent" would pass one that
---- checked nothing.
+--- A CI leg run (`COSMIC_TEST_LEG`) or a held run (`COSMIC_TEST_SANDBOX=1`, `COSMIC_CI_REQUIRE_SANDBOX=1`) fails a
+--- module for a missing requirement only if its leg promises that requirement. COSMIC_TEST_PROMISES carries those
+--- promises; internal/ci/capabilities.tl lists them per leg and `promised` in [`internal.build.host_names`] reads
+--- them. Failing every `program:` or `path:` absence would fail hosts that never promised a tool such as `jq`. Beyond
+--- those promises, a held run also requires the sandbox.
 ---
---- It is a harness module (internal/build/harness_epoch.tl): the runner reads it
---- before any worker starts and its results are part of a verdict's key, so
---- it reaches the host through the raw bindings and the libraries `library`
---- names, and takes what it calls of them as locals when it loads.
+--- Each probe runs once per [`host_requires.Host`], in the requesting process (the runner, never a test). A probe
+--- that cannot determine the result raises instead of reporting present or absent, because a wrong "present" would
+--- run a test that fails for the host and a wrong "absent" would pass a test that checked nothing.
+---
+--- This is a harness module (internal/build/harness_epoch.tl). The runner reads it before any worker starts, and its
+--- results are part of a verdict's key. It reaches the host through the raw bindings and the libraries `library`
+--- lists, and binds what it calls from them as locals when it loads.
 
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -129,7 +98,7 @@ local hex_sha256 = digest.hex_sha256
 local system_paths = confine.system_paths
 
 local record host_requires
-  --- What a probe found of one requirement.
+  --- The outcome of probing one requirement.
   enum Kind
     "present"
     "na"
@@ -137,8 +106,8 @@ local record host_requires
     "refused"
   end
 
-  --- The outcome a probe returns: whether present, and what a key holds or
-  --- why not.
+  --- The result a probe returns: whether the requirement is present, and either the key text or the reason it is
+  --- absent.
   record Found
     present: boolean
     text: string
@@ -146,12 +115,10 @@ local record host_requires
 
   --- A requirement's table entry.
   record Entry
-    --- Of a `platform` entry, whether this platform ever has it, where the
-    --- result is no probe's but the platform's own; the outcome is `na`
-    --- where it does not.
-    --- It is handed the host and the argument ("" for none).
+    --- For a `platform` entry, reports whether this platform ever has the requirement, decided by the platform rather
+    --- than a probe. If it returns false, the outcome is `na`. Called with the host and the argument ("" if none).
     platform_has?: function(host: host_requires.Host, argument: string): boolean
-    --- The probe, handed its argument ("" for none) and the host.
+    --- The probe function, called with its argument ("" if none) and the host.
     probe: function(argument: string, host: host_requires.Host): Found
   end
 
@@ -159,115 +126,100 @@ local record host_requires
   record Answer
     --- The requirement as written.
     name: string
-    --- Its class; "host" for a refused name, which no platform decides.
+    --- The requirement's class, or "host" for a refused name, which no platform decides.
     class: host_names.Class
     kind: Kind
-    --- Where `present`, what a verdict key holds of it (the Landlock ABI
-    --- the kernel gives, a program's digest, ...); "" otherwise.
+    --- The value recorded in a verdict key if `present` (such as the kernel's Landlock ABI or a program's digest); ""
+    --- otherwise.
     key: string
-    --- Where not `present`, why: what the probe found, or the rule a
-    --- refused name breaks; "" where `present`.
+    --- The reason if not `present`: what the probe found, or the rule a refused name breaks; "" if `present`.
     why: string
   end
 
-  --- What reading a file came to.
+  --- The result of reading a file.
   record Read
-    --- Its bytes, where `why` is "".
+    --- The file's bytes when `why` is "".
     data: string
-    --- Why it could not be read, "" where it was.
+    --- The reason the file could not be read, or "" if it was read.
     why: string
-    --- Whether it failed for there being no such file, which is the
-    --- setting's absence, not a defect.
+    --- True if reading failed because the file does not exist, which indicates the setting is absent, not a defect.
     missing: boolean
   end
 
-  --- What the runner's probe of the sandbox found, in the shape of
-  --- [`internal.build.test_sandbox_probe`]'s [`Answer`], which this module cannot name
-  --- (the analyzer reads this module, and that one reads the analyzer).
+  --- The result of the runner's sandbox probe. It has the shape of [`internal.build.test_sandbox_probe`]'s
+  --- [`Answer`], which this module cannot name because the analyzer reads this module and that module reads the
+  --- analyzer.
   record Sandbox
     ok: boolean
-    --- Why not, "" where it can.
+    --- The reason the sandbox is unavailable, or "" when `ok` is true.
     why: string
-    --- Whether the failure is a defect, no limit of the host.
+    --- True if the failure is a defect rather than a limit of the host.
     broken: boolean
   end
 
-  --- What the caller hands in that the table cannot probe itself.
+  --- Inputs supplied by the caller that the table cannot probe itself.
   record Context
-    --- A stand-in for the Unix stream socket creation probe; nil asks the host.
+    --- A stand-in for the Unix stream socket creation probe. If nil, probes the host.
     unix_socket?: function(): boolean, string
-    --- A stand-in for the loopback probe ([`confine.loopback_available`]),
-    --- handed whether workers have a loopback of their own; nil asks the host.
+    --- A stand-in for the loopback probe ([`confine.loopback_available`]), called with whether workers have their own
+    --- loopback. If nil, probes the host.
     loopback?: function(own_namespace: boolean): boolean, string
-    --- A stand-in for the seccomp probe ([`confine.seccomp_available`]);
-    --- nil asks the host.
+    --- A stand-in for the seccomp probe ([`confine.seccomp_available`]). If nil, probes the host.
     seccomp?: function(): boolean, string
-    --- A stand-in for the processor's features ([`cosmic.sys`]'s
-    --- `cpu_features`), which `cpu:` reads; nil asks the processor.
+    --- A stand-in for the processor features ([`cosmic.sys`]'s `cpu_features`), read by `cpu:`. If nil, queries the
+    --- processor.
     cpu_features?: function(): {string}
-    --- How many processors the run has, which `processors` reads; nil asks
-    --- [`Proc.cpu_count`].
+    --- A stand-in for the run's processor count, read by `processors`. Defaults to [`Proc.cpu_count`].
     cpu_count?: function(): integer
-    --- Whether this run's workers run sandboxed, each with a loopback of
-    --- its own in its own network namespace: then `loopback` is present
-    --- (`worker`) though this process's namespace may have none up, as a
-    --- sandboxed runner's, and absent where this process is refused the
-    --- sockets. Such a worker is never root, so `root` is absent.
+    --- Whether this run's workers run sandboxed, each with its own loopback in its own network namespace. When true,
+    --- `loopback` is present (`worker`) even if this process's namespace has no loopback up (such as a sandboxed
+    --- runner's), and absent if this process is refused the sockets. A sandboxed worker is never root, so `root` is
+    --- absent.
     sandboxed_workers?: boolean
-    --- Whether a worker can run sandboxed here: the runner's own
-    --- [`internal.build.test_sandbox_probe`]'s `available` result. Without it `sandbox` is
-    --- refused, since no cheaper probe tells the same.
+    --- Reports whether a worker can run sandboxed here, using the runner's [`internal.build.test_sandbox_probe`]'s
+    --- `available` result. If nil, `sandbox` is refused because no cheaper probe gives the same answer.
     sandbox?: function(): host_requires.Sandbox
-    --- Whether this run is a portable artifact, which the runner reads from
-    --- the program's `runtime_context` ("portable-v1", as its launcher key
-    --- does): this module cannot read the store, which the harness would
-    --- carry with it. Nil is a native start.
+    --- Whether this run is a portable artifact, read by the runner from the program's `runtime_context`
+    --- ("portable-v1", as its launcher key does). This module cannot read the store because the harness would carry
+    --- it. Nil means a native start.
     portable?: boolean
-    --- How this program would start itself again, which `relaunch` asks;
-    --- [`Proc.relaunch`] by default. A test stands in for it.
+    --- How this program restarts itself, called by `relaunch`. Defaults to [`Proc.relaunch`]; tests may supply a
+    --- stand-in.
     relaunch?: function(): (Proc.Relaunch) | (nil, Failure)
-    --- Whether this core is the checked build, which the runner reads from
-    --- `configuration` ("sanitized"); nil is no.
+    --- Whether this core is the checked build, read by the runner from `configuration` ("sanitized"). Defaults to
+    --- false.
     checked?: boolean
-    --- Whether the tool carries no core for some target, as a boot without
-    --- `-Dboot-cores=all` leaves it, or no portable prefix at all: asked only
-    --- of a module that requires `all_cores`, since finding out reads the
-    --- whole prefix, which this module cannot reach. Nil is a tool of every
-    --- core.
+    --- Reports whether the tool lacks a core for some target (such as a boot without `-Dboot-cores=all`) or has no
+    --- portable prefix at all. Called only for a module that requires `all_cores`, because checking reads the whole
+    --- prefix, which this module cannot reach. If nil, the tool is assumed to carry every core.
     host_only?: function(): boolean
-    --- What a check of the core's C would start for zig, where a worker can
-    --- start it: the text a key holds of it, or nil and why not
-    --- ([`pinned_zig`]). Without it [`pinned_zig`] raises, since a wrong
-    --- "present" fails every check it runs.
+    --- Returns the verdict key text for the zig binary used to check the core's C if a worker can start it, or nil
+    --- and the reason if not ([`pinned_zig`]). If nil, [`pinned_zig`] raises because a false "present" fails every
+    --- check it runs.
     pinned_zig?: function(): string?, string
-    --- Whether the platform is Linux, which is the platform's own to say
-    --- ([`confine.sandbox_platform`]) where nil. A test of the runner
-    --- sets it false to make every Linux requirement not applicable on a
-    --- host that has them; `os:` then reads the host as none of
-    --- [`host_names`]'s systems, so every `os:` is not applicable too.
+    --- Whether the platform is Linux. Defaults to [`confine.sandbox_platform`]. A runner test sets this to false to
+    --- make every Linux requirement not applicable on a host that has them; `os:` then matches none of
+    --- [`host_names`]'s systems, making every `os:` requirement not applicable as well.
     linux?: boolean
-    --- The paths a worker with the profile "system" is given, which a
-    --- `program:` must be under; [`confine.system_paths`] by default.
+    --- The paths granted to a worker with the "system" profile, which a `program:` must be under. Defaults to
+    --- [`confine.system_paths`].
     system?: {string}
-    --- The search list `program:` looks in; PATH by default
-    --- ([`Proc.find`]). A run whose workers are sandboxed gives theirs
-    --- ([`internal.build.test_sandbox`]'s `path`), which is not the runner's.
+    --- The search path that `program:` looks in. Defaults to PATH ([`Proc.find`]). A run with sandboxed workers
+    --- passes their search path ([`internal.build.test_sandbox`]'s `path`), which differs from the runner's.
     path?: string
-    --- Reads a variable of a worker's environment for `env:`: the
-    --- runner's view of it ([`internal.build.test_key`]'s `worker_view`), which
-    --- leaves out what no worker is given; [`cosmic.sys`]'s `getenv` by
-    --- default.
+    --- Reads an environment variable from a worker's environment for `env:`. The runner passes its view of the worker
+    --- environment ([`internal.build.test_key`]'s `worker_view`), which omits variables not given to workers.
+    --- Defaults to [`cosmic.sys`]'s `getenv`.
     getenv?: function(name: string): string?
-    --- Reads a file for the settings `userns` and `nest` read, which a
-    --- test stands in for.
+    --- Reads a file for the settings checked by `userns` and `nest`. Tests may supply a stand-in.
     read?: function(path: string): host_requires.Read
-    --- A stand-in for the start `userns` makes where the settings allow
-    --- one ([`confine.userns_available`]); nil starts one, unless `read`
-    --- stands in for the settings, whose host is no real one to start in.
+    --- A stand-in for the user namespace start that `userns` performs when the settings allow it
+    --- ([`confine.userns_available`]). If nil, starts a real user namespace, unless `read` is set to stand in for the
+    --- settings (in which case the host is synthetic).
     userns_start?: function(): boolean, string
   end
 
-  --- The probes of one run: each requirement is asked of the host once.
+  --- Cached probe results for one run: each requirement is probed on the host once.
   record Host
     context: Context
     found: mut {string:host_requires.Answer}
@@ -275,16 +227,15 @@ local record host_requires
 
 end
 
---- Whether this platform is Linux, which has every platform requirement
---- but a portable artifact.
+--- Returns true if this platform is Linux, which has every platform requirement except a portable artifact.
 local function linux(host: host_requires.Host): boolean
   local stood_in = host.context.linux
   if stood_in ~= nil then return stood_in end
   return sandbox_platform()
 end
 
---- The name `os:` gives this host's operating system ([`host_names`]'s `systems`), "" for one it names none of.
---- Under the context's `linux` stand-in, "linux" where it is true and "" where false.
+--- Returns the `os:` name for this host's operating system ([`host_names`]'s `systems`), or "" if it matches none.
+--- Under the context's `linux` stand-in, returns "linux" when true and "" when false.
 local function system(host: host_requires.Host): string
   local stood_in = host.context.linux
   if stood_in ~= nil then return if stood_in then "linux" else "" end end
@@ -299,8 +250,7 @@ end
 local type Found = host_requires.Found
 local type Entry = host_requires.Entry
 
---- Whether `path` is there; raises where the host cannot say, as for a
---- directory it may not search.
+--- Returns true if `path` exists. Raises if the host cannot inspect it, such as inside a directory it cannot search.
 local function there(path: string): boolean
   local found, trouble = status(path)
   if found == nil then
@@ -309,7 +259,7 @@ local function there(path: string): boolean
   return found.exists
 end
 
---- Whether `path` is a directory, which it must be there to be.
+--- Returns true if `path` exists and is a directory.
 local function directory(path: string): boolean
   local found, trouble = status(path)
   if found == nil then
@@ -326,27 +276,24 @@ local function absent(why: string): Found
   return { present = false, text = why }
 end
 
---- The most bytes of a file a probe reads, which a key's digest or a
---- setting never needs more than.
+--- The maximum number of bytes a probe reads from a file. A key's digest or a setting never needs more.
 local MOST_BYTES <const> = 64 << 20
 
---- What opening a path once found.
+--- The result of opening a path once.
 local record Opened
-  --- What it is, as fstat of the open descriptor says ("file", "dir",
-  --- "fifo", ...); "" where it could not be opened.
+  --- The file type reported by fstat on the open descriptor ("file", "dir", "fifo", ...), or "" if the path could not
+  --- be opened.
   mut kind: string
-  --- Its bytes where it is a regular file within `MOST_BYTES`.
+  --- The file's bytes if it is a regular file within `MOST_BYTES`.
   mut data: string
-  --- Why there is none, "" where there is; and the errno of a failed open.
+  --- The reason no data was read, or "" on success; and the errno of a failed open.
   mut why: string
   mut errno: integer
 end
 
---- Opens `path` once, without waiting (a FIFO with no writer would
---- block an open without O_NONBLOCK), asks the descriptor what it is, and,
---- for a regular file, reads it from that descriptor: a path swapped
---- for a FIFO between a check and a read cannot hang it. A file larger
---- than `MOST_BYTES` is no regular file a key can hold.
+--- Opens `path` once with O_NONBLOCK so a FIFO with no writer cannot block, checks the descriptor's type, and reads
+--- from that descriptor if it is a regular file. Swapping `path` for a FIFO between the check and the read cannot
+--- hang the probe. A file larger than `MOST_BYTES` is too large for a verdict key to hold.
 local function slurp(path: string): Opened
   local fd, trouble, errno = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
   if fd == nil then
@@ -386,9 +333,8 @@ local function slurp(path: string): Opened
   return opened
 end
 
---- `path`'s bytes, or nil and the rule a file that is no regular one or too
---- large breaks; raises where it cannot be opened or read, since a key that
---- could not hold the file would stand on whatever it held.
+--- Returns the bytes of `path`, or nil and the reason if it is not a regular file or is too large. Raises if `path`
+--- cannot be opened or read, because a key that could not hold the file would depend on whatever it held.
 local function bytes_of(path: string): string?, string
   local opened = slurp(path)
   if opened.kind == "" then error("host_requires: " .. opened.why, 0) end
@@ -396,8 +342,8 @@ local function bytes_of(path: string): string?, string
   return opened.data, ""
 end
 
---- The reading a probe of a setting does: the context's, else a regular
---- file's.
+--- Returns the reader function for setting probes: `host.context.read` if set, otherwise a reader that opens a
+--- regular file.
 local function reader(host: host_requires.Host): function(string): host_requires.Read
   return host.context.read or function(path: string): host_requires.Read
     local opened = slurp(path)
@@ -406,9 +352,8 @@ local function reader(host: host_requires.Host): function(string): host_requires
   end
 end
 
---- The sysctl at `path` as a number, or nil where the host has none: the read
---- says that there is no such file. Any other failure, or text that is
---- no number, raises: neither is the setting's absence.
+--- Returns the sysctl value at `path` as an integer, or nil if the file does not exist. Any other read failure or
+--- non-numeric text raises, because neither means the setting is absent.
 local function sysctl(host: host_requires.Host, path: string): integer?
   local read = reader(host)(path)
   if read.why ~= "" then
@@ -424,8 +369,8 @@ end
 --- security module's restriction (`CapEff` in /proc/self/status).
 local CAP_SYS_ADMIN <const> = 21
 
---- Whether this process holds CAP_SYS_ADMIN in effect; raises where
---- /proc/self/status says no `CapEff`, since nothing else tells.
+--- Returns true if this process has CAP_SYS_ADMIN in its effective capabilities. Raises if /proc/self/status has no
+--- `CapEff`, because nothing else reports it.
 local function admin(host: host_requires.Host): boolean
   local read = reader(host)("/proc/self/status")
   if read.why ~= "" then
@@ -437,24 +382,23 @@ local function admin(host: host_requires.Host): boolean
   return (bits & (1 << CAP_SYS_ADMIN)) ~= 0
 end
 
---- Whether this process gets a user namespace: the kernel's settings allow
---- one -- a limit above 0 and, unless it holds CAP_SYS_ADMIN, neither of
---- the switches a distribution or a container adds turned against it --
---- and a start that makes one is not refused ([`confine.userns_available`]).
---- Which switches bind is the capability's, not the user's: a root that has
---- given the capability up (a container's) is bound by them as any user is.
---- The settings say what the kernel is told, not what a seccomp filter or a
---- security module then refuses, and CapEff is the process's capabilities
---- in its own user namespace, which the initial namespace's checks may
---- still refuse: the start tells, once for each name that asks (`userns`,
---- `nest`), and only where the settings allow one, whose refusals are
---- reported first, since they name the setting to change.
---- What a key holds is "allowed", not the limit, which differs by host
---- and would split a verdict across hosts that all allow one.
+--- Probes whether this process can create a user namespace. The kernel settings must allow one (a limit above 0 and,
+--- unless the process holds CAP_SYS_ADMIN, neither of the distribution or container switches set against it), and
+--- starting one must not be refused ([`confine.userns_available`]).
+---
+--- Whether the switches apply depends on CAP_SYS_ADMIN, not the user: a root process that has dropped the capability
+--- (such as in a container) is bound by them like any other user. The settings show only what the kernel is
+--- configured for, not what a seccomp filter or security module may refuse. Also, CapEff reflects capabilities in
+--- this process's own user namespace, which checks in the initial namespace may still refuse. The start probe gives
+--- the final answer, once for each name that asks (`userns`, `nest`), and only when the settings allow one. Setting
+--- refusals are reported first because they name the setting to change.
+---
+--- The verdict key holds "allowed" rather than the limit, which differs by host and would split verdicts across hosts
+--- that all allow user namespaces.
 local function userns_allowed(host: host_requires.Host): Found
   local limit = sysctl(host, "/proc/sys/user/max_user_namespaces")
   if limit == nil then
-    -- A kernel with no such file has none built in, or a /proc that hides it.
+    -- If this file is missing, either the kernel has no user namespaces built in or /proc hides it.
     if not there("/proc/self") then
       return absent("/proc is not mounted, so no setting can be read")
     end
@@ -478,13 +422,11 @@ local function userns_allowed(host: host_requires.Host): Found
   return present("allowed")
 end
 
---- What a program keys by: the digest of its own bytes, read once, and
---- for a script that of its interpreter beside it (the first word of its
---- `#!` line) and, where that is `env`, of the program `env` runs (its
---- options and NAME=value words skipped). The shared libraries and data files a
---- binary loads are not keyed, so a library changed under an unchanged
---- program moves no key. Nil and the rule where the file is no regular
---- one or too large.
+--- Returns the key for the program at `path`: the digest of its bytes, read once. For a script, the key also includes
+--- the digest of its interpreter (the first word of its `#!` line), and if that interpreter is `env`, the digest of
+--- the program `env` runs (skipping its options and NAME=value words). Shared libraries and data files that a binary
+--- loads are not keyed, so changing a library under an unchanged program does not change the key. Returns nil and the
+--- rule if the file is not a regular file or is too large.
 local function program_key(path: string, search: string?): string?, string
   local data, why = bytes_of(path)
   if data == nil then return nil, why end
@@ -495,7 +437,7 @@ local function program_key(path: string, search: string?): string?, string
   for word in line:gmatch("%S+") do
     words[#words + 1] = word
   end
-  --- The digest of the file at `named`, as an interpreter's, or a marker where it cannot be keyed.
+  --- Returns the interpreter digest for the file at `named`, or a marker if it cannot be keyed.
   local function interpreter_digest(named: string?): string
     if named == nil then return "absent" end
     local opened = slurp(named)
@@ -523,14 +465,11 @@ local function program_key(path: string, search: string?): string?, string
   return key, ""
 end
 
---- What `path` is keyed by, following links: a regular file by its digest, a
---- directory as "dir", /proc and /sys (by the path with its links
---- resolved) as "present", whose files change as they are read. Nil and the
---- rule where it is a device, a FIFO, a socket or a file too large. The
---- prefix classifies only those two: a procfs or other virtual filesystem
---- mounted elsewhere is caught by the regular-file check and the size cap,
---- which a file that never ends or changes as it is read breaks, not by
---- where it is.
+--- Returns the key for `path`, following links: its digest for a regular file, "dir" for a directory, and "present"
+--- for /proc and /sys (checked after resolving links), whose files change as they are read. Returns nil and the rule
+--- if `path` is a device, a FIFO, a socket or a file that is too large. The prefix check classifies only /proc and
+--- /sys. A procfs or other virtual filesystem mounted elsewhere is caught by the regular-file check and the size cap
+--- (which a file that never ends or changes as it is read breaks), not by its path.
 local function file_key(path: string): string?, string
   local real, trouble = realpath(path)
   if real == nil then error("host_requires: " .. tostring(trouble), 0) end
@@ -544,7 +483,7 @@ local function file_key(path: string): string?, string
   return "sha256:" .. hex_sha256(opened.data), ""
 end
 
---- Whether `path` is under a path of the "system" profile a worker is given.
+--- Returns true if `path` is under a "system" profile path given to a worker.
 local function given(path: string, host: host_requires.Host): boolean
   for _, root in ipairs(host.context.system or system_paths) do
     if path == root or path:sub(1, #root + 1) == root .. "/" then return true end
@@ -576,7 +515,7 @@ local table_of: {string:Entry} = {
       end
       local answer = ask()
       if answer.broken then
-        -- A defect, no limit of the host: the run fails, as the runner's own probe's does.
+        -- A defect, not a limit of the host: the run fails, as it does for a defect in the runner's own probe.
         error("host_requires: the sandbox probe failed: " .. answer.why, 0)
       end
       if answer.ok then return present("worker") end
@@ -630,8 +569,8 @@ local table_of: {string:Entry} = {
     return host.context.portable == true
   end,
     probe = function(_: string, _: host_requires.Host): Found
-      -- Only a portable artifact gets here ([`platform_has`]), so what it cannot
-      -- reopen to start again is a defect, never an absence.
+      -- Only a portable artifact reaches this probe ([`platform_has`]), so failing to reopen it to start again is a
+      -- defect, not an absence.
       local found, trouble = relaunch()
       if found == nil then
         error("host_requires: a portable artifact cannot start again: " .. tostring(trouble), 0)
@@ -639,8 +578,8 @@ local table_of: {string:Entry} = {
       return present("artifact")
     end },
   relaunch = { platform_has = function(host: host_requires.Host): boolean
-    -- A native start never has a program to start again; what has one and
-    -- fails to reopen it gets to the probe, which raises.
+    -- A native start never has a program to start again. A start that has a program to start again and fails to
+    -- reopen it reaches the probe, which raises.
     local found, trouble = (host.context.relaunch or relaunch)()
     return found ~= nil or trouble.errno ~= sys.ENOSYS
   end,
@@ -708,8 +647,8 @@ local table_of: {string:Entry} = {
     end },
   path = {
     probe = function(argument: string, _: host_requires.Host): Found
-      -- The worker sees the path only where its module grants it: `check`
-      -- refuses a `path:` with no `host` grant of it.
+      -- The worker sees the path only if its module grants it: `check` refuses a `path:` without a `host` grant for
+      -- it.
       if not there(argument) then return absent(argument .. " does not exist") end
       local key, rule = file_key(argument)
       if key == nil then return absent(rule) end
@@ -729,9 +668,9 @@ local table_of: {string:Entry} = {
       -- PATH: `check` refuses a `program:` without both.
       local resolved, why = find_program(argument, host.context.path)
       if resolved == nil then return absent(tostring(why)) end
-      -- A worker with the profile "system" sees only the system's paths
-      -- ([`confine.system_paths`]): a program found elsewhere on PATH is one
-      -- it cannot run, so it is absent for the test, whatever the runner finds.
+      -- A worker with the profile "system" sees only the system paths ([`confine.system_paths`]). The worker cannot
+      -- run a program found elsewhere on PATH, so that program is absent for the test regardless of what the runner
+      -- finds.
       local real, trouble = realpath(resolved)
       if real == nil then error("host_requires: " .. tostring(trouble), 0) end
       if not (given(resolved, host) and given(real, host)) then
@@ -745,18 +684,15 @@ local table_of: {string:Entry} = {
     end },
 }
 
---- A fresh set of probes for one run: `context` hands in what the table
---- cannot probe itself.
+--- Returns a fresh set of probes for one run. `context` supplies what the table cannot probe itself.
 function host_requires.new(context?: host_requires.Context): host_requires.Host
   return { context = context or {}, found = {} }
 end
 
---- The outcome of each of `names`, in order. A refused name gets
---- `refused` with the rule it breaks, whatever the host; a requirement of
---- the `platform` class a platform never has gets `na` without a probe;
---- any other asks its probe, once per `host`, and gets `present` with
---- its key text, or `skipped`. Raises where a probe cannot tell.
---- `entries` is the table to read in place of the real one, for a test.
+--- Returns the outcome of each name in `names`, in order. A refused name gets `refused` with the rule it breaks,
+--- whatever the host. A requirement of the `platform` class that a platform never has gets `na` without a probe. Any
+--- other name asks its probe once per `host` and gets `present` with its key text, or `skipped`. Raises if a probe
+--- cannot tell. `entries` is the table to read in place of the real table, for a test.
 function host_requires.answer(host: host_requires.Host, names: {string},
                               entries?: {string: host_requires.Entry}): {host_requires.Answer}
   local out: mut {host_requires.Answer} = {}

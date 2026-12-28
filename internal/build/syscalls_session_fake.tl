@@ -1,12 +1,12 @@
---- The fake of core/syscalls_session_test.tl, a [`cosmic.fake`] main a
---- confined child runs. Its first argument names the case.
+--- The fake for core/syscalls_session_test.tl, a [`cosmic.fake`] main that a confined child runs. Its first argument
+--- names the case.
 
 local Steps = require("cosmic.fake.steps")
 
---- Each case, handed the words past its name.
+--- Cases by name. Each receives the arguments after its name.
 local cases: {string:function({string}): integer} = {
-  -- Renices its init's autogroup and says whether that held, waits, then
-  -- renices its own and shows it.
+  -- Tries to renice init's autogroup and prints whether that succeeded, waits, then renices its own autogroup and
+  -- prints it.
   autogroup = function(_: {string}): integer
     local init = Steps.attempt(function(): integer?
       return Steps.append("/proc/1/autogroup", "19")

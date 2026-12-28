@@ -1,5 +1,5 @@
---- A small project as the tests of the resolvers build one ([`lang.syntax_shape_specs`],
---- [`lang.syntax_protobuf_specs`]). Test support.
+--- Builds a small project for the resolver tests ([`lang.syntax_shape_specs`], [`lang.syntax_protobuf_specs`]). Test
+--- support.
 local Driver = require("lang.driver")
 local ErrorRender = require("lang.error_render")
 local type RecordCalls = require("lang.syntax_record_calls")
@@ -9,8 +9,8 @@ local Programs = require("lang.check_programs")
 local record syntax_resolver_fixture
 end
 
---- A build of the project `files` (name to text). `standard` holds the modules of the standard library the project
---- names, by text: they are lowered for their types and never checked.
+--- Returns a build of the project `files` (name to text). `standard` maps the standard-library modules the project
+--- names to their text. Those modules are lowered for their types and never checked.
 function syntax_resolver_fixture.build_of(files: {string: string}, standard: {string: string}): Driver.Build
   local entries: mut {{string}} = {}
   for name, text in pairs(files) do
@@ -32,7 +32,7 @@ function syntax_resolver_fixture.build_of(files: {string: string}, standard: {st
   return build
 end
 
---- The refusal of `found`, of the module `main.tl`, as the build prints it: "" where nothing was refused.
+--- Returns the refusal of `found` for `main.tl` as the build prints it, or "" if nothing was refused.
 function syntax_resolver_fixture.said(found: RecordCalls.Found): string
   local refusal = found.refusal
   return if refusal ~= nil then ErrorRender.line("main.tl", refusal) else "" end

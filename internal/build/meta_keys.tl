@@ -1,45 +1,36 @@
---- The `meta` rows of a program's carried database, and of a projection
---- (`o/cosmic.db`), that a key of a test leaves out
---- ([`internal.build.declared_key`]), each with every module that reads it
---- by its quoted name and why none of those reads can turn a verdict. A
---- row not named here is held: a key of a test that runs the program, or
---- declares the projection, holds it. The tree check "left-out meta
---- readers" ([`internal.build.tree_checks.readers`]' `left_out_readers`)
---- refuses a module that quotes a row's name and is not among its
---- `readers`, and a reader that no longer quotes it, so a new reader is
---- argued here before a verdict can turn on it.
+--- Lists the `meta` rows of a program's carried database and of a projection (`o/cosmic.db`) that a test key leaves
+--- out ([`internal.build.declared_key`]). Each entry lists every module that reads the row by its quoted name and
+--- explains why none of those reads can turn a verdict. Any row not listed here is held by the key of a test that
+--- runs the program or declares the projection. The tree check "left-out meta readers"
+--- ([`internal.build.tree_checks.readers`]' `left_out_readers`) refuses a module that quotes a row's name and is not
+--- in its `readers`, and refuses a listed reader that does not quote it. A new reader must therefore be justified
+--- here before a verdict can turn on it.
 ---
---- A read through a name the code computes ([`Store.meta`] of a
---- variable, a key bound as a parameter, a scan of every row) is not seen;
---- [`internal.build.tree_checks.readers`]' `meta_readers` refuses one of
---- [`Store.meta`] where it guards a held group. Tests and fixtures are no
---- readers: one reads its own fixture's row, compares a program's with the
---- same program's, or asks only whether the row is there.
+--- Reads through a computed name ([`Store.meta`] of a variable, a key bound as a parameter, or a scan of every row)
+--- are not seen. [`internal.build.tree_checks.readers`]' `meta_readers` refuses such a [`Store.meta`] read where it
+--- guards a held group. Tests and fixtures are not counted as readers. They read their own fixture's row, compare a
+--- program's row with the same program's, or check only whether the row exists.
 ---
---- A key leaves a row out whole, its presence too: a reader that asks
---- whether it is there ([`Store.booting`]) turns on
---- that. Every projection the build writes carries each of them, and
---- every tool `boot_hash` and `built_from` (internal.build.writer's
---- `carried_meta` and its signatures), so presence moves with what the
---- key holds: the writer that made it. `released_as` is in a release's
---- tool alone, and its one reader at run time only prints it.
+--- A key leaves out a row completely, including its presence, which affects any reader that checks whether the row
+--- exists ([`Store.booting`]). Every projection the build writes carries all of these rows, and every tool carries
+--- `boot_hash` and `built_from` (internal.build.writer's `carried_meta` and its signatures). Presence therefore moves
+--- with the writer that made it, which the key already holds. `released_as` exists only in a release tool, and its
+--- single reader at run time only prints it.
 
 local record meta_keys
   --- Why a row is left out of a key.
   enum Class
-    --- It moves with any edit to the tree, not with what the program
-    --- does: left out whole.
+    --- Changes with any edit to the tree rather than with what the program does. Left out whole.
     "tree_wide"
-    --- It names the checkout the program or projection was built in: left
-    --- out but where it is "/tree", the root a sandboxed worker sees.
+    --- Names the checkout the program or projection was built in. Left out except when it is "/tree", the root a
+    --- sandboxed worker sees.
     "placed"
   end
 
   record Row
     key: string
     class: Class
-    --- Each module, tests and fixtures apart, that quotes `key`: the
-    --- writer, and every reader `why` covers.
+    --- Every module that quotes `key`, except tests and fixtures: the writer and every reader `why` covers.
     readers: {string}
     --- Why no reader turns a verdict on the row.
     why: string
@@ -112,14 +103,11 @@ meta_keys.rows = {
   },
 }
 
---- The SQL condition, over a `meta` row's `key` and `value`, of the rows
---- a key holds: every row but the tree-wide ones, and `built_from` but
---- where it is "/tree".
--- TODO: hold the other fixed roots a worker sees as "/tree" is held,
--- once a nested run that shares a verdict cache with its parent is known
--- to be placed at one: today only a checkout at one of them, which CI
--- and `bin/zig build boot` never make, could key alike and behave
--- differently.
+--- Returns the SQL condition over a `meta` row's `key` and `value` for the rows a key holds. It includes every row
+--- except the tree-wide rows, and includes `built_from` only when its value is "/tree".
+-- TODO: hold the other fixed roots a worker sees the same way "/tree" is held, once a nested run that shares a
+-- verdict cache with its parent is known to be placed at one. Today only a checkout at one of those roots, which CI
+-- and `bin/zig build boot` never make, could key alike and behave differently.
 function meta_keys.held(): string
   local wide, placed: mut {string}, mut {string} = {}, {}
   for _, row in ipairs(meta_keys.rows) do
@@ -130,13 +118,11 @@ function meta_keys.held(): string
     ") AND value <> '/tree')"
 end
 
---- The SQL condition, over a `meta` row's `key`, of the rows that move
---- with the tool's own code: identities of its writer, checker and
---- harness, the digest of its library's docs, and its stamps. Few runs of the tool read one, and a process
---- tells each it reads by name (core/store.c's `watch_binary`), so what a
---- test read of the program can hold them apart
---- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core
---- reads before it watches (`main` and `core_sha256`, core/main.c).
+--- Returns the SQL condition over a `meta` row's `key` for the rows that move with the tool's own code: identities of
+--- its writer, checker and harness, the digest of its library's docs, and its stamps. Few runs of the tool read any
+--- of these rows, and a process reports each row it reads by name (core/store.c's `watch_binary`), so what a test
+--- read of the program can keep them separate ([`internal.build.declared_key`]'s `ProgramParts`). None of them
+--- is a row that a core reads before it watches (those are `main` and `core_sha256`, core/main.c).
 function meta_keys.moving(): string
   return "key IN ('compiled_by', 'library_docs', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
     "'stamp_harness', 'stamp_of', 'stamper', 'writer', 'written_by')"

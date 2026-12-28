@@ -1,17 +1,14 @@
---- A text's lines as `cosmic lsp` ([`internal.build.lsp`]) counts them, and the
---- protocol's positions in it ([`internal.build.lsp.protocol`]): a line ends at
---- "\r\n", "\n" or a lone "\r", and a character is a UTF-16 unit, the
---- protocol's default, or a byte where the client offers UTF-8
---- (`general.positionEncodings`). The checker counts lines apart, as its
---- lexer does ([`lines.checker_starts`]).
+--- Line counting and protocol positions ([`internal.build.lsp.protocol`]) for `cosmic lsp` ([`internal.build.lsp`]).
+--- A line ends at "\r\n", "\n" or a lone "\r". A character is a UTF-16 unit by default, or a byte if the client
+--- offers UTF-8 (`general.positionEncodings`). The checker counts lines separately, as its lexer does
+--- ([`lines.checker_starts`]).
 
 local Lexer = require("lang.lexer")
 local protocol = require("internal.build.lsp.protocol")
 
 local record lines
-  --- A text's lines as the protocol counts them: where each starts (a
-  --- byte, from 1) and what it holds, without its end, which is "\r\n",
-  --- "\n" or a lone "\r".
+  --- A text's lines as the protocol counts them: each line's 1-based starting byte offset and its text without its
+  --- line ending ("\r\n", "\n" or a lone "\r").
   record Split
     starts: {integer}
     texts: {string}
@@ -21,7 +18,7 @@ end
 local type Split = lines.Split
 local type Position = protocol.Position
 
---- The lines of `text` ([`lines.Split`]).
+--- Returns the lines of `text` ([`lines.Split`]).
 function lines.lines_of(text: string): Split
   local starts: mut {integer} = {}
   local texts: mut {string} = {}
@@ -39,7 +36,7 @@ function lines.lines_of(text: string): Split
   end
 end
 
---- How many units of `encoding` the bytes of `text` take. A byte that is not UTF-8 text raises.
+--- Returns the number of `encoding` units in `text`. Raises on invalid UTF-8.
 function lines.units(text: string, encoding: string): integer
   if encoding == "utf-8" or text:find("[\128-\255]") == nil then return #text end
   local units = 0
@@ -50,14 +47,14 @@ function lines.units(text: string, encoding: string): integer
   return units
 end
 
---- How many units of `encoding` the bytes of `line` before byte `x` (from
---- 1) take: the protocol's character of that column, from 0.
+--- Returns the number of `encoding` units in `line` before 1-based byte `x`, which is the 0-based protocol character
+--- for that column.
 local function character_of(line: string, x: integer, encoding: string): integer
   return lines.units(line:sub(1, x - 1), encoding)
 end
 
---- The byte (from 1) at the protocol's `character` of `line`, or one past
---- the line's end for a character past it.
+--- Returns the 1-based byte offset for protocol `character` in `line`, or one past the end of `line` if `character`
+--- is past the end.
 function lines.byte_of(line: string, character: integer, encoding: string): integer
   if encoding == "utf-8" then return math.min(character, #line) + 1 end
   local units = 0
@@ -69,8 +66,8 @@ function lines.byte_of(line: string, character: integer, encoding: string): inte
   return #line + 1
 end
 
---- The protocol's position of byte `offset` (from 1) of the text `of`
---- holds; a byte of a line's end is past the line's last character.
+--- Returns the protocol position for 1-based byte `offset` in `of`. A byte in a line ending maps to the position past
+--- the line's last character.
 function lines.position(of: Split, offset: integer, encoding: string): Position
   local low, high = 1, #of.starts
   while low < high do
@@ -82,8 +79,8 @@ function lines.position(of: Split, offset: integer, encoding: string): Position
   return { line = low - 1, character = character_of(line, x, encoding) }
 end
 
---- Where each line of `text` starts as the checker counts lines, which is as its lexer does: a line ends at "\n", "\r",
---- "\r\n" or "\n\r", each one break. Its columns are bytes.
+--- Returns the start offset of each line in `text` as the checker counts lines, matching its lexer. A line ends at
+--- "\n", "\r", "\r\n" or "\n\r", each as one break. The checker counts columns in bytes.
 function lines.checker_starts(text: string): {integer}
   local out: mut {integer} = { 1 }
   local pos = 1
@@ -97,7 +94,7 @@ function lines.checker_starts(text: string): {integer}
   end
 end
 
---- The last token of `tokens` that starts at or before byte `at` of the text, or 0.
+--- Returns the index of the last token in `tokens` that starts at or before byte `at`, or 0.
 function lines.token_before(tokens: Lexer.Tokens, at: integer): integer
   local low, high = 0, Lexer.count(tokens)
   while low < high do

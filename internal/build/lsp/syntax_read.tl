@@ -1,6 +1,6 @@
---- What `cosmic lsp` ([`internal.build.lsp.check`]) reads of a document: what a build refuses of a text before it checks it and the plan
---- it compiles it by, the stub a `require` of it reads, the key of what it serves its dependents and the pipeline's compile of it ([`internal.build.pipeline`]). All of it is read off the new
---- checker's syntax tree.
+--- Reads document information for `cosmic lsp` ([`internal.build.lsp.check`]) from the new checker's syntax tree:
+--- pre-check build refusals and the compilation plan, the stub read by a `require` of the document, the key of what
+--- the document serves its dependents, and the pipeline compilation of the document ([`internal.build.pipeline`]).
 local AnalysisSchema = require("lang.analysis_schema")
 local Ast = require("lang.ast")
 local Ceilings = require("lang.ceilings")
@@ -27,7 +27,8 @@ local type Refusal = plan.Refusal
 local type Planned = plan.Planned
 local type Site = plan.Site
 
---- The line of the top-level `return` of `chunk`, or 0 where it has none: a statement that starts with the word.
+--- Returns the line of the top-level `return` in `chunk` (a statement starting with the `return` keyword), or 0 if
+--- `chunk` has none.
 local function return_line(chunk: Ast.Chunk): integer
   for _, statement in ipairs(chunk.body.stats) do
     local first = Node.base(statement).first
@@ -38,8 +39,8 @@ local function return_line(chunk: Ast.Chunk): integer
   return 0
 end
 
---- The stub of `text`, the file `file`: "" for a text that does not parse or returns nothing at its top level, which has
---- none ([`internal.build.derivation`]).
+--- Returns the stub of `text` for `file`. Returns "" if `text` does not parse or returns nothing at its top level,
+--- which has no stub ([`internal.build.derivation`]).
 function syntax_read.stub_of(file: string, text: string): string
   local chunk, _ = Node.parse(text, file)
   if chunk == nil then return "" end
@@ -47,8 +48,8 @@ function syntax_read.stub_of(file: string, text: string): string
   return ""
 end
 
---- The tokens of `text`, the file `file`, each with its place, in order, as the key of what a module serves ([`internal.build.lsp.dependents`]) is
---- made of: none of the comments or the whitespace between them.
+--- Returns the tokens of `text` for `file` in order, each with its position, excluding comments and whitespace. Used
+--- to build the key of what a module serves ([`internal.build.lsp.dependents`]).
 function syntax_read.token_parts(text: string, file: string): {string}
   local parts: mut {string} = {}
   local tokens = Lexer.lex(text, file).tokens
@@ -60,11 +61,11 @@ function syntax_read.token_parts(text: string, file: string): {string}
   return parts
 end
 
---- What the modules `sites` (the `require`s of a document) name that the stage lists are refused for when the program lowers
---- them, the errors of reading their declarations (a type they name that is none): each at the `require` that reaches it, since
---- the module is not checked and its own errors show only where it is open. The fork checked the document against the
---- module's type and flagged the use. `listed` says which modules the stage lists: the binary's own are not looked at. An
---- error that a marker of the module's own text (`written`) holds refuses nothing in cosmic's own tree.
+--- Returns the lowering refusals for modules named by `sites` (the document's `require`s) that the stage lists,
+--- capturing errors from reading their declarations (such as a nonexistent type). Reports each error at the `require`
+--- that reaches it, because the module is not checked here and its own errors show only when it is open. `listed`
+--- tells which modules the stage lists; the binary's own modules are skipped. In cosmic's own tree, an error matched
+--- by a marker in the module's own text (`written`) produces no refusal.
 local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(name: string): boolean,
                       written: function(name: string): string?): {Refusal}
   local out: mut {Refusal} = {}
@@ -94,12 +95,12 @@ local function broken(pipeline: Pipeline.Built, sites: {Site}, listed: function(
   return out
 end
 
---- What a build refuses of `text` before it checks it, and the plan it compiles it by: a `global`, an analysis it refuses (a
---- [`Test.policy`] it does not take), a policy outside a test, a test that returns a value or an example that returns none.
---- With `own_tree`, the plan of a standard-library module carries its stub, which cosmic's own build holds it to. A `generated`
---- text is a template's Teal. A text the checker does
---- not parse has no plan, and is refused with the parser's error, which stops the build there. A `reading` of the same text
---- is taken as its parse.
+--- Returns what a build refuses in `text` before checking it, and the plan used to compile it: a `global`, a refused
+--- analysis (a [`Test.policy`] the build does not take), a policy outside a test, a test that returns a value, or an
+--- example that returns no value. When `own_tree` is true, a standard-library module's plan carries its stub, which
+--- cosmic's own build holds the module to. A `generated` text is a template's Teal. A text the checker does not parse
+--- has no plan and is refused with the parser's error, which stops the build there. If `reading` is for the same
+--- text, its parse is used.
 function syntax_read.plan_of(name: string, text: string, path: string, kind: string, own_tree: boolean,
                              generated: boolean, reading?: SourceParse.Reading): Planned
   local refusals: mut {Refusal} = {}
@@ -107,8 +108,8 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
   local first = parsed.errors[1]
   local chunk = parsed.chunk
   if first ~= nil then
-    -- Placed by the parser's own error, its second place too: the opener an `unclosed` is missing the end of, the
-    -- `return` a statement follows.
+    -- Uses the parser error's position and its secondary position: the opener an `unclosed` is missing the end of, or
+    -- the `return` followed by a statement.
     local said = plan.refusal_of(Node.error_line(name, first))
     local other = first.other
     refusals[1] = { line = said.line, column = said.column, message = said.message, code = said.code,
@@ -187,9 +188,9 @@ function syntax_read.plan_of(name: string, text: string, path: string, kind: str
     known = known }
 end
 
---- The refusals `told` tells, one each. One of the checker's is at the place the checker gave it, with the span at fault and the
---- second place; any other is where its words place it ([`plan.refusal_of`]). A line
---- that counts errors is left out: a list of the errors in an editor, each at its place, has no use for it.
+--- Returns one refusal for each entry in `told`. A checker refusal uses the position, span at fault, and secondary
+--- position from the checker. Any other refusal uses the position from its text ([`plan.refusal_of`]). Error-count
+--- lines are omitted because an editor's list of errors at their positions has no use for them.
 function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
   local out: mut {Refusal} = {}
   for _, line in ipairs(told) do
@@ -208,8 +209,9 @@ function syntax_read.refusals_of(told: {Driver.Told}): mut {Refusal}
   return out
 end
 
---- Adds to `refusals` each marker of `text`, the file `file`, that `stale` says holds more than its line has, over the whole
---- comment. A marker in a file that may hold none is told by `cosmic check` alone ([`internal.build.marked_files`]).
+--- Adds to `refusals` each marker in `text` (for `file`) that `stale` reports as holding more than its line has,
+--- spanning the whole comment. Markers in files that may not hold markers are reported by `cosmic check` alone
+--- ([`internal.build.marked_files`]).
 local function add_stale(refusals: mut {Refusal}, file: string, text: string, stale: {Ceilings.Spot})
   if #stale == 0 then return end
   local marks = Markers.read(text, file).marks
@@ -229,12 +231,12 @@ local function add_stale(refusals: mut {Refusal}, file: string, text: string, st
   end
 end
 
---- What the checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
---- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error the checker finds and what else the pipeline
---- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
---- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
---- refusals here: the checker words them itself ([`lang.error_render`]). A declaration file is checked and
---- written nothing. The second value is the markers that hold more than their lines have.
+--- Returns the refusals for `compiled` in `pipeline`'s program held by a session ([`internal.build.lsp.held`]), whose
+--- text is the document's with build-completed calls spliced in ([`TreeProgram.splice`]). This includes every checker
+--- error, worded by the checker itself ([`lang.error_render`]), and what else [`Pipeline.review`] refuses: in a
+--- module of the discipline, its contracts and the calls it judged no rule of; in a standard-library module, its
+--- stub; and the generator's own refusals, each worded as a build words it. A declaration file is checked without
+--- writing anything. The second return value lists the markers that hold more than their lines have.
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): mut {Refusal}, {Ceilings.Spot}
   local stale: mut {Ceilings.Spot} = {}
@@ -255,10 +257,11 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
   return syntax_read.refusals_of(told), stale
 end
 
---- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
---- which the stage lists and `written` gives the text of one. Where neither refuses anything, a marker whose finding is gone is
---- refused ([`add_stale`]): an error, here or in a module required here, can take away the finding of a marker that is needed. One
---- further away is not looked for.
+--- Returns the result of [`generated_of`] together with the refusals for the modules in `sites` (the document's
+--- `require`s) from [`broken`]. `listed` says whether the stage lists a module, and `written` gives a module's text.
+--- If neither refuses anything, a marker whose finding is gone is refused ([`add_stale`]). With a refusal, no
+--- marker is judged, because an error here or in a module required here can take away the finding of a needed marker.
+--- An error further away is not looked for.
 function syntax_read.generated(compiled: build_module.Plan, pipeline: Pipeline.Built,
                                hints: function(): {Sqlite.Handle}, {boolean}, sites: {Site},
                                listed: function(name: string): boolean,

@@ -1,14 +1,10 @@
---- The `docs` rows a link's name is looked up in, held in memory: what
---- `cosmic fix` ([`internal.build.links`]) and the build's index of links
---- ([`internal.build.link_index`]) resolve a name in full with, one table lookup a
---- name rather than a scan of every row. The rule is [`cosmic.doc.exact`]'s
---- for a name with a `.` -- a symbol as declared or by its last few
---- names, a module's own row, a module with no row of its own by its
---- first, or a member of a type an alias stands for
---- ([`Sqlite.Handle.exec`]) -- and, for a module's member written in full,
---- [`cosmic.doc`]' `member_of`'s ([`cosmic.fs.read`],
---- [`cosmic.flags.help`]). A name alone never comes here:
---- it names a declaration of its own file ([`internal.build.link_resolve`]).
+--- In-memory index of `docs` rows that `cosmic fix` ([`internal.build.links`]) and the build's index of links
+--- ([`internal.build.link_index`]) use to resolve a name in full with a table lookup instead of scanning every row.
+--- For a name with a `.`, resolution follows [`cosmic.doc.exact`]: a symbol as declared or by its last few names, a
+--- module's own row, a module's first row if it has none of its own, or a member of a type an alias stands for
+--- ([`Sqlite.Handle.exec`]). For a module's member written in full, it follows `member_of` in [`cosmic.doc`]
+--- ([`cosmic.fs.read`], [`cosmic.flags.help`]). A name alone never comes here. It names a declaration in its own file
+--- ([`internal.build.link_resolve`]).
 
 local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -27,30 +23,31 @@ local record symbol_index
     signature: string
     exported: boolean
     file: string
-    --- For a member reached through an alias or an inheriting record,
-    --- the file that declares that, as `file` is its own; else nil.
+    --- For a member reached through an alias or an inheriting record, the file that declares the alias or inheriting
+    --- record (while `file` is the member's own file); otherwise nil.
     alias_file?: string
-    --- Whether a name may resolve to it: `cosmic docs` shows it, from
-    --- the database that owns its module. A row not shown is still a
-    --- type an alias may stand for, as [`cosmic.doc`] reads every row.
+    --- True if a name may resolve to this row (`cosmic docs` shows it from the database that owns its module). A row
+    --- not shown can still be a type an alias stands for, because [`cosmic.doc`] reads every row.
     shown: boolean
     database: integer
     id: integer
   end
 
-  --- The rows, keyed by each way they are found: `exact` by symbol,
-  --- source symbol and a module's own name; `named` by symbol and each
-  --- of its last few names; `members` by module and dotted name; and
-  --- each module's first row (`first`), and the record each module's
-  --- value is typed as when its own row says so (`values`,
-  --- [`alias_members.value_record`]); these only of rows shown. Of
-  --- every row, a record, interface, enum or `type X = Y` by module and
-  --- source symbol (`types`) and, exported, by module and symbol
-  --- (`exported`), and a member or nested type by module and the source
-  --- symbol it is declared under (`under`); and the module each module binds
-  --- each name to, by module and name (`bound`).
-  --- `kept` holds, by module and source symbol, each `local` declaration
-  --- its module never hands out.
+  --- The rows, keyed by each way they are found. For shown rows only:
+  --- - `exact`: by symbol, source symbol and a module's own name.
+  --- - `named`: by symbol and each of its last few names.
+  --- - `members`: by module and dotted name.
+  --- - `first`: each module's first row.
+  --- - `values`: the record each module's value is typed as when its own row says so
+  ---   ([`alias_members.value_record`]).
+  ---
+  --- For every row:
+  --- - `types`: a record, interface, enum or `type X = Y`, by module and source symbol.
+  --- - `exported`: an exported type, by module and symbol.
+  --- - `under`: a member or nested type, by module and the source symbol it is declared under.
+  --- - `bound`: the module each module binds each name to, by module and name.
+  ---
+  --- `kept` holds, by module and source symbol, each `local` declaration its module never hands out.
   record Index
     modules: mut {string: boolean}
     exact: mut {string: mut {Row}}
@@ -63,24 +60,23 @@ local record symbol_index
     under: mut {string: mut {Row}}
     bound: mut {string: string}
     kept: mut {string: boolean}
-    --- Adds the rows a name is looked up in just before it is.
+    --- Adds the rows a name is looked up in just before the lookup.
     source: Source
-    --- Why `source` could not read rows, once it could not: what the index
-    --- finds is then no answer.
+    --- The error from `source` once a read fails. After that, results from the index are not valid.
     mut trouble?: string
   end
 
-  --- What adds a module's rows to an index as they are asked for, all of
-  --- them the first time and none after, or answers why it could not read them.
+  --- Adds a module's rows to an index on demand, all of them on the first request and none after, or returns an error
+  --- message if reading fails.
   record Source
     module: function(index: symbol_index.Index, module: string): string?
-    --- Those of each module that holds a row shown whose symbol or source
-    --- symbol is `query`, or whose symbol ends in it after a `.` or a `:`,
-    --- its own `:` read as `.` too.
+    --- Adds the rows of each module that holds a shown row whose symbol or source symbol is `query`, or whose symbol
+    --- ends in `query` after a `.` or a `:`, with its own `:` read as `.` too.
     named: function(index: symbol_index.Index, query: string): string?
   end
 
-  --- What a [`link_resolve.Context`] asks for the symbols a name in full means, and for a module's members of a name.
+  --- Lookup callbacks that a [`link_resolve.Context`] uses to resolve a name in full and to find a module's members
+  --- by name.
   record Asked
     symbols: function(query: string): {link_resolve.Symbol}?, string
     member: function(module: string, name: string): {link_resolve.Symbol}?, string
@@ -89,14 +85,14 @@ local record symbol_index
   --- One database an index reads.
   record Held
     db: Sqlite.Handle
-    --- The name `db` holds it under: `""` for its own, or that of one attached, with a `.`.
+    --- The schema prefix in `db`: `""` for the main database, or an attached database's name followed by `.`.
     qualifier: string
-    --- Whether only what it shows a project resolves a name ([`doc_symbols.shown_docs`]).
+    --- True if only rows shown to a project resolve a name ([`doc_symbols.shown_docs`]).
     public: boolean
   end
 end
 
---- Has `index` hold every row of `module`.
+--- Loads every row of `module` into `index`.
 local function need(index: symbol_index.Index, module: string)
   index.trouble = index.source.module(index, module) or index.trouble
 end
@@ -111,7 +107,7 @@ local function put(map: mut {string: mut {symbol_index.Row}}, key: string, row: 
   end
 end
 
---- Whether `a` was read before `b`: by database, then by row.
+--- Returns true if `a` was read before `b`, ordered by database and then by row.
 local function before(a: symbol_index.Row, b: symbol_index.Row): boolean
   if a.database ~= b.database then return a.database < b.database end
   return a.id < b.id
@@ -173,7 +169,7 @@ local function add(index: symbol_index.Index, row: symbol_index.Row)
   if dotted_source ~= dotted then put(index.members, module .. "\n" .. dotted_source, row) end
 end
 
---- The rows of `lists`, in order, each module and symbol once.
+--- Returns the rows of `lists` in order, keeping each module and symbol once.
 local function once_each(lists: {{symbol_index.Row}}): mut {symbol_index.Row}
   local out: mut {symbol_index.Row} = {}
   local seen: mut {string: boolean} = {}
@@ -189,9 +185,8 @@ local function once_each(lists: {{symbol_index.Row}}): mut {symbol_index.Row}
   return out
 end
 
---- Whether `row` is a declaration its module never hands out, or is
---- declared under one. A method of an exported class is neither, though
---- its row is not marked exported.
+--- Returns true if `row` is a declaration its module never hands out, or is declared under one. A method of an
+--- exported class is neither, even though its row is not marked exported.
 local function private(index: symbol_index.Index, row: symbol_index.Row): boolean
   if row.exported then return false end
   local source = row.source_symbol
@@ -202,13 +197,11 @@ local function private(index: symbol_index.Index, row: symbol_index.Row): boolea
   return false
 end
 
---- `rows` as the symbols a link names, one to a declaration: a module's
---- rows of one source symbol are one, the exported row standing for the
---- rest. A function the module's record declares as a field and its file
---- defines (`function RunDb.years`) has an exported row (`years`) and the
---- definition's (`RunDb.years`); one of a record the module does not
---- export has the field's and the definition's ([`cosmic.sqlite.Stored.text`]). Either
---- pair would make one declaration two results.
+--- Returns `rows` as link symbols, one per declaration. Rows in a module with the same source symbol collapse into
+--- one, with the exported row standing for the rest. A function declared as a field on the module's record and
+--- defined in its file (`function RunDb.years`) has both an exported row (`years`) and a definition row
+--- (`RunDb.years`). A function on a record the module does not export also has both a field row and a definition row
+--- ([`cosmic.sqlite.Stored.text`]). Either pair would otherwise produce two results for one declaration.
 local function symbols(index: symbol_index.Index, rows: {symbol_index.Row}): {link_resolve.Symbol}
   local chosen: mut {string: symbol_index.Row} = {}
   for _, row in ipairs(rows) do
@@ -232,9 +225,8 @@ local function symbols(index: symbol_index.Index, rows: {symbol_index.Row}): {li
   return out
 end
 
---- The members and types declared directly under `target`, less any
---- named `_...` that is no metamethod, as [`cosmic.doc`] reads them: those of the first
---- database that declares any, in its order.
+--- Returns the members and types declared directly under `target`, excluding any named `_...` that is not a
+--- metamethod, as [`cosmic.doc`] reads them. Returns those from the first database that declares any, in its order.
 local function members_under(index: symbol_index.Index, target: symbol_index.Row): {symbol_index.Row}
   need(index, target.module)
   local rows = index.under[target.module .. "\n" .. target.source_symbol] or {}
@@ -250,8 +242,7 @@ local function members_under(index: symbol_index.Index, target: symbol_index.Row
   return out
 end
 
---- `index`'s rows, as [`internal.cosmic.alias_members`] follows a declaration
---- through them.
+--- Returns `index`'s rows as a source that [`internal.cosmic.alias_members`] follows declarations through.
 local function source_of(index: symbol_index.Index): alias_members.Source<symbol_index.Row>
   return {
     declared = function(module: string, name: string): (symbol_index.Row | false) | (nil, Failure)
@@ -285,19 +276,18 @@ local function source_of(index: symbol_index.Index): alias_members.Source<symbol
   }
 end
 
---- The members named `name` of the types `owners` stand for.
+--- Returns the members named `name` of the types `owners` stand for.
 local function through(index: symbol_index.Index, owners: {symbol_index.Row},
                        name: string): {symbol_index.Row}
-  -- A read that fails is told in `index.trouble`: no result is nil.
+  -- A failed read is recorded in `index.trouble`; no result is nil.
   local found, _ = alias_members.named(source_of(index), owners, name)
   return once_each({ found or {} })
 end
 
---- The rows of `module` named `name`, a method's `:` read as `.`; else
---- the exported member `name` of the record the module's value is typed
---- as (`Module.order` of a module that returns `local module: Module`);
---- else the member of a type an alias of the module stands for
---- ([`Handle.close`] of [`cosmic.sqlite`]): [`cosmic.doc`]' `member_of`.
+--- Returns the rows of `module` named `name` (with a method's `:` read as `.`), matching `member_of` in
+--- [`cosmic.doc`]. If none exist, returns the exported member `name` of the record that `module`'s value is typed as
+--- (`Module.order` for a module that returns `local module: Module`). Otherwise, returns the member of a type an
+--- alias of `module` stands for ([`Handle.close`] of [`cosmic.sqlite`]).
 local function members_of(index: symbol_index.Index, module: string,
                           name: string): {symbol_index.Row}
   local dotted = name:gsub(":", ".")
@@ -319,19 +309,19 @@ local function members_of(index: symbol_index.Index, module: string,
   return through(index, members_of(index, module, prefix), last)
 end
 
---- The members of `module` named `name`, a method's `:` read as `.`, as
---- [`members_of`] finds them.
+--- Returns the members of `module` named `name` (with a method's `:` read as `.`), as [`members_of`] finds them.
 function symbol_index.member(index: symbol_index.Index, module: string,
                              name: string): {link_resolve.Symbol}
   return symbols(index, members_of(index, module, name))
 end
 
---- The rows `query` names as declared or by its last few names, or a
---- module's own row, as [`cosmic.doc`]'s `named` finds them.
+--- Returns the rows that `query` names as declared or by its last few names, or a module's own row, as `named` in
+--- [`cosmic.doc`] finds them.
 local function named_rows(index: symbol_index.Index, query: string): mut {{symbol_index.Row}}
   if index.modules[query] == true then need(index, query) end
   index.trouble = index.source.named(index, query) or index.trouble
-  --- The rows of `list` in the order an index of every row holds them, not that in which their modules were asked for.
+  --- Returns the rows of `list` in the order an index of every row holds them, not the order in which their modules
+  --- were requested.
   local function in_order(list: {symbol_index.Row}?): {symbol_index.Row}
     local out: mut {symbol_index.Row} = {}
     for _, row in ipairs(list or {}) do
@@ -348,9 +338,8 @@ local function named_rows(index: symbol_index.Index, query: string): mut {{symbo
   return { in_order(index.exact[query]), in_order(index.named[query]), in_order(index.named[(query:gsub(":", "."))]) }
 end
 
---- The symbols `query`, a name with a `.` or a `:`, names: a private
---- one is among them, and marked so, as only its own file links it by
---- its last names ([`internal.build.link_resolve`]).
+--- Returns the symbols named by `query` (a name with a `.` or a `:`). Private symbols are included and marked
+--- private, because only their own file links them by their last names ([`internal.build.link_resolve`]).
 function symbol_index.named(index: symbol_index.Index, query: string): {link_resolve.Symbol}
   local lists = named_rows(index, query)
   local first = index.first[query]
@@ -373,9 +362,8 @@ function symbol_index.named(index: symbol_index.Index, query: string): {link_res
   for _, row in ipairs(once_each(lists)) do
     if not private(index, row) then return symbols(index, once_each(lists)) end
   end
-  -- Nothing is declared by that name, or only what a module keeps to itself: a member of a type an alias
-  -- stands for, spelled from the alias ([`Sqlite.Handle.close`]) or from
-  -- its module ([`cosmic.sqlite.Handle.close`]).
+  -- When nothing is declared by `query` (or only a private declaration), look up a member of a type an alias stands
+  -- for, spelled from the alias ([`Sqlite.Handle.close`]) or from its module ([`cosmic.sqlite.Handle.close`]).
   local prefix, name = query:match("^([%w_]+%.[%w_%.]+)%.([%w_]+)$")
   if prefix ~= nil and name ~= nil then
     table.insert(lists, through(index, once_each(named_rows(index, prefix)), name))
@@ -386,12 +374,13 @@ function symbol_index.named(index: symbol_index.Index, query: string): {link_res
   return symbols(index, once_each(lists))
 end
 
---- An index of the `docs` of `databases`, each module's rows read once a name asks for them, and taken from the first
---- that holds it, as `cosmic docs` owns modules ([`doc_symbols.owned_modules`]). One with no docs is passed over. Nil
---- and why where one cannot be read.
+--- Returns an index of the `docs` tables in `databases`. Each module's rows are read when a name asks for them and
+--- taken from the first database that holds the module, matching how `cosmic docs` owns modules
+--- ([`doc_symbols.owned_modules`]). A database with no docs is skipped. Returns nil and an error message if a
+--- database cannot be read.
 function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?, string
   local held: mut {symbol_index.Held} = {}
-  -- The condition under which a row `d` of each is shown.
+  -- The condition under which a row `d` of each database is shown.
   local shown: mut {string} = {}
   local owners: mut {string: integer} = {}
   for _, from in ipairs(databases) do
@@ -409,9 +398,9 @@ function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?,
       end
     end
   end
-  -- A module's exported rows come first: the first row shown stands for a module with none of its own.
-  -- Every row of a database is read, as [`cosmic.doc`] reads a type an alias stands for in any; only those shown, of
-  -- the database that owns the module, resolve a name.
+  -- A module's exported rows come first: the first row shown stands for a module with no row of its own. Every row of
+  -- a database is read because [`cosmic.doc`] reads a type an alias stands for in any database. Only shown rows from
+  -- the database that owns the module resolve a name.
   local loaded: mut {string: boolean} = {}
   local function module(into: symbol_index.Index, name: string): string?
     if loaded[name] == true then return nil end
@@ -455,17 +444,18 @@ function symbol_index.over(databases: {symbol_index.Held}): symbol_index.Index?,
     index.modules[name] = true
   end
   for _, from in ipairs(held) do
-    -- The first database that binds a name settles it, as [`cosmic.doc`] reads them.
+    -- The first database that binds a name settles it, matching how [`cosmic.doc`] reads bindings.
     local bound, bound_trouble = doc_symbols.add_bound(index.bound, from.db, from.qualifier)
     if not bound then return nil, tostring(bound_trouble) end
   end
   return index, ""
 end
 
---- A [`link_resolve.Context`]'s `symbols` and `member`, answered by the index
---- `open` gives, opened once the first name is asked for: nil and why where it cannot be, or a row cannot be read.
+--- Returns a [`link_resolve.Context`]'s `symbols` and `member` lookups backed by the index from `open`, which is
+--- called when the first name is asked for. Either lookup returns nil and an error message if `open` fails or a row
+--- cannot be read.
 function symbol_index.asked(open: function(): symbol_index.Index?, string): symbol_index.Asked
-  -- The index once opened, or why it could not be; neither until asked.
+  -- The opened index, or the error if opening failed; both are nil until first lookup.
   local ready: symbol_index.Index? = nil
   local failure: string? = nil
   local function index_of(): symbol_index.Index?, string

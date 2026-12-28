@@ -1,23 +1,17 @@
---- The CA roots a cosmic binary trusts: those Mozilla's root store
---- ([`vendor/cacert/certdata.txt`], NSS's certdata.txt) trusts to issue
---- server certificates, one row per certificate in the shipped
---- `ca_roots` table, each the certificate's DER bytes under its SHA-256,
---- the label the store gives it, and the date after which Mozilla trusts
---- it for no server certificate issued (`distrust_after`), which
---- [`core/trust.c`] enforces as it verifies a chain. A PEM bundle (curl's
---- cacert.pem, a file `cosmic pack --cacert` is given) is read too,
---- and names no such date.
+--- CA root certificates trusted by a cosmic binary. The shipped `ca_roots` table holds one row per certificate that
+--- Mozilla's root store ([`vendor/cacert/certdata.txt`], NSS's certdata.txt) trusts to issue server certificates.
+--- Each row stores the certificate's DER bytes keyed by its SHA-256 digest, the store's label, and `distrust_after`:
+--- Mozilla does not trust a server certificate that the root issued after that date, but still trusts earlier ones.
+--- [`core/trust.c`] enforces `distrust_after` when verifying a chain. This module also parses PEM bundles (curl's
+--- cacert.pem, or a file given to `cosmic pack --cacert`), which have no `distrust_after` date.
 ---
---- The database carries the bundle once, as DER, for every core the
---- artifact holds, rather than as PEM text in each core. [`core/trust.c`]
---- reads the rows out of the binary's own database the first time a
---- request needs them and hands AWS-LC the chain it parsed, for every
---- TLS connection and every proxy's alike. A project's database, though
---- searched ahead of the binary's, never adds a root.
+--- The database stores the bundle once as DER for all cores in the artifact, rather than repeating PEM text in each
+--- core. [`core/trust.c`] reads `ca_roots` from the binary's own database on the first request that needs it and
+--- passes the parsed certificates to AWS-LC for every TLS and proxy connection. A project database is searched before
+--- the binary's database, but it never adds a root.
 ---
---- The writer fills the table in cosmic's own projection alone, as it
---- does the bill of materials ([`internal.build.bom`]); `carried` copies it into
---- the tool and `cosmic build` into every executable.
+--- The writer populates `ca_roots` only in cosmic's own projection, just like the bill of materials
+--- ([`internal.build.bom`]). `carried` copies it into the tool, and `cosmic build` copies it into every executable.
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
@@ -41,15 +35,14 @@ end
 --- Where cosmic's own tree keeps the bundle.
 local bundle <const> = "vendor/cacert/certdata.txt"
 
---- Where [`roots.fill`] reads the bundle of the tree at `root`.
+--- Returns the bundle path that [`roots.fill`] reads for the tree at `root`.
 function roots.source(root: string): string
   return root .. "/" .. bundle
 end
 
---- Every certificate a PEM bundle holds, in its order, each under the
---- label the line above its `====` underline gives it (empty when the
---- bundle names none). Nil and why when a certificate block is not
---- closed, or its body is not base64.
+--- Parses all certificates from `pem` in order, using the line above each `====` underline as its label (empty if
+--- none is given). Returns nil and an error message if a certificate block is unclosed or its body is not valid
+--- base64.
 local function parse_pem(pem: string): {roots.Root}?, string
   local found: mut {roots.Root} = {}
   local label = ""
@@ -88,8 +81,7 @@ local function parse_pem(pem: string): {roots.Root}?, string
   return found, ""
 end
 
---- The bytes a `MULTILINE_OCTAL` value's lines spell (`\060\202...`),
---- or nil when a line holds anything else.
+--- Decodes `MULTILINE_OCTAL` lines (`\060\202...`) into bytes, or returns nil if any line contains other characters.
 local function octal(lines: {string}): string?
   local bytes: mut {string} = {}
   for _, line in ipairs(lines) do
@@ -103,14 +95,13 @@ local function octal(lines: {string}): string?
   return table.concat(bytes)
 end
 
---- One object of certdata.txt: each attribute's value, by name. A
---- `MULTILINE_OCTAL` value is its bytes; any other, the text after its
---- type (`CKO_CERTIFICATE`, `"a label"`, `CK_FALSE`).
+--- One object from certdata.txt, mapping attribute names to values. A `MULTILINE_OCTAL` attribute holds its decoded
+--- bytes; any other holds the text after its type (`CKO_CERTIFICATE`, `"a label"`, `CK_FALSE`).
 local type Object = mut {string:string}
 
---- `CKA_NSS_SERVER_DISTRUST_AFTER`'s value as [`Root.distrust_after`]: an
---- ASN.1 UTCTime `YYMMDDHHMMSSZ`, its year 19YY from 50 up (RFC 5280
---- 4.1.2.5.1); "" for `CK_FALSE`. Nil for anything else.
+--- Converts a `CKA_NSS_SERVER_DISTRUST_AFTER` value to [`Root.distrust_after`]. Accepts an ASN.1 UTCTime
+--- `YYMMDDHHMMSSZ` (years 50 and up map to 19YY per RFC 5280 4.1.2.5.1), or returns "" for nil or `CK_FALSE`. Returns
+--- nil for any other value.
 local function distrust_after(value: string?): string?
   if value == nil or value == "CK_FALSE" then
     return ""
@@ -126,12 +117,10 @@ local function distrust_after(value: string?): string?
   return century .. year .. rest
 end
 
---- The roots NSS's certdata.txt trusts to issue server certificates
---- (a trust object of the same issuer and serial number whose
---- `CKA_TRUST_SERVER_AUTH` is `CKT_NSS_TRUSTED_DELEGATOR`), in the
---- file's order, each with its label and server distrust date. Nil and
---- why for an object or value the file cannot mean, or a trusted root
---- with no certificate.
+--- Parses the roots that NSS's certdata.txt trusts to issue server certificates, in file order, each with its label
+--- and server distrust date. A certificate is trusted if a trust object with the same issuer and serial number sets
+--- `CKA_TRUST_SERVER_AUTH` to `CKT_NSS_TRUSTED_DELEGATOR`. Returns nil and an error message on an invalid object or
+--- value, or a trusted root with no certificate.
 local function parse_certdata(text: string): {roots.Root}?, string
   local objects: mut {Object} = {}
   local object: Object = {}
@@ -211,11 +200,9 @@ local function parse_certdata(text: string): {roots.Root}?, string
   return found, ""
 end
 
---- Every root `text` holds: NSS's certdata.txt when it has a
---- `BEGINDATA` line (only those it trusts to issue server
---- certificates, with their distrust dates), else a PEM bundle (each
---- certificate, with none). Nil and why when it cannot be read as the
---- one it is.
+--- Parses all roots from `text`. If `text` contains a `BEGINDATA` line, parses it as NSS's certdata.txt (returning
+--- only roots trusted to issue server certificates, with their distrust dates). Otherwise, parses it as a PEM bundle
+--- (returning every certificate, with no distrust date). Returns nil and an error message if parsing fails.
 function roots.parse(text: string): {roots.Root}?, string
   if text:find("\nBEGINDATA\r?\n") ~= nil then
     return parse_certdata(text)
@@ -223,12 +210,10 @@ function roots.parse(text: string): {roots.Root}?, string
   return parse_pem(text)
 end
 
---- Writes `found` into the `ca_roots` table of the database `db` holds
---- as `qualifier`, which must hold no rows yet: one row per distinct
---- certificate, in digest order. `ca_roots` is a rowid table, so the
---- order rows go in is the order of the file's bytes. `cosmic pack --refresh`
---- writes a bundle it fetched through this too, so the same roots make
---- the same table either way.
+--- Writes `found` into the empty `ca_roots` table in `db` under `qualifier`, inserting one row per distinct
+--- certificate in digest order. Because `ca_roots` is a rowid table, insertion order determines the database file's
+--- bytes. `cosmic pack --refresh` also writes fetched bundles through this function so the same roots produce
+--- identical tables.
 function roots.put(db: Sqlite.Handle, qualifier: string, found: {roots.Root}): boolean, string
   local by_digest: mut {string:roots.Root} = {}
   local digests: mut {string} = {}
@@ -252,14 +237,12 @@ function roots.put(db: Sqlite.Handle, qualifier: string, found: {roots.Root}): b
   return true, ""
 end
 
---- Writes the bundle under `root` into the `ca_roots` table of the
---- database `db` holds as `qualifier` (`"out."`, say). A tree with no
---- bundle writes none; one whose bundle holds no certificate fails, so
---- a binary never ships trusting nothing by accident. A root the TLS
---- stack cannot read ([`Http.check_certificate`]) fails it too, naming
---- the root: [`core/trust.c`] would drop it as it loads them, so the
---- binary would trust less than its tree says. `cosmic pack --refresh` leaves
---- such a root out of a fetched bundle; the tree's own holds none.
+--- Writes the CA bundle under `root` into the `ca_roots` table in `db` under `qualifier` (for example `"out."`). Does
+--- nothing if the tree has no bundle. Fails if the bundle contains no certificates, so a binary never ships trusting
+--- nothing by accident. Also fails, naming the root, if the TLS stack cannot parse a root
+--- ([`Http.check_certificate`]): [`core/trust.c`] would drop that root on load, leaving the binary trusting fewer
+--- roots than the tree declares. `cosmic pack --refresh` omits unparseable roots from fetched bundles, and cosmic's
+--- own tree contains none.
 function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string
   local path = root .. "/" .. bundle
   local exists_status, trouble = Fs.status(path)

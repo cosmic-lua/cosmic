@@ -1,33 +1,25 @@
---- The certificates Mozilla revokes by OneCRL
---- ([`vendor/onecrl/onecrl.json`], a snapshot of its remote settings
---- feed): intermediates of CAs it still trusts, named by issuer and
---- serial number, or by subject and public key so that every certificate
---- of one name and key -- a cross-signed copy too -- is caught. One row
---- each in the shipped `ca_revoked` table, which [`core/trust.c`] reads
---- as it verifies a chain and refuses one holding any of them.
+--- Certificates revoked by Mozilla through OneCRL ([`vendor/onecrl/onecrl.json`], a snapshot of Mozilla's remote
+--- settings feed). These are intermediates of still-trusted CAs, identified either by issuer and serial number, or by
+--- subject and public key so that every certificate with that name and key (including cross-signed copies) is
+--- matched. Each entry is one row in the shipped `ca_revoked` table. [`core/trust.c`] reads `ca_revoked` during chain
+--- verification and rejects any chain containing a revoked certificate.
 ---
---- The writer fills the table in cosmic's own projection alone, as it
---- does the CA roots ([`internal.build.roots`]); `carried` copies it into the tool
---- and `cosmic build` into every executable.
+--- The writer populates `ca_revoked` only in cosmic's own projection, just like the CA roots
+--- ([`internal.build.roots`]). `carried` copies the table into the tool, and `cosmic build` copies it into every
+--- executable.
 ---
---- A binary refuses what the snapshot it was built from names: `cosmic
---- refresh` writes a copy of that binary, or of cosmic itself, holding
---- the feed's newest state, as it does Mozilla's newest roots. The
---- snapshot here moves when `bin/vendor onecrl` takes the feed's newest
---- into vendor/onecrl, for a pull request.
+--- A binary rejects the certificates listed in the snapshot it was built from. `cosmic refresh` writes a copy of that
+--- binary, or of cosmic itself, with the latest state from the feed, just as it does for Mozilla's latest roots. The
+--- vendored snapshot in vendor/onecrl is updated for a pull request by running `bin/vendor onecrl`.
 ---
---- `cosmic pack --refresh` checks the changeset it fetches before it reads it
---- (a file given with `--onecrl` is the caller's, read as it is)
---- ([`onecrl.check`]): its `metadata.signature`, a P-384 content
---- signature under a chain that Mozilla's content-signing root
---- ([`onecrl.root`]) vouches for, as Firefox checks it.
+--- `cosmic pack --refresh` verifies the fetched changeset with [`onecrl.check`] before reading it. A file passed with
+--- `--onecrl` belongs to the caller and is read as is. Verification checks `metadata.signature` as Firefox does: a
+--- P-384 content signature under a certificate chain anchored at Mozilla's content-signing root ([`onecrl.root`]).
 ---
---- `bin/vendor onecrl` (internal/build/vendor.tl, which runs standalone and
---- cannot require this module) fetches the snapshot and the chain its
---- signature names, [`vendor/onecrl/onecrl.chain`], and checks neither; the
---- tree's test (internal/build/onecrl_test.tl) checks the snapshot under that chain
---- as `cosmic pack --refresh` does, so a snapshot no signer vouches for fails
---- before it lands.
+--- `bin/vendor onecrl` (internal/build/vendor.tl, which runs standalone and cannot require this module) fetches the
+--- snapshot and the certificate chain named by its signature ([`vendor/onecrl/onecrl.chain`]) without verifying
+--- either. The test in internal/build/onecrl_test.tl verifies the snapshot against that chain the same way
+--- `cosmic pack --refresh` does, so an unverified snapshot fails before it lands.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -39,12 +31,11 @@ local X509 = require("cosmic.x509")
 local bind = require("internal.build.bind")
 
 local record onecrl
-  --- One certificate OneCRL revokes.
+  --- A single certificate revoked by OneCRL.
   record Entry
-    --- "serial": `name` is its issuer's DER Name and `value` its serial
-    --- number's bytes, as the certificate encodes them. "key": `name` is
-    --- its subject's DER Name and `value` the SHA-256 of its
-    --- SubjectPublicKeyInfo's DER.
+    --- "serial": `name` is the issuer's DER Name and `value` is the serial number's bytes as encoded in the
+    --- certificate. "key": `name` is the subject's DER Name and `value` is the SHA-256 of its SubjectPublicKeyInfo's
+    --- DER.
     kind: string
     name: string
     value: string
@@ -57,33 +48,31 @@ local record onecrl
   --- The URL prefix a signer's chain is fetched under.
   chains: string
 
-  --- What [`onecrl.check`] takes.
+  --- Options for [`onecrl.check`].
   record CheckOptions
-    --- When the signer's chain must be valid, in nanoseconds since the
-    --- epoch; now when nil.
+    --- Time at which the signer's chain must be valid, in nanoseconds since the epoch. Defaults to now.
     at_ns?: integer
-    --- The root, as PEM, the chain must end at; [`onecrl.root`] when
-    --- nil. Tests pass their own.
+    --- Root certificate as PEM that the chain must end at. Defaults to [`onecrl.root`]. Tests pass their own.
     root?: string
   end
 end
 
---- Where cosmic's own tree keeps the snapshot.
+--- Path to the OneCRL snapshot in cosmic's tree.
 local snapshot <const> = "vendor/onecrl/onecrl.json"
 
---- Where [`onecrl.fill`] reads the snapshot of the tree at `root`.
+--- Returns the snapshot path under `root` that [`onecrl.fill`] reads.
 function onecrl.source(root: string): string
   return root .. "/" .. snapshot
 end
 
---- What kind of value `value` is, as a message names it: `integer` or `float` for a number, else its type.
+--- Returns the type name of `value` for error messages: `integer` or `float` for a number, otherwise its type.
 local function kind_of(value: any): string
   if value is number then return math.type(value) or "number" end
   return type(value)
 end
 
---- The string `change` holds under `name`, or nil where it holds none; the second result is why it holds another kind of
---- value, where it does (a field the feed may omit, not mistype).
+--- Returns the string `change` holds under `name`, or nil if absent. If `name` holds a non-string value, returns nil
+--- and an error message (the feed may omit the field, not mistype it).
 local function text_field(change: {string: Json.Value}, name: string, at: integer): string?, string
   local value = change[name]
   if value == nil or rawequal(value, Json.null) then
@@ -95,7 +84,7 @@ local function text_field(change: {string: Json.Value}, name: string, at: intege
     kind_of(value))
 end
 
---- `text`'s base64 as bytes, or nil when it is none, or empty.
+--- Returns `text` decoded from base64, or nil if `text` is nil, empty, or invalid base64.
 local function bytes(text: string?): string?
   if text == nil or text == "" then
     return nil
@@ -107,11 +96,9 @@ local function bytes(text: string?): string?
   return decoded
 end
 
---- The timestamp of the state the changeset `text` is of, as digits: its
---- top-level `timestamp`, in any member order. Nil when `text` is no JSON
---- object or names no integer timestamp there. internal/build/vendor.tl reads it
---- the same way ([`Vendor.feed_timestamp`]); it runs standalone and
---- cannot require this module.
+--- Returns the changeset's top-level `timestamp` from `text` as a digit string, regardless of member order. Returns
+--- nil if `text` is not a JSON object or has no integer `timestamp`. internal/build/vendor.tl reads it the same way
+--- ([`Vendor.feed_timestamp`]); it runs standalone and cannot require this module.
 function onecrl.timestamp(text: string): string?
   local feed, _ = Json.decode_object(text)
   if feed == nil then
@@ -124,12 +111,10 @@ function onecrl.timestamp(text: string): string?
   return nil
 end
 
---- Every certificate the changeset `text` revokes, in its order: a
---- change of an issuer and a serial number, or of a subject and a key's
---- hash. A change marked `enabled: false` revokes nothing, nor does one
---- marked `deleted: true`, a tombstone, which is no part of what the
---- changeset's signature signs ([`onecrl.signed_message`]). Nil and why
---- when `text` is no changeset, or a change names neither pair whole.
+--- Returns every certificate revoked by the changeset `text`, in order. Each entry specifies either an issuer and
+--- serial number, or a subject and public key hash. Changes with `enabled: false` or `deleted: true` (tombstones,
+--- which are excluded from [`onecrl.signed_message`]) are skipped. Returns nil and an error message if `text` is not
+--- a valid changeset or a change lacks a complete pair.
 function onecrl.parse(text: string): {onecrl.Entry}?, string
   -- Read as JSON values, not through [`cosmic.shape`]: a boot loads this module and has no build to resolve a
   -- [`Shape.record_of`].
@@ -229,14 +214,13 @@ gchMof0tylgn
 --- The name a OneCRL signer's certificate holds in its subjectAltName.
 onecrl.signer = "onecrl.content-signature.mozilla.org"
 
---- Where a content signature's `x5u` chain may be fetched from: Mozilla's
---- content-signature CDN, nowhere a changeset names on its own.
+--- Allowed URL prefix for fetching a content signature's `x5u` chain: Mozilla's content-signature CDN, not an
+--- arbitrary host named by a changeset.
 onecrl.chains = "https://content-signature-2.cdn.mozilla.net/"
 
---- `text` with each character past U+007E written as a lowercase
---- `\uxxxx` escape (a pair above U+FFFF), as Firefox's canonical JSON
---- writes it. Only strings hold such characters in JSON text, and
---- `text` is UTF-8 throughout: [`Json.decode`] refuses a lone surrogate.
+--- Returns `text` with every character above U+007E escaped as lowercase `\uxxxx` (or a surrogate pair above U+FFFF),
+--- matching Firefox's canonical JSON. Only strings contain such characters in JSON text, and `text` is UTF-8
+--- throughout ([`Json.decode`] refuses lone surrogates).
 local function ascii_escaped(text: string): string
   return (text:gsub("[\127\194-\244][\128-\191]*", function(char: string): string
     local code = assert(utf8.codepoint(char))
@@ -248,13 +232,11 @@ local function ascii_escaped(text: string): string
   end))
 end
 
---- The bytes the content signature of the changeset `text` signs: the
---- prefix `Content-Signature:` and a NUL, then the canonical JSON of an
---- object of `data`, its changes that are not deleted, sorted by `id`,
---- and `last_modified`, its timestamp as a string. Canonical as Firefox
---- writes it: members sorted, no space, every character past U+007E
---- escaped as a lowercase `\uxxxx`. Nil and why when `text` is no
---- changeset, or a change has no string `id` or shares one.
+--- Returns the bytes signed by the content signature of changeset `text`. The message is `Content-Signature:`
+--- followed by a NUL byte and the canonical JSON of an object with two fields: `data` (the non-deleted changes sorted
+--- by `id`) and `last_modified` (the timestamp as a string). Canonical JSON matches Firefox's format: sorted keys, no
+--- whitespace, and every character above U+007E escaped as lowercase `\uxxxx`. Returns nil and an error message if
+--- `text` is not a valid changeset, or if a change has no string `id` or a duplicate `id`.
 function onecrl.signed_message(text: string): string?, string
   local decoded, trouble = Json.decode(text, { null_value = Json.null })
   local feed, why = Json.to_object(decoded)
@@ -307,9 +289,8 @@ function onecrl.signed_message(text: string): string?, string
   return "Content-Signature:\0" .. ascii_escaped(canonical), ""
 end
 
---- The `metadata.signature` of the changeset `text`: its `x5u` and its
---- raw signature's bytes; nil and why when it has none of mode
---- p384ecdsa.
+--- Returns the `metadata.signature` of changeset `text`, containing its `x5u` and raw signature bytes. Returns nil
+--- and an error message if `text` has no signature with mode p384ecdsa.
 local function signature_of(text: string): {string: string}?, string
   local feed, _ = Json.decode_object(text)
   local metadata = if feed == nil then nil else Json.object_of(feed["metadata"]) end
@@ -331,11 +312,9 @@ local function signature_of(text: string): {string: string}?, string
   return { x5u = x5u, raw = raw }, ""
 end
 
---- The URL of the signer's chain the changeset `text` names, its
---- `metadata.signature.x5u`; nil and why when it names none, or one off
---- Mozilla's content-signature CDN ([`onecrl.chains`]): a path of
---- letters, digits, `-`, `_`, `.` and `/` alone, with no `.` or `..`
---- segment.
+--- Returns the signer chain URL (`metadata.signature.x5u`) from changeset `text`. Returns nil and an error message if
+--- `metadata.signature.x5u` is missing, is not under Mozilla's content-signature CDN ([`onecrl.chains`]), or has a
+--- path containing characters other than letters, digits, `-`, `_`, `.` and `/`, or any `.` or `..` segment.
 function onecrl.chain_url(text: string): string?, string
   local signature, why = signature_of(text)
   if signature == nil then
@@ -350,13 +329,10 @@ function onecrl.chain_url(text: string): string?, string
   return x5u, ""
 end
 
---- True when the changeset `text` is signed as Firefox requires: its
---- `metadata.signature` is a P-384 ECDSA signature over SHA-384 of
---- [`onecrl.signed_message`], under the key of the first certificate of
---- `chain_pem` (the PEM its `x5u` serves), and that certificate chains
---- to `opts.root` at `opts.at_ns`, holds [`onecrl.signer`] in its
---- subjectAltName and is for code signing. Nil and a [`Failure`] naming
---- what fails otherwise.
+--- Returns true if changeset `text` is signed as Firefox requires, or nil and a [`Failure`] describing what failed.
+--- `metadata.signature` must be a P-384 ECDSA signature over the SHA-384 of [`onecrl.signed_message`], verified with
+--- the first certificate in `chain_pem` (the PEM served at `x5u`). That certificate must chain to `opts.root` at
+--- `opts.at_ns`, contain [`onecrl.signer`] in its subjectAltName, and be for code signing.
 ---
 ---     local ok, why = onecrl.check(text, assert(fetch(assert(onecrl.chain_url(text)))))
 function onecrl.check(text: string, chain_pem: string, opts?: onecrl.CheckOptions): (true) | (nil, Failure)
@@ -395,17 +371,15 @@ function onecrl.check(text: string, chain_pem: string, opts?: onecrl.CheckOption
   return true
 end
 
---- The SHA-256 of [`onecrl.root`]'s DER, as hex.
+--- Returns the hex-encoded SHA-256 of [`onecrl.root`]'s DER.
 function onecrl.root_sha256(): string
   local roots = assert(X509.pem_chain(onecrl.root))
   return Hash.hex_sha256(assert(roots[1]))
 end
 
---- Writes `found` into the `ca_revoked` table of the database `db` holds
---- as `qualifier`, which must hold no rows yet: one row per distinct
---- entry, in the order of their bytes, so the same entries make the
---- same table. `cosmic pack --refresh` writes a snapshot it fetched through
---- this too.
+--- Writes `found` into the `ca_revoked` table of database `db` under `qualifier` (the table must be empty). Writes
+--- one row per distinct entry, ordered by bytes, so the same entries produce the same table. `cosmic pack --refresh`
+--- also uses this to write a fetched snapshot.
 function onecrl.put(db: Sqlite.Handle, qualifier: string, found: {onecrl.Entry}): boolean, string
   -- SQLite orders and dedupes them: the checker types no `table.sort` call.
   local made, made_trouble = db:run("CREATE TEMP TABLE onecrl_put (kind TEXT, name BLOB, value BLOB)", {})
@@ -433,9 +407,8 @@ function onecrl.put(db: Sqlite.Handle, qualifier: string, found: {onecrl.Entry})
   return true, ""
 end
 
---- Writes the snapshot under `root` into the `ca_revoked` table of the
---- database `db` holds as `qualifier` (`"out."`, say). A tree with no
---- snapshot writes none.
+--- Writes the snapshot under `root` into the `ca_revoked` table of database `db` under `qualifier` (for example,
+--- `"out."`). Does nothing if the tree has no snapshot.
 function onecrl.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string
   local path = root .. "/" .. snapshot
   local exists_status, trouble = Fs.status(path)
