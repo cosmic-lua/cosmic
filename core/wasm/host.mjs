@@ -1306,6 +1306,8 @@ export class Host {
     /** What the program reads as its input: `stdin.push(bytes)`, then `stdin.end()`. */
     this.stdin = new Stream(this);
     this.descriptors = new Map();
+    /** Those that stay open as the program becomes another. */
+    this.passed = new Set();
     const root = [this.stdin, {kind: 'device', number: 1}, {kind: 'device', number: 2}, {kind: 'dir', path: '/'}];
     root.forEach((open, fd) => this.hold(fd, open));
     this.root = 3;
@@ -1323,6 +1325,7 @@ export class Host {
   release(fd, keeps = false) {
     const open = this.descriptors.get(fd) ?? refuse(E.BADF);
     this.descriptors.delete(fd);
+    this.passed.delete(fd);
     if (--open.holders === 0 && open.kind === 'stream') open.close();
     if (!open.node) return;
     // A process lets go of its locks of a file with any descriptor of it, and flock(2)'s goes with the last one.
@@ -1601,10 +1604,11 @@ export class Host {
   become({module, program, args, env}) {
     if (!module) refuse(E.NOEXEC);
     Object.assign(this, {program, args, env});
-    // As every descriptor of cosmic's is closed on exec: the standard streams stay.
-    for (const fd of [...this.descriptors.keys()]) if (fd > 2) this.release(fd);
-    this.root = 3;
-    this.hold(3, {kind: 'dir', path: '/'});
+    // As every descriptor of cosmic's is closed on exec, the standard streams stay, and what `dup2` made.
+    for (const fd of [...this.descriptors.keys()]) if (fd > 2 && !this.passed.has(fd)) this.release(fd);
+    this.root = Math.max(2, ...this.passed) + 1;
+    this.passed.clear();
+    this.hold(this.root, {kind: 'dir', path: '/'});
     return module;
   }
   /** Starts what `request` says as a child, held to `policy` too where one is given, and returns its number. */
@@ -1612,7 +1616,7 @@ export class Host {
     this.obey(one => one.calls.includes('fork'), E.PERM);
     if (policy) policy.program = program;
     const pid = this.shared.next++, host = Object.create(Host.prototype), group = grouped ? pid : this.group;
-    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map(),
+    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map(), passed: new Set(),
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
@@ -2012,6 +2016,7 @@ export class Host {
         if (this.descriptors.has(to)) table.fd_close(to);
         this.descriptors.delete(from);
         this.descriptors.set(to, open);
+        this.passed.add(to);
       },
       fd_fdstat_get: (fd, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);

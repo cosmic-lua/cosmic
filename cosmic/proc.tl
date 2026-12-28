@@ -385,18 +385,20 @@ end
 --- `argv` and `opts.env`. No shell is involved, and no `PATH` is
 --- searched. It returns only when it fails, with a [`Failure`] about the
 --- path. The program has the mounted volumes ([`cosmic.volume`]) and the current directory, as one that
---- [`Child.start`] starts has, but no file of a volume that is open here. One that lies in a volume
---- does not start by this.
+--- [`Child.start`] starts has, but no file of a volume that is open here. One that lies in a volume runs from a copy, which
+--- nothing removes.
 function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
-  local path = argv[1]
-  if path == nil then error("proc: argv is empty", 2) end
+  local named = argv[1]
+  if named == nil then error("proc: argv is empty", 2) end
+  local path = named
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
   local mounted = Mounts.now
   -- The pipe with the keys of the volumes, open to be passed on.
   local passed: integer? = nil
+  local copy: Mounts.Copied? = nil
+  local before: string? = nil
   if mounted ~= nil then
     local handed = mounted.handed()
-    if handed.refused ~= nil then return Failure.new("the current directory: " .. handed.refused, path) end
     local told = ""
     if handed.keys ~= nil then
       local reader, trouble = Mounts.pipe_of(handed.keys)
@@ -422,10 +424,25 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     end
     given[Mounts.VARIABLE] = told .. ";" .. handed.text
     environment = given
+    local copied, why, code = mounted.program(path)
+    if copied ~= nil then
+      copy, path = copied, copied.path
+    elseif why ~= "" then
+      if passed ~= nil then local _, _ = sys.close(passed) end
+      return Failure.of_errno(code, why, named)
+    end
+    -- The system has another directory for one in a volume.
+    if handed.cwd ~= nil then
+      local current, _ = sys.getcwd()
+      before = current
+      local _, _ = sys.chdir(handed.cwd)
+    end
   end
   local _, _, errno = sys.execve(path, argv, environment)
+  if before ~= nil then local _, _ = sys.chdir(before) end
+  if copy ~= nil and copy.remove ~= nil then local _, _ = copy.remove() end
   if passed ~= nil then local _, _ = sys.close(passed) end
-  return Failure.system(errno, path)
+  return Failure.system(errno, named)
 end
 
 return Proc

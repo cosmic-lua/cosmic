@@ -34,6 +34,10 @@ local function in_child(word: string): integer
   elseif word == "get" then
     local reply = assert(Http.get("http://localhost:49152/child", { timeout_ns = Clock.seconds(5) }))
     print("child got " .. reply.body)
+  elseif word == "becomes safe" then
+    local argv, env, _, _ = Proc.relaunch_command({ "safe" })
+    if argv == nil then error(tostring(env)) end
+    error(tostring(Proc.exec(argv, { env = env! })))
   elseif word == "safe" then
     print("child read " .. assert(Fs.read("/safe/word")))
   elseif word == "long" then
@@ -114,11 +118,12 @@ local function family(): integer
   print("unlinked " .. tostring(gone == true) .. ", a terminal " .. tostring(sys.isatty(null)))
   assert(sys.close(null))
   print("mode " .. string.format("%o", assert(sys.stat("/tmp/held")).mode) .. " through " .. assert(sys.readlink("/tmp/link")))
-  -- A child has the volumes of its parent, and is given the key of one that is encrypted.
+  -- A child has the volumes of its parent, and is given the key of one that is encrypted. So is a program that it becomes.
   local safe <close> = assert(Volume.open("/tmp/safe.db", { key = string.rep("k", 32) }))
   assert(safe:mount("/safe"))
   assert(Fs.write("/safe/word", "of its parent"))
   local _ = child("safe", { timeout_ns = Clock.seconds(20) })
+  local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
   return 0
 end
 
