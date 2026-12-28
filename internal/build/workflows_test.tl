@@ -1824,11 +1824,11 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
 end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,
---- the checked job, and tailnet-interop.yml's job, which runs
---- cosmic/tailnet/interop_test.tl) has an entry in internal/ci/capabilities.json,
+--- the checked job, tailnet-interop.yml's job, which runs
+--- cosmic/tailnet/interop_test.tl, and the step of js.yml that runs
+--- cosmic/browser_test.tl) has an entry in internal/ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. The test step of tailnet-interop.yml gives
---- `cosmic test` its entry's list itself.
+--- nothing, silently. Those two steps give `cosmic test` their entry's list themselves.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -1854,13 +1854,16 @@ local function test_every_leg_has_its_promises_and_no_other_does()
       ran[assert(entry["worker"])] = true
     end
   end
-  local interop = job_of(assert(decoded_workflows()[DIR .. "/tailnet-interop.yml"]).jobs, "interop")
-  local run = step_named(interop.steps, "run the interop test", "tailnet-interop.yml: ")
-  local run_env = map_of(run.env)
-  local interop_leg = assert(run_env["COSMIC_TEST_LEG"], "tailnet-interop.yml's test names no COSMIC_TEST_LEG")
-  ran[interop_leg] = true
-  assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
-    "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
+  for _, one in ipairs({ { "tailnet-interop.yml", "interop", "run the interop test" },
+      { "js.yml", "js", "test the browser module in Chrome" } }) do
+    local file, job, step = one[1]!, one[2]!, one[3]!
+    local run = step_named(job_of(assert(decoded_workflows()[DIR .. "/" .. file]).jobs, job).steps, step, file .. ": ")
+    local env = map_of(run.env)
+    local leg = assert(env["COSMIC_TEST_LEG"], file .. "'s test names no COSMIC_TEST_LEG")
+    ran[leg] = true
+    assert(env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[leg] or {}, ","),
+      file .. "'s COSMIC_TEST_PROMISES is not capabilities.json's " .. leg)
+  end
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end

@@ -41,6 +41,9 @@
 ---   interface of the kernel's WireGuard, with COSMIC_WIREGUARD_INTEROP
 ---   for cosmic/wireguard/interop_test.tl, and
 ---   gives its held, unsandboxed `cosmic test` this list itself.
+--- - browser is a step of js.yml's `js` job, whose runner has Chrome: it names
+---   it by COSMIC_BROWSER for cosmic/browser_test.tl, and gives its held,
+---   unsandboxed `cosmic test` this list itself.
 --- - No leg promises `portable`: the portable suite, which alone is held to
 ---   run a portable artifact, adds it to its leg's list
 ---   (internal.ci.orchestration's `portable_promise`).
