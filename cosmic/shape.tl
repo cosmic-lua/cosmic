@@ -302,9 +302,7 @@ local record Shape
   --- The build, not the program, writes the check. After `name`, it passes `make` (a function that builds the record)
   --- and `node` (the node describing its fields); pass neither yourself. The checker types any `make` a program
   --- passes, so it either returns a `T` or fails to compile. A call the build did not complete raises an error. This
-  --- happens when called through another name, with a computed name, in a chunk loaded by hand, or in a script run
-  --- with `--standalone` (which has no build). Run such a script as `cosmic script.tl`, which builds the tree around
-  --- it.
+  --- happens when called through another name, with a computed name, or in a chunk loaded by hand.
   record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 
   --- What the generated code calls.

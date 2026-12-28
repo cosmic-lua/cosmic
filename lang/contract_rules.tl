@@ -46,7 +46,7 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["internal/build/standalone.tl:standalone.set_arg"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
-  ["cmd/cosmic/dispatch.tl:run_projected"] =
+  ["cmd/cosmic/dispatch.tl:start"] =
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
 
   ["cosmic/load.tl:trust"] =

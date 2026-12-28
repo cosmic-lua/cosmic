@@ -289,7 +289,7 @@ do
   global record package
     config: string
     loaded: mut {string:any}
-    preload: {string : function(modname?: string, extra?: any): (any) }
+    preload: mut {string : function(...: any): (any...) }
     --- Each searcher takes a module name and returns its loader and the loader's extra value. If it does not know the
     --- module, it returns a reason message (the standard searchers and the store's) or nothing.
     mut searchers: { (function(string): (((function(modname?: string, extra?: any): (any)) | string)?, any)) }

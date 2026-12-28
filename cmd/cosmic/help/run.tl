@@ -1,5 +1,5 @@
---- `cosmic <file.tl> [args...]` builds the file's tree into the tree's build directory, then runs the file. The tree
---- is the working directory when the file is under it, so a file of a project reaches the rest of the project.
+--- `cosmic <file.tl> [args...]` checks the file and the modules of its tree that it requires, then runs the file. The
+--- tree is the working directory when the file is under it, so a file of a project reaches the rest of the project.
 --- Otherwise, and in `/`, the tree is the file's own directory. `cosmic -` runs Teal from standard input, as
 --- `cosmic -e` runs a chunk.
 ---
@@ -29,15 +29,19 @@
 ---       return 0
 ---     end
 ---
---- A file that requires only `cosmic.*` modules, each by a literal name, needs no tree. It runs as
---- `cosmic --standalone` does: cosmic builds no tree and writes nothing except the compile cache. A program's
---- `cmd/<name>/main.tl`, a `_test.tl` file, and a file in cosmic's own checkout build the tree whatever they require.
---- COSMIC_STANDALONE=0 makes any file build the tree.
+--- Cosmic never reads a file that the run does not require, directly or through another module, so a broken one does
+--- not matter. It writes only its compile cache: a later run checks again only the modules that changed, and those that
+--- require them. An unused name is no error in a run. `cosmic check` tells it.
 ---
---- A file in the tree that fails to parse or type-check stops the run only if the entry file requires it, directly or
---- through another module. Cosmic skips an unrequired broken file with a warning that names the file and the reason,
---- and runs the entry file. A whole-tree check (a global, a cycle of imports) stops every run. `cosmic test` and
---- `cosmic fix` build the whole tree and refuse a broken file anywhere.
+--- Some files run only in a build of their whole tree: a program's `cmd/<name>/main.tl`, a `_test.tl` file, a file that
+--- requires a template (`.tmpl`) or a declaration (`.d.tl`), directly or through another module, and a file in cosmic's
+--- own checkout. COSMIC_STANDALONE=0 makes any file build its tree. A program that reads its own project's
+--- documentation ([`cosmic.doc`]) or modules ([`cosmic.store`]) finds them only in such a build.
+---
+--- In a build, a file that fails to parse or type-check stops the run only if the entry file requires it. Cosmic skips
+--- an unrequired broken file with a warning that names the file and the reason, and runs the entry file. A whole-tree
+--- check (a global, a cycle of imports) stops every run. `cosmic test` and `cosmic fix` build the whole tree and refuse
+--- a broken file anywhere.
 ---
 --- A tree's build directory is outside the tree and belongs to this user: `$XDG_CACHE_HOME/cosmic/trees/<key>`
 --- (`~/.cache/cosmic/trees/<key>`), where `<key>` is the SHA-256 of the tree's canonical path. When COSMIC_BUILD_HOME
@@ -53,10 +57,10 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "build the tree around a file and run it",
+  about = "check a file and the modules it requires, and run it",
   usage = "<file.tl|folder|-> [args]",
   examples = {
-    { line = "hello.tl", about = "build the tree around hello.tl and run it" },
+    { line = "hello.tl", about = "check hello.tl and run it" },
     { line = "cmd/tally words.txt", about = "run a program from its source with arguments" },
   },
 }

@@ -6,8 +6,8 @@
 --- directly, the same way it finds any other symbol.
 local record Entrypoint
   --- The tree is a project's working directory and everything under it, once a verb stages it. `cosmic <file.tl>`
-  --- builds the tree the file sits in: the working directory when the file is under it, or the file's own directory
-  --- otherwise. `cosmic test` and `cosmic build` always build the tree in the working directory.
+  --- finds the modules that the file requires in the tree the file sits in: the working directory when the file is
+  --- under it, or the file's own directory otherwise. `cosmic test` and `cosmic build` always build the tree in the working directory.
   tree: string
   --- When `require` on a file returns a function, that function is the file's entry point. It is called with one
   --- argument: an array of the command-line arguments after the program, indexed from 1 like any Lua array, so #argv

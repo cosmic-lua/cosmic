@@ -385,9 +385,13 @@ end
 --- file given to `cosmic <file.tl>` (whose chunk is named after its module) or the `.tl` path used by `--standalone`.
 local function shown(name: string, line: integer): string?
   local held = Store.module_source(name)
+  local running = source_run.chunk
+  local beside = if running == nil then nil elseif name == source_run.main then running.main else running.modules[name] end
   local file = name
   local text: string? = nil
-  if held ~= nil then
+  if beside ~= nil then
+    file, text = beside.file, beside.text
+  elseif held ~= nil then
     file, text = held.file, held.text
   else
     if name == source_run.main then

@@ -368,6 +368,7 @@ local packagers: {string: string} = {
   ["internal/build/test_child.tl"] = "lists the modules a test's child has loaded, for the test that asks what a child loaded",
   ["internal/build/test_worker.tl"] = "holds `require` to a test's closure through the searchers and `package.loaded`",
   ["cosmic/store.tl"] = "reads the store's searcher",
+  ["internal/build/standalone.tl"] = "gives `require` the modules of a project that a file run checked itself",
 }
 
 --- Returns each read of `package` in `text` (the source of `file`), formatted as

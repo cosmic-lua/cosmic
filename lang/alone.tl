@@ -61,6 +61,8 @@ local record Alone
     --- with it. Their bodies are checked as the text's are, and their Lua written beside its own
     --- ([`Alone.Made.nearby`]). nil where `standard` reads only `cosmic.*` modules.
     mut nearby?: {string: Nearby}
+    --- What a `require` of a name that `standard` has no module of may have meant, where the caller knows the tree's files.
+    mut meant?: StandardMeant.Meant
   end
 
   --- A module of the working directory's tree, as [`Alone.Options.nearby`] holds it.
@@ -69,6 +71,9 @@ local record Alone
     file: string
     --- Its text, as it was read.
     text: string
+    --- Whether the caller has its Lua from a check with this text and those of the modules it requires: it is read for
+    --- its types alone, neither checked nor written again.
+    written?: boolean
   end
 
   --- The options for a project outside cosmic's tree, whose globals are the declarations `texts` ([`Pipeline.options`] gives
@@ -98,7 +103,8 @@ local record Alone
     lines: {string}
     --- What each of `lines` tells, in their order: [`Alone.refused`] makes both.
     told: {Driver.Told}
-    --- The Lua of each module of [`Alone.Options.nearby`] the text reached, by module, where none was refused.
+    --- The Lua of each module of [`Alone.Options.nearby`] the text reached, by module, where none was refused, but for
+    --- those the caller has ([`Alone.Nearby.written`]).
     nearby?: {string: string}
     --- Where it is refused: the rewrites of its errors that put each right with the meaning kept ([`lang.rewrite`]).
     edits?: {Rewrite.Edit}
@@ -249,7 +255,7 @@ end
 local function build_of(entries: {{string}}, kinds: {string: string}, options: Alone.Options): Driver.Build
   local index = TreeProgram.index(entries, kinds)
   return TreeProgram.build(index, options.globals, options.types, nil, options.standard or Alone.carried(),
-    StandardMeant.wrap(TreeProgram.meant(index, options.project ~= true)), options.project)
+    StandardMeant.wrap(options.meant or TreeProgram.meant(index, options.project ~= true)), options.project)
 end
 
 --- What the binary records of the library as [`Alone.kept`] last read it; `read` once it has been asked.
@@ -574,6 +580,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   local near_code: mut {string: string} = {}
   local near_names = reached(options.nearby or {}, file, result.text)
   for _, name in ipairs(near_names) do
+    if options.nearby![name]!.written == true then continue end
     local near = build:result(name, true)
     if near ~= nil then
       local before = #told

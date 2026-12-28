@@ -6,6 +6,8 @@ local record source_run
   --- The file's absolute path, also where `cosmic <file.tl>` runs the file as `--standalone` does since it needs no
   --- tree; nil in any other run: a built program, a test, `-e` or `--standalone` typed.
   mut script?: string
+  --- The directory of the file's tree, absolute, which the files of its modules are named from; nil where `script` is.
+  mut root?: string
   --- The module the file is, by its path from the tree's root (`cmd.spam.main` for `cmd/spam/main.tl`); nil where
   --- `script` is.
   mut main?: string
@@ -21,7 +23,7 @@ local record source_run
   --- the test is no built program: [`cosmic.web.assets`] reads its static files from disk all the same.
   mut test?: string
 
-  --- What a chunk of `cosmic -e` has of the working directory's tree.
+  --- What a chunk of `cosmic -e` has of the working directory's tree, or a file that runs without a build of its tree.
   record Chunk
     --- A module of the tree: its file and its text, as the chunk was checked with them.
     record Module
@@ -36,8 +38,10 @@ local record source_run
     modules: {string: Module}
     --- The chunk's own `require`, which gives those with their state.
     require: any
+    --- The file that runs, by its name on the command line; nil for a chunk.
+    main?: Module
   end
-  --- The chunk that runs, where it requires a module of the tree; nil in any other run.
+  --- The chunk or the file that runs, where no build of its tree holds its modules; nil in any other run.
   mut chunk?: Chunk
 end
 

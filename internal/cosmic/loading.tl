@@ -16,7 +16,6 @@ local Lexer = require("lang.lexer")
 local LibraryNames = require("internal.cosmic.library_names")
 local ProgramModules = require("internal.cosmic.program_modules")
 local source_run = require("internal.cosmic.source_run")
-local Store = require("cosmic.store")
 
 local record Loading
   --- A file to load, and the type that what it returns must have.
@@ -56,12 +55,11 @@ local kept: mut {string: Kept} = {}
 --- What is told where the checker refuses the file and a module of the program that it read, one of `read`, has another
 --- text on the disk by now, or "".
 local function aged(read: {string: ProgramModules.Held}): string
-  local script, main = source_run.script, source_run.main
-  local own = if main ~= nil then Store.module_source(main) else nil end
-  if script == nil or own == nil or script:sub(-#own.file) ~= own.file then return "" end
+  local root = source_run.root
+  if root == nil then return "" end
   local files: mut {string} = {}
   for _, source in pairs(read) do
-    local now, _ = Fs.read(script:sub(1, #script - #own.file) .. source.file)
+    local now, _ = Fs.read(if source.file:sub(1, 1) == "/" then source.file else root .. "/" .. source.file end)
     -- The program holds the Teal that its build made of a template, and not the template.
     if now ~= source.text and source.file:match("%.tl$") ~= nil and not source.declared then
       files[#files + 1] = source.file

@@ -4,9 +4,9 @@
 --- itself so neither loads anything from this module. Here, `cosmic test --worker` is `test` refusing an option it
 --- does not know.
 ---
---- A bare path runs a file, and a folder that holds a main.tl runs that file. cosmic builds the tree that file sits
---- in into that tree's own database, and then requires the module. The database is the only module source at run time,
---- so running a file and building a project are one path.
+--- A bare path runs a file, and a folder that holds a main.tl runs that file. cosmic checks the file and the modules of
+--- its tree that it requires, and runs it ([`run_alone`]). Where the file needs a build, cosmic builds the tree that it
+--- sits in into that tree's own database, and then requires the module ([`run`]).
 
 local exit_status = require("internal.build.exit_status")
 local help_source = require("internal.build.help_source")
@@ -21,7 +21,7 @@ local log = logger.log
 -- verbs or their help read. internal/build/dispatch_tool_test.tl holds `-e` to that. Only `cosmic help` of a verb
 -- loads its spec.
 
---- The tree a file run builds, and why it is that one.
+--- The tree of a file run, which its modules are named from, and why it is that one.
 local record Root
   --- The tree's directory, absolute.
   dir: string
@@ -31,7 +31,7 @@ local record Root
   file: string
 end
 
---- Returns the tree a file run builds. When the file sits under the working directory, it chooses the working
+--- Returns the tree of a file run. When the file sits under the working directory, it chooses the working
 --- directory. That way, `cosmic cmd/notes` from a project's root builds the project as `test` and `build` do,
 --- and the file reaches the rest of the project. Otherwise it chooses the file's own directory, so a file anywhere
 --- else runs on its own. `/` holds every file and is no project's root, so a run from `/` (cron, a service) also uses
@@ -144,8 +144,8 @@ local function with_standalone_hint(trouble: string, file: string, name: string)
 end
 
 --- Returns `trouble` (the reason a file run's build failed). When the checker reports a `require` of a module the
---- tree does not hold (`require_unknown`), it appends the tree the run built and the rule that chose it. A file run
---- from below or outside its project's root builds a smaller tree that lacks modules named from the project's root.
+--- tree does not hold (`require_unknown`), it appends the run's tree and the rule that chose it. A file run
+--- from below or outside its project's root has a smaller tree that lacks modules named from the project's root.
 --- The line states only what the run knows. It cannot tell which project the file belongs to.
 local function with_tree_hint(trouble: string, root: Root): string
   if trouble:find("(require_unknown)", 1, true) == nil then
@@ -153,13 +153,42 @@ local function with_tree_hint(trouble: string, root: Root): string
   end
   -- The build's "did you mean `proj.m`" stays beside this line. It is the fix when the tree is the right one, and a
   -- run from a directory above the project cannot tell when the tree is not.
-  return trouble .. "\n" .. "cosmic: this run built the tree " .. root.dir .. ", " .. root.chosen ..
+  return trouble .. "\n" .. "cosmic: this run found modules in the tree " .. root.dir .. ", " .. root.chosen ..
     "; a module is named from the tree's root, so if the file belongs to a project elsewhere, run it from that " ..
     "project's root"
 end
 
---- Runs module `name` (file `file` in `tree_root`) from the projection `database` written by a build of the tree.
---- `argv` is the run's command line, with the file at slot 1.
+--- Runs module `name` (file `file` in `tree_root`), which `require` finds by now, as do those it requires. `argv` is the
+--- run's command line, with the file at slot 1.
+local function start(file: string, argv: {string}, tree_root: Root, name: string): integer
+  local standalone = require("internal.build.standalone")
+  -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
+  local arguments: mut {integer: string} = {}
+  arguments[0] = file
+  local words: mut {string} = {}
+  for slot = 2, #argv do
+    arguments[slot - 1] = argv[slot]
+    words[#words + 1] = assert(argv[slot])
+  end
+  -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
+  local source_run = require("internal.cosmic.source_run")
+  source_run.script = tree_root.file
+  source_run.root = tree_root.dir
+  -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
+  source_run.main = name
+  if require("internal.cosmic.wasm").here then require("internal.build.page_tool").started() end
+  standalone.measure()
+  local load_module = require("internal.build.load_module")
+  local entry = standalone.entry(load_module.run(name, words))
+  if entry ~= nil then
+    return exit_status.of(file, standalone.call(entry, arguments))
+  end
+  return 0
+end
+
+--- [`start`]s module `name` from the projection `database` written by a build of the tree.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
   local Store = require("cosmic.store")
   -- Another build of the tree may have replaced `database` since this run wrote it. In that case, this run uses that
@@ -169,36 +198,8 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
     log:complain(tostring(attach_trouble))
     return 5
   end
-
-  local standalone = require("internal.build.standalone")
-  -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
-  local arguments: mut {integer: string} = {}
-  arguments[0] = file
-  local words: mut {string} = {}
-  local slot = 2
-  local given = argv[slot]
-  while given ~= nil do
-    arguments[slot - 1] = given
-    words[#words + 1] = given
-    slot = slot + 1
-    given = argv[slot]
-  end
-  -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
-  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
-  -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
-  local source_run = require("internal.cosmic.source_run")
-  source_run.script = tree_root.file
-  -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
-  source_run.main = name
-  source_run.projection = database
-  if require("internal.cosmic.wasm").here then require("internal.build.page_tool").started() end
-  standalone.measure()
-  local load_module = require("internal.build.load_module")
-  local entry = standalone.entry(load_module.run(name, words))
-  if entry ~= nil then
-    return exit_status.of(file, standalone.call(entry, arguments))
-  end
-  return 0
+  require("internal.cosmic.source_run").projection = database
+  return start(file, argv, tree_root, name)
 end
 
 --- Runs `file` (module `name` of `tree_root`) like `run` does, without taking the working database's write lock held
@@ -393,12 +394,12 @@ local function run(file: string, argv: {string}): integer
   return run_projected(file, argv, tree_root, name, database)
 end
 
---- Runs `file` like `--standalone` when a tree run would build nothing the file needs ([`standalone.runs_alone`]) and
---- the tree is not cosmic's own (whose `cosmic.*` modules are its sources). In that case, it stages nothing and
---- writes no build directory.
+--- Runs `file` without a build of its tree: checks only the file and the modules of the tree that it requires, directly
+--- or through another ([`standalone.compiled`]). Other files of the tree are never read, and only the compile cache is
+--- written.
 ---
---- Returns nil when the file must run in its tree, which then reads, checks and reports it as usual. The run is still
---- a source run of the file's module, so [`Proc.relaunch`] names the file as its `script`. A tool built from a
+--- Returns nil when the file must run in a build of its tree: where the file or a module of it needs one
+--- ([`standalone.reached`]), and in cosmic's own tree, whose `cosmic.*` modules are its sources. A tool built from a
 --- checkout checks itself against that checkout first, as a tree run does ([`reboot.checkout_exit`]). A release is
 --- not built from a checkout. `argv` is the whole command line, with the file at slot 1.
 local function run_alone(file: string, argv: {string}): integer?
@@ -409,16 +410,20 @@ local function run_alone(file: string, argv: {string}): integer?
     return nil
   end
   local tree_root, _ = root_of(file)
-  if tree_root == nil then
+  if tree_root == nil or tree_root.dir == "/" then
     return nil
   end
   local name, _ = module_of(tree_root.dir, file)
-  -- Judged by its path from the tree's root, as the tree names its modules, not as it was typed.
-  if name == nil or not standalone.runs_alone(tree_root.file:sub(#tree_root.dir + 2), source) then
+  if name == nil then
     return nil
   end
   local standing, _ = require("internal.build.tree").standing(tree_root.dir)
   if standing == nil or standing.own then
+    return nil
+  end
+  -- The modules' files are named from the working directory where that is the tree, as a build names them.
+  local reached = standalone.reached(file, name, source, if tree_root.dir == Fs.absolute(".") then "." else tree_root.dir end)
+  if reached == nil then
     return nil
   end
   if require("cosmic.store").meta("built_from") ~= nil then
@@ -427,14 +432,24 @@ local function run_alone(file: string, argv: {string}): integer?
       return code
     end
   end
-  local source_run = require("internal.cosmic.source_run")
-  source_run.script = tree_root.file
-  source_run.main = name
-  local shifted: mut {string} = { "--standalone" }
-  for _, given in ipairs(argv) do
-    shifted[#shifted + 1] = given
+  local type importer = require("internal.build.importer")
+  local outcome: importer.Outcome = { refused = false }
+  local compiles, trouble = standalone.compiled(reached, outcome)
+  if compiles == nil then
+    local shown = require("lang.error_render").annotated(trouble, function(named: string): string?
+      local text, _ = Fs.read(named)
+      return text
+    end)
+    local _, _ = Fs.stderr:write(require("cosmic.terminal_text").lines(with_tree_hint(shown, tree_root)) .. "\n")
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
-  return standalone.run(shifted, nil, name)
+  if compiles.kept_anew then require("internal.build.page_tool").anew(argv) end
+  local unloaded = standalone.provide(compiles)
+  if unloaded ~= nil then
+    log:complain(unloaded)
+    return 5
+  end
+  return start(file, argv, tree_root, name)
 end
 
 --- Returns the spec for the verb named by `word`, loading only that verb's module, or nil if `word` names no verb. A

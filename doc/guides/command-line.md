@@ -99,18 +99,20 @@ that cosmic runs checked Teal, and tells you to rename the file to
 `hello.tl` and run `cosmic fix` on it to see what the checker asks of
 it.
 
-A file that requires only `cosmic.*` modules runs as
-`cosmic --standalone` runs it. No tree is built around it, so nothing is
-staged and no build directory is written. This holds when all of these
-are true:
+cosmic checks the file and the modules of its project that it requires,
+directly or through another, and runs it. It never reads the other files
+of the project, so a broken one does not matter. It writes only its
+compile cache, and a later run checks again only what changed.
 
-- each `require` names its module with a literal string
-- the file is not a program's `cmd/<name>/main.tl`
-- the file is not a `_test.tl`
-- the file is outside cosmic's own checkout
+These files run in a build of their whole project instead:
 
-A file that requires a module of its project builds the tree. Setting
-`COSMIC_STANDALONE=0` makes any file build the tree.
+- a program's `cmd/<name>/main.tl`
+- a `_test.tl` file
+- a file that requires a template (`.tmpl`) or a declaration (`.d.tl`),
+  directly or through another module
+- a file in cosmic's own checkout
+
+Setting `COSMIC_STANDALONE=0` makes any file build its project.
 
 ## help for one verb
 
