@@ -28,6 +28,14 @@ Test.policy{
     { path = "internal/ci/cosmic-driver.pin", letters = "r" },
     { path = "internal/ci", letters = "r" },
     { path = "internal/ci/images", letters = "r" },
+    -- native-host.yml's path filter names them.
+    { path = "build.zig", letters = "r" },
+    { path = "core", letters = "r" },
+    { path = "internal/build", letters = "r" },
+    { path = "vendor/aws-lc", letters = "r" },
+    { path = "vendor/picosha2", letters = "r" },
+    { path = "vendor/simde", letters = "r" },
+    { path = "vendor/wabt", letters = "r" },
     -- mcp-conformance.yml's path filter names them.
     { path = "test/mcp_conformance", letters = "r" },
     { path = "cosmic/mcp", letters = "r" },
@@ -900,8 +908,8 @@ local function test_each_path_filter_names_what_exists()
           count = count + 1
           -- A `!` excludes what it names, which must exist all the same.
           local fixed = entry:gsub("^!", ""):gsub("/%*%*$", "")
-          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these to it.
-          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/js.yml" and path ~= DIR .. "/native-host.yml" then
+          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these two to it.
+          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/js.yml" then
             assert(not fixed:find("*", 1, true), where .. ": " .. entry .. ": only a trailing /** is checked")
             assert(assert(Fs.status(fixed)).exists, entry .. " is in " .. where .. ", and does not exist")
           end
