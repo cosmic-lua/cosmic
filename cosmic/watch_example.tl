@@ -8,7 +8,7 @@ local Test = require("cosmic.test")
 local Watch = require("cosmic.watch")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
-Test.policy{ grants = { { calls = "nest" } }, requires = { "nest" } }
+Test.policy{ grants = { { calls = "nest" } } }
 
 local record Example
 end

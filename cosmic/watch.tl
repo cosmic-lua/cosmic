@@ -87,6 +87,11 @@ local class Watcher
   mut fd: integer
   --- What is watched for each path. Leave it to them too.
   places: {Place}
+  --- The number of each file that has a descriptor of its own, on macOS, by what the file is. So one that is still
+  --- there is not opened again.
+  apart: mut {string: integer}
+  --- What the file of each of those numbers is.
+  known: mut {integer: string}
   --- Whether a task looks at what changed, which can wait for a volume.
   mut looking: boolean
   --- Whether a volume may have changed while the last look waited for another one, which wakes only who waits for the queue.
@@ -101,7 +106,7 @@ local class Watcher
     place.adding = held
     --- Watches `path`, and returns its number: 0 where nothing is there, or it may not be watched and is not `needed`.
     local function add(path: string, whole: boolean, needed: boolean): (integer) | (nil, Failure)
-      local id, why, errno = sys.watch_add(self.fd, path, whole)
+      local id, why, errno = self:number(path, whole)
       if id ~= nil then
         held[id] = whole or held[id] == true
         return id
@@ -204,6 +209,29 @@ local class Watcher
     return true
   end
 
+  --- The number by which the system tells of `path`, where on macOS a file that is watched already keeps the one it has.
+  function number(self, path: string, whole: boolean): (integer) | (nil, string, integer)
+    if sys.WATCH_FILES_APART == 0 then return sys.watch_add(self.fd, path, whole) end
+    local function file(st: sys.Stat): string
+      return ("%d %d %s"):format(st.dev, st.ino, tostring(whole))
+    end
+    local there, there_why, there_errno = sys.lstat(path)
+    if there == nil then return nil, there_why, there_errno end
+    local before = self.apart[file(there)]
+    if before ~= nil then return before end
+    local id, why, errno = sys.watch_add(self.fd, path, whole)
+    if id == nil then return nil, why, errno end
+    -- One of a volume has no descriptor. Another file may have come to the path since the look above.
+    if id > 0xffffffff then return id end
+    local st, _, _ = sys.fstat(id)
+    if st ~= nil then
+      local name = file(st)
+      self.known[id] = name
+      self.apart[name] = id
+    end
+    return id
+  end
+
   --- Has the system watch no more what is in `before` and in no place now.
   function let_go(self, before: {integer: boolean})
     for id in pairs(before) do
@@ -212,7 +240,12 @@ local class Watcher
         used = used or place.held[id] ~= nil
       end
       -- One that was removed is out of the queue already.
-      if not used then local _, _ = sys.watch_remove(self.fd, id) end
+      if not used then
+        local name = self.known[id]
+        self.known[id] = nil
+        if name ~= nil and self.apart[name] == id then self.apart[name] = nil end
+        local _, _ = sys.watch_remove(self.fd, id)
+      end
     end
   end
 
@@ -345,7 +378,7 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end
-  local watcher: Watch.Watcher = { fd = fd, places = places, looking = true, unsure = false, ended = true }
+  local watcher: Watch.Watcher = { fd = fd, places = places, apart = {}, known = {}, looking = true, unsure = false, ended = true }
   -- Closed unless all of it is watched.
   local _ <close>: Look = { watcher = watcher }
   for _, place in ipairs(places) do

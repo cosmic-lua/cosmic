@@ -14,7 +14,7 @@ local Watch = require("cosmic.watch")
 local _ = require("internal.build.watch_child_fake")
 
 -- A worker's filter refuses to watch files unless it can hold a root of its own.
-Test.policy{ grants = { { calls = "nest" } }, requires = { "nest" }, loopback = { "127.0.0.1" } }
+Test.policy{ grants = { { calls = "nest" } }, loopback = { "127.0.0.1" } }
 
 local LONG <const> = Clock.seconds(30)
 --- How long nothing may come where nothing changed.
@@ -435,16 +435,43 @@ local function test_a_volume_whose_database_moved(tmp: string)
   assert(watch == nil and why.errno == 5, tostring(why))
 end
 
+--- A watch of a directory that holds an open database neither takes the database's locks from this program nor gathers
+--- descriptors.
+local function test_a_directory_that_holds_an_open_database(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.watch_child_fake"))
+  assert(Fs.mkdirs(tmp .. "/d"))
+  local path = tmp .. "/d/data.db"
+  local db <close> = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec("PRAGMA journal_mode = WAL; CREATE TABLE t (n INTEGER) STRICT"))
+  local first = assert(sys.dup(0))
+  assert(sys.close(first))
+  local watch <close> = assert(Watch.open({ tmp .. "/d" }))
+  assert(db:exec("BEGIN IMMEDIATE"))
+  for i = 1, 40 do
+    assert(Fs.write(tmp .. "/d/file" .. tostring(i % 2), tostring(i)))
+    assert(watch:wait(LONG))
+  end
+  assert(assert(Child.run({ program, path, "locks" }, { stdin = "null", timeout_ns = LONG })).code == 3)
+  assert(db:exec("COMMIT"))
+  assert(assert(Child.run({ program, path, "locks" }, { stdin = "null", timeout_ns = LONG })).code == 0)
+  -- One for the queue, and on macOS a few for each file and each directory on the way.
+  local after = assert(sys.dup(0))
+  assert(sys.close(after))
+  assert(after < first + 40, tostring(after - first))
+end
+
 --- The descriptors of a watch go with it.
 local function test_a_closed_watch_leaves_no_descriptor(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
   assert(volume:mount(tmp .. "/v"))
   assert(Fs.write(tmp .. "/v/file", ""))
-  assert(Fs.write(tmp .. "/file", ""))
+  -- Beside no database: on macOS SQLite keeps the descriptors of one that it has locked.
+  assert(Fs.mkdirs(tmp .. "/d"))
+  assert(Fs.write(tmp .. "/d/file", ""))
   local first = assert(sys.dup(0))
   assert(sys.close(first))
-  local watch = assert(Watch.open({ tmp .. "/file", tmp .. "/v/file", tmp }))
-  assert(Fs.write(tmp .. "/file", "a"))
+  local watch = assert(Watch.open({ tmp .. "/d/file", tmp .. "/v/file", tmp .. "/d" }))
+  assert(Fs.write(tmp .. "/d/file", "a"))
   assert(watch:wait(LONG))
   watch:close()
   local after = assert(sys.dup(0))
