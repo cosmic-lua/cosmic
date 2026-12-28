@@ -14,6 +14,10 @@
 --- - "child": each [`Child.run`], grouped by the program's name.
 ---
 --- [`Measure.span`] times a part of your program, and [`Measure.event`] records that something happened.
+--- [`Measure.add`] records work that something else timed, such as a web page.
+---
+--- With `COSMIC_MEASURE`, the program opens the file only when it has something to write, so that a program that does
+--- none of this work starts as fast as ever and leaves no trace.
 ---
 --- The file has two tables and a view, with times in ms:
 ---
@@ -36,7 +40,9 @@ local type Failure = require("cosmic.failure")
 local type Json = require("cosmic.json")
 local Measured = require("internal.cosmic.measured")
 local type Tables = require("internal.cosmic.measure_tables")
+local type Sqlite = require("cosmic.sqlite")
 local source_run = require("internal.cosmic.source_run")
+local sys = require("cosmic.sys")
 
 --- Flush interval, maximum buffered events, and maximum name length.
 local EVERY <const>, WAITING_MOST <const>, NAME_MOST <const> = Clock.seconds(1), 1000, 200
@@ -80,40 +86,68 @@ local function to_desktop(): Keeper
   }
 end
 
---- Returns a keeper that stores measurements in the SQLite file `path` under a new "start" event.
-local function in_file(path: string): (Keeper) | (nil, Failure)
-  local Kept = require("internal.cosmic.measure_tables")
-  local db, why = Kept.open(path, false)
-  if db == nil then return nil, why end
-  local program = source_run.main or require("cosmic.store").meta("main") or "program"
-  local start, why2 = Kept.event(db, 0, { at = Clock.now_ns() // 1000000, kind = "start", name = program, more = {} })
-  if start == nil then
-    local _, _ = db:close()
-    return nil, why2
+--- Waiting limit for a file that another process writes, at [`Measure.begin`] and at the last write.
+local WAITS <const> = Clock.seconds(1)
+
+--- A file for measurements, opened by `open` or by the first write.
+local class File
+  path: string
+  --- When the program began to measure, in ms since 1970.
+  began: integer
+  mut db?: Sqlite.Handle
+  --- The id of this run's "start" event.
+  mut start: integer
+  mut writes: integer
+
+  --- Opens the file and records the "start" event. Waits up to `waits` ns for other processes.
+  function open(self, waits: integer): (Sqlite.Handle) | (nil, Failure)
+    local there = self.db
+    if there ~= nil then return there end
+    local Kept = require("internal.cosmic.measure_tables")
+    local db, why = Kept.open(self.path, false, waits)
+    if db == nil then return nil, why end
+    local program = source_run.main or require("cosmic.store").meta("main") or "program"
+    local start, why2 = Kept.event(db, 0, { at = self.began, kind = "start", name = program, more = {} })
+    if start == nil then
+      local _, _ = db:close()
+      return nil, why2
+    end
+    self.db, self.start = db, start
+    return db
   end
-  -- Do not wait on other processes: a skipped write goes out with the next flush.
-  db:busy_timeout(0)
-  local writes = -1
-  return {
-    put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
-      writes = writes + 1
-      if last then db:busy_timeout(Clock.seconds(1)) end
-      local done, _ = db:transact(function(): (true) | (nil, Failure)
-        for _, event in ipairs(events) do
-          local id, trouble = Kept.event(db, start, event)
-          if id == nil then return nil, trouble end
-        end
-        for _, one in pairs(times) do
-          local counted, trouble = Kept.count(db, start, one)
-          if counted == nil then return nil, trouble end
-        end
-        if writes % TRIMMED_EVERY == 0 then return Kept.trim(db) end
-        return true
-      end)
-      return done ~= nil
-    end,
-    shut = function() local _, _ = db:close() end,
-  }
+
+  function put(self, events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
+    local waits = if last then WAITS else 0 end
+    local db, unopened = self:open(waits)
+    if db == nil then
+      if last then
+        local _, _ = require("cosmic.fs").stderr:write("cosmic: COSMIC_MEASURE: " .. tostring(unopened) .. "\n")
+      end
+      return false
+    end
+    -- Do not wait on other processes before the last write: a skipped write goes out with the next flush.
+    db:busy_timeout(waits)
+    local Kept = require("internal.cosmic.measure_tables")
+    self.writes = self.writes + 1
+    local done, _ = db:transact(function(): (true) | (nil, Failure)
+      for _, event in ipairs(events) do
+        local id, trouble = Kept.event(db, self.start, event)
+        if id == nil then return nil, trouble end
+      end
+      for _, one in pairs(times) do
+        local counted, trouble = Kept.count(db, self.start, one)
+        if counted == nil then return nil, trouble end
+      end
+      if self.writes % TRIMMED_EVERY == 1 then return Kept.trim(db) end
+      return true
+    end)
+    return done ~= nil
+  end
+
+  function shut(self)
+    local db = self.db
+    if db ~= nil then local _, _ = db:close() end
+  end
 end
 
 --- Buffered measurements not yet written.
@@ -163,18 +197,15 @@ local class Waiting
     return cut
   end
 
-  --- Records an event.
-  function event(self, kind: string, name: string, ms: number?, more: {string: Json.Value})
+  --- Records an event, which happened now if `at` is nil.
+  function event(self, kind: string, name: string, ms: number?, more: {string: Json.Value}, at?: integer)
     if #self.events >= WAITING_MOST then return end
-    local one: Tables.Event = { at = Clock.now_ns() // 1000000, kind = kind, name = name, ms = ms, more = more }
+    local one: Tables.Event = { at = at or (Clock.now_ns() // 1000000), kind = kind, name = name, ms = ms, more = more }
     self.events[#self.events + 1] = one
   end
 
-  --- Records that `name` started at `began` and has finished.
-  function tell(self, kind: string, name: string, began: integer, failed: boolean)
-    local now = Clock.monotonic_ns()
-    local ms = (now - began) / 1000000
-    name = self:short(name)
+  --- Counts one call of `name`, already in its stored form.
+  function count(self, kind: string, name: string, ms: number, failed: boolean)
     local under = Tables.under(ms)
     local key = ("%s\0%s\0%g"):format(kind, name, under)
     local one = self.times[key]
@@ -186,6 +217,13 @@ local class Waiting
     if failed then one.failed = one.failed + 1 end
     one.total = one.total + ms
     if ms > one.most then one.most = ms end
+  end
+
+  --- Records that `name` started at `began` and has finished.
+  function tell(self, kind: string, name: string, began: integer, failed: boolean)
+    local ms = (Clock.monotonic_ns() - began) / 1000000
+    name = self:short(name)
+    self:count(kind, name, ms, failed)
     if ms >= SLOW_MS then
       self:event(kind, name, ms, if failed then { failed = true } else {} end)
     end
@@ -219,14 +257,43 @@ local class Span
   end
 end
 
+--- Work for [`Measure.add`].
+local record Work
+  --- The kind of work, which groups it in `summary`: one of the program's own, or one of the library's, except "start".
+  kind: string
+  --- The name of the work: the same for all work that belongs together.
+  name: string
+  --- How long it took in ms, or nil for something that happened.
+  ms?: number
+  --- Whether it failed.
+  failed?: boolean
+  --- The time to record for it, in ms since 1970, or nil for now.
+  at?: integer
+  --- Extra data, at most 1,000 bytes as JSON. Work with extra data is always kept as an event, however short it was.
+  more?: {string: string | number | boolean}
+end
+
 local record Measure
   type Span = Span
+  type Work = Work
+end
+
+--- Returns `more` as an event stores it: nothing if it is not valid JSON or is too long, so that it does not fail the
+--- write of other buffered data.
+local function extra(more?: {string: string | number | boolean}): {string: Json.Value}
+  local held: mut {string: Json.Value} = {}
+  for key, value in pairs(more or {}) do
+    held[key] = value
+  end
+  local said, _ = require("cosmic.json").encode(held)
+  return if said ~= nil and #said <= MORE_MOST then held else {} end
 end
 
 --- Starts measuring the program and writes to the SQLite file `path`. Creates the file if it does not exist; the file
 --- may already hold measurements from earlier runs or concurrent processes. Without `path`, uses the file in
---- `COSMIC_MEASURE`, and measures nothing if that variable is unset. Fails if the file cannot be written or holds
---- something else. Calling it again switches to the new file.
+--- `COSMIC_MEASURE`, and measures nothing if that variable is unset. Fails if the file `path` cannot be written or
+--- holds something else; a file in `COSMIC_MEASURE` is opened only by the first write, and the program prints at its end
+--- why it could not be written. Calling it again switches to the new file.
 ---
 ---     local Measure = require("cosmic.measure")
 ---     Measure.begin("measures.db")!
@@ -238,9 +305,19 @@ function Measure.begin(path?: string): (true) | (nil, Failure)
   if file == DESKTOP then
     keeper = to_desktop()
   else
-    local opened, why = in_file(file)
-    if opened == nil then return nil, why end
-    keeper = opened
+    -- The program can change its directory before the first write.
+    local folder, _ = sys.getcwd()
+    local kept: File = { path = if folder ~= nil and file:sub(1, 1) ~= "/" then folder .. "/" .. file else file end, began = Clock.now_ns() // 1000000, db = nil, start = 0, writes = 0 }
+    if path ~= nil then
+      local opened, why = kept:open(WAITS)
+      if opened == nil then return nil, why end
+    end
+    keeper = {
+      put = function(events: {Tables.Event}, times: {string: Tables.Bucket}, last: boolean): boolean
+        return kept:put(events, times, last)
+      end,
+      shut = function() kept:shut() end,
+    }
   end
   local now: Waiting = { keeper = keeper, events = {}, times = {}, wrote = Clock.monotonic_ns(), names = {}, named = 0 }
   state.kept = now
@@ -280,13 +357,27 @@ end
 function Measure.event(name: string, more?: {string: string | number | boolean})
   local kept = state.kept
   if kept == nil then return end
-  local held: mut {string: Json.Value} = {}
-  for key, value in pairs(more or {}) do
-    held[key] = value
+  kept:event("event", kept:short(name), nil, extra(more))
+  kept:soon()
+end
+
+--- Records work that something else timed, such as a web page that tells the program how long it took to draw. It is
+--- counted in `summary`, and kept as an event if it has no `ms`, took 50 ms or more, or has `more`.
+---
+---     Measure.add({ kind = "frame", name = "draw", ms = 12.5 })
+function Measure.add(work: Work)
+  local kept = state.kept
+  if kept == nil then return end
+  local name, ms, failed = kept:short(work.name), work.ms, work.failed == true
+  if ms ~= nil then kept:count(work.kind, name, ms, failed) end
+  if ms == nil or ms >= SLOW_MS or work.more ~= nil then
+    local more: mut {string: string | number | boolean} = {}
+    for key, value in pairs(work.more or {}) do
+      more[key] = value
+    end
+    if failed then more["failed"] = true end
+    kept:event(work.kind, name, ms, extra(more), work.at)
   end
-  -- Drop non-JSON or oversized data here so it does not fail the write of other buffered data.
-  local said, _ = require("cosmic.json").encode(held)
-  kept:event("event", kept:short(name), nil, if said ~= nil and #said <= MORE_MOST then held else {} end)
   kept:soon()
 end
 

@@ -463,8 +463,12 @@ end
 --- Running statements keyed by statement. Weak keys remove an entry if its caller raises.
 local running: mut {raw_sqlite.Statement: Running} = setmetatable({}, { __mode = "k" })
 
+--- The statements of the databases that are not measured ([`Measured.silent`]).
+local silent: mut {raw_sqlite.Statement: boolean} = setmetatable({}, { __mode = "k" })
+
 --- Notes that `statement` begins to run.
 local function begins(statement: raw_sqlite.Statement, sql: string)
+  if silent[statement] ~= nil then return end
   local now, _ = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if now ~= nil then running[statement] = { sql = sql, began = now } end
 end
@@ -623,6 +627,7 @@ local function prepared(handle: raw_sqlite.Handle, sql: string,
   end
   if outcome is raw_sqlite.PrepareResult then return nil, failed(outcome) end
   local statement = outcome
+  if Measured.silent[handle] ~= nil then silent[statement] = true end
   if unbound == true then return statement end
   if Measured.tell ~= nil then begins(statement, sql) end
   local at, why, code = statement:bind_all(given or NO_VALUES)
@@ -802,7 +807,7 @@ local class Handle
   --- only one statement. No statement is retried, so an earlier statement may already have changed the database when
   --- a later one fails. If `sql` contains a NUL, returns nil and a [`Sqlite.MISUSE`] failure.
   function exec(self, sql: string): (true) | (nil, Failure)
-    local tell = Measured.tell
+    local tell = if Measured.silent[self.connection] == nil then Measured.tell else nil end
     local began: integer? = nil
     if tell ~= nil then
       local now, _ = sys.clock_gettime(sys.CLOCK_MONOTONIC)

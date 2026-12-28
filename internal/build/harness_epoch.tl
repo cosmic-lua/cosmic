@@ -87,7 +87,7 @@ harness_epoch.library = {
     "build it attaches (`projection`); a worker is no source run and sets only `test`, the module it loads, which " ..
     "cosmic.web.assets reads so that a test is no built program",
   ["internal.cosmic.measured"] = "cosmic.sqlite and cosmic.proc check whether the program measures itself; it holds two fields " ..
-    "cosmic.measure sets and no code",
+    "cosmic.measure sets, the databases cosmic.volume keeps out of the measures, and no code",
   ["internal.cosmic.waits"] = "cosmic.sqlite asks it whether a call that meets a lock can park its " ..
     "task of Poll.run, and cosmic.fs whether a read that has nothing yet can; it holds two fields cosmic.poll sets and no code",
   ["internal.cosmic.wasm"] = "internal.build.confine and library modules ask it whether this program runs in WebAssembly; it " ..

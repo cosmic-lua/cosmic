@@ -8,7 +8,9 @@ local Http = require("cosmic.http")
 local Measure = require("cosmic.measure")
 local Poll = require("cosmic.poll")
 local Sqlite = require("cosmic.sqlite")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Volume = require("cosmic.volume")
 local Web = require("cosmic.web")
 
 Test.policy{ profiles = { "system" }, env = { "COSMIC_MEASURE" } }
@@ -68,6 +70,47 @@ local function test_nothing_is_measured_before_begin_and_after_stop(tmp: string)
   assert(rows(path, "SELECT name FROM event WHERE kind = 'event'") == "on")
 end
 
+--- A page's work: counted, and an event where it is long, has more to say or no time at all.
+local function test_work_that_something_else_timed(tmp: string)
+  local path = tmp .. "/m.db"
+  Measure.add({ kind = "frame", name = "early", ms = 1 })
+  Measure.begin(path)!
+  Measure.add({ kind = "frame", name = "draw", ms = 3 })
+  Measure.add({ kind = "frame", name = "draw", ms = 80, at = 1000, failed = true })
+  Measure.add({ kind = "press", name = "Get", ms = 2, at = 2000, more = { windows = 4 } })
+  Measure.add({ kind = "lost", name = "worker" })
+  Measure.stop()
+  assert(rows(path, KINDS) == "frame draw 2 1\npress Get 1 0", rows(path, KINDS))
+  local events = rows(path, "SELECT kind || ' ' || name || ' ' || coalesce(ms, '-') || ' ' || more FROM event WHERE kind <> 'start' ORDER BY id")
+  assert(events == 'frame draw 80.0 {"failed":true}\npress Get 2.0 {"windows":4}\nlost worker - {}', events)
+  assert(rows(path, "SELECT at FROM event WHERE kind = 'frame'") == "1000")
+  assert(rows(path, "SELECT at > 1700000000000 FROM event WHERE kind = 'lost'") == "1")
+end
+
+--- A file named by the variable is opened by the first write, so that a program with nothing to tell does not pay for it.
+local function test_the_variable_opens_the_file_with_the_first_write(tmp: string)
+  local path = tmp .. "/m.db"
+  Env.set("COSMIC_MEASURE", path)!
+  Measure.begin()!
+  Measure.stop()
+  assert(Fs.stat(path) == nil)
+  Measure.begin()!
+  local before = Clock.now_ns() // 1000000
+  Clock.sleep(Clock.ms(20))!
+  Measure.event("on")
+  Measure.stop()
+  assert(rows(path, "SELECT at <= " .. tostring(before) .. " FROM event WHERE kind = 'start'") == "1", "a run starts when it began, not when it first wrote")
+  Env.set("COSMIC_MEASURE", "in.db")!
+  -- In the directory that the program was in then, wherever it goes.
+  assert(sys.chdir(tmp))
+  Measure.begin()!
+  assert(sys.chdir("/"))
+  Measure.event("here")
+  Measure.stop()
+  assert(rows(tmp .. "/in.db", "SELECT name FROM event WHERE kind = 'event'") == "here")
+  Env.set("COSMIC_MEASURE", nil)!
+end
+
 local function test_the_library_tells_of_its_work(tmp: string)
   local path = tmp .. "/m.db"
   local db <close> = Sqlite.memory()!
@@ -104,6 +147,24 @@ local function test_the_library_tells_of_its_work(tmp: string)
       "sql SELECT 2 FROM t 1 0\nsql SELECT n FROM t WHERE n = ?1 4 0\nsql exec 1 0", got)
   -- No value and no path is in the file.
   assert(Fs.read(path)!:find("4242", 1, true) == nil)
+end
+
+--- What a volume does in its own database is not the program's SQL, but a database that the program has in the volume is.
+local function test_the_statements_of_a_volume_are_not_told(tmp: string)
+  local path = tmp .. "/m.db"
+  Measure.begin(path)!
+  do
+    local volume <close> = Volume.memory()!
+    volume:mount(tmp .. "/v")!
+    Fs.write(tmp .. "/v/one", "1")!
+    assert(Fs.read(tmp .. "/v/one")! == "1")
+    local own <close> = Sqlite.open(tmp .. "/v/own.db", { writable = true })!
+    own:exec("CREATE TABLE t (n INTEGER)")!
+    own:run("INSERT INTO t VALUES (?1)", { 1 })!
+  end
+  Measure.stop()
+  assert(rows(path, "SELECT count FROM summary WHERE name = 'INSERT INTO t VALUES (?1)'") == "1", rows(path, KINDS))
+  assert(rows(path, "SELECT name FROM summary WHERE name LIKE '%piece%'") == "", rows(path, KINDS))
 end
 
 local function test_a_file_that_holds_something_else_is_left_alone(tmp: string)
