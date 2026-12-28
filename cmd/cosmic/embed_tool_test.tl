@@ -303,6 +303,58 @@ local function test_each_library_module_named_by_a_string_is_known()
   assert(started >= 2, "the names of a chunk are not read")
 end
 
+--- A program that loads and checks Teal does so with nothing but itself. Only one that requires a module for it carries the
+--- checker, one that requires [`cosmic.store`] and so the rest of the library included.
+local function test_a_built_program_checks_and_loads_teal(tmp: string)
+  local main = 'local function main(_argv: {string}): integer\n  %s\n  return 0\nend\nreturn main\n'
+  for name, text in pairs({
+      editor = 'local Load = require("cosmic.load")\nlocal Parts = require("parts")\nlocal Teal = require("cosmic.teal")\n' ..
+        'local VIEW <const> = Load.file_of("Parts.View")\n' .. main:format('Parts.count = 7\n  local view, why = VIEW:load("one.tl")\n' ..
+              '  print(if view ~= nil then view("hi") else tostring(why) end)\n  for _, one in ipairs(Teal.check("local n: string = 1\\nprint(n)\\n")) do\n' ..
+              '    print(one.line, one.column, one.code)\n  end'),
+      -- A module of the project that asks for the checker may be under `lang/` itself, and a program may have the tool's name.
+      cosmic = 'local Doc = require("cosmic.doc")\nlocal Loader = require("lang.loader")\nlocal Store = require("cosmic.store")\n' ..
+        main:format('local view = assert(Doc.program(Store.databases(), "cosmic"))\n' ..
+              '  local guide, _ = Doc.guide(view, "mixing")\n  print(Loader.count, guide)'),
+      reader = 'local Store = require("cosmic.store")\n' .. main:format("print(Store.booting())"),
+      plain = main:format('print("hi")'),
+  }) do
+    assert(Fs.mkdirs(tmp .. "/cmd/" .. name))
+    assert(Fs.write(tmp .. "/cmd/" .. name .. "/main.tl", text))
+  end
+  assert(Fs.write(tmp .. "/parts.tl", "local record Parts\n  type View = function(text: string): string\n  mut count: integer\nend\n" ..
+      "Parts.count = 0\nreturn Parts\n"))
+  assert(Fs.mkdirs(tmp .. "/lang"))
+  assert(Fs.write(tmp .. "/lang/loader.tl", 'local _ = require("parts")\nlocal Teal = require("cosmic.teal")\nlocal record Loader\n' ..
+      '  count: integer\nend\nlocal text = [[local Parts = require("parts") print(Parts.count)]]\n' ..
+      'local loader: Loader = { count = #Teal.check(text, { root = "none" }) }\nreturn loader\n'))
+  assert(Fs.mkdirs(tmp .. "/doc/guides"))
+  assert(Fs.write(tmp .. "/doc/guides/mixing.md", "# Mixing\n\nMix it.\n"))
+  assert(embed.tree(tmp, true))
+  local held: mut {string} = {}
+  for _, name in ipairs({ "cosmic", "editor", "plain", "reader" }) do
+    local database = assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", "cmd." .. name .. ".main"))
+    local path = tmp .. "/" .. name .. ".db"
+    assert(Fs.write(path, database))
+    local checker = rows_of(path, "SELECT count(*) FROM modules WHERE path GLOB 'lang.*'")
+    local library = rows_of(path, "SELECT count(*) FROM modules WHERE path = 'cosmic.yaml'")
+    local stubs = rows_of(path, "SELECT count(*) FROM stubs")
+    held[#held + 1] = ("%s %s %s %s"):format(name, support.nth(checker, 1):integer(1) > 0, support.nth(library, 1):integer(1) > 0,
+      support.nth(stubs, 1):integer(1) > 0)
+  end
+  assert(table.concat(held, ", ") == "cosmic true true true, editor true true true, plain false false false, reader false true false", table.concat(held, ", "))
+  -- The file is no part of the project that was built.
+  assert(Fs.write(tmp .. "/one.tl", 'local Json = require("cosmic.json")\nlocal Parts = require("parts")\n' ..
+      "return function(text: string): string return text .. tostring(Parts.count) .. Json.encode({ 1 })! end\n"))
+  local ran = assert(Child.run({ support.build_dir(tmp) .. "/bin/editor" }, { cwd = tmp, stdout = "capture", stderr = "capture",
+    timeout_ns = Clock.seconds(30) }))
+  assert(ran.stdout == "hi7[1]\n1\t19\tnot_assignable\n", tostring(ran.stdout) .. tostring(ran.stderr))
+  -- The library's rows beside the program's leave its guides its own.
+  local other = assert(Child.run({ support.build_dir(tmp) .. "/bin/cosmic" }, { cwd = tmp, stdout = "capture", stderr = "capture",
+    timeout_ns = Clock.seconds(30) }))
+  assert((other.stdout or ""):find("^0\tMix it%.") ~= nil, tostring(other.stdout) .. tostring(other.stderr))
+end
+
 --- A program whose closure requires [`cosmic.web.htmx`] carries every web
 --- asset the binary carries, as [`Store.seal`] does, whether main requires
 --- it or a module under the program's own `cmd/<name>/` that main does

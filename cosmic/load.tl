@@ -20,7 +20,8 @@
 ---
 --- - `cosmic.*` is the standard library of the program;
 --- - a module that the program itself requires, directly or through another, is the one the program has, with its state. If
----   its file has changed since the program started, the program still has the older one;
+---   its file has changed since the program started, the program still has the older one. One that the program asks for by
+---   `pcall(require, ...)` and was started without is missing in the loaded file too;
 --- - any other name is a file below [`Options.root`]. It is loaded with the file, and again when it changes.
 ---
 --- As in a project, files that require one another in a circle are refused.
@@ -28,11 +29,11 @@
 --- A loaded file runs in the program, with all that the program may do, and as long as it wants: a loop that never ends
 --- stops the program too. Run code that you do not trust as a program of its own, by [`cosmic.child`].
 ---
---- The checker is part of `cosmic`, so this works in a program that `cosmic main.tl` runs, on a machine or in a page. In a
---- program that `cosmic build` wrote, in a test and in `cosmic -e`, [`File.load`] returns a failure that says so.
+--- This works in any program: one that `cosmic main.tl` runs, one that `cosmic build` wrote, a test and `cosmic -e`. A
+--- program that requires this module carries the checker and the whole standard library, so `cosmic build` writes a larger
+--- file. A test that loads a file grants what it reads ([`Test.policy`]).
 
 local Failure = require("cosmic.failure")
-local Loading = require("internal.cosmic.loading")
 
 local record Load
   --- How [`File.load`] finds what the file requires.
@@ -71,13 +72,10 @@ function Load.file_of<T is Some>(name: string, names?: string, same?: function(v
   -- The type is no field: a program could put it beside a `T` that it is not the text of.
   return {
     load = function(_self: Load.File<T>, path: string, opts?: Load.Options): (T) | (nil, Failure)
-      local loader = Loading.loader
-      if loader == nil then
-        return nil, Failure.new("load: " .. path ..
-            ": this program has no checker: run it from its source, as `cosmic main.tl`")
-      end
+      -- The checker is read when the program first loads a file.
+      local Loading = require("internal.cosmic.loading")
       local root = if opts ~= nil then opts.root or "." else "." end
-      local answer = loader({ path = path, root = root, type = name, names = names })
+      local answer = Loading.load({ path = path, root = root, type = name, names = names })
       local why = answer.why
       if why ~= nil then return nil, Failure.within(why, "load") end
       return (trust(answer.value))

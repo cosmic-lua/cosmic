@@ -5,8 +5,8 @@
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Alone = require("lang.alone")
+local OwnRequire = require("internal.cosmic.own_require")
 local TemplateLower = require("lang.template_lower")
-local standalone = require("internal.build.standalone")
 -- The modules the snippets below require: the store carries their stubs for a test that names them.
 local type Bench = require("cosmic.bench")
 local type _ = require("cosmic.html")
@@ -25,7 +25,7 @@ end
 --- What the Lua of `code` returns when it runs, in an environment of the standard library.
 local function loaded(code: string): any...
   local none: {string: string} = {}
-  local chunk, why = standalone.loaded_with("t.tl", code, none)
+  local chunk, why = OwnRequire.load("t.tl", code, (assert(OwnRequire.globals(none))))
   return assert(chunk, why)()
 end
 
