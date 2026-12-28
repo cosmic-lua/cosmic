@@ -1,0 +1,12 @@
+cosmic/x509_test.tl
+cosmic/xml_fuzz_test.tl
+cosmic/xml_speed_test.tl
+cosmic/xml_suite_test.tl
+cosmic/xml_test.tl
+cosmic/yaml_fuzz_test.tl
+cosmic/yaml_speed_test.tl
+cosmic/yaml_suite_test.tl
+cosmic/yaml_test.tl
+cosmic/zip_fuzz_test.tl
+cosmic/zip_suite_test.tl
+cosmic/zip_test.tl

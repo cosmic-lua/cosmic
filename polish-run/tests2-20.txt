@@ -1,0 +1,11 @@
+test/sqlite_one_test.tl
+test/sqlite_parameter_test.tl
+test/sqlite_prepare_test.tl
+test/sqlite_query_test.tl
+test/sqlite_result_test.tl
+test/sqlite_row_test.tl
+test/sqlite_rowid_test.tl
+test/sqlite_schema_test.tl
+test/sqlite_task_wait_test.tl
+test/sqlite_transaction_test.tl
+test/visibility_test.tl

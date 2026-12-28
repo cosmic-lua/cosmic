@@ -1,0 +1,14 @@
+internal/shell/help.tl
+internal/shell/job.tl
+internal/shell/line.tl
+internal/shell/machine.tl
+internal/shell/owners.tl
+internal/shell/pattern.tl
+internal/shell/programs.tl
+internal/shell/session.tl
+internal/shell/shell.tl
+internal/shell/syntax.tl
+internal/shell/test.tl
+internal/shell/transcript.tl
+internal/shell/when.tl
+internal/shell/words.tl
