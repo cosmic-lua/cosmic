@@ -293,13 +293,16 @@ local function test_a_load_is_over_when_the_page_that_it_leads_to_is_there()
     end)
 end
 
-local function test_an_element_in_a_part_that_scrolls_is_scrolled_to()
-  driving({ ["/"] = [[<!doctype html><div style="height: 100px; overflow: auto"><p style="height: 900px"></p><button onclick="said = true">Low</button></div>]] },
+local function test_an_element_out_of_sight_is_scrolled_to()
+  driving({ ["/"] = [[<!doctype html><div style="height: 100px; overflow: auto"><p style="height: 900px"></p><button onclick="said = true">Low</button></div><p style="height: 3000px" onclick="high = true"></p>]] },
     function(browser: Browser, url: string)
       local page = assert(browser:page())
       assert(page:go(url))
       assert(page:click("button"))
       assert(page:run("said")! == true)
+      -- One that is larger than what shows is pressed in its middle too.
+      assert(page:click("p:last-child"))
+      assert(page:run("high")! == true)
     end)
 end
 
@@ -311,6 +314,7 @@ local function test_a_browser_ends_with_its_task()
     local folder = ""
     local task = Poll.spawn(function()
       local another <close> = assert(Browser.start())
+      local _held <close> = assert(another:page())
       folder = another._link.folder
       assert(Poll.notifier():wait())
     end)

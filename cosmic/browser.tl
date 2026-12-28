@@ -39,6 +39,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Devtools = require("internal.cosmic.devtools")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -166,8 +167,11 @@ local FIND <const> = [[async (selector, text) => {
   const it = all.find(it => { const {width, height} = it.getBoundingClientRect(); return width && height && getComputedStyle(it).visibility == 'visible'; });
   if (!it) throw 'it does not show';
   const middle = () => { const {x, y, width, height} = it.getBoundingClientRect(); return {x: x + width / 2, y: y + height / 2}; };
+  const seen = at => { const {x, y} = at; let top = document.elementFromPoint(x, y); for (; top; top = top.parentNode ?? top.host) if (top == it) return true; return false; };
   it.scrollIntoViewIfNeeded();
-  const was = middle();
+  let was = middle();
+  // That does nothing for one that is larger than what shows.
+  if (!seen(was)) { it.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); was = middle(); }
   await new Promise(done => requestAnimationFrame(done));
   const is = middle();
   if (is.x != was.x || is.y != was.y) throw 'it moves';
@@ -625,7 +629,9 @@ local class Page
   end
 
   function __close(self)
-    if self._link.ended == nil then local _, _ = self:close() end
+    -- The task may be one that is killed, which cannot wait.
+    self._pages[self._context] = nil
+    local _, _ = self._link:post("", "Target.disposeBrowserContext", { browserContextId = self._context })
   end
 end
 
@@ -667,11 +673,13 @@ local class Browser
       _pressed = "none", _fingers = 0,
     }
     self._pages[context] = page
+    local whole = false
+    local _ <close> = Defer.new(function()
+      if not whole then page:__close() end
+    end)
     local opened, unopened = self:_open(page, how, deadline)
-    if opened == nil then
-      local _, _ = page:close()
-      return nil, unopened
-    end
+    if opened == nil then return nil, unopened end
+    whole = true
     return page
   end
 
@@ -800,6 +808,10 @@ function Browser.start(options?: Browser.Options): (Browser) | (nil, Failure)
   local owners: mut {string: Page} = {}
   local link, why = Devtools.start(program, how.args or {})
   if link == nil then return nil, why end
+  local whole = false
+  local _ <close> = Defer.new(function()
+    if not whole then link:close() end
+  end)
   link.heard = function(session: string, event: string, says: Object)
     if event == "Target.attachedToTarget" then
       local info = part(says, "targetInfo")
@@ -818,14 +830,11 @@ function Browser.start(options?: Browser.Options): (Browser) | (nil, Failure)
       if page ~= nil then happened(link, page, session, event, says) end
     end
   end
-  local browser: Browser = { _link = link, _pages = pages }
   local ready, unready = link:ask("", "Target.setAutoAttach",
     { autoAttach = true, waitForDebuggerOnStart = true, flatten = true }, by(STARTING))
-  if ready == nil then
-    browser:close()
-    return nil, unready
-  end
-  return browser
+  if ready == nil then return nil, unready end
+  whole = true
+  return { _link = link, _pages = pages }
 end
 
 return Browser
