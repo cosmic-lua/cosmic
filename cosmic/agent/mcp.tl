@@ -320,7 +320,8 @@ local function tools_wrote(program: string, written: {string}): string?
   return nil
 end
 
---- Returns the session for server `name` in `set`, starting the server if it is not yet running.
+--- Returns the session for server `name` in `set`, opening a session if none is open.
+--- Returns nil and a Failure if the server is unknown or its session cannot be opened.
 local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) | (nil, Failure)
   local open = set.sessions[name]
   if open ~= nil then return open end
