@@ -229,15 +229,6 @@ local UNLISTED <const>: {string:boolean} = {
 --- files there except those of `online`, files and folders of `dir`. Returns how many files the list has, or nil and an
 --- error.
 local function make_app(dir: string, name: string, online: {string}): integer?, string
-  local left_out: mut {string:boolean} = {}
-  for _, given in ipairs(online) do
-    local path = given:gsub("^%./", ""):gsub("/+$", "")
-    -- A name with a mistake would have every visitor keep what it was to leave out.
-    if path == "" or not Fs.status(dir .. "/" .. path)!.exists then
-      return nil, "--online: " .. dir .. " has no " .. given
-    end
-    left_out[path] = true
-  end
   local files: mut {string:string} = {}
   local starters: mut {string} = { "index.html", "worker.js" }
   -- A manifest of the site's own names its own icons.
@@ -263,11 +254,23 @@ local function make_app(dir: string, name: string, online: {string}): integer?, 
   if offline == nil then return nil, none end
   local wrote, unwritten = Fs.write(dir .. "/offline.js", offline)
   if wrote == nil then return nil, tostring(unwritten) end
+  local left_out: mut {string:boolean} = {}
+  for _, path in ipairs(online) do
+    left_out[path] = false
+  end
   -- Web hosts serve no hidden file, and take the others for their settings.
   local there, unlisted = Fs.walk(dir, { follow = true, skip = function(path: string, base: string): boolean
-    return base:sub(1, 1) == "." or UNLISTED[path] == true or left_out[path] == true
+    local named = left_out[path] ~= nil
+    if named then left_out[path] = true end
+    return named or base:sub(1, 1) == "." or UNLISTED[path] == true
   end })
   if there == nil then return nil, tostring(unlisted) end
+  -- A name with a mistake would have every visitor keep what it was to leave out.
+  for _, path in ipairs(online) do
+    if left_out[path] ~= true then
+      return nil, "--online: " .. dir .. " has no " .. path .. " to leave out; name a file or folder as files.json does, such as docs/a.html"
+    end
+  end
   local digests: mut {string:string} = {}
   for _, path in ipairs(there) do
     local data, unread = Fs.read(dir .. "/" .. path)
@@ -397,7 +400,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if #parsed.words > 1 then return refuse("it takes one file") end
   if parsed.words[1] == "" then return refuse("an empty file name") end
-  for _, option in ipairs({ "-o", "--page", "--cacert", "--onecrl", "--tzdata" }) do
+  for _, option in ipairs({ "-o", "--page", "--online", "--cacert", "--onecrl", "--tzdata" }) do
     if parsed.values[option] == "" then return refuse(option .. ": an empty file name") end
   end
   local out = parsed.values["-o"]
@@ -432,8 +435,13 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if app and page == nil then
     return refuse("--app makes an app of the page, and goes with --page")
   end
-  local online = parsed.values["--online"]
-  if not app and online ~= nil then
+  local online: mut {string} = {}
+  -- A file's name may have spaces.
+  for _, name in ipairs(String.split(parsed.values["--online"] or "", ",")) do
+    local path = String.trim(name):gsub("/+$", "")
+    if path ~= "" then online[#online + 1] = path end
+  end
+  if not app and parsed.values["--online"] ~= nil then
     return refuse("--online names what an app does not keep, and goes with --app")
   end
   if out == nil and changes then
@@ -474,7 +482,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   if page ~= nil then
     local said, trouble = pack.page(bytes, page, split_list(parsed.values["--first"]),
       if app then (if path == "-" then "app" else Fs.basename(path) end) else nil end,
-      if online ~= nil then String.split(online, ",") else nil end)
+      online)
     if said == nil then return fail(path .. ": " .. trouble) end
     log:say(page)
     local _, _ = logger.summary("pack", said .. ", " .. clock.took(started))
