@@ -347,32 +347,32 @@ static void parks (program *p) {
   host_leave(p, STOPS);
 }
 
-/* Held from the question if a stream of the app's is ready until that is read
- * or written: another program may use the same one, and a read of one that is
- * no longer ready would block where nothing ends it. */
-static pthread_mutex_t apps = PTHREAD_MUTEX_INITIALIZER;
-
-static ssize_t read_app (int fd, const struct iovec *parts, int count) {
-  struct pollfd one = { .fd = fd, .events = POLLIN };
+/* Reads a stream of the app's by its `turn`, which is held from the question if
+ * it is ready until it is read or written: another program may use the same
+ * one, and a read of one that is no longer ready would block where nothing
+ * ends it. */
+static ssize_t read_app (const struct open *open, const struct iovec *parts, int count) {
+  struct pollfd one = { .fd = open->fd, .events = POLLIN };
   ssize_t got = -1;
-  pthread_mutex_lock(&apps);
+  pthread_mutex_lock(open->app);
   if (poll(&one, 1, 0) == 0) errno = EAGAIN;
-  else got = readv(fd, parts, count);
+  else got = readv(open->fd, parts, count);
   int number = errno;
-  pthread_mutex_unlock(&apps);
+  pthread_mutex_unlock(open->app);
   errno = number;
   return got;
 }
 
-ssize_t host_write_app (int fd, const void *data, size_t size) {
-  struct pollfd one = { .fd = fd, .events = POLLOUT };
+ssize_t host_write_app (const struct open *open, const void *data, size_t size) {
+  struct pollfd one = { .fd = open->fd, .events = POLLOUT };
   ssize_t got = -1;
-  pthread_mutex_lock(&apps);
-  /* One that is said to have room takes this much and does not block. */
+  pthread_mutex_lock(open->app);
+  /* A pipe that is said to have room takes this much and does not block. A
+   * terminal may, until someone reads it. */
   if (poll(&one, 1, 0) == 0) errno = EAGAIN;
-  else got = write(fd, data, size < PIPE_BUF ? size : PIPE_BUF);
+  else got = write(open->fd, data, size < PIPE_BUF ? size : PIPE_BUF);
   int number = errno;
-  pthread_mutex_unlock(&apps);
+  pthread_mutex_unlock(open->app);
   errno = number;
   return got;
 }
@@ -395,7 +395,7 @@ uint32_t host_read (struct open *open, const struct iovec *parts, int count, siz
   if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
   ssize_t got;
-  do got = open->ours ? readv(open->fd, parts, count) : read_app(open->fd, parts, count); while (got < 0 && errno == EINTR);
+  do got = open->ours ? readv(open->fd, parts, count) : read_app(open, parts, count); while (got < 0 && errno == EINTR);
   if (got >= 0) {
     *done = (size_t)got;
     return 0;
@@ -459,7 +459,7 @@ uint32_t host_write (program *p, struct open *open, struct iovec *parts, int cou
           return 0;
         }
       }
-      got = host_write_app(open->fd, parts->iov_base, parts->iov_len);
+      got = host_write_app(open, parts->iov_base, parts->iov_len);
     }
     if (got < 0 && errno == EINTR) continue;
     if (got < 0 && errno == EAGAIN && pauses) {
@@ -1132,7 +1132,10 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
   host->env = copied_words(options->env);
   host->open_url = options->open_url;
   host->data = options->data;
-  for (int i = 0; i < 3; i++) host->streams[i] = options->streams[i];
+  for (int i = 0; i < 3; i++) {
+    host->streams[i] = options->streams[i];
+    pthread_mutex_init(&host->turns[i], NULL);
+  }
   /* A mount leads elsewhere in an app that was moved, and is the same one. */
   for (size_t i = 0; host->args[i] != NULL; i++) host_puts_text(&host->fits, host->args[i]);
   host_puts_text(&host->fits, NULL);
@@ -1171,7 +1174,7 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
 
 /* Opens the descriptor `i` of the first program, which leads to one of the
  * app's. */
-struct open *host_stream_of (const cosmic_host *host, int i) {
+struct open *host_stream_of (cosmic_host *host, int i) {
   int fd = fcntl(host->streams[i], F_DUPFD_CLOEXEC, 3);
 #if defined(F_SETNOSIGPIPE)
   /* macOS sends the signal of a pipe that nobody reads to the whole process. */
@@ -1181,6 +1184,7 @@ struct open *host_stream_of (const cosmic_host *host, int i) {
   bool known = fd >= 0 && fstat(fd, &st) == 0;
   struct open *open = host_opened(known && S_ISREG(st.st_mode) ? IS_FILE : known && S_ISCHR(st.st_mode) ? IS_DEVICE : IS_STREAM, fd, false);
   open->stream = i + 1;
+  open->app = &host->turns[i];
   if (known) {
     open->dev = st.st_dev;
     open->ino = st.st_ino;
@@ -1270,6 +1274,7 @@ void cosmic_host_free (cosmic_host *host) {
   free_words(host->env);
   pthread_cond_destroy(&host->less);
   pthread_rwlock_destroy(&host->files);
+  for (int i = 0; i < 3; i++) pthread_mutex_destroy(&host->turns[i]);
   pthread_mutex_destroy(&host->locks_lock);
   pthread_mutex_destroy(&host->lock);
   free(host);

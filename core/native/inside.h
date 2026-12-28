@@ -117,8 +117,10 @@ struct open {
   _Atomic int failed;
   /* Of a listener. */
   int port;
-  /* Of what leads to a descriptor of the app's: which of the three, from 1. */
+  /* Of what leads to a descriptor of the app's: which of the three, from 1, and
+   * whose turn it is with that one. */
   int stream;
+  pthread_mutex_t *app;
   /* Of the two ends of a pipe and of a connection within the host: a number
    * that both have. */
   int pair;
@@ -258,6 +260,8 @@ struct cosmic_host {
   pthread_mutex_t locks_lock;
   char **args, **env;
   int streams[3];
+  /* Whose turn it is with each of them. */
+  pthread_mutex_t turns[3];
   int (*open_url)(void *, const char *, bool, bool);
   void *data;
 };
@@ -313,7 +317,7 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
 uint32_t host_write (program *p, struct open *open, struct iovec *parts, int count, size_t *done);
 /* Writes at most PIPE_BUF bytes to a stream of the app's, or fails with
  * EAGAIN if it has no room. */
-ssize_t host_write_app (int fd, const void *data, size_t size);
+ssize_t host_write_app (const struct open *open, const void *data, size_t size);
 uint32_t host_read (struct open *open, const struct iovec *parts, int count, size_t *done);
 
 program *host_new_program (cosmic_host *host, int pid, int group);
@@ -322,7 +326,7 @@ void host_stop (program *p, int signal);
 void host_wake (program *p);
 void host_free_open (cosmic_host *host, struct open *open);
 void host_forget_process (cosmic_host *host, struct process *gone);
-struct open *host_stream_of (const cosmic_host *host, int i);
+struct open *host_stream_of (cosmic_host *host, int i);
 void host_folder (cosmic_host *host, struct open *open);
 
 /* image.c */

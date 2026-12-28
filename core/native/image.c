@@ -587,7 +587,7 @@ static struct open *takes_open (struct resumed *all, size_t i) {
   const char *path = host_takes_text(in), *asks = host_takes_text(in);
   size_t size;
   const char *kept = takes_bytes(in, &size);
-  if (is < IS_FILE || is > IS_ASKS || stream < 0 || stream > 3 || (path == NULL && is == IS_FOLDER)) in->cut = true;
+  if (is < IS_FILE || is > IS_ASKS || stream < 0 || stream > 3 || (path == NULL && is == IS_FOLDER) || (is == IS_LISTENER && (port < 1 || port > 65535))) in->cut = true;
   if (in->cut) return host_opened(IS_STREAM, -1, true);
   struct open *open = NULL;
   uint32_t trouble = 0;
@@ -728,7 +728,7 @@ static void takes_program (struct resumed *all, struct process *one) {
   for (size_t left = takes_count(in); left > 0 && !in->cut; left--) {
     int64_t fd = host_takes_number(in), number = host_takes_number(in);
     bool passed = host_takes_number(in) != 0;
-    if (fd < 0 || fd > DESCRIPTOR_MOST || number < 1 || number > (int64_t)all->count) {
+    if (fd < 0 || fd > DESCRIPTOR_MOST || number < 1 || number > (int64_t)all->count || host_named(p, (uint32_t)fd) != NULL) {
       in->cut = true;
       break;
     }
@@ -759,7 +759,11 @@ static void takes_processes (struct resumed *all) {
     one->ended = host_takes_number(in) != 0;
     one->code = (int)host_takes_number(in);
     one->signal = (int)host_takes_number(in);
-    if (host_takes_number(in) != 0) takes_program(all, one);
+    bool runs = host_takes_number(in) != 0;
+    /* Each has an own number, and one that ended runs no more. */
+    for (const struct process *other = host->processes; other != one; other = other->next) if (other->pid == one->pid) in->cut = true;
+    if (runs && one->ended) in->cut = true;
+    if (runs && !in->cut) takes_program(all, one);
   }
   bool first = false;
   for (const struct process *one = host->processes; one != NULL; one = one->next) first = first || one->pid == 1;
@@ -827,7 +831,7 @@ void host_writes_late (cosmic_host *host) {
       size_t size = one->bytes.length - at;
       struct pollfd to = { .fd = one->open->fd, .events = POLLOUT };
       if (poll(&to, 1, -1) < 0 && errno == EINTR) continue;
-      ssize_t got = host_write_app(one->open->fd, one->bytes.data + at, size);
+      ssize_t got = host_write_app(one->open, one->bytes.data + at, size);
       if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
       if (got <= 0) break;
       at += (size_t)got;
