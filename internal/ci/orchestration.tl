@@ -1809,7 +1809,11 @@ local function phase_changed_types(p: PlatformContext): integer
   local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
     { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s, FUZZ_ITERS = "0" }))
   local status = changed_run(p, what, "bin/cosmic", { "--check-types" }, files, run.env)
-  return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
+  if status ~= 0 then return status end
+  -- A guide is a test module, and one without examples has no test, so its run has no check to carry.
+  local out = changed_stem(p, what) .. ".out"
+  if read(out):find("test: nothing to run", 1, true) ~= nil then return 0 end
+  return carried_checks(what, out)
 end
 
 --- The test modules a pull request changed, as the macOS leg runs them: unsandboxed, so a worker is given whole
