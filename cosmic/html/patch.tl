@@ -83,6 +83,8 @@ function read(parent, html) {
   // Nothing in this document loads or runs before it is in the page.
   inert ??= document.implementation.createHTMLDocument('');
   const box = inert.createElementNS(parent.namespaceURI, parent.localName);
+  // Or the first new option would be chosen here, and stay so in the page.
+  if (parent.localName === 'select') box.multiple = true;
   box.innerHTML = html;
   // Some browsers cut a long text in several.
   box.normalize();
@@ -102,7 +104,8 @@ const within = (nodes, other) => nodes.some(node => node.contains(other));
 /** Does `change`, which moves `moved`, and has the focus and the selection in them be as before. */
 function moving(moved, change) {
   const at = getSelection(), {anchorNode, anchorOffset, focusNode, focusOffset} = at, active = document.activeElement, {selectionStart, selectionEnd, selectionDirection} = active;
-  const selected = within(moved, anchorNode) || within(moved, focusNode);
+  // While a text field has the focus, the selection of the page is only where the field stands.
+  const selected = !active.matches('input, textarea') && (within(moved, anchorNode) || within(moved, focusNode));
   change();
   if (document.activeElement !== active && active.isConnected) {
     active.focus({preventScroll: true});
@@ -118,7 +121,7 @@ function moving(moved, change) {
 /** Has `children` of `parent` be as `nodes` says. `make` gives the nodes of new HTML. */
 function arrange(parent, children, nodes, moved, make) {
   // A list of the page itself is slow to read after each change of it.
-  const taken = new Set(moved), old = nodes.length > 8 || moved.length ? [...children] : children;
+  const taken = new Set(moved), old = nodes.length > 8 || moved.length || nodes.some(one => one < -8) ? [...children] : children;
   let n = nodes.reduce((sum, one) => typeof one === 'number' ? sum + Math.abs(one) : sum, 0), next = old[n] ?? null;
   // From the end, so that the numbers of the nodes ahead stay right.
   for (const one of nodes.toReversed()) {
@@ -167,7 +170,7 @@ export function apply(root, changes, {keeps = field => field.matches(':focus')} 
   const choices = new Map();
   const choice = element => {
     const select = element.closest('select');
-    if (select && !choices.has(select)) choices.set(select, keeps(select) && new Set(select.selectedOptions));
+    if (select && !choices.has(select)) choices.set(select, select.options.length > 0 && keeps(select) && new Set(select.selectedOptions));
     return Boolean(choices.get(select));
   };
   for (const {node, attributes, text, from, gone, nodes, moved} of all) {

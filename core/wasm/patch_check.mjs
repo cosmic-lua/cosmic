@@ -60,6 +60,11 @@ async function check({script, cases}) {
   root.innerHTML = '<div><select multiple><option selected>1<option>2</select></div>'; const many = root.querySelector('select');
   many.focus(); for (const one of many.options) { one.selected = true; one.selected = false; }
   apply(root, [{path: [0, 0, 1], attributes: {selected: ''}}]); is(many.selectedOptions.length, 0, 'a list loses that nothing is chosen');
+  root.innerHTML = '<p>x</p><p><label>Name</label><input value=abc></p>'; const late = root.querySelector('input'); late.focus(); late.setSelectionRange(1, 2);
+  apply(root, [{nodes: [[1], 1, -1]}]); document.execCommand('insertText', false, 'X'); is(late.value, 'aXc', 'what is typed after a move of a field is lost');
+  root.innerHTML = '<p><select></select></p>'; const empty = root.querySelector('select'); empty.focus();
+  apply(root, [{path: [0, 0], nodes: ['<option>1</option>']}]); is(empty.value, '1', 'the first option of a list does not show');
+  empty.blur(); apply(root, [{path: [0, 0], nodes: [1, '<option>2</option>']}]); is(empty.value, '1', 'a new option is chosen');
   // It stands in no list.
   root.innerHTML = '<div><datalist><option selected>1</datalist></div>'; apply(root, [{path: [0, 0, 0], attributes: {selected: false}}]);
   // Many moves and many changes in a long page take work in proportion.
@@ -71,6 +76,7 @@ async function check({script, cases}) {
   root.innerHTML = '<p><b>1</b><i>2</i></p>'.repeat(N); apply(root, [...Array(N).keys()].map(n => ({path: [n], nodes: [[1], 1, -1]})));
   root.innerHTML = `<div><select>${'<option>1</option>'.repeat(N)}</select></div>`; root.querySelector('select').focus();
   apply(root, [...Array(N).keys()].map(n => ({path: [0, 0, n], attributes: {value: '2', selected: n % 2 ? '' : false}})));
+  root.innerHTML = '<p>1</p>'.repeat(5 * N); apply(root, [{nodes: [1, 1 - 5 * N]}]);
   const took = performance.now() - began; if (took > 3000) fail('the time is not in proportion', took);
   root.remove();
   return count;
