@@ -239,7 +239,7 @@ function Directory.serve(directory: string, at: function(path: string, asker: Di
     if folder ~= nil then local _, _ = Fs.remove_tree(folder) end
     return nil, why
   end
-  local files = served_files.new(listener.address, (options or {}).env or {}, function(request: {string}): {string}
+  local files = served_files.new(listener.address, sys.getpid(), (options or {}).env or {}, function(request: {string}): {string}
     return answer(at, request).fields
   end)
   local mounted, mount_why, errno = volume_calls.mount(files, directory)
