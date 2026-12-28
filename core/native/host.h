@@ -87,13 +87,14 @@ extern "C" {
 
   /* Takes back what `cosmic_host_save` wrote to `file` by `key`, for a host
    * made with the same words, paths of mounts and policies, and before
-   * `cosmic_host_run`, which then goes on with it. The file is removed
-   * if `key` opens it, whatever else is wrong. A connection that led out of
-   * the host is reset. Returns false, with `*why`
-   * set to a text that stays, if the file is of another cosmic or another key,
-   * if it was changed, or if a file that a program had open has changed: the
-   * host then starts anew. It cannot tell an older file of the same key, which
-   * somebody put back, from the last one. */
+   * `cosmic_host_run`, which then goes on with it. A connection that led out
+   * of the host is reset. Once `key` has opened the file, it is removed, also
+   * where the host cannot go on with it. Returns false, with `*why` set to a
+   * text that stays, and the host then starts anew: if the file is of another
+   * cosmic or another key, was changed, cannot be removed or is taken by
+   * another host, or if a file that a program had open has changed. It cannot
+   * tell an older file of the same key, which somebody put back, from the last
+   * one. */
   bool cosmic_host_resume(cosmic_host *host, const char *file, const unsigned char key[32], const char **why);
 
   /* Sends the first program a signal by its number on Linux, as kill(2) does:
