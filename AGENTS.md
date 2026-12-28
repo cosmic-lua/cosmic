@@ -128,6 +128,23 @@ TODOs your change adds in the summary and the PR description, using
 `bin/cosmic todos list <changed-paths>`. A comment says what the code
 cannot: a reason, an invariant or a hazard ([`doc/writing.md`]).
 
+Older comments and messages may break these rules. Do not copy their
+style. In all text you write:
+
+- Start a function's comment with its verb: "Returns", "Writes",
+  "Checks". Do not start with "What", "Whether", "How" or "The one".
+- Write "if" for a condition, "when" for an event and "because" for a
+  reason, not "where", "as" or "for". Keep "where" for a place.
+- Say what the function returns when it fails, and why it fails:
+  "Returns nil and a Failure if the file cannot be read", not "or nil
+  and why".
+- Repeat the noun if "one", "it", "none", "what" or "that" could mean two
+  things, or if the reader must look back for it.
+- Use the exact verb ("returns", "lists", "accepts", "contains") and the
+  usual term ("maximum", "defaults to", "already exists").
+
+[Patterns to avoid](doc/writing.md#patterns-to-avoid) has examples.
+
 ## C
 
 The core's C builds with warnings as errors, held to the (checked) items

@@ -121,7 +121,7 @@ The voice:
   write "please", "simply", "just" or "easily".
 - State facts. Write "the build fails", not "the build should fail".
   Give no praise, jokes, idioms or figures of speech.
-- Start a sentence with a capital letter, except where it starts with a
+- Start a sentence with a capital letter, unless it starts with a
   name in lower case (cosmic, main). Headings are in lower case.
 
 The language:
@@ -134,7 +134,7 @@ The language:
   "prior to", "if" and not "in the event that", "to" and not "in order
   to".
 - Say the thing, not a name for the thing. Expand an acronym once.
-- Repeat a noun where "it", "this" or "one" could mean two things.
+- Repeat a noun if "it", "this" or "one" could mean two things.
 - Keep the small words ("the", "that", "is") in full sentences.
 - Break a chain of dashes, colons and semicolons into sentences. Use no
   long dash.
@@ -156,6 +156,69 @@ Each kind of text has its own form:
 - **A doc comment** of a function starts with what the function does:
   "Returns the size", "Writes `data` to `path`". That of a field says
   what the field holds, and may be a phrase: "The size in bytes."
+
+### patterns to avoid
+
+These patterns are common in cosmic's older text. Each makes a reader
+stop and work out what a word stands for. In each pair, the second line
+is the better one. It is often no shorter: add the words that save a
+second reading.
+
+A noun phrase or a question word in place of the verb:
+
+```text
+--- The Proxy-Authorization of `proxy`; nil where it names no user.
+--- Returns the Proxy-Authorization header value for `proxy`, or nil if it names no user.
+```
+
+"One", "none", "it" or "that" in place of the noun:
+
+```text
+renew first one that expires within this, such as 30d
+first renew a certificate that expires within this duration, such as 30d
+```
+
+"Where" for a condition. Write "if", or "when" for an event. Keep
+"where" for a place:
+
+```text
+--- The session to the server `name` of `set`, started where none is.
+--- Returns the session for server `name` in `set`, opening a session if none is open.
+```
+
+"As" or "for" for a reason. Write "because":
+
+```text
+--- Only such a waiter is handed the reading, as a notice sent while none waits is lost.
+--- Only a parked waiter is handed the reading, because a notice sent while no task waits is lost.
+```
+
+"Or nil and why". Say what the function returns, and when:
+
+```text
+--- All of standard input, or nil and why it could not be read.
+--- Reads and returns all of standard input. Returns nil and an error message if reading fails.
+```
+
+A roundabout phrase in place of the usual term:
+
+- "the most bytes": "the maximum number of bytes"
+- "how deep a schema is read": "the maximum nesting depth of a schema"
+- "nil for `x`": "defaults to `x`"
+- "`failed` is told of each connection": "`failed` is called for each
+  connection"
+- "the body of the function": "the function body"
+- "is there already": "already exists"
+- "is no directory": "is not a directory"
+- "but for": "except"
+
+Clear words can still be wrong. When you make a text shorter or split a
+sentence, check that you did not:
+
+- drop a condition, an "only", a limit or what a failure returns
+- add a "because" or a "so" that the code does not support
+- turn what a function returns into an action that it does not perform
+- replace an exact limit or a constant's name with a vague word
 
 ### glossary
 
@@ -283,8 +346,8 @@ Too dense to read once:
 Split the answer from the reason, one idea per sentence:
 
 ```text
---- Whether the running binary's database was compiled or written by
---- code other than the compiler and writer it carries
+--- Returns true if the running binary's database was compiled or written
+--- by code other than the compiler and writer it carries
 --- (`work.Identities`). A rebuild uses the stale tool's compiler and
 --- writer, so the rebuilt tool compiles and writes its database once
 --- more itself; then it matches what a boot writes. A database that
