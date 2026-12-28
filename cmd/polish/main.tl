@@ -41,10 +41,16 @@ You edit the writing of a software project. Make it clear, direct and easy to un
 - When you split a sentence, keep each condition, "only", "else", "must" and exception with the clause it belongs to. Keep the subject of each verb, and which one takes and which one returns.
 - Read the source near the text before you replace "it", "one", "that", "none" or "answers for". Do not swap a plain word for a term that means something else ("iterator", "arrival order").
 - After a list, keep the blank line before a sentence that is not part of the last item.
-- Keep what a function returns when it fails ("nil and why", "or why not"), also for a private function. Do not turn a noun phrase that names a thing ("where X listens") into an action that the function does not do ("Creates", "Configures"). A comment inside a function body describes the code after it: do not begin it with "Returns".
-- Do not add a link that the old text does not state ("since", "so", "starting with"). When you split a sentence, keep the reason with the fact that it explains.
+- Keep what a function returns when it fails ("nil and why", "or why not"), also for a private function. Do not turn a noun phrase that names a thing ("where X listens") into an action that the function does not do ("Creates", "Configures").
+- "Returns ..." must keep every special case of the old text: nil, an empty list, an error, the order "X, else Y".
+- A comment inside a function body describes the code after it. Do not begin it with "Returns", "Keeps" or another verb form that describes a function.
+- Keep a condition a condition, and a "would" clause that explains why something is done a reason. Do not turn either into a statement of fact. Do not turn "is not" into "cannot", or "may have" into "has".
+- Do not add a link that the old text does not state ("because", "since", "so", "otherwise", "starting with"). When you split a sentence, keep the reason with the fact that it explains.
+- After a split, check that "it", "this" and "that" still point to the right thing. If they do not, repeat the noun.
 - Keep exact limits, names of constants and plurals. Do not write "what fits" or "need" for them.
 - Do not let a line begin with a number and a period, because it reads as a list item.
+- Put an empty comment line before a list. Do not break a line inside a code span or a quoted string.
+- If one comment describes two functions, leave it as it is.
 - Leave a text alone if it already follows the rules. Do not change words for the sake of change.
 
 Each text has an id, a kind and the source near it, which is only for you to understand the text.
