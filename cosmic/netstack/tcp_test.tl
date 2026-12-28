@@ -1020,7 +1020,7 @@ local function test_a_shut_window_opens_again()
   -- No keepalive: B sends nothing at all for a while below, which would
   -- end the connection as a silent peer's once its probes went
   -- unanswered.
-  local w = wire(nil, { receive_bytes = 64 * 1024, keepalive_ns = 0 })
+  local w = wire(nil, { receive_bytes = 64 * 1024, send_bytes = 256 * 1024, keepalive_ns = 0 })
   local client, server = connected(w, B4, 80)
   local data = payload(400000, 8)
   local at = 1

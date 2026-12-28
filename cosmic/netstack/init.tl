@@ -115,7 +115,7 @@ local record Options
   seed?: integer
   --- Maximum unread bytes each TCP connection buffers, which also sets its advertised window. Defaults to 256 KiB.
   receive_bytes?: integer
-  --- Maximum unacknowledged written bytes each TCP connection buffers. Defaults to 256 KiB.
+  --- Maximum unacknowledged written bytes each TCP connection buffers. Defaults to 1 MiB.
   send_bytes?: integer
   --- Maximum number of connections held in TIME-WAIT at once. Defaults to 4096. A connection that would enter
   --- TIME-WAIT past this limit ends immediately (like Linux past tcp_max_tw_buckets), so a peer closing many
@@ -1345,7 +1345,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   end
   if v4 == nil and v6 == nil then return nil, Failure.new("netstack: a stack needs an address") end
   local receive_bytes = opts.receive_bytes or (256 * 1024)
-  local send_bytes = opts.send_bytes or (256 * 1024)
+  local send_bytes = opts.send_bytes or (1024 * 1024)
   if receive_bytes < 1024 or receive_bytes > 0x3fffffff then
     error("netstack: receive_bytes must be 1024 to 2^30", 2)
   end
