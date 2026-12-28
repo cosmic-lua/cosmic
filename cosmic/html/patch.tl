@@ -43,7 +43,8 @@ local json = require("internal.cosmic.json")
 local raw = require("internal.cosmic.tags")
 
 local record HtmlPatch
-  --- One change, for the script in the page. A change counts in the page as it is when all changes before it are made.
+  --- One change, for the script in the page. All that [`HtmlPatch.changes`] returned go there in one call: each `path` is
+  --- that of the page before the first of them.
   record Change
     --- Where the node to change is: the number of its piece, then the number of a child in each node, all from 0. Not
     --- there for a change of the list of pieces.
@@ -76,8 +77,6 @@ HtmlPatch.SCRIPT = [==[
 // Makes the changes of HtmlPatch.changes (cosmic.html.patch) in a page.
 
 let inert;
-// Up to so many changes find their nodes in the page itself. For more, a copy of the list of nodes is quicker.
-const FEW = 8;
 
 /** The nodes of `html` as the content of an element like `parent`. */
 function read(parent, html) {
@@ -97,65 +96,55 @@ function readPiece(root, html) {
   return piece;
 }
 
-/** Does `change`, which moves `nodes`, and has their focus, selection and how far things in them are scrolled be as before. */
-function moving(nodes, change) {
-  // All is read before the first move and written after the last, because the page is laid out for it, which takes a long time.
-  const at = getSelection(), {anchorNode, anchorOffset, focusNode, focusOffset} = at, active = document.activeElement, {selectionStart, selectionEnd, selectionDirection} = active ?? {};
-  // `moveBefore` loses the selection alone.
-  const scrolled = Element.prototype.moveBefore ? [] : nodes.flatMap(node => node.querySelectorAll ? [node, ...node.querySelectorAll('*')] : []).map(one => [one, one.scrollTop, one.scrollLeft]).filter(([, top, left]) => top || left);
+/** Whether something in `nodes` is or holds `other`. */
+const within = (nodes, other) => nodes.some(node => node.contains(other));
+
+/** Does `change`, which moves `moved`, and has the focus and the selection in them be as before. */
+function moving(moved, change) {
+  const at = getSelection(), {anchorNode, anchorOffset, focusNode, focusOffset} = at, active = document.activeElement, {selectionStart, selectionEnd, selectionDirection} = active;
+  const selected = within(moved, anchorNode) || within(moved, focusNode);
   change();
-  if (active && document.activeElement !== active && active.isConnected) {
+  if (document.activeElement !== active && active.isConnected) {
     active.focus({preventScroll: true});
     if (typeof selectionStart === 'number') active.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
   }
-  if (anchorNode?.isConnected && focusNode.isConnected && (at.anchorNode !== anchorNode || at.anchorOffset !== anchorOffset || at.focusNode !== focusNode || at.focusOffset !== focusOffset)) {
-    at.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  if (selected && anchorNode.isConnected && focusNode.isConnected) {
+    // An end outside of what moved may count children that are fewer now.
+    const most = (node, offset) => Math.min(offset, (node.data ?? node.childNodes).length);
+    at.setBaseAndExtent(anchorNode, most(anchorNode, anchorOffset), focusNode, most(focusNode, focusOffset));
   }
-  for (const [one, top, left] of scrolled) { one.scrollTop = top; one.scrollLeft = left; }
 }
 
-/** Has the children of `parent` be as `nodes` says. `make` gives the nodes of new HTML. */
-function arrange(parent, children, nodes, make) {
-  const taken = new Set(nodes.filter(Array.isArray).map(([n]) => n)), old = taken.size || nodes.length > FEW ? [...children] : children;
+/** Has `children` of `parent` be as `nodes` says. `make` gives the nodes of new HTML. */
+function arrange(parent, children, nodes, moved, make) {
+  // A list of the page itself is slow to read after each change of it.
+  const taken = new Set(moved), old = nodes.length > 8 || moved.length ? [...children] : children;
   let n = nodes.reduce((sum, one) => typeof one === 'number' ? sum + Math.abs(one) : sum, 0), next = old[n] ?? null;
-  const change = () => {
-    // From the end, so that the numbers of the nodes ahead stay right.
-    for (const one of nodes.toReversed()) {
-      if (typeof one === 'string') {
-        const some = make(one);
-        for (const node of some) parent.insertBefore(node, next);
-        next = some[0];
-      } else if (Array.isArray(one)) {
-        const node = old[one[0]];
-        if (parent.moveBefore) parent.moveBefore(node, next); else parent.insertBefore(node, next);
-        next = node;
-      } else if (one > 0) { n -= one; next = old[n]; }
-      else for (let left = -one; left > 0; left--) { n--; if (!taken.has(n)) old[n].remove(); }
-    }
-  };
-  if (taken.size) moving([...taken].map(n => old[n]), change); else change();
+  // From the end, so that the numbers of the nodes ahead stay right.
+  for (const one of nodes.toReversed()) {
+    if (typeof one === 'string') {
+      const some = make(one);
+      for (const node of some) parent.insertBefore(node, next);
+      next = some[0];
+    } else if (Array.isArray(one)) {
+      const node = old[one[0]];
+      if (parent.moveBefore) parent.moveBefore(node, next); else parent.insertBefore(node, next);
+      next = node;
+    } else if (one > 0) { n -= one; next = old[n]; }
+    else for (let left = -one; left > 0; left--) { n--; if (!taken.has(old[n])) old[n].remove(); }
+  }
 }
 
-/** Does `change` to `element`. If that is in a `<select>` that keeps its choice, the choice is as before then. */
-function choosing(element, keeps, change) {
-  const select = element.closest('select'), chosen = select && keeps(select) ? [...select.selectedOptions] : [];
-  change();
-  if (chosen.some(one => one.isConnected)) for (const one of select.options) one.selected = chosen.includes(one);
-}
-
-/** Sets or takes away an attribute, and has a field show its new value unless the field `keeps` its own. */
-function set(element, name, value, keeps) {
+/** Sets or takes away an attribute, and has a field show its new value unless it is `kept`. */
+function set(element, name, value, kept) {
   const {localName} = element;
-  if (localName === 'input' && !keeps(element)) {
+  if (!kept && localName === 'input') {
     if (name === 'checked') element.checked = value !== false;
     if (name === 'value' && element.type !== 'file') element.value = value || '';
   }
-  const change = () => {
-    if (localName === 'option' && name === 'selected') element.selected = value !== false;
-    // Last, because a field such as a box writes its value to the attribute.
-    if (value === false) element.removeAttribute(name); else element.setAttribute(name, value);
-  };
-  if (localName === 'option') choosing(element, keeps, change); else change();
+  if (!kept && localName === 'option' && name === 'selected') element.selected = value !== false;
+  // Last, because a field such as a box writes its value to the attribute.
+  if (value === false) element.removeAttribute(name); else element.setAttribute(name, value);
 }
 
 /**
@@ -163,23 +152,42 @@ function set(element, name, value, keeps) {
  * `keeps(field)` says whether a field keeps the value that it shows: by default the one with the focus does.
  */
 export function apply(root, changes, {keeps = field => field.matches(':focus')} = {}) {
-  // The children of a node change last, after all that is in them, so each path is that of the page as it was.
-  const lists = new Map();
-  const children = node => {
-    const list = node === root ? node.children : node.childNodes;
-    if (changes.length <= FEW) return list;
-    if (!lists.has(node)) lists.set(node, [...list]);
-    return lists.get(node);
+  const children = node => node === root ? node.children : node.childNodes;
+  // The children of a node change after all that is in them, so each path is that of the page as it is now.
+  const all = changes.map(change => {
+    const node = (change.path ?? []).reduce((node, n) => children(node)[n], root), old = children(node);
+    return {...change, node, moved: (change.nodes ?? []).filter(Array.isArray).map(([n]) => old[n])};
+  });
+  // The page is laid out to read these, so all are read before the first change and written after the last.
+  const moved = all.flatMap(one => one.moved), scrolled = [];
+  if (!Element.prototype.moveBefore) for (const node of moved) for (const one of node.querySelectorAll ? [node, ...node.querySelectorAll('*')] : []) if (one.scrollTop || one.scrollLeft) scrolled.push([one, one.scrollTop, one.scrollLeft]);
+  // Read once, because that takes a time in proportion to the page after each change.
+  const {anchorNode, focusNode} = moved.length ? getSelection() : {}, active = document.activeElement;
+  /** What was chosen in each list that keeps it. */
+  const choices = new Map();
+  const choice = element => {
+    const select = element.closest('select');
+    if (select && !choices.has(select)) choices.set(select, keeps(select) && new Set(select.selectedOptions));
+    return Boolean(choices.get(select));
   };
-  for (const {path = [], attributes, text, from, gone, nodes} of changes) {
-    const node = path.reduce((node, n) => children(node)[n], root);
-    if (attributes) for (const [name, value] of Object.entries(attributes)) set(node, name, value, keeps);
+  for (const {node, attributes, text, from, gone, nodes, moved} of all) {
+    if (attributes) for (const [name, value] of Object.entries(attributes)) {
+      set(node, name, value, node.localName === 'input' ? keeps(node) : node.localName === 'option' && name === 'selected' && choice(node));
+    }
     if (text !== undefined) node.replaceData(from, gone, text);
-    if (nodes && node === root) arrange(root, children(root), nodes, html => [readPiece(root, html)]);
-    else if (nodes) choosing(node, keeps, () => arrange(node, children(node), nodes, html => read(node, html)));
+    if (nodes) {
+      if (node !== root) choice(node);
+      const change = () => arrange(node, children(node), nodes, moved, html => node === root ? [readPiece(root, html)] : read(node, html));
+      if ([anchorNode, focusNode, active].some(one => within(moved, one))) moving(moved, change); else change();
+    }
     const field = nodes ? node : node.parentNode;
     if (!attributes && field.localName === 'textarea' && !keeps(field)) field.value = field.defaultValue;
   }
+  for (const [select, chosen] of choices) {
+    if (chosen && !chosen.size) select.selectedIndex = -1;
+    else if (chosen && [...chosen].some(one => one.isConnected)) for (const one of select.options) one.selected = chosen.has(one);
+  }
+  for (const [one, top, left] of scrolled) { one.scrollTop = top; one.scrollLeft = left; }
 }
 ]==]
 

@@ -1,7 +1,7 @@
 // Holds the script of cosmic.html.patch to what a browser itself makes of the same HTML. page_check.mjs runs it in a page: `cases` are of
 // internal/ci/testdata/wasm/cmd/patched/main.tl. All it needs is within it. It returns how many changes it made.
 
-export async function checkPatch({script, cases}) {
+async function check({script, cases}) {
   const {apply} = await import(URL.createObjectURL(new Blob([script], {type: 'text/javascript'})));
   const fail = (words, at) => { throw new Error(`patch: ${words}: ${JSON.stringify(at)}`); };
   const root = document.body.appendChild(document.createElement('div'));
@@ -50,6 +50,16 @@ export async function checkPatch({script, cases}) {
   is(select.value, '1', 'a list shows an old value');
   words.focus(); words.value = 'typed'; apply(root, [{path: [0, 2, 0], from: 1, gone: 0, text: 'c'}]);
   is(words.value, 'typed', 'a text field loses what is typed');
+  // The numbers of the children around a field change.
+  for (const nodes of [[[1], 1, -2], [[3], 1, -3], [[0], -1]]) {
+    root.innerHTML = '<div><i>1</i><i>2</i><i>3</i><input value=abc></div>'; const one = root.querySelector('input'); one.focus(); one.setSelectionRange(1, 2);
+    apply(root, [{path: [0], nodes}]); is(document.activeElement, one, 'a move beside a field loses the focus'); is(`${one.selectionStart} ${one.selectionEnd}`, '1 2', 'a move beside a field loses the cursor');
+    document.execCommand('insertText', false, 'X'); is(one.value, 'aXc', 'what is typed after a move is lost');
+  }
+  root.innerHTML = '<p>1<p>2<p>3<p>4'; at.setBaseAndExtent(root, 0, root, 4); apply(root, [{nodes: [[1], 1, -3]}]); is(root.textContent, '21', 'a selection of all fails');
+  root.innerHTML = '<div><select multiple><option selected>1<option>2</select></div>'; const many = root.querySelector('select');
+  many.focus(); for (const one of many.options) { one.selected = true; one.selected = false; }
+  apply(root, [{path: [0, 0, 1], attributes: {selected: ''}}]); is(many.selectedOptions.length, 0, 'a list loses that nothing is chosen');
   // It stands in no list.
   root.innerHTML = '<div><datalist><option selected>1</datalist></div>'; apply(root, [{path: [0, 0, 0], attributes: {selected: false}}]);
   // Many moves and many changes in a long page take work in proportion.
@@ -57,9 +67,18 @@ export async function checkPatch({script, cases}) {
   const began = performance.now();
   apply(root, [...Array(N).keys()].map(n => ({path: [n, 1], from: 0, gone: 1, text: '3'})));
   apply(root, [{nodes: [...[...Array(N - 1).keys()].map(n => [N - 1 - n]), 1, 1 - N]}]);
-  apply(root, [{nodes: Array(N / 2).fill([1, -1]).flat()}]);
+  apply(root, [{nodes: Array(N / 2).fill([1, -1]).flat()}]); is(root.childNodes.length, N / 2, 'pieces are lost');
+  root.innerHTML = '<p><b>1</b><i>2</i></p>'.repeat(N); apply(root, [...Array(N).keys()].map(n => ({path: [n], nodes: [[1], 1, -1]})));
+  root.innerHTML = `<div><select>${'<option>1</option>'.repeat(N)}</select></div>`; root.querySelector('select').focus();
+  apply(root, [...Array(N).keys()].map(n => ({path: [0, 0, n], attributes: {value: '2', selected: n % 2 ? '' : false}})));
   const took = performance.now() - began; if (took > 3000) fail('the time is not in proportion', took);
-  is(root.childNodes.length, N / 2, 'pieces are lost');
   root.remove();
+  return count;
+}
+
+/** Checks also as in a browser that has no `moveBefore`. */
+export async function checkPatch(of) {
+  const count = await check(of), {moveBefore} = Element.prototype;
+  if (moveBefore) { delete Element.prototype.moveBefore; try { await check(of); } finally { Element.prototype.moveBefore = moveBefore; } }
   return count;
 }
