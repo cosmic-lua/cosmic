@@ -52,6 +52,34 @@ local function test_a_port_held_is_refused_and_one_closed_refuses()
   assert(why.errno == sys.ECONNREFUSED, why)
 end
 
+--- Connections of a listener that closed hold its port no longer than another listener wants it, but one that listens
+--- on every address holds each.
+local function test_a_port_that_only_connections_hold_is_taken_again()
+  local first = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local address = first.address
+  local client <close> = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+  local accepted = assert(first:accept())
+  local open <close> = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+  local _held <close> = assert(first:accept())
+  assert(accepted:close())
+  assert(first:close())
+  local second <close> = assert(Net.listen(address, { timeout_ns = Clock.seconds(5) }))
+  local again <close> = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+  local taken <close> = assert(second:accept())
+  assert(taken:write("two"))
+  assert(taken:shutdown("write"))
+  assert(assert(Stream.read_all(again)) == "two")
+  assert(client:read() == false)
+  assert(open:close())
+end
+
+local function test_a_port_held_on_every_address_is_refused_on_one()
+  local every <close> = assert(Net.listen(Net.tcp("0.0.0.0", 0)))
+  local port = assert(every.address.port)
+  local one, why = Net.listen(Net.tcp("127.0.0.1", port))
+  assert(one == nil and sys.errno_name(why.errno) == "EADDRINUSE", tostring(why))
+end
+
 --- A host is a numeric address: a name is refused, saying so, and a
 --- port out of range is no address at all.
 local function test_a_host_that_is_no_address_is_refused()

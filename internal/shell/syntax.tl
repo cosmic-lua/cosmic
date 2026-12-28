@@ -159,6 +159,8 @@ local record Syntax
     more: boolean
     --- The line without which it stays so: the end of a here-document.
     until_line?: string
+    --- Whether the text has nothing after the list.
+    last: boolean
   end
 end
 
@@ -993,9 +995,11 @@ end
 local function outcome(reader: Reader, read: function(): Syntax.List?): Syntax.Outcome
   local list: Syntax.List? = nil
   local ok, trouble = pcall(function() list = read() end)
-  if ok then return { list = list, why = nil, more = false } end
+  if ok then
+    return { list = list, why = nil, more = false, last = reader.text:find("%S", reader.at) == nil }
+  end
   if trouble is Trouble then
-    return { list = nil, why = "line " .. tostring(reader.line) .. ": " .. trouble.why, more = trouble.more, until_line = trouble.until_line }
+    return { list = nil, why = "line " .. tostring(reader.line) .. ": " .. trouble.why, more = trouble.more, until_line = trouble.until_line, last = false }
   end
   error(trouble, 0)
 end

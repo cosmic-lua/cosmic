@@ -487,7 +487,9 @@ function Session.run(request: Session.Request): integer
       if text == nil then return converse(shell, shell:reads()) end
       local whole <const> = text
       local result = 0
-      local stopped, quit = attended(shell, function() result = shell:source(whole) end)
+      local stopped, quit = attended(shell, function()
+        result = shell:source(whole, not request.interactive)
+      end)
       if quit ~= nil then
         if quit.why ~= nil then shell:say(quit.why) end
         return quit.status
