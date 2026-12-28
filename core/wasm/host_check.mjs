@@ -482,7 +482,7 @@ const output = visit => `turns 1000000 600000\ntask 2\ntask 1\necho hello\ntyped
   'tls 192.0.2.2:443: Connection reset by peer\npin http: cannot connect: far.example:443: Connection reset by peer\n' +
   'plain GET /x HTTP/1.1\n' + [1, 2].map(i => `worker true ["/bin/page","agent","worker","--modules","none"] false,false,false  print(${i})\n`).join('') +
   `ended wss://silent.example/ts2021?X-Tailscale-Handshake#tailscale-control-protocol worker\nheld true ["/bin/page","agent","worker","--modules","none"] false,false,false 0 print(1)\nvisits ${visit}\n` +
-  `in a volume ${'x'.repeat(visit)} in /home/notes\n`;
+  `in a volume ${'x'.repeat(visit)} in /home/notes\nencrypted ${'y'.repeat(visit)}\nthe database is encrypted, and no key was given\n`;
 
 /** The program in `folder` loads from an address, whole but for a part that is cut short there, which is left to be loaded again. */
 async function loads(folder, database) {
@@ -552,6 +552,7 @@ child's lock false
 child's lock true
 unlinked false, a terminal false
 mode 100750 through held
+child read of its parent
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
 a long name ENAMETOOLONG

@@ -380,8 +380,7 @@ local function test_the_socket_of_a_proxy_asks_for_no_password(tmp: string)
     local node = maker(farm, far)({ hostname = "laptop" }, function(_: string) end)
     local opts: NetProxy.Options = { dial = Router.new({ Router.tailnet{ node = node } }):dialer(), password = "sesame" }
     local port = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local doors = assert(tailnet.doors({ listen = port.address, shown = "", hostname = "laptop", state = state,
-      ephemeral = false }, port, function(_: string) end))
+    local doors = assert(tailnet.doors(state, port, function(_: string) end))
     assert(#doors == 2)
     for _, listener in ipairs(doors) do
       local _ = Poll.spawn(function()
