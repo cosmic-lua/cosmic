@@ -551,7 +551,7 @@ local function test_a_window_burst_over_derp_is_held_whole()
   end)
 end
 
---- The DERP writer takes 12 datagrams of data at a time, or 3 ACKs, in
+--- The DERP writer takes 12 datagrams of data at a time, or 4 ACKs, in
 --- order, so that the relay's queue of 32 holds what they bring.
 local function test_derp_writer_takes_small_bursts()
   Poll.run(function()
@@ -567,11 +567,13 @@ local function test_derp_writer_takes_small_bursts()
       queue[#queue + 1] = { key, data }
     end
     c.queue = queue
-    assert(#sock:take_burst(c) == 3)
-    local mixed = sock:take_burst(c)
-    assert(#mixed == 6 and mixed[2]![2] == ack and mixed[3]![2] == data, tostring(#mixed))
-    assert(#sock:take_burst(c) == 10 and #c.queue == 0)
-    assert(#sock:take_burst(c) == 0)
+    local first, first_cost = sock:take_burst(c, 12)
+    assert(#first == 4 and first_cost == 12)
+    local mixed, mixed_cost = sock:take_burst(c, 12)
+    assert(#mixed == 10 and mixed[1]![2] == ack and mixed[2]![2] == data and mixed_cost == 12, tostring(#mixed))
+    assert(#sock:take_burst(c, 3) == 3)
+    assert(#sock:take_burst(c, 12) == 2 and #c.queue == 0)
+    assert(#sock:take_burst(c, 12) == 0)
     sock:close()
   end)
 end
@@ -598,6 +600,15 @@ local function test_derp_writer_sends_a_burst_and_keeps_a_failed_one()
       assert(sock:send("datagram " .. tostring(i), b_pub))
     end
     eventually(function(): boolean return server.sent == 212 end, "the whole burst at the server")
+
+    -- Datagrams that come a few at a time are held to one burst a millisecond too.
+    local began = Clock.monotonic_ns()
+    for i = 1, 240 do
+      assert(sock:send("datagram " .. ("d"):rep(1200), b_pub))
+      if i % 6 == 0 then assert(Clock.sleep(0)) end
+    end
+    eventually(function(): boolean return server.sent == 452 end, "the short bursts at the server")
+    assert(Clock.monotonic_ns() - began >= Clock.ms(18), "20 bursts take 18 ms at the least")
 
     local failed: mut {{string}} = {}
     for i = 1, 200 do

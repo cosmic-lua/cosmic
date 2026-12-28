@@ -120,7 +120,7 @@ local DERP_ROOM <const> = 192
 local DERP_BURST <const> = 12
 --- How much of [`DERP_BURST`] a datagram of at most [`DERP_SMALL`] bytes counts for. Most of those are ACKs, and each
 --- one lets the peer send two to four datagrams of data at once.
-local DERP_SMALL_COST <const> = 4
+local DERP_SMALL_COST <const> = 3
 local DERP_SMALL <const> = 200
 --- The time from one burst of a DERP connection to the next, in which the relay passes the first one on.
 local DERP_PAUSE_NS <const> = Clock.ms(1)
@@ -1408,30 +1408,31 @@ local class Socket
     local _, _ = client:close()
   end
 
-  --- Internal: takes the first datagrams of `c`'s queue, at least one and at most a burst ([`DERP_BURST`]), and
-  --- returns them.
-  function take_burst(self, c: Conn): {{string}}
+  --- Internal: takes the first datagrams of `c`'s queue, at least one and at most what `left` of a burst
+  --- ([`DERP_BURST`]) allows. Returns them and what they cost.
+  function take_burst(self, c: Conn, left: integer): {{string}}, integer
     local _ = self
     local burst, rest: mut {{string}}, mut {{string}} = {}, {}
     local cost = 0
     for _, item in ipairs(c.queue) do
-      cost = cost + if #item[2]! <= DERP_SMALL then DERP_SMALL_COST else 1 end
-      if #burst == 0 or cost <= DERP_BURST then
+      local more = if #item[2]! <= DERP_SMALL then DERP_SMALL_COST else 1 end
+      if #burst == 0 or (#rest == 0 and cost + more <= left) then
         burst[#burst + 1] = item
+        cost = cost + more
       else
         rest[#rest + 1] = item
       end
     end
     c.queue = rest
-    return burst
+    return burst, cost
   end
 
   --- Internal: writes what is queued for `c`, while it is up: Go's
   --- runDerpWriter.
   function write(self, c: Conn)
     local n = c.notifier!
-    -- By how much the last wait between two bursts was too long.
-    local late = 0
+    -- When the current burst began, and what of it is spent.
+    local began, spent = Clock.monotonic_ns(), 0
     while not c.closed and not self.closed do
       local client = c.client
       local check = c.check
@@ -1453,8 +1454,18 @@ local class Socket
           if why.kind == "cancelled" then return end
           self:drop_client(c, client)
         end
+      elseif spent >= DERP_BURST and Clock.monotonic_ns() < began + DERP_PAUSE_NS then
+        local slept, _ = Clock.sleep(math.max(began + DERP_PAUSE_NS - Clock.monotonic_ns(), 0))
+        if not slept then return end
       else
-        local items = self:take_burst(c)
+        local now = Clock.monotonic_ns()
+        if now >= began + DERP_PAUSE_NS then
+          -- A wait ends late, by a timer's grain: the next burst counts from when it was due.
+          began = if now < began + 2 * DERP_PAUSE_NS then began + DERP_PAUSE_NS else now end
+          spent = 0
+        end
+        local items, cost = self:take_burst(c, DERP_BURST - spent)
+        spent = spent + cost
         local on_room = self.opts.on_room
         if on_room ~= nil then on_room() end
         local before = client:drops()
@@ -1467,15 +1478,6 @@ local class Socket
           self:requeue(c, items)
           if why.kind == "cancelled" then return end
           self:drop_client(c, client)
-        elseif #c.queue > 0 then
-          -- A wait ends late, by a timer's grain: the next one is that much shorter.
-          local pause = math.max(DERP_PAUSE_NS - late, 0)
-          local due = Clock.monotonic_ns() + pause
-          local slept, _ = Clock.sleep(pause)
-          if not slept then return end
-          late = Clock.monotonic_ns() - due
-        else
-          late = 0
         end
       end
     end
