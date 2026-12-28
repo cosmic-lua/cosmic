@@ -5,5 +5,5 @@ strip simde-c86a433df3086512b0b12240defa9d9ddcc9decf/
 keep COPYING
 keep simde/*.h
 keep simde/wasm/*.h
-license MIT
+license MIT AND CC0-1.0
 notice COPYING
