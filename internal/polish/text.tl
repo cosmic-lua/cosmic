@@ -111,8 +111,10 @@ local function runs_of(lines: {string}): {Run}
     first = 0
   end
   local fence: string? = nil
-  -- The column where the text of the list item starts; a line 4 past it is code.
+  -- The column where the text of the list item starts; a line 4 past it is code, and so is one 4 deep that a blank
+  -- line parts from an item of the first level.
   local item = 0
+  local blank, code = false, false
   for i, line in ipairs(lines) do
     local mark = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
     if fence ~= nil then
@@ -126,7 +128,12 @@ local function runs_of(lines: {string}): {Run}
       local indent = #(line:match("^%s*") or "")
       local found_item = item_of(line)
       if indent == 0 then item = 0 end
-      if is_apart(line) or indent >= item + 4 then
+      if indent < 4 then
+        code = false
+      elseif blank and item < 4 and found_item == nil then
+        code = true
+      end
+      if is_apart(line) or indent >= item + 4 or code then
         close()
       else
         if words > MOST_WORDS and indent == 0 and last < i - 1 then close() end
@@ -136,6 +143,7 @@ local function runs_of(lines: {string}): {Run}
         if found_item ~= nil then item = #found_item end
       end
     end
+    blank = line:find("%S") == nil
   end
   close()
   return runs
