@@ -52,7 +52,7 @@ async function load(set, name, at) {
     await store.put(at, made.clone()).catch(() => {});
     return made;
   }
-  throw new Error(`${name} is not the file that ${LIST} names: run \`cosmic pack --page DIR --app\` after each change`);
+  throw new Error(`${name} is not the file that ${LIST} names: run \`cosmic pack --page DIR --app\` after each change, with the same options`);
 }
 /** The file `name` of `set`. */
 async function file(set, name) {
