@@ -1,115 +1,109 @@
---- Finding services on the local network: the client side of DNS-SD (RFC 6763) over multicast
---- DNS (RFC 6762). [`Mdns.browse`] asks which instances of a service type, or of several, the
---- network has and says where each is, and [`Mdns.resolve`] asks for the addresses of a host of
---- the `local` domain. [`Mdns.responder`] is the other side: it responds to the questions
---- about the instances it is given.
+--- Service discovery on the local network using DNS-SD (RFC 6763) over multicast DNS (RFC 6762). [`Mdns.browse`]
+--- finds instances of one or more service types on the network and reports where each is. [`Mdns.resolve`] looks up
+--- the addresses of a host in the `local` domain. [`Mdns.responder`] responds to questions about the instances you
+--- give it.
 ---
 ---     local printers = assert(Mdns.browse("_ipp._tcp", { timeout_ns = Clock.seconds(2) }))
 ---     for _, printer in ipairs(printers) do
 ---       print(printer.name, printer.host, printer.port, printer.ipv4[1])
 ---     end
 ---
---- A device is often known by more than one service type. One search asks for several, from one
---- socket and in as few messages as their names fit, and says of each instance which it is one
---- of. With `settle_ns` it ends that long after the first instance is whole, which is right for
---- asking one machine: the search does not wait its whole time for the types the machine lacks.
+--- A device often advertises more than one service type. One search asks for several types from one socket, in as few
+--- messages as their names fit, and reports which service type each instance belongs to. With `settle_ns`, the search
+--- ends that long after the first instance is whole. That is useful when querying one machine, because the search
+--- does not wait its full time for types the machine lacks.
 ---
 ---     local types = { "_ipp._tcp", "_http._tcp" }
 ---     local found = assert(Mdns.browse(types, { settle_ns = Clock.ms(500) }))
 ---     for _, instance in ipairs(found) do print(instance.service, instance.name) end
 ---
---- A search sends its questions to the multicast group, again after `retry_ns` and then after
---- gaps that double, and listens until `timeout_ns` has passed. A response may leave records
---- out: an instance named with no SRV or TXT record, or a host with no address. The search asks
---- for what is missing a tenth of a second after it learned the name, and then after the same
---- doubling gaps, three times at most for one name it holds: for the SRV record of an instance,
---- then for its TXT record, and for the addresses of its host. [`Mdns.resolve`] has no question
---- but the one for its host's addresses, which it so asks three times and no more.
+--- A search sends its questions to the multicast group, repeats them after `retry_ns` and then after doubling gaps,
+--- and listens until `timeout_ns` passes. A response may omit records, such as an instance without an SRV or TXT
+--- record, or a host without an address. The search asks for missing records a tenth of a second after learning the
+--- name, and then after the same doubling gaps, at most three times per held name. It asks for an instance's SRV
+--- record, then its TXT record, and for its host's addresses. [`Mdns.resolve`] asks only for its host's addresses, at
+--- most three times.
 ---
 --- There are two ways to listen ([`Mdns.Listen`]).
 ---
---- "unicast", the default, asks from a port of its own. A responder replies to a question that
---- comes from another port than 5353 at that port alone, and repeats the question's id (RFC
---- 6762 section 6.7), which the search draws anew each time and holds every response to. It
---- needs no membership of the group and no share of port 5353, so it works beside the system's
---- own responder and where a group cannot be joined, and it is right for a search made once. A
---- responder that does not repeat the id, or that does not reply to such a question, gives it
---- no instance; cosmic's own does not reply to a question from an address that is not loopback,
---- link-local or private (a tailnet's 100.64.0.0/10 among them), where "group" still works.
+--- "unicast", the default, asks from a port of its own. When a question comes from a port other than 5353, a
+--- responder replies only to that port and repeats the question's id (RFC 6762 section 6.7). The search draws a new
+--- id each time and checks every response against it. "unicast" needs no group membership and no share of port 5353,
+--- so it works beside the system's responder and where a group cannot be joined. It suits a one-time search. A
+--- responder that does not repeat the id, or does not reply to such a question, gives no instances. cosmic's own
+--- responder does not reply to a question from an address that is not loopback, link-local or private (including a
+--- tailnet's 100.64.0.0/10), where "group" still works.
 ---
---- "group" binds port 5353, shared, and joins the group, as a full member of the protocol does.
---- It hears the responses every responder sends to the group, those to another program's
---- question among them, and it is the way to use for a responder "unicast" hears nothing from.
---- It fails where a program holds port 5353 without sharing it.
+--- "group" binds port 5353 as shared and joins the multicast group, acting as a full member of the protocol. It hears
+--- every response sent to the group, including responses to another program's questions. Use "group" for a responder
+--- that "unicast" hears nothing from. It fails if another program holds port 5353 without sharing it.
 ---
---- A question leaves by every interface that is up, carries multicast, is no loopback and has
---- an IPv4 address, as [`Net.interfaces`] lists them, or by those `via` names. Where the
---- interfaces cannot be listed, as in a sandbox with no network, or none is such a one, it leaves by
---- the interface the system chooses. An interface that refuses the question is passed over
---- while another takes it. Questions go over IPv4 alone; a host's IPv6 addresses are those its
---- responses over IPv4 give.
+--- A question goes out on every interface from [`Net.interfaces`] that is up, supports multicast, is not loopback and
+--- has an IPv4 address, or on the interfaces `via` lists. If interfaces cannot be listed (such as in a sandbox with
+--- no network) or none matches, the question goes out on the interface the system chooses. If an interface refuses
+--- the question, the search skips it and uses the others. Questions go over IPv4 only. A host's IPv6 addresses come
+--- from its responses over IPv4.
 ---
---- Every datagram is taken as hostile. These are ignored: one over 9000 bytes, one that is no DNS
---- message, a query, a response with an error or to another kind of query, one that comes from
---- another port than the one asked at and, listening by "unicast", one that does not repeat the
---- question's id. Of a response only the records about a name the search asked about are read. A
---- pointer at a service asked for, whose target is one label before that service's name, makes an
---- instance of it: a pointer at one of the services asked for that leads to a name of another of
---- them makes none. An instance two of them name, as a sub-type and its service do, is listed
---- once, as one of the service whose pointer came first. The SRV and TXT records of an instance
---- so made are its own, and the address records of a host one of those SRV records names are that
---- host's. No other record is read, and none of a class other than the internet's, whose data
---- [`Dns.decode`] leaves unread. A record whose time to live is 0 says the record is going away,
---- and is ignored. Of two SRV or two TXT records for one instance the first stands. A TXT record
---- of more than 128 strings, or of more than 1300 bytes with a byte for the length of each, is
---- ignored whole: RFC 6763 section 6.2 holds a service to 1300, and part of a record would read
---- as the whole of another. An instance that sends no other TXT record is listed with no TXT
---- strings, and is never whole as `limit` and `found` count it.
+--- The search treats every datagram as hostile and ignores:
 ---
---- That is all that is checked of who responds. The id keeps out a response sent blind to a
---- search that listens by "unicast"; listening by "group", a response that arrived with fewer
---- than 255 hops passed a router, so came from past the local link, and is dropped (RFC 6762
---- section 11), but any machine of the link that can send a datagram to the port can respond.
---- Either way a machine of the link that hears the question can reply to it with anything: an
---- instance that is not there, or, for a host an instance's SRV record names, addresses of its
---- own choosing, which are taken from whoever sends them. What a search returns says where to
---- try, not whom to trust.
+--- - any datagram over 9000 bytes
+--- - any datagram that is not a DNS message
+--- - any query
+--- - any response with an error or for another kind of query
+--- - any datagram from a port other than the one asked at
+--- - under "unicast", any response that does not repeat the question's id
 ---
---- A search holds a bounded amount, whatever the count of service types it asks for, which is 32
---- at most: `limit` and every figure below are for all of them together. It holds `limit`
---- instances with an SRV record (256 by default, 4096 at most) and, until it has that many, 64
---- more that were named and still wait for theirs. When 64 wait a new name is taken only if its
---- SRV record comes in the same message, so names that lead nowhere do not keep out an instance
---- that says where it is. A name is forgotten once the last of its three questions has had its
---- time, which is a tenth of a second and seven times `retry_ns` after it was named: later than a
---- search of the default 3 seconds and 1 second lasts, so it makes room only in a longer search
---- or one that asks again sooner. For each instance a search holds its names, the TXT record
---- above with the keys and values read from it, and 16 addresses of each family: 12 KiB at most,
---- and so 4 MiB for the 320 instances of the default limit and 49 MiB for those of the largest.
---- Past the repeats of its own questions, one for each service type, a search asks 4 * (`limit` +
---- 64) questions in all, 1280 by default. That is a total, not a share for each name: an instance
---- may draw three questions for its TXT record and six for its addresses, and names that come,
---- are forgotten and come again can spend all of it, after which a missing record is not asked
---- for.
+--- In a response, the search reads only records for names it asked about. A PTR record for a queried service whose
+--- target is one label before that service's name creates an instance of it. A PTR record for one queried service
+--- that points to the name of another queried service creates no instance. If two queried services point to the same
+--- instance, such as a sub-type and its service, the instance is listed once under the service whose PTR came first.
+--- The search reads SRV and TXT records for those instances, and address records for hosts named by their SRV
+--- records. It ignores all other records and any record outside the internet class, whose data [`Dns.decode`] leaves
+--- unread. A record with a time to live of 0 means the record is going away and is ignored. If an instance has two
+--- SRV or two TXT records, the first stands. A TXT record with more than 128 strings, or more than 1300 bytes
+--- including one length byte per string, is ignored whole: RFC 6763 section 6.2 limits a service to 1300 bytes, and
+--- part of a record would read as the whole of another. If that instance sends no other TXT record, it is listed with
+--- no TXT strings and is never counted as whole by `limit` and `found`.
 ---
---- A search with `txt_only` lists, too, the instances whose TXT record came and whose SRV record
---- did not. Each is one of the 64 names that wait, and holds its place to the end of the search
---- where another name gives up its own, so the search holds no more than without it: `limit`
---- instances with an SRV record and 64 without, of which it now lists those with a TXT record,
---- `limit` + 64 instances at most and 12 KiB for each. They are those named before the search
---- held `limit` instances with an SRV record, after which it takes no new name. Once 64 names
---- are so kept, a name is taken only with its SRV record in the same message, to the end of the
---- search: a machine that names 64 instances with a TXT record each keeps every other instance
---- of that kind out. A name with neither record draws a question for each of them, three times,
---- out of the same total.
+--- Those are the only checks on who responds. Under "unicast", the id blocks blind responses. Under "group", a
+--- response arriving with fewer than 255 hops passed a router from outside the local link and is dropped (RFC 6762
+--- section 11), but any machine on the link that can send to the port can still respond. Either way, any machine on
+--- the link that hears the question can reply with anything: an instance that does not exist, or addresses of its own
+--- choosing for a host named by an instance's SRV record. The search accepts those addresses from whoever sends them.
+--- What a search returns says where to try, not whom to trust.
 ---
---- In a task of [`Poll.run`] a search waits through the run, so the other tasks go on: it also
---- lets them run after every 16 datagrams, however fast those come. A cancelled task's search
---- ends with nil and a Failure of kind "cancelled", and returns no list: a failure carries no value. What
---- it had found is given to `found`, which a cancelled browse calls, before it ends, with each
---- instance it would have listed and had not given yet, so a caller that may cancel a search
---- and wants what it found passes `found`. Anywhere else a search holds the thread until it
---- ends, and ends with nil and "interrupted" when a [`cosmic.signal`] guard catches a signal.
+--- A search uses bounded memory regardless of how many service types it asks for (at most 32). `limit` and every
+--- figure below apply to all of them together. It holds up to `limit` instances with an SRV record (256 by default,
+--- 4096 at most) and, until it reaches `limit`, up to 64 more that were named and still wait for an SRV record. When
+--- 64 are waiting, the search takes a new name only if its SRV record arrives in the same message, so names that lead
+--- nowhere do not crowd out instances that say where they are. A waiting name is forgotten once the last of its three
+--- questions expires, which is a tenth of a second plus seven times `retry_ns` after it was named. That is longer
+--- than the default 3-second search with a 1-second `retry_ns`, so room opens up only in a longer search or one that
+--- retries sooner.
+---
+--- For each instance, a search holds its names, the TXT record above with the keys and values read from it, and up to
+--- 16 addresses of each family: 12 KiB at most. That is at most 4 MiB for the 320 instances of the default limit and
+--- 49 MiB for the largest. Beyond repeating its initial questions (one for each service type), a search asks at most
+--- 4 * (`limit` + 64) questions in all, 1280 by default. That is a shared total, not a share for each name. An
+--- instance may spend three questions on its TXT record and six on its addresses, and names that arrive, are
+--- forgotten and arrive again can spend the whole total. Once it is spent, the search stops asking for missing
+--- records.
+---
+--- With `txt_only`, a search also lists instances whose TXT record arrived without an SRV record. Each occupies one
+--- of the 64 waiting slots and holds it until the search ends, unlike other waiting names that expire. The memory
+--- bound is unchanged: `limit` instances with an SRV record and 64 without, so at most `limit` + 64 listed instances
+--- at 12 KiB each. Only instances named before the search holds `limit` instances with an SRV record are taken, since
+--- it takes no new names after that. Once 64 such names are held, a new name is taken only if its SRV record arrives
+--- in the same message for the rest of the search. A machine that names 64 instances with a TXT record keeps out
+--- every other TXT-only instance. A name with neither record draws up to three questions for each record out of the
+--- same total.
+---
+--- In a [`Poll.run`] task, a search yields while waiting so other tasks keep running. It also yields after every 16
+--- datagrams, however fast they arrive. If the task is cancelled, the search returns nil and a Failure of kind
+--- "cancelled", with no list, because a failure carries no value. Before a cancelled browse returns, it calls `found`
+--- with each instance it would have listed and had not yet given. If you may cancel a search and want what it found,
+--- pass `found`. Outside [`Poll.run`], a search blocks the thread until it ends, and returns nil and "interrupted"
+--- when a [`cosmic.signal`] guard catches a signal.
 ---
 --- A responder ([`Mdns.responder`]) publishes instances by responding to questions about them:
 ---
@@ -119,38 +113,31 @@
 ---     }))
 ---     assert(responder:serve())
 ---
---- It binds port 5353, shared, joins the group, and responds to the PTR question at the service
---- type of an instance, the SRV and TXT questions at the instance's name, the A and AAAA
---- questions at its host's, and a question for any type at each, with the records the question
---- did not ask for beside those it did. It sends its response to a question from port 5353 to
---- the group, with the id 0 and no question, as one member replies to another. A question from
---- any other port is from a program that is no member, and gets its response at that port
---- alone, with its id and its questions repeated and no time to live over 10 seconds (RFC 6762
---- section 6.7): that is what a search listening by "unicast" asks. Such a question gets a
---- response only where it comes from a loopback, link-local or private IPv4 address, and is
---- ignored from any other, so that a query naming another's address as its own draws no
---- response to it. A member's question that asks for a unicast response gets one sent to the
---- group all the same. Responses go by IPv4 alone, and to the group by every interface the
---- responder joined it on. The responder holds 64 instances at most, each with what a search
---- keeps of one, and responds to a query with one message for each instance the query asks
---- about, none over 9000 bytes, though one may be longer than a frame of an Ethernet carries
---- whole. It sends the group no record that it sent there for an earlier query within the last
---- second, or within the last quarter of a second where the query probes for the record's name
---- (section 6). So a search by "group" made just after another may have to ask again, and
---- finds nothing if it ends within the second. It reads a query as a search reads a response:
---- one over 9000 bytes, one that is no DNS message, a response and a query of another kind are
---- ignored, and so is one of more than 128 questions. A member's query (from the group's port)
---- that arrived with fewer than 255 hops came from past the local link and draws nothing; a
---- query from another port is a program's that sends with the hops its system gives, so is not
---- held to 255, and draws a response only to a nearby address.
+--- It binds port 5353 (shared) and joins the group. It responds to PTR questions for an instance's service type, SRV
+--- and TXT questions for the instance's name, A and AAAA questions for its host's name, and questions for any type at
+--- each of those names. Each response includes the instance's other records alongside those asked for. For a question
+--- from port 5353, it sends the response to the group with id 0 and no questions, as one member replies to another. A
+--- question from any other port comes from a non-member, such as a "unicast" search. It gets a response at that port
+--- alone, with its id and questions repeated and no time to live over 10 seconds (RFC 6762 section 6.7). A non-member
+--- question gets a response only from a loopback, link-local, or private IPv4 address. The responder ignores queries
+--- from any other address, so a query naming another host's address draws no response to that host. A member's
+--- question that asks for a unicast response still gets a response sent to the group. Responses go by IPv4 only, and
+--- group responses go out on every interface the responder joined. The responder holds at most 64 instances, each
+--- with what a search keeps. It sends one response message per matching instance, each at most 9000 bytes, though a
+--- message may exceed one Ethernet frame. It does not send a record to the group if it sent that record there for an
+--- earlier query within the last second, or within the last quarter of a second when the query probes for the
+--- record's name (section 6). Because of this, a "group" search started right after another may have to ask again,
+--- and finds nothing if it ends within that second. It reads a query as a search reads a response: it ignores
+--- messages over 9000 bytes, non-DNS messages, responses, queries of another kind, and queries with more than 128
+--- questions. It ignores a member's query (from the group's port) with fewer than 255 hops, because it came from
+--- beyond the local link. A query from another port uses its system's hop count, so it is not held to 255, and gets a
+--- response only to a nearby address.
 ---
---- Responding is all it does of a publisher's part. It does not probe for its names before it
---- uses them, announce its records, say goodbye as it stops or settle a conflict with another
---- responder that publishes the same name (RFC 6762 sections 8 to 10), so the names it is
---- given must be the caller's to use. It does not leave out an answer the question lists as
---- known (section 7.1), wait before it responds to a question others may also respond to
---- (section 6), or say that a record it could have does not exist (section 6.1), and it
---- publishes no sub-type.
+--- The responder only answers queries. It does not probe for its names before using them, announce its records, say
+--- goodbye when it stops, or settle conflicts with another responder using the same name (RFC 6762 sections 8 to 10).
+--- The caller must own the names it gives the responder. It also does not omit answers the question lists as known
+--- (section 7.1), wait before responding to a question others may also answer (section 6), or say that a record it
+--- could have does not exist (section 6.1). It publishes no sub-types.
 
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
@@ -160,12 +147,11 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 
---- A responder, as [`Mdns.responder`] returns one: it holds its socket, bound and a member of
---- the group, from when it is made, and responds to questions while `serve` runs. A class, so a
---- `<close>` local holds one.
+--- A responder returned by [`Mdns.responder`]. Its socket is bound and joined to the group when created, and it
+--- responds to questions while `serve` runs. It is a class, so a `<close>` local can hold it.
 local class MdnsResponder
-  --- Where it is bound: every address of the machine, at the port asked for or, for port 0,
-  --- the one the system chose.
+  --- The bound address: all addresses of the machine at the requested port, or the system-chosen port when port 0 was
+  --- requested.
   address: Net.Address
   --- Internal: the socket. No caller reads it.
   socket: Net.Datagram
@@ -174,12 +160,11 @@ local class MdnsResponder
   --- Internal: set by `close`.
   mut closed: boolean
 
-  --- Responds to the questions that come about the responder's instances, until `close`: true
-  --- once it is closed, from another task or before the call. Nil and why where a wait fails
-  --- first: of kind "cancelled" in a cancelled task, or where a [`cosmic.signal`] guard
-  --- catches a signal. In a task of [`Poll.run`] the other tasks go on meanwhile, and have a turn
-  --- after every 16 datagrams however fast those come; anywhere else it holds the thread. A
-  --- response the system does not take is dropped, as the network drops one.
+  --- Responds to questions about the responder's instances until `close` is called. Returns true once closed, whether
+  --- from another task or before the call. If a wait fails first, returns nil and the failure: kind "cancelled" in a
+  --- cancelled task, or when a [`cosmic.signal`] guard catches a signal. Inside a [`Poll.run`] task, other tasks
+  --- continue running and get a turn after every 16 datagrams, however fast they arrive. Elsewhere, `serve` blocks
+  --- the thread. Any response the system rejects is dropped, as the network would drop it.
   function serve(self): (true) | (nil, Failure)
     local why = self.answering()
     if self.closed then return true end
@@ -202,48 +187,47 @@ end
 local record Mdns
   --- How a search listens for its responses.
   enum Listen
-    --- From a port the system chooses, which every response comes back to with the id of its
-    --- question: no group is joined and port 5353 is not bound.
+    --- Listens on a system-chosen port where every response returns with its question's id. Does not join a group or
+    --- bind port 5353.
     "unicast"
-    --- At the port asked, shared with the other programs bound to it, as a member of the group:
-    --- responses sent to the group are heard, whoever asked.
+    --- Listens on the requested port as a group member, shared with other programs bound to it. Receives all
+    --- responses sent to the group, regardless of who asked.
     "group"
   end
 
-  --- One instance of a service, of those [`Mdns.browse`] returns.
+  --- One service instance returned by [`Mdns.browse`].
   record Instance
     --- The name of the instance, as a person reads it: any UTF-8, with dots and spaces as they
     --- are.
     name: string
-    --- The whole DNS name of the instance, as [`Dns.name`] writes it, a dot inside a label
-    --- escaped: `Front Desk\. Printer._ipp._tcp.local`. [`Dns.labels`] reads it back.
+    --- The full DNS name of the instance, formatted by [`Dns.name`] with dots inside labels escaped (for example,
+    --- `Front Desk\. Printer._ipp._tcp.local`). [`Dns.labels`] parses it back.
     fullname: string
-    --- The service type the instance is one of, as [`Mdns.browse`] was given it: `_ipp._tcp`
-    --- where that was asked, `_ipp._tcp.local` where that was. Of a sub-type asked for it is the
-    --- sub-type, where `fullname` ends in the name of the service.
+    --- The instance's service type, in the form passed to [`Mdns.browse`]: `_ipp._tcp` or `_ipp._tcp.local`. When
+    --- browsing for a sub-type, this field holds the sub-type while `fullname` ends with the service name.
     service: string
-    --- The name of the host the instance is at, as `printer.local`; "" for an instance with no
-    --- SRV record, which only a search with `txt_only` lists.
+    --- The instance's host name (for example, `printer.local`), or "" for an instance with no SRV record (listed only
+    --- when `txt_only` is true).
     host: string
     --- The port of the service at that host; 0 for an instance with no SRV record.
     port: integer
-    --- The IPv4 addresses of the host, in the order they came; none where no response gave one.
+    --- The host's IPv4 addresses in arrival order; empty if no response gave one.
     ipv4: {string}
-    --- The IPv6 addresses of the host, in the order they came. A link-local one (`fe80::`) comes
-    --- without its zone, which is the interface the response came by.
+    --- The host's IPv6 addresses in arrival order. A link-local address (`fe80::`) omits its zone, which is the
+    --- interface the response arrived on.
     ipv6: {string}
-    --- The strings of the instance's TXT record, as they came; none where no response gave a
-    --- record the search keeps.
+    --- The strings of the instance's TXT record, as received; empty if no response gave a TXT record the search
+    --- keeps.
     txt: {string}
     --- The strings of `txt` read as keys and values by [`Dns.attributes`].
     attributes: {string: string}
-    --- The address the datagram with the instance's SRV record came from, or with its TXT
-    --- record for an instance with no SRV record: the responder that publishes it, which is its
-    --- host unless another machine does so on its behalf. The interface it came by is not known.
+    --- The source address of the datagram carrying the instance's SRV record, or its TXT record if it has no SRV
+    --- record. This is the responder publishing the instance, which is its host unless another machine publishes on
+    --- its behalf. The receiving interface is not known.
     from: string
   end
 
-  --- What a search takes. A field out of range raises, naming the field.
+  --- Options for a search. A field out of range raises, naming the field.
   record Options
     --- How long the search lasts at most, in nanoseconds, from 0; 3 seconds when nil.
     timeout_ns?: integer
@@ -252,55 +236,50 @@ local record Mdns
     retry_ns?: integer
     --- How the search listens; "unicast" when nil.
     listen?: Listen
-    --- The interfaces the questions leave by and, listening by "group", the group is joined on:
-    --- one IPv4 address of each. When nil, every interface fit for it, or the system's choice
-    --- (see [`cosmic.mdns`]); an empty list is the system's choice too.
+    --- Interfaces to send questions on, and to join the group on when `listen` is "group", given as one IPv4 address
+    --- per interface. When nil, uses every suitable interface or the system's choice (see [`cosmic.mdns`]). An empty
+    --- list also uses the system's choice.
     via?: {string}
-    --- The numeric IPv4 address asked; the group of multicast DNS, 224.0.0.251, when nil.
-    --- Listening by "unicast", the address of one machine asks that machine alone, and `via` is
-    --- not read.
+    --- The numeric IPv4 address to query, or 224.0.0.251 (the multicast DNS group) when nil. When listening by
+    --- "unicast", one machine's address queries that machine alone, and `via` is not read.
     address?: string
-    --- The port asked, from 1 to 65535, which "group" also binds and every response comes from;
-    --- 5353 when nil.
+    --- The port to query, from 1 to 65535; defaults to 5353 when nil. All responses come from this port, and "group"
+    --- mode also binds it.
     port?: integer
-    --- For [`Mdns.browse`]: the most instances the search returns, of all the service types it
-    --- asks together, from 1 to 4096; 256 when nil. An SRV record that would make one more is
-    --- ignored, and the search ends early once that many are whole, as `found` has it.
-    --- [`Mdns.resolve`] holds it to the same range and reads nothing else of it.
+    --- For [`Mdns.browse`]: the maximum number of instances returned across all queried service types, from 1 to
+    --- 4096; defaults to 256 when nil. Any SRV record beyond this limit is ignored, and the search ends early once
+    --- that many instances are whole (see `found`). [`Mdns.resolve`] checks the same range and otherwise ignores this
+    --- field.
     limit?: integer
-    --- For [`Mdns.browse`]: how long the search goes on after the first instance is whole, as
-    --- `found` has it, in nanoseconds, from 0; when nil it goes on to `timeout_ns` or `limit`. The
-    --- time is counted once, from that first instance, and is for the rest of what a responder
-    --- has to say: 0 ends the search with the datagram that made the instance whole.
-    --- [`Mdns.resolve`] holds it to its range and reads nothing else of it.
+    --- For [`Mdns.browse`]: how long the search continues after the first instance is whole (see `found`), in
+    --- nanoseconds, from 0. When nil, the search runs until `timeout_ns` or `limit`. This window starts once, at the
+    --- first whole instance, to collect remaining records from responders; 0 ends the search after the datagram that
+    --- completes that instance. [`Mdns.resolve`] checks the same range and otherwise ignores this field.
     settle_ns?: integer
-    --- For [`Mdns.browse`]: true lists the instances with a TXT record and no SRV record too,
-    --- which the search leaves out when nil or false. Some service types have no other kind:
-    --- `_device-info._tcp` says a machine's model in a TXT record and has no SRV record. Such an
-    --- instance has "" for its host, 0 for its port and no address, is never whole and is given to
-    --- `found` as the search ends. It has no place of `limit`: it is one of the 64 names that
-    --- wait for an SRV record, so a search lists 64 of them at most, past its `limit`
-    --- ([`cosmic.mdns`] has the bound). A search that holds `limit` instances with an SRV record
-    --- takes no new name, so it lists those of them that were named before then.
+    --- For [`Mdns.browse`]: when true, also lists instances that have a TXT record and no SRV record (omitted when
+    --- nil or false). Some service types only publish TXT records, such as `_device-info._tcp` for a machine's model.
+    --- These instances have "" for their host, 0 for their port, and no addresses; they are never whole and are
+    --- passed to `found` when the search ends. They do not count toward `limit`: they share the 64 slots for names
+    --- waiting on an SRV record, so a search lists at most 64 of them beyond `limit` (see [`cosmic.mdns`]). Once the
+    --- search holds `limit` instances with SRV records, it accepts no new names, so it lists only the TXT-only names
+    --- seen before then.
     txt_only?: boolean
-    --- For [`Mdns.browse`]: called with each instance of the list once, in the task of the
-    --- search. It is called as soon as the instance is whole, which is when its SRV record, its
-    --- TXT record and an address of its host are known, or as the search ends for one whose SRV
-    --- record alone came, or whose only TXT record is one a search does not keep. A search that
-    --- ends cancelled calls it so too, in the cancelled task, where a wait returns
-    --- [`Poll.CANCELLED`] at once. An address that comes later is in the list the search returns,
-    --- not in what was given here. What it raises, the search raises.
+    --- For [`Mdns.browse`]: called once for each returned instance, in the search's task. It runs as soon as an
+    --- instance is whole (its SRV record, TXT record, and a host address are known). For an instance that only
+    --- received an SRV record, or whose only TXT record is one the search does not keep, it runs when the search
+    --- ends. A cancelled search also calls it at the end, in the cancelled task, where any wait returns
+    --- [`Poll.CANCELLED`] immediately. Any address that arrives later appears in the returned list, not in the
+    --- instance passed here. If `found` raises, the search raises that error.
     found?: function(Instance)
   end
 
   --- One instance of a service, as [`Mdns.responder`] publishes it.
   record Published
-    --- The service type, as [`Mdns.browse`] takes one: `_http._tcp`, with `.local` after it or
-    --- not. A sub-type is refused.
+    --- The service type, as [`Mdns.browse`] takes it: `_http._tcp`, with or without `.local`. A sub-type is refused.
     service: string
     --- The name of the instance, as a person reads it: one label of 1 to 63 bytes, any UTF-8.
     name: string
-    --- The name of the host the instance is at, of the `local` domain: `printer.local`.
+    --- The host name of the instance, in the `local` domain: `printer.local`.
     host: string
     --- The port of the service at that host, from 0 to 65535.
     port: integer
@@ -308,25 +287,22 @@ local record Mdns
     ipv4?: {string}
     --- The IPv6 addresses of the host, numeric, 16 at most; none when nil.
     ipv6?: {string}
-    --- The strings of the TXT record, `key=value` each by DNS-SD's convention: 128 strings and
-    --- 1300 bytes at most, with a byte for the length of each. No strings when nil, which is a
-    --- record of one empty string.
+    --- The TXT record strings, conventionally `key=value` in DNS-SD: at most 128 strings and 1300 bytes, counting one
+    --- length byte per string. When nil, the record holds one empty string.
     txt?: {string}
   end
 
   --- What [`Mdns.responder`] takes. A field out of range raises, naming the field.
   record ResponderOptions
-    --- The IPv4 multicast group joined and sent responses to; that of multicast DNS,
-    --- 224.0.0.251, when nil.
+    --- The IPv4 multicast group to join and send responses to. Defaults to 224.0.0.251 (multicast DNS) when nil.
     address?: string
-    --- The port bound, shared, from 0 to 65535; 5353 when nil. A question from this port is a
-    --- member's, and any other gets a response by unicast. 0 is a port the system chooses, which
-    --- the responder's `address` then says: no searcher asks there unless told to, so it is for
-    --- a test.
+    --- The shared port to bind, from 0 to 65535 (5353 when nil). A question from this port is a group member's; any
+    --- other gets a unicast response. With 0, the system chooses a port, reported in the responder's `address`. No
+    --- searcher asks there unless told to, so 0 is for tests.
     port?: integer
-    --- The interfaces the group is joined on and its responses leave by: one IPv4 address of
-    --- each. When nil, every interface fit for it, or the system's choice, as for a search (see
-    --- [`cosmic.mdns`]); an empty list is the system's choice too.
+    --- The interfaces to join the group on and send responses from, given as one IPv4 address each. When nil, uses
+    --- every eligible interface or the system's choice, as for a search (see [`cosmic.mdns`]). An empty list also
+    --- uses the system's choice.
     via?: {string}
   end
 
@@ -338,24 +314,23 @@ end
 local GROUP <const> = "224.0.0.251"
 local PORT <const> = 5353
 
---- The bytes a multicast DNS message holds at most (RFC 6762 section 17). A longer datagram is
---- not read.
+--- The maximum size in bytes of a multicast DNS message (RFC 6762 section 17). A longer datagram is not read.
 local MAX_MESSAGE <const> = 9000
 
---- The instances with an SRV record a search holds by default, and the most a caller may ask
---- for: what a search holds, and the count of questions it may ask, grow with it.
+--- The default and maximum number of instances with an SRV record a search holds. What a search holds and how many
+--- questions it may ask both grow with this limit.
 local DEFAULT_LIMIT <const> = 256
 local MAX_LIMIT <const> = 4096
 
---- The instances a search holds that were named and have no SRV record yet.
+--- The maximum number of named instances without an SRV record that a search holds.
 local MAX_WAITING <const> = 64
 
---- The service types one browse asks for. Each is a question in every repeat, so the count holds
---- what a search sends however long a list it is given.
+--- The maximum number of service types one browse asks for. Each type adds a question to every repeat, so this cap
+--- bounds what a search sends regardless of list length.
 local MAX_SERVICES <const> = 32
 
---- The strings of a TXT record a search keeps, and their bytes with one for each length. Without
---- the first, a message of empty strings would make an instance hold an array of thousands.
+--- The maximum number of TXT record strings a search keeps, and their maximum bytes including one length byte per
+--- string. Without the string limit, a message of empty strings would make an instance hold an array of thousands.
 local MAX_TXT_STRINGS <const> = 128
 local MAX_TXT_BYTES <const> = 1300
 
@@ -366,9 +341,9 @@ local MAX_ADDRESSES <const> = 16
 --- each.
 local MAX_PUBLISHED <const> = 64
 
---- The seconds a responder's records live: those that name a host or hold its address, which
---- change when the host does, and the others (RFC 6762 section 10). A record sent to a program
---- that is no member of the group lives no longer than the last (section 6.7).
+--- Record lifetimes in seconds for a responder (RFC 6762 section 10): the first is for records that name a host or
+--- hold its address, which change when the host does, and the second is for other records. A record sent to a
+--- non-member of the group lives no longer than the third (section 6.7).
 local HOST_TTL <const> = 120
 local OTHER_TTL <const> = 4500
 local LEGACY_TTL <const> = 10
@@ -386,29 +361,29 @@ local QUESTIONS_EACH <const> = 4
 --- [`Mdns.resolve`] waits for more addresses after the first.
 local SETTLE_NS <const> = Clock.ms(100)
 
---- The bytes of questions put in one message, which keeps it within one frame of an Ethernet.
+--- The maximum bytes of questions in one message, keeping it within one Ethernet frame.
 local QUESTION_BYTES <const> = 1200
 
 --- The hops a multicast DNS datagram is sent with: a receiver may drop one that arrives with
 --- fewer, as proof it came from another network (RFC 6762 section 11).
 local HOPS <const> = 255
 
---- The datagrams a search in a task reads before it lets the run's other tasks have a turn: a
---- wait that always finds a datagram ready never gives them one.
+--- The number of datagrams a search reads in a task before yielding to other tasks: a wait that always finds a
+--- datagram ready would never yield otherwise.
 local YIELD_AFTER <const> = 16
 
---- The questions a query may hold and still be answered: a reply to a program that is no member
---- repeats them all, once for each instance. A search puts fewer in its QUESTION_BYTES, unless
---- they are for names of a few letters, which no service or host of a search has.
+--- The maximum questions a query may hold and still be answered: a reply to a non-member repeats them all, once per
+--- instance. A search fits fewer in QUESTION_BYTES unless the names are only a few letters long, which no service or
+--- host name is.
 local MAX_QUESTIONS <const> = 128
 
---- How long a record sent to the group is not sent there again (RFC 6762 section 6), so that a
---- stream of small queries draws no stream of whole responses to every machine of the link.
+--- How long a record sent to the group is not sent there again (RFC 6762 section 6), so a stream of small queries
+--- does not trigger repeated full responses to every machine on the link.
 local AGAIN_NS <const> = Clock.seconds(1)
 
---- The same for a query that probes: one whose authority section holds the records its sender
---- means to publish. It takes the names after three probes a quarter of a second apart that
---- nothing responds to (section 8.1), so a responder silent for a second would lose its own.
+--- The same interval for a probing query, whose authority section holds the records its sender means to publish. The
+--- sender claims the names after three unanswered probes a quarter of a second apart (section 8.1), so a responder
+--- silent for a full second would lose its names.
 local AGAIN_PROBED_NS <const> = Clock.ms(250)
 
 --- An instance as a search assembles it.
@@ -417,15 +392,15 @@ local record Entry
   fullname: string
   --- The service type it is one of, as the caller wrote it.
   service: string
-  --- Whoever sent the record that named it, then its TXT record while it has no SRV record, then
-  --- its SRV record.
+  --- The sender of the record that named this instance, updated by its TXT record while it has no SRV record, and
+  --- then by its SRV record.
   mut from: string
   mut host?: string
   mut port: integer
   mut txt?: {string}
   --- Whether `found` was called with it.
   mut told: boolean
-  --- How many times its missing records were asked for, and when they are next.
+  --- How many times its missing records were asked for, and when to ask next.
   mut asks: integer
   mut ask_at: integer
 end
@@ -466,8 +441,8 @@ local record Hunt
   found?: function(Mdns.Instance)
   --- Whether an instance with a TXT record and no SRV record is kept and listed.
   txt_only: boolean
-  --- What a browse asks about, by the name its pointers are asked at in lower case, and those
-  --- names as they are asked, in the order given; none for a resolve.
+  --- The services a browse asks about, keyed by their lower-case pointer names, and those pointer names in the order
+  --- given. Empty for a resolve.
   services: {string: Service}
   pointers: {string}
   --- Instances by their whole name in lower case, and those names in the order they came.
@@ -507,8 +482,8 @@ local function default_vias(): {string}
   return vias
 end
 
---- Joins `group` on each interface of `vias`, or on the system's choice where there is none: true
---- where one joined, else nil and why the last did not.
+--- Joins `group` on each interface in `vias`, or on the system's choice when `vias` is empty. Returns true if at
+--- least one joined, or nil and the last failure.
 local function join(socket: Net.Datagram, group: string, vias: {string}): (true) | (nil, Failure)
   if #vias == 0 then return socket:join(group) end
   local joined = false
@@ -521,8 +496,8 @@ local function join(socket: Net.Datagram, group: string, vias: {string}): (true)
   return true
 end
 
---- Sends `bytes` to `to` by each interface of `vias`, or by the system's choice where there is
---- none: true where one took it, else nil and why the last did not.
+--- Sends `bytes` to `to` on each interface in `vias`, or on the system's choice when `vias` is empty. Returns true if
+--- at least one succeeded, or nil and the last failure.
 local function send_by(socket: Net.Datagram, vias: {string}, bytes: string, to: Net.Address): (true) | (nil, Failure)
   if #vias == 0 then return socket:send(bytes, to) end
   local sent = false
@@ -536,9 +511,9 @@ local function send_by(socket: Net.Datagram, vias: {string}, bytes: string, to: 
   return true
 end
 
---- The search `opts` describes, its socket bound and, for "group", joined; nil and why where the
---- socket cannot be made so. Raises for a field out of range, at the caller of the public
---- function that calls this.
+--- Opens the search described by `opts`, binding its socket and joining the multicast group for "group" mode. Returns
+--- nil and a failure if the socket setup fails. Raises at the caller of the public function if a field is out of
+--- range.
 local function open(opts: Mdns.Options): (Hunt) | (nil, Failure)
   Poll.checked_ns(opts.timeout_ns, "mdns", "timeout_ns", 3)
   Poll.checked_ns(opts.retry_ns, "mdns", "retry_ns", 3)
@@ -557,7 +532,7 @@ local function open(opts: Mdns.Options): (Hunt) | (nil, Failure)
   local grouped = opts.listen == "group"
   local id = 0
   if not grouped then
-    -- One that cannot be guessed tells a response from a datagram sent blind to the port.
+    -- An unguessable ID distinguishes a response from a datagram sent blind to the port.
     local drawn, why = Rand.entropy(2)
     if drawn == nil then return nil, why end
     id = string.unpack(">I2", drawn)
@@ -593,13 +568,13 @@ local function open(opts: Mdns.Options): (Hunt) | (nil, Failure)
     waiting = 0,
     hosts = {},
     host_order = {},
-    -- Within an integer whatever the limit, which is MAX_LIMIT at most.
+    -- Cannot overflow an integer, since limit is at most MAX_LIMIT.
     questions_left = QUESTIONS_EACH * (limit + MAX_WAITING),
   }
 end
 
---- Sends one message of `questions` by each interface of the search: true where one took it,
---- else nil and why the last did not.
+--- Sends one message with `questions` on each interface of the search. Returns true if at least one succeeded, or nil
+--- and the last failure.
 local function send(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failure)
   local message: Dns.Message = { ...Dns.query(".", Dns.PTR, hunt.id), recursion_desired = false,
     questions = questions }
@@ -608,8 +583,8 @@ local function send(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failu
   return send_by(hunt.socket, hunt.vias, bytes, hunt.to)
 end
 
---- Sends `questions`, a message's worth at a time: true where every message was sent by some
---- interface.
+--- Sends `questions` one message at a time. Returns true if every message was sent on at least one interface, or nil
+--- and a failure.
 local function ask(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failure)
   local batch: mut {Dns.Question} = {}
   local size = 0
@@ -627,16 +602,14 @@ local function ask(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failur
   return true
 end
 
---- A question for the records of type `rtype` at `name`. It never asks for a unicast response:
---- a question from a port of the search's own gets its response there without the bit, and with
---- it a responder may respond as it does to a member of the group, with no id to tell the
---- response by.
+--- Returns a question for records of type `rtype` at `name`. It never sets the unicast-response bit, because a
+--- question from the search's own port already gets its response there. With the bit set, a responder may reply as it
+--- does to a group member, with no ID to match the response by.
 local function question(name: string, rtype: integer): Dns.Question
   return { name = name, type = rtype, class = Dns.IN, unicast_response = false }
 end
 
---- The name of the instance of `service` whose whole name is `name`, its first label, or nil for
---- a name that is not one label before the name of the service.
+--- Returns the first label of `name` when `name` is one label before `service`'s name, or nil otherwise.
 local function instance_name(service: Service, name: string): string?
   local labels, _ = Dns.labels(name)
   if labels == nil or #labels ~= #service.suffix + 1 then return nil end
@@ -647,7 +620,7 @@ local function instance_name(service: Service, name: string): string?
   return labels[1]
 end
 
---- Makes `name` a host the search takes addresses of.
+--- Registers `name` as a host whose addresses the search collects.
 local function host_for(hunt: Hunt, name: string, ask_at: integer)
   local key = name:lower()
   if hunt.hosts[key] ~= nil then return end
@@ -655,8 +628,8 @@ local function host_for(hunt: Hunt, name: string, ask_at: integer)
   hunt.host_order[#hunt.host_order + 1] = key
 end
 
---- Gives `entry` the host and port of `srv`, which `from` sent: true unless the search holds as
---- many instances with a host as it may.
+--- Sets `entry`'s host and port from `srv` (sent by `from`). Returns true, or false if the search already holds its
+--- limit of instances with a host.
 local function place(hunt: Hunt, entry: Entry, srv: Dns.Srv, from: string, now: integer): boolean
   if hunt.placed >= hunt.limit then return false end
   entry.host, entry.port, entry.from = srv.target, srv.port, from
@@ -686,24 +659,21 @@ local function txt_fits(txt: {string}): boolean
   return bytes <= MAX_TXT_BYTES
 end
 
---- Whether `packet` arrived with the 255 hops a datagram sent on the local link keeps: a router
---- passing it on takes one off (RFC 6762 section 11). One whose hops the system did not say is
---- not taken to be local.
+--- Whether `packet` arrived with 255 hops, as required for a local-link datagram because routers decrement the hop
+--- count (RFC 6762 section 11). A packet whose hop count the system did not report is not treated as local.
 local function local_link(packet: Net.Packet): boolean
   return packet.hops == HOPS
 end
 
---- Reads one datagram into the search. Only a pointer at a service asked for makes an instance,
---- so that a browse for a sub-type holds no instance of the service that lacks it, and only an
---- SRV record of an instance makes a host. The pointers of a message are read before its SRV and
---- TXT records, and those before its addresses, so that a message says who a record is about
---- wherever in it the record stands.
+--- Reads one datagram into the search. Only a pointer for a requested service creates an instance, so browsing for a
+--- sub-type excludes instances that lack it. Only an SRV record for an instance creates a host. Pointers are read
+--- before SRV and TXT records, and those before addresses, so records are associated regardless of their order in the
+--- message.
 local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
   if #packet.data > MAX_MESSAGE or packet.address.port ~= hunt.port then return end
-  -- Listening by group, a response is a member's, sent with 255 hops: one that arrived with
-  -- fewer passed a router, so came from past the link (RFC 6762 section 11). Listening by
-  -- "unicast", the unguessable id stands in for it, as a responder sends a reply to another
-  -- port with the hops the system gives unicast.
+  -- When listening by group, a response comes from a member with 255 hops; fewer hops mean it crossed a router from
+  -- outside the link (RFC 6762 section 11). When listening by "unicast", the unguessable ID replaces that check,
+  -- because replies to another port use the system's unicast hop count.
   if not hunt.unicast and not local_link(packet) then return end
   local message, _ = Dns.decode(packet.data)
   if message == nil or not message.response or message.opcode ~= 0 or message.rcode ~= 0 then
@@ -712,8 +682,8 @@ local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
   if hunt.unicast and message.id ~= hunt.id then return end
   local from = packet.address.host or ""
   local records: mut {Dns.Record} = {}
-  -- The first SRV record of the message at each name, which says an instance named in the
-  -- same message is no name that leads nowhere.
+  -- The first SRV record in the message for each name, showing that an instance named in the same message has a
+  -- target.
   local placing: mut {string: Dns.Srv} = {}
   for _, section in ipairs({ message.answers, message.additionals }) do
     for _, record in ipairs(section) do
@@ -732,8 +702,8 @@ local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
       local key = target:lower()
       local name = if hunt.instances[key] == nil then instance_name(service, target) else nil end
       local srv = placing[key]
-      -- A search that has all the instances it may return takes no new name: none could be given
-      -- a host, and each would draw questions for nothing.
+      -- Once the search has all the instances it can return, ignore new names: none can be given a host, and each
+      -- would trigger useless questions.
       if name ~= nil and hunt.placed < hunt.limit then
         local entry: Entry = { name = name, fullname = target, service = service.written, from = from,
           port = 0, told = false, asks = 0, ask_at = now + SETTLE_NS }
@@ -770,21 +740,21 @@ local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
   end
 end
 
---- The host of `entry` as the search holds it, where its SRV record came.
+--- Returns the host of `entry` held by the search, or nil if its SRV record has not arrived.
 local function host_of(hunt: Hunt, entry: Entry): Host?
   local name = entry.host
   if name == nil then return nil end
   return hunt.hosts[name:lower()]
 end
 
---- Whether the search keeps and lists `entry` though its SRV record did not come: it has its TXT
---- record, and the search was asked for such instances.
+--- Returns whether the search keeps and lists `entry` without an SRV record: it has a TXT record and the search was
+--- asked to include such instances.
 local function kept_without_srv(hunt: Hunt, entry: Entry): boolean
   return hunt.txt_only and entry.host == nil and entry.txt ~= nil
 end
 
---- `entry` as a caller is given it, with lists of its own; nil for one the search does not list:
---- its SRV record did not come, and it is not kept without.
+--- Returns `entry` as a caller receives it, with its own lists. Returns nil if the search does not list `entry`
+--- because it has no SRV record and is not kept without one.
 local function instance_of(hunt: Hunt, entry: Entry): Mdns.Instance?
   local host = host_of(hunt, entry)
   if host == nil and not kept_without_srv(hunt, entry) then return nil end
@@ -805,8 +775,8 @@ local function instance_of(hunt: Hunt, entry: Entry): Mdns.Instance?
   }
 end
 
---- Calls `found` with each instance it was not called with yet, of those that are whole or, with
---- `all`, of those the search lists, and returns how many instances are whole.
+--- Calls `found` for each unreported instance and returns the count of whole instances. Reports only whole instances
+--- unless `all` is true, in which case it reports all instances the search lists.
 local function tell(hunt: Hunt, all: boolean): integer
   local whole = 0
   for _, key in ipairs(hunt.order) do
@@ -828,15 +798,14 @@ local function tell(hunt: Hunt, all: boolean): integer
   return whole
 end
 
---- When the records `asks` questions have not brought are asked for next: after gaps that double
---- from the search's own.
+--- Returns the time to ask again after `asks` unanswered questions, doubling the search's retry interval each time.
 local function next_ask(hunt: Hunt, now: integer, asks: integer): integer
   return now + hunt.retry_ns * (1 << (asks - 1))
 end
 
---- Forgets each instance that has no SRV record once the last question for it has had its time,
---- so that it makes room for another name, and every one of them once the search holds all the
---- instances it may return. One the search keeps without an SRV record is never forgotten.
+--- Forgets each instance without an SRV record once its final question expires, making room for another name. Also
+--- forgets all such instances once the search reaches its instance limit. Never forgets an instance kept without an
+--- SRV record.
 local function forget_unanswered(hunt: Hunt, now: integer)
   for at = #hunt.order, 1, -1 do
     local key = hunt.order[at]
@@ -857,16 +826,16 @@ local function follow_up(hunt: Hunt, due: mut {Dns.Question}, asked: Dns.Questio
   due[#due + 1] = asked
 end
 
---- Adds to `due` the questions for the records each name still lacks and is due to be asked for
---- at `now`, and returns when the next of them is due, or `wake` where that is sooner.
+--- Adds to `due` the questions for missing records that are due at `now`. Returns the time of the next due question,
+--- or `wake` if `wake` is sooner.
 local function follow_ups(hunt: Hunt, now: integer, due: mut {Dns.Question}, wake: integer): integer
   forget_unanswered(hunt, now)
   for _, key in ipairs(hunt.order) do
     local entry = hunt.instances[key]
     if entry ~= nil and (entry.host == nil or entry.txt == nil) then
       if entry.asks < FOLLOW_UPS and entry.ask_at <= now then
-        -- The TXT record of a name with no SRV record says nothing of use to a search that lists
-        -- no such instance, and a name that leads nowhere would draw two questions for one.
+        -- A TXT record without an SRV record is useless unless the search lists TXT-only instances, and asking for it
+        -- would send two questions for an unanswered name.
         if entry.host == nil then follow_up(hunt, due, question(entry.fullname, Dns.SRV)) end
         if entry.txt == nil and (entry.host ~= nil or hunt.txt_only) then
           follow_up(hunt, due, question(entry.fullname, Dns.TXT))
@@ -874,7 +843,7 @@ local function follow_ups(hunt: Hunt, now: integer, due: mut {Dns.Question}, wak
         entry.asks = entry.asks + 1
         entry.ask_at = next_ask(hunt, now, entry.asks)
       end
-      -- After the last question too, for one that is then forgotten.
+      -- Also wake after the last question so an instance without an SRV record can be forgotten.
       if entry.asks < FOLLOW_UPS or (entry.host == nil and not kept_without_srv(hunt, entry)) then
         wake = math.min(wake, entry.ask_at)
       end
@@ -895,9 +864,9 @@ local function follow_ups(hunt: Hunt, now: integer, due: mut {Dns.Question}, wak
   return wake
 end
 
---- Asks and listens until the search's time has passed or `done` says, after a datagram, that it
---- may end, with how long from then. Nil and why where the first questions could not be sent
---- or a wait failed.
+--- Sends questions and listens until the search times out. `done` is called after each datagram; when it returns a
+--- number of nanoseconds, the search ends that long from then at the latest. Returns true, or nil and a Failure if
+--- the first questions cannot be sent or a wait fails.
 local function run(hunt: Hunt, done: function(): integer?): (true) | (nil, Failure)
   local now = Clock.monotonic_ns()
   local deadline = now + hunt.timeout_ns
@@ -943,7 +912,7 @@ local function run(hunt: Hunt, done: function(): integer?): (true) | (nil, Failu
   return true
 end
 
---- What a browse for `service` asks about, or nil and why `service` names no service type.
+--- Returns the parsed service for `service`, or nil and a Failure if `service` is not a valid service type.
 local function service_of(service: string): (Service) | (nil, Failure)
   local given, why = Dns.labels(service)
   if given == nil then return nil, why end
@@ -965,34 +934,35 @@ local function service_of(service: string): (Service) | (nil, Failure)
   return { written = service, name = name, suffix = { application:lower(), kind:lower(), "local" } }
 end
 
---- The instances of `service` on the local network that respond within `opts.timeout_ns`, in the
---- order they were first named; none where nothing responds. `service` is a service type as
---- DNS-SD writes it, `_http._tcp` or `_ipp._tcp.local`: the name of the application's protocol,
---- then `_tcp` or `_udp` (`_udp` for all that is not TCP), then `.local` or nothing, since the
---- domain is always `local`. A sub-type is `_printer._sub._http._tcp`, and a search for it finds
---- the instances of `_http._tcp` that declare it. The case of ASCII letters means nothing.
+--- Returns the instances of `service` on the local network that respond within `opts.timeout_ns`, in the order they
+--- are first named. Returns an empty list if nothing responds. `service` is a DNS-SD service type such as
+--- `_http._tcp` or `_ipp._tcp.local`: the application protocol name, then `_tcp` or `_udp` (`_udp` for anything other
+--- than TCP), and an optional `.local` suffix since the domain is always `local`. A sub-type such as
+--- `_printer._sub._http._tcp` finds instances of `_http._tcp` that declare it. ASCII letter case is ignored.
 ---
---- `service` is also a list of such types, 1 to 32 of them, which one search asks for: every
---- type in each repeat of its questions, from one socket, in as few messages as hold them. The
---- list it returns holds the instances of them all, in the order they were first named, each
---- with the type it is one of in its `service`. A type written twice is asked for once and named
---- as it was first written.
+--- `service` may also be a list of 1 to 32 service types. One search queries every type on each repeat, from one
+--- socket, in as few messages as hold them. The returned list contains the instances of all types in the order they
+--- are first named, with each instance's `service` field set to its type. A type listed twice is queried once and
+--- keeps the spelling of its first occurrence.
 ---
---- The list holds each instance whose SRV record came, so each has its host and port; one that
---- was only named is left out, and so is one with a TXT record and no SRV record unless
---- `opts.txt_only` asks for those. Its TXT strings and its host's addresses are there where they
---- came too, and the search asks for them when a response leaves them out. The search ends early
---- once `opts.limit` instances have all three: with a limit of 1 it returns the first instance
---- found.
---- It ends `opts.settle_ns` after the first instance has all three, where that is given.
---- `opts.found` is called with each instance of the list as it becomes known.
+--- The returned list includes each instance whose SRV record arrives, so each has a host and port. An instance that
+--- is only named is omitted, and one with a TXT record but no SRV record is omitted unless `opts.txt_only` is set.
+--- TXT strings and host addresses are included when they arrive, and the search asks for them if a response leaves
+--- them out. The search ends early once `opts.limit` instances have all three: with a limit of 1, it returns the
+--- first instance found. If `opts.settle_ns` is given, the search ends `opts.settle_ns` after the first instance has
+--- all three. The search calls `opts.found` with each listed instance as it becomes known.
 ---
---- Nil and a Failure where the search cannot be made: a `service` that is no service type, or a list
---- with one that is none, with no type or with more than 32, a socket that cannot be bound, which
---- says the address and port first, a group that cannot be joined on any interface, which says
---- the group first, a question no interface takes, or a wait that failed, of kind "cancelled"
---- for a cancelled task, whose search has called `opts.found` with each instance it would have
---- listed. The socket is closed however the search ends. Raises for an option out of range.
+--- Returns nil and a Failure if the search cannot run:
+---
+--- - `service` is not a valid service type, or is an empty list, a list of more than 32 types, or a list containing
+---   an invalid type.
+--- - The socket cannot be bound (the message starts with the address and port).
+--- - The group cannot be joined on any interface (the message starts with the group).
+--- - No interface accepts a question.
+--- - A wait fails; for a cancelled task, the failure has kind "cancelled" and `opts.found` is called with each
+---   instance the search would have listed.
+---
+--- The socket is closed however the search ends. Raises if an option is out of range.
 function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.Instance}) | (nil, Failure)
   local written: {string}
   if service is string then written = { service } else written = service end
@@ -1021,13 +991,12 @@ function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.In
   local ran, trouble = run(hunt, function(): integer?
     local whole = tell(hunt, false)
     if whole >= hunt.limit then return 0 end
-    -- Said again after each later datagram, which moves no end: `run` keeps the soonest.
+    -- Returned after each later datagram too; `run` keeps the earliest deadline, so this does not push it back.
     if settle_ns == nil or whole == 0 then return nil end
     return settle_ns
   end)
   if not ran then
-    -- A search that fails returns no list, so `found` is the one way out for what a cancelled
-    -- search held.
+    -- A failed search returns no list, so `found` is the only way to deliver what a cancelled search collected.
     if trouble.message == Poll.CANCELLED then tell(hunt, true) end
     return nil, trouble
   end
@@ -1041,8 +1010,7 @@ function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.In
   return instances
 end
 
---- The name of the host `name` as [`Dns.name`] writes it, or nil and why `name` is no host of the
---- `local` domain.
+--- Returns `name` formatted by [`Dns.name`], or nil and a Failure if `name` is not a host in the `local` domain.
 local function local_host(name: string): (string) | (nil, Failure)
   local labels, why = Dns.labels(name)
   if labels == nil then return nil, why end
@@ -1053,15 +1021,14 @@ local function local_host(name: string): (string) | (nil, Failure)
   return Dns.name(labels)
 end
 
---- The addresses of the host `name` of the `local` domain, as `printer.local`, that come within
---- `opts.timeout_ns`: its IPv4 addresses, then its IPv6 ones, each in the order they came, and
---- none where nothing responds. The search ends a tenth of a second after the first address,
---- which is time for the host's other addresses to come. The question is asked three times at
---- most: at once, after `opts.retry_ns` and after twice that again. `opts.found` is not read,
---- and `opts.limit` only to hold it to its range.
+--- Returns the addresses of host `name` in the `local` domain (such as `printer.local`) that respond within
+--- `opts.timeout_ns`: IPv4 addresses first, then IPv6 addresses, each in arrival order, or an empty list if nothing
+--- responds. The search ends a tenth of a second after the first address arrives, giving time for other addresses to
+--- arrive. The question is sent at most three times: immediately, after `opts.retry_ns`, and after twice
+--- `opts.retry_ns` more. `opts.found` is ignored, and `opts.limit` is only checked for range.
 ---
---- Nil and a Failure for a `name` that is not one of the `local` domain, and where the search cannot
---- be made, as [`Mdns.browse`] says. Raises for an option out of range.
+--- Returns nil and a Failure if `name` is not in the `local` domain or if the search cannot run, as [`Mdns.browse`]
+--- describes. Raises if an option is out of range.
 function Mdns.resolve(name: string, opts?: Mdns.Options): ({Net.Resolved}) | (nil, Failure)
   local asked, unnamed = local_host(name)
   if asked == nil then return nil, unnamed end
@@ -1091,11 +1058,10 @@ function Mdns.resolve(name: string, opts?: Mdns.Options): ({Net.Resolved}) | (ni
   return addresses
 end
 
---- An instance as a responder holds it: its names in lower case, as a question's is compared,
---- and its records as a member of the group is sent them. `addresses` is its host's, one list
---- shared by every instance at the host.
+--- An instance held by a responder, with lowercase names for matching questions and records ready to send to group
+--- members. `addresses` is the host's address list, shared by all instances on that host.
 local record Publication
-  --- The name its pointer is at, the instance's whole name and its host's.
+  --- The pointer's service name, the instance's full name, and its host's name.
   service: string
   instance: string
   host: string
@@ -1105,16 +1071,16 @@ local record Publication
   addresses: {Dns.Record}
 end
 
---- A record of a responder's at `name` that lives `ttl` seconds. All but a pointer are the only
---- record of their name and type, which the cache-flush bit says (RFC 6762 section 10.2).
+--- Returns a responder record at `name` with a TTL of `ttl` seconds. Every record except a pointer sets the
+--- cache-flush bit because it is the only record of its name and type (RFC 6762 section 10.2).
 local function published_at(name: string, rtype: integer, ttl: integer): Dns.Record
   return { name = name, type = rtype, class = Dns.IN, cache_flush = rtype ~= Dns.PTR, ttl_seconds = ttl }
 end
 
---- What a responder holds for `given`, or nil and why it publishes no such instance. `hosts` is
---- the address records of each host by its name in lower case, which this adds the instance's
---- to: every instance of a host is published with all the host's addresses, since an address
---- record says it is the only one of its name and type but for those sent with it.
+--- Returns the responder publication for `given`, or nil and a Failure if `given` cannot be published. `hosts` maps
+--- each lowercase host name to its address records and receives this instance's addresses. Every instance on a host
+--- publishes all of that host's addresses, because an address record claims to be the only one of its name and type
+--- aside from those sent with it.
 local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.Record}}): (Publication) | (nil, Failure)
   local service, unnamed = service_of(given.service)
   if service == nil then return nil, unnamed end
@@ -1142,8 +1108,8 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
   end
   local addresses: mut {Dns.Record} = hosts[host:lower()] or {}
   hosts[host:lower()] = addresses
-  -- Adds the host's addresses of `list` that it lacks, of the family `rtype` is of: false where
-  -- that would be more than a responder publishes.
+  -- Adds any addresses from `list` that the host does not already have for record type `rtype`. Returns false if that
+  -- would exceed the responder's limit.
   local function add(rtype: integer, list: {string}): boolean
     for _, address in ipairs(list) do
       local known, of_family = false, 0
@@ -1177,9 +1143,9 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
   }
 end
 
---- Why a responder cannot publish `held` as `name`, or "": its records are written once here,
---- so that an address that is none is refused as the responder is made and not at each
---- response, and so that the response has room beside them for the questions it repeats.
+--- Returns an error message if a responder cannot publish `held` as `name`, or "" if it can. Encodes the records once
+--- here so invalid addresses are rejected when the responder is created rather than per response, and to verify the
+--- response leaves room for repeated questions.
 local function unanswerable(held: Publication, name: string): string
   local records: mut {Dns.Record} = { held.pointer, held.srv, held.txt }
   for _, record in ipairs(held.addresses) do
@@ -1193,8 +1159,8 @@ local function unanswerable(held: Publication, name: string): string
   return ""
 end
 
---- `record` as it is sent: to a member of the group as it is held, and to a program that is none
---- with no cache to flush and a short life.
+--- Returns `record` formatted for sending: unchanged for group members, or with cache-flush cleared and a capped TTL
+--- for non-members (`legacy` is true).
 local function sent_as(record: Dns.Record, legacy: boolean): Dns.Record
   if not legacy then return record end
   return { ...record, cache_flush = false, ttl_seconds = math.min(record.ttl_seconds, LEGACY_TTL) }
@@ -1206,11 +1172,10 @@ local record Response
   sections: {{Dns.Record}}
 end
 
---- The responses to `query` for `published`: one for each instance the query
---- asks about, with the records asked for as answers and, beside a pointer or an SRV record,
---- those a searcher asks for next as additionals. An address two instances share is an answer
---- once. `legacy` is whether the query came from a program that is no member of the group. A
---- member's is told nothing the group was sent a moment before `now`: `sent` has when that was.
+--- Returns the responses to `query` for `published`: one per matching instance, with requested records in answers and
+--- follow-up records for a pointer or SRV record in additionals. An address shared by two instances is answered once.
+--- `legacy` is true if the query came from a non-member of the group. Group members are not sent records that were
+--- recently sent to the group, tracked in `sent` against `now`.
 local function replies(published: {Publication}, query: Dns.Message, legacy: boolean,
                        sent: {Dns.Record: integer}, now: integer): {Response}
   local out: mut {Response} = {}
@@ -1230,7 +1195,7 @@ local function replies(published: {Publication}, query: Dns.Message, legacy: boo
     return types ~= nil and (types[rtype] == true or types[Dns.ANY] == true)
   end
   local again = if #query.authorities > 0 then AGAIN_PROBED_NS else AGAIN_NS end
-  -- False for a record the group had from an earlier query too short a time ago.
+  -- Returns false if the group was already sent `record` too recently.
   local function due(record: Dns.Record): boolean
     local last = sent[record]
     if legacy or last == nil then return true end
@@ -1274,8 +1239,7 @@ local function replies(published: {Publication}, query: Dns.Message, legacy: boo
         message = { ...message, id = 0, recursion_desired = false, questions = {} }
       end
       local bytes, _ = Dns.encode(message)
-      -- Over the size only for the questions a query of a program that is no member has it
-      -- repeat: such a response is not sent.
+      -- A response exceeds the size limit only when repeating questions from a non-member query; drop it.
       if bytes ~= nil and #bytes <= MAX_MESSAGE then
         out[#out + 1] = { bytes = bytes, sections = { answers, additionals } }
       end
@@ -1284,8 +1248,8 @@ local function replies(published: {Publication}, query: Dns.Message, legacy: boo
   return out
 end
 
---- Responds to the queries that reach `socket`, bound at `port`, for `published`, to `group` by
---- `vias` or to the sender, until a wait fails: why.
+--- Responds to queries arriving on `socket` (bound to `port`) for `published`, sending replies to `group` via `vias`
+--- or directly to the sender. Runs until a wait fails and returns the Failure.
 local function respond(socket: Net.Datagram, port: integer, group: Net.Address, vias: {string},
                        published: {Publication}): Failure
   local heard = 0
@@ -1293,18 +1257,18 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
   while true do
     local packet, why = socket:receive()
     if packet == nil then return why end
-    -- A member's query (from the group's port) is sent with 255 hops; one that arrived with
-    -- fewer came from past the link, and draws no response to the group (RFC 6762 section 11).
-    -- A query from another port is a program's that is no member, sent with the hops the
-    -- system gives it, so it cannot be held to 255: its reply goes to a private address alone.
+    -- A member's query (from the group port) is sent with a hop limit of 255. One that arrives with fewer hops came
+    -- from off-link and gets no group response (RFC 6762 section 11). A query from another port comes from a
+    -- non-member with the system's default hop limit, so it cannot require 255; its reply goes only to a private
+    -- address.
     local member = packet.address.port == port
     local query: Dns.Message? = nil
     if #packet.data <= MAX_MESSAGE then query = Dns.decode(packet.data) end
     if query ~= nil and not query.response and query.opcode == 0 and
         (not member or local_link(packet)) then
-      -- A question from another port is from a program that is no member of the group. Its reply
-      -- goes by unicast to the address the query gives as its own, so only to a private one: a
-      -- query that named a far one would draw replies many times its size to whoever that is.
+      -- A query from another port comes from a non-member, so its reply goes by unicast to the query's source
+      -- address. Allow only private addresses, because a query naming a remote address would send replies many times
+      -- its size to that target.
       local to = Nearby.reply(packet.address.host, packet.address.port, port)
       local legacy = to == "source"
       local now = Clock.monotonic_ns()
@@ -1330,21 +1294,24 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
   end
 end
 
---- A responder that publishes `instances`, 1 to 64 of them: its socket bound at `opts.port`,
---- shared, and a member of the group on the interfaces `opts.via` names, ready for `serve` to
---- respond to the questions about them ([`cosmic.mdns`] says which, and what a responder leaves
---- undone). Two instances may be at one host; where they give it different addresses, the host
---- has them all, and each of its instances is published with them all. The names are the
---- caller's to use: no other responder is asked whether it publishes them.
+--- Returns a responder that publishes 1 to 64 `instances`. Its socket binds `opts.port` as shared and joins the group
+--- on the interfaces `opts.via` lists, ready for `serve` to respond to questions about them ([`cosmic.mdns`] says
+--- which, and what a responder leaves undone). Two instances may share a host. If they give it different addresses,
+--- the host has all of them and each of its instances is published with all of them. The caller owns the names: no
+--- other responder is asked whether it publishes them.
 ---
---- Nil and a Failure where it cannot be made: no instance or more than 64, an instance whose service
---- is no service type or is a sub-type, whose name is no label, whose host is not one of the
---- `local` domain, whose port is out of range, with an address that is none, with a TXT record
---- past what a search keeps, with the same name and service as another, or whose records are
---- longer than one response holds; a host given more than 16 addresses of a family by its
---- instances together; a socket that cannot be bound, which says the address and port first, as where a
---- program holds the port without sharing it; or a group that cannot be joined on any
---- interface, which says the group first. Raises for an option out of range.
+--- Returns nil and a Failure if the responder cannot be made:
+---
+--- - `instances` is empty or has more than 64 entries.
+--- - An instance has an invalid service type or a sub-type, an invalid label for its name, a host outside the `local`
+---   domain, a port out of range, an invalid address, a TXT record past what a search keeps, the same name and
+---   service as another instance, or records longer than one response holds.
+--- - A host gets more than 16 addresses of one family across its instances.
+--- - The socket cannot be bound (for example, another program holds the port without sharing it); the failure gives
+---   the address and port first.
+--- - The group cannot be joined on any interface; the failure gives the group first.
+---
+--- Raises if an option is out of range.
 function Mdns.responder(instances: {Mdns.Published}, opts?: Mdns.ResponderOptions): (Mdns.Responder) | (nil, Failure)
   local options = opts or {}
   local port = options.port or PORT
@@ -1372,7 +1339,7 @@ function Mdns.responder(instances: {Mdns.Published}, opts?: Mdns.ResponderOption
     names[held.instance] = true
     published[#published + 1] = held
   end
-  -- Once every instance is read: a host has the addresses of them all.
+  -- Check after reading every instance, because a host collects addresses from all of them.
   for at, held in ipairs(published) do
     local given = instances[at]
     local why = unanswerable(held, if given ~= nil then given.name else "" end)

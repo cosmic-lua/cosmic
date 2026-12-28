@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.regex`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.regex`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Regex = require("cosmic.regex")
 
@@ -16,7 +15,7 @@ function Example.compile()
   assert(m.text == "2026-11-29" and m:group("day") == "29")
 end
 
---- A refused pattern is a `Failure` whose column is the byte it is about.
+--- A refused pattern returns nil and a `Failure` whose column is the offending byte.
 function Example.compile_refused()
   local pattern, why = Regex.compile("a(b")
   print(tostring(why))

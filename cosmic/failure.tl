@@ -30,8 +30,7 @@ local class Failure
   enum Kind
     --- Nothing more is known than the words ([`Failure.new`]).
     "other"
-    --- A system call failed; `errno` says why ([`Failure.system`], but
-    --- for `ETIMEDOUT`, and [`Failure.broken`]).
+    --- A system call failed; `errno` says why ([`Failure.system`] except for `ETIMEDOUT`, and [`Failure.broken`]).
     "system"
     --- A text was refused at a place; `line` says where ([`Failure.at`]).
     "parse"
@@ -76,10 +75,9 @@ local class Failure
   --- extended result code), nil where it gives none.
   extended_code?: integer
 
-  --- The text a person reads. With a path: `path: message`, or
-  --- `path:line:column: message` where the failure is at a place, as a
-  --- compiler says it. With no path: the message, then ` at line N,
-  --- column M` where it is at a place.
+  --- Returns the text a person reads. With a path, it gives `path: message`, or `path:line:column: message` when the
+  --- failure is at a place, as a compiler prints it. With no path, it gives the message, followed by
+  --- ` at line N, column M` when the failure is at a place.
   function __tostring(self): string
     local path, line, column = self.path or "", self.line, self.column
     local has_path = path ~= ""
@@ -98,26 +96,23 @@ local class Failure
   end
 end
 
---- A failure of `message`, about `path` when one is given, that no
---- system call returned: its errno is 0.
+--- Returns a failure with `message`, about `path` when given, for a failure that no system call returned. Its errno
+--- is 0.
 function Failure.new(message: string, path?: string): Failure
   return { kind = "other", message = message, path = path, errno = 0, line = nil, column = nil, code = nil, extended_code = nil }
 end
 
---- A failure of `message` at `line` (and `column`, a byte from 1, when
---- given) of a text, about `path` when one is given: what a decoder
---- returns for what it refuses. Its errno is 0.
+--- Returns a parse failure with `message` at `line` (and byte `column`, from 1, when given), about `path` when given.
+--- Decoders return this for input they refuse. Its errno is 0.
 function Failure.at(message: string, line: integer, column?: integer, path?: string): Failure
   return { kind = "parse", message = message, path = path, errno = 0, line = line, column = column, code = nil, extended_code = nil }
 end
 
---- The failure for `errno` from a system call, about `path` when one
---- is given: its message is `message` where given, else the errno's,
---- the same words on every OS ([`sys.errno_message`]). Its kind is
---- "timeout" for `ETIMEDOUT`, so a caller tells a timeout by its kind
---- wherever it came from, else "system"; a read's or a write's of a
---- stream is [`Failure.broken`]'s. `errno` is not 0: a failure
---- no system call gave is [`Failure.new`]'s ([`Failure.of_errno`]).
+--- Returns the failure for `errno` from a system call, about `path` when given. Its message is `message` if given, or
+--- the message for `errno` ([`sys.errno_message`]), which is the same on every OS. Its kind is "timeout" for
+--- `ETIMEDOUT`, so a caller can check for timeouts by kind, and "system" otherwise. For a read or write that ends a
+--- stream, use [`Failure.broken`]. `errno` must not be 0; use [`Failure.new`] when no system call failed, or
+--- [`Failure.of_errno`] when `errno` may be 0.
 ---
 ---     local fd, _, errno = sys.open(path, sys.O_RDONLY)
 ---     if fd == nil then return nil, Failure.system(errno, nil, "config: open " .. path) end
@@ -127,18 +122,16 @@ function Failure.system(errno: integer, path?: string, message?: string): Failur
     code = nil, extended_code = nil }
 end
 
---- A failure of `message` that a library returned with its own `code`,
---- and `extended_code` where it gives one, about `path` when one is
---- given: what [`cosmic.sqlite`] returns. Its kind is `kind` where
---- given: "cancelled" for a call a caught signal stopped, "timeout" for
---- one past its time limit; else "library". Its errno is 0.
+--- Returns a failure with `message` and a library's own `code` (and `extended_code` if given), about `path` if given,
+--- as [`cosmic.sqlite`] returns. Its kind is `kind` if given, or "library" otherwise. Use "cancelled" when a caught
+--- signal stops a call, and "timeout" when a call passes its time limit. Its errno is 0.
 function Failure.coded(message: string, code: integer, extended_code?: integer, kind?: Failure.Kind, path?: string): Failure
   return { kind = kind or "library", message = message, path = path, errno = 0,
     line = nil, column = nil, code = code, extended_code = extended_code }
 end
 
---- A wait that ran past its time limit, `message` saying which wait
---- ("timed out" when nil), about `path` when one is given. Its errno is 0.
+--- Returns a timeout failure for a wait that passed its time limit, about `path` when given. `message` says which
+--- wait, or defaults to "timed out". Its errno is 0.
 ---
 ---     return nil, Failure.timeout("connect to " .. host)
 function Failure.timeout(message?: string, path?: string): Failure
@@ -146,34 +139,31 @@ function Failure.timeout(message?: string, path?: string): Failure
     code = nil, extended_code = nil }
 end
 
---- A wait stopped from outside before it ended, `message` saying which
---- ("cancelled" when nil), about `path` when one is given. Its errno is 0.
+--- Returns a cancelled failure for a wait stopped from outside before it ended, about `path` when given. `message`
+--- says which wait, or defaults to "cancelled". Its errno is 0.
 function Failure.cancelled(message?: string, path?: string): Failure
   return { kind = "cancelled", message = message or "cancelled", path = path, errno = 0, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 
---- What was waited on is closed for good, `message` saying what ("closed"
---- when nil), about `path` when one is given: a wait again fails the
---- same. Its errno is 0.
+--- Returns a closed failure when what was waited on is closed for good, so waiting again fails the same way.
+--- `message` says what closed (or defaults to "closed"), about `path` when given. Its errno is 0.
 function Failure.closed(message?: string, path?: string): Failure
   return { kind = "closed", message = message or "closed", path = path, errno = 0, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 
---- What was read is not what was wanted, `message` saying how, about
---- `path` when one is given: a digest a download does not have. Its
---- errno is 0.
+--- Returns a mismatch failure when what was read is not what was expected, such as a download with the wrong digest.
+--- `message` says how it differs, about `path` when given. Its errno is 0.
 function Failure.mismatch(message: string, path?: string): Failure
   return { kind = "mismatch", message = message, path = path, errno = 0, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 
---- `why`, met while doing what `context` says: a new failure of its
---- kind, path, errno, place and code, whose message is
---- `context: message`, so a caller that adds what it was doing keeps
---- the cause a caller acts on. `tostring` gives `context: message`,
---- after `path: ` when `why` has a path; `why` is left as it is.
+--- Returns a new failure that wraps `why` with `context`. The new failure keeps the kind, path, errno, place and code
+--- of `why`, and sets the message to `context: message`. A caller can add what it was doing while keeping the cause
+--- that callers act on. `tostring` returns `context: message`, after `path: ` when `why` has a path. The call leaves
+--- `why` unchanged.
 ---
 ---     if not ok then return nil, Failure.within(why, "tar: add_file") end
 function Failure.within(why: Failure, context: string): Failure
@@ -181,9 +171,8 @@ function Failure.within(why: Failure, context: string): Failure
     line = why.line, column = why.column, code = why.code, extended_code = why.extended_code }
 end
 
---- `why`, about `path`: a new failure like it whose path is `path`, or
---- `why` itself where it names a path already. For a call that knows
---- which file it was at, of a failure from below that did not.
+--- Returns a copy of `why` with `path` set, or `why` itself if it already has a path. Use this when a caller knows
+--- the file for a failure that did not record one.
 ---
 ---     if not ok then return nil, Failure.about(why, path) end
 function Failure.about(why: Failure, path: string): Failure
@@ -192,11 +181,9 @@ function Failure.about(why: Failure, path: string): Failure
     code = why.code, extended_code = why.extended_code }
 end
 
---- The failure a wait's words name: kind "timeout" for "timed out"
---- ([`Poll.TIMEOUT`]), "cancelled" for "cancelled" ([`Poll.CANCELLED`])
---- or "interrupted" (a signal a [`Signal.guard`] caught), else "other".
---- Its message is `words`, about `path` when one is given. For the code that turns a wait's or a C
---- binding's words into a failure in one place.
+--- Returns a failure with message `words`, about `path` when given, for turning a wait's or C binding's message into
+--- a failure in one place. Its kind is "timeout" for "timed out" ([`Poll.TIMEOUT`]), "cancelled" for "cancelled"
+--- ([`Poll.CANCELLED`]) or "interrupted" (a signal caught by [`Signal.guard`]), and "other" otherwise.
 ---
 ---     local ok, why = sys.wait(fd, deadline)
 ---     if not ok then return nil, Failure.of_words(why) end
@@ -206,10 +193,9 @@ function Failure.of_words(words: string, path?: string): Failure
   return Failure.new(words, path)
 end
 
---- The failure of a system call that returned `why` and `errno`, as
---- [`cosmic.sys`] calls do: [`Failure.system`] where `errno` is set, else
---- [`Failure.of_words`] of `why` (0: the binding failed before any
---- system call did). About `path` when one is given.
+--- Returns the failure for a system call that returned `errno` and `why`, as [`cosmic.sys`] calls do, about `path`
+--- when given. When `errno` is not 0, it calls [`Failure.system`]. When `errno` is 0 (the binding failed before
+--- calling the OS), it calls [`Failure.of_words`] with `why`.
 ---
 ---     local fd, why, errno = sys.open(path, sys.O_RDONLY)
 ---     if fd == nil then return nil, Failure.of_errno(errno, why, path) end
@@ -218,12 +204,10 @@ function Failure.of_errno(errno: integer, why: string, path?: string): Failure
   return Failure.of_words(why, path)
 end
 
---- The failure of a read or a write that ended its stream, the system
---- call having returned `why` and `errno`: its message is `why`, and its
---- kind "system", or "other" where `errno` is 0. For `ETIMEDOUT` too,
---- where [`Failure.system`]'s is "timeout": there the system gave up on
---- a peer that answers no more, so the stream is over, where a "timeout"
---- is the caller's own time limit, after which it may read again.
+--- Returns the failure for a read or write that ended its stream, with message `why` and `errno`. Its kind is
+--- "system", or "other" when `errno` is 0. Unlike [`Failure.system`], `ETIMEDOUT` also has kind "system". In that
+--- case the OS gave up on an unresponsive peer and the stream is over, whereas kind "timeout" is the caller's own
+--- time limit after which the caller may read again.
 ---
 ---     local data, why, errno = sys.read(fd, 4096)
 ---     if data == nil then return nil, Failure.broken(errno, why) end
@@ -232,9 +216,8 @@ function Failure.broken(errno: integer, why: string): Failure
     code = nil, extended_code = nil }
 end
 
---- A function that refuses for a module named `prefix`: it returns
---- nil and a failure of `prefix: why`, about `path` when one is given,
---- so a module writes its prefix once and each refusal is one return.
+--- Returns a function that refuses for a module named `prefix`. Calling it returns nil and a failure with message
+--- `prefix: why`, about `path` when given, so a module writes its prefix once.
 ---
 ---     local refuse = Failure.refuser("tar")
 ---     if size < 0 then return refuse("negative size") end

@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.flags`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.flags`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Flags = require("cosmic.flags")
 
@@ -53,15 +52,12 @@ function Example.dispatch()
   assert(ran == nil and tostring(why) == "no such command: biuld; did you mean build?")
 end
 
---- A program whose first word is a command -- `ledger report may.csv
---- --month 2026-05` -- as a `cmd/ledger/main.tl` would be written:
---- [`Flags.dispatch`] reads the command from `argv[1]` and parses the
---- words after it with that command's spec, so `got.words[1]` is the
---- file, never the command, and options may come before the words or
---- after them. The program's name, "ledger", is an argument of its own,
---- for help to show; `argv` holds only the words after it. `Flags.parse(argv,
---- 1, spec)` reads no command: in such a program it would take "report"
---- for the file.
+--- A program whose first word is a command, such as `ledger report may.csv --month 2026-05`, as a
+--- `cmd/ledger/main.tl` would be written. [`Flags.dispatch`] reads the command from `argv[1]` and parses the words
+--- after it with that command's spec. `got.words[1]` is the file, never the command, and options may come before or
+--- after the words. The program's name, "ledger", is a separate argument for help to show. `argv` holds only the
+--- words after it. `Flags.parse(argv, 1, spec)` reads no command, so in such a program it would take "report" for the
+--- file.
 function Example.subcommands()
   local asked: mut {string} = {}
   local commands: {string:Flags.Command} = {
@@ -122,10 +118,8 @@ function Example.subcommands()
   assert(main({ "report", "--help" }) == 0)
 end
 
---- A program that words its own refusal of a mistyped name:
---- [`Flags.nearest`] returns the names near it, by the rule the refusals of
---- [`Flags.parse`] and [`Flags.dispatch`] end "did you mean" by, and none
---- for a word near nothing.
+--- A program that words its own refusal of a mistyped name. [`Flags.nearest`] returns the names near the word using
+--- the same rule [`Flags.parse`] and [`Flags.dispatch`] use for "did you mean", or none when no name is close.
 function Example.nearest()
   local profiles = { "debug", "release", "release-small" }
   local function refusal(word: string): string
@@ -224,12 +218,10 @@ function Example.pages()
   }, "\n"))
 end
 
---- A program's index with more than its commands, as
---- [`Flags.dispatch`] returns it from a [`Flags.Documented`]: an opening, the
---- groups in an order of its own, topics that `help` prints and `see` may
---- name, and a last line of its own. [`Flags.program_help`] writes the
---- same index, and [`Flags.topic_help`] the same page, for a program that
---- reads its own line or has a `help` command of its own.
+--- A program's index with more than its commands, returned by [`Flags.dispatch`] from a [`Flags.Documented`]: an
+--- opening, groups in a chosen order, topics that `help` prints and `see` may name, and a closing line.
+--- [`Flags.program_help`] writes the same index, and [`Flags.topic_help`] writes the same topic page, for a program
+--- that reads its own command line or has its own `help` command.
 function Example.topics()
   local commands: {string:Flags.Command} = {
     report = { about = "Totals a ledger file.", group = "Reading", see = { "formats" } },
@@ -304,9 +296,8 @@ function Example.wrapping()
   }, "\n"))
 end
 
---- A command that writes what was asked on `out` and ends with a verdict
---- on `err`: a test passes streams that keep the lines, a program
---- [`Flags.std_io`]'s.
+--- A command that writes output to `out` and ends with a verdict on `err`. A test passes streams that record the
+--- lines, and a program passes [`Flags.std_io`].
 function Example.verdicts()
   local said: mut {string} = {}
   local streams: Flags.Io = { out = function(line: string) said[#said + 1] = line end,
@@ -323,8 +314,8 @@ function Example.verdicts()
   assert(said[1] == "prog: give one path" and said[2] == "read a.csv", table.concat(said, "|"))
 end
 
---- [`Flags.std_io`] writes to the standard streams; a file it could not read ends with
---- [`Flags.UNDONE`] after saying why there.
+--- [`Flags.std_io`] writes to the standard streams. When a file cannot be read, the command writes the reason to
+--- standard error and ends with [`Flags.UNDONE`].
 function Example.std_io()
   local streams = Flags.std_io(function(line: string): string return "prog: " .. line end)
   streams.out("read a.csv") -- read a.csv

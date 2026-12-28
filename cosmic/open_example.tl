@@ -6,7 +6,7 @@ local Open = require("cosmic.open")
 local record Example
 end
 
---- A rule is tried with no desktop: the text is what stands before and after the place of a press.
+--- Tests rules without a desktop, passing the text before and after the press position.
 function Example.find()
   local rules: {Open.Rule} = {
     { match = [[#(\d+)]], site = "https://github.com/cosmic-lua/cosmic/pull/$1" },
@@ -18,11 +18,11 @@ function Example.find()
   assert(line ~= nil and line.kind == "command" and line.to == "grep -rn 'the parser' src")
 end
 
---- A rule that cannot be used says why.
+--- An invalid rule fails with a reason.
 function Example.check()
   local _, why = Open.check({ { match = [[#\d+]], site = "https://a.example/$1" } })
   assert(tostring(why) == [[open: rule 1, #\d+: match has no group 1]])
-  -- So does a size of what a press selects.
+  -- So does an invalid selection size.
   _, why = Open.check({}, { { name = "Pair", match = "(a" } })
   assert(tostring(why):find("open: size 1, Pair: ", 1, true) == 1)
 end

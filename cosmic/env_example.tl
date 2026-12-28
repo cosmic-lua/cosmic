@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.env`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.env`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Env = require("cosmic.env")
 
@@ -63,10 +62,9 @@ function Example.all()
   assert(Env.get("EXAMPLE_TOKEN") == "s3cret" and Env.get("EXAMPLE_COLOR") == nil)
 end
 
---- What a program does first with a secret it was started with: `hide` moves
---- it out of the memory where another process of the user can read it, and
---- [`Env.get`] still finds it. It is false for a variable that is not set.
---- (The example sets its own, which was never in that memory.)
+--- What a program does first with a secret it was started with: `hide` moves it out of the memory where another
+--- process of the user can read it, and [`Env.get`] still finds it. `hide` returns false for a variable that is not
+--- set. (The example sets its own, which was never in that memory.)
 function Example.hide()
   assert(Env.set("EXAMPLE_TOKEN", "s3cret"))
   assert(Env.hide("EXAMPLE_TOKEN"))

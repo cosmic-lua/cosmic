@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.measure`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.measure`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See the `examples` table in doc/design.md.
 
 local Fs = require("cosmic.fs")
 local Measure = require("cosmic.measure")
@@ -9,7 +8,7 @@ local Sqlite = require("cosmic.sqlite")
 local record Example
 end
 
---- What a program did, asked for in SQL: its own `parse`, and the statement that the library told of.
+--- Query what a program did in SQL: its own `parse` span and the statement recorded by the library.
 function Example.begin()
   local tmp = Fs.mkdtemp("cosmic-measure-example-")!
   Measure.begin(tmp .. "/app.db")!

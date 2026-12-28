@@ -1,36 +1,27 @@
 --- Files and directories.
 ---
---- Every call goes through the syscall table, so one call behaves the
---- same on Linux and on macOS. Every fallible call that produces a value
---- ([`Fs.read`], [`Fs.stat`], [`Fs.status`], [`Fs.list`], [`Fs.walk`],
---- [`Fs.create`], [`Fs.dir`], [`Fs.cache_dir`] and the rest) returns
---- `(T) | (nil, Failure)`: the value alone, or nil and a [`Failure`] that
---- names the path and the errno (0 where no system call failed, as for
---- `relative`, which reads nothing). A refusal of [`Fs.cache_dir`],
---- [`Fs.program_cache_dir`] or [`Fs.data_dir`] before any directory is
---- known (no absolute base, or a bad name) names no path. A predicate ([`Fs.in_place`]) has
---- the same shape, with false a valid result. [`Fs.write`],
---- [`Fs.write_output`], [`Fs.mkdirs`], [`Fs.remove`],
---- [`Fs.remove_tree`], [`Fs.rename`], [`Fs.chmod`], [`Fs.symlink`],
---- [`Fs.set_mtime`], [`Fs.append`] and [`Fs.copy_tree`] only have an
---- effect, and return `(true) | (nil, Failure)`.
+--- Every call goes through the syscall table, so each call behaves the same on Linux and macOS.
 ---
---- [`Fs.open_read`] and [`Fs.open_write`] return an [`Fs.File`], read
---- and written in pieces with `f:read(count)` and `f:write(data)`, and
---- closed by a `<close>` variable:
---- `local f <close> = assert(Fs.open_read(path))`. `assert` narrows the
---- `T | nil` an opener returns, which `<close>` refuses, to `T`. The
---- standard streams are Files too: [`Fs.stdin`], [`Fs.stdout`] and
---- [`Fs.stderr`]. A failure of a File's method names no path.
+--- Fallible calls that produce a value ([`Fs.read`], [`Fs.stat`], [`Fs.status`], [`Fs.list`], [`Fs.walk`],
+--- [`Fs.create`], [`Fs.dir`], [`Fs.cache_dir`] and the rest) return `(T) | (nil, Failure)`. On failure, the
+--- [`Failure`] gives the path and errno (0 when no system call failed, as with `relative`, which reads nothing). A
+--- refusal of [`Fs.cache_dir`], [`Fs.program_cache_dir`] or [`Fs.data_dir`] before any directory is known (no
+--- absolute base or a bad name) gives no path. A predicate ([`Fs.in_place`]) has the same shape, with false as a
+--- valid result. Effect-only calls ([`Fs.write`], [`Fs.write_output`], [`Fs.mkdirs`], [`Fs.remove`],
+--- [`Fs.remove_tree`], [`Fs.rename`], [`Fs.chmod`], [`Fs.symlink`], [`Fs.set_mtime`], [`Fs.append`] and
+--- [`Fs.copy_tree`]) return `(true) | (nil, Failure)`.
 ---
---- `basename`, `dirname`, `within` and `relative` work on a path's
---- text alone and read nothing. The first three cannot fail, so each
---- returns a plain value. `relative` returns nil and a Failure, with
---- errno 0, when the path is not within the directory.
+--- [`Fs.open_read`] and [`Fs.open_write`] return an [`Fs.File`]. Read and write it in pieces with `f:read(count)` and
+--- `f:write(data)`, and close it with a `<close>` variable: `local f <close> = assert(Fs.open_read(path))`. `assert`
+--- narrows the `T | nil` that an opener returns to `T`, because `<close>` refuses `T | nil`. The standard streams are
+--- also Files: [`Fs.stdin`], [`Fs.stdout`] and [`Fs.stderr`]. A failure from a File method gives no path.
 ---
---- The syscall table itself is [`cosmic.sys`]. A call this module does not
---- wrap -- `getcwd` (the current directory), `chdir`, `pread`, `umask` and others -- is there, and
---- `cosmic docs cosmic.sys` lists every one.
+--- `basename`, `dirname`, `within` and `relative` work on a path's text alone and read nothing. The first three
+--- cannot fail, so each returns a plain value. `relative` returns nil and a Failure with errno 0 when the path is not
+--- within the directory.
+---
+--- The syscall table itself is [`cosmic.sys`]. Calls this module does not wrap, such as `getcwd` (the current
+--- directory), `chdir`, `pread` and `umask`, live there. `cosmic docs cosmic.sys` lists all of them.
 
 local Env = require("cosmic.env")
 local type Codec = require("cosmic.codec")
@@ -38,9 +29,9 @@ local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
 local Waits = require("internal.cosmic.waits")
 
---- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then `owner`,
---- then the directory. A removal that fails partway leaves `owner`, so the next sweep can still lock it, prove its holder
---- dead, and try again; one that took `owner` first would leave a directory no sweep proves dead.
+--- Removes the scratch directory `path` ([`Fs.scratch`]) with its `owner` file last: everything else first, then
+--- `owner`, then the directory. If removal fails partway, `owner` remains so the next sweep can lock it, confirm its
+--- holder is dead, and try again. Removing `owner` first would leave a directory that no sweep can prove dead.
 local function remove_owned(path: string)
   -- A link where the directory was is removed, never followed, as [`Fs.remove_tree`] removes one.
   local st, _ = sys.lstat(path)
@@ -82,19 +73,16 @@ local class Scratch
   end
 end
 
---- Flushes `fd` to storage. What has none to flush to, a device, a FIFO or a file of a file system with no sync, fails
---- fsync EINVAL or EOPNOTSUPP: no failure, as there is no more to ask of it.
+--- Flushes `fd` to storage. When fsync returns EINVAL or EOPNOTSUPP (for a device, a FIFO, or a filesystem without
+--- sync), this succeeds because there is nothing to flush.
 local function flush(fd: integer): (true) | (false, string, integer)
   local ok, why, errno = sys.fsync(fd)
   if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
   return false, why, errno
 end
 
---- Writes all of `data` to `fd`; a write that moves nothing fails
---- "`blame`write made no progress", `blame` being "fs: " where no caller
---- names the file.
---- The errno of a failed write is the third value, 0 where no system
---- call failed.
+--- Writes all of `data` to `fd`. A zero-byte write fails with "`blame`write made no progress" (`blame` is "fs: " when
+--- no caller names the file). Returns the errno as the third value, or 0 when no system call failed.
 local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
   local at = 1
   while at <= #data do
@@ -110,38 +98,30 @@ local function write_all(fd: integer, data: string, blame: string): (true) | (fa
   return true
 end
 
---- An open file: one [`Fs.open_read`] or [`Fs.open_write`] opened, a
---- standard stream, or a descriptor given to [`Fs.from_fd`]. It is read,
---- written and flushed with `f:read(count)`, `f:write(data)` and
---- `f:sync()`, and closed by `f:close()` or at the end of a `<close>`
---- variable's block -- `local f <close> = assert(Fs.open_read(path))` --
---- so a file read or written in pieces is closed on every way out of it.
---- A call that takes a descriptor (a child's `stdout`,
---- [`Stream.from_fd`], [`Proc.tty`]) is given `f.fd`, or `f:release()`
---- where it is to close the descriptor itself, after which closing the
---- File closes nothing. A read, a sync or a write of any bytes fails
---- with EBADF once the File is closed or released.
+--- An open file from [`Fs.open_read`], [`Fs.open_write`], a standard stream, or [`Fs.from_fd`]. Read, write and flush
+--- it with `f:read(count)`, `f:write(data)` and `f:sync()`. Close it with `f:close()` or a `<close>` variable
+--- (`local f <close> = assert(Fs.open_read(path))`), so it closes on every exit from the block.
+---
+--- Pass `f.fd` to a call that takes a descriptor (a child's `stdout`, [`Stream.from_fd`], [`Proc.tty`]), or pass
+--- `f:release()` when that call takes ownership of closing it. After `f:release()`, closing the File does nothing.
+--- Once a File is closed or released, any read, sync or non-empty write fails with EBADF.
 local class File
   --- The descriptor, -1 once closed or released. Leave the closing to
   --- `close`, or take it with `release`.
   mut fd: integer
 
-  --- The descriptor, handed to the caller, who closes it from here: the
-  --- File no longer holds it, so neither `close` nor a `<close>`
-  --- variable's end closes it. -1 once closed or released.
+  --- Releases the descriptor to the caller and returns it, or -1 if already closed or released. After this, the
+  --- caller owns closing it, and neither `close` nor `<close>` closes it.
   function release(self): integer
     local fd = self.fd
     self.fd = -1
     return fd
   end
 
-  --- The next bytes, at most `count` of them, or `false` at the end of
-  --- the file, as a [`Stream.Reader`] returns them; nil and a Failure when the
-  --- read fails. It returns what one read of the system gives, which may
-  --- be fewer than `count` before the end, and where a descriptor that
-  --- does not block has nothing yet, it waits: in a task of
-  --- [`Poll.run`] the others run meanwhile. One that blocks holds the whole
-  --- program. A `count` below 1 raises.
+  --- Reads up to `count` bytes and returns them, `false` at end of file (as a [`Stream.Reader`] does), or nil and a
+  --- Failure on error. It returns the bytes from one system read, which may be fewer than `count` before end of file.
+  --- When a non-blocking descriptor has no data yet, it waits; inside a [`Poll.run`] task, other tasks run while it
+  --- waits. A blocking descriptor stalls the whole program. Raises if `count` is below 1.
   function read(self, count: integer): (string | false) | (nil, Failure)
     if count < 1 then
       error("fs: read's count must be at least 1, got " .. tostring(count), 2)
@@ -178,9 +158,8 @@ local class File
     return true
   end
 
-  --- Closes the descriptor, once: true, or nil and a Failure when the
-  --- close fails (a write the system held back that it could not make).
-  --- A later close does nothing and returns true.
+  --- Closes the descriptor and returns true, or nil and a Failure if the close fails (such as a buffered write the
+  --- system could not flush). A later close does nothing and returns true.
   function close(self): (true) | (nil, Failure)
     -- A second close would close whatever descriptor reused `fd`.
     if self.fd < 0 then return true end
@@ -204,21 +183,19 @@ local record Status
   exists: boolean
   --- Whether a directory is at the path.
   is_dir: boolean
-  --- What [`Fs.stat`] returns for the path, there only where it exists.
+  --- What [`Fs.stat`] returns for the path, present only when the path exists.
   stat?: sys.Stat
 end
 
--- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
--- it is a harness module (internal/build/harness_epoch.tl's `library`), and
--- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
--- rest it requires to `library`, where an edit to any one moves every
--- test key. cosmic.stream also requires cosmic.fs, so the require would
--- be a cycle.
+-- cosmic.fs reads and copies with its own loops instead of cosmic.stream. It is a harness module (in
+-- internal/build/harness_epoch.tl's `library`), so requiring cosmic.stream would pull cosmic.stream, cosmic.poll,
+-- cosmic.clock and their dependencies into `library`, where any edit would move every test key. cosmic.stream also
+-- requires cosmic.fs, so requiring it would create a cycle.
 
 local chunk_size = 1 << 16
 
---- What the regular file or stream `fd` holds from its position on, at most `limit` bytes; `named` is its path in a
---- failure. The caller closes `fd`.
+--- Reads the regular file or stream `fd` from its current position, up to `limit` bytes. `named` is the path reported
+--- in a failure. The caller closes `fd`.
 local function read_fd(fd: integer, named: string, limit?: integer): (string) | (nil, Failure)
   -- A regular file says how big it is, so its bytes come in one read
   -- into one string of that size; chunks follow only for whatever it
@@ -238,13 +215,13 @@ local function read_fd(fd: integer, named: string, limit?: integer): (string) | 
     left = left - #chunk
     ask = chunk_size
   end
-  -- A file read whole in one read is that read's string, not a copy.
+  -- When one read gets the whole file, return that string without copying.
   if #parts == 1 then return parts[1] end
   return table.concat(parts)
 end
 
---- A descriptor closed with its scope, and none where it is -1. Made before the descriptor is, it closes that where a
---- later step raises, as one that finds no memory does.
+--- A descriptor closed when its scope ends; -1 means no descriptor. Create it before opening the descriptor so it
+--- still closes if a later step raises (for example, out of memory).
 local class Descriptor
   mut fd: integer
 
@@ -256,25 +233,22 @@ end
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
 local dir_writes = 0
 
---- What [`Fs.dir`] returns.
---- A directory held by a descriptor, as [`Fs.dir`] opens it: reached
---- with no link on its path, and acted on by one name in it at a time,
---- never through a link. A name with "/", or "." or "..", fails. Use it
---- where a check of a path and the act on it must meet the same file:
---- a link a process swaps in on the path after [`Fs.dir`] is met, not
---- followed. Close it with `close`, or hold it in a `<close>` variable.
+--- A directory held by a descriptor, returned by [`Fs.dir`]. It is opened without following links on its path, and
+--- its methods act on one name in the directory at a time, never through a link. A name containing "/", or the name
+--- "." or "..", fails. Use it when a check and an action on a path must reach the same file: a link swapped in on the
+--- path after [`Fs.dir`] is not followed. Close it with `close`, or hold it in a `<close>` variable.
 local class Dir
   --- The path it was opened by.
   path: string
   --- Its descriptor; -1 once closed. Leave it to the methods.
   mut fd: integer
 
-  --- The bytes of the file `name`, as [`Fs.read`] returns them; a name that is no file (a directory, a pipe, a
-  --- device) fails. With `max_bytes`, it reads at most that many bytes.
+  --- Returns the bytes of the file `name`, like [`Fs.read`]. Fails if `name` is not a regular file (such as a
+  --- directory, a pipe, or a device). With `max_bytes`, reads at most that many bytes.
   function read(self, name: string, max_bytes?: integer): (string) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
-    -- Opened not to wait, so a pipe swapped in at the name is refused, not waited on: only a file is read.
+    -- Open non-blocking so a pipe swapped in at `name` is refused instead of blocking; only regular files are read.
     local held <close>: Descriptor = { fd = -1 }
     local fd, why, errno = sys.openat(self.fd, name, sys.O_RDONLY | sys.O_NONBLOCK)
     if fd == nil then return nil, Failure.of_errno(errno, why, named) end
@@ -301,7 +275,7 @@ local class Dir
     local why, errno = "", 0
     for _ = 1, 100 do
       dir_writes = dir_writes + 1
-      -- A name of its own length, so the longest name has one too.
+      -- Independent of `name`, so a maximum-length `name` still has room for a temporary file.
       temporary = ".writing." .. tostring(sys.getpid()) .. "." .. tostring(dir_writes)
       local opened, open_why, open_errno = sys.openat(self.fd, temporary, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
         mode or 0x1a4)
@@ -342,12 +316,9 @@ local class Dir
     return nil, Failure.of_errno(failed_errno, failed_why, named)
   end
 
-  --- Removes the file or link `name` from this directory, a link as
-  --- itself, never what it leads to; a directory is a failure. The
-  --- name is looked up in the held directory, so a directory swapped
-  --- for a link on the path since it was opened does not lead the
-  --- removal elsewhere. A name that is not there is a failure, unlike
-  --- [`Fs.remove`], which counts it as removed.
+  --- Removes the file or link `name` from this directory. A link is removed itself without following it, and a
+  --- directory fails. The lookup uses the held descriptor, so swapping a parent directory for a link after opening
+  --- does not redirect the removal. A missing name fails, unlike [`Fs.remove`], which treats it as removed.
   function remove(self, name: string): (true) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -356,8 +327,8 @@ local class Dir
     return true
   end
 
-  --- Removes the empty directory `name` from this directory; a link or
-  --- a file at the name is a failure, never followed.
+  --- Removes the empty directory `name` from this directory. Fails if `name` is a file or a link, without following
+  --- links.
   function rmdir(self, name: string): (true) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -376,11 +347,9 @@ local class Dir
     return true
   end
 
-  --- Sets the permission bits of the regular file `name` (0 to 0xfff,
-  --- setuid and sticky included), as [`Fs.chmod`] does, on the file
-  --- reached from this directory: a link at the name, or any file that is
-  --- not a regular file, fails. The file is not opened to read, so a file
-  --- with no permission at all is changed too.
+  --- Sets the permission bits of the regular file `name` (0 to 0xfff, including setuid and sticky), like
+  --- [`Fs.chmod`], reached from this directory. Fails if `name` is a link or not a regular file. The file is not
+  --- opened for reading, so a file with no permissions can still be changed.
   function chmod(self, name: string, mode: integer): (true) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -398,7 +367,7 @@ local class Dir
     return nil, Failure.of_errno(errno, why, named)
   end
 
-  --- What is at `name`, a link as itself, as [`Fs.status`] returns it.
+  --- Returns the status of `name` without following a link, like [`Fs.status`].
   function status(self, name: string): (Status) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -417,7 +386,7 @@ local class Dir
     return true
   end
 
-  --- What the symbolic link `name` leads to, as [`Fs.readlink`]; a name that is no link fails, EINVAL.
+  --- Returns the target of the symbolic link `name`, like [`Fs.readlink`]. Fails with EINVAL if `name` is not a link.
   function readlink(self, name: string): (string) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -426,7 +395,7 @@ local class Dir
     return target
   end
 
-  --- The directory `name` in this one, opened from this one's descriptor: a link at the name fails, ELOOP.
+  --- Opens the directory `name` from this directory's descriptor. Fails with ELOOP if `name` is a link.
   function dir(self, name: string): (Dir) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
@@ -453,32 +422,24 @@ local record Fs
   --- What a path is and what it holds.
   Stat: sys.Stat
 
-  --- What a path is, as a [`Stat`]'s `kind` and [`Fs.walk`]'s `skip`
-  --- name it: [`sys.Kind`]'s members. Comparing a `Stat`'s `kind`, or a
-  --- `skip`'s third parameter, with a name outside them (`"directory"`)
-  --- is a compile error, the parameter left untyped or declared
-  --- [`Fs.Kind`], since a function literal's untyped parameter is the
-  --- type its callee declares.
+  --- The kind of a path, used by [`Stat`]'s `kind` field and [`Fs.walk`]'s `skip` callback: the members of
+  --- [`sys.Kind`]. Comparing a `Stat`'s `kind` or a `skip` callback's third parameter against an unknown name (such
+  --- as `"directory"`) is a compile error. This holds whether the parameter is typed [`Fs.Kind`] or left untyped,
+  --- since an untyped parameter in a function literal inherits the type from its callee.
   type Kind = sys.Kind
 
   --- How [`Fs.walk`] walks.
   record WalkOptions
-    --- Take each link for what it leads to, as `find -L root -type f`
-    --- lists them: a link to a file is listed as a file, under the
-    --- link's own path, and a link to a directory is walked into. A
-    --- link that leads nowhere (or to a device, a socket or a pipe) is
-    --- not listed. A directory already being walked, reached again
-    --- through a link (`loop -> .`), is not walked a second time, so a
-    --- loop ends the walk of that branch rather than failing it. As with
-    --- `find -L`, a file reached along several paths (a diamond of
-    --- links) is listed once per path, and a link to a directory above
-    --- the root is walked in full, but for the directories the walk is
-    --- already inside. `skip` is asked before a link is followed, so it
-    --- is told `"link"` and may refuse one. Each directory, and each
-    --- link, is stat'd. Default false.
+    --- Follows symbolic links, like `find -L root -type f`. A link to a file is listed as a file under the link's own
+    --- path, and a link to a directory is walked into. A broken link, or a link to a device, socket, or pipe, is not
+    --- listed. A directory already being walked, reached again through a link (`loop -> .`), is skipped so a loop
+    --- ends that branch instead of failing. As with `find -L`, a file reached through several paths (a diamond of
+    --- links) is listed once per path. A link to a directory above the root is walked in full, except for the
+    --- directories the walk is already inside. `skip` runs before a link is followed, so it sees `"link"` and can
+    --- reject it. Each directory and each link is stat'd. Default false.
     follow?: boolean
-    --- Asked of each entry (its relative path, its bare name, its
-    --- [`Fs.Kind`]); true leaves it out, and a directory's whole tree.
+    --- Called for each entry with its relative path, its bare name, and its [`Fs.Kind`]. Returning true omits the
+    --- entry and, for a directory, its whole subtree.
     skip?: function(string, string, Fs.Kind): boolean
   end
 
@@ -491,7 +452,7 @@ local record Fs
   --- describes it: [`Stream.Writer`] is this type, declared here because
   --- that module requires this one.
   interface Writer
-    --- Takes one chunk; nil and a [`Failure`] when it cannot.
+    --- Writes one chunk, or returns nil and a [`Failure`].
     write: function(Writer, Codec.Bytes): (true) | (nil, Failure)
     --- Commits what was written. Safe to call more than once.
     close: function(Writer): (true) | (nil, Failure)
@@ -500,22 +461,16 @@ local record Fs
     abort: function(Writer): (true) | (nil, Failure)
   end
 
-  --- A file at a path being written, as [`Fs.create`] and
-  --- [`Fs.output`] return it: a [`Writer`] that can also `sync`. Its
-  --- bytes go to a temporary neighbor, which `close` renames onto the
-  --- path and `abort` removes, leaving the path as it was. Where
-  --- [`Fs.output`] writes the path in place there is no neighbor: both
-  --- only close it, and what was written stays. `abort` always returns
-  --- true. Every failure names the path, never the neighbor, and is
-  --- sticky but [`set_mtime`]'s: every later `write`, `sync` and `close`
-  --- returns it.
+  --- A file being written at a path, returned by [`Fs.create`] and [`Fs.output`]: a [`Writer`] that can also `sync`.
+  --- Its bytes go to a temporary neighbor, which `close` renames onto the path and `abort` removes, leaving the path
+  --- unchanged. When [`Fs.output`] writes in place there is no neighbor, so `close` and `abort` only close the file
+  --- and what was written stays. `abort` always returns true. Every failure names the path, never the neighbor.
+  --- Except for [`set_mtime`], every failure is sticky: later `write`, `sync`, and `close` calls return it.
   interface Staged is Writer
-    --- Flushes what was written to storage, so that the rename `close`
-    --- makes cannot reach it before the data does. After the last
-    --- `write`, it has `close` flush the name as well
-    --- ([`Fs.sync_dir`]): once `close` returns true, a loss of power
-    --- leaves the new file at the path. Where that flush fails, `close`
-    --- fails with the new file in place, though a loss of power may undo it.
+    --- Flushes written data to storage before `close` renames the file into place. When called after the last
+    --- `write`, `close` also flushes the directory entry ([`Fs.sync_dir`]): once `close` returns true, a power loss
+    --- still leaves the new file at the path. If the directory flush fails, `close` fails with the new file in place,
+    --- though a power loss may undo it.
     sync: function(Staged): (true) | (nil, Failure)
     --- Sets the file's modification time, as [`Fs.set_mtime`] takes it,
     --- before `close` puts the file at its path. Call it after the last
@@ -551,14 +506,13 @@ local record Fs
   record Positional
     --- How many bytes there are.
     size: integer
-    --- Up to `count` bytes from the 0-based `offset`, fewer at the end and
-    --- "" past it; or nil and a [`Failure`] when the read fails.
+    --- Returns up to `count` bytes from the 0-based `offset` (fewer at the end, "" past it), or nil and a [`Failure`]
+    --- when the read fails.
     read_at: function(offset: integer, count: integer): (string) | (nil, Failure)
-    --- The bytes from `i` to `j`, as `string.sub` takes them. A read that
-    --- fails gives "", and `failed` gives the first such failure, so a
-    --- caller that reads many times checks once.
+    --- Returns the bytes from `i` to `j`, like `string.sub`. A failed read returns "", and `failed` returns the first
+    --- such failure so a caller that reads many times can check once.
     sub: function(i: integer, j: integer): string
-    --- The first failure of a read, or nil.
+    --- Returns the first read failure, or nil.
     failed: function(): Failure?
     --- Ends the reads: each read after it fails, since the descriptor
     --- may name another file by then. It does not close the descriptor.
@@ -573,16 +527,15 @@ local record Fs
   stderr: File
 end
 
---- The most bytes a file's [`Fs.Positional`] holds at once, but for one
---- read longer than it.
+--- Maximum bytes a file's [`Fs.Positional`] holds at once, except during a single larger read.
 local POSITIONAL_WINDOW <const> = 1 << 20
 
---- The bytes of `s`, by position.
+--- Exposes the bytes of `s` by position.
 ---
 ---     local bytes = Fs.positional_string("hello")
 ---     print(bytes.sub(2, 3), bytes.read_at(4, 10)) -- el  o
 ---
---- Returns reads of them.
+--- Returns a positional reader over `s`.
 function Fs.positional_string(s: string): Fs.Positional
   local closed = false
   local failure: Failure? = nil
@@ -616,12 +569,10 @@ function Fs.positional_string(s: string): Fs.Positional
   }
 end
 
---- The first `size` bytes of the file `fd`, by position; `what` names it in
---- a failure. The descriptor stays its caller's to close, after the reads.
---- `sub` keeps a window of the file: a read that goes on from the last one
---- reads a window ahead, and one elsewhere reads what it asks for alone, so
---- reads that jump about cost no more than they take. `read_at` reads what
---- it asks for alone.
+--- Returns a positional reader over the first `size` bytes of `fd`. `what` names the file in failures. The caller
+--- closes `fd` after the reads. `sub` keeps a window of the file. A read that continues from the last one reads a
+--- window ahead. A read elsewhere reads only the requested bytes, so random reads cost no more than they take.
+--- `read_at` always reads only the requested bytes.
 ---
 ---     local file = assert(Fs.open_read(path))
 ---     local bytes = Fs.positional(file.fd, assert(Fs.stat(path)).size, path)
@@ -672,7 +623,7 @@ function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
     local got = read_at(i - 1, want)
     if got == nil then return "" end
     window, start = got, i
-    -- A read of just the bytes asked for is that read, not a copy.
+    -- When the read returned only the requested bytes, return it without copying.
     if #got == n then return got end
     return window:sub(1, n)
   end
@@ -688,15 +639,12 @@ function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   }
 end
 
---- Reads the whole of a file as bytes, loading it in one call. Use this for
---- the common io.open/io.read or io.lines case when streaming and Lua file
---- handles are unnecessary. It returns the bytes alone, or nil and a
---- [`Failure`] that names `path` and the errno that says why
---- (`why.errno == sys.ENOENT` for a file that is not there).
+--- Reads the whole file as bytes in one call. Use this for the common io.open/io.read or io.lines case when streaming
+--- and Lua file handles are unnecessary. Returns the bytes, or nil and a [`Failure`] naming `path` and its errno
+--- (`why.errno == sys.ENOENT` when the file is missing).
 ---
---- With `max_bytes`, it reads at most that many bytes: a file that grows
---- while it is read (a log another process appends to) gives the bytes
---- up to `max_bytes`, not a read that never reaches its end.
+--- With `max_bytes`, it reads at most that many bytes. For a growing file (such as a log another process appends to),
+--- it returns the bytes up to `max_bytes` instead of reading forever.
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local held <close>: Descriptor = { fd = -1 }
   local fd, _, errno = sys.open(path, sys.O_RDONLY)
@@ -712,9 +660,8 @@ end
 -- How an object of this module is made: see the note on objects in
 -- cosmic/stream.tl.
 
---- Remembers `why` and `errno` as the file's Failure, naming the caller's path: a
---- failure is sticky, and never names the temporary file, which the
---- caller never chose and which is gone when it reads the message.
+--- Records `why` and `errno` as the file's sticky Failure, naming the caller's path. The failure never names the
+--- temporary file, because the caller did not choose it and it is gone when the caller reads the message.
 local function failing(self: StagedFile, why: string, errno: integer): Failure
   local failure = Failure.of_errno(errno, why, self.path)
   self.failure = failure
@@ -727,15 +674,14 @@ local function discard(self: StagedFile)
   if temporary ~= nil then local _, _ = sys.unlink(temporary) end
 end
 
---- Raises, at the caller of the function that calls this, for nanoseconds
---- that are no part of a second.
+--- Raises at the caller's caller when `ns` is not part of a second.
 local function check_nanoseconds(ns: integer?)
   if ns ~= nil and (ns < 0 or ns >= 1000000000) then
     error("fs: nanoseconds are outside [0, 1e9)", 3)
   end
 end
 
---- The bytes, and the pieces, a [`StagedFile`] holds back at the most.
+--- The maximum bytes and pieces a [`StagedFile`] holds back.
 local HELD_BYTES <const>, HELD_PIECES <const> = 65536, 1024
 
 --- Writes what `self` holds back.
@@ -759,8 +705,8 @@ local class StagedFile is Fs.Staged
   -- nil until a call fails.
   mut failure?: Failure
   mut closed: boolean
-  -- Small writes to the temporary file, held back to be written together, and how many bytes they are. No one can
-  -- read that file, so only its writer could tell; where `fd` writes `path` in place none are held.
+  -- Small writes to the temporary file, held back to be written together, and their total byte count. No one can read
+  -- the temporary file, so only its writer could tell. When `fd` writes `path` in place, none are held.
   mut held: mut {string}
   mut held_bytes: integer
   -- Whether `sync` was called since the last write: `close` then keeps the name too.
@@ -826,7 +772,7 @@ local class StagedFile is Fs.Staged
       if failed ~= nil then return nil, failed end
       return true
     end
-    -- Before it counts as closed: a write out of memory raises, and leaves `abort` the file to clean up.
+    -- Before marking `self.closed`: an out-of-memory write raises and leaves the file for `abort` to clean up.
     if failed == nil then
       local written, trouble = write_held(self)
       if written == nil then failed = trouble end
@@ -854,15 +800,14 @@ local class StagedFile is Fs.Staged
   end
 end
 
---- Whether a file of `kind` takes bytes where it is, so that a rename
---- onto it would put a regular file in its place: a device or a FIFO.
+--- Whether `kind` is a device or a FIFO, which takes bytes in place because a rename would replace it with a regular
+--- file.
 local function in_place_kind(kind: sys.Kind): boolean
   return kind == "char" or kind == "block" or kind == "fifo"
 end
 
---- Whether `path` names one of the process's own descriptors through a
---- link the system keeps (`/dev/stdout`, `/dev/stderr`, `/dev/fd/1`,
---- `/proc/self/fd/1`): a name no one plants, which [`Fs.output`] follows.
+--- Whether `path` names one of the process's own descriptors through a system link (`/dev/stdout`, `/dev/stderr`,
+--- `/dev/fd/1`, `/proc/self/fd/1`). No one can plant these names, so [`Fs.output`] follows them.
 local function descriptor_name(path: string): boolean
   return path == "/dev/stdout" or path == "/dev/stderr" or path:match("^/dev/fd/%d+$") ~= nil or
     path:match("^/proc/self/fd/%d+$") ~= nil
@@ -873,11 +818,9 @@ local KIND_WORDS <const>: {string:string} = {
   char = "character device", block = "block device", fifo = "FIFO", socket = "socket",
 }
 
---- Why [`Fs.create`] refuses `path`: it names a device, a FIFO or a
---- socket, or a link to one, which the rename onto it would replace with
---- a regular file (the root's `/dev/null`, say). Nil for a regular file,
---- a directory, a link to either, or nothing, which take the rename (a
---- directory fails it).
+--- Returns a Failure when [`Fs.create`] refuses `path`: a device, FIFO, socket, or a link to one, which a rename
+--- would replace with a regular file (such as root's `/dev/null`). Returns nil for a regular file, a directory, a
+--- link to either, or nothing, which proceed to the rename (a directory fails the rename).
 local function replaces_special(path: string): Failure?
   local st, _ = sys.lstat(path)
   if st == nil or st.kind == "file" or st.kind == "dir" then return nil end
@@ -897,9 +840,10 @@ local function replaces_special(path: string): Failure?
   return Failure.new("a " .. words .. ", which writing a file here would replace with a regular file", path)
 end
 
---- Why [`Fs.create`] refuses to write a file at `path`: a device, a FIFO or a socket there, a link to one, or one
---- of the process's own descriptors, which its rename would replace with a regular file; nil where it would not
---- refuse for that. A caller that writes elsewhere and moves the file to `path` later asks it first.
+--- Returns a Failure if [`Fs.create`] would refuse to write a file at `path`, or nil otherwise. [`Fs.create`] refuses
+--- a device, a FIFO, a socket, a link to one, or one of the process's own descriptors, because its rename would
+--- replace them with a regular file. A caller that writes elsewhere and moves the file to `path` later can call this
+--- first.
 function Fs.create_refusal(path: string): Failure?
   return replaces_special(path)
 end
@@ -918,44 +862,33 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   return staged
 end
 
---- Starts writing a file at `path`: bytes go to a new temporary neighbor,
---- created exclusively (so two writers never share one and a planted
---- symlink is never followed), which `close` renames onto `path`, so a
---- reader of `path` sees the old contents or the new, never a mix. A
---- failure before the rename, or `abort`, leaves `path` as it was and removes the
---- temporary file. Small writes are held back and written together, so
---- a later `write`, `sync` or `close` may be the one that reports a
---- full disk. The file is always a new one, so it gets `mode`
---- (default 0644, less the umask) and never keeps an existing file's
---- mode. Nothing is synced unless `sync` is called: without it a loss of
---- power can leave the old contents, the new, or a cut, zeroed or empty file. Call it
---- before `close` for a file that must not be lost. It returns nil and a Failure naming `path`
---- when the temporary file cannot be made, or when `path` names a
---- device, a FIFO or a socket, a link to one, or one of the process's own
---- descriptors (`/dev/stdout`), which the rename would replace with a
---- regular file: [`Fs.output`] writes those in place, for an output a
---- person names. [`Stream.create`] is this, as a [`cosmic.stream`]
---- Writer.
+--- Starts writing a file at `path` through a new temporary neighbor. The temporary file is created exclusively, so
+--- two writers never share one and a planted symlink is never followed. `close` renames it onto `path`, so a reader
+--- of `path` sees the old contents or the new, never a mix. A failure before the rename, or `abort`, leaves `path` as
+--- it was and removes the temporary file. Small writes are held back and written together, so a later `write`, `sync`
+--- or `close` may report a full disk. The file is always new, so it gets `mode` (default 0644, less the umask) and
+--- never keeps an existing file's mode. Nothing is synced unless you call `sync`. Without `sync`, a power loss can
+--- leave the old contents, the new, or a cut, zeroed or empty file. Call `sync` before `close` for a file that must
+--- not be lost. Returns nil and a Failure naming `path` if the temporary file cannot be made. It also fails if `path`
+--- names a device, FIFO, socket, a link to one, or one of the process's own descriptors (`/dev/stdout`), which a
+--- rename would replace with a regular file. [`Fs.output`] writes those in place for an output a person names.
+--- [`Stream.create`] provides the same behavior as a [`cosmic.stream`] Writer.
 function Fs.create(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   local staged, why = staged_file(path, mode)
   if staged == nil then return nil, why end
   return staged
 end
 
---- Writes `data` to `path` through a temporary file and a rename, in
---- place of io.open/io.write: [`Fs.create`], one write and the close. A
---- reader sees the old contents or the new, never a mix, and a
---- failure before the rename leaves the old file. The file is always a
---- new one, so it gets `mode` (default 0644, less the umask) and never
---- keeps an existing file's mode. Nothing is synced, so a loss of power
---- can leave the old contents, the new, or a cut, zeroed or empty file: for one that
---- must not be lost, use [`Fs.save`]. A device, FIFO or socket at `path` is refused,
---- as [`Fs.create`] says. Returns true, or nil and a [`Failure`] that
---- names `path` and the errno.
+--- Writes `data` to `path` through a temporary file and a rename, in place of io.open/io.write: [`Fs.create`], one
+--- write, and a close. A reader sees the old contents or the new, never a mix, and a failure before the rename leaves
+--- the old file. The file is always new, so it gets `mode` (default 0644, less the umask) and never keeps an existing
+--- file's mode. Nothing is synced, so a power loss can leave the old contents, the new, or a cut, zeroed or empty
+--- file. For a file that must not be lost, use [`Fs.save`]. A device, FIFO or socket at `path` is refused, as
+--- [`Fs.create`] says. Returns true, or nil and a [`Failure`] that names `path` and the errno.
 function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
-  -- Past `file:write`, which would hold a small one back for the close.
+  -- Bypasses `file:write`, which would hold a small write back until `close`.
   local wrote, why, errno = write_all(file.fd, data, "")
   if not wrote then
     local _, _ = file:abort()
@@ -964,12 +897,12 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   return file:close()
 end
 
---- Writes `data` to `path` as [`Fs.write`] does, and flushes the bytes and the name to storage: once it returns true,
---- a loss of power leaves `data` at `path`, and before that it leaves the old contents. For state that must not be
---- lost, such as a key or a program's own records; it costs a wait for the disk, which [`Fs.write`] does not.
---- A failure leaves the old contents, or, where only the flush of the name failed, `data`, which may yet be undone.
---- The directory itself must be there to stay: one just made needs a [`Fs.sync_dir`] of its parent.
---- On macOS a sync ends at the drive, which may lose what is still in its own cache.
+--- Writes `data` to `path` as [`Fs.write`] does, and flushes the bytes and the name to storage. Once it returns true,
+--- a power loss leaves `data` at `path`. Before that, it leaves the old contents. Use it for state that must not be
+--- lost, such as a key or a program's own records. It waits for the disk, which [`Fs.write`] does not. A failure
+--- leaves the old contents, unless only the flush of the name failed, in which case `path` has `data` (which may
+--- still be undone). The directory itself must already be durable; if you just created it, call [`Fs.sync_dir`] on
+--- its parent. On macOS, a sync ends at the drive, which may lose what is still in its own cache.
 ---
 ---     assert(Fs.save(dir .. "/state.json", text, 0x180))
 function Fs.save(path: string, data: string, mode?: integer): (true) | (nil, Failure)
@@ -991,9 +924,9 @@ local function write_synced(fd: integer, data: string): (true) | (false, string,
   return flush(fd)
 end
 
---- Flushes the names in the directory `path` to storage: a file made, moved or removed there stays so through a loss
---- of power, which a sync of the file alone does not promise. A directory this process may not read, and a file system
---- that flushes no directory, are passed over: there is no more to ask of them.
+--- Flushes the names in the directory `path` to storage. A file created, moved, or removed there then survives a
+--- power loss, which syncing the file alone does not guarantee. Returns true if this process cannot read the
+--- directory or if the file system does not flush directories, since nothing more can be done.
 function Fs.sync_dir(path: string): (true) | (nil, Failure)
   local fd, why, errno = sys.open(path .. "/.", sys.O_RDONLY)
   if fd == nil then
@@ -1014,8 +947,8 @@ local function keep_new(path: string): (true) | (nil, Failure)
   return nil, why
 end
 
---- Makes `path` with an exclusive create and writes `data` to it, for a file
---- system with neither a move that never replaces nor a hard link; the name is removed if the write fails.
+--- Creates `path` exclusively and writes `data` to it, for file systems that support neither a non-replacing rename
+--- nor a hard link. Removes `path` if the write fails.
 local function exclusive_write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 420)
   if fd == nil then return nil, Failure.of_errno(errno, why, path) end
@@ -1032,16 +965,14 @@ local function exclusive_write(path: string, data: string, mode?: integer): (tru
   return keep_new(path)
 end
 
---- Writes `data` to a new file at `path` through a temporary neighbor and a
---- move that never replaces, so a crash or a loss of power mid-write leaves no cut file at `path` and a name
---- there already, a link included, is never replaced or written through:
---- the failure is EEXIST (`why.errno == sys.EEXIST`) and the temporary file
---- is gone. The file gets `mode` (default 0644, less the umask). The bytes and
---- the name are synced, since the first write of `path` is the last: a file a loss of power left empty would
---- stay so. Where a file system has no such move and takes no hard link in its
---- place (EPERM, EOPNOTSUPP, EXDEV), the file is made in place with an exclusive create instead, and
---- removed again if its write fails. Returns true, or nil and a
---- [`Failure`] that names `path` and the errno.
+--- Writes `data` to a new file at `path` through a temporary neighbor and a non-replacing rename. A crash or power
+--- loss mid-write leaves no partial file at `path`. An existing entry at `path` (including a link) is never replaced
+--- or written through. Instead, the call fails with EEXIST (`why.errno == sys.EEXIST`) and removes the temporary
+--- file. The file gets `mode` (default 0644, less the umask). Both the bytes and the name are synced, because the
+--- first write of `path` is the last and a file left empty by a power loss would stay empty. If the file system
+--- supports neither a non-replacing rename nor a hard link (EPERM, EOPNOTSUPP, EXDEV), the file is created
+--- exclusively in place and removed if the write fails. Returns true, or nil and a [`Failure`] that names `path` and
+--- the errno.
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
@@ -1067,12 +998,10 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
   return nil, Failure.of_errno(errno, why, path)
 end
 
---- Whether [`Fs.output`] writes `path` in place: a device or a FIFO
---- itself (never a link to one, which may be planted), or one of the
---- process's own descriptors by its system name (`/dev/stdout`,
---- `/dev/stderr`, `/dev/fd/<n>`, `/proc/self/fd/<n>`). False where
---- nothing is there or anything else is; nil and a [`Failure`] where
---- `path` cannot be looked at.
+--- Returns true if [`Fs.output`] writes `path` in place: a device or FIFO itself (never a link to one, which may be
+--- planted), or one of the process's own descriptors by its system name (`/dev/stdout`, `/dev/stderr`, `/dev/fd/<n>`,
+--- `/proc/self/fd/<n>`). Returns false if `path` does not exist or is anything else. Returns nil and a [`Failure`] if
+--- `path` cannot be inspected.
 function Fs.in_place(path: string): (boolean) | (nil, Failure)
   local st, why, errno = sys.lstat(path)
   if st == nil then
@@ -1082,37 +1011,31 @@ function Fs.in_place(path: string): (boolean) | (nil, Failure)
   return in_place_kind(st.kind) or (st.kind == "link" and descriptor_name(path))
 end
 
---- The permission bits of the file at `path`, or of the one a link there
---- names, for a new file written over it: a private file (0600) stays
---- private. The bits above them (setuid, setgid, sticky) are not kept. 0600
---- where a link's file cannot be looked at; nil where nothing is there, or
---- no regular file. Give it to [`Fs.create`], which takes the umask off it.
---- The bits alone are kept: the new file has the writer's owner and group,
---- so group bits open it to that group, not to the old file's.
+--- Returns the permission bits of the regular file at `path` (following a link) so a new file written over it keeps
+--- them, such as a private file (0600). Special bits (setuid, setgid, sticky) are cleared. Returns 0600 if a link's
+--- target cannot be inspected, or nil if `path` does not exist or is not a regular file. Pass the result to
+--- [`Fs.create`], which applies the umask. Only the permission bits are kept: the new file gets the writer's owner
+--- and group, so group bits apply to the writer's group, not the old file's.
 function Fs.output_mode(path: string): integer?
   local there, _, errno = sys.stat(path)
   if there == nil then return if errno == sys.ENOENT then nil else 0x180 end end
   return if there.kind == "file" then there.mode & 0x1ff else nil end
 end
 
---- Starts writing an output a person named, such as a verb's `-o`: as
---- [`Fs.create`] does, but a device, a FIFO or one of the process's own
---- descriptors ([`Fs.in_place`]) is written in place, as a shell's `>`
---- writes it, so `-o /dev/null` discards and `-o /dev/stdout` prints.
---- There is then no temporary file: `mode` is not used, nothing written
---- can be taken back, and `abort` only closes the descriptor. A FIFO's
---- open waits for a reader. A descriptor that is a regular file is
---- appended to, so a shell's `>>` holds. Without `mode`, a file written
---- over another gets [`Fs.output_mode`]'s, less the umask, so a private output stays
---- private when it is written again; a `mode` given is the file's whatever
---- was there. Nil and a [`Failure`] naming `path` when it cannot be opened.
+--- Starts writing an output a person named, such as a verb's `-o`. Regular files use [`Fs.create`]. A device, a FIFO,
+--- or one of the process's own descriptors ([`Fs.in_place`]) is written in place, as a shell's `>` writes it, so
+--- `-o /dev/null` discards and `-o /dev/stdout` prints. In-place writes use no temporary file: `mode` is ignored,
+--- written bytes cannot be taken back, and `abort` only closes the descriptor. Opening a FIFO waits for a reader. A
+--- descriptor backed by a regular file is opened in append mode, so a shell's `>>` holds. Without `mode`, overwriting
+--- a file uses [`Fs.output_mode`] less the umask, so a private output stays private. When `mode` is given, it is used
+--- regardless of what was there. Returns nil and a [`Failure`] naming `path` when it cannot be opened.
 function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   local in_place, trouble = Fs.in_place(path)
   if in_place == nil then return nil, trouble end
   if not in_place then return Fs.create(path, mode or Fs.output_mode(path)) end
   local named = descriptor_name(path)
-  -- A device itself is opened without following a link swapped in
-  -- since the look; a descriptor's name is the system's link, followed.
+  -- Open a device without following a link swapped in since the check. A descriptor's name is a system link and must
+  -- be followed.
   local flags = sys.O_WRONLY | sys.O_NOCTTY
   if not named then flags = flags | sys.O_NOFOLLOW end
   local fd, why, errno = sys.open(path, flags)
@@ -1138,10 +1061,9 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   return file
 end
 
---- Writes `data` to an output a person named ([`Fs.output`]): in place
---- for a device, a FIFO or one of the process's own descriptors, through
---- a temporary file and a rename for anything else, which without `mode`
---- keeps the permissions of a file it replaces, less the umask.
+--- Writes `data` to `path` using [`Fs.output`]. Devices, FIFOs and the process's own descriptors are written in
+--- place. Any other path is written through a temporary file and a rename. Without `mode`, a replacement keeps the
+--- permissions of the file it replaces, less the umask.
 function Fs.write_output(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = Fs.output(path, mode)
   if file == nil then return nil, trouble end
@@ -1186,30 +1108,25 @@ function Fs.append(path: string, data: string, mode?: integer): (true) | (nil, F
   return true
 end
 
---- Metadata for a path, or nil and a [`Failure`] that names `path`
---- and the errno that says why (`why.errno == sys.ENOENT` where nothing
---- is there). A link is followed: this describes what it leads to, and
---- [`Fs.lstat`] the link itself.
+--- Returns metadata for `path`, or nil and a [`Failure`] naming `path` and the errno (`why.errno == sys.ENOENT` if
+--- nothing is there). Follows links to their target; use [`Fs.lstat`] to inspect the link itself.
 function Fs.stat(path: string): (sys.Stat) | (nil, Failure)
   local st, _, errno = sys.stat(path)
   if st == nil then return nil, Failure.system(errno, path) end
   return st
 end
 
---- Metadata for a path as [`Fs.stat`] gives it, but of a link itself
---- where `path` is one (`kind` is "link"), whether or not what it names
---- is there.
+--- Returns metadata for `path` like [`Fs.stat`], but describes the link itself when `path` is a link (`kind` is
+--- "link"), whether or not its target exists.
 function Fs.lstat(path: string): (sys.Stat) | (nil, Failure)
   local st, _, errno = sys.lstat(path)
   if st == nil then return nil, Failure.system(errno, path) end
   return st
 end
 
---- What is at a path, looked at as [`Fs.stat`] looks: a [`Fs.Status`],
---- whose `exists` is false where nothing is there (the path or a parent
---- of it is missing, or a parent is not a directory). Any other failure
---- to look, such as a parent without search permission or a symlink
---- loop, is nil and a [`Failure`] naming the path, never a missing path.
+--- Returns an [`Fs.Status`] for `path`, following links like [`Fs.stat`]. If `path` or a parent is missing, or a
+--- parent is not a directory, `exists` is false. Any other error, such as a parent without search permission or a
+--- symlink loop, returns nil and a [`Failure`] naming `path` instead of reporting it missing.
 function Fs.status(path: string): (Fs.Status) | (nil, Failure)
   local st, trouble, number = sys.stat(path)
   if st ~= nil then
@@ -1229,11 +1146,9 @@ local function unslashed(path: string): string
   return path:sub(1, to)
 end
 
---- Opens the directory `path` names as an [`Fs.Dir`], reached with no
---- link anywhere on its path, its last part included: a link met fails
---- with ELOOP, a part that is no directory with ENOTDIR. Each part is
---- opened from the one before it, so a link swapped in on the path
---- meanwhile is met, not followed.
+--- Opens the directory at `path` as an [`Fs.Dir`] without following any link along the path, including the final
+--- component. A link fails with ELOOP, and a non-directory component fails with ENOTDIR. Each component is opened
+--- from the one before it, so a link swapped in concurrently is rejected, not followed.
 ---
 ---     local d <close> = assert(Fs.dir("/srv/data"))
 ---     assert(d:write("note.txt", "kept"))
@@ -1245,12 +1160,9 @@ function Fs.dir(path: string): (Fs.Dir) | (nil, Failure)
   return held
 end
 
---- Creates a directory and every missing directory above it, as
---- `mkdir -p` does. Each directory it makes gets `mode` (less the
---- umask, as `mkdir(2)` gives it) as it is made, so a private one is
---- never open to others for a moment. Where nil it is 0755 less the umask;
---- `mkdir -p` starts from 0777.
---- A directory that is already there keeps its mode.
+--- Creates `path` and every missing parent directory, like `mkdir -p`. Each new directory gets `mode` (less the
+--- umask, as in `mkdir(2)`) at creation, so a private directory is never briefly open to others. When `mode` is nil,
+--- it defaults to 0755 less the umask (`mkdir -p` starts from 0777). An existing directory keeps its mode.
 function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
   path = unslashed(path)
   if path == "" then
@@ -1291,17 +1203,16 @@ function Fs.mkdirs(path: string, mode?: integer): (true) | (nil, Failure)
   return nil, Failure.system(number, path)
 end
 
---- The system temp directory: `TMPDIR` when it is an absolute path, and
---- `/tmp` when it is unset, empty or not absolute, as the sandbox's own
---- start takes it.
+--- Returns the system temp directory: `TMPDIR` when it is an absolute path, or `/tmp` when it is unset, empty or not
+--- absolute, matching the sandbox's own startup.
 function Fs.temp_dir(): string
   local given = Env.read("TMPDIR")
   if given == nil or given:sub(1, 1) ~= "/" then return "/tmp" end
   return given
 end
 
---- A fresh, empty temporary directory under the system temp directory
---- ([`Fs.temp_dir`]), named with `prefix` and a random suffix: `mktemp -d`.
+--- Creates and returns a fresh, empty temporary directory under the system temp directory ([`Fs.temp_dir`]), named
+--- with `prefix` and a random suffix, like `mktemp -d`.
 function Fs.mkdtemp(prefix: string): (string) | (nil, Failure)
   local base = Fs.temp_dir()
   local template = base .. "/" .. prefix .. "XXXXXX"
@@ -1310,11 +1221,10 @@ function Fs.mkdtemp(prefix: string): (string) | (nil, Failure)
   return path
 end
 
---- A directory of this user's own at `path`, made 0700 when missing:
---- one that exists owned by another user, or writable by its group or
---- by others, is refused, since whatever such a directory holds could
---- have been put there by someone else. Its parent must exist. A
---- store of secrets (keys, tokens) checks its directory with it.
+--- Ensures `path` is a private directory owned by the current user, creating it with mode 0700 if missing. Its parent
+--- must exist. An existing directory owned by another user, or writable by its group or others, is refused because
+--- someone else could have placed files in it. Use this to check directories that store secrets such as keys or
+--- tokens.
 ---
 ---     assert(Fs.private_dir(assert(Fs.mkdtemp("keys"))))
 function Fs.private_dir(path: string): (true) | (nil, Failure)
@@ -1338,11 +1248,9 @@ function Fs.private_dir(path: string): (true) | (nil, Failure)
   return true
 end
 
---- The XDG base directory `variable` names in `environment` (the
---- process's own where nil), or `home_default` under `HOME`. A value
---- that is not an absolute path is not one, as the XDG spec says, and
---- is passed over; with neither absolute this is nil and a Failure,
---- naming `what`.
+--- Returns the XDG base directory from `variable` in `environment` (or the process environment if nil), falling back
+--- to `home_default` under `HOME`. Relative paths are ignored per the XDG spec. If neither is absolute, returns nil
+--- and a Failure naming `what`.
 local function xdg_base(environment: {string:string}?, variable: string, home_default: string,
                         what: string): (string) | (nil, Failure)
   local function get(name: string): string
@@ -1362,12 +1270,11 @@ local function xdg_base(environment: {string:string}?, variable: string, home_de
   return base
 end
 
---- The last of `names`, each a path under `base` below the one before.
---- With `opts.make` false it is the name alone. Otherwise `base` is made
---- where missing, and refused where another user owns it (root aside).
---- Each of `names` is made 0700 where missing, and refused where another
---- user owns it or its group or others may write to it. A refusal,
---- or a failure to make one, is nil and a Failure naming the path.
+--- Returns the path to the last entry in `names` under `base`, where each entry is nested below the one before it. If
+--- `opts.make` is false, returns the path without creating or checking anything. Otherwise, creates `base` if missing
+--- and refuses it if another user owns it (except root). Creates each directory in `names` with mode 0700 if missing,
+--- and refuses it if owned by another user or writable by its group or others. Returns nil and a Failure naming the
+--- path on any refusal or creation error.
 local function own_dir(base: string, names: {string}, opts?: Fs.CacheOptions): (string) | (nil, Failure)
   local last = base .. "/" .. assert(names[#names])
   if opts ~= nil and opts.make == false then
@@ -1402,18 +1309,13 @@ local function refused_name(name: string): Failure?
   return nil
 end
 
---- `$XDG_CACHE_HOME/cosmic/<tool>`, or `$HOME/.cache/cosmic/<tool>`
---- when `XDG_CACHE_HOME` is unset, empty or not absolute, created when
---- missing. What a tool keeps there it trusts on later runs, so there
---- is no shared fallback: with neither variable naming an absolute
---- path this is nil and a Failure, as it is when the base directory is
---- owned by another user (root aside), or `cosmic` or `cosmic/<tool>`
---- under it is owned by another user or writable by its group or by
---- others. The two are made 0700 when missing. `opts.environment` is
---- the variables to read, by default the process's own. With
---- `opts.make` false only the name is returned, from the environment
---- alone: nothing is made, looked at or checked, so the directory may
---- not be there. A program's own cache, outside `cosmic/`, is
+--- Returns `$XDG_CACHE_HOME/cosmic/<tool>`, or `$HOME/.cache/cosmic/<tool>` when `XDG_CACHE_HOME` is unset, empty or
+--- not absolute, creating it if missing. Because a tool trusts what it stores there on later runs, there is no shared
+--- fallback. Returns nil and a Failure if neither variable is an absolute path, if the base directory is owned by
+--- another user (except root), or if `cosmic` or `cosmic/<tool>` is owned by another user or writable by its group or
+--- others. Both subdirectories are created with mode 0700 when missing. `opts.environment` overrides the process
+--- environment. When `opts.make` is false, returns only the path from the environment without creating or checking
+--- anything, so the directory may not exist. For a program's own cache outside `cosmic/`, use
 --- [`Fs.program_cache_dir`].
 function Fs.cache_dir(tool: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
   local environment = if opts ~= nil then opts.environment else nil end
@@ -1424,12 +1326,10 @@ function Fs.cache_dir(tool: string, opts?: Fs.CacheOptions): (string) | (nil, Fa
   return own_dir(base, { "cosmic", "cosmic/" .. tool }, opts)
 end
 
---- `$XDG_CACHE_HOME/<name>`, or `$HOME/.cache/<name>`, the cache of the
---- program named `name`, held to what [`Fs.cache_dir`] holds its
---- directories to: made 0700 when missing, and refused where it, or the
---- base (root aside), is another user's, or it is writable by its group
---- or by others.
---- `name` is one directory's name. `opts` are [`Fs.cache_dir`]'s.
+--- Returns `$XDG_CACHE_HOME/<name>`, or `$HOME/.cache/<name>`, for the program `name`. Follows the same rules as
+--- [`Fs.cache_dir`]: creates the directory with mode 0700 if missing, and refuses it if the directory or base (except
+--- root) is owned by another user, or if the directory is writable by its group or others. `name` must be a single
+--- directory name. `opts` matches [`Fs.cache_dir`].
 function Fs.program_cache_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
   local refused = refused_name(name)
   if refused ~= nil then return nil, refused end
@@ -1441,15 +1341,12 @@ function Fs.program_cache_dir(name: string, opts?: Fs.CacheOptions): (string) | 
   return own_dir(base, { name }, opts)
 end
 
---- `$XDG_DATA_HOME/<name>`, or `$HOME/.local/share/<name>` when
---- `XDG_DATA_HOME` is unset, empty or not absolute: where the program
---- named `name` keeps what it keeps (its databases, its credentials).
---- It is made 0700 when missing, and refused, as [`Fs.cache_dir`]
---- refuses its own, where it or the base (root aside) is another user's, or it is
---- writable by its group or by others: nil and a Failure, as with neither
---- variable naming an absolute path. `name` is one directory's name.
---- `opts` are [`Fs.cache_dir`]'s: with `opts.make` false the name
---- alone.
+--- Returns `$XDG_DATA_HOME/<name>`, or `$HOME/.local/share/<name>` when `XDG_DATA_HOME` is unset, empty or not
+--- absolute, for a program's persistent data such as databases and credentials. Creates the directory with mode 0700
+--- when missing. Follows the same checks as [`Fs.cache_dir`]: returns nil and a Failure if neither variable is
+--- absolute, if the directory or base (except root) is owned by another user, or if the directory is writable by its
+--- group or others. `name` must be a single directory name. `opts` matches [`Fs.cache_dir`]; when `opts.make` is
+--- false, returns only the path.
 function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Failure)
   local refused = refused_name(name)
   if refused ~= nil then return nil, refused end
@@ -1473,16 +1370,12 @@ function Fs.remove(path: string): (true) | (nil, Failure)
   return nil, Failure.system(number, path)
 end
 
---- Removes a path and, when it is a directory, everything under it:
---- the `rm -rf` a scratch directory wants ([`Fs.scratch`] makes one).
---- A link is removed, never followed, so nothing outside `path` is
---- touched -- not even by a process that swaps an entry for a link
---- while this walks, which is
---- removed with the rest: the walk is by descriptor, from each directory
---- to its entries. A path that is already gone is not a failure. A
---- directory that cannot be opened, or that something keeps filling,
---- fails the call, with what was removed gone. So does anything more than
---- 1000 levels below `path`, with the errno `ENAMETOOLONG`.
+--- Removes `path` and, if it is a directory, everything under it, like `rm -rf` (used for scratch directories from
+--- [`Fs.scratch`]). Links are removed and never followed, so nothing outside `path` is touched. Because the walk
+--- opens each entry relative to its parent descriptor, a link swapped in concurrently is also removed rather than
+--- followed. A missing path is not a failure. Fails if a directory cannot be opened, if entries keep being added to
+--- it, or if the tree is more than 1000 levels below `path` (with `ENAMETOOLONG`); anything already removed stays
+--- gone.
 function Fs.remove_tree(path: string): (true) | (nil, Failure)
   local removed, _, number = sys.remove_tree(path)
   if not removed then return nil, Failure.system(number, path) end
@@ -1499,8 +1392,7 @@ local function sorted_names(entries: {string:Fs.Kind}): {string}
   return names
 end
 
---- The entries of a directory, sorted, without `.` and `..`: `ls -A`, or
---- `readdir`.
+--- Returns the sorted entry names of `path`, without `.` and `..`, like `ls -A` or `readdir`.
 function Fs.list(path: string): ({string}) | (nil, Failure)
   local entries, _, errno = sys.readdir(path)
   if entries == nil then return nil, Failure.system(errno, path) end
@@ -1573,40 +1465,30 @@ local function walk(root: string, follow: boolean,
   return found
 end
 
---- Every file under a root, as `find root -type f` lists them but
---- relative to `root`: no leading `/` or `./` (`a.txt`, `css/main.css`),
---- so `root .. "/" .. path` names the file. Only a regular file is
---- listed (`-type f`). Unless `opts.follow` ([`Fs.WalkOptions`]), a
---- link is neither listed nor walked into, and nothing is stat'd; with
---- it, the walk lists what `find -L root -type f` lists. The
---- paths are sorted bytewise, whole. `opts.skip` is asked about each
---- entry's relative path, its bare name second, and what the listing
---- says it is third, a [`Fs.Kind`] as [`Fs.stat`]'s `kind` names it
---- (`"file"`, `"dir"`, `"link"`, `"socket"` and so on), and may refuse
---- a whole directory.
+--- Returns every file under `root`, as `find root -type f` lists them, with paths relative to `root`. Paths have no
+--- leading `/` or `./` (`a.txt`, `css/main.css`), so `root .. "/" .. path` names the file. Only regular files
+--- (`-type f`) are listed. Unless `opts.follow` ([`Fs.WalkOptions`]) is set, the walk neither lists nor enters links
+--- and stats nothing. With `opts.follow`, the walk lists what `find -L root -type f` lists. The paths are sorted
+--- bytewise, whole. `opts.skip` receives each entry's relative path, its bare name, and its [`Fs.Kind`] from the
+--- directory listing. The kind matches [`Fs.stat`]'s `kind` (`"file"`, `"dir"`, `"link"`, `"socket"` and so on).
+--- `opts.skip` may refuse a whole directory.
 function Fs.walk(root: string, opts?: Fs.WalkOptions): (mut {string}) | (nil, Failure)
   if opts == nil then return walk(root, false, nil) end
   return walk(root, opts.follow == true, opts.skip)
 end
 
---- A fresh, private directory under `parent`, which must exist; the call
---- also makes a `.scratch-gate` file in `parent`. The directory is removed, with its
---- contents, when the result's `<close>` variable ends its scope. A
---- process that dies first leaves it, and the next call under the same
---- `parent` removes it: a directory is swept only when its owner file
---- can be locked, which no live holder allows, so the directories of
---- other live processes, even in other namespaces or containers sharing
---- `parent`, are never touched. A name the sweep does not recognize, or
---- a directory with no owner file, is left alone. The directory holds
---- one file, `owner`, so work goes in a subdirectory of it. A relative
---- `parent` gives a relative path, which a change of directory before
---- the close would point elsewhere.
+--- Creates a fresh, private directory under `parent`, which must exist, and a `.scratch-gate` file in `parent`. The
+--- directory and its contents are removed when the returned `<close>` variable leaves scope. If a process dies before
+--- closing it, the next call under `parent` removes it. A directory is swept only when its `owner` file can be
+--- locked, which no live holder allows, so live processes (even in other namespaces or containers sharing `parent`)
+--- are never touched. Unrecognized names and directories without an `owner` file are left alone. Because the
+--- directory contains `owner`, put work in a subdirectory of it. A relative `parent` produces a relative path, which
+--- a directory change before close would redirect.
 ---
---- The gate is locked by every call from before its sweep until the new
---- directory's owner is locked, so no sweep sees a directory whose owner
---- is not yet held. It is released before this returns, and the work in
---- the directory runs outside it. Use one `parent` for one kind of
---- scratch directory: calls under it sweep each other's.
+--- Every call locks the gate from before its sweep until the new directory's `owner` file is locked, so no sweep sees
+--- an unheld directory. The gate is released before this function returns, so work in the directory runs without
+--- holding it. Use one `parent` per kind of scratch directory, because calls under the same `parent` sweep each
+--- other's directories.
 function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
   local fd, gate_why, gate_errno = sys.open(parent .. "/.scratch-gate", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
   if fd == nil then return nil, Failure.of_errno(gate_errno, gate_why, parent) end
@@ -1616,9 +1498,8 @@ function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
   local names, list_why = Fs.list(parent)
   if names == nil then return nil, list_why end
   for _, name in ipairs(names) do
-    -- A name not of this form is not this function's to sweep, and one
-    -- with no owner file has nothing to prove its holder dead: each
-    -- removal takes `owner` last ([`remove_owned`]), so none is left so.
+    -- Names that do not match this form do not belong to this function. A directory without an `owner` file cannot
+    -- prove its holder is dead. [`remove_owned`] removes `owner` last, so no scratch directory is left without one.
     if name:match("^%.scratch%.[%w]+$") then
       local path = parent .. "/" .. name
       local owner, _ = sys.open(path .. "/owner", sys.O_RDWR | sys.O_NOFOLLOW)
@@ -1645,16 +1526,15 @@ function Fs.scratch(parent: string): (Fs.Scratch) | (nil, Failure)
   return holding
 end
 
---- A path with no link and no `..` left in it: `realpath`.
+--- Resolves `path` with `realpath`, returning a path with no symbolic links and no `..` components.
 function Fs.absolute(path: string): (string) | (nil, Failure)
   local resolved, _, errno = sys.realpath(path)
   if resolved == nil then return nil, Failure.system(errno, path) end
   return resolved
 end
 
---- Moves a name, replacing the destination if it is there; this corresponds
---- to os.rename, or `mv -T` within one file system. A failure names both:
---- its path is `from`, and its message begins "rename to" and `to`.
+--- Moves `from` to `to`, replacing `to` if it exists, like os.rename or `mv -T` within one file system. A failure
+--- sets its path to `from` and starts its message with "rename to" and `to`.
 function Fs.rename(from: string, to: string): (true) | (nil, Failure)
   local moved, _, number = sys.rename(from, to)
   if not moved then
@@ -1663,11 +1543,9 @@ function Fs.rename(from: string, to: string): (true) | (nil, Failure)
   return true
 end
 
---- Sets a path's permission bits, following a link to its target:
---- `chmod`. `mode` is the bits as an integer (0x1ed for 0755), setuid,
---- setgid and sticky included; one outside 0 to 0xfff raises, since
---- the kernel would silently drop the bits it does not hold.
---- `assert(Fs.stat(path)).mode & 0xfff` reads them back.
+--- Sets `path`'s permission bits with `chmod`, following a symbolic link to its target. `mode` is an integer (0x1ed
+--- for 0755) that includes setuid, setgid and sticky bits. A `mode` outside 0 to 0xfff raises, because the kernel
+--- would silently drop bits it does not hold. `assert(Fs.stat(path)).mode & 0xfff` reads them back.
 function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
   if mode < 0 or mode > 0xfff then
     local shown = if mode > 0 and math.tointeger(mode) ~= nil then string.format("0x%x", mode) else tostring(mode) end
@@ -1692,13 +1570,10 @@ function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   return { fd = fd }
 end
 
---- Opens a file for writing, creating it and emptying it, and returns it
---- as an [`Fs.File`] rather than an io.open file handle: `f:write(data)`
---- writes to it, and `f:close()` or a `<close>` variable closes it.
---- Fs.write is safer when the whole replacement is available.
---- `mode` is the permission bits of a file this call creates, as an
---- integer (0x1a4 for 0644, the default), less the process's umask; an
---- existing file keeps its own.
+--- Opens `path` for writing, creating and emptying it, and returns an [`Fs.File`] rather than an io.open file handle.
+--- Use `f:write(data)` to write, and `f:close()` or a `<close>` variable to close it. Fs.write is safer when the
+--- whole replacement is available. `mode` sets the permission bits of a newly created file as an integer (0x1a4 for
+--- 0644, the default), less the process's umask. An existing file keeps its own permissions.
 function Fs.open_write(path: string, mode?: integer): (Fs.File) | (nil, Failure)
   local flags = sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC
   local fd, why, errno = sys.open(path, flags, mode or 0x1a4)
@@ -1708,17 +1583,15 @@ function Fs.open_write(path: string, mode?: integer): (Fs.File) | (nil, Failure)
   return { fd = fd }
 end
 
---- The [`Fs.File`] of a descriptor this process already holds (one end
---- of a pipe, one a parent passed on), to read or write it with a File's
---- methods. The File owns the descriptor from here: `f:close()` or a
---- `<close>` variable closes it, and `f:release()` gives it back.
+--- Wraps a descriptor this process already holds (such as one end of a pipe or one a parent passed on) in an
+--- [`Fs.File`]. The File owns the descriptor from here: `f:close()` or a `<close>` variable closes it, and
+--- `f:release()` gives it back.
 function Fs.from_fd(fd: integer): Fs.File
   return { fd = fd }
 end
 
---- Reads `count` bytes of a descriptor from the 0-based `offset`, all of
---- them, without moving its offset; a file that ends first is a failure.
---- `what` names the file in a failure: its path.
+--- Reads `count` bytes from `fd` starting at 0-based `offset`, without moving the descriptor's offset. Fails if the
+--- file ends early. `what` names the file in a failure: its path.
 ---
 ---     local file = assert(Fs.open_read(path))
 ---     local magic = assert(Fs.take_at(file.fd, 4, 0, path))
@@ -1731,7 +1604,7 @@ function Fs.take_at(fd: integer, count: integer, offset: integer, what: string):
     local data, _, errno = sys.pread(fd, count - got, offset + got)
     if data == nil then return nil, Failure.system(errno, what) end
     if #data == 0 then return nil, Failure.new("the file ends early", what) end
-    -- One read of all of it is that string, not a copy.
+    -- Avoids copying when one read returns all `count` bytes.
     if got == 0 and #data == count then return data end
     parts[#parts + 1] = data
     got = got + #data
@@ -1749,18 +1622,16 @@ function Fs.symlink(target: string, path: string): (true) | (nil, Failure)
   return true
 end
 
---- The target of a symbolic link.
+--- Returns the target of a symbolic link.
 function Fs.readlink(path: string): (string) | (nil, Failure)
   local target, _, errno = sys.readlink(path)
   if target == nil then return nil, Failure.system(errno, path) end
   return target
 end
 
---- Sets a path's modification time to `seconds` since the epoch and
---- `ns` nanoseconds after them (default 0), the shape a `Stat` reports
---- it in (`st.mtime`, `st.mtime_ns`), leaving its access time as it
---- is, as `touch -h -m -d` does. Changes the link itself, not its
---- target. `ns` outside [0, 1e9) raises.
+--- Sets `path`'s modification time to `seconds` since the epoch plus `ns` nanoseconds (default 0), matching `Stat`
+--- (`st.mtime`, `st.mtime_ns`). Leaves the access time unchanged, like `touch -h -m -d`. Changes a symbolic link
+--- itself, not its target. Raises if `ns` is outside [0, 1e9).
 function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (nil, Failure)
   check_nanoseconds(ns)
   local set, _, number = sys.utimensat(path, nil, nil, seconds, ns)
@@ -1770,13 +1641,11 @@ function Fs.set_mtime(path: string, seconds: integer, ns?: integer): (true) | (n
   return true
 end
 
---- Copies one regular file's bytes, in the kernel where it does that
---- (Linux, between most file systems), else a chunk at a time, so a large
---- file is never held in memory whole.
+--- Copies a regular file's bytes in the kernel where supported (Linux, between most file systems), or in chunks
+--- otherwise. Large files are never held whole in memory.
 local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
-  -- A source swapped for a link, a named pipe or a terminal since its
-  -- lstat is refused rather than followed, waited on for a writer, or
-  -- taken as this process's terminal.
+  -- If `from` was swapped since its lstat, refuse it instead of following a link, blocking on a named pipe, or
+  -- acquiring a terminal.
   local input, _, open_errno = sys.open(from,
     sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK | sys.O_NOCTTY)
   if input == nil then return nil, Failure.system(open_errno, from) end
@@ -1795,12 +1664,10 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
     return nil, Failure.system(create_errno, to)
   end
   local failure: Failure? = nil
-  -- Both descriptors move past what the kernel copied, so the loop after
-  -- goes on from there. It has nothing left to copy where the kernel
-  -- reached the end, copies what the kernel does not (another system or
-  -- file system, a sandbox that refuses the call, a /proc file, which
-  -- says it holds nothing), and meets a failing disk's or a full one's
-  -- error itself.
+  -- Both descriptors advance past what the kernel copied, so the loop below continues from there. If the kernel
+  -- reached the end, the loop copies nothing. Otherwise it copies what the kernel cannot (another system or file
+  -- system, a sandbox that refuses the call, or a /proc file that reports empty) and catches errors from a failing or
+  -- full disk.
   while true do
     local copied, _, _ = sys.copy_file_range(input, output, 1 << 30)
     if copied == nil or copied == 0 then break end
@@ -1826,23 +1693,20 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   return true
 end
 
---- Copies the tree at `from` to a new `to`, as `cp -Rp` does: each
---- regular file's bytes, each directory, and each symbolic link as a
---- link to the same target, never followed. A regular file that has
---- several names in the tree (hard links) is one file in the copy, linked
---- as it was; a symbolic link is copied apart for each name. Every
---- permission bit is kept, the umask not applied, except setuid and
---- setgid, which are dropped. The copy belongs to whoever makes it, but
---- that one made by root (effective user 0) gives each entry the owner
---- and group the source has, where the system lets it: root of a user
---- namespace, or without CAP_CHOWN, keeps the copy as its own. Each access and modification time is
---- kept to the nanosecond, as the source's own `lstat` read it before
---- the copy. `to` must not exist yet. It may lie inside `from`, at any
---- depth: each directory the copy makes is passed over where the walk
---- meets it in `from`, so the copy holds `from` as it was, without
---- itself. An entry that is no file, directory or symbolic link (a
---- device, a socket, a named pipe) stops the copy with its path, and a
---- copy that stops leaves what it made so far in place.
+--- Copies the tree at `from` to a new path `to`, like `cp -Rp`. Regular files, directories and symbolic links are
+--- copied. Symbolic links keep their target and are never followed.
+---
+--- Hard-linked regular files within `from` stay linked as one file in `to`. Each symbolic link is copied separately.
+--- Permission bits are kept without applying the umask, except setuid and setgid are dropped. Access and modification
+--- times are kept to the nanosecond, as read by `lstat` before the copy.
+---
+--- The copy belongs to the current user. When run as root (effective user 0), each entry keeps its source owner and
+--- group if the system allows it. Root in a user namespace or without CAP_CHOWN keeps the copy as its own.
+---
+--- `to` must not exist yet. `to` may lie inside `from` at any depth: the walk skips directories this call creates, so
+--- `to` does not copy itself. Any entry other than a regular file, directory or symbolic link (a device, socket or
+--- named pipe) fails the copy with its path. If the copy fails partway through, it leaves what it made so far in
+--- place.
 function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   local present, _, number = sys.lstat(to)
   if present ~= nil then
@@ -1850,15 +1714,14 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   elseif number ~= sys.ENOENT then
     return nil, Failure.system(number, to)
   end
-  -- The first copy of each file with more than one name, by its source's
-  -- device and inode, which a later name of it links to.
+  -- Maps source device and inode to the first copied path, so hard links can link to it.
   local copied_as: mut {string: string} = {}
   -- Each directory the copy made, by device and inode: a `to` inside
   -- `from` is met again by the walk, and copying it would never end.
   local made_dirs: mut {string: boolean} = {}
   local as_root = sys.geteuid() == 0
-  -- Gives `target` the owner of `st`, as root may; one refused EPERM or
-  -- EINVAL (an id the namespace does not map) gives no later entry one.
+  -- Sets `target`'s owner from `st` when running as root. On EPERM or EINVAL (an unmapped id in a user namespace),
+  -- stops trying to set owners for later entries.
   local function own(target: string, st: sys.Stat): (true) | (nil, Failure)
     if not as_root then return true end
     local owned, _, own_errno = sys.lchown(target, st.uid, st.gid)
@@ -1912,8 +1775,7 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
       end
       local owned, own_why = own(target, st)
       if not owned then return nil, own_why end
-      -- The directory's own mode last, so a read-only one still took
-      -- its entries.
+      -- Sets the directory's mode last, so a read-only directory can still receive its entries.
       local changed, chmod_why = Fs.chmod(target, permissions)
       if not changed then return nil, chmod_why end
     else
@@ -1927,9 +1789,8 @@ function Fs.copy_tree(from: string, to: string): (true) | (nil, Failure)
   return copy(from, to)
 end
 
---- The last component of a path, as basename(1) names it: trailing
---- slashes are ignored, "/" is itself, and "" stays "". Lexical: nothing
---- is read from disk.
+--- Returns the last component of `path`, like basename(1). Trailing slashes are ignored, "/" returns "/", and ""
+--- returns "". Lexical: nothing is read from disk.
 function Fs.basename(path: string): string
   if path == "" then return "" end
   local trimmed = unslashed(path)
@@ -1939,10 +1800,9 @@ function Fs.basename(path: string): string
   return trimmed:sub(at + 1)
 end
 
---- The directory a path names its last component in, as dirname(1)
---- prints it: trailing slashes are ignored, a bare name is in ".", and
---- "/" and a component directly under it are in "/". Lexical: nothing
---- is read from disk, and "a/.." is in "a".
+--- Returns the directory holding `path`'s last component, like dirname(1). Trailing slashes are ignored, a bare name
+--- returns ".", and "/" or a component directly under it returns "/". Lexical: nothing is read from disk, so "a/.."
+--- returns "a".
 function Fs.dirname(path: string): string
   local trimmed = unslashed(path)
   if trimmed == "" then
@@ -1956,11 +1816,9 @@ function Fs.dirname(path: string): string
   return directory
 end
 
---- Whether `path` is `directory` or lies under it, comparing the text
---- component by component: "a/bc" is not within "a/b". Trailing slashes
---- on either are ignored. Lexical, so both should be written the same
---- way (absolute, or relative to one place, with no "." or ".."); an
---- empty directory holds nothing.
+--- Returns whether `path` is `directory` or lies under it, comparing component by component ("a/bc" is not within
+--- "a/b"). Trailing slashes on either are ignored. This check is lexical, so both must use the same form (absolute,
+--- or relative to the same place, with no "." or ".."). An empty `directory` holds nothing.
 function Fs.within(path: string, directory: string): boolean
   if directory == "" then return false end
   local base = unslashed(directory)
@@ -1968,9 +1826,8 @@ function Fs.within(path: string, directory: string): boolean
   return unslashed(path) == base or path:sub(1, #base + 1) == base .. "/"
 end
 
---- `path` relative to `directory`, lexically: "." when they are the same,
---- the rest after the directory's "/" when `path` is within it, and nil
---- and a Failure, with errno 0, when it is not.
+--- Returns `path` relative to `directory`, lexically. Returns "." when they are the same, the remainder after
+--- `directory`'s "/" when `path` is within it, or nil and a Failure (with errno 0) when it is not.
 function Fs.relative(path: string, directory: string): (string) | (nil, Failure)
   if not Fs.within(path, directory) then
     return nil, Failure.new("not within " .. directory, path)

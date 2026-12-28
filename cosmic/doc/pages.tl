@@ -1,4 +1,5 @@
---- The page of an entry: its heading, its type's source, the members it lists and those it inherits of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Page rendering for [`cosmic.doc`]: an entry's heading, its type's source, and its own and inherited members. Use
+--- [`cosmic.doc`] directly; this module is separate only to keep [`cosmic.doc`] smaller.
 
 local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -65,9 +66,8 @@ local function member_line(member: Entry, limit?: integer): string
   return member.signature .. (if note ~= "" then " -- " .. note else "" end)
 end
 
---- Whether a module's page names call `a` rather than `b` as the way
---- to a member's own page: one with an example over one without, then
---- the more used.
+--- Returns true if a module page prefers call `a` over `b` when pointing to a member page: one with an example beats
+--- one without, then the more used wins.
 local function points_better(a: Entry, b: Entry): boolean
   if (a.examples > 0) ~= (b.examples > 0) then
     return a.examples > 0
@@ -75,10 +75,8 @@ local function points_better(a: Entry, b: Entry): boolean
   return a.uses > b.uses
 end
 
---- The first row `sql` finds in any of `view`'s databases: the databases
---- are read whole, whatever they are public for, because a name a public
---- page hands out (an alias, a base) stands for the record it points at
---- even when that record is not itself a public symbol.
+--- Returns the first row `sql` finds in any database of `view`. Each database is read whole, even for non-public
+--- rows, because a public alias or base can point to a record that is not itself a public symbol.
 local function first_declared(view: View, sql: string,
                               args: {Sqlite.Value}): (Entry | false) | (nil, Failure)
   for _, db in ipairs(view.databases) do
@@ -98,10 +96,9 @@ local function first_declared(view: View, sql: string,
   return false
 end
 
---- The fields, methods, metamethods, values and types declared directly
---- under `target`, as its own module documents them, less any
---- named `_...` that is no metamethod: what a type alias or a base record
---- hands to its users.
+--- Returns the fields, methods, metamethods, values and types declared directly under `target` in its own module,
+--- excluding any `_...` name that is not a metamethod. These are the members a type alias or base record hands to its
+--- users.
 local function members_under(view: View, target: Entry): ({Entry}) | (nil, Failure)
   local out: mut {Entry} = {}
   for _, db in ipairs(view.databases) do
@@ -188,8 +185,8 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
 end
 local type_source = Pages.type_source
 
---- A call as a line of a list names it: its name and signature, `Fs.read(path: string): string`, and a field typed by a
---- name for a function type as it is declared, `Top.handle: Handler`.
+--- Formats a call for a list line as its name and signature (`Fs.read(path: string): string`). A field whose type is
+--- a named function type is formatted as declared (`Top.handle: Handler`).
 function Pages.call_line(item: Entry): string
   local line = shape(item):gsub("^function ", "")
   if item.kind ~= "field" or line ~= "field " .. item.source_symbol then return line end
@@ -198,15 +195,17 @@ function Pages.call_line(item: Entry): string
 end
 local call_line = Pages.call_line
 
---- Whether `item` is a field that is called ([`alias_members.is_call`]); nil and why when a database cannot be read.
+--- Returns whether `item` is a field that is called ([`alias_members.is_call`]), or nil and a failure if a database
+--- cannot be read.
 function Pages.is_call_field(view: View, item: Entry): (boolean) | (nil, Failure)
   return alias_members.is_call(type_source(view), item)
 end
 local is_call_field = Pages.is_call_field
 
---- Whether `item` is a field a reader calls: one its module hands out itself ([`Shape.into`], [`sys.read`]), or a method of a
---- record (its first parameter is the record: `Stream.Reader.read(Reader, ...)`). A function a record only holds, for the
---- module to call ([`Http.Options.dial`]), is none. Nil and why when a database cannot be read.
+--- Returns whether `item` is a field a reader calls: one its module exports directly ([`Shape.into`], [`sys.read`]),
+--- or a record method whose first parameter is the record (`Stream.Reader.read(Reader, ...)`). A function a record
+--- holds for the module to call ([`Http.Options.dial`]) returns false. Returns nil and a failure if a database cannot
+--- be read.
 function Pages.is_offered(view: View, item: Entry): (boolean) | (nil, Failure)
   if item.kind ~= "field" then return false end
   local handed, trouble = used_as(view, item)
@@ -221,10 +220,10 @@ function Pages.is_offered(view: View, item: Entry): (boolean) | (nil, Failure)
   return is_call_field(view, item)
 end
 
---- How the page of `short`, or of an alias of it, writes the parameters of its method `member` after the method's
---- name, the value it is called on left out: `<T>(sql: string): T` of `function map<T>(self, sql: string): T` or of
---- `map: function<T>(Handle, sql: string): T`, whose first parameter may have a name and type arguments
---- (`take: function(self: Holds<T>): T`). Nil for a member that is no method.
+--- Returns the parameter and return tail of method `member` on `short` (or an alias of it), omitting the receiver.
+--- For `function map<T>(self, sql: string): T` or `map: function<T>(Handle, sql: string): T`, this returns
+--- `<T>(sql: string): T`. The receiver parameter may have a name and type arguments
+--- (`take: function(self: Holds<T>): T`). Returns nil if `member` is not a method.
 local function method_tail(member: Entry, short: string): string?
   local generic, tail = member.signature:match("^function [%w_]+([^(]*)%(self%f[^%w_](.*)$")
   if generic == nil then
@@ -239,12 +238,10 @@ local function method_tail(member: Entry, short: string): string?
   return generic .. "(" .. (if tail:sub(1, 2) == ", " then tail:sub(3) else tail end)
 end
 
---- What a declaration that stands for another type adds to its page:
---- the target's fields (or values), its methods and metamethods, and the
---- types nested in it, each with its documentation. [`Sqlite.Handle`] and [`Child.Options`] are aliases, so
---- they list what their target does; [`Http.GetOptions`] extends one, so it
---- lists what it inherits after its own. Empty for a declaration that
---- stands for nothing.
+--- Returns the lines that a declaration referencing another type adds to its page: the target's fields (or values),
+--- methods, metamethods, and nested types, each with its documentation. Aliases like [`Sqlite.Handle`] and
+--- [`Child.Options`] list their target's members. A type that extends another, like [`Http.GetOptions`], lists
+--- inherited members after its own. Returns an empty list if the declaration does not reference another type.
 local function inherited_lines(view: View, entry: Entry): ({string}) | (nil, Failure)
   local lines: mut {string} = {}
   local references: {string} = {}
@@ -295,7 +292,7 @@ local function inherited_lines(view: View, entry: Entry): ({string}) | (nil, Fai
           end
         end
       end
-      -- An earlier type's member stands for one of its name in a later, as in [`alias_members.named`].
+      -- A member from an earlier type shadows one with the same name in a later type, as in [`alias_members.named`].
       for _, name in ipairs(taken) do
         own[name] = true
       end
@@ -318,7 +315,7 @@ local function inherited_lines(view: View, entry: Entry): ({string}) | (nil, Fai
   return lines
 end
 
---- How long the notes of a compact page run, longest first: each page takes the longest that keeps it in its size.
+--- Note length limits for a compact page, longest first. Each page uses the longest limit that fits within its size.
 local COMPACT_NOTES <const>: {integer} = { NOTE_LIMIT, 70, 45, 0 }
 
 -- [`Doc.compact`] of a module's entry: false for a module that lists no call.
@@ -343,8 +340,9 @@ function Pages.compact(view: View, entry: Entry, most: integer): (string | false
       named[item.source_symbol] = true
     end
   end
-  -- The module's own record hands out the rest: a call `declared_in` leaves out (a generic one, or any of a record
-  -- the module returns a value of, as cosmic.shape does), and a type declared at the module's top (`type File = File`).
+  -- The module's own record provides the rest: calls that `declared_in` omits (generic functions, or fields on a
+  -- record returned as a value, as cosmic.shape does) and types declared at the top of the module
+  -- (`type File = File`).
   for _, member in ipairs(members) do
     local name = member.source_symbol
     local handed, handed_trouble = used_as(view, member)
@@ -386,7 +384,8 @@ function Pages.compact(view: View, entry: Entry, most: integer): (string | false
   return head .. "\n" .. table.concat(names, ", ") .. tail
 end
 
---- How many places use `entry` and link to it, in words; "" for none. A use of a module is a `require` of it.
+--- Returns a phrase stating how many places use `entry` and link to it, or "" if neither. A use of a module is a
+--- `require` of it.
 local function referred(entry: Entry): string
   local linked = "linked from " .. String.counted(entry.links, "place")
   if entry.uses == 0 then return if entry.links > 0 then linked else "" end end
@@ -448,14 +447,12 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
       end
     end
   end
-  -- A module's signatures come right after its opening paragraph, ahead
-  -- of the long prose: a reader scanning for a call wants the shapes
-  -- first, and the prose that follows explains their shared contract.
+  -- A module's signatures go right after its opening paragraph, ahead of the long prose. A reader scanning for a call
+  -- sees the shapes first, and the prose after explains their shared contract.
   local index: mut {string} = {}
-  -- The call a module's page ends by naming, as the way to see any
-  -- member's own page: the most used of those with an example, else
-  -- the most used. None where the module lists no call, whose first
-  -- declaration may be its own record, which stands for the module.
+  -- The call named at the end of a module page as an example of how to view a member page: the most used call with an
+  -- example, or else the most used call. Nil when the module lists no calls, since its first declaration may be its
+  -- own record.
   local pointed: string?
   if entry.symbol == "" then
     local declared, declared_trouble = across(view,
@@ -489,8 +486,8 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
     for _, item in ipairs(declared) do
       listed_symbols[item.symbol] = true
     end
-    -- The module's own record, then its functions, then what is declared inside it (records, enums, values): an output
-    -- cut to its start keeps the calls, which a reader (or an agent) wants first, and the records they take follow.
+    -- Order: the module's own record, then its functions, then nested declarations (records, enums, values).
+    -- Truncating the output keeps the calls that a reader or agent wants first, followed by the records they take.
     local ordered: mut {Entry} = {}
     local function nested(item: Entry): boolean
       return not is_call(item) and item.source_symbol:find(".", 1, true) ~= nil
@@ -516,9 +513,8 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
     end
     pointed = if best ~= nil then best.source_symbol else nil end
   end
-  -- The listing goes after the first paragraph, or, when that ends in
-  -- a colon, after the run of indented or fenced blocks it introduces
-  -- (an example), or else the next block, so the two stay together.
+  -- Place the listing after the first paragraph. If that paragraph ends with a colon, place it after the indented or
+  -- fenced blocks it introduces, or else after the next block, so the introduction and its example stay together.
   local text_lines: mut {string} = {}
   for line in String.lines(link_text.unlinked(entry.text)) do
     text_lines[#text_lines + 1] = line
@@ -589,8 +585,8 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
   for _, line in ipairs(inherited) do
     lines[#lines + 1] = line
   end
-  -- What a command's help says is data ([`cosmic.doc.types.Command`]), not prose: shown under its field in the order its help
-  -- shows it, and searched by `by_help` in [`cosmic.doc.resolve`].
+  -- A command's help is data ([`cosmic.doc.types.Command`]), not prose. It is shown under its field in the order the
+  -- help uses, and searched by `by_help` in [`cosmic.doc.resolve`].
   local command = command_of(view, entry)
   if command ~= nil then
     local usage, about, options, examples = command.usage, command.about, command.options, command.examples
@@ -630,8 +626,8 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
   if entry.symbol ~= "" then
     local said = referred(entry)
     if said ~= "" then
-      -- A member of the record the module's value is typed as is asked
-      -- for by the module's name, which no other module's shares.
+      -- A member of the record that the module's value is typed as is queried with the module's name, which no other
+      -- module shares.
       local used, used_trouble = used_as(view, entry)
       if used == nil then
         return nil, used_trouble

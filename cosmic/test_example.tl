@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.test`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.test`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test. See doc/design.md's `examples` table.
 
 local Env = require("cosmic.env")
 local Stream = require("cosmic.stream")
@@ -20,16 +19,13 @@ function Example.needs()
   print(user ~= nil)
 end
 
---- A file of the directory above the project root is read at the path
---- `parent` returns, for a file the policy grants as
---- `{ path = "/parent/<file>", letters = "r" }`. It raises for one the
---- module never declared.
+--- `parent` returns the path to a file in the directory above the project root, when the policy grants
+--- `{ path = "/parent/<file>", letters = "r" }`. It raises for a file the module did not declare.
 function Example.parent()
   Test.raises(function() Test.parent("bin/zig") end)
 end
 
---- A call that must raise is checked in one statement, and the message
---- it raised comes back for what more the test checks of it.
+--- Checks in one statement that a call raises, and returns the raised message for further checks.
 function Example.raises()
   local why = Test.raises(function() error("no such file: x", 0) end, "no such file")
   print(why) -- no such file: x

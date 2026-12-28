@@ -33,9 +33,8 @@ function Example.pread()
   clean(dir, path)
 end
 
---- [`sys.copy_file_range`] copies between two open files with no
---- read into this program, and moves both offsets; a system without the
---- call answers ENOSYS. [`cosmic.fs`]'s `copy_tree` copies with it.
+--- [`sys.copy_file_range`] copies between two open files without reading into this program, and moves both offsets. A
+--- system without the call returns ENOSYS. [`cosmic.fs`]'s `copy_tree` uses it.
 function Example.copy_file_range()
   local dir, path = scratch()
   local from = assert(sys.open(path, sys.O_RDONLY))

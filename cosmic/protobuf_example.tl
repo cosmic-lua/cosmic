@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.protobuf`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.protobuf`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Codec = require("cosmic.codec")
 local Protobuf = require("cosmic.protobuf")
@@ -16,8 +15,8 @@ function Example.writer()
   assert(Codec.hex(bytes:sub(1, 8)) == "0a03416461109601")
 end
 
---- Reading says what each field is, since the bytes do not: the same method names, by the same numbers. A field
---- that is not there is nil, which is where a caller puts the default its `.proto` file gives.
+--- Decoding specifies each field's type using the same method names and field numbers, because the wire bytes do not
+--- carry types. An absent field returns nil, so the caller can supply the default from its `.proto` file.
 function Example.decode()
   local bytes = assert(Protobuf.writer():string(1, "Ada"):int(2, 150):string(3, "ada@example.com"):encode())
   local person = assert(Protobuf.decode(bytes))
@@ -43,8 +42,8 @@ function Example.embedded()
   assert(at:sint(1) == -3 and at:sint(2) == 4 and #samples == 3 and samples[3] == 2.5)
 end
 
---- A message with no field of the number has an empty message there, so a chain of `message` reads needs one
---- test, at the value.
+--- Reading an absent message field returns an empty message, so a chain of `message` calls only needs to check the
+--- final value.
 function Example.absent_message()
   local read = assert(Protobuf.decode(""))
   local inner = assert(read:message(5))
@@ -61,8 +60,8 @@ function Example.unsigned()
   assert(all_ones == -1 and math.ult(1, all_ones) and math.ult(top_bit, all_ones))
 end
 
---- Every field of a message is listed, the ones the reader has no name for too, so a program that changes one
---- field passes the rest on: here field 2 is dropped and what is left is written as it was read.
+--- A message lists every field, including unknown ones, so a program can change one field and pass the rest through.
+--- Here field 2 is dropped and the remaining fields are written back unchanged.
 function Example.fields()
   local names: {integer: string} = {
     [Protobuf.VARINT] = "varint",
@@ -81,7 +80,7 @@ function Example.fields()
   assert(read:int(1) == 7 and not read:has(2) and read:double(3) == 0.5 and read:fixed32(9) == 1)
 end
 
---- A field made by hand: the wire type says which of an integer and bytes its value is.
+--- A field built by hand: the wire type determines whether its value is an integer or bytes.
 function Example.encode()
   local bytes = assert(Protobuf.encode({
     { number = 1, wire = Protobuf.VARINT, value = 150 },
@@ -94,17 +93,17 @@ function Example.encode()
   assert(refused == nil and why.message ~= "")
 end
 
---- Bytes that are no message are a failure to handle, never a raise: here the last field says it holds five
---- bytes and two follow.
+--- Invalid bytes return nil and a Failure rather than raising. Here the last field claims five bytes, but only two
+--- follow.
 function Example.decode_refuses()
   local message, why = Protobuf.decode("\x08\x01\x12\x05ab")
   print(why)
   assert(message == nil and tostring(why) == "protobuf: byte 3: the length of field 2 passes the end of the bytes")
 end
 
---- Bytes from a peer are held to bounds: how many fields a message may hold and how deep messages may nest.
---- Past either, decoding returns nil and why. A reader that walks whatever it is sent, as this one follows
---- field 1 down, is stopped by the depth and not by its stack.
+--- Decoding enforces limits on field count and nesting depth for untrusted input, returning nil and a Failure when
+--- either is exceeded. A recursive reader, like the one below following field 1, stops at the depth limit rather than
+--- overflowing the stack.
 function Example.bounds()
   print(Protobuf.default_fields, Protobuf.default_depth)
   local flood = ("\x08\x01"):rep(1000)
@@ -132,9 +131,9 @@ function Example.bounds()
   assert(depth == 10 and stopped == "protobuf: field 1 nests deeper than 10 messages")
 end
 
---- A stream of messages has each behind its length as a varint. The reader takes whole messages from what has
---- arrived so far and keeps the rest: a length or a message the bytes end inside waits for more. The length is
---- the peer's word, any 64 bits, so it is held to a limit before anything waits for that many bytes.
+--- A length-delimited stream prefixes each message with its byte length as a varint. The reader extracts complete
+--- messages from the buffer and keeps any partial length or message until more bytes arrive. Because the length comes
+--- from the peer and can be any 64-bit value, check it against a limit before waiting for that many bytes.
 function Example.stream()
   local limit = 1 << 20
   local sent = ""
@@ -150,7 +149,8 @@ function Example.stream()
     buffered = buffered .. sent:sub(start, start + 3)
     while true do
       local length = Protobuf.decode_varint(buffered)
-      -- A varint is 10 bytes at most, so a failure with 10 or more to read is no wait for the rest of one.
+      -- A varint is at most 10 bytes, so failing with 10 or more bytes buffered means invalid data, not an incomplete
+      -- varint.
       if length == nil then
         assert(#buffered < 10, "the stream is not framed")
         break
@@ -168,9 +168,9 @@ function Example.stream()
   assert(#ids == 3 and ids[3] == 300 and buffered == "")
 end
 
---- A message from a peer whose schema is not at hand is shown by what its fields look like, to find what is in
---- it. Text is quoted, an embedded message is braced, and a fixed field that looks like a number is one. With
---- `indent` it is a line a field, as `protoc --decode_raw` prints it.
+--- Inspects a message without its schema by formatting each field according to how it looks. Text is quoted, embedded
+--- messages use braces, and fixed fields that look like numbers are shown as numbers. With `indent`, each field
+--- appears on its own line, like `protoc --decode_raw`.
 function Example.describe()
   local point = Protobuf.writer():int(1, 3):double(2, 0.25)
   local bytes = assert(Protobuf.writer():string(1, "probe"):message(2, point):bytes(3, "\0\1"):encode())

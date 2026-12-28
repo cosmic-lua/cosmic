@@ -1,34 +1,26 @@
---- CBOR, the Concise Binary Object Representation (RFC 8949): the binary
---- format WebAuthn, COSE and CTAP speak. [`Cbor.decode`] reads bytes into
---- an [`Cbor.Item`] tree and [`Cbor.encode`] writes one back.
+--- CBOR, the Concise Binary Object Representation (RFC 8949), is the binary format that WebAuthn, COSE and CTAP use.
+--- [`Cbor.decode`] reads bytes into a [`Cbor.Item`] tree and [`Cbor.encode`] writes one back.
 ---
 ---     local item = assert(Cbor.decode("\xa2\x01\x02\x63key\x44\x01\x02\x03\x04"))
 ---     assert(Cbor.get(item, 1)!.integer == 2)
 ---     assert(Cbor.get(item, "key")!.bytes == "\1\2\3\4")
 ---     assert(Cbor.encode(item) == "\xa2\x01\x02\x63key\x44\x01\x02\x03\x04")
 ---
---- An item says its kind, as CBOR has it, and holds its value in the
---- field of that kind: a byte string and a text string are both Lua
---- strings in `bytes`, told apart by `kind`. An integer of the 64-bit
---- signed range is an "integer"; one past it, which CBOR's 64-bit heads
---- can spell, is a "big", its magnitude in `bytes`. A tag number of 2^63
---- or more, which no registered tag has, is refused, and every NaN is
---- written as the one quiet NaN, `f97e00`, its payload not kept.
+--- An item carries its CBOR `kind` and holds its value in the matching field. Both byte strings and text strings are
+--- Lua strings in `bytes`, distinguished by `kind`. An integer in the 64-bit signed range has kind "integer". One
+--- outside that range, which CBOR's 64-bit heads can represent, has kind "big", with its magnitude in `bytes`. A tag
+--- number of 2^63 or more (which no registered tag has) is refused. Every NaN is written as the quiet NaN `f97e00`,
+--- without its payload.
 ---
---- Decoding takes bytes from anyone: what is not CBOR, or nests past
---- `max_depth`, returns nil and a reason, and nothing raises but a
---- failure to allocate. Each item is a Lua table, a hundred bytes or
---- more, so bound the length of what is decoded where memory counts. A map that
---- holds a key twice is refused, as RFC 8949 section 5.6 lets a decoder
---- do, so a reader of one key cannot be shown a value another reader
---- does not see. A length longer than the bytes left is refused before
---- anything is made of it.
+--- Decoding accepts untrusted bytes. Invalid CBOR or nesting past `max_depth` returns nil and a reason; only an
+--- allocation failure raises. Each item is a Lua table of a hundred bytes or more, so bound the input length where
+--- memory counts. A map with a duplicate key is refused (as RFC 8949 section 5.6 allows), so two readers cannot see
+--- different values for the same key. A length longer than the remaining bytes is refused before anything is made of
+--- it.
 ---
---- Encoding writes the preferred serialization (section 4.1): each head
---- as short as it can be, definite lengths, and each float in the
---- shortest of half, single and double that holds it exactly.
---- `sort = true` also sorts each map's keys by their encoded bytes, which
---- with the rest is section 4.2.1's core deterministic encoding.
+--- Encoding writes the preferred serialization (section 4.1): shortest heads, definite lengths, and each float in the
+--- shortest of half, single and double that holds it exactly. `sort = true` also sorts each map's keys by their
+--- encoded bytes, which with the rest is section 4.2.1's core deterministic encoding.
 --- @public
 --- @computes
 
@@ -40,9 +32,8 @@ local record Cbor
   enum Kind
     --- An integer of the 64-bit signed range: `integer`.
     "integer"
-    --- An integer past it: the magnitude, big-endian, in `bytes`, and
-    --- `negative`. A negative one is -1 less the magnitude, as CBOR's
-    --- major type 1 has it.
+    --- An integer past it: the big-endian magnitude in `bytes`, and `negative`. A negative integer has value -1 minus
+    --- the magnitude, as in CBOR major type 1.
     "big"
     --- A byte string: `bytes`.
     "bytes"
@@ -63,7 +54,7 @@ local record Cbor
 
   --- One CBOR data item.
   record Item
-    --- What sort of item it is, which says which fields below it has.
+    --- The item's kind, which determines which fields below are set.
     kind: Kind
     --- An "integer"'s value.
     integer?: integer
@@ -121,7 +112,7 @@ local DEFAULT_DEPTH <const> = 64
 --- holds about 200000.
 local MAX_DEPTH <const> = 1000
 
---- A head of `major` with the argument `n`, as short as it can be.
+--- Returns a head of `major` with argument `n` in the shortest encoding.
 local function head(major: integer, n: integer): string
   local m = major << 5
   if n < 24 then
@@ -134,14 +125,13 @@ local function head(major: integer, n: integer): string
   return string.pack(">Bi8", m | 27, n)
 end
 
---- The bytes of the integer `n`.
+--- Returns the encoded bytes of the integer `n`.
 local function whole(n: integer): string
   if n >= 0 then return head(0, n) end
   return head(1, -1 - n)
 end
 
---- The bytes of the float `x`, in the shortest width that holds it
---- exactly.
+--- Returns the encoded bytes of the float `x` in the shortest width that holds it exactly.
 local function float(x: number): string
   local double = string.pack(">d", x)
   local bits = (string.unpack(">i8", double))
@@ -257,7 +247,7 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string}, spelled_
   end
 end
 
---- The bytes of `item` as one string.
+--- Returns the encoded bytes of `item` as one string.
 local function spell(item: Cbor.Item, sort: boolean, spelled_keys?: {Item: string}): string
   local out: mut {string} = {}
   write(item, sort, out, spelled_keys)
@@ -273,11 +263,9 @@ local function stop(why: string): never
   error("cbor: " .. why, 0)
 end
 
---- Reads the argument of a head whose additional information is `ai` and
---- whose next byte is at `at`. The first result is where what follows the
---- argument starts. The second is the argument, nil for an indefinite
---- length (31) and for a 64-bit one past the signed range. The third is
---- that last one's 8 bytes, and "" for any other.
+--- Reads the argument of a head with additional information `ai` starting at `at`. Returns the index after the
+--- argument, the argument itself (nil for indefinite length 31 or a 64-bit value past the signed range), and the 8
+--- raw bytes for that 64-bit case (or "" otherwise).
 local function argument(text: string, at: integer, ai: integer): integer, integer?, string
   if ai < 24 then return at, ai, "" end
   if ai == 24 then
@@ -296,9 +284,8 @@ local function argument(text: string, at: integer, ai: integer): integer, intege
   return after, n, ""
 end
 
---- Where what a length measures starts, and the length, nil for an
---- indefinite one. Each thing counted takes `least` bytes or more, so a length
---- past the bytes left is a lie, and stops before anything is made of it.
+--- Reads a length at `at` and returns the index where its payload starts and the length (nil for indefinite). Each
+--- counted element takes at least `least` bytes, so a length past the remaining bytes stops decoding immediately.
 local function length(text: string, at: integer, ai: integer, least: integer): integer, integer?
   local after, n, big = argument(text, at, ai)
   if big ~= "" or (n ~= nil and n > (#text - after + 1) // least) then
@@ -307,7 +294,7 @@ local function length(text: string, at: integer, ai: integer, least: integer): i
   return after, n
 end
 
---- A float of the 16 bits `h` (IEEE 754 half precision).
+--- Returns the float for the 16-bit IEEE 754 half-precision value `h`.
 local function half(h: integer): number
   local exp = (h >> 10) & 0x1f
   local mant = h & 0x3ff
@@ -323,8 +310,8 @@ local function half(h: integer): number
   return value
 end
 
---- The chunks from `at` of an indefinite-length string of `major`,
---- joined, and where the bytes after its break start.
+--- Reads an indefinite-length string of `major` from `at`. Returns the joined chunks and the index after its break
+--- byte.
 local function chunks(text: string, at: integer, major: integer): string, integer
   local parts: mut {string} = {}
   while true do
@@ -342,15 +329,14 @@ local function chunks(text: string, at: integer, major: integer): string, intege
   end
 end
 
---- Whether the head `b` starts an array, a map or a tag, which hold other items.
+--- Returns whether the head `b` starts an array, a map or a tag.
 local function holds_items(b: integer): boolean
   return b >= 0x80 and b < 0xe0
 end
 
---- The item of `text` from `at`, inside `depth - 1` others, and where the
---- bytes after it start. Inside a map key, `spelled_keys` takes the bytes
---- of each key of a map there: the outer key is spelled with them, so that
---- keys inside keys are not each spelled again at every level.
+--- Returns the item in `text` starting at `at` (inside `depth - 1` outer items) and the index where the bytes after
+--- it start. Inside a map key, `spelled_keys` records the bytes of each key in a nested map. The outer key uses them
+--- so nested keys are not spelled again at every level.
 local function read(text: string, at: integer, depth: integer, max_depth: integer,
                     spelled_keys?: mut {Item: string}): Item, integer
   local b = text:byte(at)
@@ -395,11 +381,10 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
   elseif major == 5 then
     local next_at, n = length(text, at, ai, 2)
     local entries: mut {Cbor.Entry} = {}
-    -- The keys met: a text key as its value, any other as the bytes it is
-    -- written back as, so that one key spelled two ways (a longer head, an
-    -- indefinite string) is still one key. An integer key is not its own
-    -- table key: Lua hashes integers with no seed, so chosen ones would all
-    -- fall in one chain and make a map take quadratic time.
+    -- Seen keys: text keys use their string, and all other keys use their canonical encoded bytes so equivalent
+    -- encodings (such as a longer head or an indefinite string) match. Integer keys are not used directly as Lua
+    -- table keys because Lua hashes integers without a seed, which would allow chosen keys to collide into quadratic
+    -- time.
     local texts: mut {string: boolean} = {}
     local spelled: mut {string: boolean} = {}
     while #entries ~= n do
@@ -453,9 +438,9 @@ local function read(text: string, at: integer, depth: integer, max_depth: intege
   return { kind = "float", number = x }, after
 end
 
---- The first item of `text` from byte `at` (1, and no less), and where
---- the bytes after it start; nil and a [`Failure`] for bytes that do
---- not start with an item. Raises on a `max_depth` out of its range.
+--- Returns the first item of `text` starting at byte `at` (default 1, at least 1) and the index where the following
+--- bytes start. Returns nil and a [`Failure`] if the bytes do not start with a valid item. Raises if `max_depth` is
+--- out of range.
 ---
 ---     local first = assert(Cbor.decode_first("\x01\x02"))
 ---     assert(first.item.integer == 1 and first.next == 2)
@@ -475,8 +460,7 @@ function Cbor.decode_first(text: Codec.Bytes, at?: integer, opts?: Cbor.DecodeOp
   return nil, Failure.new("cbor: " .. stopped)
 end
 
---- The one item `text` holds; nil and a [`Failure`] for bytes that are
---- not exactly one item.
+--- Returns the single CBOR item in `text`. Returns nil and a [`Failure`] if `text` is not exactly one item.
 ---
 ---     local item = assert(Cbor.decode("\x83\x01\x02\x03"))
 ---     assert(#item.items! == 3)
@@ -489,8 +473,7 @@ function Cbor.decode(text: Codec.Bytes, opts?: Cbor.DecodeOptions): (Cbor.Item) 
   return first.item
 end
 
---- The value of `map` at `key`, an integer or a text key; nil where
---- `map` is no map or holds no such key.
+--- Returns the value of `map` for the integer or text `key`, or nil if `map` is not a map or has no such key.
 ---
 ---     local alg = Cbor.get(cose_key, 3)
 function Cbor.get(map: Cbor.Item, key: integer | string): Cbor.Item?
@@ -506,28 +489,28 @@ function Cbor.get(map: Cbor.Item, key: integer | string): Cbor.Item?
   return nil
 end
 
---- An integer item.
+--- Returns an integer item.
 function Cbor.integer(n: integer): Cbor.Item
   return { kind = "integer", integer = n }
 end
 
---- A byte string item.
+--- Returns a byte string item.
 function Cbor.bytes(s: Codec.Bytes): Cbor.Item
   return { kind = "bytes", bytes = s }
 end
 
---- A text string item. Raises on text that is not UTF-8.
+--- Returns a text string item. Raises if `s` is not valid UTF-8.
 function Cbor.text(s: string): Cbor.Item
   if utf8.len(s) == nil then error("cbor: text is not UTF-8", 2) end
   return { kind = "text", bytes = s }
 end
 
---- An array item.
+--- Returns an array item.
 function Cbor.array(items: {Cbor.Item}): Cbor.Item
   return { kind = "array", items = items }
 end
 
---- A map item of `entries`, each a key and its value, in order.
+--- Returns a map item of `entries`, each a key and its value, in order.
 ---
 ---     local key = Cbor.map({ { Cbor.integer(1), Cbor.integer(2) } })
 function Cbor.map(entries: {{Cbor.Item}}): Cbor.Item
@@ -538,21 +521,19 @@ function Cbor.map(entries: {{Cbor.Item}}): Cbor.Item
   return { kind = "map", entries = out }
 end
 
---- A float item.
+--- Returns a float item.
 function Cbor.float(x: number): Cbor.Item
   return { kind = "float", number = x }
 end
 
---- `true` or `false`.
+--- Returns a boolean item (`true` or `false`).
 function Cbor.boolean(b: boolean): Cbor.Item
   return { kind = "simple", simple = if b then 21 else 20 end }
 end
 
---- The CBOR bytes of `item`, in the preferred serialization; with
---- `opts.sort`, each map's keys sorted, the core deterministic encoding.
---- Raises on an item that is not whole (a kind whose field is missing),
---- and on one CBOR cannot write: a "big" past 64 bits, a negative tag,
---- or a simple value below 0, from 24 to 31, or past 255.
+--- Returns the CBOR bytes of `item` in preferred serialization. With `opts.sort`, map keys are sorted for core
+--- deterministic encoding. Raises if `item` is missing a required field for its kind, or holds a value CBOR cannot
+--- encode: a "big" past 64 bits, a negative tag, or a simple value below 0, from 24 to 31, or past 255.
 ---
 ---     assert(Cbor.encode(Cbor.array({ Cbor.integer(1), Cbor.text("a") })) == "\x82\x01\x61a")
 function Cbor.encode(item: Cbor.Item, opts?: Cbor.EncodeOptions): Codec.Bytes

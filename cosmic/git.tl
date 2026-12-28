@@ -1,8 +1,6 @@
---- A git repository read and written in place, with no `git` program
---- and no libgit2: the object store (loose objects and packs, deltas
---- resolved), refs (loose and packed), the index, and the write side:
---- files staged and committed, branches made, merged and rebased, and
---- linked worktrees.
+--- Reads and writes a git repository in place, with no `git` program and no libgit2. Covers the object store (loose
+--- objects and packs, with deltas resolved), loose and packed refs, and the index. On the write side, it stages and
+--- commits files, makes, merges and rebases branches, and handles linked worktrees.
 ---
 ---     local Git = require("cosmic.git")
 ---     local repo = assert(Git.open("."))
@@ -126,17 +124,14 @@ local record Git
     unstaged: {Change}
     --- Paths with conflicts left by a merge.
     unmerged: {string}
-    --- Files in the worktree that are not in the index and that no
-    --- ignore rule (`.gitignore`, `info/exclude`, `core.excludesFile`)
-    --- excludes, sorted, each file named as `git status -uall` names
-    --- it. A nested repository is named once, as `dir/`.
+    --- Sorted worktree files not in the index and not excluded by an ignore rule (`.gitignore`, `info/exclude`,
+    --- `core.excludesFile`), named as `git status -uall` names them. A nested repository is named once, as `dir/`.
     untracked: {string}
-    --- Tracked files whose changes it cannot tell. A file's attributes may
-    --- ask for a conversion git would run on the way in, which this module
-    --- does not: a clean filter such as LFS, ident, a working-tree encoding,
-    --- a line-ending conversion of a file with a carriage return. Or it is
-    --- larger than 256 MiB, and the index does not record another size.
-    --- They are left out of `unstaged`, and `add` refuses them.
+    --- Tracked files whose changes this module cannot determine. A file's attributes may request a conversion that
+    --- git runs on the way in but this module does not: a clean filter such as LFS, ident, a working-tree encoding,
+    --- or a line-ending conversion of a file with a carriage return. A file is also listed here if it is larger than
+    --- 256 MiB and the index does not record another size. These files are omitted from `unstaged`, and `add` refuses
+    --- them.
     filtered: {string}
   end
 
@@ -151,10 +146,9 @@ local record Git
   end
 
   record AddOptions
-    --- How long the call may take: once it passes, `add` fails with kind
-    --- "timeout". It is looked at before each path and each attributes
-    --- rule, so a call that reads and stores one file may end
-    --- late; it then fails too, with nothing staged.
+    --- Maximum duration of the call. Once it passes, `add` fails with kind "timeout". `add` checks the limit before
+    --- each path and each attributes rule, so reading and storing one file may finish late. In that case `add` still
+    --- fails, with nothing staged.
     timeout_ns?: integer
   end
 
@@ -214,8 +208,8 @@ local record Git
     has_history: function(oid: string): boolean
     --- Whether the store holds an object, so it is not wanted again.
     has: function(oid: string): boolean
-    --- Takes an object that came, each once, by its kind and bytes. Its name is not taken on trust: it is hashed here. It is
-    --- packed at once, so a carrier hands on each while others are on their way.
+    --- Takes each object once, by its kind and bytes. It hashes the bytes itself instead of trusting a name, and
+    --- packs each object at once so a carrier can pass them as they arrive.
     take: function(kind: Kind, data: string)
   end
 
@@ -227,18 +221,17 @@ local record Git
     uncut: {string}
   end
 
-  --- What carries objects and refs to and from a remote in place of smart
-  --- HTTP: another way into the same repository, such as a host's own API
-  --- ([`cosmic.github_carrier`]). What it brings is checked as a pack from
-  --- a git server is.
+  --- Carries objects and refs to and from a remote in place of smart HTTP. This gives another way into the same
+  --- repository, such as a host's own API ([`cosmic.github_carrier`]). Cosmic checks the objects it brings the same
+  --- way it checks a pack from a git server.
   interface Carrier
-    --- The remote's refs.
+    --- Returns the remote's refs.
     refs: function(Carrier): (RemoteRefs) | (nil, Failure)
     --- Brings the objects `wanted` asks for.
     bring: function(Carrier, wanted: Wanted): (Carried) | (nil, Failure)
-    --- Puts the objects `oids` names, read from `repo`, on the remote, and then sets `update.ref`
-    --- from `update.old` to `update.new`, only where the remote's ref can still move so.
-    --- `oids` holds a commit after its parents, and a tree and a blob after the first commit that has it.
+    --- Reads the objects listed in `oids` from `repo` and puts them on the remote. It then sets `update.ref` from
+    --- `update.old` to `update.new`, only if the remote ref can still make that move. `oids` lists each commit after
+    --- its parents, and each tree and blob after the first commit that contains it.
     send: function(Carrier, repo: Repo, oids: {string}, update: Update): (true) | (nil, Failure)
   end
 
@@ -247,11 +240,11 @@ local record Git
     headers?: {string:string}
     --- How long each of the two requests may take.
     timeout_ns: integer
-    --- Reaches the remote in place of smart HTTP, with one update a push. `headers`, `classical` and
-    --- `timeout_ns` are then its own affair.
+    --- Reaches the remote in place of smart HTTP, with one update per push. When set, `headers`, `classical` and
+    --- `timeout_ns` are left to the carrier.
     carrier?: Carrier
-    --- True to take a server that offers no hybrid ML-KEM key exchange,
-    --- as [`Http.Options.classical`] does: false by default.
+    --- True to allow a server that offers no hybrid ML-KEM key exchange, as [`Http.Options.classical`] does. False by
+    --- default.
     classical?: boolean
     --- For tests: the server's two replies, as [`Http.Options.script`].
     script?: {string}
@@ -272,31 +265,27 @@ local record Git
     --- How long each request may take: two, or a third for what
     --- [`Repo.fetch`] asks for again.
     timeout_ns: integer
-    --- Reaches the remote in place of smart HTTP: `headers`, `classical` and
-    --- `timeout_ns` are then its own affair.
+    --- Reaches the remote in place of smart HTTP. When set, `headers`, `classical` and `timeout_ns` are left to the
+    --- carrier.
     carrier?: Carrier
-    --- True to take a server that offers no hybrid ML-KEM key exchange,
-    --- as [`Http.Options.classical`] does: false by default.
+    --- True to allow a server that offers no hybrid ML-KEM key exchange, as [`Http.Options.classical`] does. False by
+    --- default.
     classical?: boolean
     --- The remote whose tracking refs a fetched branch sets: `origin` sets
     --- `refs/remotes/origin/main` for `refs/heads/main`. None are set where nil.
     remote?: string
-    --- Bounds, lower than the defaults, for the pack the remote sends: see
-    --- [`PackLimits`]. The 1 GiB of the reply read before it stays. The
-    --- reply goes to a file no path names as it comes, in the store's
-    --- pack directory, and is held once, as one string, when it is kept.
+    --- Bounds lower than the defaults for the pack the remote sends (see [`PackLimits`]). The 1 GiB limit on reading
+    --- the reply still applies. As the reply arrives, it goes to an unnamed file in the store's pack directory. When
+    --- kept, it is held once as one string.
     limits?: PackLimits
-    --- Cuts the fetched history at this many commits from each ref, as
-    --- `git fetch --depth` does: the store becomes shallow, and its
-    --- `shallow` file names the cut commits. On a shallow store a larger
-    --- depth deepens the history. At least 1; nil fetches all history.
+    --- Cuts the fetched history at this many commits from each ref, as `git fetch --depth` does. The store becomes
+    --- shallow, and its `shallow` file lists the cut commits. On a shallow store, a larger depth deepens the history.
+    --- Must be at least 1; nil fetches all history.
     depth?: integer
-    --- Which tags come too, each set at `refs/tags/<name>`: `"follow"`,
-    --- each tag the remote has on an object the fetch brought, as `git
-    --- fetch` does by default; `"all"`, every tag the remote has, as
-    --- `--tags` does; `"none"`, as `--no-tags`. nil is `"follow"` with
-    --- `remote` and `"none"` without it. A tag the store has at another
-    --- object stays there, and [`Fetched.held`] names it.
+    --- Which tags the fetch also sets at `refs/tags/<name>`. `"follow"` brings each tag the remote has on a fetched
+    --- object, as `git fetch` does by default. `"all"` brings every tag on the remote, as `--tags` does. `"none"`
+    --- brings no tags, as `--no-tags` does. When nil, it defaults to `"follow"` with `remote` and `"none"` without
+    --- it. A tag the store already has at another object stays there, and [`Fetched.held`] lists it.
     tags?: FetchTags
     --- With `remote` and `refs/heads/*` among the refs: removes each of the
     --- remote's tracking refs whose branch is gone from the remote, as
@@ -330,9 +319,8 @@ local record Git
     sent?: mut {string}
   end
 
-  --- Bounds lower than the ones [`Repo.index_pack`] keeps a pack to, for a
-  --- caller that expects less (each nil keeps the default; one above the
-  --- default is held to it).
+  --- Lower pack bounds for [`Repo.index_pack`] when a caller expects less. A nil field keeps the default, and a value
+  --- above the default is capped at the default.
   record PackLimits
     --- The most objects the pack may hold: 2097152 by default.
     objects?: integer
@@ -342,9 +330,8 @@ local record Git
     resolved?: integer
     --- The most bytes of bases one delta chain may hold at once: 1 GiB by default.
     live?: integer
-    --- The most bytes of entries kept inflated from the pass that checks
-    --- them to the one that resolves them: 64 MiB by default. Each entry
-    --- past it is inflated again, which costs time and not memory.
+    --- The most bytes of entries kept inflated between the check pass and the resolve pass: 64 MiB by default. Each
+    --- entry past this limit is inflated again, which costs time instead of memory.
     kept?: integer
   end
 
@@ -378,70 +365,58 @@ local record Git
     --- The top of the worktree.
     worktree: string
 
-    --- The object `oid` names, or nil and a Failure.
+    --- Returns the object `oid` names, or nil and a Failure.
     read: function(Repo, oid: string): (Object) | (nil, Failure)
-    --- Whether the store holds `oid`.
+    --- Returns true if the store holds `oid`.
     has: function(Repo, oid: string): boolean
-    --- The commit `oid` names, parsed.
+    --- Returns the parsed commit `oid` names.
     commit_info: function(Repo, oid: string): (Commit) | (nil, Failure)
-    --- Whether the history ends at the commit `oid`, as a shallow clone records it: its parents are not followed, and what
-    --- [`pack`] makes of it holds all of its tree.
+    --- Returns true if the history ends at the commit `oid`, as recorded in a shallow clone. Its parents are not
+    --- followed, and [`pack`] includes all of its tree.
     cut: function(Repo, oid: string): boolean
-    --- The entries of the tree `oid` names, in the tree's order.
+    --- Returns the entries of the tree `oid` names, in the tree's order.
     tree: function(Repo, oid: string): ({TreeEntry}) | (nil, Failure)
-    --- The oid a revision names: `HEAD`, a branch or tag (`main`,
-    --- `refs/heads/main`), 4 to 40 hex digits, each followed by any
-    --- number of `^`, `^N`, `~` and `~N`.
+    --- Returns the oid that `spec` names. `spec` may be `HEAD`, a branch or tag (`main`, `refs/heads/main`), or 4 to
+    --- 40 hex digits, each followed by any number of `^`, `^N`, `~` and `~N`.
     rev: function(Repo, spec: string): (string) | (nil, Failure)
-    --- HEAD's commit, or false before the first commit.
+    --- Returns HEAD's commit, or false before the first commit.
     head: function(Repo): (string | false) | (nil, Failure)
-    --- The ref HEAD names, `refs/heads/main`; false when detached.
+    --- Returns the ref HEAD names, such as `refs/heads/main`, or false when detached.
     head_ref: function(Repo): (string | false) | (nil, Failure)
-    --- Commits newest first by committer time, as `git log` lists them.
+    --- Returns commits newest first by committer time, as `git log` lists them.
     log: function(Repo, opts?: LogOptions): ({Commit}) | (nil, Failure)
-    --- The oid of a best common ancestor of the commits `a` and `b` name (each
-    --- as `rev` reads it), as `git merge-base a b` names one: false when they
-    --- share none. Where several are equally good (criss-cross merges) it is
-    --- the one newest by committer time. A shallow clone's cut-off commits
-    --- have no parents here, as in `log`.
+    --- Returns the oid of a best common ancestor of the commits `a` and `b` (each parsed as `rev` does), like
+    --- `git merge-base a b`. Returns false when they share none. If several are equally good (criss-cross merges),
+    --- returns the newest by committer time. A shallow clone's cut-off commits have no parents here, as in `log`.
     merge_base: function(Repo, a: string, b: string): (string | false) | (nil, Failure)
-    --- Whether the repository is a shallow clone, as
-    --- `git rev-parse --is-shallow-repository`.
+    --- Returns true if the repository is a shallow clone, as `git rev-parse --is-shallow-repository` reports.
     shallow: function(Repo): boolean
-    --- Every file under the tree of the commit `rev` names, by path from the
-    --- top: a [`TreeEntry`] whose `name` is the whole path (`a/b.txt`) and whose
-    --- `mode` is that of a blob (`100644`, `100755`), a link (`120000`) or a
-    --- submodule (`160000`); trees are entered, not listed.
+    --- Returns every file under the tree of the commit `rev` names, keyed by path from the top. Each [`TreeEntry`]
+    --- has the full path (`a/b.txt`) as `name` and the `mode` of a blob (`100644`, `100755`), link (`120000`) or
+    --- submodule (`160000`). Subtrees are entered, not listed.
     files: function(Repo, rev: string): ({string:TreeEntry}) | (nil, Failure)
-    --- What `git status -uall` reports.
+    --- Returns what `git status -uall` reports.
     status: function(Repo): (Status) | (nil, Failure)
-    --- The untracked paths the worktree's own `.gitignore` files ignore, as
-    --- `git ls-files --others --ignored --exclude-per-directory=.gitignore
-    --- --directory` lists them: files by their path from the top, and
-    --- directories, which are listed whole and not entered, as `dir/`.
-    --- No `info/exclude`, `core.excludesFile` or global rule is read, and a
-    --- nested repository is not entered; the configuration's `core.ignorecase`
-    --- is read from the repository's own files, so a user's global setting changes nothing. Sorted.
+    --- Returns the sorted untracked paths ignored by the worktree's own `.gitignore` files, as
+    --- `git ls-files --others --ignored --exclude-per-directory=.gitignore --directory` lists them. Files appear by
+    --- their path from the top. Ignored directories appear whole as `dir/` and are not entered. It does not read
+    --- `info/exclude`, `core.excludesFile` or global rules, and does not enter nested repositories. It reads
+    --- `core.ignorecase` only from the repository's own config files, so a user's global setting changes nothing.
     ignored: function(Repo): ({string}) | (nil, Failure)
-    --- A unified diff of the worktree against HEAD, as `git diff HEAD` writes
-    --- it, for each changed path (those of `paths` where given: a path, or a
-    --- directory for all the changed paths under it; all changes where none):
-    --- `diff --git`, the `new file mode`, `deleted file mode` or `old mode` and
-    --- `new mode` lines, `index` with abbreviated oids, and the hunks. A new or
-    --- deleted file with no lines has no hunks, a link is the text of its target,
-    --- a submodule is a `Subproject commit` line, and a binary file is
-    --- `Binary files a/p and b/p differ`. A type change is a deletion and then an
-    --- addition. A name with a control byte, a quote, a backslash or
-    --- (`core.quotePath`, true by default) a byte past ASCII is in double
-    --- quotes, escaped as in C. Untracked files are not in it.
+    --- Returns a unified diff of the worktree against HEAD, as `git diff HEAD` writes it. When `paths` is given, it
+    --- includes only those paths and any changed paths under a given directory. Otherwise it includes all changes.
+    --- Each entry has `diff --git`, any `new file mode`, `deleted file mode`, or `old mode` and `new mode` lines,
+    --- `index` with abbreviated oids, and the hunks. An empty new or deleted file has no hunks. A link is diffed as
+    --- the text of its target, a submodule as a `Subproject commit` line, and a binary file as
+    --- `Binary files a/p and b/p differ`. A type change is a deletion followed by an addition. A name with a control
+    --- byte, quote or backslash is wrapped in double quotes and C-escaped. When `core.quotePath` is true (the
+    --- default), a byte past ASCII is quoted the same way. Untracked files are omitted.
     diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
-    --- Stages files as `git add` does: each path, from the top of the
-    --- worktree, is a file or a symbolic link to record, or a path no
-    --- longer there to record as deleted: so each path `status` lists may be
-    --- given, a file's where a directory or a link to one now stands too,
-    --- but for a nested repository. Any other directory is refused, and so is
-    --- a file larger than 256 MiB, or one that an attributes file past 1 MiB
-    --- may say something of. A failure changes nothing in the index.
+    --- Stages files as `git add` does. Each path, from the top of the worktree, is a file or symbolic link to record,
+    --- or a missing path to record as deleted. You can pass any path `status` lists, except a nested repository. This
+    --- includes a file's path where a directory or a link to one now stands. Any other directory is refused. A file
+    --- larger than 256 MiB, or one that an attributes file larger than 1 MiB may apply to, is also refused. A failure
+    --- leaves the index unchanged.
     add: function(Repo, paths: {string}, opts?: AddOptions): (true) | (nil, Failure)
     --- Writes the index as a tree and returns its oid.
     write_tree: function(Repo): (string) | (nil, Failure)
@@ -451,159 +426,123 @@ local record Git
     --- merge, a cherry-pick or a revert, which git's own commit ends. No
     --- hook runs and nothing is signed.
     commit: function(Repo, opts: CommitOptions): (string) | (nil, Failure)
-    --- The value of the ref `name` itself, loose or packed: an oid,
-    --- `ref: <name>` for a symbolic ref (`refs/remotes/origin/HEAD`), which
-    --- is not followed, or false when it does not exist.
+    --- Returns the value of the ref `name` (loose or packed): an oid, `ref: <name>` for a symbolic ref
+    --- (`refs/remotes/origin/HEAD`), or false when it does not exist. Symbolic refs are not followed.
     ref_value: function(Repo, name: string): (string | false) | (nil, Failure)
-    --- The URL of the remote `name` (`origin`) to push to: its last
-    --- `pushurl`, else its first `url`; nil when the config has neither. As git
-    --- rewrites it: the longest `url.<base>.pushInsteadOf` that starts a
-    --- `url` puts `<base>` in its place, else the longest
-    --- `url.<base>.insteadOf` does; a `pushurl` takes `insteadOf` alone.
+    --- Returns the push URL of the remote `name` (`origin`): its last `pushurl`, else its first `url`, or nil when
+    --- the config has neither. Rewrites the URL as git does: for a `url`, replaces the longest
+    --- `url.<base>.pushInsteadOf` prefix with `<base>`, or else the longest `url.<base>.insteadOf`. A `pushurl` uses
+    --- `insteadOf` alone.
     remote_url: function(Repo, name: string): string?
-    --- The URL of the remote `name` to fetch from: its first `url`, rewritten by
-    --- the longest `url.<base>.insteadOf` that starts it; nil when the
-    --- config has none.
+    --- Returns the fetch URL of the remote `name`: its first `url`, rewritten by the longest `url.<base>.insteadOf`
+    --- prefix, or nil when the config has none.
     fetch_url: function(Repo, name: string): string?
-    --- A pack (version 2) of the objects the commits `tips`
-    --- (each as `rev` reads it) reach and the commits `haves` do not,
-    --- with how many objects it holds. Each have must be a commit or
-    --- tag the store holds. An object a have's commit holds at the same
-    --- path is left out, so a pack may hold objects the haves reach
-    --- elsewhere, but it holds every object they do not. An object a pack
-    --- of the store holds goes as it is stored there, checked: a delta
-    --- too, where its base is in the new pack. The others go whole.
+    --- Returns a version 2 pack and its object count for the objects reached by `tips` (each parsed as `rev` reads
+    --- it) and not by `haves`. Each entry in `haves` must be a commit or tag in the store. Objects that a commit in
+    --- `haves` holds at the same path are omitted. The pack may still include objects that `haves` reach at another
+    --- path, and it includes every object they do not reach. Objects already in a store pack are copied as stored and
+    --- checked, including deltas whose base is in the new pack. All other objects are written whole.
     pack: function(Repo, tips: {string}, haves: {string}): (string, integer) | (nil, Failure)
-    --- Sets refs of the repository at `url` (`https://host/owner/repo.git`)
-    --- as `git push` does over smart HTTP: it reads the remote's refs,
-    --- refuses an update whose `old` is not what the remote has, sends
-    --- the commits the remote lacks, and returns true when the remote
-    --- set every ref. An update the remote already has is skipped, so a
-    --- push tried again is done. Several updates are set all or none,
-    --- and a remote without `atomic` is refused them. A URL with
-    --- credentials in it is refused: they go in `opts.headers`, which
-    --- no error names. It does not delete refs, push tags, follow
-    --- redirects, or push to a shallow remote.
+    --- Pushes `updates` to the repository at `url` (`https://host/owner/repo.git`) over smart HTTP, as `git push`
+    --- does. Reads the remote's refs, refuses any update whose `old` does not match the remote, sends the missing
+    --- commits, and returns true when the remote sets every ref. Skips updates the remote already has, so retrying a
+    --- push succeeds. Applies multiple updates all or none, and refuses them if the remote lacks `atomic`. Refuses a
+    --- `url` containing credentials; pass them in `opts.headers`, which errors never include. Does not delete refs,
+    --- push tags, follow redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
-    --- Reads refs of the repository at `url` and the objects they reach
-    --- that the store lacks, as `git fetch` does over smart HTTP (protocol
-    --- version 0, no side band): each of `refs` is a full ref name,
-    --- `HEAD`, a pattern `refs/heads/*` (each ref the remote has beneath
-    --- `refs/heads/`), or a commit's full hash (none means `HEAD`). A ref
-    --- the remote lacks is refused, and so is a hash the remote neither
-    --- advertises nor serves (`allow-reachable-sha1-in-want`). The pack the
-    --- remote sends is checked and kept with its index under
-    --- `objects/pack`, as `git index-pack` keeps it. With `opts.remote`, each
-    --- fetched branch moves its tracking ref, as a forced refspec does.
-    --- `opts.depth` cuts the history, `opts.tags` brings tags and
-    --- `opts.prune` drops tracking refs of gone branches. A shallow store
-    --- says so to the remote; a shallow remote's cut commits that the fetch
-    --- brings become cut in the store too. A URL with credentials in it is
-    --- refused, as `push` refuses it. A reply is checked before its
-    --- pack is kept, and a pack once kept stays: another process may have
-    --- kept the same one. Everything a tip reaches is in the store before
-    --- a ref moves to it, as `git fetch` checks: what a ref of the store
-    --- reaches is taken for whole, and the rest is read, all of it in a
-    --- store with no ref. Where a part is missing, the pack is not kept and
-    --- the remote is asked once more, for all that no ref reaches. A failure
-    --- while refs move (a tracking ref, a tag) leaves the refs moved before
-    --- it. A tag whose object the remote does not send (one without
-    --- `include-tag`) is not followed. Where the store lacks a part of what
-    --- one of the followed tags reaches, none is set of those on an object
-    --- it had before: `tags = "all"` asks for each.
+    --- Fetches `refs` and their missing objects from `url` over smart HTTP (protocol version 0, no side band), as
+    --- `git fetch` does. Each entry in `refs` is a full ref name, `HEAD`, a pattern `refs/heads/*` (every remote ref
+    --- under `refs/heads/`), or a full commit hash; an empty list fetches `HEAD`. Refuses a ref the remote lacks, a
+    --- hash the remote neither advertises nor serves (`allow-reachable-sha1-in-want`), and a `url` with credentials
+    --- (as `push` does). Checks the reply, then stores the checked pack and its index under `objects/pack` as
+    --- `git index-pack` does. Once stored, a pack stays because another process may have stored the same one. With
+    --- `opts.remote`, updates each fetched branch's tracking ref as a forced refspec does. `opts.depth` limits
+    --- history depth, `opts.tags` fetches tags, and `opts.prune` drops tracking refs for gone branches. A shallow
+    --- store reports itself as shallow to the remote, and shallow commits from a shallow remote become shallow in the
+    --- store too. Before moving any ref, checks that every object reachable from each tip is in the store, as
+    --- `git fetch` does: objects reached by existing store refs are assumed complete, and the rest are verified (all
+    --- of them if the store has no refs). If any object is missing, the pack is not kept and the remote is asked once
+    --- more for everything not reached by existing refs. A failure while updating tracking refs or tags leaves
+    --- earlier updates in place. A tag whose object the remote does not send (without `include-tag`) is not followed.
+    --- If the store lacks any object reached by a followed tag, no tags on previously stored objects are set;
+    --- `tags = "all"` asks for each.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
-    --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
-    --- store with an index of version 2: every delta is resolved and every
-    --- object named, each against its bytes. Refused, with nothing kept:
-    --- a delta whose base is not in the pack (a thin pack, which git also
-    --- refuses to keep), an object a commit, tree or tag of the pack names
-    --- that neither it nor the store holds (a submodule's commit and a
-    --- shallow commit's parents aside), an object held twice, more than
-    --- 2097152 objects, a delta chain deeper than 4095, entries that expand to more than 2 GiB, objects that
-    --- come to more than 8 GiB, or one chain's bases holding more than
-    --- 1 GiB at once, or past what `limits` lowers those bounds to. The
-    --- number of objects.
+    --- Stores `pack` (version 2 or 3, after checking its trailing checksum) with a version 2 index, and returns the
+    --- number of objects. Resolves every delta and hashes every object against its bytes. Refuses the pack with
+    --- nothing stored if it exceeds any lower bound in `limits`, or has:
+    --- - a delta whose base is not in the pack (a thin pack, which git also refuses)
+    --- - a commit, tree, or tag referencing an object held by neither the pack nor the store (except a submodule
+    ---   commit or a shallow commit's parents)
+    --- - a duplicate object
+    --- - more than 2097152 objects
+    --- - a delta chain deeper than 4095
+    --- - entries that expand to more than 2 GiB
+    --- - objects that total more than 8 GiB
+    --- - one chain's bases holding more than 1 GiB at once
     index_pack: function(Repo, pack: string, limits?: PackLimits): (integer) | (nil, Failure)
-    --- Moves HEAD's branch (or a detached HEAD) forward to the commit
-    --- `rev` names, as `git merge --ff-only` does, and makes the index and
-    --- the worktree its tree's: refused unless HEAD's commit is an ancestor
-    --- of it, when a tracked file has changes, staged or not, when an
-    --- untracked file is in the way, or when a submodule changes. Each
-    --- worktree file is written beneath the worktree by [`Fs.Dir`], never
-    --- through a link. The index's lock and the branch's are held from
-    --- before the first change to the last, the index committed before
-    --- the branch, as git does: either
-    --- held by another program refuses it, with nothing changed. The new
-    --- commit's oid; HEAD's own when it is there.
+    --- Moves HEAD's branch (or a detached HEAD) forward to the commit `rev` names, as `git merge --ff-only` does, and
+    --- updates the index and worktree to match its tree. Returns the new commit's oid, or HEAD's oid if already
+    --- there. Fails with nothing changed if HEAD's commit is not an ancestor of `rev`, a tracked file has staged or
+    --- unstaged changes, an untracked file is in the way, a submodule changes, or another program holds the index or
+    --- branch lock. Writes each worktree file beneath the worktree with [`Fs.Dir`], never through a link. Holds the
+    --- index and branch locks from before the first change to the last, committing the index before the branch, as
+    --- git does.
     fast_forward: function(Repo, rev: string, who?: Person): (string) | (nil, Failure)
-    --- Makes the branch `name` (`refs/heads/name`) at HEAD's commit and
-    --- moves HEAD to it, as `git switch -c name` does: the index and the
-    --- worktree are left as they are, and both reflogs are written. A
-    --- branch that exists, or HEAD before the first commit, is refused.
-    --- The reflogs name `who`, by default the committer `commit` names.
+    --- Creates the branch `name` (`refs/heads/name`) at HEAD's commit and moves HEAD to it, as `git switch -c name`
+    --- does. Leaves the index and worktree unchanged, and writes both reflogs. Fails if the branch already exists or
+    --- HEAD has no commit yet. The reflogs use `who`, defaulting to the committer `commit` uses.
     branch: function(Repo, name: string, who?: Person): (true) | (nil, Failure)
-    --- Moves HEAD to the branch `name`, and the index and the worktree to
-    --- its commit's files, as `git switch name` does. Where there is no such
-    --- branch but `refs/remotes/origin/name` is there, the branch is made at
-    --- it, with `origin`'s as its upstream where the config names none. Refused as [`fast_forward`]
-    --- refuses, so with any change to a tracked file, which git would carry
-    --- over where it can, and where another worktree has the branch.
+    --- Moves HEAD to the branch `name` and updates the index and worktree to its commit's files, as `git switch name`
+    --- does. If `name` does not exist but `refs/remotes/origin/name` does, creates the branch there and sets
+    --- `origin`'s branch as its upstream when the config names none. Fails under the same conditions as
+    --- [`fast_forward`] (including any change to a tracked file, which git would carry over when possible), or if
+    --- another worktree has the branch checked out.
     switch: function(Repo, name: string, who?: Person): (true) | (nil, Failure)
-    --- Merges the commit `rev` names into HEAD's, as `git merge` does, and
-    --- makes the index and the worktree the result. Returns HEAD's commit
-    --- and what was done: `up to date` (HEAD has `rev`), `fast-forward`
-    --- (as [`fast_forward`]) or `merge`, a commit of both as parents and the
-    --- message `Merge <rev>`, its files merged path by path: a change on
-    --- one side is kept, a file both changed is merged as [`Diff.merge`]
-    --- does, and added files, deleted files and mode changes are taken. A
-    --- file one side renamed (the same blob, or at least half its lines, at
-    --- a new path) takes the other side's change at its new path.
-    --- `ORIG_HEAD` names where HEAD was, as git keeps it.
-    --- Refused, with nothing changed, when a tracked file has changes,
-    --- staged or not, when an untracked file is in the way, when a
-    --- submodule changes, when another program holds the index's lock or
-    --- the branch's (held, as by [`fast_forward`], to the end), or when
-    --- the sides conflict (text that does not merge, a binary file, a
-    --- link, a deletion against a change): the message lists the paths. `who` is the committer, by default the one
-    --- `commit` names.
+    --- Merges the commit `rev` names into HEAD's, as `git merge` does, and updates the index and worktree to the
+    --- result. Returns HEAD's commit oid and the action taken: `up to date` (HEAD already has `rev`), `fast-forward`
+    --- (as [`fast_forward`]), or `merge`. A merge commit has both commits as parents and the message `Merge <rev>`.
+    --- Files are merged path by path: changes on one side are kept, files changed on both sides are merged with
+    --- [`Diff.merge`], and additions, deletions, and mode changes are applied. When one side renames a file (same
+    --- blob, or at least half its lines at a new path), the other side's change applies at the new path. Sets
+    --- `ORIG_HEAD` to HEAD's previous commit, as git does. Uses `who` as the committer, defaulting to the committer
+    --- `commit` uses. Holds the index and branch locks to the end, as [`fast_forward`] does. Fails with nothing
+    --- changed if:
+    --- - a tracked file has staged or unstaged changes
+    --- - an untracked file is in the way
+    --- - a submodule changes
+    --- - another program holds the index or branch lock
+    --- - the sides conflict (unmergeable text, a binary file, a link, or a deletion against a change); the error
+    ---   lists the conflicting paths
     merge: function(Repo, rev: string, who?: Person): (string, string) | (nil, Failure)
-    --- Replays the commits HEAD has and `onto` names lacks on top of it, as
-    --- `git rebase` does, each with its author and message, and moves
-    --- HEAD's branch to the last: HEAD's commit and `up to date`,
-    --- `fast-forward` or `rebase`. A commit whose change is already in
-    --- `onto` is dropped; one that was empty to begin with is kept. Renames
-    --- are followed as `merge` follows them, each commit is made at the
-    --- time it is replayed, `ORIG_HEAD` names where HEAD was, and the
-    --- reflogs say `rebase (finish): <branch> onto <commit>`. Refused, and nothing changed, on the conditions
-    --- `merge` refuses, when a replayed commit conflicts (the message names
-    --- it and its paths), or when HEAD's commits include a merge.
+    --- Replays commits in HEAD that the commit `onto` names lacks on top of `onto`, as `git rebase` does, keeping
+    --- each commit's author and message. Moves HEAD's branch to the last commit and returns HEAD's commit and
+    --- `up to date`, `fast-forward`, or `rebase`. Drops any commit whose change is already in `onto`, but keeps
+    --- commits that were already empty. Follows renames as `merge` does, timestamps each commit when replayed, sets
+    --- `ORIG_HEAD` to HEAD's previous commit, and writes reflogs with `rebase (finish): <branch> onto <commit>`.
+    --- Fails with nothing changed under the same conditions as `merge`, when a replayed commit conflicts (the error
+    --- names the commit and lists its paths), or when HEAD's commits include a merge.
     rebase: function(Repo, onto: string, who?: Person): (string, string) | (nil, Failure)
-    --- The linked worktrees of the repository, as `git worktree list`
-    --- names them but for the main one, by name.
+    --- Returns the repository's linked worktrees, ordered by name, as `git worktree list` lists them without the main
+    --- worktree.
     worktrees: function(Repo): ({Worktree}) | (nil, Failure)
-    --- Adds a linked worktree at `path`, detached at the commit `rev`
-    --- names, as `git worktree add --detach path rev` does: its files
-    --- under `worktrees/<name>` of the common directory (`HEAD`,
-    --- `commondir`, `gitdir`, the index), `path/.git` naming them, and
-    --- the commit's files written as [`fast_forward`] writes them. `path`
-    --- must not exist, or be an empty directory; one a worktree already
-    --- names is refused (prune it first). A failure takes out what it
-    --- made. The new worktree, open.
+    --- Adds a linked worktree at `path`, detached at the commit `rev` names, as `git worktree add --detach path rev`
+    --- does, and returns it open. Writes its metadata (`HEAD`, `commondir`, `gitdir`, and the index) under
+    --- `worktrees/<name>` in the common directory, points `path/.git` to it, and writes the commit's files as
+    --- [`fast_forward`] does. `path` must not exist or must be an empty directory, and fails if a worktree already
+    --- uses it (prune it first). Removes any files it created on failure.
     worktree_add: function(Repo, path: string, rev: string): (Repo) | (nil, Failure)
-    --- Removes the linked worktree at `path` and its files, as `git
-    --- worktree remove` does. Refused: a path no worktree of the
-    --- repository is at, a locked worktree, and, unless `opts.force`, one with
-    --- changes to tracked files or untracked files.
+    --- Removes the linked worktree at `path` and its files, as `git worktree remove` does. Fails if `path` is not a
+    --- worktree of the repository, if the worktree is locked, or (unless `opts.force` is set) if it has untracked
+    --- files or changes to tracked files.
     worktree_remove: function(Repo, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
-    --- Takes out the files of each linked worktree whose directory is
-    --- gone, as `git worktree prune` does; a locked one stays. The names
-    --- of those taken out.
+    --- Removes the files of each linked worktree whose directory is gone, as `git worktree prune` does, leaving
+    --- locked worktrees intact. Returns the names of the pruned worktrees.
     worktree_prune: function(Repo): ({string}) | (nil, Failure)
   end
 
   --- A linked worktree, as [`Repo.worktrees`] lists it.
   record Worktree
-    --- Its name: its directory under `worktrees` of the common directory.
+    --- The worktree's directory name under `worktrees` in the common directory.
     name: string
     --- That directory, which holds its HEAD and index.
     gitdir: string
@@ -616,9 +555,8 @@ local record Git
   end
 end
 
---- What a function of this module returns when it refuses what it
---- read or was asked: nil and a Failure of `why` under the module's
---- name. A failure it met (a read's, a write's) is passed on as it is.
+--- Returns nil and a Failure with `why` under the module's name when a function refuses what it read or was asked. A
+--- failure from a read or write passes through unchanged.
 local refuse <const> = Failure.refuser("git")
 
 local ZERO_OID <const> = string.rep("0", 40)
@@ -644,9 +582,8 @@ local function raw_of(oid: string): string
   return Codec.unhex(oid)!
 end
 
---- Whether `name` is a ref name git accepts (check-ref-format): HEAD,
---- or under refs/ with no `..`, `@{`, empty or dot-led part, `.lock`
---- part end, control byte or any of ` ~^:?*[\`. A branch's is
+--- Whether `name` is a ref name git accepts (check-ref-format). A valid ref is HEAD, or under refs/ with no `..`,
+--- `@{`, empty or dot-led part, part ending in `.lock`, control byte, or any of ` ~^:?*[\`. A branch ref is
 --- `refs/heads/<branch>`.
 ---
 ---     print(Git.valid_ref("refs/heads/topic"), Git.valid_ref("refs/heads/a..b"))
@@ -665,10 +602,9 @@ end
 
 local valid_ref <const> = Git.valid_ref
 
---- Whether the last part of `path` is `.gitmodules` in a spelling a
---- case-folding, HFS+ or NTFS file system reads as it: NTFS short names
---- included, "gitmod~1" to "gitmod~4" and the hashed "gi7eba~N" form
---- git's is_ntfs_dotgitmodules names.
+--- Whether the last part of `path` is `.gitmodules` in any spelling a case-folding, HFS+, or NTFS file system treats
+--- as `.gitmodules`. This includes NTFS short names ("gitmod~1" to "gitmod~4") and the hashed "gi7eba~N" form from
+--- git's is_ntfs_dotgitmodules.
 local function is_gitmodules(path: string): boolean
   local name = RelativeName.folded((path:gsub("^.*/", "")))
   if name == ".gitmodules" or name:find("^gitmod~[1-4]$") ~= nil then return true end
@@ -678,10 +614,9 @@ local function is_gitmodules(path: string): boolean
   return ("gi7eba"):sub(1, #stem) == stem
 end
 
---- Why git would refuse `path` as an index path (verify_path), or nil:
---- empty parts, `.` or `..`, `.git` in any spelling a case-folding,
---- HFS+ or NTFS file system reads as it, a NUL, or a backslash, which
---- Windows and the tools that map it read as a directory separator.
+--- Returns why git refuses `path` as an index path (verify_path), or nil if valid. It refuses empty parts, `.`, `..`,
+--- NUL, `.git` in any spelling a case-folding, HFS+, or NTFS file system treats as `.git`, or a backslash (which
+--- Windows and tools that map it read as a directory separator).
 local function path_trouble(path: string): string?
   if path == "" then return "an empty path names no file" end
   if path:find("%z") ~= nil then return "path holds a NUL" end
@@ -689,9 +624,8 @@ local function path_trouble(path: string): string?
   if path:sub(1, 1) == "/" or path:sub(-1) == "/" or path:find("//", 1, true) ~= nil then
     return "path holds an empty part"
   end
-  -- Only a part that starts with ".", "g" or "G", or with a code point
-  -- HFS+ ignores (all past ASCII), can be ".", ".." or fold to ".git"
-  -- or "git~1": a path with none is looked at no further, as most are.
+  -- Only a part starting with ".", "g", "G", or a code point HFS+ ignores (all past ASCII) can be ".", "..", or fold
+  -- to ".git" or "git~1". Skip the loop when no part starts that way.
   if path:find("^[%.gG\128-\255]") == nil and path:find("/[%.gG\128-\255]") == nil then
     return nil
   end
@@ -710,9 +644,8 @@ local function is_oid(s: string): boolean
   return #s == 40 and s:find("^[0-9a-f]+$") ~= nil
 end
 
---- The hex name of an object, hashed with collision detection, as git
---- does: nil and a Failure for an object that holds a block of a known
---- SHA-1 collision attack, which could share its name with another.
+--- Returns the hex name of an object, hashed with collision detection as git does. Returns nil and a Failure if the
+--- object holds a block from a known SHA-1 collision attack, which could share its name with another object.
 local function name_of(kind: string, data: string): (string) | (nil, Failure)
   local digest, trouble = Hash.sha1dc(kind .. " " .. tostring(#data) .. "\0", data)
   if digest == nil then return nil, Failure.within(trouble, "git: a " .. kind .. " object") end
@@ -730,17 +663,17 @@ local POSIX_CLASSES <const>: {string:string} = {
   print = "[%g ]", punct = "%p", space = "%s", upper = "%u", xdigit = "%x",
 }
 
---- Whether the bracket of the glob `p` that opens at `open` takes the character `ch`, and the position after its end:
---- 0 for one left open, or with an unknown POSIX class.
+--- Returns whether the bracket in glob `p` opening at `open` matches `ch`, and the position after the bracket. The
+--- position is 0 if the bracket is unclosed or names an unknown POSIX class.
 local function bracket_takes(p: string, open: integer, ch: string, fold: boolean): boolean, integer
   local i = open + 1
   local negate = p:sub(i, i) == "!" or p:sub(i, i) == "^"
   if negate then i = i + 1 end
   local matched = false
   local first = true
-  -- The character a `-` after it makes a range from: none after a range or a class.
+  -- The start character for a following `-` range, or nil after a range or class.
   local prev: string? = nil
-  -- The next `]` from where a class was last looked for: each part of the pattern is searched for one once.
+  -- Position of the next `]` from the last class search, so each part of the pattern is scanned at most once.
   local close = 0
   while i <= #p do
     local a = p:sub(i, i)
@@ -752,7 +685,7 @@ local function bracket_takes(p: string, open: integer, ch: string, fold: boolean
       if found == nil then return false, 0 end
       close = found
     end
-    -- As git: a class ends at the first `]`, which a `:` must stand before; else the `[` stands for itself.
+    -- As in git, a class ends at the first `]`, which must follow `:`. Otherwise `[` is a literal character.
     if named and close > i + 2 and p:sub(close - 1, close - 1) == ":" then
       local class = POSIX_CLASSES[p:sub(i + 2, close - 2)]
       if class == nil then return false, 0 end
@@ -781,25 +714,20 @@ local function bracket_takes(p: string, open: integer, ch: string, fold: boolean
   return false, 0
 end
 
---- Whether `text` matches the glob `pattern` as git's wildmatch does
---- with WM_PATHNAME: `*` and `?` stop at `/`, two stars or more bounded by `/`
---- spans directories, `[...]` is a class (`!` or `^` negates, and
---- `[:digit:]` and the other POSIX classes may appear in it), and `\`
---- quotes. A bracket left open, or an unknown POSIX class, matches
---- nothing, as in git. `fold` compares ASCII letters without case.
---- Two rare patterns differ from git: it takes `**\/` for `**/` that needs a directory, and it folds no letter that is
---- quoted or in a bracket.
+--- Whether `text` matches the glob `pattern` as in git's wildmatch with WM_PATHNAME. `*` and `?` stop at `/`, two or
+--- more stars bounded by `/` span directories, `[...]` is a character class (`!` or `^` negates, and POSIX classes
+--- such as `[:digit:]` work inside it), and `\` quotes. An unclosed bracket or an unknown POSIX class matches
+--- nothing, as in git. When `fold` is true, ASCII letters match without case. Two rare cases differ from git: git
+--- treats `**\/` as `**/` requiring a directory, and git does not fold letters that are quoted or in a bracket.
 ---
---- On a mismatch only the last `*`, then the last `**`, takes more of the
---- text: what an earlier one took ends at the first place that what
---- follows it matched, and no later place lets the rest match more. So
---- the time is at most the pattern's length times the text's, however
---- many stars a hostile pattern has.
+--- On a mismatch, only the last `*` (and then the last `**`) advances further into `text`. An earlier wildcard stops
+--- at the first position where the following segment matched, because no later position can let the rest match more.
+--- Time is at most pattern length times text length, regardless of how many stars a hostile pattern contains.
 local function wildmatch(pattern: string, text: string, fold: boolean): boolean
   local p = if fold then pattern:lower() else pattern end
   local t = if fold then text:lower() else text end
   local pi, ti = 1, 1
-  -- What follows the last `*` and the last `**/`, 0 for none, and where in the text each was last let end.
+  -- Pattern index after the last `*` and `**/` (0 for none), and where in the text each last ended.
   local star, star_end = 0, 1
   local span, span_end = 0, 1
   while true do
@@ -838,7 +766,7 @@ local function wildmatch(pattern: string, text: string, fold: boolean): boolean
         end
       else
         if c == "\\" then
-          -- One at the end quotes nothing, and matches nothing.
+          -- A trailing backslash quotes nothing and matches nothing.
           pi = pi + 1
           c = p:sub(pi, pi)
         end
@@ -868,10 +796,9 @@ end
 --- case.
 local type Config = mut {string: mut {string}}
 
---- A value's text: quotes dropped, escapes read, a comment cut off.
---- As git's parse_value since 2.46: whitespace outside quotes stays as
---- it is between words, and goes at the start and the end. (Before
---- 2.46, git read each such byte as one space.)
+--- Parses a config value: strips quotes, unescapes characters, and removes comments. Matches git's parse_value since
+--- 2.46: whitespace outside quotes is kept between words and trimmed at the start and end (before 2.46, git read each
+--- whitespace byte as a space).
 local function config_value(raw: string): string
   local out: mut {string} = {}
   local quoted = false
@@ -904,10 +831,9 @@ local function config_value(raw: string): string
   return table.concat(out)
 end
 
---- Where a config text came from, for its includes: the file (an
---- include is read relative to its directory), the repository's
---- gitdir and HEAD's branch (for `includeIf`), and how deep the
---- includes go, and how many files the includes of one open read.
+--- Origin of a config text, used to resolve includes. Holds the file path (relative includes resolve from its
+--- directory), the repository's gitdir and HEAD branch (for `includeIf`), the current include depth, and the total
+--- files included during one open.
 local record ConfigSource
   file: string
   gitdir?: string
@@ -927,10 +853,9 @@ local MAX_INCLUDE_DEPTH <const> = 10
 --- limit, but ten levels of twenty includes each would read 20^10.
 local MAX_INCLUDED_FILES <const> = 1000
 
---- `text` split into logical lines, as git reads it: a UTF-8 BOM at the
---- start goes, CRLF reads as LF, and a backslash that ends a line in a
---- value (past its `=`, outside a comment) joins it to the next. One
---- that ends a line anywhere else is kept, for the line to be refused.
+--- Splits `text` into logical lines as git reads it. Strips a leading UTF-8 BOM, converts CRLF to LF, and joins lines
+--- ending with a backslash inside a value (past `=` and outside a comment). A trailing backslash anywhere else stays
+--- so the line is refused.
 local function config_lines(text: string): {string}
   if text:sub(1, 3) == "\xEF\xBB\xBF" then text = text:sub(4) end
   text = text:gsub("\r\n", "\n")
@@ -1006,11 +931,11 @@ local function include_holds(cond: string, from: ConfigSource): boolean
   return false
 end
 
---- The most bytes of a file read as a repository is opened, a config or one that names a directory.
+--- The most bytes read from a file when opening a repository (a config file or a file that names a directory).
 local MOST_CONFIG <const> = 1024 * 1024
 
---- The text of the file at `path`, read as a repository is opened: nil and why where no regular file is there, or where
---- it is larger than [`MOST_CONFIG`]. A FIFO or a device, which another's repository may hold or name, is not waited for.
+--- Reads the file at `path` while opening a repository. Returns nil and a Failure if `path` is not a regular file or
+--- exceeds [`MOST_CONFIG`] bytes. Does not block on a FIFO or device that another repository may hold or name.
 local function opening_text(path: string): (string) | (nil, Failure)
   local fd, _, errno = sys.open(path, sys.O_RDONLY | sys.O_NONBLOCK)
   if fd == nil then return nil, Failure.system(errno, path) end
@@ -1033,7 +958,8 @@ local record ConfigHeader
   rest: string
 end
 
---- The header at the start of `line`, nil where it is none. A subsection may hold any character, a "]" too.
+--- Returns the header at the start of `line`, or nil if there is none. A subsection may hold any character, including
+--- "]".
 local function config_header(line: string): ConfigHeader?
   local name, at = line:match("^%[%s*([%w%.%-]+)()")
   if name == nil or at == nil then return nil end
@@ -1119,11 +1045,10 @@ local function config_get(c: Config, name: string): string?
   return list[#list]
 end
 
---- `url` as git rewrites it by `url.<base>.<key>` (`insteadof` or
---- `pushinsteadof`): the longest value that starts it (an empty one
---- starts every URL) is put back as its `<base>`; `url` as it is where
---- none does. Of two bases with values of one length, the smaller wins:
---- the config keeps no order across sections, which git would take.
+--- Rewrites `url` using `url.<base>.<key>` (`insteadof` or `pushinsteadof`) as git does. Replaces the longest
+--- matching prefix (an empty value matches every URL) with `<base>`, or returns `url` unchanged if none matches. When
+--- two bases match with equal length, the smaller `<base>` wins because the config does not preserve section order as
+--- git does.
 local function rewrite_url(c: Config, url: string, key: string): string
   local best: string? = nil
   local best_base = ""
@@ -1172,8 +1097,8 @@ local KNOWN_EXTENSIONS: {string:boolean} = {
 -- ignore rules
 ------------------------------------------------------------------
 
---- At most `most` bytes of the file at `path`, a link followed: nil where no regular file is there or it cannot be read.
---- A worktree holds what others put there: a FIFO is not waited for, as [`Fs.read`] would.
+--- Reads at most `most` bytes from `path`, following symlinks. Returns nil if `path` is not a regular file or cannot
+--- be read. A worktree holds what others put there, so this does not block on a FIFO as [`Fs.read`] would.
 local function file_text(path: string, most: integer): string?
   local real, _ = sys.realpath(path)
   if real == nil then return nil end
@@ -1184,8 +1109,8 @@ local function file_text(path: string, most: integer): string?
   return text
 end
 
---- The text of the small file at `path` that a repository keeps one line in, with no space at its end: nil for one
---- that cannot be read, that is empty, or that is longer than a path or a ref with its words can be.
+--- Reads a small single-line repository file at `path`, stripping trailing whitespace. Returns nil if the file cannot
+--- be read, is empty, or is longer than a path or a ref with its words can be.
 local function small_line(path: string): string?
   local text = file_text(path, 8193)
   if text == nil or #text > 8192 then return nil end
@@ -1201,14 +1126,15 @@ local function gitfile_names(dir: string): string?
   return if named:sub(1, 1) == "/" then named else dir .. "/" .. named end
 end
 
---- The directory with the objects and the branches of the git directory `gitdir`: another one for a linked worktree.
+--- Returns the common directory holding the objects and branches for `gitdir`, which differs from `gitdir` in a
+--- linked worktree.
 local function common_of(gitdir: string): string
   local named = small_line(gitdir .. "/commondir")
   if named == nil then return gitdir end
   return if named:sub(1, 1) == "/" then named else gitdir .. "/" .. named end
 end
 
---- What `packed`, a packed-refs file's text, gives the ref `ref`, or nil.
+--- Returns the oid for `ref` from `packed` (a packed-refs file's text), or nil.
 local function packed_oid(packed: string, ref: string): string?
   for line in packed:gmatch("[^\n]+") do
     local oid, name = line:match("^(%x+) (.+)$")
@@ -1217,10 +1143,8 @@ local function packed_oid(packed: string, ref: string): string?
   return nil
 end
 
---- Whether the directory `dir` is the worktree of a repository of its
---- own, as git's is_nonbare_repository_dir tells: `dir/.git` is a
---- directory, or a file naming one (`gitdir: path`), that holds HEAD,
---- objects and refs.
+--- Whether `dir` is the worktree of its own repository, as in git's is_nonbare_repository_dir. True when `dir/.git`
+--- is a directory, or a file naming one (`gitdir: path`), that holds HEAD, objects, and refs.
 local function holds_repository(dir: string): boolean
   local dotgit = dir .. "/.git"
   local st, _ = sys.lstat(dotgit)
@@ -1240,10 +1164,10 @@ local function holds_repository(dir: string): boolean
     refs.kind == "dir"
 end
 
---- The commit HEAD names in the repository checked out at `dir`, or nil where it cannot be told (no HEAD, an unborn
---- branch, an unreadable ref). It reads the files and opens nothing, so it works for a submodule git absorbed
---- (its gitdir under the superproject's, with `core.worktree` set) and ignores GIT_DIR and the like, which git clears
---- for a submodule.
+--- Returns the commit that HEAD names in the repository checked out at `dir`, or nil if it cannot be determined (no
+--- HEAD, an unborn branch, or an unreadable ref). Reads the files directly without opening a repository, so it works
+--- for an absorbed submodule (whose gitdir is under the superproject's with `core.worktree` set). It also ignores
+--- GIT_DIR and similar variables, which git clears for submodules.
 local function submodule_head(dir: string): string?
   local gitdir = dir .. "/.git"
   local st, _ = sys.lstat(gitdir)
@@ -1261,7 +1185,7 @@ local function submodule_head(dir: string): string?
     if ref == nil then return if is_oid(value:lower()) then value:lower() else nil end end
     if not valid_ref(ref) then return nil end
     local loose, _ = sys.lstat(common .. "/" .. ref)
-    -- A loose ref that cannot be read stands before a packed one all the same.
+    -- An unreadable loose ref still takes precedence over a packed ref.
     if loose ~= nil and loose.kind ~= "dir" then
       value = small_line(common .. "/" .. ref)
     else
@@ -1272,10 +1196,10 @@ local function submodule_head(dir: string): string?
   return nil
 end
 
---- Whether the pattern of an ignore or attributes line matches `path`, from the directory of its file: the whole path
---- where it is `anchored`, else the last name. As git, it compares what an anchored pattern starts with before its first
---- special character as it stands, and only the rest is a glob: so the `**` of `a**/x` is at its start, and spans
---- directories.
+--- Whether the pattern of an ignore or attributes line matches `path` relative to its file's directory. Matches the
+--- whole path when `anchored` is true, and otherwise only the final name. As in git, an anchored pattern's literal
+--- prefix before its first special character is compared directly, and only the remainder runs as a glob. This puts
+--- the `**` of `a**/x` at the start of the glob, so it spans directories.
 local function rule_matches(pattern: string, anchored: boolean, path: string, fold: boolean): boolean
   if not anchored then return wildmatch(pattern, path:match("[^/]*$") or path, fold) end
   local plain = pattern:match("^[^*?%[\\]*") or ""
@@ -1285,9 +1209,8 @@ local function rule_matches(pattern: string, anchored: boolean, path: string, fo
   return wildmatch(pattern:sub(#plain + 1), path:sub(#plain + 1), fold)
 end
 
---- The most bytes of an attributes file or an ignore file this module reads. git passes over an attributes file of
---- 100 MiB, whose rules take gigabytes, and has no limit for the other. What a larger file than this may say something
---- of is refused instead.
+--- The most bytes this module reads from an attributes or ignore file. git skips attributes files of 100 MiB (whose
+--- rules take gigabytes) and has no limit for ignore files. Any lookup a larger file could affect is refused instead.
 local MAX_RULES <const> = 1 << 20
 
 --- One line of an ignore file.
@@ -1305,12 +1228,12 @@ local record IgnoreRule
   base: string
 end
 
---- The rules of an ignore file's text, for paths under `base`.
+--- Appends the rules from `text` for paths under `base` to `into`.
 local function parse_ignore(text: string, base: string, into: mut {IgnoreRule})
   if text:sub(1, 3) == "\xEF\xBB\xBF" then text = text:sub(4) end
   for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
     local line = raw:gsub("\r$", "")
-    -- Trailing spaces go, but for a first one that a backslash quotes, itself not quoted by another.
+    -- Strip trailing spaces, except the first if an unescaped backslash quotes it.
     local stop = #line
     while line:byte(stop) == 0x20 do stop = stop - 1 end
     if stop < #line then
@@ -1342,12 +1265,12 @@ end
 local record Ignores
   rules: {IgnoreRule}
   above?: Ignores
-  --- The bytes of all the files they are from.
+  --- Total size in bytes of the files these rules come from.
   size: integer
 end
 
---- Whether `ignores` exclude `path` (from the top of the worktree): the
---- last rule that matches decides, the nearest file's first.
+--- Returns whether `ignores` exclude `path` (from the top of the worktree). The last matching rule decides, checking
+--- the nearest file first.
 local function is_ignored(ignores: Ignores, path: string, is_dir: boolean, fold: boolean): boolean
   local at: Ignores? = ignores
   while at ~= nil do
@@ -1392,7 +1315,7 @@ local record AttrFile
   rules: {AttrRule}
   --- The settings each macro it defines (`[attr]name settings`) stands for.
   macros: {string:{AttrSetting}}
-  --- Whether it is past [`MAX_RULES`]: then nothing of it is here.
+  --- Whether it exceeds [`MAX_RULES`]. When true, nothing of it is stored.
   large: boolean
 end
 
@@ -1402,7 +1325,8 @@ local BINARY <const>: {AttrSetting} = {
   { name = "text", how = "unset", value = "" },
 }
 
---- The settings of `words`, the line after its pattern; a macro is one by its name.
+--- Returns the settings parsed from `words`, the part of the line after its pattern. A macro is kept as a setting
+--- under its own name.
 local function attr_settings(words: {string}): {AttrSetting}
   local out: mut {AttrSetting} = {}
   for _, word in ipairs(words) do
@@ -1420,10 +1344,9 @@ local function attr_settings(words: {string}): {AttrSetting}
   return out
 end
 
---- What an attributes file's text says of paths under `base`; nil is a
---- file that is not there. Macros are defined only in a file with no
---- `base`. As git, it leaves out a line of 2048 bytes or more, and a
---- pattern git refuses (one ending in `/`, or with a negation).
+--- Parses an attributes file's `text` for paths under `base`; nil means the file does not exist. Macros are defined
+--- only when `base` is empty. As in git, lines of 2048 bytes or more and patterns git refuses (ending in `/` or
+--- negated) are skipped.
 local function parse_attributes(text: string?, base: string): AttrFile
   local rules: mut {AttrRule} = {}
   local macros: mut {string:{AttrSetting}} = {}
@@ -1461,13 +1384,10 @@ local function parse_attributes(text: string?, base: string): AttrFile
   return { rules = rules, macros = macros, large = false }
 end
 
---- The setting of each attribute that `files`, the lowest in rank first,
---- give `path`: the last line that names it and whose pattern matches
---- decides. A macro a line sets gives what it stands for, by the
---- definition highest in rank, wherever a later line does not say. Each
---- name is settled once, as in git, so macros that name each other take
---- no more time than their own words. Nil and a Failure once `deadline`
---- passes.
+--- Returns the attribute settings that `files` (lowest rank first) give `path`. For each attribute, the last matching
+--- line that names it decides. A macro expands using its highest-rank definition, without overriding attributes set
+--- by a later line. Each name is settled once, as in git, so macros that name each other take no more time than their
+--- own words. Returns nil and a Failure if `deadline` passes.
 local function attr_values(files: {AttrFile}, path: string, fold: boolean,
                            deadline?: integer): ({string:AttrSetting}) | (nil, Failure)
   local found: mut {string:AttrSetting} = {}
@@ -1516,9 +1436,9 @@ local QUOTED_BYTES <const>: {integer:string} = {
   [0x5C] = "\\",
 }
 
---- `name` as git writes one in a diff: as it is, or in double quotes, its
---- unusual bytes escaped as in C, where it holds a control byte, a quote,
---- a backslash or, with `high` (core.quotePath), a byte past ASCII.
+--- Returns `name` formatted as git writes it in a diff. If `name` holds a control byte, a quote, a backslash, or
+--- (when `high` is true, for core.quotePath) a byte past ASCII, it is wrapped in double quotes with those bytes
+--- escaped as in C.
 local function quoted_name(name: string, high: boolean): string
   local unusual = if high then '[%c"\\\x80-\xFF]' else '[%c"\\]' end
   if name:find(unusual) == nil then return name end
@@ -1532,10 +1452,9 @@ end
 -- byte helpers
 ------------------------------------------------------------------
 
---- Git's offset varint (OFS_DELTA, index v4 prefixes): big-endian
---- base 128, each continuation adding one. The value, held to 2^48 before
---- each shift so that one of many bytes stays past any file's size, and
---- the position after it.
+--- Reads a Git offset varint (OFS_DELTA, index v4 prefixes) and returns the value and the position after it. The
+--- format is big-endian base 128, where each continuation adds one. It clamps the value to 2^48 before each shift so
+--- a long varint stays larger than any file size.
 local function offset_varint(s: string, at: integer): integer, integer
   local c = s:byte(at) or 0
   local value = c & 0x7F
@@ -1649,8 +1568,9 @@ local record Index
   --- The index file's mtime, for telling racily clean entries.
   mtime: integer
   mtime_ns: integer
-  --- Its bytes, "" where there was no file: a writer that read it before taking the lock checks that it is still the
-  --- index it read. Not the checksum alone, which git writes as zeros under index.skipHash.
+  --- The index file's raw bytes, or "" if there was no file. A writer that read the index before taking the lock
+  --- compares these bytes to verify the file did not change. The checksum alone is not enough because git writes
+  --- zeros under index.skipHash.
   bytes: string
   --- The extensions a writer may keep, each its bytes; nil where the index had none: the cache
   --- tree (TREE), the resolve-undo list (REUC) and the untracked cache (UNTR).
@@ -1659,8 +1579,8 @@ local record Index
   untracked_cache?: string
 end
 
---- Whether `e`'s stat data says nothing of its content: its file changed at or after `index` was written, so a change
---- within the same tick of the clock leaves the stat data as it was ("racily clean").
+--- Returns whether `e`'s stat data cannot vouch for its content ("racily clean"). Its file changed at or after
+--- `index` was written, so a change within the same clock tick leaves the stat data unchanged.
 local function racy_in(e: Entry, index: Index): boolean
   return e.mtime > index.mtime or (e.mtime == index.mtime and e.mtime_ns >= index.mtime_ns)
 end
@@ -1765,12 +1685,10 @@ local record Bitmap
   stop: integer
 end
 
---- The positions set in the EWAH bitmap that starts at `at` in
---- `data`, as git writes one: its length in bits, its count of 64-bit
---- words, the words, and the position of the last marker word. A marker
---- says how many words of its lowest bit follow it (32 bits), then how
---- many literal words do (31 bits). Nil where it is malformed or sets a
---- position of `count` or more.
+--- Reads the EWAH bitmap starting at `at` in `data` and returns its set positions. As git writes one, the bitmap
+--- holds its length in bits, its count of 64-bit words, the words, and the position of the last marker word. Each
+--- marker gives how many words of its lowest bit follow (32 bits) and how many literal words follow (31 bits).
+--- Returns nil if the bitmap is malformed or sets a position of `count` or more.
 local function bitmap_at(data: string, at: integer, count: integer): Bitmap?
   if at + 7 > #data then return nil end
   local _, words, from = string.unpack(">I4I4", data, at)
@@ -1806,11 +1724,9 @@ local function bitmap_at(data: string, at: integer, count: integer): Bitmap?
   return { set = set, stop = stop + 4 }
 end
 
---- The entries of a split index (core.splitIndex): `file`, read from
---- `path`, holds the changes to the shared index its `link` extension
---- names, `sharedindex.<oid>` in `gitdir`: which of the shared entries are
---- deleted, which are replaced (by its first entries, which leave out
---- their paths), and then the entries added.
+--- Resolves the entries of a split index (core.splitIndex). `file`, read from `path`, holds changes to the shared
+--- index named by its `link` extension (`sharedindex.<oid>` in `gitdir`). The changes specify which shared entries
+--- are deleted, which are replaced (by `file`'s first entries, which omit their paths), and which entries are added.
 local function split_entries(file: IndexFile, link: string, path: string, gitdir: string): ({Entry}) | (nil, Failure)
   local function malformed(): (nil, Failure)
     return refuse("the index's link extension is malformed", path)
@@ -1852,9 +1768,8 @@ local function split_entries(file: IndexFile, link: string, path: string, gitdir
     replaced[i + 1] = { ...e, path = shared.entries[i + 1]!.path }
   end
   if file.nameless ~= #replaces then return malformed() end
-  -- An added entry takes the place of a shared one of its path and
-  -- stage, and one of stage 0 of every stage, as git's add_index_entry
-  -- puts it in.
+  -- An added entry replaces a shared entry with the same path and stage. An added entry at stage 0 replaces every
+  -- stage for that path, as git's add_index_entry does.
   local added: mut {string:mut {integer:boolean}} = {}
   local entries: mut {Entry} = {}
   for n = #replaces + 1, #file.entries do
@@ -1875,8 +1790,8 @@ local function split_entries(file: IndexFile, link: string, path: string, gitdir
   return entries
 end
 
---- The index at `path`, of the worktree whose own directory is `gitdir`:
---- what a split index's shared part is in.
+--- Reads the index at `path` for the worktree whose git directory is `gitdir` (where a split index's shared index
+--- lives).
 local function read_index(path: string, gitdir: string): (Index) | (nil, Failure)
   local data, trouble = Fs.read(path)
   if data == nil then
@@ -1905,7 +1820,8 @@ local function read_index(path: string, gitdir: string): (Index) | (nil, Failure
   }
 end
 
---- Marks in `dirs` each directory on the way to `path`, whose own are marked where one of them is.
+--- Marks each ancestor directory of `path` in `dirs`, stopping at a directory already marked (whose own ancestors are
+--- marked too).
 local function mark_dirs(dirs: mut {string:boolean}, path: string)
   local dir = Fs.dirname(path)
   while dir ~= "." and dirs[dir] == nil do
@@ -1928,19 +1844,17 @@ local function clashing(files: {string:Git.TreeEntry}): {string}
   return out
 end
 
---- `tree`, a cache tree's bytes, for an index whose entries at the paths
---- `changed` changed: each directory on the way to one says its tree is
---- not known, so git writes it again, and one that stood where a file now
---- does goes. Nil where `tree` is malformed. A node is its name and a NUL,
---- its count of entries (-1: not known), a space, its count of
---- subtrees, a newline, its tree's raw oid where known, and its subtrees.
+--- Updates a cache tree's bytes (`tree`) for an index whose entries at `changed` paths changed. Each directory on the
+--- way to a changed path is marked unknown so git recomputes it, and any directory now occupied by a file is removed.
+--- Returns nil if `tree` is malformed. Each node holds its name, a NUL, its entry count (-1 if unknown), a space, its
+--- subtree count, a newline, its raw tree oid (when known), and its subtrees.
 local function cache_tree_without(tree: string, changed: {string:boolean}): string?
   local stale: mut {string:boolean} = { [""] = true }
   for path in pairs(changed) do
     mark_dirs(stale, path)
   end
   local at = 1
-  -- The node at `at`, whose directory is under `above`: its bytes, "" for one that goes.
+  -- Returns the updated bytes for the node at `at` under `above`, or "" if the node is removed.
   local function node(above: string, depth: integer): string?
     local nul = tree:find("\0", at, true)
     if nul == nil or depth > MAX_TREE_DEPTH then return nil end
@@ -1979,14 +1893,11 @@ local function offset_varint_bytes(n: integer): string
   return table.concat(out)
 end
 
---- The index's bytes in `version` (4 for path-compressed entries, as a
---- repository with index.version 4 keeps them); version 2, or 3 when an
---- entry has extended flags, otherwise. `extensions` is written after the
---- entries ([`extension`]). The others an index may hold are left out: the
---- file system monitor token (FSMN) and the entry offset tables (EOIE,
---- IEOT) are caches git rebuilds, and a split index (link) is written
---- whole, for git to split again. An entry whose path is in
---- `smudged` is written with size 0, so its content is checked next time.
+--- Encodes `entries` as index bytes in `version` (4 for path-compressed entries, as a repository with index.version 4
+--- keeps them; otherwise 2, or 3 when an entry has extended flags). `extensions` is written after the entries
+--- ([`extension`]). Other extensions are omitted: the file system monitor token (FSMN) and entry offset tables (EOIE,
+--- IEOT) are caches git rebuilds, and a split index (link) is written whole for git to split again. Entries whose
+--- paths are in `smudged` are written with size 0 so their content is checked next time.
 local function index_bytes(entries: {Entry}, smudged: {string:boolean}, version: integer, extensions: string): string
   local compressed = version == 4
   version = 2
@@ -2032,11 +1943,11 @@ local function extension(signature: string, data: string?): string
   return string.pack(">c4s4", signature, data)
 end
 
---- The paths of `entries`, carried from `index` into a new one, whose stat data `index` could not vouch for (see
---- [`racy_in`]). The new index is written later, so its mtime would make them look clean: they are written with
---- size 0, as git smudges them, and their content is read next time. An entry whose file was just read has stat data
---- taken before the read, and the new index's own mtime covers a change in the tick it is written in; a change in the
---- tick of the lstat with the index written in a later one is missed, as git misses it.
+--- Returns the paths in `entries` (carried from `index` into a new index) whose stat data `index` could not vouch for
+--- (see [`racy_in`]). Because the new index is written later, its mtime would make those entries look clean; writing
+--- them with size 0 (as git smudges them) forces their content to be read next time. An entry whose file was just
+--- read has stat data taken before the read, and the new index's own mtime covers a change in the tick it is written
+--- in. A change in the tick of the lstat when the index is written in a later tick is missed, as git misses it.
 local function carried_racy(entries: {Entry}, index: Index): {string:boolean}
   local smudged: mut {string:boolean} = {}
   for _, e in ipairs(entries) do
@@ -2045,12 +1956,10 @@ local function carried_racy(entries: {Entry}, index: Index): {string:boolean}
   return smudged
 end
 
---- The offset from UTC of the local zone at `time` (Unix seconds), as
---- git writes it: `+0000`, `-0800`. The zone is `TZ`'s, or the host's
---- (/etc/localtime) where `TZ` is unset, as git reads them. UTC where
---- `local_zone` of cosmic.time fails, as for a zone the binary does not carry: git
---- would read the host's own file there. The offset says only where a commit
---- was made, and its time is right either way.
+--- Returns the local zone's offset from UTC at `time` (Unix seconds), as git writes it (`+0000`, `-0800`). Uses `TZ`,
+--- or the host's /etc/localtime when `TZ` is unset, as git does. Falls back to UTC if `local_zone` of cosmic.time
+--- fails, such as for a zone the binary does not carry (where git would read the host's own file). The offset says
+--- only where a commit was made, and its time is right either way.
 local function local_offset(time: integer): string
   local Time = require("cosmic.time")
   local tz = Env.get("TZ")
@@ -2066,8 +1975,8 @@ end
 -- files under a lock
 ------------------------------------------------------------------
 
---- The modes git makes a file it may write again, and a directory or a
---- program, with: less the umask, so under 002 a group shares them.
+--- The modes git uses for a writable file and for a directory or executable, before umask (so under 002 a group
+--- shares them).
 local FILE_MODE <const> = 0x1b6
 local DIR_MODE <const> = 0x1ff
 
@@ -2085,9 +1994,9 @@ local class Lock
     return Fs.write(self.file, data, FILE_MODE)
   end
 
-  --- Puts what the lock holds in the place of the file it locks, on storage: a loss of power leaves the old file or the
-  --- new, never an empty one, which for a ref or the index is a repository that does not open. The new one is there to
-  --- stay unless `may_go`. Where that alone fails, the new file is in place all the same.
+  --- Replaces the locked file with the lock file on storage. A power loss leaves either the old file or the new one,
+  --- never an empty file (which for a ref or the index leaves a repository that does not open). The new file is made
+  --- durable unless `may_go` is true; if only that step fails, the new file is still in place.
   function commit(self, may_go?: boolean): (true) | (nil, Failure)
     local opened, trouble = Fs.open_read(self.file)
     if opened == nil then
@@ -2154,19 +2063,19 @@ local function write_index(lock: Lock, entries: {Entry}, smudged: {string:boolea
   return true
 end
 
---- `value` as a config file's value, quoted: nil where one line cannot hold it.
+--- Returns `value` quoted as a config file value, or nil if one line cannot hold it.
 local function config_quoted(value: string): string?
   if value:find("[%c]") ~= nil then return nil end
   return '"' .. value:gsub('[\\"]', "\\%0") .. '"'
 end
 
---- What the config says of the branch `name` that follows `origin`'s of
---- that name, one [`valid_ref`] takes, which holds no control character.
+--- Returns the config entry for branch `name` following `origin`'s branch of the same name. `name` must pass
+--- [`valid_ref`], so it holds no control character.
 local function upstream(name: string): string
   return "[branch " .. config_quoted(name)! .. "]\n\tremote = origin\n\tmerge = " .. config_quoted("refs/heads/" .. name)! .. "\n"
 end
 
---- The full name of the branch `name`, refused where it cannot be one.
+--- Returns the full ref name for branch `name`, or fails if `name` is not a valid branch name.
 local function branch_ref(name: string): (string) | (nil, Failure)
   local ref = "refs/heads/" .. name
   if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
@@ -2175,7 +2084,7 @@ local function branch_ref(name: string): (string) | (nil, Failure)
   return ref
 end
 
---- Removes the directory `path` and those in it, which hold no file: one that does is refused.
+--- Removes `path` and its empty subdirectories. Fails if any directory contains a file.
 local function remove_empty(path: string): (true) | (nil, Failure)
   local names, trouble = Fs.list(path)
   if names == nil then return nil, trouble end
@@ -2191,9 +2100,9 @@ local function remove_empty(path: string): (true) | (nil, Failure)
   return true
 end
 
---- Puts what `change` makes of the config file at `path` in its place,
---- under its lock and with its mode: `change` is given the text, "" for no
---- file, its last line ended. A link stays a link to the file changed.
+--- Replaces the config file at `path` with the result of `change`, under its lock and with its mode. `change`
+--- receives the file's text ("" if there is no file), with its last line ended. A link stays a link to the changed
+--- file.
 local function change_config(path: string, change: function(text: string): string): (true) | (nil, Failure)
   local real, _ = Fs.absolute(path)
   local link, _ = sys.lstat(path)
@@ -2283,13 +2192,12 @@ local function parse_tree(oid: string, data: string): ({Git.TreeEntry}) | (nil, 
   return entries
 end
 
---- Whether a tree entry's mode is a tree's, which old histories write
---- with a zero before it.
+--- Returns whether `mode` is a tree mode. Old histories may write it with leading zeros.
 local function is_tree_mode(mode: string): boolean
   return mode == "40000" or mode:find("^0+40000$") ~= nil
 end
 
---- The mode in a tree entry as the integer an index entry holds.
+--- Returns a tree entry's `mode` as the integer stored in an index entry.
 local function mode_number(mode: string): integer
   return math.tointeger(tonumber(mode, 8)) or 0
 end
@@ -2298,7 +2206,7 @@ local function mode_text(mode: integer): string
   return string.format("%o", mode)
 end
 
---- A tree's entries sort by name, a subtree's name as if it ended in `/`.
+--- Returns the sort key for a tree entry: subtrees sort as if `name` ended in `/`.
 local function tree_key(name: string, mode: integer): string
   return if mode == 0x4000 then name .. "/" else name end
 end
@@ -2323,11 +2231,9 @@ local record Seen
   recorded?: Recorded
 end
 
---- The directory that holds `path`, a path beneath the worktree `top`, and
---- the path's last name: each directory on the way is opened from the one
---- above it ([`Fs.Dir`]), so a link swapped in on the way after a check
---- fails, and what is read by the name lies in the tree. A process that
---- serves a sandboxed one reads by this what that one may change.
+--- Returns the directory holding `path` (beneath worktree `top`) and its last name. Each directory on the way is
+--- opened from its parent ([`Fs.Dir`]). That way, a link swapped in after a check fails, and reads by that name stay
+--- inside the tree. A process serving a sandboxed one uses this to read what the sandboxed process may change.
 local function open_beneath(top: string, path: string): (Fs.Dir, string) | (nil, Failure)
   local real, why = sys.realpath(top)
   if real == nil then return nil, Failure.new(why, top) end
@@ -2346,8 +2252,7 @@ local function open_beneath(top: string, path: string): (Fs.Dir, string) | (nil,
   return at, parts[#parts]!
 end
 
---- The bytes of the file at `path` beneath the worktree `top`
---- ([`open_beneath`]). With `limit`, at most that many bytes.
+--- Reads the file at `path` beneath worktree `top` ([`open_beneath`]). With `limit`, reads at most `limit` bytes.
 local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
   local dir, name = open_beneath(top, path)
   if dir == nil then return nil, name end
@@ -2357,8 +2262,7 @@ local function read_beneath(top: string, path: string, limit?: integer): (string
   return data
 end
 
---- What the link at `path` beneath the worktree `top` leads to
---- ([`open_beneath`]), and what the link itself is.
+--- Returns the target and stat of the link at `path` beneath worktree `top` ([`open_beneath`]).
 local function link_beneath(top: string, path: string): (string, sys.Stat) | (nil, Failure)
   local dir, name = open_beneath(top, path)
   if dir == nil then return nil, name end
@@ -2370,8 +2274,8 @@ local function link_beneath(top: string, path: string): (string, sys.Stat) | (ni
   return target, st
 end
 
---- `above` and then the rules of `text`, the ignore file `file`, for the paths under `base`; refused once the files
---- in force together are past [`MAX_RULES`].
+--- Returns `above` extended with the ignore rules from `text` (from `file`) for paths under `base`. Fails if the
+--- combined ignore files exceed [`MAX_RULES`].
 local function more_ignores(above: Ignores, text: string, base: string, file: string): (Ignores) | (nil, Failure)
   local size = above.size + #text
   if size > MAX_RULES then
@@ -2383,7 +2287,7 @@ local function more_ignores(above: Ignores, text: string, base: string, file: st
   return { rules = rules, above = above, size = size }
 end
 
---- `above` and then the rules of the .gitignore of the directory `dir` (`""`, `src/`) of the worktree `top`.
+--- Returns `above` extended with the .gitignore rules of `dir` (`""`, `src/`) in worktree `top`.
 local function ignores_of(top: string, dir: string, above: Ignores): (Ignores) | (nil, Failure)
   local name = dir .. ".gitignore"
   -- git reads no .gitignore that is a symbolic link (O_NOFOLLOW): its text would come from outside the tree.
@@ -2394,15 +2298,14 @@ local function ignores_of(top: string, dir: string, above: Ignores): (Ignores) |
   return more_ignores(above, text, dir, name)
 end
 
---- Which directories of a worktree are real ones, asked once each.
+--- Caches which worktree directories are real, checking each once.
 local record RealDirs
   top: string
   mut known: mut {string:boolean}
 end
 
---- Whether each directory `path` is in, from the worktree's top, is a
---- directory there and no link: only then does git take what is at `path`
---- for the worktree's own.
+--- Returns whether every parent directory of `path` beneath the worktree top is a real directory and not a link. Only
+--- then does git treat `path` as part of the worktree.
 local function in_real_dirs(dirs: RealDirs, path: string): boolean
   local dir = path:match("^(.*)/[^/]*$")
   if dir == nil then return true end
@@ -2418,7 +2321,7 @@ local function in_real_dirs(dirs: RealDirs, path: string): boolean
   return known
 end
 
---- The failure of a file larger than an object this module reads.
+--- Returns a failure for a file larger than an object this module reads.
 local function too_large(path: string): Failure
   return Failure.new("git: file is larger than 256 MiB, the most this module reads", path)
 end
@@ -2431,7 +2334,7 @@ local record AttrCache
   --- lowest and the highest in rank; nil until read.
   mut global?: AttrFile
   mut info?: AttrFile
-  --- When, on the monotonic clock, the work ends undone; nil for never.
+  --- Monotonic clock deadline when the work stops; nil for never.
   deadline?: integer
 end
 
@@ -2445,14 +2348,13 @@ local MAX_PKT <const> = 65520
 --- The most bytes of a reply `push` reads: a remote's refs can be many.
 local MAX_REPLY <const> = 1 << 26
 
---- `line` as a pkt-line: its length, with the 4 digits, as hex.
+--- Returns `line` as a pkt-line, prefixed with its 4-digit hex length (including those 4 bytes).
 local function pkt(line: string): string
   return ("%04x"):format(#line + 4) .. line
 end
 
---- The pkt-lines of `data`, each without its trailing newline, a flush
---- as "". `what` names the data in a refusal. An empty pkt-line
---- ("0004"), which git sends none of, is refused.
+--- Parses pkt-lines from `data`, stripping each trailing newline and representing a flush as "". `what` labels the
+--- data in failures. Fails on an empty pkt-line ("0004"), which git never sends.
 local function pkt_lines(data: string, what: string): ({string}) | (nil, Failure)
   local out: mut {string} = {}
   local at = 1
@@ -2516,8 +2418,7 @@ local function parse_advertisement(body: string, url: string, service?: string):
     local oid, name = line:match("^(%x+) (.+)$")
     local cut = line:match("^shallow (%x+)$")
     if line:find("^shallow ") ~= nil and service ~= "git-upload-pack" then
-      -- A pack pushed is cut against the haves' whole history, which a
-      -- shallow remote lacks.
+      -- A pushed pack is cut against the haves' full history, which a shallow remote lacks.
       return refuse(url .. " is a shallow repository")
     elseif cut ~= nil and is_oid(cut) then
       shallow[#shallow + 1] = cut
@@ -2532,7 +2433,7 @@ local function parse_advertisement(body: string, url: string, service?: string):
   return { refs = refs, haves = haves, caps = caps, symrefs = symrefs, shallow = shallow }
 end
 
---- `n` bytes, in the largest unit that holds it whole: "2 GiB", "512 KiB".
+--- Formats `n` bytes in the largest unit that divides it evenly, such as "2 GiB" or "512 KiB".
 local function size_text(n: integer): string
   local units: {string} = { "KiB", "MiB", "GiB" }
   for i = #units, 1, -1 do
@@ -2562,19 +2463,18 @@ local record Remote
   carrier?: Git.Carrier
 end
 
---- What a remote answered one request.
+--- A remote's reply to one request.
 local record RemoteReply
   status: integer
   --- The reply, or "" where it was staged in `file`.
   body: string
   headers: {string:string}
-  --- Where a staged reply was asked for: the unnamed file that holds
-  --- it, `size` bytes, which the caller closes.
+  --- For a staged reply, the unnamed file holding its `size` bytes. The caller must close it.
   file?: integer
   size: integer
 end
 
---- The fields `push`, [`remote_refs`] and `fetch` take alike.
+--- Options shared by `push`, [`remote_refs`] and `fetch`.
 local interface RemoteOptions
   headers?: {string:string}
   timeout_ns: integer
@@ -2584,8 +2484,8 @@ local interface RemoteOptions
   carrier?: Git.Carrier
 end
 
---- A conversation with the remote at `url`; refused when the URL holds
---- credentials, which go in `opts.headers` so no error names them.
+--- Creates a remote conversation for `url`. Fails if `url` contains credentials; pass them in `opts.headers` so no
+--- error includes them.
 local function remote_of(url: string, opts: RemoteOptions, redirected: string): (Remote) | (nil, Failure)
   local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
   if scheme ~= nil and userinfo ~= nil and rest ~= nil then
@@ -2605,10 +2505,9 @@ local function remote_of(url: string, opts: RemoteOptions, redirected: string): 
   }
 end
 
---- A file in `dir` that no other path names: made new and unlinked at
---- once, so nothing is left of it when it is closed, whatever stops. Its
---- name starts `tmp_`, which `git gc` takes out of a pack directory, for
---- the one case it stays: an unlink that fails.
+--- Creates and immediately unlinks a new file in `dir`, returning its file descriptor. Nothing remains on disk when
+--- it closes, however the process stops. Its name starts with `tmp_` so `git gc` removes it from a pack directory if
+--- the unlink fails.
 local function unnamed_file(dir: string): (integer) | (nil, Failure)
   local token, rtrouble = Rand.entropy(8)
   if token == nil then return nil, Failure.new("git: " .. tostring(rtrouble)) end
@@ -2623,14 +2522,11 @@ local function unnamed_file(dir: string): (integer) | (nil, Failure)
   return fd
 end
 
---- One request to `path` beneath the remote, its reply read whole up to
---- `most` bytes: a POST of `body` with `content_type` where given, else
---- a GET. What it wrote goes to `r.sent`. A redirect is refused, not
---- followed: a POST it turned into a GET would not push. With `stage`, a
---- directory, the reply goes to an unnamed file there as it comes, and
---- that file is the reply's `file`: the reply is never held whole. The
---- file is made before the request, so a store it cannot be made in
---- sends nothing.
+--- Sends one request to `path` under `r` and reads up to `most` bytes of the reply. Sends a POST of `body` with
+--- `content_type` if given, or a GET otherwise, and records what it wrote in `r.sent`. Fails on redirects instead of
+--- following them, because a redirect that turns a POST into a GET would not push. If `stage` is a directory, streams
+--- the reply into an unnamed file there and returns it as `file`, without holding the reply in memory. Creates the
+--- file before sending the request, so a failure to create it sends nothing.
 local function remote_exchange(r: Remote, path: string, most: integer, body?: string, content_type?: string, accept?: string,
                                stage?: string): (RemoteReply) | (nil, Failure)
   local Http = require("cosmic.http")
@@ -2641,8 +2537,8 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
     if fd == nil then return nil, strouble end
     staged = fd
   end
-  -- The file is closed however the block ends, a raise (memory, at the
-  -- read back of a large reply) included.
+  -- Closes the file however the block ends, including on a raise (such as out of memory while reading back a large
+  -- reply).
   local _ <close> = Defer.new(function()
     local fd = staged
     staged = nil
@@ -2702,10 +2598,9 @@ local function remote_exchange(r: Remote, path: string, most: integer, body?: st
   return { status = response.status, body = whole_body, headers = response.headers, file = file, size = got }
 end
 
---- The remote's refs for `service` (git-receive-pack or git-upload-pack),
---- from its first request. Refused: a status of 401, 403 or 404, which
---- GitHub answers for a repository the credentials cannot see, another
---- status but 200, and a server that is no smart-HTTP one.
+--- Fetches the remote's refs for `service` (git-receive-pack or git-upload-pack) in its first request. Fails on 401,
+--- 403 or 404 (which GitHub returns for a repository the credentials cannot see), on any other non-200 status, or if
+--- the server does not speak smart-HTTP.
 local function remote_advertisement(r: Remote, service: string): (Advertisement) | (nil, Failure)
   local carrier = r.carrier
   if carrier ~= nil then
@@ -2744,8 +2639,8 @@ local function remote_advertisement(r: Remote, service: string): (Advertisement)
   return parse_advertisement(got.body, r.url, service)
 end
 
---- The header of one pack entry: the kind's code and the size, 4 bits
---- in the first byte and 7 in each one after.
+--- Encodes a pack entry header from `code` and `size`, with 4 size bits in the first byte and 7 in each following
+--- byte.
 local function pack_entry_header(code: integer, size: integer): string
   local out: mut {string} = {}
   local b = (code << 4) | (size & 15)
@@ -2759,19 +2654,19 @@ local function pack_entry_header(code: integer, size: integer): string
   return table.concat(out)
 end
 
---- The entry of a whole object in a pack, at zlib's `level`.
+--- Encodes a whole object as a pack entry, compressed at zlib `level`.
 local function whole_entry(kind: Git.Kind, data: string, level?: integer): (string) | (nil, Failure)
   local packed, trouble = Compress.encode("zlib", data, { level = level })
   if packed == nil then return nil, trouble end
   return pack_entry_header(KIND_CODES[kind]!, #data) .. packed
 end
 
---- The first bytes of a pack of `count` objects.
+--- Returns the header bytes for a pack of `count` objects.
 local function pack_header(count: integer): string
   return "PACK" .. string.pack(">I4I4", 2, count)
 end
 
---- Adds its checksum to a pack that `parts` hold up to there, and returns it.
+--- Appends the pack checksum to `parts` and returns the checksum.
 local function end_pack(parts: mut {string}): (string) | (nil, Failure)
   local hasher, trouble = Hash.hasher("unsafe-sha1")
   if hasher == nil then return nil, trouble end
@@ -2784,9 +2679,8 @@ local function end_pack(parts: mut {string}): (string) | (nil, Failure)
   return sum
 end
 
---- What a carrier brought, in the words a git server answers a fetch
---- with, so that both are read, checked and kept in one way. `entries` are
---- its objects as a pack has them.
+--- Formats `carried` and its pack `entries` as a git server's fetch reply, so carried and fetched packs are read,
+--- checked and stored the same way.
 local function carried_reply(carried: Git.Carried, entries: {string}): (string) | (nil, Failure)
   local parts: mut {string} = {}
   for _, oid in ipairs(carried.cut) do
@@ -2828,8 +2722,8 @@ end
 
 --- The fewest objects of a batch that go in a pack: fewer are loose, two syncs each.
 local PACK_FROM <const> = 32
---- The most bytes a batch holds before it is put in the store. A `git repack -a -d` that runs before the index
---- names those objects can take them out, as it can those of a large `git add`.
+--- The most bytes a batch holds before it is written to the store. A `git repack -a -d` that runs before the index
+--- lists those objects can remove them, as it can for a large `git add`.
 local BATCH_BYTES <const> = 32 << 20
 --- The most bytes of an object that waits in a batch: the write of a larger one costs more than its syncs.
 local BATCH_OBJECT <const> = 512 << 10
@@ -2848,11 +2742,9 @@ local MAX_LIVE <const> = 1 << 30
 --- large pack costs time and not memory.
 local KEEP_INFLATED <const> = 1 << 26
 
---- The zlib stream that starts at `at` in `data` and expands to `size`
---- bytes: the position after the stream. What it expands to is appended
---- to `out`, or dropped where `out` is nil, so a caller that only needs
---- the stream's end holds none of it. Positions in messages count from
---- `first`, the pack's byte 0.
+--- Inflates the zlib stream starting at `at` in `data` (expected to expand to `size` bytes) and returns the position
+--- after the stream. Appends the inflated bytes to `out`, or drops them if `out` is nil so a caller that only needs
+--- the end position holds nothing in memory. Positions in error messages count from `first`, the pack's byte 0.
 local function inflate_at(data: Fs.Positional, at: integer, size: integer, limit: integer, first: integer,
                           out: mut {string}?): (integer) | (nil, Failure)
   local decoder, dtrouble = Compress.decoder("zlib")
@@ -2917,12 +2809,11 @@ local record PackEntry
   mut oid?: string
 end
 
---- The most pairs of a dropped and an added path a merge compares by
---- their lines to find a rename, and the most bytes of a blob it reads
---- for that; past them, only renames of the same blob are found.
+--- The most dropped/added path pairs a merge compares by line to find a rename, and the most bytes of a blob it reads
+--- for that. Past either limit, only exact-blob renames are found.
 local RENAME_PAIRS <const> = 10000
 local RENAME_BYTES <const> = 1 << 20
---- The most bytes of blobs one side's rename search reads in all.
+--- Maximum total blob bytes one side's rename search reads.
 local RENAME_BUDGET <const> = 64 << 20
 --- The empty blob, which git's merge pairs with nothing.
 local EMPTY_BLOB <const> = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
@@ -2957,9 +2848,8 @@ local record StagedWrite
   st?: sys.Stat
 end
 
---- Writes `data` as `name` in `d`, a name nothing has: a file of `mode`
---- (`100644`, `100755`), less the umask, or a link (`120000`, `data` its
---- target). A failure leaves nothing there.
+--- Writes `data` as a new entry `name` in `d`: a regular file for `mode` `100644` or `100755` (less the umask), or a
+--- symlink with target `data` for `120000`. Leaves nothing on failure.
 local function write_entry(d: Fs.Dir, name: string, mode: string, data: string): (true) | (nil, Failure)
   if mode ~= "120000" then
     local fd, _, errno = sys.openat(d.fd, name, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL,
@@ -2984,15 +2874,14 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
   return true
 end
 
---- `path`, taken from `dir` where it is relative.
+--- Returns `path` resolved under `dir` if it is relative.
 local function from_dir(dir: string, path: string): string
   return if path:sub(1, 1) == "/" then path else dir .. "/" .. path end
 end
 
---- `path` with no link and no `..` in it, as [`Fs.absolute`] makes it,
---- where its last parts may not exist yet: the longest part of it that
---- does is resolved, and the rest, which may hold no `.` or `..`, put
---- after it.
+--- Returns `path` with symlinks and `..` resolved like [`Fs.absolute`], even when its trailing components do not
+--- exist yet. Resolves the longest existing prefix and appends the remaining components, which must not contain `.`
+--- or `..`.
 local function absolute_new(path: string): (string) | (nil, Failure)
   local rest: mut {string} = {}
   local at = path:gsub("/+$", "")
@@ -3016,8 +2905,8 @@ local function absolute_new(path: string): (string) | (nil, Failure)
   end
 end
 
---- The bytes of `path` where it is a regular file of 4 KiB or less, as
---- git reads a gitdir file: no link followed, no pipe or device opened.
+--- Returns the bytes of `path` if it is a regular file of 4 KiB or less, matching how git reads a gitdir file.
+--- Follows no symlinks and opens no pipes or devices.
 local function read_small(path: string): (string) | (nil, Failure)
   local st, _, errno = sys.lstat(path)
   if st == nil then return nil, Failure.system(errno, path) end
@@ -3051,11 +2940,11 @@ local record EntryHead
   length: integer
 end
 
---- The most bytes an [`EntryHead`] is read from: 10 of a type and size, then 20 of a name.
+--- Maximum bytes read for an [`EntryHead`]: 10 for type and size, then 20 for a name.
 local HEAD_BYTES <const> = 32
 
---- The start of the entry at `offset` of a pack, read from `raw`, the entry's first bytes; `path` names the pack in a
---- refusal.
+--- Returns the header of the pack entry at `offset`, parsed from its first bytes `raw`. Uses `path` to name the pack
+--- in failures.
 local function entry_head(raw: string, offset: integer, path?: string): (EntryHead) | (nil, Failure)
   local c = raw:byte(1) or 0
   local code = (c >> 4) & 7
@@ -3089,17 +2978,14 @@ local function entry_head(raw: string, offset: integer, path?: string): (EntryHe
   return { code = code, size = size, base_offset = base_offset, base_oid = base_oid, length = at - 1 }
 end
 
---- The most times [`Repository.peek_object`] looks: enough for HEAD's
---- commit, a tag on it and its tree. A caller that reads more is better
---- served by the parsed indexes.
+--- Maximum lookups [`Repository.peek_object`] performs: enough for HEAD's commit, a tag on it, and its tree. Callers
+--- that read more are better served by the parsed indexes.
 local PEEKS <const> = 4
---- The most bytes [`peek`] reads of an entry, and the most it expands to.
+--- Maximum bytes [`peek`] reads from an entry, and the maximum size it expands to.
 local PEEK_BYTES <const> = 1 << 16
 
---- What the entry at `offset` of the pack at `path` holds: nil where it is
---- a delta, where one read does not hold all of it, or where anything is
---- wrong. Where the entry ends is not known, so the caller checks the
---- object's name.
+--- Returns the object at `offset` in the pack at `path`, or nil if it is a delta, does not fit in one read, or
+--- anything fails. The entry's end is unknown, so the caller must check the object's name.
 local function peek(path: string, offset: integer): Resolved?
   if offset < 12 then return nil end
   local opened, _ = Fs.open_read(path)
@@ -3122,17 +3008,15 @@ local function peek(path: string, offset: integer): Resolved?
   return { kind = kind, data = data }
 end
 
---- The key of the entry at `offset` of `p` in a table of entries.
+--- Returns the table key for the entry at `offset` in `p`.
 local function place_key(p: Pack, offset: integer): string
   return p.path .. "@" .. tostring(offset)
 end
 
---- What a method calls that is made after the methods: `open`, the
---- repository found from a path, as [`Git.open`] opens it.
+--- Functions called by methods but defined after them: `open` opens a repository from a path, as [`Git.open`] does.
 local record Late end
 
---- Why a fetch that brings the commits `kept` cut is refused where one of
---- them is no cut of `cuts` any more; nil where each is.
+--- Returns a Failure if any commit in `kept` is missing from `cuts`, or nil if all of them are present.
 local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
   for _, oid in ipairs(kept) do
     if cuts[oid] == nil then
@@ -3147,7 +3031,7 @@ end
 local record Asking
   remote: Remote
   ad: Advertisement
-  --- Each ref asked for and the object it is at there, and their order.
+  --- Each requested ref and its remote object, and their order.
   found: {string:string}
   order: {string}
   --- Every ref the remote has, sorted.
@@ -3157,30 +3041,28 @@ local record Asking
   tags: Git.FetchTags
 end
 
---- What a fetch has [`Repository.keep_pack_bytes`] do on the way: a
---- refusal of `settle` or `land` adds nothing to the store.
+--- Callbacks [`Repository.keep_pack_bytes`] runs during a fetch. If `settle` or `land` fails, nothing is added to the
+--- store.
 local record KeepSteps
-  --- Called once the pack is whole and before any of it is in the store,
-  --- with what tells the kind of an object the pack holds, and what the
-  --- pack names that the store holds and it does not: commits and what
-  --- tags are on, then trees.
+  --- Called once the pack is complete and before anything enters the store. Receives a lookup for object kinds in the
+  --- pack, then two lists of objects referenced by the pack that are only in the store: commits and tag targets, then
+  --- trees.
   settle: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure)
-  --- Called once the pack is written under a temporary name, where the
-  --- close to come may still fail, or is found in the store.
+  --- Called once the pack is written to a temporary file (before closing, which may still fail) or found already in
+  --- the store.
   land: function(): (true) | (nil, Failure)
-  --- Called before a pack is refused that names what neither it nor the
-  --- store holds.
+  --- Called before refusing a pack that references an object missing from both the pack and the store.
   lacks: function()
 end
 
 --- What the remote sent for an [`Asking`].
 local record Brought
   objects: integer
-  --- The kind of an object the pack holds; nil where no pack came.
+  --- Looks up the kind of an object in the pack, or nil when no pack arrived.
   arrived?: function(string): Git.Kind?
 end
 
---- The objects the refs `order` are at in `found`.
+--- Returns the objects for the refs in `order`, looked up in `found`.
 local function wanted_tips(order: {string}, found: {string:string}): {string}
   local tips: mut {string} = {}
   for _, ref in ipairs(order) do
@@ -3189,22 +3071,21 @@ local function wanted_tips(order: {string}, found: {string:string}): {string}
   return tips
 end
 
---- A commit to walk, the `turn`th put in the queue.
+--- A commit waiting to be walked, with its insertion order `turn`.
 local record Queued
   commit: Git.Commit
   turn: integer
 end
 
---- Whether `a` is walked before `b`: the newer commit, and of those made
---- in one second the one queued first, so that a tip's parent waits for
---- the haves that may reach it.
+--- Returns true if `a` is walked before `b`. Walks the newer commit first; for commits in the same second, walks the
+--- one queued first so a tip's parent waits for haves that may reach it.
 local function walked_before(a: Queued, b: Queued): boolean
   local x, y = a.commit.committer.time, b.commit.committer.time
   if x ~= y then return x > y end
   return a.turn < b.turn
 end
 
---- A push whose updates the remote takes: what it is told, and the commits it is to be sent.
+--- A push ready to send: the commands to tell the remote and the commits to send.
 local record Settled
   remote: Remote
   --- One line for each ref that moves: `<old> <new> <ref>`.
@@ -3217,7 +3098,8 @@ local record Settled
   there: {string}
 end
 
---- Asks the repository at `url` for its refs, and holds each of `updates`, its `new` an oid, to them.
+--- Fetches the refs from the repository at `url` and validates each update in `updates` (with `new` as an oid)
+--- against them.
 local function settle_push(url: string, updates: {Git.Update}, opts: Git.PushOptions): (Settled) | (nil, Failure)
   local r, why_not = remote_of(url, opts, "push to that URL")
   if r == nil then return nil, why_not end
@@ -3262,7 +3144,7 @@ local function settle_push(url: string, updates: {Git.Update}, opts: Git.PushOpt
   return { remote = r, commands = commands, moved = moved, tips = tips, there = held }
 end
 
---- Sends the push `settled` of the repository at `url` with its pack, in the parts `data`.
+--- Sends the push `settled` to the repository at `url` with the pack parts `data`.
 local function send_push(url: string, settled: Settled, data: {string}): (true) | (nil, Failure)
   local commands = settled.commands
   local caps = "report-status agent=git/cosmic"
@@ -3307,7 +3189,7 @@ local function send_push(url: string, settled: Settled, data: {string}): (true) 
   return true
 end
 
---- Who did something as `role`, `"author"` or `"committer"`, from the environment or the config `c`.
+--- Returns the `"author"` or `"committer"` identity for `role` from the environment or config `c`.
 local function identity_of(c: Config, role: string): (Git.Person) | (nil, Failure)
   local upper = role:upper()
   local name = Env.get("GIT_" .. upper .. "_NAME") or config_get(c, "user.name")
@@ -3341,7 +3223,7 @@ local class CommitQueue
     Heap.push(self.heap, self.size, { commit = commit, turn = self.turns }, walked_before)
   end
 
-  --- Takes the next one out: the queue holds one or more.
+  --- Removes and returns the next commit. Requires a non-empty queue.
   function take(self): Git.Commit
     local first = Heap.pop(self.heap, self.size, walked_before).commit
     self.size = self.size - 1
@@ -3363,7 +3245,7 @@ local record Painted
   commits: {string:Git.Commit}
 end
 
---- Takes out the directory `top` where `made`, else what is in it.
+--- Removes `top` if `made` is true, or removes only its contents otherwise.
 local function clear_out(top: string, made: boolean)
   if made then
     local _, _ = Fs.remove_tree(top)
@@ -3382,7 +3264,8 @@ local class Repository is Git.Repo
   --- The index file: `gitdir`/index, or GIT_INDEX_FILE.
   index_file: string
   config: Config
-  --- Only the repository's own files (no global or system file): what a read that must not depend on the user's host takes.
+  --- Only the repository's own config files (no global or system files), for reads that must not depend on the user's
+  --- host.
   local_config: Config
   --- Every object directory: the repository's, then its alternates.
   object_dirs: {string}
@@ -3400,8 +3283,7 @@ local class Repository is Git.Repo
   mut cache: mut {string:Resolved}
   --- The bytes of data `cache` holds.
   mut cached: integer
-  --- Why the first pack that could not be read was skipped, to name
-  --- when an object is then not found.
+  --- Failure from the first unreadable pack, reported when an object is not found.
   mut pack_trouble?: Failure
 
   function list_packs(self): {Pack}
@@ -3425,7 +3307,7 @@ local class Repository is Git.Repo
     return found
   end
 
-  --- The paths of the index of each pack in the store now.
+  --- Returns the index paths of all packs currently in the store.
   function pack_indexes(self): {string}
     local paths: mut {string} = {}
     for _, dir in ipairs(self.object_dirs) do
@@ -3442,11 +3324,11 @@ local class Repository is Git.Repo
     return paths
   end
 
-  --- Forgets the packs listed where others are in the store now, as another program or another [`Repo`] may have added
-  --- one: whether it did.
+  --- Clears the cached pack list if the store's pack indexes have changed (for example, when another program or
+  --- [`Repo`] adds a pack). Returns whether it cleared the list.
   function forget_moved_packs(self): boolean
     if self.packs == nil then return false end
-    -- An index that did not read may be a new one of the same name now.
+    -- An index that failed to load may now be a new file with the same name.
     if self.pack_trouble == nil and table.concat(self:pack_indexes(), "\0") == self.listed then
       return false
     end
@@ -3454,7 +3336,7 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Has the packs listed again at the next look.
+  --- Clears the cached packs so the next lookup lists them again.
   function forget_packs(self)
     self.packs = nil
     self.pack_trouble = nil
@@ -3462,10 +3344,9 @@ local class Repository is Git.Repo
     self.cached = 0
   end
 
-  --- The object `oid` as the first pack that names it holds it, read with
-  --- no index parsed: parsing looks at every entry, and a caller may want
-  --- one commit. nil where a look is not enough, for
-  --- [`find_packed`] to find the object or to say what is wrong.
+  --- Returns object `oid` from the first pack that lists it without parsing full indexes, since parsing scans every
+  --- entry and a caller may want only one commit. Returns nil if peeking is not enough, leaving [`find_packed`] to
+  --- locate the object or report the error.
   function peek_object(self, oid: string): Git.Object?
     if self.packs ~= nil or self.peeks >= PEEKS then return nil end
     self.peeks = self.peeks + 1
@@ -3492,7 +3373,7 @@ local class Repository is Git.Repo
     return nil
   end
 
-  --- Where a pack holds `oid`: the first that does, false where none does.
+  --- Returns the first pack location that holds `oid`, or false if none does.
   function find_packed(self, oid: string): Stored | false
     local packs = self:list_packs()
     local raw = raw_of(oid)
@@ -3503,7 +3384,7 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The start of the pack entry at `offset`, and all its bytes as the pack stores them. Its base is not looked at.
+  --- Returns the header and raw stored bytes of the pack entry at `offset`, without resolving its base.
   function pack_entry(self, p: Pack, offset: integer): (EntryHead, string) | (nil, Failure)
     local stop, strouble = pack_entry_end(p, offset)
     if stop == nil then return nil, strouble end
@@ -3521,8 +3402,7 @@ local class Repository is Git.Repo
     return head, raw
   end
 
-  --- What the pack entry at `offset` holds, its deltas applied. Its name
-  --- is not checked: a caller that gives it to another hashes it, once,
+  --- Returns the pack entry at `offset` with its deltas applied. Does not check its hash: the caller hashes it once,
   --- and a wrong base makes that hash wrong.
   function read_packed(self, p: Pack, offset: integer, depth: integer): (Resolved) | (nil, Failure)
     if depth > MAX_DELTA_DEPTH then return refuse("delta chain too deep", p.path) end
@@ -3628,8 +3508,8 @@ local class Repository is Git.Repo
     return self:holds(oid) or (self:forget_moved_packs() and self:holds(oid))
   end
 
-  --- What [`has`] says from the packs listed before. For a writer, which only stores an object of a newer pack twice,
-  --- and for a loop over many objects, after one [`forget_moved_packs`]: a look at the store for each one absent is slow.
+  --- Like [`has`], but checks only the already-listed packs. Used by writers (at worst duplicating an object from a
+  --- newer pack) and by loops after one [`forget_moved_packs`], because rescanning the store on every miss is slow.
   function holds(self, oid: string): boolean
     if not is_oid(oid) then return false end
     for _, dir in ipairs(self.object_dirs) do
@@ -3682,8 +3562,8 @@ local class Repository is Git.Repo
     return oid
   end
 
-  --- Puts what waits in `batch` in the store and empties it: many objects as one pack, which costs the syncs of two
-  --- files, and a few as loose objects, so that small commits do not fill the store with packs.
+  --- Writes all queued objects in `batch` to the store and empties `batch`. Writes many objects as one pack (costing
+  --- only two file syncs) and a few as loose objects so small commits do not fill the store with packs.
   function keep_batch(self, batch: Batch): (true) | (nil, Failure)
     local objects = batch.objects
     batch.objects, batch.held, batch.bytes = {}, {}, 0
@@ -3717,14 +3597,14 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Writes an object that is not in the store there, as a file of its own.
+  --- Writes an object that is not yet in the store as a loose file.
   function write_loose(self, oid: string, kind: Git.Kind, data: string): (true) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
     local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
     if not made then return nil, mtrouble end
     local packed, ctrouble = Compress.encode("zlib", kind .. " " .. tostring(#data) .. "\0" .. data)
     if packed == nil then return nil, ctrouble end
-    -- Saved: an object that a loss of power cut short would be taken for one already there.
+    -- Synced so a power loss cannot leave a truncated file that looks like an existing object.
     return Fs.save(dir .. "/" .. oid:sub(3), packed, 0x124)
   end
 
@@ -3732,8 +3612,8 @@ local class Repository is Git.Repo
   -- refs
   ----------------------------------------------------------------
 
-  --- Where a ref's loose file lives: HEAD and per-worktree refs in the
-  --- gitdir, the rest in the commondir.
+  --- Returns the loose file path for `name`: HEAD and per-worktree refs live in the gitdir, and the rest in the
+  --- commondir.
   function ref_path(self, name: string): string
     if name == "HEAD" or name:find("^refs/") == nil or name:find("^refs/bisect/") ~= nil or
         name:find("^refs/worktree/") ~= nil or name:find("^refs/rewritten/") ~= nil then
@@ -3759,7 +3639,7 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The text of the packed-refs file, "" where there is none.
+  --- Returns the contents of the packed-refs file, or "" if it does not exist.
   function packed_text(self): (string) | (nil, Failure)
     local packed, trouble = Fs.read(self.commondir .. "/packed-refs")
     if packed ~= nil then return packed end
@@ -3767,7 +3647,7 @@ local class Repository is Git.Repo
     return nil, trouble
   end
 
-  --- What the packed-refs file says of each ref it names, a loose one of the same name or not.
+  --- Returns each ref and oid from the packed-refs file, regardless of whether a loose ref with the same name exists.
   function packed_refs(self): ({string:string}) | (nil, Failure)
     local packed, trouble = self:packed_text()
     if packed == nil then return nil, trouble end
@@ -3812,7 +3692,7 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The single oid starting with `prefix` (4 to 39 hex digits).
+  --- Returns the unique oid starting with `prefix` (4 to 39 hex digits).
   function expand_prefix(self, prefix: string): (string) | (nil, Failure)
     local found: mut {string:boolean} = {}
     for _, dir in ipairs(self.object_dirs) do
@@ -3850,7 +3730,7 @@ local class Repository is Git.Repo
     return only
   end
 
-  --- What a name with no suffixes means, tried as git tries it.
+  --- Resolves a revision `name` without suffixes, using git's lookup order.
   function rev_name(self, name: string): (string) | (nil, Failure)
     if is_oid(name) then return name end
     local candidates = { name, "refs/" .. name, "refs/tags/" .. name, "refs/heads/" .. name,
@@ -3870,7 +3750,7 @@ local class Repository is Git.Repo
     return refuse("unknown revision " .. name)
   end
 
-  --- The commit `oid` stands for, peeling annotated tags.
+  --- Returns the commit that `oid` points to, peeling annotated tags.
   function peel(self, oid: string): (string) | (nil, Failure)
     for _ = 1, 10 do
       local object, trouble = self:read(oid)
@@ -3938,7 +3818,7 @@ local class Repository is Git.Repo
     return made
   end
 
-  --- The commit `spec` names, as `rev` reads it, tags peeled.
+  --- Returns the commit resolved from `spec` via `rev`, with tags peeled.
   function commit_at(self, spec: string): (string) | (nil, Failure)
     local oid, trouble = self:rev(spec)
     if oid == nil then return nil, trouble end
@@ -3991,10 +3871,10 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- Walks the history of the commits `first` and `second`, newest first by committer time, as git's
-  --- paint_down_to_common does: each commit gets the bits of the sides it is reached from, and what lies under one
-  --- both sides reach is stale. It stops once no commit whose bits `open` takes waits. History ends at the commits
-  --- `cuts`. Where a commit cannot be read, `absent` is given its name and bits: true ends the history there, false is a
+  --- Walks the history of `first` and `second` newest first by committer time, like git's paint_down_to_common. Marks
+  --- each commit with the bits of the sides that reach it, and marks commits below any commit reached by both sides
+  --- as stale. Stops when no queued commit has bits that `open` accepts. History ends at commits in `cuts`. When a
+  --- commit cannot be read, passes its oid and bits to `absent`: true ends the history there, and false returns a
   --- Failure.
   function paint(self, first: {string}, second: {string}, cuts: {string:boolean}, open: function(bits: integer): boolean,
                  absent: function(oid: string, bits: integer): boolean): (Painted) | (nil, Failure)
@@ -4002,7 +3882,7 @@ local class Repository is Git.Repo
     local commits: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
     local queue: CommitQueue = { heap = {}, size = 0, turns = 0 }
-    -- How many commits that `open` takes wait.
+    -- Count of waiting commits that `open` accepts.
     local waiting = 0
     local function reach(oid: string, from: integer): (true) | (nil, Failure)
       local had = bits[oid] or 0
@@ -4065,7 +3945,7 @@ local class Repository is Git.Repo
     for oid, bits in pairs(painted.bits) do
       if bits == (FIRST | SECOND) then found[#found + 1] = painted.commits[oid]! end
     end
-    -- With clock skew one of them may be an ancestor of another: only those that none of the others reaches are best.
+    -- With clock skew, one commit may be an ancestor of another. Only commits that none of the others reach are best.
     local beneath: mut {string:boolean} = {}
     local pending: mut {Git.Commit} = if #found > 1 then table.move(found, 1, #found, 1, {}) else {} end
     while #pending > 0 do
@@ -4111,7 +3991,8 @@ local class Repository is Git.Repo
   -- trees, the index and the worktree
   ----------------------------------------------------------------
 
-  --- What the tree of the commit `oid` records, by path: nothing for false, a HEAD with no commit yet.
+  --- Returns the entries in commit `oid`'s tree, keyed by path. Returns an empty table when `oid` is false (a HEAD
+  --- with no commit yet).
   function recorded_at(self, oid: string | false): ({string:Recorded}) | (nil, Failure)
     local into: mut {string:Recorded} = {}
     if oid == false then return into end
@@ -4122,17 +4003,16 @@ local class Repository is Git.Repo
     return into
   end
 
-  --- Every blob, link and submodule under a tree, by path. `depth` is how
-  --- many directories the tree is in: one deeper than git goes by default
-  --- (core.maxTreeDepth) is refused, as git refuses it.
+  --- Collects every blob, link and submodule under `tree_oid` into `into`, keyed by path. `depth` is the directory
+  --- depth. Fails if the tree is deeper than git's default (core.maxTreeDepth), as git does.
   function flatten(self, tree_oid: string, prefix: string, into: mut {string:Recorded},
                    depth?: integer): (true) | (nil, Failure)
     local above = depth or 0
     if above > MAX_TREE_DEPTH then
       return refuse("a tree is more than " .. tostring(MAX_TREE_DEPTH) .. " directories deep")
     end
-    -- The tree's bytes are read here, not through parse_tree: its oids stay raw, and only a subtree's is spelled
-    -- in hex, so a tree of thousands of files costs no hex round trip for each.
+    -- Reads the tree bytes directly instead of through parse_tree. Oids stay raw and only subtrees are encoded in
+    -- hex, avoiding a hex round trip per file in large trees.
     local object, trouble = self:read_kind(tree_oid, "tree")
     if object == nil then return nil, trouble end
     local data = object.data
@@ -4161,10 +4041,9 @@ local class Repository is Git.Repo
     return self.index_file
   end
 
-  --- What is at the worktree's `path`, and what `add` would record
-  --- for it. `keep_mode` is the mode to keep where core.filemode is
-  --- false, and a link's where core.symlinks is: a file with the target
-  --- as its text is then the link.
+  --- Returns what is at `path` in the worktree and what `add` would record for it. `keep_mode` is the mode to keep
+  --- when core.filemode is false. When core.symlinks is false and `keep_mode` is a link mode, a file containing the
+  --- target path as text is treated as that link.
   function hash_worktree(self, path: string, keep_mode?: integer): (Seen) | (nil, Failure)
     local full = self.worktree .. "/" .. path
     local st, _, errno = sys.lstat(full)
@@ -4180,7 +4059,7 @@ local class Repository is Git.Repo
       return { st = link, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
     end
     if st.kind ~= "file" then return { st = st } end
-    -- A file that grows while it is read is no reason to take all of memory.
+    -- Cap the read so a file that grows during the read cannot exhaust memory.
     if st.size > MAX_OBJECT then return nil, too_large(path) end
     local data, trouble = read_beneath(self.worktree, path, MAX_OBJECT + 1)
     if data == nil then return nil, trouble end
@@ -4199,13 +4078,10 @@ local class Repository is Git.Repo
     return { st = st, blob = data, recorded = { mode = mode, oid = raw_of(oid) } }
   end
 
-  --- How a submodule's directory differs from the commit its gitlink
-  --- entry names: "modified" where the submodule's HEAD is another
-  --- commit, "deleted" where the directory is gone, "typechange" where a
-  --- file or a link is in its place, false where it is
-  --- the same, or an empty directory or not yet cloned (git, too, says
-  --- nothing of a submodule it has not set up). What is changed inside
-  --- the submodule is not looked at.
+  --- Compares a submodule's directory with the commit in its gitlink entry. Returns "modified" if its HEAD is another
+  --- commit, "deleted" if the directory is missing, or "typechange" if a file or link is in its place. Returns false
+  --- if HEAD matches, or if the directory is empty or not yet cloned, as git does. Ignores changes inside the
+  --- submodule.
   function submodule_change(self, e: Entry): (Git.ChangeKind | false) | (nil, Failure)
     local full = self.worktree .. "/" .. e.path
     local st, _, errno = sys.lstat(full)
@@ -4221,8 +4097,7 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- Reads into `cache` the global attributes file and the repository's
-  --- own (info/attributes), once.
+  --- Loads the global attributes file and the repository's info/attributes into `cache` once.
   function attr_bases(self, cache: AttrCache): AttrFile, AttrFile
     local users, info = cache.global, cache.info
     if users == nil or info == nil then
@@ -4241,11 +4116,9 @@ local class Repository is Git.Repo
     return users, info
   end
 
-  --- The attributes of `path` that make `add` record other bytes than
-  --- the file holds, as a reason in words; false where git would record
-  --- `content` as it is. This module runs no filter, so a path git would
-  --- change by one is refused rather than hashed as it lies. Nil and a
-  --- Failure once the cache's deadline passes.
+  --- Returns a reason string if `path`'s attributes would cause `add` to record different bytes than `content`, or
+  --- false if git would record `content` unchanged. This module runs no filters, so a path that git would filter is
+  --- refused instead of hashed unchanged. Returns nil and a Failure if the cache's deadline passes.
   function filter_trouble(self, cache: AttrCache, path: string, content: string): (string | false) | (nil, Failure)
     local fold = config_bool(self.config, "core.ignorecase", false)
     local autocrlf = (config_get(self.config, "core.autocrlf") or "false"):lower()
@@ -4262,7 +4135,7 @@ local class Repository is Git.Repo
     for _, dir in ipairs(dirs) do
       local found = cache.dirs[dir]
       if found == nil then
-        -- git reads no .gitattributes that is a symbolic link: its text would come from outside the tree.
+        -- git does not read a .gitattributes symbolic link because its text could come from outside the tree.
         local text, _ = read_beneath(self.worktree, dir .. ".gitattributes", MAX_RULES + 1)
         found = parse_attributes(text, dir)
         cache.dirs[dir] = found
@@ -4300,8 +4173,8 @@ local class Repository is Git.Repo
       end
     end
     if content:find("\r", 1, true) == nil then return false end
-    -- A file with a carriage return is the only one a line-ending conversion changes on its way in. Git's auto mode
-    -- (text=auto, core.autocrlf) leaves a file it takes for binary, one with a NUL or a lone CR.
+    -- Only a file with a carriage return changes under line-ending conversion on check-in. Git's auto mode
+    -- (text=auto, core.autocrlf) skips files it treats as binary (those with a NUL or a lone CR).
     local binaryish = content:find("\0", 1, true) ~= nil or content:find("\r[^\n]") ~= nil or
       content:sub(-1) == "\r"
     local text, eol, crlf = setting("text"), setting("eol"), setting("crlf")
@@ -4339,14 +4212,12 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- How the worktree's `path` differs from its index entry, or nil
-  --- when it does not.
-  --- An entry whose file holds what it records but whose stat data did not show it is added to `fresh` with the
-  --- file's stat data.
+  --- Returns how the worktree's `path` differs from its index entry, or nil when it does not. Adds the entry to
+  --- `fresh` with the file's stat data when the file matches the entry but its stat data did not.
   function worktree_change(self, e: Entry, index: Index, attrs: AttrCache, dirs: RealDirs,
                            filtered: mut {string}, fresh: mut {Entry}): (Git.ChangeKind | false) | (nil, Failure)
     if (e.xflags & XFLAG_SKIP_WORKTREE) ~= 0 then return false end
-    -- What a link where its directory was leads to is not it.
+    -- A symbolic link replacing a parent directory does not count as the tracked path.
     if not in_real_dirs(dirs, e.path) then return "deleted" end
     if e.mode == 0xE000 then return self:submodule_change(e) end
     local full = self.worktree .. "/" .. e.path
@@ -4356,8 +4227,8 @@ local class Repository is Git.Repo
       return nil, Failure.system(errno, full)
     end
     local is_link = e.mode == 0xA000
-    -- git takes a repository with a commit for a submodule in the file's place, and any other directory for one
-    -- whose files are paths of their own.
+    -- git treats a repository with a commit as a submodule in the file's place, and any other directory as holding
+    -- paths of its own.
     local submodule = st.kind == "dir" and holds_repository(full) and submodule_head(full) ~= nil
     if st.kind == "dir" and not submodule then return "deleted" end
     -- `git add -N` records that a file is to be added, not what it holds.
@@ -4369,8 +4240,8 @@ local class Repository is Git.Repo
       return "modified"
     end
     local racy = racy_in(e, index)
-    -- A size of 0 for a blob that is not empty is a smudge ([`carried_racy`]): it says nothing, as git reads it, and a
-    -- file truncated to nothing would otherwise match it.
+    -- A size of 0 for a non-empty blob is a smudge ([`carried_racy`]). git ignores its stat data, since a file
+    -- truncated to 0 bytes would otherwise match it.
     local smudged = e.size == 0 and Codec.hex(e.oid) ~= EMPTY_BLOB
     local same_stat = not smudged and e.mtime == (st.mtime & U32) and e.mtime_ns == (st.mtime_ns & U32) and
       e.size == (st.size & U32) and e.ino == (st.ino & U32) and e.ctime == (st.ctime & U32)
@@ -4384,10 +4255,10 @@ local class Repository is Git.Repo
     if seen == nil then return nil, trouble end
     local now = seen.recorded
     if now == nil then return "deleted" end
-    -- Where the index holds what the file holds, git converts nothing on the way in: it is clean. The stat data is
-    -- taken before the read. A change during the read in a later tick of the clock moves the mtime, and one in the same
-    -- tick is caught where the new index is written in that tick too; one in the same tick as the lstat with the index
-    -- written in a later tick is missed, as git misses it.
+    -- If the index already matches the file, git runs no conversion and the file is clean. The stat data is taken
+    -- before the read. A write during the read in a later clock tick changes mtime, and one in the same tick is
+    -- caught if the new index is written in that tick. A write in the same tick as lstat with the index written in a
+    -- later tick is missed, as in git.
     if now.oid == e.oid then
       local entry: Entry = { ...entry_of(e.path, st, e.mode, e.oid), flags = e.flags, xflags = e.xflags }
       fresh[#fresh + 1] = entry
@@ -4433,7 +4304,7 @@ local class Repository is Git.Repo
         in_index[e.path] = not intended
         local was = recorded[e.path]
         if intended then
-          -- Only its file is told, below.
+          -- Intent-to-add paths are reported only as unstaged below.
         elseif was == nil then
           staged[#staged + 1] = { path = e.path, kind = "added" }
         elseif (was.mode & 0xF000) ~= (e.mode & 0xF000) then
@@ -4461,9 +4332,9 @@ local class Repository is Git.Repo
     }
   end
 
-  --- Writes `fresh`, entries of `index` with their files' stat data, into the index, so that the next status takes
-  --- their stat data as it is and reads none of those files again, as `git status` does. It is a cache: where another
-  --- holds the lock, the index is no longer `index`, or a write fails, nothing is written and status goes on.
+  --- Updates `index` on disk with the stat data in `fresh`, so the next status skips reading those files, as
+  --- `git status` does. This is a cache: if the lock is held, the index has changed, or a write fails, nothing is
+  --- written and status continues.
   function refresh_index(self, index: Index, fresh: {Entry})
     local path = self:index_path()
     local taken, _ = take_lock(path, "")
@@ -4483,7 +4354,7 @@ local class Repository is Git.Repo
       entries[#entries + 1] = now or e
     end
     local smudged = carried_racy(carried, index)
-    -- Only stat data changes, which no extension kept holds.
+    -- Only stat data changes, and none of the kept extensions store stat data.
     local kept = extension("TREE", index.cache_tree) .. extension("REUC", index.resolve_undo) ..
       extension("UNTR", index.untracked_cache)
     if (write_index(lock, entries, smudged, index.version, kept)) then
@@ -4491,7 +4362,7 @@ local class Repository is Git.Repo
     end
   end
 
-  --- The worktree's untracked files, as `git status -uall` lists them.
+  --- Returns the worktree's untracked files, as `git status -uall` lists them.
   function untracked(self, index: Index): ({string}) | (nil, Failure)
     local base: Ignores = { rules = {}, size = 0 }
     local excludes = config_get(self.config, "core.excludesfile") or user_file("ignore")
@@ -4514,8 +4385,9 @@ local class Repository is Git.Repo
     return self:others(index, { rules = {}, size = 0 }, config_bool(self.local_config, "core.ignorecase", false), true)
   end
 
-  --- What of the worktree is not in `index`, sorted: where `ignored`, what `base` and the .gitignore files exclude, a
-  --- directory whole as `dir/`; else the files they do not, with a nested repository as `dir/`.
+  --- Returns sorted worktree paths that are not in `index`. When `ignored` is true, returns paths excluded by `base`
+  --- and .gitignore files, with whole directories as `dir/`. Otherwise, returns non-ignored files, with nested
+  --- repositories as `dir/`.
   function others(self, index: Index, base: Ignores, fold: boolean, ignored: boolean): ({string}) | (nil, Failure)
     local tracked: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
@@ -4553,7 +4425,7 @@ local class Repository is Git.Repo
         local path = dir .. name
         local own = key(path)
         if name == ".git" or gitlinks[own] ~= nil then
-          -- The repository's own files, and a submodule's.
+          -- Skip the repository's own .git directory and submodules.
         elseif kind ~= "dir" then
           if tracked[own] == nil and is_ignored(rules, path, false, fold) == ignored then
             found[#found + 1] = path
@@ -4561,7 +4433,8 @@ local class Repository is Git.Repo
         elseif (not ignored or tracked_dirs[own] == nil) and is_ignored(rules, path, true, fold) then
           if ignored then found[#found + 1] = path .. "/" end
         elseif tracked_dirs[own] == nil and holds_repository(full .. "/" .. name) then
-          -- A nested repository is not this one's to read. In a tracked file's place it is that file's change of type.
+          -- Do not descend into a nested repository. When it replaces a tracked file, it counts as a typechange on
+          -- that file.
           if not ignored and (tracked[own] == nil or submodule_head(full .. "/" .. name) == nil) then
             found[#found + 1] = path .. "/"
           end
@@ -4578,7 +4451,7 @@ local class Repository is Git.Repo
     return found
   end
 
-  --- The text of what `r` records or the worktree holds, for a diff: a blob's bytes, or a submodule's commit line.
+  --- Returns the diff text for `r` or the worktree `blob`: a blob's bytes, or a submodule's commit line.
   function diff_side(self, r: Recorded?, blob: string?): (string) | (nil, Failure)
     if r == nil then return "" end
     if r.mode == 0xE000 then return "Subproject commit " .. Codec.hex(r.oid) .. "\n" end
@@ -4705,9 +4578,8 @@ local class Repository is Git.Repo
     return table.concat(out)
   end
 
-  --- `path` as an index path: relative to the top of the worktree,
-  --- with no `.`, `..` or `.git` part. One of `indexed` whose directory is
-  --- now a link or a file is a path no longer there.
+  --- Returns `path` normalized for the index: relative to the worktree root, with no `.`, `..` or `.git` component. A
+  --- path in `indexed` whose parent directory is now a link or a file is treated as missing.
   function index_name(self, path: string, indexed: function(path: string): boolean): (string) | (nil, Failure)
     if path:sub(1, 1) == "/" then
       local inside, _ = Fs.relative(path, self.worktree)
@@ -4756,11 +4628,9 @@ local class Repository is Git.Repo
     return lock:commit()
   end
 
-  --- What `add` does with the index's lock held: the new index is
-  --- written to `lock`, which the caller commits or drops. `written`,
-  --- for a checkout, holds the new entry of each of `paths` whose file it
-  --- wrote and nothing touched since: none is read again. It ends with
-  --- nothing written once `deadline` passes.
+  --- Performs `add` with the index lock held. Writes the new index to `lock`, which the caller commits or drops. For
+  --- a checkout, `written` holds the new entry for each path in `paths` that the checkout wrote and nothing touched
+  --- since. Those files are not read again. Fails with nothing written once `deadline` passes.
   function add_held(self, lock: Lock, paths: {string}, written?: {string:Entry},
                     deadline?: integer): (true) | (nil, Failure)
     local index_file = self:index_path()
@@ -4840,7 +4710,7 @@ local class Repository is Git.Repo
     for path in pairs(put) do
       mark_dirs(put_dirs, path)
     end
-    -- Whether a directory is, or is in, a path now put as a file, by directory.
+    -- Maps each directory to whether it is, or lies under, a path in `put`.
     local covered: mut {string:boolean} = { ["."] = false }
     local function is_covered(dir: string): boolean
       local seen = covered[dir]
@@ -4863,8 +4733,8 @@ local class Repository is Git.Repo
       entries[#entries + 1] = e
     end
     table.sort(entries, entry_before)
-    -- The untracked cache holds as long as no path comes or goes: git
-    -- checks what else it stands on. A checkout ends what was to undo.
+    -- Keep the untracked cache when the set of paths is unchanged; git validates its other fields. A checkout clears
+    -- resolve-undo entries.
     local same_paths = #entries == #index.entries
     for path in pairs(drop) do
       if put[path] == nil or by_path[path] == nil then same_paths = false end
@@ -4898,9 +4768,8 @@ local class Repository is Git.Repo
         local mode = if kind == 0x8000 then (if (e.mode & 0x49) ~= 0 then 0x81ED else 0x81A4 end)
           elseif kind == 0xA000 or kind == 0xE000 then kind else 0 end
         if mode == 0 then return refuse("the index holds an entry of unknown mode", e.path) end
-        -- As add and checkout refuse it: another tool may have written
-        -- the index, or a merge may bring it, and git clients refuse a
-        -- linked .gitmodules.
+        -- Refuse a symlinked .gitmodules here too, as add and checkout do: another tool or a merge may have put it in
+        -- the index, and git clients reject it.
         if mode == 0xA000 and is_gitmodules(e.path) then
           return refuse("a tree may not hold a .gitmodules that is a symbolic link", e.path)
         end
@@ -4957,15 +4826,13 @@ local class Repository is Git.Repo
     return tree
   end
 
-  --- Who did something, from the environment or the config.
+  --- Returns the person identity for `role` from the environment or config.
   function identity(self, role: string): (Git.Person) | (nil, Failure)
     return identity_of(self.config, role)
   end
 
-  --- Moves `ref` from `old` (an oid, or nil for one that must not
-  --- exist) to `new` under its lock, and logs the move.
-  --- `head_log` false leaves HEAD's reflog alone (a branch made, not
-  --- one HEAD names).
+  --- Moves `ref` from `old` (an oid, or nil if `ref` must not exist) to `new` under its lock, and logs the move. When
+  --- `head_log` is false, HEAD's reflog is not updated (for creating a branch that HEAD does not name).
   function update_ref(self, ref: string, old: string?, new: string, reason: string,
                       who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
     local lock, ltrouble = self:lock_ref(ref, old, new)
@@ -4973,9 +4840,8 @@ local class Repository is Git.Repo
     return self:finish_ref(lock, ref, old, new, reason, who, head_log)
   end
 
-  --- Takes `ref`'s lock, holding `new`, once it is at `old` (nil: not
-  --- there): the first half of [`update_ref`], for a caller that must
-  --- know the ref will move before it changes anything else.
+  --- Locks `ref` with `new` after verifying it is at `old` (or absent when `old` is nil). This is the first half of
+  --- [`update_ref`], for callers that must reserve the ref move before making other changes.
   function lock_ref(self, ref: string, old: string?, new: string): (Lock) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
@@ -4995,8 +4861,7 @@ local class Repository is Git.Repo
     return lock
   end
 
-  --- Logs the move [`lock_ref`] locked and commits it: the lock is gone
-  --- either way.
+  --- Logs the move locked by [`lock_ref`] and commits it. Releases the lock on both success and failure.
   function finish_ref(self, taken: Lock, ref: string, old: string?, new: string, reason: string,
                       who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
     local lock <close> = taken
@@ -5034,10 +4899,10 @@ local class Repository is Git.Repo
     end)
   end
 
-  --- Moves HEAD, at the commit `head`, to the branch `ref`, at `target`, once `change` has made the files its own; the
-  --- branch is made there first where `made_from` names what it is made from. Both locks are held from before `change`,
-  --- so that a branch that cannot be made leaves the files. The branch is made before HEAD's reflog gets its line and
-  --- HEAD moves, as git does it: a failure there leaves the branch made and HEAD where it was.
+  --- Moves HEAD (at `head`) to branch `ref` (at `target`) after `change` updates the files. If `made_from` is set,
+  --- creates the branch there first. Both locks are held before `change` runs, so a branch that cannot be created
+  --- leaves the files untouched. The branch is created before HEAD's reflog and HEAD are updated, as in git: a
+  --- failure there leaves the branch created and HEAD unchanged.
   function enter_branch(self, ref: string, head: string, target: string, made_from: string?, who: Git.Person,
                         change: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
     local from, ftrouble = self:head_ref()
@@ -5073,12 +4938,12 @@ local class Repository is Git.Repo
     return head_lock:commit()
   end
 
-  --- Refused where a worktree other than this one is on the branch `ref`:
-  --- a commit in one would leave the other's files behind its HEAD.
+  --- Fails if another worktree has `ref` checked out, since a commit here would leave that worktree's files behind
+  --- its HEAD.
   function elsewhere(self, ref: string): (true) | (nil, Failure)
     local listed, trouble = self:worktrees()
     if listed == nil then return nil, trouble end
-    -- Each one's directory of git's files, and where its own are.
+    -- Maps each worktree's gitdir to its working directory path.
     local places: mut {string:string} = {}
     for _, w in ipairs(listed) do
       places[w.gitdir] = w.path or w.gitdir
@@ -5100,9 +4965,8 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Refused where the new ref `ref` cannot stand beside those there: git
-  --- keeps no `a` beside an `a/b`. The empty directory a removed `a/b`
-  --- leaves is taken out.
+  --- Fails if `ref` conflicts with an existing ref (git does not allow both `a` and `a/b`). Removes any empty
+  --- directory left behind by a deleted `a/b`.
   function room_for(self, ref: string): (true) | (nil, Failure)
     local beneath, trouble = self:refs_under(ref .. "/")
     if beneath == nil then return nil, trouble end
@@ -5171,9 +5035,8 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Holds the index's lock for the whole commit, as git does, so no
-  --- `git add` changes the index between the tree written and HEAD
-  --- moved.
+  --- Holds the index lock for the whole commit, as git does, so no `git add` can change the index between writing the
+  --- tree and moving HEAD.
   function commit(self, opts: Git.CommitOptions): (string) | (nil, Failure)
     local taken, ltrouble = take_lock(self:index_path(), "")
     if taken == nil then return nil, ltrouble end
@@ -5181,8 +5044,7 @@ local class Repository is Git.Repo
     return self:commit_held(opts)
   end
 
-  --- Refused in the middle of what git ends with a commit of its own: of
-  --- two parents, or of another's author.
+  --- Fails during an in-progress git operation that ends with its own commit (with two parents or another author).
   function midway(self): (true) | (nil, Failure)
     for name, what in pairs({ MERGE_HEAD = "merge", CHERRY_PICK_HEAD = "cherry-pick", REVERT_HEAD = "revert" }) do
       local there, _ = sys.lstat(self.gitdir .. "/" .. name)
@@ -5261,7 +5123,7 @@ local class Repository is Git.Repo
     return rewrite_url(self.config, url, "insteadof")
   end
 
-  --- The commits the refs are at, a tag's its object's.
+  --- Returns the commit oids that all refs point to, peeling tags to their target commits.
   function ref_commits(self): ({string}) | (nil, Failure)
     local refs, trouble = self:ref_oids()
     if refs == nil then return nil, trouble end
@@ -5273,9 +5135,8 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- Which of `oids`, commits the store holds, have a history that ends
-  --- short of a root and of `cuts`: the store lacks a commit of it. What a
-  --- ref reaches is taken for whole. One walk serves them all.
+  --- Returns the commits in `oids` (held by the store) whose history misses a commit before a root or `cuts`. History
+  --- that a ref reaches is treated as complete. One walk checks all of `oids`.
   function ends_short(self, oids: {string}, cuts: {string:boolean}): ({string:boolean}) | (nil, Failure)
     local short: mut {string:boolean} = {}
     if #oids == 0 then return short end
@@ -5283,7 +5144,7 @@ local class Repository is Git.Repo
     if haves == nil then return nil, rtrouble end
     local fresh, trouble = self:new_commits(oids, haves, cuts, short)
     if fresh == nil then return nil, trouble end
-    -- From each commit lost, to all that descend from it.
+    -- Parent-to-child links to reach all descendants of each missing commit.
     local children: mut {string: mut {string}} = {}
     for _, c in ipairs(fresh) do
       if cuts[c.oid] == nil then
@@ -5309,13 +5170,11 @@ local class Repository is Git.Repo
     return short
   end
 
-  --- The commits `tips` reach and `haves` do not, each a commit oid. It
-  --- walks newest first by committer time, as merge_base does, and
-  --- stops once every commit left to visit is reached from a have: a
-  --- clock skew, or commits of one second, can then leave in a commit a
-  --- have reaches, never leave out one it does not. With `lost`, a commit
-  --- of the tips' history that cannot be read is put there, and its own
-  --- history left out; without it, that is a Failure.
+  --- Returns the commits that `tips` reach and `haves` do not, where each entry is a commit oid. It walks newest
+  --- first by committer time, as merge_base does, and stops once every remaining commit is reached from `haves`.
+  --- Clock skew or commits in the same second can include a commit `haves` reach, but never drop one they do not. If
+  --- `lost` is given, an unreadable commit in the tips' history is added to `lost` and its history is skipped.
+  --- Without `lost`, an unreadable commit fails.
   function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean},
                        lost?: mut {string:boolean}): ({Git.Commit}) | (nil, Failure)
     local painted, trouble = self:paint(tips, haves, cuts or self:shallow_set(),
@@ -5335,10 +5194,8 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- Adds to `into` the tree `oid` and what it holds, leaving out an
-  --- object one of the `bases` (trees at the same path) holds at the
-  --- same name, and each oid `sent` already has. Submodules' commits
-  --- are not in this store and are left out.
+  --- Adds tree `oid` and its contents to `into`. Skips any oid already in `sent`, and any object held under the same
+  --- name by a tree in `bases` (trees at the same path). Submodule commits are not in this store and are skipped.
   function tree_objects(self, oid: string, bases: {string}, sent: mut {string:boolean},
                         into: mut {string}): (true) | (nil, Failure)
     if sent[oid] == true then return true end
@@ -5393,8 +5250,8 @@ local class Repository is Git.Repo
     return table.concat(parts), count
   end
 
-  --- The objects [`pack`] puts in a pack, in its order: each commit, then
-  --- the trees and blobs it is the first to have.
+  --- Returns the object oids that [`pack`] writes, in pack order: each commit, then the trees and blobs it
+  --- introduces.
   function pack_oids(self, tips: {string}, haves: {string}): ({string}) | (nil, Failure)
     local tip_commits: mut {string} = {}
     for _, spec in ipairs(tips) do
@@ -5433,13 +5290,12 @@ local class Repository is Git.Repo
     return oids
   end
 
-  --- What [`pack`] returns, in parts to be joined, so that a push joins
-  --- them once, with what it sends before them.
+  --- Returns the output of [`pack`] as parts to join, so a push joins them once with what it sends first.
   function pack_parts(self, tips: {string}, haves: {string}): ({string}, integer) | (nil, Failure)
     local oids, otrouble = self:pack_oids(tips, haves)
     if oids == nil then return nil, otrouble end
-    -- Where a pack of the store holds each object, and which object is at
-    -- each place: what it stores is sent as it stands.
+    -- Maps each object to its pack location and each location to its object, so packed entries can be reused as
+    -- stored.
     local places: mut {string:Stored} = {}
     local at_place: mut {string:string} = {}
     for _, oid in ipairs(oids) do
@@ -5450,8 +5306,8 @@ local class Repository is Git.Repo
       end
     end
     local parts: mut {string} = { pack_header(#oids) }
-    -- Whether the entry at each oid's place is that object: a damaged
-    -- pack, or index, may have another there.
+    -- Caches whether the entry at an oid's location is actually that object. A damaged pack or index can point to
+    -- another object.
     local sound: mut {string:boolean} = {}
     local function is_sound(oid: string, stored: Stored): boolean
       local known = sound[oid]
@@ -5462,10 +5318,9 @@ local class Repository is Git.Repo
       sound[oid] = named == oid
       return named == oid
     end
-    --- Sends `oid` as its pack stores it: false where it cannot, and
-    --- nothing is sent. A delta goes only where its base goes too, from an
-    --- earlier place in the same pack, so none stands on itself, even
-    --- where a damaged pack's deltas name each other.
+    --- Appends `oid` as stored in its pack, or returns false without adding anything. A delta is reused only if its
+    --- base is also sent from an earlier position in the same pack. This prevents cycles even if a damaged pack has
+    --- cyclic deltas.
     local function reused(oid: string): boolean
       local stored = places[oid]
       if stored == nil then return false end
@@ -5482,7 +5337,7 @@ local class Repository is Git.Repo
         end
       end
       if base == nil and KINDS[entry.code] == nil then return false end
-      -- What is not sound is not sent: the object may be whole elsewhere.
+      -- Unsound entries are not reused. The object may be intact elsewhere.
       if not is_sound(oid, stored) then return false end
       if base ~= nil and not is_sound(base, places[base]!) then return false end
       local head = if base ~= nil then pack_entry_header(7, entry.size) .. raw_of(base)
@@ -5542,20 +5397,16 @@ local class Repository is Git.Repo
     return self:keep_pack(pack, 1, limits)
   end
 
-  --- What [`index_pack`] does with the pack that starts at byte `first` of
-  --- `bytes` and runs to its end, so `fetch` keeps a pack after the lines
-  --- before it with no copy. What it holds beside `bytes` is at most
-  --- KEEP_INFLATED of entries kept from the first pass, and one chain's
-  --- bases: an entry past that is inflated again when it is resolved.
+  --- Indexes the pack from byte `first` to the end of `bytes`, like [`index_pack`], so `fetch` can keep a pack after
+  --- leading lines without copying. Besides `bytes`, it holds at most KEEP_INFLATED of entries from the first pass
+  --- and one chain's bases. Any entry past that limit is inflated again when resolved.
   function keep_pack(self, bytes: string, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     return self:keep_pack_bytes(Fs.positional_string(bytes), first, limits)
   end
 
-  --- What [`keep_pack`] does with the pack in `pack` from byte `first`
-  --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole. A pack once in the store is
-  --- never taken out, as another process may have kept the same one and
-  --- moved its refs to it.
+  --- Indexes the pack in `pack` starting at byte `first`, like [`keep_pack`]. When `pack` is a file, it reads one
+  --- window at a time instead of holding the whole pack in memory. A pack placed in the store is never removed,
+  --- because another process may have kept the same pack and moved its refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
                            steps?: KeepSteps): (integer) | (nil, Failure)
     local kept, trouble = self:keep_pack_from(pack, first, limits, steps)
@@ -5674,19 +5525,18 @@ local class Repository is Git.Repo
         list[#list + 1] = i
       end
     end
-    -- What a new commit, tree or tag names, which must be in the pack or
-    -- in the store, so a ref moved to a fetched commit reaches only
-    -- objects that are there.
+    -- Objects referenced by new commits, trees, or tags. Each must be in the pack or store so any ref moved to a
+    -- fetched commit reaches only present objects.
     local names: mut {string:boolean} = {}
-    -- Those of them that name more: commits and what a tag is on, and trees.
+    -- Referenced objects that reference others: commits and tag targets, and trees.
     local roots: mut {string:boolean} = {}
     local trees: mut {string:boolean} = {}
     local shallow = self:shallow_set()
     local resolved = 0
     -- The bytes of the bases being resolved, along one chain.
     local live = 0
-    -- An entry's bytes, kept or inflated again: the object, or the delta.
-    -- Each is used once, so a kept one is let go.
+    -- Returns an entry's object or delta bytes, taking any cached copy or inflating again. Each entry is used once,
+    -- so cached bytes are released.
     local function inflate(e: PackEntry): (string) | (nil, Failure)
       local held = e.data
       if held ~= nil then
@@ -5734,8 +5584,8 @@ local class Repository is Git.Repo
         names[target] = true
         roots[target] = true
       end
-      -- Every entry is indexed, so a reader finds where each ends: an
-      -- object held twice is refused, as git sends none.
+      -- Every entry is indexed so a reader can find where each ends. Duplicate objects are refused, as git does not
+      -- send them.
       if by_oid[oid] ~= nil then return refuse("the pack holds " .. oid .. " twice") end
       by_oid[oid] = i
       local children: {integer} = by_base_offset[e.offset] or {}
@@ -5778,8 +5628,8 @@ local class Repository is Git.Repo
         if not ok then return nil, trouble end
       end
     end
-    -- What is left stands on an object the pack does not hold: a thin
-    -- pack, which no fetch asks for, and which git refuses on disk.
+    -- Any remaining entry depends on a base outside the pack. That is a thin pack, which fetches do not request and
+    -- git refuses on disk.
     for _, e in ipairs(entries) do
       if e.oid == nil then return refuse("a delta's base is not in the pack") end
     end
@@ -5839,15 +5689,16 @@ local class Repository is Git.Repo
     return #entries
   end
 
-  --- Puts the pack that `fill` writes in the store, then its index, which says where its `objects` are: both are on
-  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum. One with
-  --- another index, or cut short, or with no more than its index, is written again: its objects are out of reach.
+  --- Writes the pack produced by `fill` to the store, followed by its index for `objects`. Both files are synced to
+  --- storage before this returns. Returns false without writing if the store already holds the pack with this
+  --- checksum and the matching index. Rewrites the pack if the existing one has a different index, is truncated, or
+  --- has only an index, because its objects are unreachable.
   function store_pack(self, checksum: string, objects: {PackIndex.Object},
                       fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = Fs.mkdirs(dir, DIR_MODE)
     if not made then return nil, mtrouble end
-    -- Listed again at the next look: the pack may be another program's, kept since the last.
+    -- Invalidates the pack list because another process may have added a pack since the last scan.
     self:forget_packs()
     local name = dir .. "/pack-" .. Codec.hex(checksum)
     local index = PackIndex.write(objects, checksum)
@@ -5870,8 +5721,7 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- The full names of the refs beneath `prefix` (`refs/remotes/origin/`),
-  --- loose or packed, sorted.
+  --- Returns the sorted full names of all loose and packed refs beneath `prefix` (`refs/remotes/origin/`).
   function refs_under(self, prefix: string): ({string}) | (nil, Failure)
     local names: mut {string:boolean} = {}
     local top = self.commondir .. "/" .. prefix
@@ -5897,9 +5747,8 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- Removes `ref`, which must be at `old`, loose and packed, with its
-  --- reflog, under its lock and packed-refs' lock, as `git update-ref -d`
-  --- does.
+  --- Removes `ref` (loose and packed) and its reflog, as `git update-ref -d` does. Fails if `ref` is not at `old`.
+  --- Holds both the ref lock and the packed-refs lock.
   function delete_ref(self, ref: string, old: string): (true) | (nil, Failure)
     local taken, ltrouble = self:lock_ref(ref, old, old)
     if taken == nil then return nil, ltrouble end
@@ -5947,11 +5796,9 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Adds the cuts `added` to the store's `shallow` file and takes out
-  --- `removed`, as git keeps the commits a shallow history is cut at:
-  --- read under its lock, which then holds what the file is to be, "" for
-  --- no file. [`commit_shallow`] puts it in place; [`Lock.drop`] leaves the
-  --- file as it was. Refused where a cut of `kept` is no longer there.
+  --- Stages updates to the store's `shallow` file (where git lists shallow history cuts) under a lock, adding `added`
+  --- and removing `removed`. The lock file holds the new contents, or "" to remove the file. Call [`commit_shallow`]
+  --- to apply the change or [`Lock.drop`] to cancel it. Fails if any cut in `kept` is missing.
   function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (Lock) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(path, "")
@@ -5990,8 +5837,7 @@ local class Repository is Git.Repo
     return lock
   end
 
-  --- Makes what [`stage_shallow`] left in `taken` the store's `shallow`
-  --- file, and drops the lock.
+  --- Applies the `shallow` file staged in `taken` by [`stage_shallow`] and releases the lock.
   function commit_shallow(self, taken: Lock): (true) | (nil, Failure)
     local lock <close> = taken
     self.shallow_cache = nil
@@ -6003,7 +5849,7 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Every object a ref of the store is at, HEAD among them.
+  --- Returns the set of object oids that refs in the store point to, including HEAD.
   function ref_oids(self): ({string:boolean}) | (nil, Failure)
     local out: mut {string:boolean} = {}
     local at, _ = self:head()
@@ -6025,15 +5871,13 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- True where the store holds everything `roots` and `trees` reach, as
-  --- git's check_connected finds before a ref moves; else the first thing
-  --- it lacks. What a ref reaches is taken for whole, though a part of it
-  --- be missing, so the walk ends where it meets that; history ends at the
-  --- commits `cuts`. `roots` are of any kind, `trees` are trees.
+  --- Returns true if the store holds everything reachable from `roots` and `trees`, like git's check_connected before
+  --- a ref update. Otherwise returns a failure naming the first missing object. Anything reached by an existing ref
+  --- is treated as complete even if part of it is missing, so the walk stops there. History also stops at `cuts`.
+  --- `roots` can be any object kind, and `trees` are trees.
   ---
-  --- The trees of the commits where new history meets a ref's are read
-  --- first, but not beneath one of `trees`: a pack leaves out the trees it
-  --- shares with those, so what is read is about what changed.
+  --- The trees of commits where new history meets an existing ref are read first, stopping at any tree in `trees`.
+  --- Because a pack omits trees shared with those commits, the walk mainly reads what changed.
   function reaches_whole(self, roots: {string}, trees: {string}, cuts: {string:boolean}): (true) | (nil, Failure)
     if #roots == 0 and #trees == 0 then return true end
     local refs, rtrouble = self:ref_oids()
@@ -6148,11 +5992,10 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Has the remote send what the store lacks of what `asking` found, and
-  --- keeps it, once the store would hold all that each tip reaches.
-  --- A commit the store holds is first taken to have its whole history
-  --- here. Where one has not, nothing is kept and the remote is asked once
-  --- more, `again`, with only what a ref reaches taken for whole.
+  --- Fetches the objects missing from the store for what `asking` found, and stores them once every tip's reachable
+  --- objects are present. On the first pass, any commit already in the store is assumed to have its full history. If
+  --- one does not, nothing is stored and the fetch retries with `again` set, treating only what refs reach as
+  --- complete.
   function bring(self, asking: Asking, opts: Git.FetchOptions, again?: boolean): (Brought) | (nil, Failure)
     local url, r, ad, found, order = asking.remote.url, asking.remote, asking.ad, asking.found, asking.order
     local depth, remote = opts.depth, opts.remote
@@ -6297,8 +6140,7 @@ local class Repository is Git.Repo
       cut_now[oid] = true
     end
     local unshallowed: mut {string} = {}
-    -- Read from the staged file a window at a time: the pack is kept
-    -- from it with no copy of it held.
+    -- Reads the staged file one window at a time so the pack is indexed without copying it into memory.
     local body = Fs.positional_string(sent.body)
     local staged_fd = sent.file
     if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
@@ -6336,10 +6178,8 @@ local class Repository is Git.Repo
     end
     -- Another process may have kept a pack since the packs were listed.
     self:forget_packs()
-    -- A shallow remote's own cuts stay cuts here, for the commits this
-    -- fetch brings and for those whose history the store holds in part
-    -- alone: a commit the store holds with its whole history keeps it,
-    -- which another process may have cut there since.
+    -- A shallow remote's cuts remain cuts here for fetched commits and commits with partial local history. A commit
+    -- whose full history is already in the store keeps it, unless another process cut it since.
     self.shallow_cache = nil
     local cut_since = self:shallow_set()
     local held_there: mut {string} = {}
@@ -6358,15 +6198,12 @@ local class Repository is Git.Repo
     for _, oid in ipairs(held_there) do
       if short[oid] == true then cut_now[oid] = true end
     end
-    -- The pack is checked against the cut it makes, as a cut commit's
-    -- parents may be missing, and every refusal comes before the pack is
-    -- in the store. Where the cuts change, `shallow` is locked while the
-    -- pack and its index get their names, so `git gc` drops no cut whose
-    -- commit is about to land. A fetch that brings an old cut again and
-    -- changes none takes no lock, as in git, and only sees it is there.
-    -- A process killed between the index's rename and shallow's, or a
-    -- refusal of the second, leaves a commit that is uncut and lacks its
-    -- parents, as in git: [`reaches_whole`] keeps a ref from moving to it.
+    -- The pack is validated against the resulting cuts because a cut commit's parents may be missing. Every failure
+    -- happens before the pack enters the store. When the cuts change, `shallow` is locked while the pack and its
+    -- index are renamed into place, so `git gc` cannot drop a cut whose commit is arriving. A fetch that only brings
+    -- back an existing cut without changing `shallow` takes no lock, as in git, and only checks that the cut is
+    -- present. If the process dies between renaming the index and committing `shallow`, or if the second fails, the
+    -- commit is left uncut without its parents, as in git. [`reaches_whole`] prevents any ref from moving to it.
     if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
     local staged_cuts: Lock? = nil
     local _ <close> = Defer.new(function()
@@ -6376,7 +6213,7 @@ local class Repository is Git.Repo
     end)
     local added: mut {string} = {}
     local removed: mut {string} = {}
-    -- Old cuts the pack brings again: each is to be there still.
+    -- Existing cuts brought again by the pack. Each must still be present.
     local kept: mut {string} = {}
     local arrived: (function(string): Git.Kind?)? = nil
     local partial = false
@@ -6388,9 +6225,8 @@ local class Repository is Git.Repo
       for _, oid in ipairs(wants) do
         if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
       end
-      -- A commit no longer cut has its parents now. One the pack holds
-      -- has them already: a pack that names an object neither it nor the
-      -- store holds is refused before this.
+      -- An unshallowed commit must have its parents. One in the pack already has them, because a pack referencing an
+      -- object absent from both the pack and the store is refused earlier.
       for _, oid in ipairs(unshallowed) do
         local whole = arriving(oid) == "commit" and cut_now[oid] == nil
         if arriving(oid) == nil then
@@ -6407,8 +6243,7 @@ local class Repository is Git.Repo
           return refuse(url .. " uncut " .. oid .. " but did not send its parents")
         end
       end
-      -- Cuts the store will not hold are no cuts of its history; one
-      -- that is no commit is refused.
+      -- Cuts that the store will not hold are not cuts of its history. A cut that is not a commit is refused.
       for oid in pairs(cut_now) do
         if shallow[oid] ~= nil then
           if arriving(oid) ~= nil then kept[#kept + 1] = oid end
@@ -6427,11 +6262,10 @@ local class Repository is Git.Repo
       for oid in pairs(shallow) do
         if cut_now[oid] == nil then removed[#removed + 1] = oid end
       end
-      -- What the pack holds names only what it or the store holds, so
-      -- what is left to look at is in the store: the tips it had, what
-      -- the pack names there, and the parents of a commit uncut there.
-      -- The walk stops at the old cuts too, as refs reach past one only
-      -- through a commit this fetch uncuts.
+      -- Objects in the pack reference only objects in the pack or the store. The remaining starting points are in the
+      -- store: its existing tips, store objects referenced by the pack, and the parents of commits uncut there. The
+      -- walk stops at the old cuts too, because refs reach past an old cut only through a commit that this fetch
+      -- uncuts.
       local starts: mut {string} = table.move(roots, 1, #roots, 1, {})
       for _, oid in ipairs(wanted_tips(order, found)) do
         if arriving(oid) == nil then starts[#starts + 1] = oid end
@@ -6510,14 +6344,14 @@ local class Repository is Git.Repo
     end
     local ad, atrouble = remote_advertisement(r, "git-upload-pack")
     if ad == nil then return nil, atrouble end
-    -- The remote names its HEAD's branch; one that is no branch name is
-    -- taken for none, since it becomes a path under refs/.
+    -- The remote names its HEAD branch. A value that is not a valid branch name is ignored, because it becomes a path
+    -- under refs/.
     local named_head = ad.symrefs["HEAD"]
     local head: string? = nil
     if named_head ~= nil and named_head:find("^refs/heads/.") ~= nil and valid_ref(named_head) then
       head = named_head
     end
-    -- Each ref the remote has, by name, sorted; peeled tags (`^{}`) aside.
+    -- Sorted list of refs the remote advertises, excluding peeled tags (`^{}`).
     local names: mut {string} = {}
     local advertised_oids: mut {string:boolean} = {}
     for name, oid in pairs(ad.refs) do
@@ -6542,7 +6376,7 @@ local class Repository is Git.Repo
       if ref == "refs/heads/*" then
         branches_asked = true
         for _, name in ipairs(names) do
-          -- One named HEAD would be kept where the remote's HEAD is.
+          -- A branch named HEAD would be stored where the remote's HEAD is.
           if name:find("^refs/heads/.") ~= nil and name ~= "refs/heads/HEAD" then
             take(name, ad.refs[name]!)
           end
@@ -6570,7 +6404,7 @@ local class Repository is Git.Repo
     local who = self:actor()
     local pruned: mut {string} = {}
     if remote ~= nil then
-      -- A branch is at a commit; one the remote puts elsewhere moves no ref.
+      -- A branch must point to a commit. Refuse before moving any ref if the remote points one elsewhere.
       for _, ref in ipairs(order) do
         if (if ref == "HEAD" then head or "" else ref end):find("^refs/heads/") ~= nil then
           local c, ctrouble = self:read_kind(found[ref]!, "commit")
@@ -6579,8 +6413,8 @@ local class Repository is Git.Repo
           end
         end
       end
-      -- Gone branches first, as git prunes: a branch renamed to a name
-      -- that held a directory (feature/x to feature) needs it gone.
+      -- Prune removed branches first, as git does. A branch renamed to a name that held a directory (feature/x to
+      -- feature) needs the old directory gone first.
       if opts.prune == true and branches_asked then
         local prefix = "refs/remotes/" .. remote .. "/"
         local tracked, ttrouble = self:refs_under(prefix)
@@ -6613,12 +6447,12 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- Tags: those asked for, or each the remote has on an object the
-    -- store now holds. A tag is never moved.
+    -- Store tags that were requested, or remote tags pointing to objects the store now holds. Never move an existing
+    -- tag.
     local set_tags: mut {string:string} = {}
     local held: mut {string} = {}
     local new_tags: mut {string} = {}
-    -- Tags' objects known to be whole, and those the store had.
+    -- Tag targets already known to be complete, and those the store already had.
     local proven: mut {string:boolean} = {}
     local followed: mut {string} = {}
     if tags ~= "none" then
@@ -6630,7 +6464,7 @@ local class Repository is Git.Repo
           if current == false then
             if self:holds(oid) then
               new_tags[#new_tags + 1] = name
-              -- What was asked for was found whole before a ref moved.
+              -- Objects requested in this fetch were already verified as complete before any ref moved.
               if found[name] ~= nil or (arrived ~= nil and arrived(oid) ~= nil) then
                 proven[oid] = true
               else
@@ -6643,7 +6477,7 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- One walk for them all, as the remote says how many there are.
+    -- Check all followed tags in one walk, because the remote controls how many there are.
     local follow = self:reaches_whole(followed, {}, self:shallow_set()) == true
     for _, name in ipairs(new_tags) do
       local oid = ad.refs[name]!
@@ -6685,11 +6519,9 @@ local class Repository is Git.Repo
     return target
   end
 
-  --- What would stay beneath the worktree's directory `dir` once the
-  --- tracked files `going` names go (`going_dirs`: their directories):
-  --- the first file, link or directory of none of them, or false when
-  --- nothing would. Keys are folded where `fold`. Read by path, for a
-  --- check before any change.
+  --- Returns the first file, link or directory left under `dir` after removing the tracked files in `going`, or false
+  --- if nothing remains. `going_dirs` holds their parent directories. Keys are case-folded when `fold` is true. Reads
+  --- by path to check before any change.
   function left_in(self, dir: string, going: {string:boolean}, going_dirs: {string:boolean},
                    fold: boolean): (string | false) | (nil, Failure)
     local full = self.worktree .. "/" .. dir
@@ -6720,7 +6552,7 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The worktree's status, refused where a tracked file has changes.
+  --- Returns the worktree's status, or fails if any tracked file has changes.
   function unchanged(self): (Git.Status) | (nil, Failure)
     local st, trouble = self:status()
     if st == nil then return nil, trouble end
@@ -6730,28 +6562,20 @@ local class Repository is Git.Repo
     return st
   end
 
-  --- Makes the index and the worktree the files of `new`, which stand
-  --- for the tree of a commit HEAD is about to move to, from `old`, the
-  --- files of HEAD's tree. Refused, with nothing written, when a tracked
-  --- file has changes, when an untracked file or a link is in the way,
-  --- when an untracked or ignored file would stay in a directory that
-  --- becomes a file, when a submodule changes, when a blob is missing, or
-  --- when a path would be one `add` refuses under the new tree's
-  --- attributes (`verb` names the caller in that message). Each part of a
-  --- path is reached from the one above ([`internal.cosmic.held_tree`]),
-  --- never through a link. The caller holds the index's lock,
-  --- `index_lock`, which gets the new index: true when it was written,
-  --- false when the index does not change; the caller commits or drops the
-  --- lock either way. Each write is staged beside its path first, so a
-  --- failure while staging (a full disk) changes nothing; a file that
-  --- becomes a directory has the directory staged whole under a name of its
-  --- own beside it. A failure after that, while files are removed or
-  --- renamed into place, can leave the worktree partly written; the staged
-  --- names it holds are taken out where they can be.
+  --- Updates the index and worktree from `old` (HEAD's tree) to `new` (the tree HEAD is moving to). Fails with
+  --- nothing written if a tracked file has changes, an untracked file or link is in the way, an untracked or ignored
+  --- file would remain in a directory that becomes a file, a submodule changes, a blob is missing, or `add` would
+  --- refuse a path under the new tree's attributes (`verb` names the caller in that error). Each path component is
+  --- opened from its parent ([`internal.cosmic.held_tree`]), never through a link. The caller holds `index_lock`,
+  --- which receives the new index. Returns true if the index was written, or false if it did not change. The caller
+  --- commits or drops `index_lock` either way. Each write is staged beside its target path first, so a failure while
+  --- staging (such as a full disk) changes nothing. A file that becomes a directory has the whole directory staged
+  --- beside it under a temporary name. A failure while removing files or renaming staged files into place can leave
+  --- the worktree partly written, though staged names are removed where possible.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                          index_lock: Lock, fresh?: boolean): (boolean) | (nil, Failure)
-    -- A worktree just made holds nothing to keep: its HEAD names the
-    -- commit it is about to hold, which status would read as deleted.
+    -- A fresh worktree has nothing to preserve. Its HEAD already points to the target commit, so status would report
+    -- every file as deleted.
     local st: Git.Status = { staged = {}, unstaged = {}, unmerged = {}, untracked = {}, filtered = {} }
     if fresh ~= true then
       local seen, strouble = self:unchanged()
@@ -6768,7 +6592,7 @@ local class Repository is Git.Repo
         if e.mode == "160000" or (was ~= nil and was.mode == "160000") then
           return refuse(path .. " is a submodule, which " .. verb .. " does not move")
         end
-        -- No call that names it would reach it once it is written.
+        -- Once written, no call taking this path could reach it.
         if #self.worktree + 1 + #path > 4095 then
           return refuse("a path would be longer than 4095 bytes in the worktree: " .. path:sub(1, 64) .. "...")
         end
@@ -6777,8 +6601,7 @@ local class Repository is Git.Repo
     end
     for path, e in pairs(old) do
       if new[path] == nil then
-        -- HEAD's tree may come from a remote too: what it names is
-        -- removed only where git would have written it.
+        -- HEAD's tree can also come from a remote, so remove a path only if git would have written it.
         local trouble = path_trouble(path)
         if trouble ~= nil then return refuse(path .. ": " .. trouble) end
         if e.mode == "160000" then
@@ -6791,13 +6614,12 @@ local class Repository is Git.Repo
     table.sort(removes)
     local fold = config_bool(self.config, "core.ignorecase", false)
     local links = config_bool(self.config, "core.symlinks", true)
-    -- What goes, by path and by its case-folded path, and each directory
-    -- of it: a directory all of whose files are tracked goes with them.
+    -- Paths being removed (exact and case-folded) and their parent directories. A directory containing only tracked
+    -- files is removed with them.
     local going: mut {string:boolean} = {}
     local going_folded: mut {string:boolean} = {}
     local tracked_dirs: mut {string:boolean} = {}
-    -- What goes, keyed as the worktree's names compare, and the
-    -- directories it is in.
+    -- Removed paths and their parent directories, keyed by the worktree's case sensitivity.
     local going_keys: mut {string:boolean} = {}
     local going_dirs: mut {string:boolean} = {}
     for _, path in ipairs(removes) do
@@ -6807,7 +6629,7 @@ local class Repository is Git.Repo
       going_keys[key] = true
       mark_dirs(going_dirs, key)
     end
-    -- Those of them that keep a tracked file.
+    -- Directories that still hold a tracked file.
     local staying_dirs: mut {string:boolean} = {}
     for path in pairs(old) do
       mark_dirs(tracked_dirs, path)
@@ -6819,10 +6641,8 @@ local class Repository is Git.Repo
       mark_dirs(untracked_dirs, path)
       untracked_dirs[path] = true
     end
-    -- What the system refuses to make is refused before any change: a
-    -- name past 255 bytes, a link target that is empty, holds a NUL or
-    -- passes 4095 bytes, and, on a case-folding worktree, two paths that
-    -- differ in case alone.
+    -- Refuse paths the system cannot create before making any change. This covers names over 255 bytes, link targets
+    -- that are empty, contain NUL, or exceed 4095 bytes, and paths differing only in case on a case-folding worktree.
     local folded: mut {string:string} = {}
     for path, e in pairs(new) do
       for part in path:gmatch("[^/]+") do
@@ -6843,18 +6663,15 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- A file and a directory may not stand at one path: a link written
-    -- at `a` would stop `a/b` partway through.
+    -- A file and a directory cannot share a path: a link written at `a` would block `a/b` partway through.
     local clash = clashing(new)[1]
     if clash ~= nil then
       return refuse(clash .. " is both a file and a directory in the tree " .. verb .. " moves to")
     end
-    -- Every refusal comes before the first change: each blob is read,
-    -- and what `add` would refuse is refused here.
+    -- Check every refusal before the first change: read each blob and reject anything `add` would refuse.
     local blobs: mut {string:string} = {}
-    -- The attributes are the new tree's, as `add` reads them once its
-    -- .gitattributes files are written: a filter one of them asks for
-    -- is refused now, not by `add` after the worktree has moved.
+    -- Use the new tree's attributes, as `add` would read them once its .gitattributes files are written. Refuse any
+    -- requested filter now, not in `add` after the worktree has moved.
     local attrs: AttrCache = { dirs = {} }
     local attr_dirs: mut {string} = {}
     local listed: mut {string:boolean} = {}
@@ -6894,14 +6711,13 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- Nothing untracked may stand where a new file goes, or where one of
-    -- its directories goes; each part is looked at from the one above,
-    -- and a link where a directory goes is in the way.
+    -- No untracked entry may stand where a new file or its parent directory goes. Check each path component from its
+    -- parent. A link where a directory goes is in the way.
     local opened, held_trouble = HeldTree.open(self.worktree)
     if opened == nil then return nil, held_trouble end
     local held <close> = opened
-    -- Each directory of a new file already looked at: true where it is
-    -- there and stays, false where nothing beneath it can be in the way.
+    -- Cache of checked parent directories: true if the directory exists and stays, false if nothing under it can be
+    -- in the way.
     local passed: mut {string:boolean} = {}
     for _, path in ipairs(writes) do
       if old[path] == nil then
@@ -6922,13 +6738,12 @@ local class Repository is Git.Repo
           local seen, seen_trouble = d:status(leaf)
           if seen == nil then return nil, seen_trouble end
           if not seen.exists then break end
-          -- A tracked file there goes first, and nothing stands beneath
-          -- it; so does one whose case alone differs, on a folding
-          -- system, and a directory of tracked files that all go.
+          -- A tracked file there is removed first, so nothing stands beneath it. The same holds for a case-folding
+          -- match or a directory whose tracked files are all removed.
           if old[prefix] ~= nil or (fold and going_folded[prefix:lower()] == true) then break end
           if seen.is_dir and tracked_dirs[prefix] == true and untracked_dirs[prefix] == nil then
-            -- An ignored file left there would stop the directory's
-            -- removal, and so the write, after the first change.
+            -- An ignored file left in the directory would block its removal, and thus the write, after changes have
+            -- started.
             if staying_dirs[prefix] == nil then
               local left, ltrouble = self:left_in(prefix, going_keys, going_dirs, fold)
               if left == nil then return nil, ltrouble end
@@ -6945,24 +6760,19 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- Every write is staged first, beside where it goes, under a name
-    -- of its own; a failure then (a full disk, a directory it may not
-    -- write) takes out what was staged and the directories made for
-    -- it, and the worktree is as it was. A write whose directory is now
-    -- a file that goes is staged in a directory made under a name of
-    -- its own beside that file, renamed into its place once the file
-    -- is removed.
+    -- Stage every write beside its target path under a temporary name. If staging fails (for example, a full disk or
+    -- unwritable directory), remove the staged files and new directories so the worktree stays unchanged. When a
+    -- target's parent is a file being removed, stage the write in a temporary directory beside that file. Rename the
+    -- directory into place after removing the file.
     local staged: mut {StagedWrite} = {}
     local made_dirs: mut {string} = {}
     local made_dir: mut {string:boolean} = {}
-    -- The directories that were there, and stay while writes are staged.
+    -- Existing directories that remain while writes are staged.
     local there_dir: mut {string:boolean} = {}
-    -- Each file that becomes a directory, and the staged name of the
-    -- directory, in the order they are made.
+    -- Files that become directories and their staged directory names, in creation order.
     local dir_swaps: mut {StagedWrite} = {}
     local dir_swap_of: mut {string:string} = {}
-    -- How many staged writes are renamed into place: the rest are
-    -- taken out on a failure.
+    -- Count of staged writes already renamed into place. On failure, remove the rest.
     local swapped = 0
     --- Removes the empty directory `dir`.
     local function drop_dir(dir: string): (true) | (nil, Failure)
@@ -6979,8 +6789,7 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- Staged names are new to the worktree: none a tree or the user
-    -- could have named.
+    -- Use a random prefix so staged names cannot collide with any tracked or user path.
     local nonce, ntrouble = Rand.entropy(8)
     if nonce == nil then return nil, ntrouble end
     local stage_prefix = ".cosmic-checkout-" .. Codec.hex(nonce) .. "-"
@@ -6992,14 +6801,12 @@ local class Repository is Git.Repo
       return nil, trouble
     end
     for n, path in ipairs(writes) do
-      -- Where it is staged: beside its path, or, beneath a file that
-      -- goes, in that file's staged directory.
+      -- Stage beside the target path, or inside the staged directory of any ancestor file being removed.
       local target = path
       local done = false
       while not done do
         done = true
-        -- The directories it goes in: made where missing, unless one is
-        -- a file now (which a removal takes out first).
+        -- Create missing parent directories unless a parent is currently a file to be removed.
         local missing: mut {string} = {}
         local prefix = ""
         local parts: mut {string} = {}
@@ -7019,10 +6826,9 @@ local class Repository is Git.Repo
               if not seen.exists then
                 missing[#missing + 1] = prefix
               elseif not seen.is_dir then
-                -- A file that goes (any other was refused above): the
-                -- directory is staged beside it, and the write in that.
-                -- One staged directory for the names a folding
-                -- worktree reads as one.
+                -- This file is being removed (any other was refused above). Stage its replacement directory beside it
+                -- and stage the write inside that directory. Share one staged directory for names that fold together
+                -- on a case-folding worktree.
                 local swap_key = if fold then prefix:lower() else prefix end
                 local swap = dir_swap_of[swap_key]
                 if swap == nil then
@@ -7058,8 +6864,7 @@ local class Repository is Git.Repo
       if there == nil then
         return unstage(nil, ttrouble)
       end
-      -- A directory there goes with the removals; one that stays is
-      -- refused before the first change.
+      -- A directory there is allowed only if removals will clear it. Refuse one that stays before making any change.
       if there.exists and there.is_dir and going_dirs[if fold then path:lower() else path end] == nil then
         return unstage(refuse(path .. " is a directory in the worktree"))
       end
@@ -7082,8 +6887,8 @@ local class Repository is Git.Repo
     local dirs_swapped = 0
     local function late(_: nil, trouble: Failure): (nil, Failure)
       drop_staged()
-      -- A staged directory not yet in place goes, with what was renamed
-      -- into it: no staged name stays in the worktree.
+      -- Remove every staged directory not yet renamed into place, along with any files already renamed into it, so no
+      -- staged name remains in the worktree.
       for i = 1, swapped do
         local w = staged[i]!
         for j = dirs_swapped + 1, #dir_swaps do
@@ -7114,7 +6919,7 @@ local class Repository is Git.Repo
       else
         local gone, gtrouble = d:remove(name)
         if gone == nil and gtrouble.errno ~= sys.ENOENT then return late(nil, gtrouble) end
-        -- Directories left empty go too, as git removes them.
+        -- Remove directories left empty, as git does.
         local dir = Fs.dirname(path)
         while dir ~= "." and dir ~= "" and dir ~= "/" do
           local emptied, _ = drop_dir(dir)
@@ -7123,7 +6928,7 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- The swap: each staged write renamed into place, in its directory.
+    -- Rename each staged write into place in its directory.
     for _, w in ipairs(staged) do
       local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
@@ -7131,12 +6936,11 @@ local class Repository is Git.Repo
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       swapped = swapped + 1
     end
-    -- Each staged directory renamed to the file it replaces, now gone.
+    -- Rename each staged directory to replace its removed file.
     for _, w in ipairs(dir_swaps) do
       local d, dtrouble = held:parent(w.path)
       if d == nil then return late(nil, dtrouble) end
-      -- A rename replaces an empty directory: one made there since the
-      -- removal is refused, not taken over.
+      -- A rename would replace an empty directory, so refuse if anything was created there since the removal.
       local there, ttrouble = d:status(w.leaf)
       if there == nil or there.exists then
         if there == nil then return late(nil, ttrouble) end
@@ -7146,11 +6950,9 @@ local class Repository is Git.Repo
       if not moved then return late(nil, Failure.system(errno, w.path)) end
       dirs_swapped = dirs_swapped + 1
     end
-    -- On a folding worktree a directory whose case alone changes (D/f
-    -- to d/g) keeps its old name, since the write went into it: it is
-    -- renamed to the new case, as git, which makes it afresh, leaves it.
-    -- Only where both names are one directory, and no new path keeps
-    -- the old case.
+    -- On a case-folding worktree, a directory whose case alone changes (D/f to d/g) keeps its old spelling because
+    -- the write went into it. Rename it to the new case to match git, which creates it fresh. Do this only when both
+    -- names are the same directory and no new path keeps the old case.
     if fold then
       local new_dirs: mut {string:boolean} = {}
       for path in pairs(new) do
@@ -7185,8 +6987,8 @@ local class Repository is Git.Repo
         end
         local sa, sb = a.stat, b.stat
         if sa ~= nil and sb ~= nil and a.is_dir and sa.ino == sb.ino and sa.dev == sb.dev then
-          -- Through a name of its own: a file system that folds may
-          -- take a rename from one spelling to the other as no change.
+          -- Rename through a temporary name, because a case-folding file system may treat a direct case-only rename
+          -- as a no-op.
           local between = stage_prefix .. "r" .. tostring(i)
           local moved, _, errno = sys.renameat(d.fd, was_leaf, between)
           if not moved then
@@ -7200,10 +7002,8 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- A removed path at or beneath a written one, or above one, leaves
-    -- the index with the write: `add` drops it then, and could not
-    -- reach it through what now stands there.
-    -- Keyed as the worktree's names compare.
+    -- A removed path at, under, or above a written path leaves the index during the write. `add` drops it then,
+    -- because it cannot reach the old path through what now stands there. Keys use the worktree's case sensitivity.
     local function key_of(p: string): string
       return if fold then p:lower() else p end
     end
@@ -7228,10 +7028,8 @@ local class Repository is Git.Repo
       if not covered then paths[#paths + 1] = p end
     end
     if #paths == 0 then return false end
-    -- Each file's entry is what the tree records and the file's stat data,
-    -- as git's checkout writes it. The lstat is of the file staged where its
-    -- inode, size and mtime are the staged file's: any other, one a
-    -- program changed since, is left out, and [`add_held`] reads it.
+    -- Record each file's tree entry and stat data, as git checkout does. Use the lstat only when its inode, size and
+    -- mtime match the staged file. Omit any file changed since staging so [`add_held`] reads it.
     local entries: mut {string:Entry} = {}
     for _, w in ipairs(staged) do
       local of, was = w.of, w.st
@@ -7251,8 +7049,8 @@ local class Repository is Git.Repo
     return true
   end
 
-  --- Has [`checkout_tree`] make the worktree and the index `new`'s, with the index's lock held from before `ready`,
-  --- which is called first, to the end.
+  --- Updates the worktree and index from `old` to `new` using [`checkout_tree`]. Holds the index lock from before
+  --- calling `ready` (if given) until the end.
   function change_files(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string, fresh?: boolean,
                         ready?: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
     local taken, ltrouble = take_lock(self:index_path(), "")
@@ -7264,19 +7062,16 @@ local class Repository is Git.Repo
     end
     local wrote, trouble = self:checkout_tree(old, new, verb, lock, fresh)
     if wrote == nil then return nil, trouble end
-    -- A lock nothing was written to holds no index.
+    -- Commit only when the index was written. An untouched lock holds no index.
     if wrote then return lock:commit() end
     return true
   end
 
-  --- Moves the worktree and the index from the files `old` to `new`, as
-  --- [`checkout_tree`] does, and `ref` from `head` (nil: none yet) to
-  --- `target`, holding the index's lock and the ref's from before the
-  --- first change to the last, as git does: a `git add` meanwhile is
-  --- refused, not lost, and a ref another program holds or moved is
-  --- refused before the worktree changes. The index is committed first,
-  --- then the ref, as git commits them: a ref that then fails to move
-  --- leaves the worktree and the index agreeing.
+  --- Updates the worktree and index from `old` to `new` (like [`checkout_tree`]) and moves `ref` from `head` (nil if
+  --- unset) to `target`. Holds both the index lock and the ref lock across the entire operation, as git does. A
+  --- concurrent `git add` is refused instead of lost, and a ref held or moved by another program is refused before
+  --- the worktree changes. Commits the index before the ref, as git does, so a failed ref update still leaves the
+  --- worktree and index in agreement.
   function move_head(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                      ref: string, head: string?, target: string, reason: string, who: Git.Person): (true) | (nil, Failure)
     local ref_lock: Lock? = nil
@@ -7289,8 +7084,8 @@ local class Repository is Git.Repo
       if lock == nil then return nil, rtrouble end
       ref_lock = lock
       if head == nil then return true end
-      -- Where HEAD was, as git keeps it for `git reset ORIG_HEAD`: written
-      -- first, as git writes it, so a failure to keep it changes nothing.
+      -- Record the previous HEAD for `git reset ORIG_HEAD`. Write it first, as git does, so a failure here changes
+      -- nothing.
       local orig, otrouble = take_lock(self.gitdir .. "/ORIG_HEAD", head .. "\n")
       if orig == nil then return nil, otrouble end
       return orig:commit()
@@ -7299,8 +7094,8 @@ local class Repository is Git.Repo
     return self:finish_ref(ref_lock!, ref, head, target, reason, who)
   end
 
-  --- Who a merge or rebase writes as: `given`, else the committer the
-  --- configuration names, else a placeholder, as [`fast_forward`] does.
+  --- Returns the identity for a merge or rebase: `given`, else the configured committer, else a placeholder (like
+  --- [`fast_forward`]).
   function actor(self, given?: Git.Person): Git.Person
     if given ~= nil then return given end
     local found, _ = self:identity("committer")
@@ -7320,7 +7115,7 @@ local class Repository is Git.Repo
     return self:write_object("commit", table.concat(lines, "\n") .. "\n\n" .. message)
   end
 
-  --- Writes the tree `files` make and returns its oid.
+  --- Writes a tree from `files` and returns its oid.
   function tree_of_files(self, files: {string:Git.TreeEntry}): (string) | (nil, Failure)
     local entries: mut {Entry} = {}
     for path, e in pairs(files) do
@@ -7332,10 +7127,9 @@ local class Repository is Git.Repo
     return self:tree_of(entries)
   end
 
-  --- The three sides of a merge with each rename one side made carried
-  --- to the other two: the base's and the other side's entry at the old
-  --- path move to the new one. A path both sides moved, to two places,
-  --- is a clash.
+  --- Returns the three sides of a merge with each side's renames applied to the other two. The entries at the old
+  --- path in the base and the other side move to the new path. A path that both sides moved to different paths is a
+  --- clash.
   function renamed(self, base: {string:Git.TreeEntry}, ours: {string:Git.TreeEntry},
                    theirs: {string:Git.TreeEntry}): (Renamed) | (nil, Failure)
     local function moves(side: {string:Git.TreeEntry}): ({string:string}) | (nil, Failure)
@@ -7356,10 +7150,9 @@ local class Repository is Git.Repo
       local out: mut {string:string} = {}
       if #gone == 0 or #added == 0 then return out end
       local taken: mut {string:boolean} = {}
-      -- The same blob first.
+      -- Match identical blobs first.
       local by_oid: mut {string:string} = {}
-      -- Keyed by kind too: a link pairs with a link alone. An empty
-      -- blob pairs with nothing, as git's merge pairs none.
+      -- Keyed by kind too, so a link pairs only with a link. An empty blob pairs with nothing, as in git merge.
       local function key_of(e: Git.TreeEntry): string
         return (if e.mode == "120000" then "l" else "f" end) .. e.oid
       end
@@ -7377,7 +7170,7 @@ local class Repository is Git.Repo
           left[#left + 1] = path
         end
       end
-      -- Then like text, for as many pairs as stay cheap.
+      -- Then match similar text, within the pair limit.
       local fresh: mut {string} = {}
       for _, path in ipairs(added) do
         if taken[path] == nil and side[path]!.mode ~= "120000" and side[path]!.oid ~= EMPTY_BLOB then
@@ -7405,7 +7198,8 @@ local class Repository is Git.Repo
         end
         return counts, n
       end
-      -- The files of `fresh` that hold each line, each followed by how often: a pair costs the lines both hold.
+      -- Maps each line to pairs of (index in `fresh`, count). Scoring a pair then costs only the lines both files
+      -- share.
       local holders: mut {string:mut {integer}} = {}
       local fresh_counts: mut {integer} = {}
       for i, path in ipairs(fresh) do
@@ -7419,8 +7213,8 @@ local class Repository is Git.Repo
         end
         fresh_counts[i] = n
       end
-      -- Every pair at least half alike, as git scores them (the lines
-      -- both hold over the larger file's), best first.
+      -- Finds every pair that is at least half alike (shared lines over the larger file's lines, as git scores them),
+      -- best first.
       local pairs_found: mut {RenamePair} = {}
       for _, path in ipairs(left) do
         if base[path]!.mode ~= "120000" and base[path]!.oid ~= EMPTY_BLOB then
@@ -7498,8 +7292,8 @@ local class Repository is Git.Repo
     for _, from in ipairs(olds) do
       local o_to, t_to = ours_moves[from], theirs_moves[from]
       if o_to ~= nil and t_to ~= nil then
-        -- Both moved it: to one place, the move stands on both sides;
-        -- to two, it is a clash.
+        -- Both sides moved the path. If both moved it to the same path, keep the move; if they moved it to different
+        -- paths, record a clash.
         if o_to == t_to then
           local e = nb[from]!
           nb[from] = nil
@@ -7508,7 +7302,7 @@ local class Repository is Git.Repo
           clashes[#clashes + 1] = from .. " (renamed to " .. o_to .. " in ours and to " .. t_to .. " in theirs)"
         end
       elseif o_to ~= nil then
-        -- A path the other side added at the new name too is no move.
+        -- Do not carry the rename if the other side also added a file at the new path.
         if nt[o_to] == nil then carry(from, o_to, nt, "ours", "theirs") end
       elseif t_to ~= nil then
         if no[t_to] == nil then carry(from, t_to, no, "theirs", "ours") end
@@ -7517,13 +7311,10 @@ local class Repository is Git.Repo
     return { base = nb, ours = no, theirs = nt, clashes = clashes }
   end
 
-  --- The files of `ours` and `theirs`, each a change of `base`'s, merged
-  --- as `git merge` does, path by path: a change on one side is taken; a
-  --- file both changed is merged by [`Diff.merge`] and its modes by the
-  --- side that changed them. Refused, listing the paths, where both sides
-  --- changed a path in ways that do not merge (a binary or symbolic link
-  --- or submodule, a deletion against a change, text that conflicts, a
-  --- file against a directory). Writes only the merged blobs.
+  --- Merges `ours` and `theirs` against `base` path by path, as `git merge` does. Takes a change made on one side.
+  --- When both sides change a file, merges its text with [`Diff.merge`] and takes the mode from the side that changed
+  --- it. Fails and lists the conflicting paths when changes cannot merge: binary files, symbolic links, submodules, a
+  --- deletion against a change, conflicting text, or a file against a directory. Writes only the merged blobs.
   function merge_files(self, base: {string:Git.TreeEntry}, ours: {string:Git.TreeEntry},
                        theirs: {string:Git.TreeEntry}, what: string): ({string:Git.TreeEntry}) | (nil, Failure)
     local function same(a: Git.TreeEntry?, b: Git.TreeEntry?): boolean
@@ -7533,9 +7324,8 @@ local class Repository is Git.Repo
     local function plain(e: Git.TreeEntry?): boolean
       return e ~= nil and (e.mode == "100644" or e.mode == "100755")
     end
-    -- Renames, as git finds them: a path one side dropped and another it
-    -- added with the same blob, or with at least half its lines, is one
-    -- file moved, so the other side's change to it follows it.
+    -- Detect renames as git does. If one side drops a path and adds another with the same blob or at least half the
+    -- same lines, treat it as a move so the other side's changes follow it.
     local renames, rtrouble = self:renamed(base, ours, theirs)
     if renames == nil then return nil, rtrouble end
     base, ours, theirs = renames.base, renames.ours, renames.theirs
@@ -7603,7 +7393,7 @@ local class Repository is Git.Repo
       if clash then conflicts[#conflicts + 1] = path end
       if took ~= nil then merged[path] = took end
     end
-    -- A file and a directory may not stand at one path.
+    -- A file and a directory cannot share a path.
     for _, path in ipairs(clashing(merged)) do
       conflicts[#conflicts + 1] = path
     end
@@ -7614,9 +7404,9 @@ local class Repository is Git.Repo
     return merged
   end
 
-  --- Brings the commit `rev` names into HEAD's branch: nothing to do where HEAD holds it, a fast-forward where it holds
-  --- HEAD, and else `apart`, called with the ref HEAD moves, HEAD's commit, `rev`'s, and their merge base, once no
-  --- tracked file has changes.
+  --- Brings the commit named by `rev` into HEAD's branch. Does nothing if HEAD already contains `rev`, and
+  --- fast-forwards if `rev` contains HEAD. Otherwise, once no tracked file has changes, calls `apart` with HEAD's
+  --- ref, HEAD's commit, `rev`'s commit, and their merge base.
   function bring_in(self, rev: string, given: Git.Person?,
                     apart: function(ref: string, head: string, target: string, common: string): (string, string) | (nil, Failure)):
       (string, string) | (nil, Failure)
@@ -7702,8 +7492,7 @@ local class Repository is Git.Repo
         if tree == nil then return nil, wtrouble end
         local tip_commit, tcrouble = self:commit_info(tip)
         if tip_commit == nil then return nil, tcrouble end
-        -- A commit whose change is already there is dropped, as git does;
-        -- one that was empty to begin with is kept, as git keeps it.
+        -- Drops a commit whose change is already present, as git does. Keeps a commit that was originally empty.
         local parent_commit, pctrouble = self:commit_info(c.parents[1]!)
         if parent_commit == nil then return nil, pctrouble end
         if tree ~= tip_commit.tree or c.tree == parent_commit.tree then
@@ -7720,10 +7509,9 @@ local class Repository is Git.Repo
     end)
   end
 
-  --- The common directory with no link and no `..` in it, and the main
-  --- worktree's top where it can tell (`core.worktree` of its own config
-  --- names it, as in a submodule; else a common directory named `.git` is
-  --- in it), for the checks that keep a removal out of them.
+  --- Returns the resolved common directory (with no symlinks or `..`) and, when known, the main worktree's top
+  --- directory. The main worktree comes from `core.worktree` in the repository's config (as in a submodule), or from
+  --- the parent of a common directory named `.git`. Used to keep removals out of both directories.
   function common_and_main(self): (string, string?) | (nil, Failure)
     local common, trouble = Fs.absolute(self.commondir)
     if common == nil then return nil, trouble end
@@ -7748,9 +7536,9 @@ local class Repository is Git.Repo
     return common, main
   end
 
-  --- Refused where `top` is, holds or lies in the repository's own
-  --- files, holds the main worktree or this one, or holds another linked
-  --- worktree than `own`: what a worktree may be made at or removed from.
+  --- Checks whether a worktree can be created at or removed from `top`. Fails if `top` is, contains, or lies inside
+  --- the repository's own files, or if `top` contains the main worktree, this worktree, or any linked worktree other
+  --- than `own`.
   function worktree_trouble(self, top: string, listed: {Git.Worktree}, own?: string): (true) | (nil, Failure)
     local common, main = self:common_and_main()
     if common == nil then return nil, main end
@@ -7784,7 +7572,7 @@ local class Repository is Git.Repo
     for _, name in ipairs(names) do
       local admin = dir .. "/" .. name
       local st, _ = sys.lstat(admin)
-      -- A link or a file there is no worktree's: it is left as it is.
+      -- A file or symlink here is not a worktree, so skip it.
       if st ~= nil and st.kind == "dir" then
         -- As git reads it: trailing white space dropped, and a relative
         -- path taken from the worktree's own files.
@@ -7830,8 +7618,7 @@ local class Repository is Git.Repo
     local fit, fit_trouble = self:worktree_trouble(top, listed)
     if not fit then return nil, fit_trouble end
     if Fs.within(top, common) then return refuse(top .. " lies in this repository's own files") end
-    -- Made here, and only so: a directory another made meanwhile is
-    -- refused, not shared.
+    -- Create the directory here; if another process creates it concurrently, fail instead of sharing it.
     local there, _ = sys.lstat(top)
     local made_top = false
     if there == nil then
@@ -7846,8 +7633,8 @@ local class Repository is Git.Repo
       if inside == nil then return nil, itrouble end
       if #inside > 0 then return refuse(top .. " exists and is not empty") end
     end
-    -- Named for the directory, as git names it: a name a ref could hold,
-    -- and a number after it where that name is taken.
+    -- Name the worktree after its directory, as git does: use a valid ref name, and append a number if that name is
+    -- taken.
     local base = (top:match("[^/]*$") or ""):gsub("[^%w%._%-]", "-"):gsub("%.%.+", "."):gsub("^[%.%-]+", "")
       :gsub("%.lock$", ""):gsub("%.+$", "")
     if base == "" then base = "worktree" end
@@ -7871,16 +7658,14 @@ local class Repository is Git.Repo
       admin = admins .. "/" .. name
       n = n + 1
     end
-    -- Whatever fails from here takes out what this made: the worktree's
-    -- files, and the directory it made, or what it put in the empty one
-    -- given, which stays.
+    -- On any failure from here on, remove what was created: the worktree's admin files and either the new directory
+    -- itself or only the files added to an existing empty directory.
     local function undo(_: nil, trouble: Failure): (nil, Failure)
       local _, _ = Fs.remove_tree(admin)
       clear_out(top, made_top)
       return nil, trouble
     end
-    -- Locked while it is made, as git locks it, so a prune meanwhile
-    -- leaves it be.
+    -- Lock the worktree while creating it, as git does, so a concurrent prune does not remove it.
     local locked, ltrouble = Fs.write(admin .. "/locked", "initializing\n", FILE_MODE)
     if not locked then return undo(nil, ltrouble) end
     for _, f in ipairs({ { top .. "/.git", "gitdir: " .. admin .. "\n" }, { admin .. "/gitdir", top .. "/.git\n" },
@@ -7916,13 +7701,11 @@ local class Repository is Git.Repo
     end
     local fit, fit_trouble = self:worktree_trouble(top, listed, found.name)
     if not fit then return nil, fit_trouble end
-    -- A directory already gone leaves its files alone to take out, as
-    -- git takes them.
+    -- If the worktree directory is already gone, remove only its admin files, as git does.
     local there, _ = sys.lstat(top)
     if there == nil then return Fs.remove_tree(found.gitdir) end
     if there.kind ~= "dir" then return refuse(top .. " is not a directory") end
-    -- The directory removed is the one whose .git, a small regular
-    -- file, names this worktree's files.
+    -- Remove the directory only if its .git is a small regular file pointing to this worktree's admin directory.
     local dotgit, dtrouble = read_small(top .. "/.git")
     if dotgit == nil then return nil, dtrouble end
     local names = dotgit:match("^gitdir: *([^\n]-)%s*$")
@@ -7956,8 +7739,8 @@ local class Repository is Git.Repo
     local pruned: mut {string} = {}
     for _, w in ipairs(listed) do
       if w.locked == nil then
-        -- Gone, as git finds it: no gitdir file, or none of what it
-        -- names (a link followed).
+        -- A worktree is gone, as git checks it, when it has no gitdir file or the target path (following symlinks)
+        -- does not exist.
         local gone = w.path == nil
         if not gone then
           local st, _ = sys.stat(w.path! .. "/.git")
@@ -7970,7 +7753,7 @@ local class Repository is Git.Repo
         end
       end
     end
-    -- An empty worktrees directory goes too, as git takes it out.
+    -- Remove the worktrees directory if it is empty, as git does.
     local common, _ = Fs.absolute(self.commondir)
     if common ~= nil then local _, _ = sys.rmdir(common .. "/worktrees") end
     return pruned
@@ -7981,8 +7764,8 @@ end
 -- opening
 ------------------------------------------------------------------
 
---- The gitdir a `.git` path names: itself when a directory, or the
---- directory a `gitdir: ` file points at.
+--- Returns the gitdir for a `.git` path: the path itself if it is a directory, or the directory a `gitdir: ` file
+--- points to.
 local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
   local st, _, errno = sys.stat(dot_git)
   if st == nil then
@@ -7990,8 +7773,8 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
     return nil, Failure.system(errno, dot_git)
   end
   if st.kind == "dir" then
-    -- A directory with no HEAD is no repository, as for git; a sandbox
-    -- makes an empty `.git` to guard the path.
+    -- A directory without HEAD is not a repository, as in git. A sandbox creates an empty `.git` directory to guard
+    -- the path.
     local head, _, herrno = sys.stat(dot_git .. "/HEAD")
     if head == nil and (herrno == sys.ENOENT or herrno == sys.ENOTDIR) then return false end
     return dot_git
@@ -8005,8 +7788,7 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
   return target
 end
 
---- The user's own config files, in the order git reads them, whether each
---- is there or not.
+--- Returns the user's config file paths in the order git reads them, whether or not each exists.
 local function user_config_files(): {string}
   local home = Env.get("HOME")
   local global_file = Env.get("GIT_CONFIG_GLOBAL")
@@ -8018,7 +7800,8 @@ local function user_config_files(): {string}
   return files
 end
 
---- The user's own config, read for the repository of `gitdir` with its HEAD at `branch`, or for none.
+--- Reads the user's config for the repository at `gitdir` with HEAD at `branch`, or without a repository if both are
+--- nil.
 local function user_config(included: IncludeCount, gitdir?: string, branch?: string): (Config) | (nil, Failure)
   local config: Config = {}
   for _, file in ipairs(user_config_files()) do
@@ -8031,8 +7814,7 @@ local function user_config(included: IncludeCount, gitdir?: string, branch?: str
   return config
 end
 
---- The directory that the worktrees of the repository share, as `gitdir` names it, by its real name; nil where `gitdir` is
---- no linked worktree's.
+--- Returns the resolved shared directory named by `gitdir`'s commondir, or nil if `gitdir` is not a linked worktree.
 local function shared_dir(gitdir: string): string?
   local text, _ = opening_text(gitdir .. "/commondir")
   if text == nil then return nil end
@@ -8041,7 +7823,7 @@ local function shared_dir(gitdir: string): string?
   return real or named
 end
 
---- What [`Git.open`] does, its repository as this module makes it.
+--- Implements [`Git.open`], returning this module's internal repository.
 function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, Failure)
   local plain = opts ~= nil and opts.plain == true
   local start, atrouble = Fs.absolute(path or ".")
@@ -8064,7 +7846,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
         gitdir = found
         break
       end
-      -- Its errno tells it from a repository this module refuses.
+      -- ENOENT distinguishes a missing repository from one this module refuses.
       if top == "" then
         return nil, Failure.system(sys.ENOENT, start, "git: not inside a git worktree")
       end
@@ -8079,7 +7861,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
     top = named:gsub("/+$", "")
   end
   if top == "" then top = "/" end
-  -- By its real name, so that a link swapped later on the way there does not change which repository this is.
+  -- Resolve symlinks now so a symlink swapped later on the path cannot redirect to another repository.
   local real_gitdir, _ = Fs.absolute(gitdir)
   if real_gitdir ~= nil then gitdir = real_gitdir end
   local index_file = gitdir .. "/index"
@@ -8139,10 +7921,9 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   if config_bool(repo_config, "core.bare", false) and shared == nil and not env_tree then
     return refuse("a bare repository has no worktree", commondir)
   end
-  -- git writes core.worktree in each submodule it makes, and may honor any
-  -- directory there. Here the worktree is always the one `.git` was found
-  -- in, so a config cannot lead a checkout elsewhere. Git passes over the
-  -- main worktree's in a linked one, but not under extensions.worktreeConfig.
+  -- git writes core.worktree in each submodule and can honor any directory there. Here the worktree is always the
+  -- directory where `.git` was found, so config cannot redirect a checkout elsewhere. In a linked worktree, git
+  -- ignores the main worktree's core.worktree unless extensions.worktreeConfig is set.
   local config_tree = config_get(repo_config, "core.worktree")
   if config_tree ~= nil and not env_tree and
       (shared == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
@@ -8162,7 +7943,7 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
       end
     end
   end
-  -- Written with the umask's modes, a file would shut the others of the group out.
+  -- A file written with the umask's modes would shut out other group members.
   local group = config_get(config, "core.sharedrepository")
   if group ~= nil and group ~= "umask" and config_bool(config, "core.sharedrepository", true) then
     return refuse("core.sharedRepository is " .. group .. ", and this module shares no repository with a group; " ..
@@ -8184,31 +7965,24 @@ function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, 
   return repo
 end
 
---- Opens the repository whose worktree holds `path` (default the
---- current directory), looking up from it for `.git` as git does. A
---- bare repository is refused: this module works on a worktree. So is
---- one whose `core.worktree` names another directory than the worktree
---- found so; a submodule's, as git writes it, names that one. It is not
---- looked at where GIT_WORK_TREE names the worktree, nor in a linked
---- worktree, except with `extensions.worktreeConfig`, as git does.
---- Where neither `path` nor a directory above it has a repository, the
---- failure's errno is `ENOENT`.
+--- Opens the repository whose worktree contains `path` (default: the current directory), searching upward for `.git`
+--- as git does. Fails on a bare repository, because this module requires a worktree. Also fails if `core.worktree`
+--- points to a different directory than the worktree found; a submodule's `core.worktree`, as git writes it, points
+--- to that worktree. `core.worktree` is ignored when GIT_WORK_TREE is set, and in a linked worktree unless
+--- `extensions.worktreeConfig` is enabled, as in git. If neither `path` nor any parent directory has a repository,
+--- the failure's errno is `ENOENT`.
 ---
---- The environment says what it does to git. GIT_DIR names the
---- repository's own directory, and the worktree is then `path` (git:
---- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
---- alone moves the worktree of the repository found by looking up from
---- `path`; GIT_INDEX_FILE names the index file. With `opts.plain` true none of
---- the three is read: the repository is the one found by looking up from `path`.
+--- Environment variables work as they do in git. GIT_DIR sets the repository directory, with the worktree set to
+--- `path` (in git, the current directory) unless GIT_WORK_TREE is also set. GIT_WORK_TREE alone sets the worktree for
+--- the repository found by searching upward from `path`. GIT_INDEX_FILE sets the index file. When `opts.plain` is
+--- true, none of these variables is read, and the repository is found by searching upward from `path`.
 function Git.open(path?: string, opts?: Git.OpenOptions): (Git.Repo) | (nil, Failure)
   return Late.open(path, opts)
 end
 
---- Makes an empty repository at `path`, as `git init` does, its HEAD naming
---- the branch `branch` (`main` where nil), which has no commit yet. `path`
---- and the directories above it are made where they are missing; one that
---- holds a `.git` is refused, and the files of one that does not are left
---- as they are, untracked.
+--- Creates an empty repository at `path`, as `git init` does, with HEAD pointing to `branch` (default `main`), which
+--- has no commits yet. Creates `path` and any missing parent directories. Fails if `path` already contains `.git`.
+--- Leaves existing files in `path` untouched and untracked.
 function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   local ref = "refs/heads/" .. (branch or "main")
   if ref:find("^refs/heads/%-") ~= nil or not valid_ref(ref) then
@@ -8219,7 +7993,7 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   local dirs, dtrouble = Fs.mkdirs(top)
   if not dirs then return nil, dtrouble end
   local gitdir = (if top == "/" then "" else top end) .. "/.git"
-  -- Made here and only so: one that another program makes meanwhile is refused.
+  -- Create the directory here; if another program creates it concurrently, fail.
   local made, _, errno = sys.mkdir(gitdir, DIR_MODE)
   if not made then
     if errno == sys.EEXIST then return refuse(top .. " holds a repository already") end
@@ -8233,7 +8007,7 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
     local ok, why = Fs.mkdirs(gitdir .. dir)
     if not ok then return undo(nil, why) end
   end
-  -- What the file system keeps is tried, as git tries it: a browser's keeps no mode.
+  -- Probe whether the file system preserves file modes, as git does; a browser's file system does not.
   local file = gitdir .. "/config"
   local wrote, wtrouble = Fs.write(file, "", FILE_MODE)
   if not wrote then return undo(nil, wtrouble) end
@@ -8267,16 +8041,12 @@ function Git.init(path: string, branch?: string): (Git.Repo) | (nil, Failure)
   return repo
 end
 
---- Makes a copy of the repository at `url` (`https://host/owner/repo.git`)
---- at `path`, as `git clone` does: its branches as `refs/remotes/origin/*`,
---- `origin` in the config, and the branch its HEAD names, or
---- `opts.branch`, checked out. `path` must not exist, or be an empty
---- directory. A failure takes out what it made there, but not directories
---- above it. A repository with no commit yet gives an empty one that names
---- its `origin`. It runs nothing the
---- repository holds: no hook, no filter. A repository with a submodule, or
---- whose attributes ask for a filter, is refused once its files are to be
---- written, as [`Repo.fast_forward`] refuses it.
+--- Clones the repository at `url` (`https://host/owner/repo.git`) into `path`, as `git clone` does. Sets up `origin`
+--- in config, fetches branches to `refs/remotes/origin/*`, and checks out `opts.branch` or the remote's HEAD branch.
+--- `path` must not exist or must be an empty directory. On failure, removes what was created in `path`, but not
+--- parent directories. Cloning an empty repository creates an empty local repository with `origin` configured. Runs
+--- no hooks or filters from the repository. Fails when writing files if the repository has a submodule or attributes
+--- that request a filter, as [`Repo.fast_forward`] does.
 ---
 ---     local repo = assert(Git.clone("https://github.com/owner/name.git", "name",
 ---       { depth = 1, timeout_ns = Clock.seconds(60) }))
@@ -8314,7 +8084,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
     })
   end
   local file = empty.gitdir .. "/config"
-  --- Writes `origin` in the config, `which` the branches to fetch from it, and `short` as a branch that follows it.
+  --- Writes `origin` to the config, fetching `which` branches and setting `short` to track it.
   local function configured(which: string, short: string): (true) | (nil, Failure)
     return change_config(file, function(text: string): string
       return text .. '[remote "origin"]\n\turl = ' .. quoted .. "\n\tfetch = " ..
@@ -8323,7 +8093,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   end
   local got, ftrouble = fetched(if opts.depth ~= nil then { one } else { one, "refs/heads/*" } end)
   if got == nil then
-    -- A repository with no commit has no HEAD to bring, and no branch.
+    -- A repository with no commits has no HEAD or branch to fetch.
     if one ~= "HEAD" or ftrouble.errno ~= 0 or ftrouble.code ~= nil then
       return undo(nil, ftrouble)
     end
@@ -8343,7 +8113,7 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   local brought = if opts.depth ~= nil then short else "*" end
   local set, strouble = configured(brought, short)
   if not set then return undo(nil, strouble) end
-  -- Only where the clone has the branch: with a depth it is not brought beside another.
+  -- Write origin/HEAD only when that branch was fetched; a shallow clone of another branch does not fetch it.
   if got.head ~= nil and (opts.depth == nil or got.head == ref) then
     local marked, mtrouble = Fs.write(empty.gitdir .. "/refs/remotes/origin/HEAD",
       "ref: refs/remotes/origin/" .. got.head:sub(#"refs/heads/" + 1) .. "\n", FILE_MODE)
@@ -8358,10 +8128,9 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   return repo
 end
 
---- The config `text` with `key` of `section` set to `quoted`: in place of
---- the last line that sets it, else in a section at the end. A text with a
---- line that ends in a backslash, which may go on in the next, is only
---- added to, and so is one whose last setting shares its section's line.
+--- Returns config `text` with `key` in `section` set to `quoted`. Replaces the last line that sets `key`, or appends
+--- a new section at the end. Always appends instead of replacing if any line ends with a backslash (line
+--- continuation) or if the last setting shares a line with its section header.
 local function with_setting(text: string, section: string, key: string, quoted: string): string
   local lines: mut {string} = {}
   local within = false
@@ -8387,10 +8156,9 @@ local function with_setting(text: string, section: string, key: string, quoted: 
   return text .. "[" .. section .. "]\n" .. setting
 end
 
---- Sets `name` (`user.email`) to `value` in the config file at `path`,
---- which is made where it is missing, as `git config` does: a file that an
---- `[include]` below the setting names may still say otherwise. An open [`Git.Repo`] keeps the config it
---- was opened with.
+--- Sets `name` (such as `user.email`) to `value` in the config file at `path`, creating the file if missing, as
+--- `git config` does. A file referenced by an `[include]` below the setting can still override it. An open
+--- [`Git.Repo`] keeps the config it was opened with.
 function Git.set_config(path: string, name: string, value: string): (true) | (nil, Failure)
   local section, key = name:match("^(%a[%w-]*)%.(%a[%w-]*)$")
   local quoted = config_quoted(value)
@@ -8405,13 +8173,11 @@ function Git.set_config(path: string, name: string, value: string): (true) | (ni
   end)
 end
 
---- The refs of the repository at `url` as a push sees them (its first
---- request, which [`Repo.push`] makes too): full ref name to oid, so a caller
---- learns before pushing whether a branch exists and where. Refused as
---- a push refuses a URL with credentials, a status of 401, 403 or 404
---- ("refused the credentials, or there is no such repository (status
---- N)"), a redirect, and a server that is no smart-HTTP receive-pack.
---- `opts.script` and `opts.sent` serve this one request.
+--- Returns the refs of the repository at `url` as a push sees them (the same first request that [`Repo.push`] makes),
+--- mapping full ref names to oids. Lets a caller check before pushing whether a branch exists and where it points.
+--- Fails on the same cases as a push: a URL with credentials, a status of 401, 403 or 404 ("refused the credentials,
+--- or there is no such repository (status N)"), a redirect, or a server that does not speak smart-HTTP receive-pack.
+--- `opts.script` and `opts.sent` apply to this single request.
 function Git.remote_refs(url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
   local r, why_not = remote_of(url, opts, "use that URL")
   if r == nil then return nil, why_not end
@@ -8420,9 +8186,10 @@ function Git.remote_refs(url: string, opts: Git.PushOptions): ({string:string}) 
   return ad.refs
 end
 
---- Does one update of [`Repo.push`] with a pack that something else made, such as a process that alone may read the
---- repository: `pack` is given the objects the remote holds, and returns a pack (version 2) of what `update.new`, an oid, reaches and
---- they do not. It is not asked where the remote has the update already.
+--- Pushes one update like [`Repo.push`] using a pack built elsewhere, such as by a process that alone may read the
+--- repository. Calls `pack` with the objects the remote holds; `pack` returns a version 2 pack of the objects
+--- reachable from `update.new` (an oid) that the remote does not have. Does not call `pack` if the remote already has
+--- the update.
 function Git.push_pack(url: string, update: Git.Update, pack: function(haves: {string}): (string) | (nil, Failure),
                        opts: Git.PushOptions): (true) | (nil, Failure)
   if not is_oid(update.new) then return refuse("not an object name: " .. update.new) end
@@ -8435,10 +8202,11 @@ function Git.push_pack(url: string, update: Git.Update, pack: function(haves: {s
   return send_push(url, settled, { made })
 end
 
---- The git directories outside the directory `top` that a worktree checked out there has: its own, and the one it shares
---- with the repository's other worktrees, by their real names. None where `.git` is the worktree's own directory, or
---- where they do not name `top` back as git writes it: a linked worktree's by its `gitdir` file, any other's (a
---- submodule's) by `core.worktree`. The repository's format does not matter, so [`Git.open`] may refuse it.
+--- Returns the real paths of the git directories outside `top` for a worktree checked out there: its own git
+--- directory and the common directory it shares with other worktrees. Returns an empty list if `.git` is a directory
+--- inside `top`, or if those directories do not point back to `top` as git writes it (a linked worktree via its
+--- `gitdir` file, or any other, such as a submodule, via `core.worktree`). Ignores the repository format, so
+--- [`Git.open`] may still refuse it.
 ---
 ---     for _, dir in ipairs(Git.outside(".")) do
 ---       print(dir)
@@ -8474,8 +8242,9 @@ function Git.outside(top: string): {string}
   return if back == real_top then { gitdir } else {} end
 end
 
---- Who a commit made in the directory `dir` names, from GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or the config of the
---- repository around it, or the user's own where it is in none. Nil and why where none says.
+--- Returns the author for a commit made in `dir`, from GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, the enclosing
+--- repository's config, or the user's config if `dir` is not in a repository. Returns nil and a failure if none sets
+--- an author.
 ---
 ---     local who = assert(Git.author("."))
 ---     print(who.name .. " <" .. who.email .. ">")

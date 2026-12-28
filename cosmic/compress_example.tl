@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.compress`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.compress`], shown by `cosmic docs` under the symbol each demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Compress = require("cosmic.compress")
 local Test = require("cosmic.test")
@@ -20,8 +19,8 @@ function Example.deflate()
   assert(back == text)
 end
 
---- A bound on what `inflate` may produce, for a body from outside: a
---- small input can expand past any memory, and past `max_bytes` it fails.
+--- Bounds what `inflate` may produce for input from outside. A small input can expand past available memory, so
+--- decoding fails past `max_bytes`.
 function Example.inflate()
   local packed = assert(Compress.encode("zlib", string.rep("a", 10000)))
   local back, why = Compress.decode("zlib", packed, { max_bytes = 100 })
