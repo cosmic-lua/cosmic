@@ -53,8 +53,10 @@ bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *f
   return differs == 0;
 }
 
-void host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size) {
+bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size) {
   uint8_t nonce[12];
+  if (!host_sealed(own, number, from, size)) return false;
   nonce_of(nonce, number);
   CRYPTO_chacha_20(to, from, size, own, nonce, 1);
+  return true;
 }

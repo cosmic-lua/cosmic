@@ -347,8 +347,8 @@ void host_seal (const uint8_t own[SEAL_KEY], uint64_t number, uint8_t *to, const
 /* Returns whether the `size` bytes at `from`, and the tag after them, are the
  * piece `number` as it was sealed. */
 bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *from, size_t size);
-/* Opens a piece that is known to be whole. */
-void host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size);
+/* Opens the piece `number`, or returns false if it is not as it was sealed. */
+bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size);
 
 /* image.c */
 void host_puts (struct bytes *to, const void *data, size_t size);

@@ -437,7 +437,7 @@ bool cosmic_host_save (cosmic_host *host, const char *file, const unsigned char 
     int late = 0;
     while (late == 0 && moves(host) == before) late = pthread_cond_timedwait(&host->less, &host->lock, &until);
     if (moves(host) == before)
-      for (struct process *one = host->processes; one != NULL; one = one->next) if (one->runs != NULL && !one->runs->still) host_stop(one->runs, KILLED);
+      for (struct process *one = host->processes; one != NULL; one = one->next) if (one->runs != NULL && !one->runs->still && one->runs->image == NULL) host_stop(one->runs, KILLED);
   }
   const struct process *first = host->processes;
   while (first != NULL && first->pid != 1) first = first->next;
@@ -871,21 +871,26 @@ void host_forget_image (cosmic_host *host) {
 
 /* Gives the memory that `p` had to its new instance of the core. */
 void host_goes_on (program *p) {
-  const cosmic_host *host = p->host;
+  cosmic_host *host = p->host;
   struct bytes in = { .data = host->image, .length = host->image_size, .at = (size_t)(p->image - host->image) };
   uint32_t global = (uint32_t)host_takes_number(&in);
   size_t length = (size_t)host_takes_number(&in);
   uint64_t before = (uint64_t)host_takes_number(&in);
   size_t count = (size_t)host_takes_number(&in), first = p->length;
   wasm_rt_memory_t *memory = &p->core.w2c_memory;
-  p->image = NULL;
   if (length > first && wasm_rt_grow_memory(memory, (length - first) / PAGE) == UINT64_MAX) wasm_rt_trap(WASM_RT_TRAP_OOB);
   memset(memory->data, 0, first);
   for (size_t i = 0; i < count; i++) {
     uint64_t page = before + i;
-    host_unseal(host->image_key, page + 1, memory->data + (size_t)host_takes_number(&in), host->sealed + host->sealed_pages + page * SEALED_PAGE, PAGE);
+    uint8_t *to = memory->data + (size_t)host_takes_number(&in);
+    /* Whoever can write to the file may have changed it since. */
+    if (!host_unseal(host->image_key, page + 1, to, host->sealed + host->sealed_pages + page * SEALED_PAGE, PAGE)) wasm_rt_trap(WASM_RT_TRAP_OOB);
   }
   p->core.w2c_g0 = global;
+  /* From here on a save may end it if it comes to no wait. */
+  pthread_mutex_lock(&host->lock);
+  p->image = NULL;
+  pthread_mutex_unlock(&host->lock);
 }
 
 /* Opens the first piece of the image in `host->sealed`, and finds each page
@@ -903,8 +908,9 @@ static bool opens_image (struct resumed *all, const uint8_t key[SEAL_KEY]) {
   size_t left = host->sealed_size - FRONT - SEAL_TAG;
   bool whole = size <= left && (left - size) % SEALED_PAGE == 0;
   host_seal_key(host->image_key, key, front + sizeof MAGIC);
-  whole = whole && host_sealed(host->image_key, 0, front + FRONT, size);
   if (whole) {
+    host->image = host_checked(malloc(size + 1));
+    whole = host_unseal(host->image_key, 0, host->image, front + FRONT, size);
     all->pages = (left - size) / SEALED_PAGE;
     host->sealed_pages = FRONT + size + SEAL_TAG;
   }
@@ -914,8 +920,6 @@ static bool opens_image (struct resumed *all, const uint8_t key[SEAL_KEY]) {
     return false;
   }
   host->image_size = size;
-  host->image = host_checked(malloc(size + 1));
-  host_unseal(host->image_key, 0, host->image, front + FRONT, size);
   all->in = (struct bytes){ .data = host->image, .length = size };
   return true;
 }
