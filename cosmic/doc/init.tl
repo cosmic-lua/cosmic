@@ -603,7 +603,7 @@ local function shown_whole(view: View, found: Lookup, query: string): integer
   if first == nil then return 0 end
   if #found == 1 then return 1 end
   if not found.exact then return 0 end
-  -- No name is more exact than a qualified one, or than an example's, so a line would leave no way to the page.
+  -- No name is more exact than a qualified one, so a line would leave no way to the page.
   if found.named == 1 or first.kind == "example" or query:find("[.:#]") ~= nil then
     return found.named
   end
@@ -861,18 +861,17 @@ function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failu
   return { lines = lines, found = #missed == 0, said = table.concat(said, ", ") }
 end
 
---- Returns whether `found` names a module alone, or one that has a verb of its name. Any other name that several things
---- have is a list of them, so that none is hidden.
+--- Returns whether `found` names one module, whatever symbols share its name. Several modules of a name are a list.
 local function names_one_module(found: Lookup): boolean
   local first = found[1]
   return found.exact and first ~= nil and first.symbol == "" and first.kind == "module" and
-    (found.named == 1 or found.verb ~= nil)
+    found.modules <= 1
 end
 
 --- Returns what a lookup of `words` finds as one line per function, with no full page:
 --- `Module.name(signature) -- first sentence`. Results keep the order from [`Doc.lookup`] and leave out tests and
 --- examples. Use this for a module, for a name that several modules share ("walk") or for a search word, where full
---- pages would be too long. A word that names a module alone lists each function the module offers after the module's own
+--- pages would be too long. A word that names one module lists each function the module offers after the module's own
 --- line, then its types on one line. A field of a function type is listed when its module exposes it directly or when
 --- it is a method. With no query ([`Doc.asked`]), this lists the same modules as [`Doc.answer`]. `found` is false when
 --- a query finds no line, and `said` counts the lines. Returns nil and a [`Failure`] when a database cannot be read.
@@ -947,7 +946,8 @@ end
 --- few KB. It includes the first paragraph of the module's docs, one line per call (signature and start of its note),
 --- and the names of its types. To stay within `most` bytes, notes are shortened and then omitted. If the signatures
 --- alone exceed `most`, only the call names are shown. Returns false when `query` names no module or a module with no
---- calls, such as a guide, or when several things have the name. Returns nil and a [`Failure`] when a database cannot be read.
+--- calls, such as a guide, or when several modules have the name. The last lines name the symbols that share the module's
+--- name. Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.compact(view: Doc.View, query: string, most: integer): (string | false) | (nil, Failure)
   local found, why = Doc.lookup(view, query)
   if found == nil then return nil, why end
@@ -955,7 +955,19 @@ function Doc.compact(view: Doc.View, query: string, most: integer): (string | fa
   if entry == nil or not names_one_module(found) then
     return false
   end
-  return compact(view, entry, most)
+  -- Past a third of the page, the names are cut: `cosmic docs` lists them all.
+  local others: mut {string} = {}
+  for index = 2, #found do
+    local other = (assert(found[index], "index is within the lookup"))
+    if other.module:sub(-5) ~= "_test" and other.module:sub(-8) ~= "_example" then
+      others[#others + 1] = name_of(other)
+    end
+  end
+  local tail = if #others > 0 then "\n" .. clipped("also named " .. query .. ": " .. table.concat(others, ", "), most // 3) else "" end
+  local shown, shown_why = compact(view, entry, most - #tail)
+  if shown == nil then return nil, shown_why end
+  if shown == false then return false end
+  return shown .. tail
 end
 
 --- Returns what `cosmic docs` prints for `query` as a single string by joining the lines of [`Doc.answer`]. Returns

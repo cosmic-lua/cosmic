@@ -1646,10 +1646,11 @@ local function test_a_shared_name_lists_what_has_it(_: string)
   assert(shut:find("cosmic.shop File:shut(self): boolean -- Shuts it.\n", 1, true) == 1, shut)
   assert(twice:close())
   local door = answered(assert(Doc.answer(view({ db }), { "door" })))
-  -- The brief of a shared name hides none of what has it, and there is no compact page.
+  -- The brief and the compact page of a module say which symbols share its name.
   local brief = answered(assert(Doc.brief(view({ db }), { "door" })))
-  assert(brief == "cosmic.door -- Doors.\ncosmic.shop Shop.door() -- Finds its door.", brief)
-  assert(Doc.compact(view({ db }), "door", 4000) == false)
+  assert(brief == "cosmic.door -- Doors.\ncosmic.door Door.open() -- Opens a door.\ncosmic.shop Shop.door() -- Finds its door.", brief)
+  local small = compact(db, "door", 4000)
+  assert(small:find("Door.open() -- Opens a door.", 1, true) ~= nil and small:sub(-27) == "\nalso named door: Shop.door", small)
   -- A program's command of the name leads and is whole.
   local commanded = assert(docs.view({ db }))
   commanded.commands = { { module = "cosmic.shop", symbol = "Shop.open", name = "open" } }
@@ -1673,6 +1674,8 @@ local function test_a_qualified_name_that_nothing_has_finds_no_unrelated_words(_
   assert(#typed == 1 and support.nth(typed, 1).source_symbol == "Shop.open" and not typed.exact, tostring(#typed))
   local by_module = assert(Doc.lookup(view({ db }), "cosmic.shop.opne"))
   assert(#by_module == 1 and support.nth(by_module, 1).source_symbol == "Shop.open", tostring(#by_module))
+  local under = assert(Doc.answer(view({ db }), { "cosmic.shop.wander" }))
+  assert(not under.found and #under.lines == 0, answered(under))
   local far = assert(Doc.lookup(view({ db }), "Shop.wander"))
   assert(#far == 2, tostring(#far))
   local other = assert(Doc.lookup(view({ db }), "Link.open"))

@@ -12,7 +12,8 @@
 --- - Words to search the documentation for. It lists one match per line, best first. A single match is shown whole.
 --- - Several qualified names (`Fs.read Fs.write`), looked up in turn. Other words are searched for together.
 --- - A word that no documentation contains. It treats the word as a misspelling and searches for the nearest word
----   that appears in the docs. For a name with dots that nothing has, it lists what has the last part as its name. The
+---   that appears in the docs. For a name with dots that nothing has, it shows the near members of that module or
+---   type, or else what has the last part as its name. The
 ---   page says which word it searched.
 --- - With no words, it lists the modules and what each is for. A project's own modules come first, then the standard
 ---   library's and the guides. Verb pages are left out in a project because `cosmic help` lists them. With `cosmic`,

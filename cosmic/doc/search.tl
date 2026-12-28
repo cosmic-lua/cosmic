@@ -386,7 +386,7 @@ end
 
 --- Returns fallback matches within `qualifier` when a qualified name (`Proc.which`) has no exact match. Searches
 --- the members of `qualifier`, a type or a module, for `name`'s words, best match first. If none matches, returns the functions `name` may be a
---- mistyping of ([`Distance.reach`]), or every exported function in `qualifier` if there are none. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
+--- mistyping of ([`Distance.reach`]), or every exported function of a type `qualifier` if there are none. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
 --- matches elsewhere.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
                        name: string): ({Entry}) | (nil, Failure)
@@ -426,7 +426,14 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
     local last = entry.source_symbol:match("[%w_]+$") or ""
     if Distance.between(typed, last:lower(), reach) <= reach then near[#near + 1] = entry end
   end
-  return if #near > 0 then near else all end
+  if #near > 0 then return near end
+  -- What a type offers may be what the reader meant. A module that is `qualifier` offers too much, and `name` may be a
+  -- mistyping of a module under it.
+  local offered: mut {Entry} = {}
+  for _, entry in ipairs(all) do
+    if entry.source_symbol:sub(1, #qualifier) == qualifier then offered[#offered + 1] = entry end
+  end
+  return offered
 end
 
 --- Relevance weights for `docs_fts` columns. A match in a symbol name weighs more than one in a signature, and both
@@ -547,7 +554,12 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
   -- A member named for one of the words comes before any that only
   -- carries it: [`Fs.read`] before `Unveil.reads` for "read a file".
   local hits: mut {string} = {}
+  local full = ""
   for _, word in ipairs(words) do
+    if word:find("[.:]") ~= nil then
+      binds[#binds + 1] = text(word:lower())
+      full = full .. "lower(d.source_symbol) = ?" .. tostring(#binds) .. " DESC, "
+    end
     -- `d.symbol` leaves out what a member belongs to.
     local last = word:match("[^.:]*$") or word
     for _, form in ipairs({ word:lower(), last:lower(), plain(last) }) do
@@ -587,7 +599,7 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
   local rows, trouble = db:rows(
     "SELECT " .. columns .. ", d.id FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid " ..
       "WHERE docs_fts MATCH ?1 AND " .. symbols.shown_in(db, "d", public) .. whole ..
-      " ORDER BY " .. stands_in .. "lower(d.symbol) IN (" .. table.concat(hits, ", ") ..
+      " ORDER BY " .. full .. stands_in .. "lower(d.symbol) IN (" .. table.concat(hits, ", ") ..
       ") DESC, " .. said .. phrase .. "d.kind = 'field', bm25(docs_fts, " .. DOCS_WEIGHTS ..
       "), d.module, d.id LIMIT " .. tostring(LIMIT),
     binds)
