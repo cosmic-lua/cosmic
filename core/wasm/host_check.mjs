@@ -703,6 +703,7 @@ sandbox: restrict: a web page can restrict a child, not the running program: sta
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
+    if (workers) await saves(bare, database);
   } finally {
     rmSync(folder, {recursive: true});
   }
@@ -864,6 +865,79 @@ async function computes() {
   await host.run(await WebAssembly.compile(readFileSync(program)));
   assert.equal(host.stopped.signal, 2);
   assert.equal(Buffer.concat(said).toString(), 'computes\n');
+}
+
+/** A machine that one page saves goes on in the next, where that has the same program, files and policy and wants it, and once. `compiled` is the bare core, and `database` the program. */
+async function saves(compiled, database) {
+  const said = [];
+  const held = () => [new Policy('{"paths":[{"path":"/","letters":"rwxc"}]}')];
+  const page = async (word = 'saved', policies = []) => {
+    const files = await PrivateFiles.open('saved', sealed), beside = await PrivateFiles.open('beside', sealed), host = new Host({workers: inWorker, args: ['page', '--database', '/bin/page', word], files: {'/bin/page': new Uint8Array(database)}, schemes: {tcp: (_, stream) => { stream.opened(); return {write() {}, close() {}}; }}, policies, out: (_, bytes) => said.push(bytes)});
+    host.mount('/data', files); host.mount('/beside', beside);
+    return {files, beside, host, close() { files.close(); beside.close(); }};
+  };
+  const until = async what => { while (!Buffer.concat(said).includes(what)) await new Promise(done => setTimeout(done, 5)); };
+  const start = async ({room = Infinity, word, policies} = {}) => {
+    said.length = 0; pools.delete('saved'); pools.delete('beside');
+    const {files, host, close} = await page(word, policies);
+    assert.equal(await host.save(files), false, 'nothing runs yet');
+    const ends = host.run(compiled);
+    await until(word ?? 'saves\n');
+    policies?.[0].connect.push('granted.example:7');
+    storage.room = room;
+    assert.equal(await host.save(files, () => ({word: 'noted'})), room === Infinity);
+    storage.room = Infinity;
+    assert.equal(await ends, -1);
+    close();
+  };
+  await start({room: 2 ** 20});
+  await start();
+  const {files, host, close} = await page(), resumed = host.resume(files, compiled);
+  host.stdin.push(Buffer.from('early'));
+  assert.deepEqual(await resumed, {note: {word: 'noted'}});
+  assert.equal(await host.run(compiled), 0);
+  assert.equal(Buffer.concat(said).toString(), `saves
+typed early, the clock went on true
+slept it all true
+filled 500000 0
+guards 143
+echoes a line 1
+computed 137
+within sent before true
+out nil ECONNRESET
+no name, a name, the same file true
+changed /tmp/named
+a child's lock false
+a child writes true
+then 2
+rows 2
+ended 0
+`);
+  assert.equal(await files.takes(), null, 'an image that was taken is there again');
+  close();
+  {
+    await start({word: 'naps', policies: held()});
+    const policies = held(), {files, host, close} = await page('naps', policies);
+    assert.deepEqual(await host.resume(files, compiled), {note: {word: 'noted'}});
+    // The page may grant more by the one that it gave.
+    assert.equal(host.policies[0], policies[0]);
+    assert.deepEqual(policies[0].connect, ['granted.example:7']);
+    assert.equal(await host.run(compiled), 0);
+    assert.equal(Buffer.concat(said).toString(), 'naps\nslept it all true\n');
+    close();
+  }
+  // What another page wrote since, there or in the other pool, a page that does not want it or grants something else, and one that was changed, or cut short.
+  for (const [what, wants, does, policies] of [['written beside', () => true, ({beside, host}) => { host.make('/beside/new', 'file').bytes.write(Buffer.from('x'), 0); beside.commit(); }], ['granted', () => true, () => {}, held()],
+    ['written', () => true, ({files, host}) => { host.make('/data/new', 'file').bytes.write(Buffer.from('x'), 0); files.commit(); }], ['wanted', ({word}) => word !== 'noted', () => {}],
+    ['changed', () => true, ({files}) => { const one = new Uint8Array(1); files.image.read(one, {at: 5000}); files.image.write(one.map(byte => byte ^ 1), {at: 5000}); }],
+    ['cut short', () => true, ({files}) => { const size = new Uint8Array(new Float64Array([2 ** 20]).buffer); files.image.write(size, {at: 16}); files.image.truncate(2 ** 20 + 48); }]]) {
+    await start();
+    const next = await page('saved', policies);
+    does(next);
+    assert.equal(await next.host.resume(next.files, compiled, wants), null, what);
+    assert.equal(next.files.image.getSize(), 0, what);
+    next.close();
+  }
 }
 
 /** While a program asks without rest, the page has its turns, and one that a call of it wakes goes on at once. */

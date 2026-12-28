@@ -120,6 +120,16 @@ function symbols.is_tool_page(module: string): boolean
   return module:sub(1, 16) == "cmd.cosmic.help." and module:sub(-5) ~= "_test"
 end
 
+--- The main module of the program that `cosmic build` wrote with the database `db`: nil in the tool, and in a database that
+--- records none. A project's program may be named `cosmic` as the tool is, and has none of the tool's modules.
+function symbols.program_main(db: Sqlite.Handle): string?
+  local rows, _ = db:rows("SELECT value FROM main.meta WHERE key = 'main' AND (value <> 'cmd.cosmic.main' OR " ..
+      "(EXISTS (SELECT 1 FROM main.modules WHERE path = value) AND " ..
+      "NOT EXISTS (SELECT 1 FROM main.modules WHERE path = 'internal.build.standalone')))")
+  local row = if rows ~= nil then rows[1] else nil end
+  return if row ~= nil then row:text(1) else nil end
+end
+
 --- The condition under which the SQL `column` names a page of the
 --- tool's verbs ([`symbols.is_tool_page`]).
 function symbols.tool_pages(column: string): string

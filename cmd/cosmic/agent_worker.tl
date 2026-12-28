@@ -56,7 +56,7 @@ local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
 local StandardText = require("lang.standard_text")
 local String = require("cosmic.string")
-local standalone = require("internal.build.standalone")
+local OwnRequire = require("internal.cosmic.own_require")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 
@@ -828,14 +828,16 @@ local function answer_to(loading: Loading, modules: Modules, ends: Ends, channel
     end
     values[module] = copy
   end
-  local nearby: mut {string: standalone.Near} = {}
+  local nearby: mut {string: OwnRequire.Near} = {}
   for name, near_lua in pairs(made.nearby or {}) do
     local near = loading.found[name]
     if near ~= nil then nearby[name] = { file = near.file, code = near_lua } end
   end
-  local chunk, load_trouble = standalone.loaded_with(SNIPPET, lua, values, nearby, function(name: string): boolean
+  local globals, unmade = OwnRequire.globals(values, nearby, function(name: string): boolean
     return may_require(loading, name)
   end)
+  if globals == nil then return failed(id, unmade) end
+  local chunk, load_trouble = OwnRequire.load(SNIPPET, lua, globals)
   if chunk == nil then return failed(id, load_trouble) end
   local ran: mut {string: Json.Value} = {}
   -- The agent sends each request an integer id, which marks its output.

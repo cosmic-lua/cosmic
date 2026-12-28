@@ -135,6 +135,22 @@ try()
   assert(out:find("the program still has the lib/parts.tl it started with: start it again", 1, true) ~= nil, out)
 end
 
+--- They are those of the program's own build also where it has attached another build of itself.
+local function test_an_attached_build_does_not_stand_in_for_the_programs_own(tmp: string)
+  expect(printed(tmp, {}, [==[
+local Store = require("cosmic.store")
+assert(Fs.write("old.db", (assert(Fs.read(assert(Store.paths()[1]))))))
+]==]), "")
+  local out = printed(tmp, { ["lib/parts.tl"] = PARTS:gsub("count: integer", "count: number"),
+    ["views/one.tl"] = 'local Parts = require("lib.parts")\nlocal n: integer = Parts.count\n' ..
+      "return function(text: string): string return text .. tostring(n) end\n" }, [==[
+local Store = require("cosmic.store")
+assert(Store.attach("old.db", { unchecked_bytecode = true }))
+try()
+]==])
+  assert(out:find("^load: views/one%.tl:2:20: .*`number`") ~= nil, out)
+end
+
 --- The calls that the build completes are completed in a loaded file and in what it requires.
 local function test_a_loaded_file_may_name_records(tmp: string)
   expect(printed(tmp, {
@@ -249,4 +265,71 @@ end
 local function test_a_module_has_no_name_that_the_checker_keeps(tmp: string)
   expect(printed(tmp, { ["lone.tl"] = help("+"), ["views/one.tl"] = 'local Lone = require("lone")\n' ..
       "return function(text: string): string return text .. Lone.word end\n" }, "try()\n"), "true\thi+\n")
+end
+
+--- A module that the program asks for and that no build has is none to a loaded file too, also where a file has its name by then.
+local function test_a_module_that_the_program_may_lack(tmp: string)
+  expect(printed(tmp, { ["lib/opt.tl"] = 'local record Opt\n  has: boolean\nend\nlocal has, _ = pcall(require, "lib.later")\n' ..
+      "local opt: Opt = { has = has }\nreturn opt\n", ["views/one.tl"] = 'local Opt = require("lib.opt")\n' ..
+      "return function(text: string): string return text .. tostring(Opt.has) end\n" }, [==[
+if require("lib.opt").has then try("never") end
+try()
+put("lib/later.tl", "return 1\n")
+put("views/one.tl", (assert(Fs.read("views/one.tl")):gsub("text %.%.", "text .. '-' ..")))
+try()
+]==]), "true\thifalse\ntrue\thi-false\n")
+end
+
+--- What `words` print, run in `tmp`.
+local function said(tmp: string, words: {string}, input?: string): string
+  local started = Test.cosmic(words, { cwd = tmp, env = Test.environment(), stdout = "capture", stderr = "capture",
+    input = input, timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout) .. tostring(result.stderr))
+  return result.stdout or ""
+end
+
+--- A chunk that requires a module of the tree has it from the disk, and shares it with the file it loads.
+local function test_a_chunk_loads_a_file(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lib"))
+  assert(Fs.mkdirs(tmp .. "/views"))
+  assert(Fs.write(tmp .. "/lib/parts.tl", PARTS))
+  assert(Fs.write(tmp .. "/lib/help.tl", help("!")))
+  local chunk = HEAD .. [==[
+try()
+put("views/one.tl", "return 1\n")
+try()
+]==]
+  for _, words in ipairs({ { "-e", chunk }, { "-" } }) do
+    assert(Fs.write(tmp .. "/views/one.tl", ONE))
+    local out = said(tmp, words, chunk)
+    assert(out:find("true\thi!1\nload: views/one.tl:1:1: it returns no value of a type", 1, true) == 1, out)
+  end
+  expect(said(tmp, { "-e", 'local Load = require("cosmic.load")\nlocal WORD <const> = Load.file_of("function(): integer")\n' ..
+      'local word, why = WORD:load("two.tl")\nif word == nil then print(why) end\n' }), "two.tl: load: No such file or directory\n")
+end
+
+--- The tool runs a chunk that requires no module of the tree, and what it loads finds none of the tool's own modules, by a
+--- name of one of them either.
+local function test_a_chunk_does_not_lend_the_tools_modules(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lang"))
+  assert(Fs.write(tmp .. "/lang/ast.tl", "local record Ast\n  n: integer\nend\nlocal ast: Ast = { n = 6 }\nreturn ast\n"))
+  assert(Fs.write(tmp .. "/one.tl", 'local Ast = require("lang.ast")\nlocal n: integer = Ast.n\nreturn n\n'))
+  assert(Fs.write(tmp .. "/two.tl", 'local _ = require("internal.build.exit_status")\nreturn 1\n'))
+  local out = said(tmp, { "-e", 'local Load = require("cosmic.load")\nlocal N <const> = Load.file_of("integer")\n' ..
+      'for _, path in ipairs({ "one.tl", "one.tl", "two.tl" }) do\n  local n, why = N:load(path)\n  print(if n ~= nil then tostring(n) else tostring(why) end)\nend\n' })
+  assert(out:find("6\n6\nload: two.tl:1:", 1, true) == 1 and out:find("require_unknown", 1, true) ~= nil, out)
+end
+
+--- A module of the tool that the chunk's own modules require is the tool's to what the chunk loads too.
+local function test_a_chunk_shares_the_tools_module_that_it_requires(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/lang"))
+  assert(Fs.write(tmp .. "/lang/alone.tl", "local record Alone\n  record Nearby\n    file: integer\n    text: string\n  end\nend\nreturn Alone\n"))
+  assert(Fs.write(tmp .. "/parts.tl", 'local type Alone = require("lang.alone")\nlocal record Parts\n  near: Alone.Nearby\nend\n' ..
+      'local parts: Parts = { near = { file = "a", text = "b" } }\nreturn parts\n'))
+  assert(Fs.write(tmp .. "/one.tl", 'local Parts = require("parts")\nlocal n: integer = Parts.near.file\nreturn n\n'))
+  local out = said(tmp, { "-e", 'local Load = require("cosmic.load")\nlocal Parts = require("parts")\n' ..
+      'local N <const> = Load.file_of("integer")\nlocal n, why = N:load("one.tl")\n' ..
+      'print(if n ~= nil then tostring(n) else Parts.near.file .. " " .. tostring(why) end)\n' })
+  assert(out:find("^a load: one%.tl:2:20: .*`string`") ~= nil, out)
 end

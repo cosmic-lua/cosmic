@@ -330,8 +330,10 @@ function Doc.program(databases: {Sqlite.Handle}, program: string, commands?: {Do
     if recorded == nil then
       return nil, recorded_trouble
     end
+    -- A program that `cosmic build` wrote records the library's modules too, where it checks Teal: its guides are its own.
+    local main = symbols.program_main(db)
     for module in pairs(recorded) do
-      if symbols.is_library_module(module) then of_library[index] = true end
+      if main == nil and symbols.is_library_module(module) then of_library[index] = true end
     end
     if of_library[index] == true then
       local rows, rows_trouble = db:rows("SELECT path FROM modules WHERE " ..

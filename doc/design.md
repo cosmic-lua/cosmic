@@ -380,6 +380,21 @@ Firefox, and Chrome, where cosmic checks and runs a program whose files
 persist across a reload, and where the app starts with its server
 stopped.
 
+A reload ends every worker of a page. `Host.save` writes the whole
+machine into the pool first, and `Host.resume` goes on from there in the
+next page. A program that waits has nothing on the stack of wasm, since
+its Lua coroutine has yielded, so its linear memory is all of it. The
+host adds what it holds for the programs: descriptors, pipes, locks,
+connections within the page, and files in memory. A program that comes
+to no wait within 500 ms after the others is ended: one that computes,
+or waits in another coroutine or under a call of C. A connection that
+leaves the page is reset. An image is used once, only by the same cosmic
+in a page that grants the same, and is gone as soon as a file of a
+mounted pool changes: a program that went on from an older one would
+hold what the files do not, or repeat its random numbers. It is sealed
+with AES-GCM, which browsers do in machine code, by a key derived from
+the pool's.
+
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
 forwards each request to its listening port. Files under `/data` are
@@ -1899,11 +1914,13 @@ name is a literal already.
 
 [`cosmic.load`] is the one way for a program to run a Teal file that the
 build does not see. It is no `require`: the program names the type that
-the file must return, the checker of the `cosmic` that runs the program
-checks the file, and the program gets a value of that type or a failure
-([`internal.build.loading`]). No built program holds the checker, so the
-call fails there, and nothing that a build carries, keys or lists
-depends on a file loaded so.
+the file must return, the checker checks the file, and the program gets
+a value of that type or a failure ([`internal.cosmic.loading`]).
+[`cosmic.teal`] only checks. The checker is modules of `lang/`, which
+the library requires as any other, so a built program that requires one
+of the two carries it, with the whole standard library for the file to
+require, and no other program does. Nothing that a build carries, keys
+or lists depends on a file loaded so.
 
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
@@ -2346,8 +2363,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
-  [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
+  [`cosmic.volume`] and [`cosmic.browser`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2445,6 +2462,7 @@ with the status `proposed`.
 [`cosmic.errors`]: ../cosmic/errors.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
+[`cosmic.browser`]: ../cosmic/browser.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`internal.cosmic.cipher`]: ../internal/cosmic/cipher.d.tl
@@ -2561,6 +2579,7 @@ with the status `proposed`.
 [`cosmic.stream`]: ../cosmic/stream.tl
 [`cosmic.string`]: ../cosmic/string.tl
 [`cosmic.tar`]: ../cosmic/tar.tl
+[`cosmic.teal`]: ../cosmic/teal.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
@@ -2586,11 +2605,11 @@ with the status `proposed`.
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
-[`internal.build.loading`]: ../internal/build/loading.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
+[`internal.cosmic.loading`]: ../internal/cosmic/loading.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
 [`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
