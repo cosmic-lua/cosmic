@@ -48,6 +48,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
+local sys = require("cosmic.sys")
 
 local record Machine
   --- A program to start.
@@ -71,8 +72,8 @@ local record Machine
   --- name a proxy and trusted certificates. The machine reads and makes again all of their requests to a host with a key: they
   --- are HTTP/1.1, with no WebSocket and no part of a body (a range), and a compressed reply is refused.
   ---
-  --- The key is in no file and no environment, and on Linux other processes of the same user cannot read the memory of
-  --- `cosmic machine`. What runs as root can, and the client, which had the key first, has to look after itself.
+  --- The key is in no file and no environment, and on Linux other processes of the same user cannot read the machine's memory
+  --- or input. What runs as root can, and the client, which had the key first, has to look after itself.
   record Key
     --- The host's name, at port 443.
     host: string
@@ -320,7 +321,11 @@ end
 --- task of [`Poll.run`] that is cancelled. A read of
 --- `input` that finds nothing must wait by [`Poll.wait`], as one of a descriptor in non-blocking mode does: the programs
 --- are heard meanwhile. So must a write to `output` that finds no room.
+--- On Linux this process can no longer be dumped or traced by its user from then on ([`sys.dumpable`]).
 function Machine.serve(input: Stream.Reader, output: Stream.Writer): (true) | (nil, Failure)
+  -- Before any program starts: on Linux one of the same user could otherwise open this process's memory or its input by
+  -- /proc, and take a key that the client sends.
+  local _, _ = sys.dumpable(0)
   local lines = Stream.lines(input, math.maxinteger)
   Poll.within(function()
     local kernel: Kernel = { output = output, turn = Poll.lock("machine: outside a task"), running = {}, keys = nil, refusing = nil }
