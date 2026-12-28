@@ -403,6 +403,29 @@ local function test_a_task_that_is_ended_while_it_looks(tmp: string)
   end
 end
 
+--- Names that come and go beside many that are missing hold up neither the end of a wait nor the other tasks.
+local function test_a_wait_ends_while_names_come_and_go(tmp: string)
+  local paths: mut {string} = {}
+  for i = 1, 50 do
+    paths[#paths + 1] = tmp .. "/none" .. tostring(i)
+  end
+  Poll.run(function()
+    local watch <close> = assert(Watch.open(paths))
+    local turns = 0
+    local making = Poll.spawn(function()
+      while turns < 1000000 do
+        turns = turns + 1
+        assert(Fs.write(tmp .. "/beside", "a"))
+        assert(Clock.sleep(0))
+      end
+    end)
+    local changed, why = watch:wait(Clock.ms(30))
+    assert(changed == nil and why.kind == "timeout" and turns > 2, tostring(turns))
+    making:cancel()
+    local _, _ = making:join()
+  end)
+end
+
 local function test_a_volume_whose_database_moved(tmp: string)
   assert(Fs.mkdirs(tmp .. "/d"))
   local volume <close> = assert(Volume.open(tmp .. "/d/v.db"))

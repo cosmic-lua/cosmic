@@ -64,6 +64,8 @@ local record Place
   mut adding: {integer: boolean}
   --- Whether nothing is there. What is watched then is the last directory of the path that is there.
   mut missing: boolean
+  --- Whether it changed and that was not told yet.
+  mut came: boolean
   --- Whether what is watched may no longer be what the path leads to.
   mut stale: boolean
 end
@@ -87,6 +89,8 @@ local class Watcher
   places: {Place}
   --- Whether a task looks at what changed, which can wait for a volume.
   mut looking: boolean
+  --- Whether a volume may have changed while the last look waited for another one, which wakes only who waits for the queue.
+  mut unsure: boolean
   --- Whether it is to be closed as that task is through.
   mut ended: boolean
 
@@ -216,36 +220,41 @@ local class Watcher
   function look(self): ({string}) | (nil, Failure)
     local ids, why, errno = sys.watch_read(self.fd)
     if ids == nil then return nil, Failure.of_errno(errno, why) end
-    local changed: mut {string} = {}
-    local trouble: Failure? = nil
-    local waited = false
+    -- All is noted before the first wait for a volume: a task that is ended there leaves it for the next look.
     for _, place in ipairs(self.places) do
-      local came = false
       for _, id in ipairs(ids) do
         local whole = place.held[math.abs(id)]
         if id == 0 or (whole ~= nil and id < 0) then
-          came, place.stale = true, true
+          place.came, place.stale = true, true
         elseif whole == true then
-          came = true
+          place.came = true
         end
       end
-      local was_missing = place.missing
-      if came and (was_missing or sys.WATCH_FILES_APART ~= 0) then place.stale = true end
+      if place.came and (place.missing or sys.WATCH_FILES_APART ~= 0) then place.stale = true end
+    end
+    local trouble: Failure? = nil
+    self.unsure = false
+    for _, place in ipairs(self.places) do
       if place.stale then
-        waited = true
+        self.unsure = true
+        local was_missing = place.missing
         local held, hold_why = self:hold(place)
         if held == nil then
           trouble = hold_why
-          continue
+        else
+          place.came = not (was_missing and place.missing)
         end
-        came = true
       end
-      if came and not (was_missing and place.missing) then changed[#changed + 1] = place.name end
+    end
+    local changed: mut {string} = {}
+    for _, place in ipairs(self.places) do
+      if place.came and not place.stale then
+        place.came = false
+        changed[#changed + 1] = place.name
+      end
     end
     -- The next look comes to the trouble again.
     if trouble ~= nil and #changed == 0 then return nil, trouble end
-    -- A volume may have changed while this waited for another one, and that wakes only who waits for the queue.
-    if waited and #changed == 0 then return self:look() end
     return changed
   end
 
@@ -277,8 +286,11 @@ local class Watcher
       if changed == nil then return nil, why end
       if over then return nil, Failure.timeout() end
       local left = if ends ~= nil then math.max(ends - Clock.monotonic_ns(), 0) else nil end
-      local ready, wait_why = Poll.readable(self.fd, left)
-      if ready == nil then return nil, wait_why end
+      -- Where the last look is not sure, the other tasks run once and then it looks again.
+      local ready, wait_why = Poll.readable(self.fd, if self.unsure then 0 else left end)
+      if ready == nil and not (self.unsure and wait_why.kind == "timeout") then
+        return nil, wait_why
+      end
       over = left == 0
     end
   end
@@ -329,11 +341,11 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
       if here == nil then return nil, Failure.of_errno(errno, why, name) end
       path = here .. "/" .. name
     end
-    places[i] = { name = name, path = path, held = {}, adding = {}, missing = false, stale = true }
+    places[i] = { name = name, path = path, held = {}, adding = {}, came = false, missing = false, stale = true }
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end
-  local watcher: Watch.Watcher = { fd = fd, places = places, looking = true, ended = true }
+  local watcher: Watch.Watcher = { fd = fd, places = places, looking = true, unsure = false, ended = true }
   -- Closed unless all of it is watched.
   local _ <close>: Look = { watcher = watcher }
   for _, place in ipairs(places) do

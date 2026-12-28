@@ -55,6 +55,8 @@ local record Queue
   --- The volumes that are heard, and of them those that changed since they were looked at.
   heard: mut {Files: boolean}
   woken: mut {Files: boolean}
+  --- The volume that is looked at, which a task that is ended meanwhile leaves for the next.
+  mut asked: Files?
   --- The numbers that were not read yet.
   mut came: mut {integer}
 end
@@ -1181,7 +1183,7 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, came = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, asked = nil, came = {} }
   queues[fd] = queue
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
@@ -1250,6 +1252,8 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   for _, id in ipairs(got) do
     ids[#ids + 1] = id
   end
+  local asked = queue.asked
+  if asked ~= nil and queue.heard[asked] == true then queue.woken[asked] = true end
   local at = 1
   while true do
     while at <= #ids do
@@ -1266,11 +1270,10 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
       return ids
     end
     queue.woken[files] = nil
+    queue.asked = files
     local compared, compare_why, compare_errno = compare(queue, files, ids)
-    if not compared then
-      if queue.heard[files] == true then queue.woken[files] = true end
-      return nil, compare_why, compare_errno
-    end
+    if not compared then return nil, compare_why, compare_errno end
+    queue.asked = nil
   end
 end
 
