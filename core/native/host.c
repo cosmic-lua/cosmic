@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -96,7 +97,7 @@ static struct open *says (const char *text, size_t length) {
   return open;
 }
 
-static void free_open (cosmic_host *host, struct open *open) {
+void host_free_open (cosmic_host *host, struct open *open) {
   if (open->is == IS_LISTENER) host_close_listener(host, open);
   if (open->is == IS_WATCHER) host_watch_free(open);
   if (open->is == IS_SOCKET) host_forget_connection(open);
@@ -113,6 +114,15 @@ static void free_open (cosmic_host *host, struct open *open) {
   free(open->path);
   free(open->text);
   free(open);
+}
+
+/* Puts a directory in the list of those that a rename may move. */
+void host_folder (cosmic_host *host, struct open *open) {
+  pthread_mutex_lock(&host->lock);
+  open->next_folder = host->folders;
+  if (open->next_folder != NULL) open->next_folder->previous_folder = open;
+  host->folders = open;
+  pthread_mutex_unlock(&host->lock);
 }
 
 void host_put (program *p, size_t fd, struct open *open) {
@@ -154,7 +164,7 @@ uint32_t host_release (program *p, uint32_t fd, bool keeps) {
   /* As fcntl(2) has it, a process lets go of its locks of a file with any
    * descriptor of it. */
   if (open->is == IS_FILE && !keeps) host_unlock(p->host, p->pid, open->dev, open->ino);
-  if (atomic_fetch_sub(&open->holders, 1) == 1) free_open(p->host, open);
+  if (atomic_fetch_sub(&open->holders, 1) == 1) host_free_open(p->host, open);
   return 0;
 }
 
@@ -176,7 +186,7 @@ void host_take_byte (int fd) {
   (void)!read(fd, &byte, 1);
 }
 
-static void wake_up (program *p) {
+void host_wake (program *p) {
   char byte = 0;
   /* A pipe that is full wakes it too. */
   (void)!write(p->wake[1], &byte, 1);
@@ -184,12 +194,13 @@ static void wake_up (program *p) {
 
 /* Ends a program by `signal` where it waits, or at its next access of
  * memory. The caller has the lock of the host. */
-static void stop (program *p, int signal) {
+void host_stop (program *p, int signal) {
   int none = 0;
   atomic_compare_exchange_strong(&p->signal, &none, signal);
   atomic_store(&p->stopped, true);
   __atomic_store_n(&p->core.w2c_memory.size, 0, __ATOMIC_SEQ_CST);
-  wake_up(p);
+  host_wake(p);
+  if (p->still) pthread_cond_broadcast(&p->host->less);
 }
 
 /* Returns room of `size` bytes that lasts until the next call for the same
@@ -204,15 +215,21 @@ void *host_room (program *p, int which, size_t size) {
   return p->rooms[which].data;
 }
 
+/* Returns how many bytes a save found in the stream `open` and are not read. */
+static size_t kept (const struct open *open) {
+  return open->text == NULL || open->is == IS_SAYS || open->is == IS_ASKS ? 0 : open->length - open->at;
+}
+
 /* Returns true if `open` is ready whatever poll(2) would say. */
 static bool always_ready (const struct open *open) {
   return open->is == IS_FILE || open->is == IS_FOLDER || open->is == IS_SAYS || open->is == IS_ASKS || open->fd < 0;
 }
 
-enum waited host_waits (program *p, struct want *wants, size_t count, int64_t until, bool breaks, long long stamp) {
+enum waited host_waits (program *p, struct want *wants, size_t count, int64_t until, int breaks, long long stamp) {
   struct pollfd *all = host_room(p, 0, (count + 1) * sizeof *all);
   for (;;) {
     bool ready = false, again = false;
+    if (breaks & BREAKS_SAVE && atomic_load(&p->host->saving)) return WAITED_SAVES;
     all[0] = (struct pollfd){ .fd = p->wake[0], .events = POLLIN };
     for (size_t i = 0; i < count; i++) {
       struct want *one = &wants[i];
@@ -223,6 +240,12 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
       if (one->open != NULL && host_connecting(one->open)) {
         all[i + 1].fd = one->open->ear;
         one->failed = 0;
+        continue;
+      }
+      if (one->open != NULL && one->wants & WANTS_IN && kept(one->open) > 0) {
+        one->failed = 0;
+        one->ready = ready = true;
+        one->bytes = (uint32_t)kept(one->open);
         continue;
       }
       one->failed = one->open == NULL ? W_BADF : atomic_load(&one->open->failed);
@@ -272,7 +295,7 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
     }
     if (again && !ready) continue;
     if (ready) return WAITED_READY;
-    if (breaks && atomic_load(&p->stamp) != stamp) return WAITED_SIGNAL;
+    if (breaks & BREAKS_SIGNAL && atomic_load(&p->stamp) != stamp) return WAITED_SIGNAL;
     if (until == 0 || (until > 0 && host_now(1) >= until)) return WAITED_LATE;
   }
 }
@@ -298,12 +321,33 @@ static void parks (program *p) {
   int64_t until = timeout < 0 ? -1 : timeout == 0 ? 0 : host_now(1) + timeout;
   /* A signal that a guard holds ends a wait for descriptors, as poll(2)'s,
    * and no sleep, which has none. */
-  host_waits(p, wants, count, until, fds != 0, stamp);
+  if (host_waits(p, wants, count, until, (fds != 0 ? BREAKS_SIGNAL : 0) | BREAKS_SAVE, stamp) != WAITED_SAVES) return;
+  /* Nothing of the program is on the stack here, so its memory is all of it.
+   * It waits for what is left of the time as it goes on from the image. */
+  timeout = until <= 0 ? until : until - host_now(1);
+  if (until > 0 && timeout < 0) timeout = 0;
+  memcpy(p->core.w2c_memory.data + record + 8, &timeout, 8);
+  pthread_mutex_lock(&p->host->lock);
+  p->still = true;
+  pthread_cond_broadcast(&p->host->less);
+  while (!atomic_load(&p->stopped)) pthread_cond_wait(&p->host->less, &p->host->lock);
+  p->still = false;
+  pthread_mutex_unlock(&p->host->lock);
+  host_leave(p, STOPS);
 }
 
 uint32_t host_read (struct open *open, const struct iovec *parts, int count, size_t *done) {
   *done = 0;
   if (open->is == IS_PIPE_WRITER) return W_BADF;
+  if (kept(open) > 0) {
+    for (int i = 0; i < count; i++) {
+      size_t size = parts[i].iov_len < kept(open) ? parts[i].iov_len : kept(open);
+      if (size > 0) memcpy(parts[i].iov_base, open->text + open->at, size);
+      open->at += size;
+      *done += size;
+    }
+    return 0;
+  }
   if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
   if (!open->ours) {
@@ -322,6 +366,24 @@ uint32_t host_read (struct open *open, const struct iovec *parts, int count, siz
   return number;
 }
 
+/* Keeps what a program writes to a stream with no room, or after such a write,
+ * as the host is saved: the program then comes to a wait. Returns false if
+ * `any` is false and nothing was kept of that stream. */
+static bool keeps_late (cosmic_host *host, struct open *open, const struct iovec *parts, int count, bool any) {
+  pthread_mutex_lock(&host->lock);
+  struct late **at = &host->late;
+  while (*at != NULL && (*at)->open != open) at = &(*at)->next;
+  if (*at == NULL && any) {
+    *at = host_checked(calloc(1, sizeof **at));
+    (*at)->open = open;
+    atomic_fetch_add(&open->holders, 1);
+  }
+  bool found = *at != NULL;
+  for (int i = 0; found && i < count; i++) host_puts(&(*at)->bytes, parts[i].iov_base, parts[i].iov_len);
+  pthread_mutex_unlock(&host->lock);
+  return found;
+}
+
 /* Writes to what is no file. A pipe takes all of it, and pauses the program
  * for that, but for one that asked not to wait; so does what is the app's. A
  * socket takes what it has room for. */
@@ -332,6 +394,13 @@ uint32_t host_write (program *p, struct open *open, struct iovec *parts, int cou
   if (host_connecting(open)) return W_AGAIN;
   bool pauses = open->is != IS_SOCKET && !(open->is == IS_PIPE_WRITER && atomic_load(&open->flags) & FLAG_NONBLOCK);
   long long stamp = atomic_load(&p->stamp);
+  size_t all = 0;
+  for (int i = 0; i < count; i++) all += parts[i].iov_len;
+  if (atomic_load(&p->host->saving) && keeps_late(p->host, open, parts, pauses ? count : 0, false)) {
+    if (!pauses) return W_AGAIN;
+    *done = all;
+    return 0;
+  }
   while (count > 0) {
     if (parts->iov_len == 0) {
       parts++;
@@ -343,14 +412,26 @@ uint32_t host_write (program *p, struct open *open, struct iovec *parts, int cou
     else {
       /* One that is said to have room takes this much and does not block. */
       struct want one = { .open = open, .wants = WANTS_OUT };
-      host_waits(p, &one, 1, -1, false, 0);
+      if (host_waits(p, &one, 1, -1, BREAKS_SAVE, 0) == WAITED_SAVES) {
+        /* Not all that it writes meanwhile is late. */
+        struct pollfd room = { .fd = open->fd, .events = POLLOUT };
+        if (poll(&room, 1, 0) != 1) {
+          keeps_late(p->host, open, parts, count, true);
+          *done = all;
+          return 0;
+        }
+      }
       got = write(open->fd, parts->iov_base, parts->iov_len < PIPE_BUF ? parts->iov_len : PIPE_BUF);
     }
     if (got < 0 && errno == EINTR) continue;
     if (got < 0 && errno == EAGAIN && pauses) {
       struct want one = { .open = open, .wants = WANTS_OUT };
-      if (host_waits(p, &one, 1, -1, true, stamp) == WAITED_SIGNAL) return *done > 0 ? 0 : W_INTR;
-      continue;
+      enum waited how = host_waits(p, &one, 1, -1, BREAKS_SIGNAL | BREAKS_SAVE, stamp);
+      if (how == WAITED_SIGNAL) return *done > 0 ? 0 : W_INTR;
+      if (how != WAITED_SAVES) continue;
+      keeps_late(p->host, open, parts, count, true);
+      *done = all;
+      return 0;
     }
     if (got < 0) return *done > 0 ? 0 : host_errno(errno);
     *done += (size_t)got;
@@ -383,7 +464,7 @@ static struct process *child_of (cosmic_host *host, struct process *after, int p
   return one;
 }
 
-static void forget_process (cosmic_host *host, struct process *gone) {
+void host_forget_process (cosmic_host *host, struct process *gone) {
   struct process **at = &host->processes;
   while (*at != gone) at = &(*at)->next;
   *at = gone->next;
@@ -412,7 +493,7 @@ static char **copied_words (const char *const *words) {
   return all;
 }
 
-static void free_program (program *p) {
+void host_free_program (program *p) {
   free(p->program);
   free_words(p->args);
   free_words(p->env);
@@ -427,7 +508,7 @@ static void free_program (program *p) {
   free(p);
 }
 
-static program *new_program (cosmic_host *host, int pid, int group) {
+program *host_new_program (cosmic_host *host, int pid, int group) {
   program *p = host_checked(calloc(1, sizeof *p));
   p->host = host;
   p->pid = pid;
@@ -435,7 +516,7 @@ static program *new_program (cosmic_host *host, int pid, int group) {
   p->making = p->pipe_writer = p->signals = -1;
   if (host_pipe(p->wake) == 0) return p;
   p->wake[0] = p->wake[1] = -1;
-  free_program(p);
+  host_free_program(p);
   return NULL;
 }
 
@@ -464,11 +545,11 @@ static void over (program *p, struct process *one, int code, int signal) {
   for (struct process *other = host->processes, *next; other != NULL; other = next) {
     next = other->next;
     if (other->parent != one->pid) continue;
-    if (other->runs != NULL && other->bound) stop(other->runs, KILLED);
+    if (other->runs != NULL && other->bound) host_stop(other->runs, KILLED);
     other->parent = 0;
-    if (other->ended) forget_process(host, other);
+    if (other->ended) host_forget_process(host, other);
   }
-  if (one->parent == 0 && one->pid != 1) forget_process(host, one);
+  if (one->parent == 0 && one->pid != 1) host_forget_process(host, one);
   pthread_mutex_unlock(&host->lock);
 }
 
@@ -490,7 +571,10 @@ static void *life (void *given) {
     if (how == 0) {
       if (atomic_load(&p->stopped)) host_leave(p, STOPS);
       wasm2c_core_instantiate(&p->core, p);
-      p->code = (int)w2c_core_cosmic_wasm_start(&p->core);
+      if (p->image != NULL) {
+        host_goes_on(p);
+        p->code = -1;
+      } else p->code = (int)w2c_core_cosmic_wasm_start(&p->core);
       while (p->code == -1) {
         parks(p);
         p->code = (int)w2c_core_cosmic_wasm_resume(&p->core);
@@ -528,7 +612,7 @@ static void *life (void *given) {
   struct process *one = process_of(host, p->pid);
   pthread_mutex_unlock(&host->lock);
   over(p, one, code, signal);
-  free_program(p);
+  host_free_program(p);
   pthread_mutex_lock(&host->lock);
   host->running--;
   pthread_cond_broadcast(&host->less);
@@ -536,27 +620,31 @@ static void *life (void *given) {
   return NULL;
 }
 
-/* Starts the thread of `p`, whose line of the table is `one`. Returns errno's
- * number, having taken the line out again, if the system gives no thread. */
-static int start (program *p, struct process *one) {
-  cosmic_host *host = p->host;
+/* Starts the thread of `p`. Returns errno's number if the system gives none.
+ * The caller has the lock. */
+static int runs (program *p) {
   pthread_attr_t attributes;
   pthread_t thread;
   pthread_attr_init(&attributes);
   pthread_attr_setstacksize(&attributes, STACK_SIZE);
   pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+  int number = pthread_create(&thread, &attributes, life, p);
+  if (number == 0) p->host->running++;
+  pthread_attr_destroy(&attributes);
+  return number;
+}
+
+/* Starts `p`, whose line of the table is `one`. Returns errno's number,
+ * having taken the line out again, if the system gives no thread. */
+static int start (program *p, struct process *one) {
+  cosmic_host *host = p->host;
   pthread_mutex_lock(&host->lock);
   one->runs = p;
   one->next = host->processes;
   host->processes = one;
-  host->running++;
-  int number = pthread_create(&thread, &attributes, life, p);
-  if (number != 0) {
-    host->running--;
-    forget_process(host, one);
-  }
+  int number = runs(p);
+  if (number != 0) host_forget_process(host, one);
   pthread_mutex_unlock(&host->lock);
-  pthread_attr_destroy(&attributes);
   return number;
 }
 
@@ -566,8 +654,8 @@ static void send_signal (program *p, int signal) {
     char byte = (char)signal;
     atomic_store(&p->stamp, (atomic_load(&p->stamp) / STAMP_UNIT + 1) * STAMP_UNIT + signal);
     (void)!write(p->signals, &byte, 1);
-    wake_up(p);
-  } else stop(p, signal);
+    host_wake(p);
+  } else host_stop(p, signal);
 }
 
 /* Reads the `length` bytes in which core/wasm/process.c asks to run a program:
@@ -645,7 +733,7 @@ static uint32_t spawn (program *p, struct request *request, bool grouped, bool b
   pthread_mutex_lock(&host->lock);
   *pid = host->next++;
   pthread_mutex_unlock(&host->lock);
-  program *child = new_program(host, *pid, grouped ? *pid : p->group);
+  program *child = host_new_program(host, *pid, grouped ? *pid : p->group);
   if (child == NULL) return host_errno(errno);
   child->program = request->program;
   child->args = request->args;
@@ -667,7 +755,7 @@ static uint32_t spawn (program *p, struct request *request, bool grouped, bool b
   int number = start(child, one);
   if (number == 0) return 0;
   for (uint32_t fd = 0; fd < child->room; fd++) host_release(child, fd, true);
-  free_program(child);
+  host_free_program(child);
   return host_errno(number);
 }
 
@@ -732,7 +820,8 @@ uint32_t host_asked (program *p, struct open *open) {
       /* The program that asks goes on where a guard of it holds a signal. */
       int unread = 0;
       for (size_t i = 0; i < p->room && unread == 0; i++)
-        if (p->fds[i] != NULL && p->fds[i]->is == IS_SIGNALS) ioctl(p->fds[i]->fd, FIONREAD, &unread);
+        if (p->fds[i] != NULL && p->fds[i]->is == IS_SIGNALS && kept(p->fds[i]) == 0) ioctl(p->fds[i]->fd, FIONREAD, &unread);
+      else if (p->fds[i] != NULL && p->fds[i]->is == IS_SIGNALS) unread = 1;
       if (unread > 0) number = W_INTR;
       else {
         free(bytes);
@@ -769,7 +858,7 @@ static uint32_t says_status (program *p, int pid, struct open **out) {
   while (one != NULL && !one->ended) one = child_of(host, one, p->pid, pid);
   if (one != NULL) {
     snprintf(text, sizeof text, "%d %d %d", one->pid, one->code, one->signal);
-    forget_process(host, one);
+    host_forget_process(host, one);
   }
   pthread_mutex_unlock(&host->lock);
   if (!any) return W_CHILD;
@@ -785,6 +874,7 @@ static uint32_t watches_exit (program *p, int pid, struct open **out) {
   pthread_mutex_lock(&host->lock);
   struct process *one = child_of(host, NULL, p->pid, pid);
   bool keeps = one != NULL && !one->ended;
+  int ends_last = keeps ? one->pid : 0;
   if (keeps) {
     one->exits = host_checked(realloc(one->exits, (one->exit_count + 1) * sizeof *one->exits));
     one->exits[one->exit_count++] = ends[1];
@@ -792,8 +882,10 @@ static uint32_t watches_exit (program *p, int pid, struct open **out) {
   bool found = one != NULL;
   pthread_mutex_unlock(&host->lock);
   if (!keeps) close(ends[1]);
-  if (found) *out = host_opened(IS_EXIT, ends[0], true);
-  else close(ends[0]);
+  if (found) {
+    *out = host_opened(IS_EXIT, ends[0], true);
+    (*out)->pid = ends_last;
+  } else close(ends[0]);
   return found ? 0 : W_SRCH;
 }
 
@@ -895,12 +987,15 @@ uint32_t host_process (program *p, const char *what, struct open **out) {
     pthread_mutex_lock(&host->lock);
     if (p->signals >= 0) close(p->signals);
     p->signals = ends[1];
+    p->signals_pair = atomic_fetch_add(&host->next_pair, 1);
     pthread_mutex_unlock(&host->lock);
     *out = host_opened(IS_SIGNALS, ends[0], true);
+    (*out)->pair = p->signals_pair;
   } else if (IS("pipe")) {
     if (strcmp(rest, "writer") == 0) {
       if (p->pipe_writer < 0) return W_INVAL;
       *out = host_opened(IS_PIPE_WRITER, p->pipe_writer, true);
+      (*out)->pair = p->pipe_pair;
       p->pipe_writer = -1;
       return 0;
     }
@@ -908,7 +1003,9 @@ uint32_t host_process (program *p, const char *what, struct open **out) {
     if (host_pipe(ends) != 0) return host_errno(errno);
     if (p->pipe_writer >= 0) close(p->pipe_writer);
     p->pipe_writer = ends[1];
+    p->pipe_pair = atomic_fetch_add(&host->next_pair, 1);
     *out = host_opened(IS_PIPE_READER, ends[0], true);
+    (*out)->pair = p->pipe_pair;
   } else if (IS("lock") || IS("flock")) {
     struct open *open = host_named(p, (uint32_t)first);
     char kind = 0;
@@ -978,11 +1075,18 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
   pthread_rwlock_init(&host->files, NULL);
   pthread_cond_init(&host->less, NULL);
   host->next = 2;
+  host->next_pair = 1;
   host->args = copied_words(options->args);
   host->env = copied_words(options->env);
   host->open_url = options->open_url;
   host->data = options->data;
   for (int i = 0; i < 3; i++) host->streams[i] = options->streams[i];
+  /* A mount leads elsewhere in an app that was moved, and is the same one. */
+  for (size_t i = 0; host->args[i] != NULL; i++) host_puts_text(&host->fits, host->args[i]);
+  host_puts_text(&host->fits, NULL);
+  for (size_t i = 0; i < options->mount_count; i++) host_puts_text(&host->fits, options->mounts[i].at);
+  host_puts_text(&host->fits, NULL);
+  for (size_t i = 0; i < options->policy_count; i++) host_puts_text(&host->fits, options->policies[i]);
   *why = NULL;
   if (host->args[0] == NULL || host->args[1] == NULL || host->args[2] == NULL || strcmp(host->args[1], "--database") != 0)
     *why = "the program's words are its name, --database and a path";
@@ -1027,11 +1131,12 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
 
 /* Opens the descriptor `i` of the first program, which leads to one of the
  * app's. */
-static struct open *stream_of (const cosmic_host *host, int i) {
+struct open *host_stream_of (const cosmic_host *host, int i) {
   int fd = fcntl(host->streams[i], F_DUPFD_CLOEXEC, 3);
   struct stat st;
   bool known = fd >= 0 && fstat(fd, &st) == 0;
   struct open *open = host_opened(known && S_ISREG(st.st_mode) ? IS_FILE : known && S_ISCHR(st.st_mode) ? IS_DEVICE : IS_STREAM, fd, false);
+  open->stream = i + 1;
   if (known) {
     open->dev = st.st_dev;
     open->ino = st.st_ino;
@@ -1039,16 +1144,17 @@ static struct open *stream_of (const cosmic_host *host, int i) {
   return open;
 }
 
-struct cosmic_host_end cosmic_host_run (cosmic_host *host) {
-  struct cosmic_host_end end = { -1, CRASHED };
-  program *p = new_program(host, 1, 1);
-  if (p == NULL) return end;
+/* Starts the first program. Returns false if the system gives no thread or no
+ * descriptors for it. */
+static bool begins (cosmic_host *host) {
+  program *p = host_new_program(host, 1, 1);
+  if (p == NULL) return false;
   p->args = copied_words((const char *const *)host->args);
   p->env = copied_words((const char *const *)host->env);
   p->policy_count = host->given_count;
   p->policies = host_checked(calloc(host->given_count + 1, sizeof(struct policy *)));
   memcpy(p->policies, host->given, host->given_count * sizeof(struct policy *));
-  for (int i = 0; i < 3; i++) host_put(p, (size_t)i, stream_of(host, i));
+  for (int i = 0; i < 3; i++) host_put(p, (size_t)i, host_stream_of(host, i));
   hold_root(p);
   struct place found;
   const char *name = host->args[2];
@@ -1060,21 +1166,30 @@ struct cosmic_host_end cosmic_host_run (cosmic_host *host) {
   }
   struct process *one = host_checked(calloc(1, sizeof *one));
   *one = (struct process){ .pid = 1, .group = 1, .signal = -1 };
-  if (start(p, one) != 0) {
-    for (uint32_t fd = 0; fd < p->room; fd++) host_release(p, fd, true);
-    free_program(p);
-    return end;
-  }
+  if (start(p, one) == 0) return true;
+  for (uint32_t fd = 0; fd < p->room; fd++) host_release(p, fd, true);
+  host_free_program(p);
+  return false;
+}
+
+struct cosmic_host_end cosmic_host_run (cosmic_host *host) {
+  struct cosmic_host_end end = { -1, CRASHED };
+  if (host->processes == NULL && !begins(host)) return end;
+  if (host->image != NULL) host_writes_late(host);
   pthread_mutex_lock(&host->lock);
+  for (struct process *other = host->processes; other != NULL; other = other->next)
+    /* A system that gives no thread now runs nothing more. */
+    if (other->runs != NULL && other->runs->image != NULL && runs(other->runs) != 0) abort();
+  struct process *one = process_of(host, 1);
   while (!one->ended) pthread_cond_wait(&host->less, &host->lock);
   end = (struct cosmic_host_end){ one->code, one->signal };
   /* Each closes what it has open before the app may take its files away.
    * One that was starting another has that in the table by now or soon. */
   while (host->running > 0) {
-    for (struct process *other = host->processes; other != NULL; other = other->next) if (other->runs != NULL) stop(other->runs, KILLED);
+    for (struct process *other = host->processes; other != NULL; other = other->next) if (other->runs != NULL) host_stop(other->runs, KILLED);
     pthread_cond_wait(&host->less, &host->lock);
   }
-  while (host->processes != NULL) forget_process(host, host->processes);
+  while (host->processes != NULL) host_forget_process(host, host->processes);
   pthread_mutex_unlock(&host->lock);
   return end;
 }
@@ -1093,6 +1208,9 @@ void cosmic_host_grant (cosmic_host *host, size_t index, const char *target) {
 }
 
 void cosmic_host_free (cosmic_host *host) {
+  host_forget_late(host);
+  if (host->image != NULL) munmap(host->image, host->image_size);
+  free(host->fits.data);
   while (host->policies != NULL) {
     struct policy *next = host->policies->next;
     host_policy_free(host->policies);

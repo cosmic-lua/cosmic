@@ -3,7 +3,7 @@
  * (internal/build/native_host.zig), each program in a thread and an instance
  * of its own, over the system's files and network. It gives a program what
  * core/wasm/host.mjs gives it in a page, by the same calls, and passes the
- * same cases (core/native/host_test.tl).
+ * same cases (core/native/host_check.tl).
  *
  * All functions here may be called from any thread. */
 
@@ -68,6 +68,23 @@ extern "C" {
   /* Runs the first program to its end. What it started and left ends with it.
    * Once for each host. */
   struct cosmic_host_end cosmic_host_run(cosmic_host *host);
+
+  /* Writes the machine to `file` while `cosmic_host_run` runs it, and ends
+   * it by signal 9: each program with its memory and what it has open. A
+   * program that comes to no wait within 500 ms after the others is ended
+   * first: one that computes, or that waits under a call of C. The file holds
+   * all that is in the programs' memory, keys too, and is not encrypted.
+   * Returns false if nothing runs, or, with the machine ended, if the first
+   * program came to no wait or the file could not be written. */
+  bool cosmic_host_save(cosmic_host *host, const char *file);
+
+  /* Takes back what `cosmic_host_save` wrote to `file`, for a host made
+   * with the same words, paths of mounts and policies, and before
+   * `cosmic_host_run`, which then goes on with it. The file is removed. A
+   * connection that led out of the host is reset. Returns false, with `*why`
+   * set to a text that stays, if the file is of another cosmic, or if a file
+   * that a program had open has changed: the host then starts anew. */
+  bool cosmic_host_resume(cosmic_host *host, const char *file, const char **why);
 
   /* Sends the first program a signal by its number on Linux, as kill(2) does:
    * a guard of the program takes 1, 2 and 15, and any other ends it. */

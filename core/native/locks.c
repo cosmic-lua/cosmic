@@ -119,7 +119,9 @@ uint32_t host_lock (program *p, struct open *open, char kind, long long start, l
   if (file) {
     /* The system's own is of the open file, as the program's is. */
     int how = kind == 'w' ? LOCK_EX : kind == 'r' ? LOCK_SH : LOCK_UN;
-    return open->fd < 0 || flock(open->fd, how | LOCK_NB) == 0 ? 0 : host_errno(errno);
+    if (open->fd >= 0 && flock(open->fd, how | LOCK_NB) != 0) return host_errno(errno);
+    open->locked = kind == 'u' ? '\0' : kind;
+    return 0;
   }
   if (open->is != IS_FILE) return 0;
   /* As fcntl(2) has it, a lock alone needs a file open to be written. */
@@ -186,4 +188,47 @@ void host_unlock_all (cosmic_host *host, int pid) {
     if (!lapse(at)) at = &file->next;
   }
   pthread_mutex_unlock(&host->locks_lock);
+}
+
+void host_save_locks (cosmic_host *host, struct bytes *to) {
+  int64_t count = 0;
+  for (const struct locked_file *file = host->locks; file != NULL; file = file->next) count += (int64_t)file->count;
+  host_puts_number(to, count);
+  for (const struct locked_file *file = host->locks; file != NULL; file = file->next) {
+    for (size_t i = 0; i < file->count; i++) {
+      const struct range *one = &file->ranges[i];
+      host_puts_number(to, (int64_t)file->dev);
+      host_puts_number(to, (int64_t)file->ino);
+      host_puts_number(to, one->pid);
+      host_puts_number(to, one->alone);
+      host_puts_number(to, one->start);
+      host_puts_number(to, one->end);
+    }
+  }
+}
+
+/* Takes the locks that [`host_save_locks`] wrote, of files that are among
+ * `opens`. Returns false if another process has one that keeps them out. */
+bool host_resume_locks (cosmic_host *host, struct bytes *from, struct open **opens, size_t count) {
+  bool all = true;
+  for (int64_t left = host_takes_number(from); left > 0 && !from->cut; left--) {
+    dev_t dev = (dev_t)host_takes_number(from);
+    ino_t ino = (ino_t)host_takes_number(from);
+    int pid = (int)host_takes_number(from);
+    char kind = host_takes_number(from) != 0 ? 'w' : 'r';
+    long long start = host_takes_number(from), end = host_takes_number(from);
+    const struct open *open = NULL;
+    for (size_t i = 0; i < count; i++) if (opens[i]->is == IS_FILE && opens[i]->dev == dev && opens[i]->ino == ino) open = opens[i];
+    if (open == NULL) continue;
+    struct locked_file **at = place_of(host, dev, ino);
+    if (*at == NULL) {
+      *at = host_checked(calloc(1, sizeof **at));
+      (*at)->dev = dev;
+      (*at)->ino = ino;
+      open_for_locks(host, open, *at);
+    }
+    change(*at, pid, kind, start, end);
+    all = mirrored(*at, start, end) && all;
+  }
+  return all;
 }

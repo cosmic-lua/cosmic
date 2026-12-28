@@ -414,6 +414,14 @@ scheme, so cosmic speaks TLS itself over `tcp:`. Both hosts pass the
 cases of [`core/wasm/host_cases.json`]; [`core/native/host_check.tl`]
 runs them in the native one.
 
+`cosmic_host_save` writes the native host's programs to a file, and
+`cosmic_host_resume` goes on with them in a later process, as a page
+does over a reload ([`core/native/image.c`]). It checks that the core,
+the program's words and the policies are the same, and that each file
+that a program has open is as it was. A file with no name any more is in
+the image. The image holds the programs' memory, with any key that is
+there, and is not encrypted: the app keeps it where nobody else reads.
+
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
 forwards each request to its listening port. Files under `/data` are
@@ -2542,6 +2550,7 @@ with the status `proposed`.
 [`core/lexer.c`]: ../core/lexer.c
 [`core/native/host.h`]: ../core/native/host.h
 [`core/native/host_check.tl`]: ../core/native/host_check.tl
+[`core/native/image.c`]: ../core/native/image.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c

@@ -197,16 +197,16 @@ static uint32_t dials (const char *host, int port, bool public_only, struct open
 
 /* Makes the two ends of a connection within the host. Returns -1 and an errno
  * if the system gives none. */
-static int pair (int ends[2]) {
+int host_pair (int ends[2]) {
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0) return -1;
   host_owns(ends[0]);
   host_owns(ends[1]);
   return 0;
 }
 
-int cosmic_host_connect (cosmic_host *host, int port) {
-  int ends[2];
-  if (pair(ends) != 0) return -errno;
+/* Has `fd` wait for the listener at `port`. Returns false if none is there, or
+ * if as many wait as it lets. */
+bool host_awaits (cosmic_host *host, int port, int fd, int pair) {
   pthread_mutex_lock(&host->lock);
   struct listener *one = host->ports;
   while (one != NULL && one->port != port) one = one->next;
@@ -214,15 +214,25 @@ int cosmic_host_connect (cosmic_host *host, int port) {
   if (taken) {
     char byte = 0;
     one->waiting = host_checked(realloc(one->waiting, (one->count + 1) * sizeof *one->waiting));
-    one->waiting[one->count++] = ends[0];
+    one->waiting[one->count++] = (struct waiting){ fd, pair };
     (void)!write(one->bell, &byte, 1);
   }
   pthread_mutex_unlock(&host->lock);
-  if (taken) return ends[1];
+  return taken;
+}
+
+/* Connects to the listener at `port`. `pair` is 0 for a connection of the
+ * app's. */
+static int joins (cosmic_host *host, int port, int pair) {
+  int ends[2];
+  if (host_pair(ends) != 0) return -errno;
+  if (host_awaits(host, port, ends[0], pair)) return ends[1];
   close(ends[0]);
   close(ends[1]);
   return -ECONNREFUSED;
 }
+
+int cosmic_host_connect (cosmic_host *host, int port) { return joins(host, port, 0); }
 
 static bool listens (cosmic_host *host, int port) {
   pthread_mutex_lock(&host->lock);
@@ -239,7 +249,7 @@ void host_close_listener (cosmic_host *host, struct open *open) {
   struct listener *one = *at;
   *at = one->next;
   pthread_mutex_unlock(&host->lock);
-  for (size_t i = 0; i < one->count; i++) close(one->waiting[i]);
+  for (size_t i = 0; i < one->count; i++) close(one->waiting[i].fd);
   close(one->bell);
   free(one->waiting);
   free(one);
@@ -247,18 +257,20 @@ void host_close_listener (cosmic_host *host, struct open *open) {
 
 /* Takes the next connection to the listener at `port`. */
 static uint32_t accepts (cosmic_host *host, int port, struct open **out) {
-  int fd = -1;
+  int fd = -1, pair = 0;
   pthread_mutex_lock(&host->lock);
   struct listener *one = host->ports;
   while (one != NULL && one->port != port) one = one->next;
   if (one != NULL && one->count > 0) {
-    fd = one->waiting[0];
+    fd = one->waiting[0].fd;
+    pair = one->waiting[0].pair;
     memmove(one->waiting, one->waiting + 1, --one->count * sizeof *one->waiting);
     host_take_byte(one->ear);
   }
   pthread_mutex_unlock(&host->lock);
   if (fd < 0) return W_AGAIN;
   *out = host_opened(IS_SOCKET, fd, true);
+  (*out)->pair = pair;
   return 0;
 }
 
@@ -280,12 +292,16 @@ static uint32_t listening (cosmic_host *host, const char *words, struct open **o
   unsigned char bytes[4];
   if (end != last || port < 0 || port > 65535 || most < 1 || (name[0] != '[' && inet_pton(AF_INET, name, bytes) != 1)) return W_INVAL;
   if (!loopback(name) && strcmp(name, "0.0.0.0") != 0 && strcmp(name, "[::]") != 0) return W_ADDRNOTAVAIL;
+  return host_listens(host, (int)port, (size_t)most, out);
+}
+
+uint32_t host_listens (cosmic_host *host, int port, size_t most, struct open **out) {
   int ends[2];
   if (host_pipe(ends) != 0) return host_errno(errno);
   struct listener *one = host_checked(calloc(1, sizeof *one));
   uint32_t trouble = 0;
   pthread_mutex_lock(&host->lock);
-  int wanted = port == 0 ? 49152 : (int)port;
+  int wanted = port == 0 ? 49152 : port;
   for (struct listener *other = host->ports; other != NULL;) {
     if (other->port != wanted) other = other->next;
     else if (port != 0 || wanted == 65535) { trouble = W_ADDRINUSE; break; }
@@ -295,7 +311,7 @@ static uint32_t listening (cosmic_host *host, const char *words, struct open **o
     }
   }
   if (trouble == 0) {
-    *one = (struct listener){ .port = wanted, .most = (size_t)most, .ear = ends[0], .bell = ends[1], .next = host->ports };
+    *one = (struct listener){ .port = wanted, .most = most, .ear = ends[0], .bell = ends[1], .next = host->ports };
     host->ports = one;
   }
   pthread_mutex_unlock(&host->lock);
@@ -338,9 +354,10 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
     if (port < 1 || port > 65535) return W_INVAL;
   }
   if (tcp && loopback(name) && listens(host, port)) {
-    int fd = cosmic_host_connect(host, port);
+    int number = atomic_fetch_add(&host->next_pair, 1), fd = joins(host, port, number);
     if (fd < 0) return host_errno(-fd);
     *out = host_opened(IS_SOCKET, fd, true);
+    (*out)->pair = number;
     return 0;
   }
   int fd = host->open_url == NULL ? -ENOENT : host->open_url(host->data, url, held, named);

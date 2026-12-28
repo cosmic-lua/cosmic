@@ -84,7 +84,7 @@ CALL(environ_get) (program *p, uint32_t at, uint32_t to) { return copies(p, p->e
 CALL(clock_time_get) (program *p, uint32_t clock, uint64_t precision, uint32_t at) {
   (void)precision;
   ENTER(p);
-  return clock > 1 ? W_INVAL : set64(p, at, (uint64_t)host_now((int)clock)) ? 0 : W_FAULT;
+  return clock > 1 ? W_INVAL : set64(p, at, (uint64_t)(host_now((int)clock) + (clock == 0 ? 0 : p->host->ahead))) ? 0 : W_FAULT;
 }
 
 CALL(random_get) (program *p, uint32_t at, uint32_t size) {
@@ -678,12 +678,7 @@ static uint32_t open_place (program *p, const struct place *found, uint32_t how,
   open->by = p->pid;
   atomic_store(&open->flags, flags);
   if (is == IS_FILE) open->rights = rights;
-  if (is != IS_FOLDER) return 0;
-  pthread_mutex_lock(&p->host->lock);
-  open->next_folder = p->host->folders;
-  if (open->next_folder != NULL) open->next_folder->previous_folder = open;
-  p->host->folders = open;
-  pthread_mutex_unlock(&p->host->lock);
+  if (is == IS_FOLDER) host_folder(p->host, open);
   return 0;
 }
 
@@ -748,14 +743,14 @@ CALL(poll_oneoff) (program *p, uint32_t list, uint32_t to, uint32_t count, uint3
     memcpy(&given, one + 24, 8);
     memcpy(&absolute, one + 40, 2);
     /* All ends are held to the clock that nobody sets. */
-    int64_t now = host_now(1), left = absolute & 1 ? (int64_t)given - host_now(fd == 0 ? 0 : 1) : (int64_t)given;
+    int64_t now = host_now(1), left = absolute & 1 ? (int64_t)given - host_now(fd == 0 ? 0 : 1) - (fd == 0 ? 0 : p->host->ahead) : (int64_t)given;
     int64_t ends = left <= 0 ? 0 : left > INT64_MAX - now ? INT64_MAX : now + left;
     if (until < 0 || ends < until) {
       until = ends;
       clock_name = name;
     }
   }
-  host_waits(p, wants, found, until, false, 0);
+  host_waits(p, wants, found, until, 0, 0);
   uint32_t told = 0;
   memset(events, 0, 32 * (size_t)count);
   for (size_t i = 0; i < found; i++) {

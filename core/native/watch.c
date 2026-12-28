@@ -18,10 +18,15 @@
 #include <sys/event.h>
 #endif
 
-/* The numbers that came and were not read. */
 struct watched {
+  /* The numbers that came and were not read. */
   long long *came;
   size_t count, room;
+  /* What each number is: the system's own number, which is another one once
+   * the host goes on from an image, and the path as programs see it. */
+  struct named { long long id; int system; bool whole; char *path; } *names;
+  size_t named;
+  long long last;
 #if !defined(__linux__)
   /* What is watched: a file has a descriptor, `fd`. One of a directory that
    * is watched whole has that one's number as its `of`, else its own. */
@@ -36,6 +41,13 @@ static void came (struct watched *one, long long id) {
   one->came[one->count++] = id;
 }
 
+/* Says that the file with the number `system` changed, or that it went from
+ * its name. */
+static void told_of (struct watched *one, int system, bool gone) {
+  for (size_t i = 0; i < one->named; i++)
+    if (one->names[i].system == system) came(one, gone ? -one->names[i].id : one->names[i].id);
+}
+
 #if defined(__linux__)
 
 static int queue (void) { return inotify_init1(IN_CLOEXEC | IN_NONBLOCK); }
@@ -47,7 +59,7 @@ static int add (struct open *open, const char *real, bool whole) {
   return inotify_add_watch(open->fd, real, mask);
 }
 
-static int take (struct open *open, long long id) { return id > 0 && id <= INT_MAX ? inotify_rm_watch(open->fd, (int)id) : (errno = EINVAL, -1); }
+static int take (struct open *open, int id) { return inotify_rm_watch(open->fd, id); }
 
 static void look (struct open *open) {
   _Alignas(struct inotify_event) char room[4096];
@@ -59,7 +71,8 @@ static void look (struct open *open) {
       const struct inotify_event *event = (const struct inotify_event *)(void *)at;
       /* An event with a name is of a file in the directory. */
       bool moved = event->len == 0 && (event->mask & (IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT | IN_IGNORED)) != 0;
-      came(open->watched, event->mask & IN_Q_OVERFLOW ? 0 : moved ? -event->wd : event->wd);
+      if (event->mask & IN_Q_OVERFLOW) came(open->watched, 0);
+      else told_of(open->watched, event->wd, moved);
       at += sizeof *event + event->len;
     }
   }
@@ -130,7 +143,7 @@ static int add (struct open *open, const char *real, bool whole) {
   return id;
 }
 
-static int take (struct open *open, long long id) {
+static int take (struct open *open, int id) {
   struct watched *one = open->watched;
   bool found = false;
   for (size_t i = one->eyes; i > 0; i--) {
@@ -156,11 +169,11 @@ static void look (struct open *open) {
       struct eyed told = one->eyed[i];
       bool gone = (events[n].fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) != 0;
       if (told.of != told.fd) {
-        came(one, told.of);
+        told_of(one, told.of, false);
         if (gone) forget_eye(one, i);
         continue;
       }
-      came(one, gone || (events[n].fflags & NOTE_ATTRIB) != 0 ? -told.of : told.of);
+      told_of(one, told.of, gone || (events[n].fflags & NOTE_ATTRIB) != 0);
       if (told.folder && !gone) {
         /* The name that this one is told of may be of a new file. */
         char *path = host_copied(told.path);
@@ -186,6 +199,22 @@ uint32_t host_watch_open (struct open **out) {
   return 0;
 }
 
+/* Watches the file at `real`, and returns its number: one file has one. Returns
+ * -1 and an errno if the system does not watch it. */
+static long long watches (struct open *open, const char *path, const char *real, bool whole) {
+  struct watched *one = open->watched;
+  int system = add(open, real, whole);
+  if (system < 0) return -1;
+  for (size_t i = 0; i < one->named; i++) {
+    if (one->names[i].system != system) continue;
+    one->names[i].whole = one->names[i].whole || whole;
+    return one->names[i].id;
+  }
+  one->names = host_checked(realloc(one->names, (one->named + 1) * sizeof *one->names));
+  one->names[one->named++] = (struct named){ ++one->last, system, whole, host_copied(path) };
+  return one->last;
+}
+
 uint32_t host_watch_add (program *p, struct open *open, const char *path, bool whole, char *answer, size_t size) {
   struct place found;
   pthread_rwlock_rdlock(&p->host->files);
@@ -194,14 +223,23 @@ uint32_t host_watch_add (program *p, struct open *open, const char *path, bool w
   /* As a program that is held may learn that a file is there, it may learn
    * that it went. */
   if (trouble == 0 && whole && !host_obeys(p, found.path, GIVES_R, false)) trouble = W_ACCES;
-  int id = trouble == 0 ? add(open, found.real, whole) : 0;
+  long long id = trouble == 0 ? watches(open, found.path, found.real, whole) : 0;
   if (id < 0) trouble = host_errno(errno);
   pthread_rwlock_unlock(&p->host->files);
-  snprintf(answer, size, "%d", id);
+  snprintf(answer, size, "%lld", id);
   return trouble;
 }
 
-uint32_t host_watch_remove (struct open *open, long long id) { return take(open, id) == 0 ? 0 : host_errno(errno); }
+uint32_t host_watch_remove (struct open *open, long long id) {
+  struct watched *one = open->watched;
+  size_t i = 0;
+  while (i < one->named && one->names[i].id != id) i++;
+  if (i == one->named) return W_INVAL;
+  uint32_t trouble = take(open, one->names[i].system) == 0 ? 0 : host_errno(errno);
+  free(one->names[i].path);
+  one->names[i] = one->names[--one->named];
+  return trouble;
+}
 
 uint32_t host_watch_read (struct open *open, char *to, size_t size, size_t *got) {
   struct watched *one = open->watched;
@@ -222,6 +260,40 @@ uint32_t host_watch_read (struct open *open, char *to, size_t size, size_t *got)
 
 void host_watch_free (struct open *open) {
   ends(open->watched);
+  for (size_t i = 0; i < open->watched->named; i++) free(open->watched->names[i].path);
+  free(open->watched->names);
   free(open->watched->came);
   free(open->watched);
+}
+
+void host_watch_save (struct open *open, struct bytes *to) {
+  struct watched *one = open->watched;
+  look(open);
+  host_puts_number(to, one->last);
+  host_puts_number(to, (int64_t)one->named);
+  for (size_t i = 0; i < one->named; i++) {
+    host_puts_number(to, one->names[i].id);
+    host_puts_number(to, one->names[i].whole);
+    host_puts_text(to, one->names[i].path);
+  }
+  host_puts_number(to, (int64_t)one->count);
+  for (size_t i = 0; i < one->count; i++) host_puts_number(to, one->came[i]);
+}
+
+/* Watches again what [`host_watch_save`] wrote. A file that is no longer there
+ * went from its name. */
+void host_watch_resume (cosmic_host *host, struct open *open, struct bytes *from) {
+  struct watched *one = open->watched;
+  long long last = host_takes_number(from);
+  for (int64_t left = host_takes_number(from); left > 0 && !from->cut; left--) {
+    long long id = host_takes_number(from);
+    bool whole = host_takes_number(from) != 0;
+    const char *path = host_takes_text(from);
+    char real[PATH_MOST];
+    if (path == NULL) continue;
+    one->last = id - 1;
+    if (watches(open, path, host_real(host, path, real), whole) < 0) came(one, -id);
+  }
+  one->last = last;
+  for (int64_t left = host_takes_number(from); left > 0 && !from->cut; left--) came(one, host_takes_number(from));
 }

@@ -1,6 +1,6 @@
 /* What a program of the native host may do, with all that it starts: the
  * JSON that [`cosmic.sandbox`] makes for a page's host, read and asked as
- * `Policy` of core/wasm/host.mjs does. host_test.tl holds both to the same
+ * `Policy` of core/wasm/host.mjs does. host_check.tl holds both to the same
  * cases. */
 
 #include "inside.h"

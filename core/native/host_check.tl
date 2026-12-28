@@ -15,6 +15,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Shape = require("cosmic.shape")
 local Tls = require("cosmic.tls")
+local sys = require("cosmic.sys")
 
 --- How many cases run at a time.
 local AT_ONCE <const> = 4
@@ -25,6 +26,12 @@ local record Running
   root: string
   --- What it printed so far.
   mut said: string
+end
+
+--- What a host of a case is given: the image that it is saved to, and the database of the program.
+local record Files
+  image: string
+  database: string
 end
 
 local record Case
@@ -41,6 +48,12 @@ local record Case
   beside?: function(Running)
   --- What runs in the same root, once this has passed.
   after?: Case
+  --- The host is saved once the program has printed this, and a second host goes on, whose output counts too.
+  saves?: string
+  --- What happens between the two hosts to what they are given.
+  between?: function(Files)
+  --- Why the second host starts anew.
+  refused?: string
 end
 
 --- Returns the database that `program`, a module, has in it. Raises if there is none.
@@ -75,9 +88,14 @@ local function main(words: {string}): integer
   assert(Fs.write(database, database_of(program)))
   local failed = 0
 
-  --- Returns whether `case` passed, and says so.
-  local function passes(case: Case, root: string): boolean
-    local argv: mut {string} = { host, "--mount", "/=" .. root, "--mount", "/bin/page=" .. database, "--env", "PWD=/data" }
+  --- Runs a host for `case` to its end and adds what it prints to `run`. Saves it once `run` has `saves`, or else has it
+  --- read what the case types. Returns how it ended.
+  local function runs(case: Case, run: Running, files: Files, saves?: string): Child.Result
+    local argv: mut {string} = { host, "--mount", "/=" .. run.root, "--mount", "/bin/page=" .. files.database, "--env", "PWD=/data" }
+    if case.saves ~= nil then
+      argv[#argv + 1] = "--image"
+      argv[#argv + 1] = files.image
+    end
     for _, option in ipairs(case.options or {}) do
       argv[#argv + 1] = option
     end
@@ -87,11 +105,14 @@ local function main(words: {string}): integer
     for _, word in ipairs(case.words or { case.name }) do
       argv[#argv + 1] = word
     end
-    local began = Clock.monotonic_ns()
     local child <close> = assert(Child.start(argv, { stdin = "stream", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) }))
-    local run: Running = { root = root, said = "" }
     local input = assert(child.stdin_stream)
     local typing = Poll.spawn(function()
+      if saves ~= nil then
+        until_said(run, saves)
+        assert(sys.kill(child.pid, sys.SIGUSR1))
+        return
+      end
       assert(Clock.sleep(Clock.ms(300)))
       if case.input ~= nil then local _, _ = input:write(case.input) end
       local _, _ = input:close()
@@ -106,6 +127,24 @@ local function main(words: {string}): integer
     local ended = assert(child:wait())
     if beside ~= nil then beside:kill() end
     typing:kill()
+    return ended
+  end
+
+  --- Returns true if `case` passed, and prints which.
+  local function passes(case: Case, root: string): boolean
+    local began = Clock.monotonic_ns()
+    local run: Running = { root = root, said = "" }
+    local files: Files = { image = root .. ".image", database = database }
+    local saved = true
+    if case.between ~= nil then
+      files = { image = files.image, database = root .. ".db" }
+      assert(Fs.write(files.database, assert(Fs.read(database))))
+    end
+    if case.saves ~= nil then
+      saved = Child.shell_status(runs(case, run, files, case.saves)) == 137 and assert(Fs.stat(files.image)).size > 0
+      if case.between ~= nil then case.between!(files) end
+    end
+    local ended = runs(case, run, files)
     local wanted = case.prints
     if wanted == nil then
       local text = ""
@@ -114,7 +153,8 @@ local function main(words: {string}): integer
       end
       wanted = text
     end
-    local passed = ended.code == 0 and run.said == wanted
+    local passed = saved and ended.code == 0 and run.said == wanted
+    if case.refused ~= nil then passed = passed and (ended.stderr or ""):find(case.refused, 1, true) ~= nil end
     print(("%s %s, %d ms"):format(if passed then "passed" else "FAILED" end, case.name, (Clock.monotonic_ns() - began) // 1000000))
     if not passed then print("it ended with " .. tostring(Child.shell_status(ended)) .. " and printed:\n" .. run.said .. (ended.stderr or "") .. "instead of:\n" .. wanted!) end
     return passed
@@ -151,6 +191,14 @@ local function main(words: {string}): integer
         local reply = assert(Http.get("http://127.0.0.1:" .. forwarded .. "/page", { timeout_ns = Clock.seconds(20) }))
         assert(reply.body == "GET /page from 127.0.0.1", reply.body)
       end },
+      { name = "saved", input = "early", saves = "saves\n", options = { "--url", "tcp:echo.example:7" .. echoes } },
+      { name = "saved held", words = { "naps" }, saves = "naps\n", prints = "naps\nslept it all true\n", options = { "--policy", '{"paths":[{"path":"/","letters":"rwxc"}]}' } },
+      { name = "saved, then cut short", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
+        assert(Fs.write(files.image, assert(Fs.read(files.image)):sub(1, -5000)))
+      end, refused = "the image is not whole" },
+      { name = "saved, then changed", words = { "naps" }, saves = "naps\n", prints = "naps\nnaps\nslept it all true\n", between = function(files: Files)
+        assert(Fs.write(files.database, assert(Fs.read(files.database))))
+      end, refused = "a file that a program had open has changed" },
       -- This program's own TLS, as the host has none.
       { name = "gets", words = { "gets", secure }, prints = "got /over by TLSv1.3\n", options = { "--env", "SSL_CERT_FILE=/ca.pem", "--mount", "/ca.pem=testdata/tls/ca.pem" } },
     }
