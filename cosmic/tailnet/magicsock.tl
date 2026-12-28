@@ -1460,8 +1460,8 @@ local class Socket
       else
         local now = Clock.monotonic_ns()
         if now >= began + DERP_PAUSE_NS then
-          -- A wait ends late, by a timer's grain: the next burst counts from when it was due.
-          began = if now < began + 2 * DERP_PAUSE_NS then began + DERP_PAUSE_NS else now end
+          -- A wait ends late, by a timer's grain: the next burst counts from when it was due, half a pause back at most.
+          began = math.max(began + DERP_PAUSE_NS, now - DERP_PAUSE_NS // 2)
           spent = 0
         end
         local items, cost = self:take_burst(c, DERP_BURST - spent)
