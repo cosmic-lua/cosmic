@@ -139,6 +139,70 @@ local function test_a_file_deleted_in_part_is_gone(tmp: string)
   assert(pieces(volume) == 1 and db:one("SELECT 1 FROM file WHERE id = ?1", { id }) == nil)
 end
 
+--- The number of a file at `path`.
+local function number(volume: Volume.Open, path: string): integer
+  return assert(volume.files.db:one("SELECT id FROM file WHERE path = ?1", { path }))!:integer(1)
+end
+
+--- Steps of one piece end, also at an empty file and at one whose last piece has gone.
+local function test_the_smallest_steps_delete_whole_files(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/f", ("x"):rep(50000)))
+  assert(Fs.write(tmp .. "/v/empty", ""))
+  local ids = { number(volume, "/f"), number(volume, "/empty") }
+  assert(Fs.remove(tmp .. "/v/f"))
+  assert(Fs.remove(tmp .. "/v/empty"))
+  local first, steps = 1, 0
+  while first <= 2 do
+    first, steps = assert(volume.files:delete_some(ids, first, 1)), steps + 1
+    assert(steps < 10, "the steps do not end")
+  end
+  assert(steps == 6 and pieces(volume) == 0, tostring(steps) .. " steps")
+  assert(volume.files.db:one("SELECT 1 FROM file WHERE path IS NULL") == nil)
+end
+
+--- Between two steps a file can get its name back, and a program can tell that it has one open.
+local function test_a_step_leaves_a_file_that_is_named_or_open(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/named", "x"))
+  assert(Fs.write(tmp .. "/v/open", "x"))
+  local ids = { number(volume, "/named"), number(volume, "/open") }
+  assert(Fs.remove(tmp .. "/v/open"))
+  local told = tmp .. "/v.db-lock-" .. tostring(ids[2]!) .. "-open"
+  local fd = assert(sys.open(told, sys.O_RDWR | sys.O_CREAT, 384))
+  assert(sys.flock(fd, "shared", 0))
+  assert(volume.files:delete_some(ids, 1, 256) == 3)
+  assert(Fs.read(tmp .. "/v/named") == "x" and pieces(volume) == 2)
+  assert(sys.stat(told) ~= nil, "the lock of who has it open is gone")
+  assert(sys.close(fd))
+end
+
+--- A file that had no name at a snapshot is not kept for it, and a file that is half gone stays so as an earlier snapshot is restored.
+local function test_snapshots_and_files_with_no_name(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local db = volume.files.db
+  assert(volume:mount(tmp .. "/v"))
+  local bytes = ("x"):rep(100000)
+  assert(Fs.write(tmp .. "/v/f", bytes))
+  local id = number(volume, "/f")
+  local with_it = assert(volume:snapshot("with it"))
+  assert(Fs.remove(tmp .. "/v/f"))
+  assert(volume.files:delete_some({ id }, 1, 2) == 1)
+  assert(volume:restore(with_it.id))
+  assert(Fs.read(tmp .. "/v/f") == bytes)
+  local _, _, got = volume.files:read(id, 0, 3)
+  assert(got == sys.ENOENT, tostring(got))
+
+  assert(Fs.write(tmp .. "/v/g", bytes))
+  local other = number(volume, "/g")
+  assert(Fs.remove(tmp .. "/v/g"))
+  assert(volume:snapshot("without it"))
+  assert(volume.files:delete_some({ other }, 1, 256) == 2)
+  assert(assert(db:one("SELECT count(*) FROM piece_was WHERE id >> 24 = ?1", { other }))!:integer(1) == 0)
+end
+
 local function test_a_database_of_something_else_is_refused(tmp: string)
   do
     local db <close> = assert(Sqlite.open(tmp .. "/other.db", { writable = true }))
