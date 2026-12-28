@@ -1,0 +1,11 @@
+cosmic: the core is stale; running bin/zig build boot (a cold rebuild takes a few minutes)
+seeded boot: not taking the pinned release's core (its C files differ from f776344e336d's); building the core with zig
+debug: configuration cache contents_changed core/protobuf.c
+environment: PASS (adjacent, forty, long, cache, and hook names)
+cache_owner: PASS (the map, root's copy, an unnamed root, the refusals)
+strnlen: PASS (bounded semantics and guarded snprintf child)
+bin/zig: still building after 30 s: compiling the tree's Teal (a minute or two)
+stage: 3240 files staged, 2654 sources parsed, 0 taken from another checkout, 2616 modules compiled, 0 taken from another checkout, 75074 ms
+boot: 4 targets (the host's core only), 3240 files staged, 2654 sources parsed, 0 taken from another checkout, 2616 modules compiled, 0 taken from another checkout, 38948864 database bytes, 75180 ms
+polish: request 4 of 16, try 1: json: invalid JSON: the text is empty
+polish: 459 edits, 0 refused, 0 of 16 requests failed; 332209 input and 229204 output tokens
