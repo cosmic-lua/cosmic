@@ -13,7 +13,6 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -86,6 +85,7 @@ struct open *host_opened (enum opened is, int fd, bool ours) {
   open->ear = -1;
   open->ours = ours;
   open->rights = RIGHTS_ALL;
+  pthread_mutex_init(&open->turn, NULL);
   return open;
 }
 
@@ -113,6 +113,7 @@ void host_free_open (cosmic_host *host, struct open *open) {
   if (open->ear >= 0) close(open->ear);
   free(open->path);
   free(open->text);
+  pthread_mutex_destroy(&open->turn);
   free(open);
 }
 
@@ -215,9 +216,17 @@ void *host_room (program *p, int which, size_t size) {
   return p->rooms[which].data;
 }
 
+/* Returns true if a save found bytes in the stream `open`, read or not: its
+ * `text` is then the same for as long as it is open. */
+static bool keeps (const struct open *open) { return open->is != IS_SAYS && open->is != IS_ASKS && open->text != NULL; }
+
 /* Returns how many bytes a save found in the stream `open` and are not read. */
-static size_t kept (const struct open *open) {
-  return open->text == NULL || open->is == IS_SAYS || open->is == IS_ASKS ? 0 : open->length - open->at;
+static size_t kept (struct open *open) {
+  if (!keeps(open)) return 0;
+  pthread_mutex_lock(&open->turn);
+  size_t left = open->length - open->at;
+  pthread_mutex_unlock(&open->turn);
+  return left;
 }
 
 /* Returns true if `open` is ready whatever poll(2) would say. */
@@ -239,6 +248,8 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
       /* The end of a connection that is made still is told by a hangup. */
       if (one->open != NULL && host_connecting(one->open)) {
         all[i + 1].fd = one->open->ear;
+        /* macOS tells of a hangup only if something is asked for. */
+        all[i + 1].events = POLLHUP;
         one->failed = 0;
         continue;
       }
@@ -276,7 +287,7 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
       short said = all[i + 1].revents;
       if (said == 0 || all[i + 1].fd < 0) continue;
       /* One that was made meanwhile is asked again. */
-      if (all[i + 1].events == 0) {
+      if (all[i + 1].events == POLLHUP) {
         again = again || !host_connecting(one->open);
         continue;
       }
@@ -336,27 +347,55 @@ static void parks (program *p) {
   host_leave(p, STOPS);
 }
 
+/* Reads a stream of the app's by its `turn`, which is held from the question if
+ * it is ready until it is read or written: another program may use the same
+ * one, and a read of one that is no longer ready would block where nothing
+ * ends it. */
+static ssize_t read_app (const struct open *open, const struct iovec *parts, int count) {
+  struct pollfd one = { .fd = open->fd, .events = POLLIN };
+  ssize_t got = -1;
+  pthread_mutex_lock(open->app);
+  if (poll(&one, 1, 0) == 0) errno = EAGAIN;
+  else got = readv(open->fd, parts, count);
+  int number = errno;
+  pthread_mutex_unlock(open->app);
+  errno = number;
+  return got;
+}
+
+ssize_t host_write_app (const struct open *open, const void *data, size_t size) {
+  struct pollfd one = { .fd = open->fd, .events = POLLOUT };
+  ssize_t got = -1;
+  pthread_mutex_lock(open->app);
+  /* A pipe that is said to have room takes this much and does not block. A
+   * terminal may, until someone reads it. */
+  if (poll(&one, 1, 0) == 0) errno = EAGAIN;
+  else got = write(open->fd, data, size < PIPE_BUF ? size : PIPE_BUF);
+  int number = errno;
+  pthread_mutex_unlock(open->app);
+  errno = number;
+  return got;
+}
+
 uint32_t host_read (struct open *open, const struct iovec *parts, int count, size_t *done) {
   *done = 0;
-  if (open->is == IS_PIPE_WRITER) return W_BADF;
-  if (kept(open) > 0) {
+  if (open->is == IS_PIPE_WRITER || !(open->rights & RIGHT_READ)) return W_BADF;
+  if (keeps(open)) {
+    pthread_mutex_lock(&open->turn);
+    size_t left = open->length - open->at;
     for (int i = 0; i < count; i++) {
-      size_t size = parts[i].iov_len < kept(open) ? parts[i].iov_len : kept(open);
+      size_t size = parts[i].iov_len < left - *done ? parts[i].iov_len : left - *done;
       if (size > 0) memcpy(parts[i].iov_base, open->text + open->at, size);
       open->at += size;
       *done += size;
     }
-    return 0;
+    pthread_mutex_unlock(&open->turn);
+    if (left > 0) return 0;
   }
   if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
-  if (!open->ours) {
-    /* It is the app's, and may block all that read it. */
-    struct pollfd one = { .fd = open->fd, .events = POLLIN };
-    if (poll(&one, 1, 0) == 0) return W_AGAIN;
-  }
   ssize_t got;
-  do got = readv(open->fd, parts, count); while (got < 0 && errno == EINTR);
+  do got = open->ours ? readv(open->fd, parts, count) : read_app(open, parts, count); while (got < 0 && errno == EINTR);
   if (got >= 0) {
     *done = (size_t)got;
     return 0;
@@ -389,7 +428,7 @@ static bool keeps_late (cosmic_host *host, struct open *open, const struct iovec
  * socket takes what it has room for. */
 uint32_t host_write (program *p, struct open *open, struct iovec *parts, int count, size_t *done) {
   *done = 0;
-  if (open->is == IS_PIPE_READER || open->is == IS_LISTENER || open->is == IS_WATCHER || open->is == IS_SIGNALS || open->is == IS_EXIT) return W_BADF;
+  if (open->is == IS_PIPE_READER || open->is == IS_LISTENER || open->is == IS_WATCHER || open->is == IS_SIGNALS || open->is == IS_EXIT || !(open->rights & RIGHT_WRITE)) return W_BADF;
   if (atomic_load(&open->failed) != 0) return (uint32_t)atomic_load(&open->failed);
   if (host_connecting(open)) return W_AGAIN;
   bool pauses = open->is != IS_SOCKET && !(open->is == IS_PIPE_WRITER && atomic_load(&open->flags) & FLAG_NONBLOCK);
@@ -410,7 +449,6 @@ uint32_t host_write (program *p, struct open *open, struct iovec *parts, int cou
     ssize_t got;
     if (open->ours) got = writev(open->fd, parts, count);
     else {
-      /* One that is said to have room takes this much and does not block. */
       struct want one = { .open = open, .wants = WANTS_OUT };
       if (host_waits(p, &one, 1, -1, BREAKS_SAVE, 0) == WAITED_SAVES) {
         /* Not all that it writes meanwhile is late. */
@@ -421,7 +459,7 @@ uint32_t host_write (program *p, struct open *open, struct iovec *parts, int cou
           return 0;
         }
       }
-      got = write(open->fd, parts->iov_base, parts->iov_len < PIPE_BUF ? parts->iov_len : PIPE_BUF);
+      got = host_write_app(open, parts->iov_base, parts->iov_len);
     }
     if (got < 0 && errno == EINTR) continue;
     if (got < 0 && errno == EAGAIN && pauses) {
@@ -605,7 +643,7 @@ static void *life (void *given) {
     }
     if (how == ENDS) code = p->code;
     else signal = how == CRASHES ? CRASHED : atomic_load(&p->signal);
-    if (how == CRASHES) dprintf(host->streams[2], "%s: crashed: %s\n", p->args[0], p->crash);
+    if (how == CRASHES) dprintf(host->streams[2], "%s: crashed: %s\n", p->args[0] == NULL ? p->program : p->args[0], p->crash);
     break;
   }
   pthread_mutex_lock(&host->lock);
@@ -763,12 +801,14 @@ static uint32_t spawn (program *p, struct request *request, bool grouped, bool b
  * a system may find a file by others too. */
 static void in_true_names (program *p, struct granted *list, size_t count) {
 #if defined(__APPLE__)
+  pthread_rwlock_rdlock(&p->host->files);
   for (size_t i = 0; i < count; i++) {
     struct place found;
     if (host_follow(p, "/", list[i].path, strlen(list[i].path), false, &found) != 0 || !found.exists) continue;
     free(list[i].path);
     list[i].path = host_copied(found.path);
   }
+  pthread_rwlock_unlock(&p->host->files);
 #else
   (void)p;
   (void)list;
@@ -780,14 +820,20 @@ static void in_true_names (program *p, struct granted *list, size_t count) {
  * `exec`, `watch-add`), once its answer is read, and puts that in place of
  * the request. It does not return for a program that becomes another. */
 uint32_t host_asked (program *p, struct open *open) {
+  pthread_mutex_lock(&open->turn);
+  bool answered = open->asked;
   char *bytes = open->text;
   size_t length = open->length;
   uint32_t number = 0;
   char answer[32] = "";
   int one = 0, two = 0, pid = 0;
-  open->asked = true;
-  open->text = NULL;
-  open->length = open->at = 0;
+  if (!answered) {
+    open->asked = true;
+    open->text = NULL;
+    open->length = open->at = 0;
+  }
+  pthread_mutex_unlock(&open->turn);
+  if (answered) return 0;
   const char *colon = strchr(open->asks, ':');
   if (colon != NULL) sscanf(colon, ":%d:%d", &one, &two);
   if (strncmp(open->asks, "watch-add", 9) == 0) {
@@ -838,8 +884,10 @@ uint32_t host_asked (program *p, struct open *open) {
   }
   free(bytes);
   if (number != 0) return number;
+  pthread_mutex_lock(&open->turn);
   open->text = host_copied(answer);
   open->length = strlen(answer);
+  pthread_mutex_unlock(&open->turn);
   return 0;
 }
 
@@ -1059,7 +1107,11 @@ static void make_places (cosmic_host *host) {
       if (at == length) one->length = SIZE_MAX;
       host_real(host, path, real);
       one->length = length;
-      if (lstat(real, &st) == 0) continue;
+      if (lstat(real, &st) == 0) {
+        if (at == length || S_ISDIR(st.st_mode)) continue;
+        /* A link of a program would lead out of the mounts. */
+        break;
+      }
       if (at < length || folder) mkdir(real, 0755);
       else close(open(real, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644));
     }
@@ -1080,7 +1132,10 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
   host->env = copied_words(options->env);
   host->open_url = options->open_url;
   host->data = options->data;
-  for (int i = 0; i < 3; i++) host->streams[i] = options->streams[i];
+  for (int i = 0; i < 3; i++) {
+    host->streams[i] = options->streams[i];
+    pthread_mutex_init(&host->turns[i], NULL);
+  }
   /* A mount leads elsewhere in an app that was moved, and is the same one. */
   for (size_t i = 0; host->args[i] != NULL; i++) host_puts_text(&host->fits, host->args[i]);
   host_puts_text(&host->fits, NULL);
@@ -1112,18 +1167,6 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
     host->policies = policy;
     host->given[host->given_count++] = policy;
   }
-  /* Each program takes several descriptors, and a system may give few. */
-  struct rlimit files;
-  if (getrlimit(RLIMIT_NOFILE, &files) == 0 && files.rlim_cur < files.rlim_max) {
-    rlim_t most = files.rlim_max;
-#if defined(__APPLE__)
-    if (most > OPEN_MAX) most = OPEN_MAX;
-#endif
-    if (files.rlim_cur < most) {
-      files.rlim_cur = most;
-      setrlimit(RLIMIT_NOFILE, &files);
-    }
-  }
   if (*why == NULL) return host;
   cosmic_host_free(host);
   return NULL;
@@ -1131,12 +1174,17 @@ cosmic_host *cosmic_host_new (const struct cosmic_host_options *options, const c
 
 /* Opens the descriptor `i` of the first program, which leads to one of the
  * app's. */
-struct open *host_stream_of (const cosmic_host *host, int i) {
+struct open *host_stream_of (cosmic_host *host, int i) {
   int fd = fcntl(host->streams[i], F_DUPFD_CLOEXEC, 3);
+#if defined(F_SETNOSIGPIPE)
+  /* macOS sends the signal of a pipe that nobody reads to the whole process. */
+  if (fd >= 0) fcntl(fd, F_SETNOSIGPIPE, 1);
+#endif
   struct stat st;
   bool known = fd >= 0 && fstat(fd, &st) == 0;
   struct open *open = host_opened(known && S_ISREG(st.st_mode) ? IS_FILE : known && S_ISCHR(st.st_mode) ? IS_DEVICE : IS_STREAM, fd, false);
   open->stream = i + 1;
+  open->app = &host->turns[i];
   if (known) {
     open->dev = st.st_dev;
     open->ino = st.st_ino;
@@ -1226,6 +1274,7 @@ void cosmic_host_free (cosmic_host *host) {
   free_words(host->env);
   pthread_cond_destroy(&host->less);
   pthread_rwlock_destroy(&host->files);
+  for (int i = 0; i < 3; i++) pthread_mutex_destroy(&host->turns[i]);
   pthread_mutex_destroy(&host->locks_lock);
   pthread_mutex_destroy(&host->lock);
   free(host);

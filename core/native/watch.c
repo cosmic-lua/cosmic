@@ -223,8 +223,10 @@ uint32_t host_watch_add (program *p, struct open *open, const char *path, bool w
   /* As a program that is held may learn that a file is there, it may learn
    * that it went. */
   if (trouble == 0 && whole && !host_obeys(p, found.path, GIVES_R, false)) trouble = W_ACCES;
+  pthread_mutex_lock(&open->turn);
   long long id = trouble == 0 ? watches(open, found.path, found.real, whole) : 0;
   if (id < 0) trouble = host_errno(errno);
+  pthread_mutex_unlock(&open->turn);
   pthread_rwlock_unlock(&p->host->files);
   snprintf(answer, size, "%lld", id);
   return trouble;
@@ -232,18 +234,23 @@ uint32_t host_watch_add (program *p, struct open *open, const char *path, bool w
 
 uint32_t host_watch_remove (struct open *open, long long id) {
   struct watched *one = open->watched;
+  uint32_t trouble = W_INVAL;
   size_t i = 0;
+  pthread_mutex_lock(&open->turn);
   while (i < one->named && one->names[i].id != id) i++;
-  if (i == one->named) return W_INVAL;
-  uint32_t trouble = take(open, one->names[i].system) == 0 ? 0 : host_errno(errno);
-  free(one->names[i].path);
-  one->names[i] = one->names[--one->named];
+  if (i < one->named) {
+    trouble = take(open, one->names[i].system) == 0 ? 0 : host_errno(errno);
+    free(one->names[i].path);
+    one->names[i] = one->names[--one->named];
+  }
+  pthread_mutex_unlock(&open->turn);
   return trouble;
 }
 
 uint32_t host_watch_read (struct open *open, char *to, size_t size, size_t *got) {
   struct watched *one = open->watched;
   size_t told = 0;
+  pthread_mutex_lock(&open->turn);
   look(open);
   while (told < one->count) {
     char text[24];
@@ -255,6 +262,7 @@ uint32_t host_watch_read (struct open *open, char *to, size_t size, size_t *got)
   }
   memmove(one->came, one->came + told, (one->count - told) * sizeof *one->came);
   one->count -= told;
+  pthread_mutex_unlock(&open->turn);
   return told == 0 ? W_AGAIN : 0;
 }
 

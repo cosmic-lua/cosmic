@@ -69,6 +69,7 @@ local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stun = require("cosmic.tailnet.stun")
 local UdpPair = require("internal.cosmic.udp_pair")
+local Wasm = require("internal.cosmic.wasm")
 
 --- The constants of Go's magicsock (magicsock.go and tsconst).
 local SESSION_ACTIVE_NS <const> = Clock.seconds(45)
@@ -130,6 +131,11 @@ local MAX_CANDIDATE_PINGS <const> = 5
 --- The IP a pong over DERP uses as the ping's source, with the region as the port (Go's tailcfg.DerpMagicIP).
 local DERP_MAGIC_IP <const> = "127.3.3.40"
 local STUN_PORT <const> = 3478
+
+--- True if DERP carries every datagram: WebAssembly has no UDP.
+local function relayed_only(): boolean
+  return Wasm.here or Pages.web_socket ~= nil
+end
 
 --- One endpoint the socket may be reached at, as control takes it.
 local record Endpoint
@@ -1799,7 +1805,7 @@ local class Socket
   --- nothing.
   function check_link(self, now: integer)
     self.next_link = now + LINK_CHECK_NS
-    if Pages.web_socket ~= nil then return end
+    if relayed_only() then return end
     if #self.udp == 0 then
       local _ = self:bind_again()
       if #self.udp > 0 then
@@ -1885,7 +1891,7 @@ local class Socket
     end
     local old_tasks = self.tasks
     self.tasks = {}
-    if Pages.web_socket ~= nil then return nil end
+    if relayed_only() then return nil end
     local port = self.port
     local udp, why = UdpPair.bind(port, self.opts.host)
     if udp == nil and port ~= 0 then udp, why = UdpPair.bind(0, self.opts.host) end
@@ -2037,13 +2043,13 @@ end
 
 --- Binds the socket's UDP sockets: one on all IPv4 addresses at `opts.port`, and one on all IPv6 addresses at the
 --- same port or another if that port is taken (an IPv6 socket that also accepts IPv4). If `opts.host` is set, binds
---- only one socket on that host. In a web page, which has no UDP, binds no UDP socket and DERP carries every
+--- only one socket on that host. In WebAssembly, which has no UDP, binds no UDP socket and DERP carries every
 --- datagram. Returns nil and a [`Failure`] if no socket binds. Raises on keys that are not X25519.
 function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   if opts.node.alg ~= "x25519" or opts.disco.alg ~= "x25519" then
     error("magicsock: node and disco must be X25519 keys", 2)
   end
-  local relayed = Pages.web_socket ~= nil
+  local relayed = relayed_only()
   local udp: {UdpPair.Udp} = {}
   if not relayed then
     local bound, last = UdpPair.bind(opts.port or 0, opts.host)
