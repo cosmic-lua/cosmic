@@ -1,6 +1,6 @@
---- What the live processes of this host hold, asked of the system once for each pass that removes from a cache
---- ([`internal.build.cache_lifetime`], [`internal.build.cache_places`], [`internal.build.launcher_cores`]):
---- [`internal.cosmic.holders`] by `/proc`, and lsof(8) on macOS, which has none.
+--- Queries what live processes on this host hold, once per cache-cleanup pass ([`internal.build.cache_lifetime`],
+--- [`internal.build.cache_places`], [`internal.build.launcher_cores`]). Uses [`internal.cosmic.holders`] through
+--- `/proc`, or lsof(8) on macOS, which has no `/proc`.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -8,20 +8,20 @@ local sys = require("cosmic.sys")
 local holders = require("internal.cosmic.holders")
 
 local record host_holders
-  --- A question of what live processes hold, asked of the system once, when a pass first has something to remove
+  --- A lazy query of what live processes hold, run once when a pass first has something to remove
   --- ([`host_holders.held`]).
   record Asker
-    --- The `/proc` to ask in, where it is not this system's own.
+    --- The `/proc` path to query, if not the system's own.
     procs?: string
-    --- How long the asking took, in nanoseconds.
+    --- How long the query took, in nanoseconds.
     mut took_ns: integer
     mut asked: boolean
     mut holders?: {holders.Holder}
   end
 end
 
---- A name as lsof(8) prints it, back as it is but for its control bytes ([`host_holders.of_lsof`]): another byte it
---- takes for unprintable is `\x` and two hex digits, or a letter after a backslash, and a backslash is two.
+--- Unescapes a path printed by lsof(8), except for its control bytes (handled by [`host_holders.of_lsof`]). Decodes
+--- `\x` followed by two hex digits, backslash letter escapes, and `\\`.
 local function unescaped(name: string): string
   local letters: {string:string} = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
   local out: mut {string} = {}
@@ -44,8 +44,9 @@ local function unescaped(name: string): string
   return table.concat(out)
 end
 
---- What `text`, printed by `lsof -F pnDi`, says processes but `own` hold: a line for each field, its letter first, the
---- process's `p`, then for each file `f`, `D`, `i` and `n`. Nil where it names no file at all.
+--- Parses the output of `lsof -F pnDi` in `text` and returns what processes other than `own` hold. Each line starts
+--- with a field letter: `p` for the process, then `f`, `D`, `i`, and `n` for each file. Returns nil if `text` lists
+--- no files.
 function host_holders.of_lsof(text: string, own: integer): {holders.Holder}?
   local out: mut {holders.Holder} = {}
   local seen = false
@@ -68,7 +69,8 @@ function host_holders.of_lsof(text: string, own: integer): {holders.Holder}?
       if pid ~= own then
         local path = unescaped(value)
         out[#out + 1] = { pid = pid, path = path, dev = dev, ino = ino }
-        -- A control byte is printed as `^` and the character 64 past it, the same as those two characters: held by both.
+        -- lsof prints a control byte as `^` followed by the character 64 past it, which is indistinguishable from
+        -- those two literal characters, so record both paths.
         local control = path:gsub("%^([@-_])", function(letter: string): string
           return string.char((letter:byte() or 0) ~ 64)
         end)
@@ -80,15 +82,16 @@ function host_holders.of_lsof(text: string, own: integer): {holders.Holder}?
   return out
 end
 
---- What the live processes but this one run, stand in and have open: a tool left running for weeks reads its modules
---- from its build directory, and starts its children from its core. Nil where that cannot be told. Linux tells by
---- `procs` ([`holders.of_proc`]), macOS by lsof(8), of this user's processes.
+--- Returns the executables, working directories, and open files held by live processes other than this one. A tool
+--- left running for weeks reads its modules from its build directory and starts children from its core. On Linux,
+--- reads `procs` ([`holders.of_proc`]); on macOS, runs lsof(8) for this user's processes. Returns nil if this cannot
+--- be determined.
 function host_holders.all(procs?: string): {holders.Holder}?
   local own = sys.getpid()
   local host, _ = sys.uname()
   if procs == nil and host ~= nil and host.sysname == "Darwin" then
-    -- It exits 1 where it could not tell of any one file, so its status says nothing. Started in `/`, so that it is
-    -- itself no holder of the directory this process stands in.
+    -- lsof exits 1 if there is even one file it cannot inspect, so its exit status is ignored. Start it in `/` so it
+    -- does not hold this process's working directory.
     local asked, _ = Child.run({ "/usr/sbin/lsof", "-w", "-n", "-P", "-u", tostring(sys.getuid()), "-F", "pnDi" },
       { cwd = "/", stdin = "null", stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(10),
         capture_limit = 64 * 1024 * 1024 })
@@ -98,12 +101,13 @@ function host_holders.all(procs?: string): {holders.Holder}?
   return holders.of_proc(procs)
 end
 
---- One pass's question of what processes hold, not asked yet.
+--- Returns a new asker for one pass, not yet queried.
 function host_holders.asker(procs?: string): host_holders.Asker
   return { procs = procs, took_ns = 0, asked = false }
 end
 
---- The answer to `asker` ([`host_holders.all`]), asked for the first time or as it was then.
+--- Returns the holders for `asker` ([`host_holders.all`]), querying on the first call and returning the cached result
+--- on later calls.
 function host_holders.held(asker: host_holders.Asker): {holders.Holder}?
   if not asker.asked then
     local started = Clock.monotonic_ns()

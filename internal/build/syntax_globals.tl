@@ -1,10 +1,9 @@
---- The `global` declarations a source holds, read off its syntax tree where it is parsed ([`internal.build.derivation`]), so a
---- build refuses them ([`internal.build.plans`]'s `global_refusals`) from rows kept by the source's hash and not by reading
---- every source again.
+--- Finds the `global` declarations in a source's syntax tree when it is parsed ([`internal.build.derivation`]). The
+--- build then refuses them ([`internal.build.plans`]'s `global_refusals`) using rows keyed by the source's hash
+--- instead of reading every source again.
 ---
---- Only a declaration file (`.d.tl`) may declare a global: the parser refuses a `global` in a program, and refuses a
---- `function f()` that assigns no local, so a source that parses declares none unless it is a declaration file. The
---- fork read both as declarations and the build refused them here.
+--- Only a declaration file (`.d.tl`) may declare a global. The parser refuses a `global` in a program, and refuses a
+--- `function f()` that assigns no local, so a source that parses declares no globals unless it is a declaration file.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("lang.syntax_node")
@@ -16,11 +15,12 @@ local record Globals
     column: integer
   end
 
-  --- Where each global `chunk` declares starts, in source order: its `global` keyword.
+  --- Returns the start position (the `global` keyword) of each global declared in `chunk`, in source order.
   found: function(chunk: Ast.Chunk): {Place}
 end
 
---- Whether the tokens hold the word `global`. A source without one has none to find, and its tree is not walked.
+--- Returns true if `chunk`'s tokens contain the `global` keyword. A source without it has no globals to find, and its
+--- tree is not walked.
 local function has_candidate(chunk: Ast.Chunk): boolean
   local tokens = chunk.tokens
   for i, text in ipairs(tokens.text) do

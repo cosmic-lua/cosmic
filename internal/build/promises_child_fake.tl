@@ -13,9 +13,8 @@ local cases: {string:function({string}): integer} = {
   print = function(words: {string}): integer
     return Steps.print(table.concat(words, " ")) or 0
   end,
-  -- What the basics allow, in directory `words[1]`: prints, writes,
-  -- appends and reads file f, makes d/e and a pipe, shows f's mode and
-  -- d's names, and the filter's status fields.
+  -- Exercises basic operations in directory `words[1]`: prints, writes, appends, and reads file f, creates d/e and a
+  -- pipe, shows f's mode, lists d, and prints the filter's status fields.
   basics = function(words: {string}): integer
     local dir = words[1]!
     return Steps.print("hello") or Steps.write(dir .. "/f", "world") or
@@ -47,7 +46,7 @@ local cases: {string:function({string}): integer} = {
   ["status-field"] = function(words: {string}): integer
     return steps_fixture.status_field(words[1]!) or 0
   end,
-  -- Prints the memory-deny-write-execute setting it is held to.
+  -- Prints the process's memory-deny-write-execute setting.
   mdwe = function(_: {string}): integer
     local bits, why = process.mdwe()
     return Steps.print(if bits ~= nil then "mdwe " .. tostring(bits) else "no mdwe: " .. why end) or 0

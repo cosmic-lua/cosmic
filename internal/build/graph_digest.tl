@@ -1,31 +1,34 @@
---- The digest of a thing and of all it leads to, where things may lead to one another in circles: a module and what it
---- requires ([`internal.build.plans`]), or a part of one and what it names ([`internal.build.compile_reads`]). Each is
---- digested from its own text and the digests of what it leads to, so the digests of a whole graph cost one walk of it.
+--- Computes the digest of a node and everything it leads to, even when nodes form cycles: for example, a module and
+--- what it requires ([`internal.build.plans`]), or a part of a module and what it names
+--- ([`internal.build.compile_reads`]). Each node is digested from its own text and the digests of what it leads to,
+--- so digesting a whole graph takes one walk.
 local Hash = require("cosmic.hash")
 
 local record GraphDigest
   record Node
-    --- What it is itself. It names each node it leads to by something that node's text has too, so that which leads to which
-    --- is not lost where the digests of a circle are made ([`GraphDigest.of`]).
+    --- The node's own text. It names each node it leads to by something in that node's text too, so which node leads
+    --- to which is not lost when [`GraphDigest.of`] computes the digests of a circle.
     mut text: string
-    --- What it leads to, found when it is walked.
+    --- Function that returns the nodes this node leads to when the node is walked.
     mut leads?: function(): {Node}?, string
-    --- What `leads` found.
+    --- The nodes `leads` found.
     mut to: {Node}
-    --- The digest of it and all it leads to, once made.
+    --- The digest of this node and all nodes it leads to, once computed.
     mut digest?: string
-    --- Its place in the walk, and the least place it leads back to; 0 before it is walked.
+    --- The node's position in the walk and the lowest position it leads back to. Both are 0 before the node is
+    --- walked.
     mut place: integer
     mut low: integer
   end
 
-  --- A node of `text` that leads nowhere until its `leads` or `to` is set.
+  --- Returns a node with `text` that leads nowhere until its `leads` or `to` field is set.
   node: function(text: string): Node
 
-  --- The digest of `root` and all it leads to, kept in each node walked. Nodes that lead back to each other are found
-  --- together (Tarjan's strongly connected components) and share one digest: of their own texts and the digests of what they
-  --- lead to outside, each as a sorted set, which says the same from whichever the walk begins. Nil and why where `leads`
-  --- says why.
+  --- Returns the digest of `root` and all nodes it leads to, storing the digest on each walked node. Nodes that lead
+  --- back to each other are grouped together (Tarjan's strongly connected components) and share one digest. That
+  --- digest combines their texts and the digests of nodes they lead to outside the group, each as a sorted set, so
+  --- the result is the same regardless of which node the walk starts from. Returns nil and an error message if
+  --- `leads` fails.
   of: function(root: Node): string?, string
 end
 
@@ -58,7 +61,8 @@ function GraphDigest.of(root: GraphDigest.Node): string?, string
       end
     end
     if node.low < node.place then return true, "" end
-    -- `node` is the first met of a circle, most often of one: it and all above it on the stack.
+    -- `node` is the first visited node of a circle, usually a single node. The circle is `node` and every node above
+    -- it on the stack.
     local circle: mut {GraphDigest.Node} = {}
     local texts: mut {string} = {}
     local digests: mut {string} = {}
@@ -81,7 +85,7 @@ function GraphDigest.of(root: GraphDigest.Node): string?, string
     local digest = Hash.hex_sha256(table.concat(texts, "\0\n") .. "\0\0\n" .. table.concat(digests, "\n"))
     for _, one in ipairs(circle) do
       one.digest = digest
-      -- What it leads to is in the digest: nothing walks it again.
+      -- Everything `one` leads to is now in its digest, so nothing walks it again.
       one.leads, one.to = nil, {}
     end
     return true, ""

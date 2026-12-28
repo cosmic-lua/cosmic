@@ -3,7 +3,7 @@
 
 local Steps = require("cosmic.fake.steps")
 
---- Each case, handed the words past its name.
+--- Cases by name. Each receives the arguments after its name.
 local cases: {string:function({string}): integer} = {
   cat = function(words: {string}): integer return Steps.cat(words[1]!) or 0 end,
 }

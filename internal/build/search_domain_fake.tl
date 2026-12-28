@@ -1,16 +1,14 @@
---- A program that dials names through a resolv.conf of the test's own
---- (cosmic/net_dial_search_domain_test.tl): it serves DNS at
---- 127.0.0.1:5353, where only the names under corp.example.test exist, each
---- at 127.0.0.1, then prints for each word whether its dial reached a
---- listener there, or for `mx:NAME` the name's mail server, and last the
---- names asked for. Test support.
+--- Test support for cosmic/net_dial_search_domain_test.tl. Dials names through the test's own resolv.conf. Serves DNS
+--- at 127.0.0.1:5353, where only names under corp.example.test exist, each at 127.0.0.1. For each argument, prints
+--- whether its dial reached a listener at 127.0.0.1, or for `mx:NAME` prints the name's mail server. Prints the
+--- queried names last.
 
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 
---- Dials each name of `argv`, or looks its mail server up.
+--- Dials each name in `argv`, or looks up its mail server.
 local function main(argv: {string}): integer
   Poll.run(function()
     local server = assert(Net.datagram(Net.udp("127.0.0.1", 5353)))

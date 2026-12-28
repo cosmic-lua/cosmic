@@ -1,25 +1,25 @@
---- The root a raw sandboxed start is given (`spawn`'s `unveil`), written as a test names it: the paths a child reads,
---- the ones it changes, the ones it has at another name, and a /tmp of its own. A program outside the core's own tests
---- is held by a policy ([`cosmic.child`]'s `policy`), never by a root alone. Test support.
+--- Builds a sandbox root (`spawn`'s `unveil`) from test path lists: paths the child reads, paths it writes, paths
+--- mapped to another path, and a private /tmp. Programs outside the core tests use a policy ([`cosmic.child`]'s
+--- `policy`), never a root alone. Test support.
 
 local type raw_process = require("internal.cosmic.process")
 
 local record root_fixture
-  --- What a root holds beside a /tmp of its own, of a mebibyte.
+  --- Paths exposed in a sandbox root, in addition to its own one-mebibyte /tmp.
   record Paths
-    --- The files and directories it shows read-only, each at its own name.
+    --- Files and directories exposed read-only, each at its own path.
     reads: {string}
-    --- The ones its program may change.
+    --- Files and directories the child may write to.
     writes?: {string}
-    --- Of those paths, the ones shown at another name, by path.
+    --- Map from source path to target path for paths exposed under another path.
     at?: {string:string}
-    --- What it shows besides, as the start takes it.
+    --- Additional bind entries in the raw form accepted by the start call.
     binds?: {raw_process.Bind}
-    --- Whether it has no /tmp of its own.
+    --- If true, omits the private /tmp.
     bare?: boolean
   end
 
-  --- The root that holds `paths`.
+  --- Returns a sandbox root containing `paths`.
   of: function(paths: root_fixture.Paths): raw_process.Unveil
 end
 

@@ -9,9 +9,8 @@ local int = Steps.int
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
-  -- Says how many sockets it holds, then binds 127.0.0.1 at port
-  -- `words[1]` and connects to it and to port `words[2]`, saying how
-  -- each went.
+  -- Prints the number of open sockets, then binds 127.0.0.1 on port `words[1]` and connects to ports `words[1]` and
+  -- `words[2]`, printing each result.
   relayed = function(words: {string}): integer
     local first, second = int(words[1]!), int(words[2]!)
     return steps_fixture.sockets_open() or Steps.bind_tcp("127.0.0.1", first) or

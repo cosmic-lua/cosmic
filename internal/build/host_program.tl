@@ -1,33 +1,26 @@
---- What a program of the host needs beside its own file to start: the
---- loader and the shared libraries a dynamic one names, and the
---- interpreter a script's `#!` line names. A module that grants a host
---- program ([`cosmic.test`]'s `host`) is given these with it
---- ([`host_program.complete`]), each a host file like any it grants: its
---- worker has it at its own name, and its key holds it by its contents.
---- So a test that starts `/bin/cat` grants `/bin/cat` and needs nothing of
---- the profile "system", whose key holds every package the host has.
+--- Finds the extra files a host program needs to start: the loader and shared libraries named by a dynamic program,
+--- and the interpreter named by a script's `#!` line. A module that grants a host program ([`cosmic.test`]'s `host`)
+--- receives these files alongside it ([`host_program.complete`]). Each extra file is treated like any other granted
+--- host file: the worker sees it at its own path, and the test key includes its contents. A test that starts
+--- `/bin/cat` therefore grants `/bin/cat` and does not need the profile "system", whose key includes every package on
+--- the host.
 ---
---- What a program opens once it runs is not found here: a library it
---- loads by name (`dlopen`: a name service, a locale, an iconv table), a
---- configuration file, another program it starts. A test whose program
---- needs one grants it too, or declares "system".
+--- Files a program opens after it starts are not found here: libraries loaded by name (`dlopen`, such as a name
+--- service, a locale or an iconv table), configuration files, or other programs it starts. A test whose program needs
+--- those files grants them too, or declares "system".
 ---
---- The libraries are the loader's own list (`<loader> --list <program>`,
---- which glibc's and musl's both take, and which `ldd` runs), asked in the
---- process that keys the tests, not in a worker: that process starts the
---- loader a granted file names, unsandboxed, as the test it keys would
---- start the file. A loader that gives no list leaves the program with
---- its loader alone, and its test fails to start it. A program that is no
---- ELF file of 64 bits and little-endian names nothing.
+--- Shared libraries come from the loader's own list (`<loader> --list <program>`, which both glibc and musl accept
+--- and `ldd` runs). The process that keys the tests runs this command unsandboxed, not a worker, just as the test it
+--- keys would start the granted file. If a loader returns no list, the program gets only its loader and the test
+--- fails to start it. A program that is not a 64-bit little-endian ELF file names nothing.
 ---
---- Only an absolute path that is a file is given: a `#!` line naming a
---- directory or a relative path gives nothing. An `env` interpreter's
---- program is found on the PATH a sandboxed worker that declares PATH has
+--- Only an absolute path to a file is included: a `#!` line naming a directory or a relative path adds nothing. For
+--- an `env` interpreter, the program is found on the PATH of a sandboxed worker that declares PATH
 --- ([`internal.build.test_sandbox`]'s `path`).
 ---
---- No digest of the harness holds this module ([`internal.build.test_key`]'s
---- `harness_own`), and none needs to: all it decides is which host files a
---- module is given, and a key holds each of those by its path and contents.
+--- No harness digest includes this module ([`internal.build.test_key`]'s `harness_own`), and none needs to: this
+--- module only decides which host files a module receives, and the key includes each of those files by its path and
+--- contents.
 
 local Child = require("cosmic.child")
 local Proc = require("cosmic.proc")
@@ -38,16 +31,16 @@ local run, find, stat = Child.run, Proc.find, sys.stat
 local record host_program
 end
 
---- The most a `#!` line is read to, as the kernel reads it.
+--- The maximum number of bytes read from a `#!` line, matching what the kernel reads.
 local SHEBANG_MAX <const> = 256
 
---- The most of a file's head read for its ELF header and program headers,
---- and the most a loader's name is.
+--- The maximum number of bytes read from a file's start for its ELF header and program headers, and the maximum
+--- length of a loader's name.
 local HEAD_MAX <const> = 65536
 local NAME_MAX <const> = 4096
 
---- `count` bytes of the file at `path` from `offset`, fewer at its end; nil
---- where it cannot be read.
+--- Reads up to `count` bytes from `path` starting at `offset` (fewer at end of file). Returns nil if the file cannot
+--- be read.
 local function bytes_at(path: string, count: integer, offset: integer): string?
   local fd, _ = sys.open(path, sys.O_RDONLY)
   if fd == nil then return nil end
@@ -56,10 +49,9 @@ local function bytes_at(path: string, count: integer, offset: integer): string?
   return data
 end
 
---- The loader a dynamic ELF file names (its PT_INTERP segment), `head` the
---- file's first bytes and `path` where the rest is: nil for a static one,
---- a file that is no 64-bit little-endian ELF, or one whose headers say
---- what the file does not hold.
+--- Returns the loader named by a dynamic ELF file's PT_INTERP segment, using `head` for the file's first bytes and
+--- `path` for the rest. Returns nil for a static binary, a file that is not a 64-bit little-endian ELF, or a file
+--- whose headers describe data the file does not hold.
 local function loader_of(head: string, path: string): string?
   if #head < 64 or head:sub(1, 4) ~= "\127ELF" or head:byte(5) ~= 2 or head:byte(6) ~= 1 then
     return nil
@@ -77,15 +69,15 @@ local function loader_of(head: string, path: string): string?
       if offset < 0 or filesz < 2 or filesz > NAME_MAX then return nil end
       local name = bytes_at(path, filesz, offset)
       if name == nil or #name ~= filesz then return nil end
-      -- The segment ends with a NUL the name does not hold.
+      -- The segment ends with a NUL byte that is not part of the name.
       return name:sub(1, filesz - 1)
     end
   end
   return nil
 end
 
---- The files `loader --list path` says `path` loads, by the path each
---- resolved to: none where the loader gives no list.
+--- Returns the resolved paths of the files that `loader --list path` says `path` loads, or an empty list if the
+--- loader gives no list.
 local function libraries(loader: string, path: string): {string}
   local out: mut {string} = {}
   local result, _ = run({ loader, "--list", path },
@@ -98,9 +90,8 @@ local function libraries(loader: string, path: string): {string}
   return out
 end
 
---- What the file at `path` names that it needs to start, itself left out:
---- a script's interpreter, and the program an `env` interpreter runs,
---- found on `search`; a dynamic program's loader and libraries.
+--- Returns the paths that the file at `path` needs to start, excluding `path` itself: a script's interpreter (and the
+--- program an `env` interpreter runs, found on `search`), or a dynamic program's loader and libraries.
 local function named_by(path: string, search: string): {string}
   local out: mut {string} = {}
   local st, _ = stat(path)
@@ -142,14 +133,13 @@ local function named_by(path: string, search: string): {string}
   return out
 end
 
---- What each path was found to name, for the process: a run asks of the
---- same few programs for many modules.
+--- Cache of dependencies found for each path during this process, because a run asks about the same few programs for
+--- many modules.
 local memo: mut {string:{string}} = {}
 
---- `host`, the host paths a module grants, with what each program among
---- them needs to start after them, and what those need in turn (a
---- script's interpreter is a program too), each once, in the order found.
---- `search` is the PATH an `env` interpreter's program is found on.
+--- Returns `host` (the host paths a module grants) followed by the files each program among them needs to start, and
+--- what those files need in turn (a script's interpreter is a program too), each once in the order found. `search` is
+--- the PATH used to find an `env` interpreter's program.
 function host_program.complete(host: {string}, search: string): mut {string}
   local out: mut {string} = {}
   local seen: mut {string:boolean} = {}

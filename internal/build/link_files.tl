@@ -1,13 +1,11 @@
---- The files whose links `cosmic fix` checks beside Teal's -- Markdown,
---- Zig and, in cosmic's own tree, C -- and what their text says of
---- links: the comment blocks a link is read from and the names a file
---- declares, read off the text alone as [`internal.cosmic.link_text`] reads Teal's.
+--- Non-Teal files whose links `cosmic fix` checks (Markdown, Zig, and C in cosmic's own tree), along with their
+--- comment blocks and declared names. These are read from the text alone, as [`internal.cosmic.link_text`] reads Teal
+--- files.
 ---
---- `cosmic fix` walks a tree for them by `skip` and `checked` and checks
---- each ([`internal.build.links`]); the build's stage walks the same files and
---- keeps what `found` reads of each, keyed by its text's hash
---- ([`internal.build.work`]), so the projection indexes their links as it does a
---- module's ([`internal.build.link_index`]).
+--- `cosmic fix` walks a tree using `skip` and `checked` and checks each file ([`internal.build.links`]). The build's
+--- stage walks the same files and stores what `found` extracts from each, keyed by its text's hash
+--- ([`internal.build.work`]). The projection then indexes those links just like a module's
+--- ([`internal.build.link_index`]).
 
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
@@ -17,8 +15,8 @@ local link_text = require("internal.cosmic.link_text")
 local record link_files
 end
 
---- The kind of file `path` is by its name, as far as links go:
---- "teal", "c", "zig" or "markdown"; nil for any other.
+--- Returns the link-checking file kind of `path` by its extension: "teal", "c", "zig" or "markdown", or nil for any
+--- other file.
 function link_files.kind_of(path: string): string?
   if String.ends_with(path, ".tl") or String.ends_with(path, ".lua") then return "teal" end
   if String.ends_with(path, ".c") or String.ends_with(path, ".h") then return "c" end
@@ -27,23 +25,23 @@ function link_files.kind_of(path: string): string?
   return nil
 end
 
---- The directories no walk for links enters, at any depth: a build's
---- output and the upstream sources and the records that patch them,
---- which a tree nested in this one (a project, a checkout) holds too.
+--- Directories skipped at any depth when walking for links: build output, upstream sources, and patch records,
+--- including inside nested trees (such as a project or checkout).
 local never: {string: boolean} = { ["o"] = true, ["vendor"] = true, ["patch"] = true }
 
---- What a walk for files whose links are checked passes over, in the
---- tree at `dir`, by an entry's path from `dir`: what `never` names,
---- the shell scripts under `bin/`, anything hidden but the skills of
---- `.claude/skills/`, which are Markdown, and everything under a
---- directory that is a checkout of its own (it holds a `.git`), such as
---- a worktree nested in this one, whose files are its own tree's. A
---- directory is asked after once, and what is found of it holds for every entry
---- beneath. A project's `static/`, and a program's
---- own `cmd/<name>/static/`, is carried verbatim ([`cosmic.layout`]'s
---- `static`), so what is written in it is no source of the tree's.
+--- Returns a predicate that reports whether a link-checking walk of `dir` skips an entry (given its path relative to
+--- `dir`). It skips:
+---
+--- - directories in `never`
+--- - the shell scripts under `bin/`
+--- - hidden entries except `.claude/skills/`, which holds Markdown skills
+--- - any directory that is its own checkout (contains `.git`), such as a nested worktree
+--- - a project's `static/` and a program's `cmd/<name>/static/`, which are carried verbatim ([`cosmic.layout`]'s
+---   `static`) and are not tree sources
+---
+--- Each directory is checked once, and the result applies to every entry beneath it.
 function link_files.skipper(dir: string): function(string): boolean
-  -- Whether the walk passes over everything in a directory, by its path.
+  -- Maps a directory path to whether the walk skips everything in it.
   local closed: mut {string: boolean} = {}
   local function passes(path: string): boolean
     local parent, name = path:match("^(.*)/([^/]*)$")
@@ -69,8 +67,8 @@ function link_files.skipper(dir: string): function(string): boolean
   return passes
 end
 
---- Every file under `dir` a walk by [`link_files.skipper`] finds,
---- relative to it and sorted.
+--- Returns the sorted paths, relative to `dir`, of every file under `dir` found by walking with
+--- [`link_files.skipper`]. Returns nil and an error message if walking fails.
 function link_files.walk(dir: string): {string}?, string
   local skip = link_files.skipper(dir)
   local files, trouble = Fs.walk(dir, { skip = function(entry: string): boolean
@@ -81,10 +79,9 @@ function link_files.walk(dir: string): {string}?, string
   return files, ""
 end
 
---- The kind of `file`, a path from the root of a tree `own` says is or
---- is not cosmic's, when its links are checked as a file's that is not
---- Teal: Markdown or Zig anywhere, and C in cosmic's own tree but in
---- `.claude/`. Nil for any other file.
+--- Returns the kind of `file` (a path relative to the tree root) if it is checked as a non-Teal file, or nil
+--- otherwise. Markdown and Zig are checked in any tree; C is checked when `own` is true (cosmic's own tree) except
+--- under `.claude/`.
 function link_files.checked(file: string, own: boolean): string?
   local kind = link_files.kind_of(file)
   if kind == "markdown" or kind == "zig" then
@@ -96,7 +93,7 @@ function link_files.checked(file: string, own: boolean): string?
   return nil
 end
 
---- The lines of `body`, split at each line break.
+--- Returns the lines of `body`, split at each line break.
 local function split_lines(body: string): {string}
   local out: mut {string} = {}
   for line in String.lines(body) do
@@ -105,12 +102,10 @@ local function split_lines(body: string): {string}
   return out
 end
 
---- A C or Zig comment's lines: after `//` (and `/` or `!`), or inside
---- `/* */` with each line's leading `*` taken off; and the byte of
---- `text` each line begins at. A line with no `*` is taken past the
---- whitespace that sets it under the first line's text, which starts
---- past `/*` at byte `column` of its line, so that its indent is read
---- against the first line's rather than the file's.
+--- Returns the lines of a C or Zig comment `text` and the starting byte offset of each line in `text`. Strips `//`
+--- (and any `/` or `!`) or `/* */` and each line's leading `*`. For a block-comment line without `*`, strips the
+--- leading whitespace up to the first line's text (which starts past `/*` at byte `column`), so its indent is
+--- measured relative to the first line rather than the file.
 local function slash_comment(text: string, column: integer): {string}, {integer}
   if text:sub(1, 2) == "/*" then
     local body = text:sub(3):gsub("%*/$", "")
@@ -136,8 +131,8 @@ local function slash_comment(text: string, column: integer): {string}, {integer}
   return { text:sub(#marker + 1) }, { #marker + 1 }
 end
 
---- `comment` placed in the file: each line's `starts` counted from the
---- byte of the file its text (`raw`, the comment as written) begins at.
+--- Returns `comment` with each line's `starts` counted from the file byte where `comment`'s text (`raw`, the comment
+--- as written) begins.
 local function placed(comment: link_text.Comment, raw_at: integer, at: {integer}): link_text.Comment
   local starts: mut {integer} = {}
   for index, offset in ipairs(at) do
@@ -147,9 +142,8 @@ local function placed(comment: link_text.Comment, raw_at: integer, at: {integer}
   return comment
 end
 
---- Every `//` comment of Zig source `source`, with its line: past a
---- string or character literal, and never in a multiline string's
---- line (what follows `\`).
+--- Returns every `//` comment in Zig `source` with its line number. Skips string literals, character literals, and
+--- multiline string lines (which follow `\`).
 local function zig_comments(source: string): mut {link_text.Comment}
   local out: mut {link_text.Comment} = {}
   local number = 0
@@ -181,9 +175,8 @@ local function zig_comments(source: string): mut {link_text.Comment}
   return out
 end
 
---- The comment text of `source`, a Markdown, C or Zig file of `kind`
---- ([`link_files.kind_of`]), in blocks; a Markdown file is one block of
---- the whole.
+--- Returns the comment blocks of `source` for a Markdown, C or Zig file of `kind` ([`link_files.kind_of`]). A
+--- Markdown file is returned as one block covering the whole file.
 function link_files.blocks(kind: string, source: string): {link_text.Block}
   if kind == "markdown" then
     return { { line = 1, text = source, starts = link_text.line_starts(source) } }
@@ -203,9 +196,8 @@ function link_files.blocks(kind: string, source: string): {link_text.Block}
   return link_text.blocks_of(comments)
 end
 
---- What C source declares at file scope, read off its lines: each
---- function defined or declared (`name (`, as [`internal.build.c.layout`] writes
---- one), each macro, and each struct, union, enum and typedef name.
+--- Returns the file-scope declarations found in the lines of C `source`: defined or declared functions (`name (`, as
+--- [`internal.build.c.layout`] formats them), macros, and struct, union, enum and typedef names.
 -- TODO: resolve a C name through what the file includes too, and by
 -- its declarations rather than its lines, once internal.build.c.tree's
 -- declarations can be had without compiling the file ([`c.check`]
@@ -233,8 +225,7 @@ local function declared_c(source: string): link_text.Declared
   return out
 end
 
---- What Zig source declares, read off its lines: each `fn`, `const`
---- and `var`, at any depth.
+--- Returns the `fn`, `const` and `var` names declared at any depth in the lines of Zig `source`.
 local function declared_zig(source: string): link_text.Declared
   local out: link_text.Declared = { names = {}, aliases = {} }
   for _, word in ipairs({ "fn", "const", "var" }) do
@@ -245,9 +236,8 @@ local function declared_zig(source: string): link_text.Declared
   return out
 end
 
---- The names Zig source declares at its top level (a `fn`, `const` or
---- `var` at the start of a line, `pub` or `export` before it) and not
---- also in a block.
+--- Returns the names Zig `source` declares at top level (a `fn`, `const` or `var` at the start of a line, optionally
+--- preceded by `pub` or `export`) and not also inside a block.
 local function module_level_zig(source: string): {string: boolean}
   local top: mut {string: boolean} = {}
   local inner: mut {string: boolean} = {}
@@ -266,10 +256,9 @@ local function module_level_zig(source: string): {string: boolean}
   return out
 end
 
---- What `source`, a Markdown, C or Zig file of `kind`, declares: the
---- first step of resolution. A Markdown file declares nothing. C is
---- read at file scope alone, so all it declares is its top level. Each
---- line sees all the file declares: nothing here reads a scope.
+--- Returns the declarations of `source` for a Markdown, C or Zig file of `kind`, as the first step of resolution.
+--- Markdown files declare nothing. C files are read at file scope only, so all declarations are top-level. Every line
+--- sees all declarations in the file because scopes are not tracked here.
 function link_files.declarations(kind: string, source: string): link_text.Declarations
   local declared: link_text.Declared = { names = {}, aliases = {} }
   local module_level: {string: boolean} = {}
@@ -283,11 +272,9 @@ function link_files.declarations(kind: string, source: string): link_text.Declar
   return { at = function(_: integer): link_text.Declared return declared end, module_level = module_level }
 end
 
---- The links of `source`, a Markdown, C or Zig file of `kind`, as the
---- build records a module's (`link_text.found`): every link but a
---- definition, whose target a reference link carries, each at the
---- column of its file its `[` is at. A name no file declares a first
---- part of is no alias here: only Teal requires a module.
+--- Returns the links in `source` for a Markdown, C or Zig file of `kind`, in the same form as `link_text.found`.
+--- Includes every link except definitions (whose targets are carried by reference links), with each column set to the
+--- file column of its `[`. Names are never treated as module aliases because only Teal requires modules.
 function link_files.found(kind: string, source: string): {link_text.Found}
   local out: mut {link_text.Found} = {}
   if not link_text.may_link(source) then

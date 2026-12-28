@@ -1,7 +1,6 @@
---- Blocking connects and waits over the raw socket table, for the core's
---- tests: the table itself only starts a connection (`start`) and says
---- whether it was made (`connected`), and every wait goes through
---- [`Poll.wait`], as [`Net.connect`]'s does.
+--- Blocking connects and waits over the raw socket table, for the core's tests. The raw socket table only starts a
+--- connection (`start`) and reports whether it succeeded (`connected`); every wait goes through [`Poll.wait`], as in
+--- [`Net.connect`].
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
@@ -14,21 +13,20 @@ local raw = require("internal.cosmic.socket")
 local record socket_fixture
 end
 
---- `timeout_ms` as [`Poll.wait`]'s nanoseconds: nil for -1, no limit.
+--- Converts `timeout_ms` to nanoseconds for [`Poll.wait`], returning nil (no limit) for -1.
 local function limit(timeout_ms: integer): integer?
   if timeout_ms < 0 then return nil end
   return Clock.ms(timeout_ms)
 end
 
---- A stream socket connected to `address`, waiting at most `timeout_ms`
---- (-1 for no limit) for a TCP connection to be made: the socket, or nil,
---- why and the errno (0 where the wait, not the connection, failed). A
---- unix one connects or fails at once, as `start` does.
+--- Connects a stream socket to `address`, waiting at most `timeout_ms` (-1 for no limit) for a TCP connection.
+--- Returns the socket, or nil, an error message, and the errno (0 if the wait failed rather than the connection). A
+--- Unix socket connects or fails at once in `start`.
 function socket_fixture.connect(address: raw_socket.Address, timeout_ms: integer): (raw_socket.Socket) | (nil, string, integer)
   local socket, trouble, errno = raw.start(address)
   if socket == nil then return nil, trouble, errno end
-  -- A unix connection is made or refused by `start` itself: no wait, so
-  -- an allocation test that connects one counts no allocation of Poll's.
+  -- A Unix connection is made or refused by `start` itself, with no wait, so an allocation test that connects one
+  -- counts no allocation from Poll.
   if address.kind == "unix" then return socket end
   local ready, why = Poll.writable(socket:fd(), limit(timeout_ms))
   if not ready then
@@ -43,8 +41,8 @@ function socket_fixture.connect(address: raw_socket.Address, timeout_ms: integer
   return socket
 end
 
---- Waits until `fd` can be read (a listener: accepted), or written with
---- `writable`, at most `timeout_ms` (-1 for no limit): [`Poll.wait`].
+--- Waits with [`Poll.wait`] up to `timeout_ms` (-1 for no limit) until `fd` is readable (or ready to accept for a
+--- listener), or writable if `writable` is true.
 function socket_fixture.wait(fd: integer, writable: boolean, timeout_ms: integer): (true) | (nil, Failure)
   return Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, limit(timeout_ms))
 end

@@ -6,7 +6,7 @@ local Sqlite = require("cosmic.sqlite")
 local record session_fixture
 end
 
---- The data a store loads for `token`, nil where it names none; a store that failed raises.
+--- Returns the session data that `store` loads for `token`, or nil if none exists. Raises if `store:load` fails.
 function session_fixture.loaded(store: Session.Store, token: string, now: integer, cookie: string): Session.Data?
   local data, why = store:load(token, now, cookie)
   if data == nil then error(tostring(why)) end
@@ -14,7 +14,7 @@ function session_fixture.loaded(store: Session.Store, token: string, now: intege
   return data
 end
 
---- The number of rows in the session table.
+--- Returns the number of rows in the session table.
 function session_fixture.count(db: Sqlite.Handle): integer
   local rows = assert(db:rows("SELECT count(*) FROM web_sessions"))
   local row = assert(rows[1], "a count query returns one row")

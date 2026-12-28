@@ -1,46 +1,48 @@
 --- Completion for `cosmic lsp` ([`internal.build.lsp.session`]): what can be typed at the cursor.
 ---
---- What it offers, by where the cursor is in the whole text (the lexer's tokens) and what the parser recovers of it:
+--- What completion offers depends on the cursor's position in the lexer's tokens and what the parser recovers:
 ---
---- - In a comment or a string, of one line or of several (`--[[ ]]`, `[[ ]]`, `[==[ ]==]`): nothing. Right after one, as in
----   any other code.
---- - Inside `require("`: the modules the working database lists ([`source.View`]'s `modules`) and the public modules the docs
----   know, whose names start with what is typed.
---- - After `x.` or `x:`: the members of the type the receiver has. The receiver is any chain of names, calls and indexes
----   (`a.b`, `f().x`, `a[1].x`, `m.f():x`), which the parser reads back from the tokens before the separator. A local, a
----   parameter, a function or a type of the document, a module it requires and a global of the standard library may head it.
----   Its type is the checker's, narrowing included (`x` after `if x is T then`); where the checker has none, it is worked out from the declared types of the names, the members, the
----   element of an array or a map and the result of a function. `.` offers a record's or class's fields and methods, an
----   interface's (its own and those of the interfaces it lists), the functions of a module or of a declaration used as a
----   value, an enum's values and, of a string (`("x"):`, `s:`), the functions of `string` as methods; `:` offers the methods. A member of a type the rows hold has the type as written
----   for its `detail` and the `docs` text of its symbol for `documentation` ([`source.members`]), none when the text has no
----   doc comment on it: the rows are those of the module as staged, or open and unsaved, and for the document's own module of
----   the text checked; those of the standard library's `cosmic.*` modules are the ones the tool carries. An
----   interface lists others by the checker's resolution of the names, in the module or another. A field whose type the
----   checker resolves to a function is offered as a function. The checker's declarations are used for a type the rows cannot
----   name exactly: a name declared twice in a module or in a block, a module generated from another file ([`cosmic.sys`]), an
----   interface listing one whose rows are not held, and a text with no rows (one that does not parse). There the `detail`
----   is the signature in the docs database where it has one, else the checker's type, and the `documentation` its text.
---- - In a type position, wherever the grammar has one (after `:`, `is`, `<` and `,` of type arguments, `{`, `|`, a return
----   type, `local type T =`, a field of a record, ...): the types in scope and the primitive types.
----   After `point.` there, the types nested in the declaration `point` is ([`Declarations.Program`]'s `entries`), and no
----   field or function of it.
+--- - In a single-line or multi-line comment or string (`--[[ ]]`, `[[ ]]`, `[==[ ]==]`): nothing. Right after a
+---   comment or string, completion behaves as in any other code.
+--- - Inside `require("`: the modules listed by the working database ([`source.View`]'s `modules`) and the public
+---   modules known to the docs whose names start with the typed prefix.
+--- - After `x.` or `x:`: the members of the receiver's type. The receiver is any chain of names, calls and indexes
+---   (`a.b`, `f().x`, `a[1].x`, `m.f():x`), which the parser reads back from the tokens before the separator. The
+---   chain may start with a local, a parameter, a function or type of the document, a required module, or a standard
+---   library global. The receiver's type comes from the checker, including narrowing (`x` after `if x is T then`). If
+---   the checker has no type for it, completion derives the type from the declared types of the names, the members,
+---   the element of an array or map, and the return type of a function. `.` offers a record's or class's fields and
+---   methods, an interface's fields and methods (its own and those of the interfaces it lists), the functions of a
+---   module or of a declaration used as a value, an enum's values, and for a string (`("x"):`, `s:`), the functions
+---   of `string` as methods. `:` offers the methods. A member from a type stored in rows uses its written type as
+---   `detail` and its symbol's `docs` text as `documentation` ([`source.members`]), or none if the text has no doc
+---   comment. Those rows come from the staged or open unsaved module, from the checked text for the document's own
+---   module, and from the tool's built-in data for standard library `cosmic.*` modules. An interface resolves the
+---   other interfaces it lists using the checker, whether in the same module or another. A field whose type the
+---   checker resolves to a function is offered as a function. The checker's declarations are used for any type that
+---   rows cannot name unambiguously: a name declared twice in a module or block, a module generated from another file
+---   ([`cosmic.sys`]), an interface that lists another interface without rows, and text with no rows (such as text
+---   that does not parse). In those cases, `detail` is the signature from the docs database if present, or otherwise
+---   the checker's type, and `documentation` is the docs text.
+--- - In a type position, wherever the grammar expects one (after `:`, `is`, `<` and `,` of type arguments, `{`, `|`,
+---   a return type, `local type T =`, a record field, ...): the types in scope and the primitive types. After
+---   `point.` in a type position, only the types nested in `point`'s declaration ([`Declarations.Program`]'s
+---   `entries`), with no fields or functions.
 --- - Anywhere else, the names in scope: the locals, parameters, functions and types visible at the cursor
----   ([`Scopes.in_scope`]), then the globals of the standard library.
+---   ([`Scopes.in_scope`]), followed by the standard library globals.
 ---
---- The items are ordered (`sortText`) by how near the scope of a name is, then by how often the text uses it; the members of
---- a type and the modules of a `require` by how often the text uses them. An editor that asks for the documentation of an
---- item when it is chosen (`resolveSupport`) is given a list without the docs database's text of a member, and the place to
---- ask again ([`completion.resolve`]); one that takes snippets is given a function as a call with a placeholder for each
---- parameter, unless a `(` follows the cursor.
+--- Items are ordered (`sortText`) by how near a name's scope is, then by how often the text uses that name. Members
+--- of a type and modules in a `require` are ordered by how often the text uses them. If an editor requests an item's
+--- documentation when chosen (`resolveSupport`), the list omits the docs database text for members and includes the
+--- place to ask again ([`completion.resolve`]). If an editor supports snippets, a function is offered as a call with
+--- a placeholder for each parameter, unless `(` follows the cursor.
 ---
---- A text being typed (`p.`) does not parse. Where the document's own check reads nothing, the text is checked with a
---- placeholder name where the word being typed is, as far as the parser recovers its tree ([`check.probe`]): the types are
---- the checker's of the text as it is, with the narrowing at the cursor, the results of generic calls and the names declared
---- since, whichever statements are broken.
---- What is typed at the cursor is read from the text as it is, with the placeholder where the word being typed is: the lexer
---- says whether the cursor is in a comment or a string, and the parser says what node the placeholder is in. Nothing is
---- offered in a document the checker read nothing of.
+--- Text being typed (`p.`) does not parse. If the document's own check reads nothing, completion checks the text with
+--- a placeholder name at the cursor as far as the parser recovers its tree ([`check.probe`]). This gives the
+--- checker's types for the current text, including narrowing at the cursor, results of generic calls, and names
+--- declared since, regardless of which statements are broken. What is being typed at the cursor is read from the
+--- current text with the placeholder in place: the lexer tells whether the cursor is in a comment or string, and the
+--- parser tells which node holds the placeholder. Nothing is offered in a document that the checker read nothing of.
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -58,15 +60,14 @@ local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 
 local record completion
-  --- What the editor takes of a completion, and the document it is of.
+  --- Completion options for the editor and the document being completed.
   record Options
     uri: string
     --- Whether a function is inserted with a placeholder for each of its parameters.
     snippets: boolean
-    --- Whether the documentation of an item is left out of the list, to be asked for when the item is chosen
-    --- ([`completion.resolve`]).
+    --- Whether to omit item documentation from the list until the item is chosen ([`completion.resolve`]).
     lazy: boolean
-    --- The one member whose items are wanted, by name, where an item is completed again.
+    --- The name of the single member whose items are requested when completing an item again.
     only: string?
   end
 
@@ -90,12 +91,13 @@ local record completion
     --- Nil for an enum's value.
     type: Types.Type?
     method: boolean
-    --- Whether a method call alone reaches it: a function of a record, which no field of the value holds ([`receiving`]).
+    --- Whether only a method call reaches the member: a function of a record that no field of the value holds
+    --- ([`receiving`]).
     called?: boolean
-    --- Where the member is a row: its type as written, its documentation and its kind.
+    --- If the member is a row: its type as written, its documentation and its kind.
     row: source.MemberRow?
-    --- The names of its parameters its declaration writes ([`Declarations.Program`]'s `params`), where it is a function
-    --- field the rows do not hold.
+    --- The parameter names from the member's declaration ([`Declarations.Program`]'s `params`), if it is a function
+    --- field that the rows do not hold.
     params?: {string}
   end
 end
@@ -116,16 +118,16 @@ local ENUM_MEMBER <const> = 20
 local STRUCT <const> = 22
 local TYPE_PARAMETER <const> = 25
 
---- The name the cursor's word is replaced by in the text the parser reads, which no program uses.
+--- The name that replaces the cursor's word in the text the parser reads. No program uses it.
 local PLACEHOLDER <const> = "COSMIC_COMPLETION_HERE"
 
---- What a receiver is parsed after, so that it is the value of a statement the parser takes whole.
+--- Prefix placed before a receiver so the receiver is the value of a statement the parser takes whole.
 local HEAD <const> = "local _ = "
 
---- Where the cursor, before byte `at` of the text that `tokens` are of, is: "comment", "quoted" (in a string a quote opened
---- on its line, which `require("` completes), "string" (in a long string) or "code". The lexer reads the whole text, so a
---- comment or a string of several lines is told; the end of a line comment and of a string left open at the end of its line
---- are inside it, the byte after a closed one is not.
+--- Returns the lexical context before byte `at` of the text for `tokens`: "comment", "quoted" (in a string opened by
+--- a quote on its line, which `require("` completes), "string" (in a long string), or "code". The lexer reads the
+--- whole text, so multiline comments and strings are detected. The end of a line comment or of a string left open at
+--- the end of its line counts as inside. The byte after a closed comment or string does not.
 local function lexical(tokens: Lexer.Tokens, at: integer): string
   local low, high = 1, Lexer.count(tokens)
   -- The first token that starts at or after the cursor: the comments before it are the nearest before the cursor.
@@ -169,7 +171,7 @@ local function lexical(tokens: Lexer.Tokens, at: integer): string
   return "code"
 end
 
---- The index of the token that opens the bracket token `close` closes, nil where the tokens before it do not.
+--- Returns the index of the token that opens the bracket closed by `close`, or nil if no earlier token opens it.
 local function opener(tokens: Lexer.Tokens, close: integer): integer?
   local depth = 0
   for at = close, 1, -1 do
@@ -184,16 +186,16 @@ local function opener(tokens: Lexer.Tokens, close: integer): integer?
   return nil
 end
 
---- The index of the first token of the receiver that ends at token `last`: a name, or a parenthesised expression, followed by
---- any number of fields (`.x`), methods (`:x`), calls (with parentheses, a string or a table) and indexes, or a string
---- literal. nil where the tokens are none.
+--- Returns the index of the first token of the receiver ending at token `last`: a name or parenthesised expression
+--- followed by any number of fields (`.x`), methods (`:x`), calls (with parentheses, a string, or a table), and
+--- indexes, or a string literal. Returns nil if the tokens do not form a receiver.
 local function receiver_start(tokens: Lexer.Tokens, last: integer, types: boolean): integer?
   local at = last
   while at >= 1 do
     local kind = Lexer.kind(tokens, at)
     if kind == "identifier" then
       local sep = at - 1
-      -- In a type position a `:` annotates (`local v: shapes.`) and is no method call.
+      -- In a type position, `:` annotates (`local v: shapes.`) and is not a method call.
       if sep > 1 and (Lexer.kind(tokens, sep) == "." or (Lexer.kind(tokens, sep) == ":" and not types)) then
         at = sep - 1
       else
@@ -203,7 +205,7 @@ local function receiver_start(tokens: Lexer.Tokens, last: integer, types: boolea
       -- A keyword after `.` or `:` names a field (`r.end.`), never a receiver of its own.
       at = at - 2
     elseif kind == "string" then
-      -- A string is the argument of a call where a callee ends before it, else the receiver itself.
+      -- A string is the argument of a call if a callee ends before it. Otherwise, it is the receiver itself.
       local callee = at - 1
       local before: Lexer.Kind = "$EOF$"
       if callee >= 1 then before = Lexer.kind(tokens, callee) end
@@ -232,7 +234,7 @@ local function receiver_start(tokens: Lexer.Tokens, last: integer, types: boolea
   return nil
 end
 
---- The deepest node of `chunk` that holds token `token`.
+--- Returns the deepest node of `chunk` that holds token `token`.
 local function innermost(chunk: Ast.Chunk, token: integer): Ast.Node
   local node: Ast.Node = chunk
   local descending = true
@@ -251,13 +253,13 @@ local function innermost(chunk: Ast.Chunk, token: integer): Ast.Node
   return node
 end
 
---- Whether `name` starts with what was typed, in either case.
+--- Returns true if `name` starts with `prefix`, ignoring case.
 local function matches(name: string, prefix: string): boolean
   -- A declaration the word names (`local function f|`) declares the placeholder.
   return name ~= PLACEHOLDER and name:sub(1, #prefix):lower() == prefix:lower()
 end
 
---- The token of `tokens` that holds byte `at` of the text, else the first after it, else the last.
+--- Returns the token of `tokens` that holds byte `at`, or the first token after it, or the last token.
 local function token_near(tokens: Lexer.Tokens, at: integer): integer
   local found = lines.token_before(tokens, at)
   if found > 0 and at < Lexer.offset(tokens, found) + Lexer.length(tokens, found) then
@@ -273,7 +275,7 @@ local record Uses
   modules: {string: integer}
 end
 
---- The uses ([`Uses`]) in the text `tokens` are of.
+--- Returns the [`Uses`] in the text for `tokens`.
 local function uses_of(tokens: Lexer.Tokens): Uses
   local names: mut {string: integer} = {}
   local members: mut {string: integer} = {}
@@ -287,7 +289,7 @@ local function uses_of(tokens: Lexer.Tokens): Uses
       if before == "." or before == ":" then
         members[text] = (members[text] or 0) + 1
       elseif kind == "identifier" then
-        -- A keyword that names no member is grammar, no name in use.
+        -- A keyword that does not name a member is grammar, not a name in use.
         names[text] = (names[text] or 0) + 1
       end
     elseif kind == "string" and at > 2 and Lexer.text(tokens, at - 2) == "require" then
@@ -302,7 +304,7 @@ end
 local record Request
   options: completion.Options
   uses: Uses
-  --- The place completion was asked at, which an item that is left incomplete holds to be completed there.
+  --- The position where completion was requested, stored on an incomplete item so it can be completed there.
   data: protocol.ResolveData
   --- Whether a function is inserted as a call with a placeholder for each parameter: the editor takes snippets and no `(`
   --- follows the cursor.
@@ -310,11 +312,12 @@ local record Request
   program: Declarations.Program
   outcome: Driver.Outcome
   checker: check.Checker
-  --- The text the reading is of.
+  --- The text being read.
   text: string
 end
 
---- The declaration `t` is, or is an optional or a union of, and whether it is used as a value (the table of its functions).
+--- Returns the declaration that `t` is (or is an optional or union of), and whether it is used as a value (the table
+--- of its functions).
 local function receiver_of(t: Types.Type?): Types.Decl?, boolean
   if t == nil then return nil, false end
   if t.tag == "union" then
@@ -328,8 +331,9 @@ local function receiver_of(t: Types.Type?): Types.Decl?, boolean
   return nil, false
 end
 
---- Whether `t` is a union of several types besides `nil`. The members of the first are offered of it, but a method call
---- reaches no function of its record ([`receiving`]), which is no member that every type of the union has.
+--- Returns true if `t` is a union of two or more non-`nil` types. The members of the first type are offered, but a
+--- method call does not reach functions of its record ([`receiving`]), which are not members of every type in the
+--- union.
 local function united(t: Types.Type?): boolean
   if t == nil or t.tag ~= "union" then return false end
   local types = 0
@@ -339,17 +343,18 @@ local function united(t: Types.Type?): boolean
   return types > 1
 end
 
---- Whether `t` is a function that takes a value of `decl` first.
+--- Returns true if `t` is a function that takes a value of `decl` as its first parameter.
 local function takes_first(t: Types.Type, decl: Types.Decl): boolean
   if t.tag ~= "fn" then return false end
   local first = t.params[1]
   return first ~= nil and first.type.tag == "named" and first.type.decl == decl
 end
 
---- The functions of the record `decl` that a method call of a value of it in the module of the request calls (`R.m(v)` for
---- `v:m()`), by name; none for a `decl` of another kind. A value of a record has no metatable, so the call needs the
---- record's table, and the function to take a value of the record first ([`lang.check.members`]'s `receiving`). A name the
---- value has of itself or from an interface comes before one of these, which is for the caller to see to.
+--- Returns the functions of record `decl`, by name, that a method call on a value of `decl` calls in the request's
+--- module (`R.m(v)` for `v:m()`). Returns an empty table for a `decl` of another kind. A record value has no
+--- metatable, so the call needs the record's table and a function that takes a value of the record first
+--- ([`lang.check.members`]'s `receiving`). The caller must give precedence to names the value has on its own or from
+--- an interface.
 local function receiving(request: Request, decl: Types.Decl): {string: Types.Field}
   local out: mut {string: Types.Field} = {}
   local program = request.program
@@ -363,8 +368,8 @@ local function receiving(request: Request, decl: Types.Decl): {string: Types.Fie
   return out
 end
 
---- The members `decl` has, by name: of a value (the table of its functions) when `value`, else of an instance of it. The
---- rules are the checker's own for what a member read finds ([`lang.check`]).
+--- Returns the members of `decl`, by name: those of its value (the table of its functions) if `value` is true, or
+--- those of an instance of `decl` otherwise. Uses the checker's rules for what a member read finds ([`lang.check`]).
 local function members_of(request: Request, decl: Types.Decl, value: boolean): {Member}
   local program = request.program
   local body = decl.body
@@ -419,8 +424,8 @@ local function members_of(request: Request, decl: Types.Decl, value: boolean): {
   return out
 end
 
---- The type of the name `name` at the token of the request, the declaration it is, and whether it is used as a value: a
---- binding in scope, else a global of the standard library.
+--- Returns the type of `name` at the request's token, its declaration, and whether it is used as a value. Looks up a
+--- binding in `scope` first, then a standard library global.
 local function head_of(request: Request, scope: {string: Scopes.Var}, name: string): Types.Type?, Types.Decl?, boolean
   local program = request.program
   local var = scope[name]
@@ -451,7 +456,7 @@ local function head_of(request: Request, scope: {string: Scopes.Var}, name: stri
   return nil, nil, false
 end
 
---- A receiver typed: its type where it has one, and the declaration its members are read from.
+--- A typed receiver: its type if it has one, and the declaration its members are read from.
 local record Typed
   type: Types.Type?
   decl: Types.Decl?
@@ -462,8 +467,8 @@ end
 local record Ground
   request: Request
   scope: {string: Scopes.Var}
-  --- The tokens of the text the receiver was parsed from, and what to add to a byte of it to find the byte in the text
-  --- that was checked, as written.
+  --- The tokens of the text the receiver was parsed from, and the offset to add to a byte in that text to find the
+  --- byte in the checked text as written.
   tokens: Lexer.Tokens
   delta: integer
 end
@@ -473,13 +478,13 @@ local function typed_of(t: Types.Type?): Typed
   return { type = t, decl = decl, value = value }
 end
 
---- `t` without its `nil`, where that leaves one type.
+--- Returns `t` without `nil` if that leaves one type, or `t` otherwise.
 local function stripped(t: Types.Type?): Types.Type?
   if t ~= nil and t.tag == "union" and #t.members == 1 then return t.members[1] end
   return t
 end
 
---- The first value a function of type `t` returns.
+--- Returns the first return type of a function of type `t`, or nil if `t` is not a function or returns no value.
 local function returned(t: Types.Type?): Types.Type?
   local fn = stripped(t)
   if fn == nil or fn.tag ~= "fn" then return nil end
@@ -490,8 +495,7 @@ local function returned(t: Types.Type?): Types.Type?
   return alt.tail
 end
 
---- The type the checker gave the expression `node` of the receiver, which the narrowing there has been applied to. nil
---- where it has none.
+--- Returns the type the checker gave receiver expression `node`, with narrowing applied, or nil if it has none.
 local function located(ground: Ground, node: Ast.Node): Types.Type?
   local from = Lexer.offset(ground.tokens, node.first) + ground.delta
   local to = Lexer.stop(ground.tokens, node.last) - 1 + ground.delta
@@ -525,7 +529,7 @@ local function located(ground: Ground, node: Ast.Node): Types.Type?
   return found
 end
 
---- The member `name` of `base`, typed.
+--- Returns the typed member `name` of `base`, or nil if not found.
 local function member_typed(request: Request, base: Typed, name: string): Typed?
   local t = stripped(base.type)
   if t ~= nil and t.tag == "map" then return typed_of(t.value) end
@@ -538,7 +542,8 @@ local function member_typed(request: Request, base: Typed, name: string): Typed?
   return typed_of(found)
 end
 
---- The expression `node`, typed: as the checker typed it where it did, else from what its parts are declared to be. nil where it is not known.
+--- Returns the typed expression `node`: as the checker typed it if available, or from the declared types of its parts
+--- otherwise. Returns nil if not known.
 local function typed_node(ground: Ground, node: Ast.Node): Typed?
   local known = located(ground, node)
   if known ~= nil then return typed_of(known) end
@@ -576,8 +581,8 @@ local function typed_node(ground: Ground, node: Ast.Node): Typed?
   return nil
 end
 
---- The prefix the docs spell a member of `decl` with: "" for a module's own record, the path under it for a nested one,
---- else the declaration's name; nil where the docs know no such owner.
+--- Returns the prefix used in docs for a member of `decl`: "" for a module's own record, the path under it for a
+--- nested declaration, or the declaration's name otherwise. Returns nil if the docs know no such owner.
 local function symbol_prefix(program: Declarations.Program, decl: Types.Decl): string?
   local owner = Report.owner_of(program, decl)
   if owner ~= nil then return owner.path .. "." end
@@ -587,7 +592,7 @@ local function symbol_prefix(program: Declarations.Program, decl: Types.Decl): s
   return home.path .. "."
 end
 
---- The docs of the members `members` of `decl`, by name, where `decl` is declared in another module than `own`.
+--- Returns the docs for `members` of `decl` by name if `decl` is declared in a module other than `own`.
 local function documented(request: Request, d: hover.Docs, decl: Types.Decl, members: {Member}): {string: Doc.Entry}
   local out: mut {string: Doc.Entry} = {}
   if decl.module == request.outcome.module or #members == 0 then return out end
@@ -608,13 +613,13 @@ local function documented(request: Request, d: hover.Docs, decl: Types.Decl, mem
   return out
 end
 
---- The markup of `entry`'s text, nil where it has none.
+--- Returns the markup of `entry`'s text, or nil if it has none.
 local function markup(entry: Doc.Entry?): protocol.MarkupContent?
   if entry == nil or entry.text == "" then return nil end
   return { kind = "markdown", value = link_text.untagged(entry.text) }
 end
 
---- The kind of item a member is.
+--- Returns the completion item kind for `member`.
 local function member_kind(member: Member): integer
   if member.called == true then return METHOD end
   local row = member.row
@@ -634,13 +639,14 @@ local function member_kind(member: Member): integer
   return FIELD
 end
 
---- The members of `decl` its module's rows give (the interfaces it lists too), of its value when `value`, else of an
---- instance of it; nil where the rows do not hold the type, or a type it lists ([`source.members`]). A listed interface is
---- the checker's: the declaration the `is` names, in this module or another and with type arguments or without, whose
---- rows are read in turn. A member's `type` is the checker's where the declaration holds a field of its name, which
---- tells a field whose type is an alias of a function from one that is not; its row's type stays as written, for the
---- `detail`. A member inherited through an interface listed with type arguments takes the checker's type with the
---- arguments put in ([`Declarations.inherited`]), for its kind and its `detail`, as the rows have the type parameter.
+--- Returns the members of `decl` from its module's rows (including its listed interfaces): those of its value if
+--- `value` is true, or those of an instance otherwise. Returns nil if the rows do not hold `decl` or a type it lists
+--- ([`source.members`]). Each listed interface is the checker's declaration named by `is`, in this module or another
+--- and with or without type arguments, whose rows are read in turn. A member's `type` comes from the checker if
+--- `decl` holds a field of that name, which distinguishes a field whose type is a function alias from other fields.
+--- Its row's type stays as written for `detail`. A member inherited through an interface listed with type arguments
+--- takes the checker's type with the arguments substituted ([`Declarations.inherited`]) for its kind and `detail`,
+--- because the rows hold the type parameter.
 local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth?: integer): {Member}?
   if (depth or 0) > 16 then return nil end
   local checker = request.checker
@@ -713,9 +719,9 @@ local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth
   return out
 end
 
---- The names of the parameters in `written`, a function type as written (`function(self: P, a: T, b?: U): R`), without the
---- first when the item is a call by `:` and it is `self`, or the item is `called`, a function that takes the value first by
---- any name; nil where `written` is no function type.
+--- Returns the parameter names in `written`, a function type as written (`function(self: P, a: T, b?: U): R`). Omits
+--- the first parameter if the item is a `:` call and that parameter is `self`, or if `called` is true (a function
+--- that takes the value first by any name). Returns nil if `written` is not a function type.
 local function written_params(written: string, colon: boolean, called: boolean): {string}?
   local list = written:match("^function[^%(]*(%b())")
   if list == nil then return nil end
@@ -742,8 +748,8 @@ local function written_params(written: string, colon: boolean, called: boolean):
   return names
 end
 
---- Whether the placeholder token `at` of `tokens` is the name a `function` statement declares (`function Point.ori`), where
---- a call is not written.
+--- Returns true if placeholder token `at` of `tokens` is the name declared by a `function` statement
+--- (`function Point.ori`), where a call is not written.
 local function declaring(tokens: Lexer.Tokens, at: integer): boolean
   local back = at - 1
   while back >= 2 and (Lexer.kind(tokens, back) == "." or Lexer.kind(tokens, back) == ":") and
@@ -753,12 +759,12 @@ local function declaring(tokens: Lexer.Tokens, at: integer): boolean
   return back >= 1 and Lexer.kind(tokens, back) == "keyword" and Lexer.text(tokens, back) == "function"
 end
 
---- `text` as it is written in a snippet, where `\`, `$` and `}` stand for themselves.
+--- Returns `text` escaped for a snippet, so `\`, `$` and `}` stand for themselves.
 local function escaped(text: string): string
   return (text:gsub("[\\$}]", "\\%0"))
 end
 
---- The text inserted for a call of `name` with a placeholder for each of `params`, as a snippet.
+--- Returns the snippet text for a call to `name` with a placeholder for each parameter in `params`.
 local function call_snippet(name: string, params: {string}): string
   if #params == 0 then return escaped(name) .. "($0)" end
   local parts: mut {string} = {}
@@ -767,10 +773,10 @@ local function call_snippet(name: string, params: {string}): string
   end
   return escaped(name) .. "(" .. table.concat(parts, ", ") .. ")"
 end
---- The names, in order, of the parameters written by the function `var` names: a `local function f(a: A, b: B)`, or a
---- function literal a `local` binds (`local f = function(a: A, b: B)`), in parentheses or not; nil where `var` names
---- neither. A function type does not carry them: types are shared by their digest, so the names of the first function
---- of a signature would stand for every other of it.
+--- Returns the parameter names, in order, written on the function that `var` names: a `local function f(a: A, b: B)`
+--- or a function literal bound by `local` (`local f = function(a: A, b: B)`), in parentheses or not. Returns nil if
+--- `var` names neither. A function type does not carry parameter names: types are shared by digest, so the first
+--- function's names would apply to every other function with that signature.
 local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   local node: Ast.Node = chunk
   local found: Ast.Fn? = nil
@@ -816,8 +822,9 @@ local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   return names
 end
 
---- The names to put in a call of a function of type `t` that is not written: one for each parameter, `written` (the names
---- the function's own declaration gives, from the first) where it has one, else `arg1`, `arg2`, ...
+--- Returns the parameter names to use in a call to a function of type `t` that is not written, or nil if `t` is not a
+--- function. Uses the name from `written` (the names the function's own declaration gives, from the first) if
+--- present, or `arg1`, `arg2`, ... otherwise.
 local function typed_params(t: Types.Type?, drop: boolean, written?: {string}): {string}?
   local fn = stripped(t)
   if fn == nil or fn.tag ~= "fn" then return nil end
@@ -833,8 +840,8 @@ local function typed_params(t: Types.Type?, drop: boolean, written?: {string}): 
   return names
 end
 
---- The members offered after a separator. `text` says that `decl` holds the functions of `string`, and `several` that the
---- receiver is a union of `decl` with other types ([`united`]).
+--- Appends to `out` the members offered after a separator. `text` means `decl` holds the functions of `string`, and
+--- `several` means the receiver is a union of `decl` with other types ([`united`]).
 local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, value: boolean, context: Context,
                             out: mut {protocol.CompletionItem}, edit: protocol.Range, text?: boolean, several?: boolean)
   local tally = request.checker.source.tally
@@ -843,7 +850,7 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   if members ~= nil then
     tally.member_rows = tally.member_rows + 1
   else
-    -- The functions of `string` are the checker's, and no module's rows hold them.
+    -- The `string` functions come from the checker, not from any module's rows.
     if text ~= true then tally.member_declarations = tally.member_declarations + 1 end
     members = members_of(request, decl, value)
   end
@@ -859,7 +866,7 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   end
   local wanted: mut {Member} = {}
   for _, member in ipairs(members) do
-    -- A `:` reads a method, and a `.` no function that a call by `:` alone reaches.
+    -- A `:` selects only methods. A `.` excludes functions that can only be called with `:`.
     if matches(member.name, context.prefix) and
         (if context.method then member.method else member.called ~= true end) and
         not (member.called == true and several == true) and
@@ -867,8 +874,8 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
       wanted[#wanted + 1] = member
     end
   end
-  -- The docs of the rows are the text's own: the docs database, the last build's, is no source for a member they hold.
-  -- A list that leaves the documentation to `completionItem/resolve` does not ask the docs database for it.
+  -- Row documentation comes from the current text, not from the last build's docs database. A list that leaves
+  -- documentation to `completionItem/resolve` does not query the docs database.
   local lazy = request.options.lazy and not from_rows
   local entries: {string: Doc.Entry} = {}
   if not from_rows and not lazy then entries = documented(request, d, decl, wanted) end
@@ -894,7 +901,7 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
       documentation = documentation, sortText = string.format("%02d%s", 99 - uses, member.name),
       textEdit = { range = edit, newText = member.name }, insertTextFormat = nil, data = nil }
     if lazy then item.data = request.data end
-    -- A function by `.` is called with all its parameters, a method by `:` without its `self`.
+    -- A function called with `.` takes all its parameters. A method called with `:` omits `self`.
     if request.call and ((kind == FUNCTION and not context.method) or (kind == METHOD and context.method)) then
       local params: {string}? = nil
       if row ~= nil then
@@ -915,8 +922,8 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   end
 end
 
---- The types nested in `decl` ([`Declarations.Program`]'s `entries`), by name, as items: a declaration or an alias, which a
---- type position after `decl.` names.
+--- Appends completion items to `out` for the types nested in `decl` (from [`Declarations.Program`]'s `entries`), by
+--- name. These are declarations or aliases that a type position after `decl.` can name.
 local function nested_items(request: Request, decl: Types.Decl, context: Context, out: mut {protocol.CompletionItem},
                             edit: protocol.Range)
   local found: mut {string: integer} = {}
@@ -952,7 +959,7 @@ local function nested_items(request: Request, decl: Types.Decl, context: Context
   end
 end
 
---- The kind of item the binding `var` is, typed `t`.
+--- Returns the completion item kind for the binding `var` with type `t`.
 local function var_kind(var: Scopes.Var, t: Types.Type?): integer
   local kind = var.kind
   if kind == "record" then return STRUCT end
@@ -966,13 +973,15 @@ local function var_kind(var: Scopes.Var, t: Types.Type?): integer
   return VARIABLE
 end
 
---- Whether a binding of `space` can be named where a type is written (`types`) or a value is.
+--- Returns true if a binding in `space` can appear in a type position (when `types` is true) or a value position
+--- (when `types` is false).
 local function fits(space: Scopes.Space, types: boolean): boolean
   if space == "both" then return true end
   return (space == "type") == types
 end
 
---- The names in scope, then the globals of the standard library, whose names start with the prefix typed.
+--- Appends completion items to `out` for names in `scope`, then standard library globals, that start with the typed
+--- prefix.
 local function name_items(request: Request, scope: {string: Scopes.Var}, types: boolean, context: Context,
                           out: mut {protocol.CompletionItem}, edit: protocol.Range)
   local checked = request.outcome.checked
@@ -989,8 +998,7 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
       if checked ~= nil then t = checked.vars[var.id] end
       local detail: string = var.kind
       if t ~= nil then detail = Types.display(t) end
-      -- The nearer the scope, the earlier.
-      -- Ordered by how near the scope is, then by how often the text uses it (its declaration is no use), then by name.
+      -- Ordered by nearest scope first, then by use count in the text (excluding the declaration), then by name.
       local used = math.min(math.max((request.uses.names[name] or 0) - 1, 0), 99)
       local kind = var_kind(var, t)
       local item: protocol.CompletionItem = { label = name, kind = kind, detail = detail, documentation = nil,
@@ -1008,7 +1016,7 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
   end
   local globals: mut {string} = {}
   if types then
-    -- `Ordered`, `Numeric`, `Key` and `Some` are bounds, written after `is`, and the type of no value.
+    -- `Ordered`, `Numeric`, `Key` and `Some` are bounds written after `is`, not the type of any value.
     for name in pairs(Scopes.primitives) do
       if Scopes.bounds[name] ~= true then
         globals[#globals + 1] = name
@@ -1056,7 +1064,8 @@ local function name_items(request: Request, scope: {string: Scopes.Var}, types: 
   end
 end
 
---- The modules a `require` can name, whose names start with the prefix typed: the working database's and the docs'.
+--- Appends completion items to `out` for modules that `require` can name and that start with the typed prefix, from
+--- both the working database and the docs database.
 local function module_items(checker: check.Checker, d: hover.Docs, uses: Uses, context: Context,
                             out: mut {protocol.CompletionItem}, edit: protocol.Range)
   local names: mut {string: boolean} = {}
@@ -1075,7 +1084,7 @@ local function module_items(checker: check.Checker, d: hover.Docs, uses: Uses, c
     if matches(name, context.prefix) then sorted[#sorted + 1] = name end
   end
   table.sort(sorted)
-  -- The modules the text requires already come first.
+  -- Modules already required in the text come first.
   for _, name in ipairs(sorted) do
     local used = math.min(uses.modules[name] or 0, 99)
     local order = string.format("%02d%s", 99 - used, name)
@@ -1084,15 +1093,16 @@ local function module_items(checker: check.Checker, d: hover.Docs, uses: Uses, c
   end
 end
 
---- The part of a module name typed, if the text before the cursor on its line ends inside the string of a `require(`.
+--- Returns the typed part of a module name if `before` ends inside a `require(` string, or nil otherwise.
 local function required(before: string): string?
   local quote, wanted = before:match("require%s*%(?%s*([\"'])([%w_%.%-]*)$")
   if quote == nil then return nil end
   return wanted
 end
 
---- The receiver of the separator at token `sep` of `tokens`, which are of `text`, parsed by itself: the node, the tokens it
---- is of and what to add to a byte of them to find it in `text`. nil where no receiver ends there.
+--- Parses the receiver of the separator at token `sep` in `tokens` (from `text`) by itself. Returns the node, its
+--- tokens and the offset to add to map byte offsets in those tokens into `text`. Returns nil if no receiver ends
+--- there.
 local function receiver_at(document: check.Document, text: string, tokens: Lexer.Tokens, sep: integer, types: boolean):
     Ast.Exp?, Lexer.Tokens?, integer
   local first = receiver_start(tokens, sep - 1, types)
@@ -1112,11 +1122,11 @@ local function receiver_at(document: check.Document, text: string, tokens: Lexer
   return nil, nil, 0
 end
 
---- The text that is checked in place of the document's `spliced` text, which has a placeholder in the word being typed: it
---- and the bytes added before the cursor. A text that does not parse is checked as far as the parser recovers it
---- ([`check.probe`]), but of a receiver typed on a line of its own (`p.`, no statement) it recovers no expression, so that is
---- made the value of a statement ([`HEAD`]). `tokens` are the tokens of `spliced`, `at` the placeholder's, `sep` the kind of
---- the token before it and `node` the node it is in.
+--- Returns the text to check in place of `spliced` (which has a placeholder for the word being typed) and the number
+--- of bytes inserted before the cursor. [`check.probe`] checks text that does not parse as far as the parser recovers
+--- it, but a receiver alone on a line (`p.`, not a statement) recovers no expression, so this wraps it as the value
+--- of a statement ([`HEAD`]). `tokens` are the tokens of `spliced`, `at` is the placeholder token, `sep` is the kind
+--- of the token before it, and `node` is the node containing it.
 local function probe_text(spliced: string, tokens: Lexer.Tokens, at: integer, sep: Lexer.Kind,
                           node: Ast.Node): string, integer
   if node.kind ~= "Error" or (sep ~= "." and sep ~= ":") then return spliced, 0 end
@@ -1126,9 +1136,9 @@ local function probe_text(spliced: string, tokens: Lexer.Tokens, at: integer, se
   return spliced:sub(1, from - 1) .. HEAD .. spliced:sub(from), #HEAD
 end
 
---- What was left out of the completion item `label` that [`completion.at`] gave at the place `data` names of `document`, which
---- the editor now asks for: its detail and documentation as the docs database has them. Nothing where the place has no such
---- item any more.
+--- Returns the detail and documentation from the docs database omitted from the completion item `label` that
+--- [`completion.at`] returned at the position in `data` for `document`. Returns an item with nil detail and
+--- documentation if no matching item exists at that position.
 function completion.resolve(checker: check.Checker, d: hover.Docs, document: check.Document, label: string,
                             data: protocol.ResolveData, encoding: string, given: completion.Options):
     protocol.ResolvedItem
@@ -1147,8 +1157,8 @@ function completion.resolve(checker: check.Checker, d: hover.Docs, document: che
   return { label = label, detail = nil, documentation = nil }
 end
 
---- The completions at `where` of `document`, whose characters count in `encoding`'s units: nil where nothing is open there.
---- An empty list is a place where nothing can be typed, or nothing is known.
+--- Returns the completions at `where` in `document`, with character offsets in `encoding` units. Returns nil if
+--- `document` has no line at `where`. An empty list means nothing can be typed or nothing is known at that position.
 function completion.at(checker: check.Checker, d: hover.Docs, document: check.Document, where: protocol.Position,
                        encoding: string, given?: completion.Options): protocol.CompletionList?
   local options: completion.Options = given or { uri = document.uri, snippets = false, lazy = false, only = nil }
@@ -1159,11 +1169,11 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
   local byte = lines.byte_of(line, where.character, encoding)
   local before = line:sub(1, byte - 1)
   local out: mut {protocol.CompletionItem} = {}
-  -- The byte of the text the cursor is before.
+  -- The byte offset in the text that the cursor sits before.
   local cursor = start + byte - 1
   local prefix = before:match("[%a_][%w_]*$") or ""
-  -- The text with the word being typed replaced by a name, as the parser recovers a tree of it. The rest of a word the
-  -- cursor is inside of goes with it. It is lexed once, for the place of the cursor and for the tree.
+  -- Replaces the word being typed (including any suffix after the cursor) with a placeholder name so the parser
+  -- recovers a tree. Lexes once for both the cursor position and the tree.
   local rest = line:sub(byte):match("^[%w_]*") or ""
   local spliced = document.text:sub(1, cursor - 1 - #prefix) .. PLACEHOLDER .. document.text:sub(cursor + #rest)
   local dialect: Ast.Dialect = "tl"
@@ -1182,7 +1192,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
   elseif state == "quoted" then
     return { isIncomplete = false, items = out }
   end
-  -- A call is not written where the name is followed by one.
+  -- Do not insert a call snippet if a call already follows the name.
   local continues = line:sub(byte + #rest):match("^%s*%(") ~= nil
   local edit = protocol.range(lines.position(split, start + context.start - 1, encoding),
     lines.position(split, start + byte - 1, encoding))
@@ -1194,11 +1204,11 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
   local placed = Lexer.text(tokens, at) == PLACEHOLDER and Lexer.offset(tokens, at) == cursor - #prefix
   local node: Ast.Node = chunk
   local sep: Lexer.Kind = "$EOF$"
-  -- The word goes on from a number (`12`), which no name can.
+  -- The word continues a number (`12`), which cannot form a name.
   if not placed then return { isIncomplete = false, items = out } end
   node = innermost(chunk, at)
   if at > 1 then sep = Lexer.kind(tokens, at - 1) end
-  -- The reading, the text it is of, and the bytes that text has before the cursor which the document has not.
+  -- The checker reading, the text it checked, and the number of bytes inserted before the cursor.
   local reading, read, shift = check.read(checker, document), document.text, 0
   local place = cursor - 1
   if reading == nil then
@@ -1235,7 +1245,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
           member_items(request, d, typed.decl, typed.value, context, out, edit, false, united(typed.type))
         end
       end
-      -- A string, and a value of an enum (a string with a name), have the functions of `string` as methods.
+      -- Strings and enum values (named strings) have the `string` functions as methods.
       if typed ~= nil and not context.types then
         local held = stripped(typed.type)
         local text = held ~= nil and held.tag == "string"

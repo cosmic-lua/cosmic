@@ -1,19 +1,17 @@
---- The logger cosmic's own verbs write through, whose complaints carry
---- "cosmic", and the summary a verb ends a run with. A verb's stdout is
---- its result; stderr says what went wrong, and how a run that passed
---- went.
+--- The logger cosmic's own verbs write through, whose error messages carry "cosmic", and the summary a verb ends a
+--- run with. A verb's stdout is its result. Its stderr reports what went wrong and how a passing run went.
 
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local TerminalText = require("cosmic.terminal_text")
 
---- The lines `log:say` was given while they are held ([`logger.hold`]), or nil where they are written.
+--- The lines `log:say` received while held ([`logger.hold`]), or nil when they are written.
 local record Holding
   mut lines?: mut {string}
 end
 
---- Why the first write to stdout that did not go was lost ([`logger.out`]), or nil where every one went.
+--- The error from the first failed write to stdout ([`logger.out`]), or nil if every write succeeded.
 local record Losing
   mut why?: string
 end
@@ -21,9 +19,9 @@ end
 local holding: Holding = {}
 local losing: Losing = {}
 
---- What [`logger.hold`] returns: the hold ends as a `<close>` local of it does.
+--- The value returned by [`logger.hold`]. The hold ends when its `<close>` local closes.
 local class Held
-  --- Ends the hold and writes the lines held to stderr; nothing where it has ended.
+  --- Ends the hold and writes the held lines to stderr. Does nothing if the hold has already ended.
   function release(self)
     local lines = holding.lines
     holding.lines = nil
@@ -38,12 +36,12 @@ local class Held
 end
 
 local record logger
-  --- The logger, whose complaints carry "cosmic", with what a terminal would act on in them escaped
-  --- ([`TerminalText.lines`]): a complaint repeats what a file or its name said. `say` writes a line as it is, since a
-  --- verb's stdout may be data; a caller whose line repeats hostile text escapes it first.
+  --- The logger, whose complaints carry "cosmic" and escape anything a terminal would act on
+  --- ([`TerminalText.lines`]), because a complaint repeats what a file or its name says. `say` writes a line as given
+  --- because a verb's stdout may be data. A caller whose line repeats hostile text escapes it first.
   mut log: Log.Logger
-  --- The stream `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
-  --- another program reads (`cosmic test --list`), which it then writes itself.
+  --- The stream `log:say` writes to. Defaults to stdout, unless the verb sets it to stderr because stdout carries
+  --- data for another program (`cosmic test --list`) that the verb writes itself.
   mut said_to: Fs.File
   type Held = Held
   out: function(text: string): boolean, string
@@ -55,7 +53,8 @@ end
 
 logger.said_to = Fs.stdout
 
---- Writes `text` to stdout, and keeps why the bytes did not all go, for [`logger.verdict`] to say.
+--- Writes `text` to stdout. If the write fails, records the error for [`logger.verdict`] and returns the failure;
+--- otherwise returns nil.
 local function written(text: string): Failure?
   local wrote, why = Fs.stdout:write(text)
   if wrote then return nil end
@@ -63,17 +62,19 @@ local function written(text: string): Failure?
   return why
 end
 
---- Writes `text` to stdout, as given. False and why where the bytes did not all go, which [`logger.verdict`] says of
---- the run too, so a caller with nothing to stop may ignore it.
+--- Writes `text` to stdout as given. Returns true and "" on success, or false and an error message if the write
+--- fails. [`logger.verdict`] also reports a failed write for the run, so a caller with nothing to stop may ignore the
+--- return value.
 function logger.out(text: string): boolean, string
   local why = written(text)
   if why == nil then return true, "" end
   return false, tostring(why)
 end
 
---- The exit code of a run of `verb` that ended with `code`: 5 and a complaint where it would pass, but a write to
---- stdout was lost, since a result cut by a full disk or a closed pipe is no whole one. A run that did not pass keeps
---- its own code, and the loss is said beside it, unless the code is 5: that run has said what it could not do.
+--- Returns the exit code for a run of `verb` that ended with `code`. Logs a complaint and returns 5 if a write to
+--- stdout was lost and the run would pass, because a result cut by a full disk or a closed pipe is incomplete. A run
+--- that did not pass keeps its own `code`, and a lost write is logged beside it, except when `code` is 5: that run
+--- has already reported what it could not do.
 function logger.verdict(verb: string, code: integer): integer
   local why = losing.why
   losing.why = nil
@@ -82,7 +83,8 @@ function logger.verdict(verb: string, code: integer): integer
   return if code == 0 then 5 else code end
 end
 
---- `line` where the logger says: stdout, or stderr, where a lost line is no lost result.
+--- Writes `line` to [`logger.said_to`] (stdout or stderr). A failed write to stderr is not recorded as a lost result.
+--- Returns nil on success, or the failure.
 local function put(line: string): Failure?
   if logger.said_to == Fs.stdout then return written(line .. "\n") end
   local wrote, why = logger.said_to:write(line .. "\n")
@@ -108,15 +110,15 @@ logger.log = {
   end,
 }
 
---- Holds what `log:say` writes until the `<close>` local of the result ends, which writes it to stderr: a run that
---- fails, or is ended by an error, says all it would have. [`logger.settle`] drops it. A caller about to end the
---- process, which closes no local, calls `release` first.
+--- Holds lines written with `log:say` until the returned `<close>` local closes, then writes them to stderr. This
+--- ensures a run that fails or raises an error still prints everything it logged. [`logger.settle`] discards the held
+--- lines. Ending the process does not close locals, so a caller about to exit calls `release` first.
 function logger.hold(): Held
   holding.lines = {}
   return {}
 end
 
---- Writes `line` where the logger says, in place of every line held.
+--- Writes `line` to the logger's output, replacing all held lines.
 function logger.settle(line: string): boolean, string
   local why = put(line)
   if why ~= nil then return false, tostring(why) end
@@ -124,9 +126,9 @@ function logger.settle(line: string): boolean, string
   return true, ""
 end
 
---- `verb: detail` on stderr: how a run went, its counts and how long it
---- took (`fix: 3 Teal files, 0 fixed, 12 ms`), or why it found nothing.
---- False and why when the write fails, as [`Log.Logger.say`] returns.
+--- Writes `verb: detail` to stderr to report how a run went, its counts and duration
+--- (`fix: 3 Teal files, 0 fixed, 12 ms`), or why it found nothing. Returns true and "" on success, or false and an
+--- error message if the write fails.
 function logger.summary(verb: string, detail: string): boolean, string
   local wrote, why = Fs.stderr:write(verb .. ": " .. TerminalText.lines(detail) .. "\n")
   if not wrote then return false, tostring(why) end

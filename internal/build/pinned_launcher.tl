@@ -1,13 +1,15 @@
---- The launcher `cosmic release launcher` writes into a project that is
---- built with a pinned cosmic release: a POSIX shell script the project
---- keeps as its own bin/cosmic. It reads the pin beside it (`<name>.pin`,
---- the three lines `cosmic release pin` writes), fetches that release
---- once, checks it against the pin's sha256 and caches it by that digest,
---- then runs it with the arguments given. It is the part of
---- [`bin/cosmic-bootstrap`] a project needs: nothing downloaded runs
---- before its digest is the pin's, the cache is the one that script and
---- `cosmic release get --cache` fill, and `COSMIC_TOOL` names another cosmic
---- to run in place of the pin's, as `COSMIC_BOOTSTRAP` does there.
+--- The launcher `cosmic release launcher` writes into a project built with a pinned cosmic release: a POSIX shell
+--- script the project keeps as its own bin/cosmic.
+---
+--- The script reads the pin beside it (`<name>.pin`, the three lines `cosmic release pin` writes), fetches that
+--- release once, checks its sha256 against the pin, caches it by that digest, and runs it with the given arguments.
+---
+--- It provides the part of [`bin/cosmic-bootstrap`] that a project needs:
+---
+--- - Nothing downloaded runs before its digest matches the pin.
+--- - It shares the cache filled by [`bin/cosmic-bootstrap`] and `cosmic release get --cache`.
+--- - `COSMIC_TOOL` names another cosmic to run instead of the pinned release, like `COSMIC_BOOTSTRAP` does in
+---   [`bin/cosmic-bootstrap`].
 
 local record pinned_launcher
 end
@@ -208,11 +210,9 @@ fi
 exec "$cached" "$@"
 ]]
 
---- The launcher to write at a file named `name`, which reads the pin
---- `<name>.pin` beside it; or nil and why `name` will not do. The name
---- is written into the script as it is, so it is held to letters, digits,
---- `.`, `_` and `-`, the first no `-`: nothing a shell reads as more
---- than a word.
+--- Returns the launcher script for a file named `name`, which reads the pin `<name>.pin` beside it. Returns nil and
+--- an error message if `name` is not allowed. Because `name` is written into the script as is, it may contain only
+--- letters, digits, `.`, `_`, and `-`, and must not start with `-`, so a shell reads it as a single word.
 function pinned_launcher.script(name: string): string?, string
   if name:find("^[%w._][%w._-]*$") == nil or name == "." or name == ".." then
     return nil, "a launcher is named with letters, digits, '.', '_' and '-', not " .. name

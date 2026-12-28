@@ -11,7 +11,7 @@ local record NetstackFixture
     b: Netstack.Stack
   end
 
-  --- What [`held`] takes: the fields of [`Netstack.Options`] but its `output`.
+  --- Options for [`held`]: all fields of [`Netstack.Options`] except `output`.
   record HeldOptions
     addresses: {string}
     seed?: integer
@@ -26,7 +26,7 @@ local record NetstackFixture
   end
 end
 
---- What a stack sent and nobody took yet.
+--- Packets sent by a stack that have not been taken yet.
 local record Queue
   mut packets: mut {string}
 end
@@ -34,14 +34,14 @@ end
 --- The queue of each stack that [`held`] made.
 local queues: mut {Netstack.Stack: Queue} = setmetatable({}, { __mode = "k" })
 
---- The [`Netstack.Options.output`] that gives `take` each packet whole.
+--- Returns a [`Netstack.Options.output`] callback that passes each complete packet to `take`.
 function NetstackFixture.whole(take: function(packet: string)): function(string, string, integer, integer)
   return function(head: string, rest: string, first: integer, last: integer)
     take(head .. rest:sub(first, last))
   end
 end
 
---- A new stack whose packets wait for [`sent`].
+--- Returns a new stack whose outgoing packets are queued for [`sent`].
 function NetstackFixture.held(o: NetstackFixture.HeldOptions): Netstack.Stack
   local queue: Queue = { packets = {} }
   local stack = assert(Netstack.new({
@@ -55,7 +55,7 @@ function NetstackFixture.held(o: NetstackFixture.HeldOptions): Netstack.Stack
   return stack
 end
 
---- The packets `stack`, which [`held`] made, sent since the last call, oldest first.
+--- Returns the packets sent by `stack` (created by [`held`]) since the last call, oldest first.
 function NetstackFixture.sent(stack: Netstack.Stack): {string}
   local queue = queues[stack]!
   local packets = queue.packets
@@ -63,7 +63,7 @@ function NetstackFixture.sent(stack: Netstack.Stack): {string}
   return packets
 end
 
---- Two new stacks joined back to back.
+--- Returns two new stacks connected back to back.
 function NetstackFixture.pair(): NetstackFixture.Pair
   local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
   local made_a = assert(Netstack.new({

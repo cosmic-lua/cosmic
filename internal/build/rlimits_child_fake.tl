@@ -1,14 +1,14 @@
---- The fake of core/rlimits_child_test.tl, run as a [`cosmic.fake`] main. Its first argument
---- names the case and the rest are that case's words.
+--- Test fake for core/rlimits_child_test.tl, run as a [`cosmic.fake`] entry point. The first argument selects the
+--- case, and the remaining arguments are passed to it.
 
 local Steps = require("cosmic.fake.steps")
 
---- Each case, handed the words past its name.
+--- Case handlers, each called with the arguments after the case name.
 local cases: {string:function({string}): integer} = {
   print = function(words: {string}): integer
     return Steps.print(table.concat(words, " ")) or 0
   end,
-  -- Each limit named, a line each.
+  -- Reports each named limit, one per line.
   rlimit = function(names: {string}): integer
     for _, name in ipairs(names) do
       local stopped = Steps.rlimit(name)

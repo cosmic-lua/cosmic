@@ -1,6 +1,6 @@
---- Steps of the tree's own fakes that only cosmic's tests use, kept out of the public [`cosmic.fake.steps`]: each
---- reads or does what a test of the tree's own sandbox checks from inside a child, and ends as a step of
---- [`cosmic.fake.steps`] does.
+--- Fake steps used only by cosmic's tests, kept out of the public [`cosmic.fake.steps`]. Each step reads or performs
+--- what a test of the tree's own sandbox checks from inside a child, and ends as a step of [`cosmic.fake.steps`]
+--- does.
 
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
@@ -10,7 +10,7 @@ local sys = require("cosmic.sys")
 local record steps_fixture
 end
 
---- The line of /proc/self/status that field `name` starts, to stdout.
+--- Prints the line of /proc/self/status that starts with field `name` to stdout.
 function steps_fixture.status_field(name: string): integer?
   local status, trouble = Fs.read("/proc/self/status")
   if status == nil then return Steps.fail("/proc/self/status", tostring(trouble)) end
@@ -20,11 +20,11 @@ function steps_fixture.status_field(name: string): integer?
   return Steps.fail("status-field", "no " .. name)
 end
 
---- `sockets <n>`, the descriptors 3 to 1023 open on a socket, to stdout.
+--- Prints `sockets <n>` to stdout, counting descriptors 3 to 1023 that are open on a socket.
 function steps_fixture.sockets_open(): integer?
   local count = 0
   for fd = 3, 1023 do
-    -- fstat raises for the retained artifact descriptor, which is no socket.
+    -- fstat raises for the retained artifact descriptor, which is not a socket.
     local ok, stat = pcall(function(): sys.Stat?
       local got, _ = sys.fstat(fd)
       return got

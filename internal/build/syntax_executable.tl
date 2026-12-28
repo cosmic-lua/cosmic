@@ -1,27 +1,30 @@
---- Which lines of a module's own source could ever run: the denominator of a coverage percentage. It reads the
---- syntax tree, which tells a statement from a blank line, a comment or a bare `end`, where a scan of the text cannot.
---- A parse writes its result ([`internal.build.syntax_derivation`]), and coverage reads it ([`internal.build.coverage.syntax_lines`]).
+--- Finds the lines of a module's source that can run, used as the denominator of a coverage percentage. It reads the
+--- syntax tree to tell a statement from a blank line, a comment or a bare `end`, which a text scan cannot do. A parse
+--- writes the result ([`internal.build.syntax_derivation`]), and coverage reads it
+--- ([`internal.build.coverage.syntax_lines`]).
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("lang.syntax_node")
 local type Scopes = require("lang.scopes")
 
 local record Executable
-  --- The set of executable lines of `chunk`: the line each statement of a block starts on, at any depth (a block
-  --- inside a function, an `if` or a loop counts, not only the chunk's own), except a type declaration the code
-  --- generator writes no Lua for. `scoped` is the scopes of `chunk` ([`Node.scope`]), which say what reads a name.
+  --- Returns the set of executable lines in `chunk`. This includes the start line of each statement in any block at
+  --- any depth (including blocks inside functions, `if` statements and loops, not only the chunk's own block), except
+  --- type declarations that the code generator writes no Lua for. `scoped` is the scopes of `chunk` ([`Node.scope`]),
+  --- which say what reads a name.
   of_chunk: function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {integer: boolean}
 
-  --- [`Executable.of_chunk`] of `source`, a file named `name`; nil and why where the source does not parse.
+  --- Returns [`Executable.of_chunk`] for `source` from a file named `name`. Returns nil and an error message if
+  --- `source` does not parse.
   of_source: function(source: string, name: string): {integer: boolean}?, string
 
-  --- `lines` as the `executable` table holds them: ascending, joined by single spaces.
+  --- Returns `lines` formatted for the `executable` table: sorted in ascending order and joined by single spaces.
   joined: function(lines: {integer: boolean}): string
 end
 
---- Whether [`lang.codegen`] writes Lua for `stat`: a class always, a record, an integer enum and a `local type` import
---- where the program reads or assigns the name as a value, an alias, an interface and an enum of strings never. The
---- generator is not asked, since every parse would then be keyed by its code.
+--- Returns true if [`lang.codegen`] writes Lua for `stat`. A class always does; an alias, an interface and a string
+--- enum never do. A record, an integer enum and a `local type` import do only if the program reads or assigns the
+--- name as a value. The generator is not called directly, because every parse would then be keyed by its code.
 local function writes_lua(stat: Ast.Stat, scoped: Scopes.Scoped): boolean
   if stat.kind == "Alias" or stat.kind == "Interface" then return false end
   if (stat.kind == "Enum") and stat.numeric ~= true then return false end

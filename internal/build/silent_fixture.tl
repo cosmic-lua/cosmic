@@ -1,5 +1,4 @@
---- A TCP address that does not answer a connect, for the tests of what
---- waits for one.
+--- A TCP address that does not answer a connection attempt, for tests of code that waits for a connection.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
@@ -16,10 +15,9 @@ function silent_fixture.close_all(held: {function()})
   end
 end
 
---- A listener at 127.0.0.1 whose backlog is full, no one accepting, so
---- that a connection to it gets no reply, as Linux leaves one; `held`
---- gets the closers of what it opened. Skips where the kernel resets
---- such a connection instead (macOS).
+--- Opens a listener on 127.0.0.1 with a full backlog and no acceptor, so a new connection gets no reply (Linux
+--- behavior), and returns its address. Appends the closers for opened sockets to `held`. Skips the test on kernels
+--- that reset such a connection instead (macOS).
 function silent_fixture.silent_or_skip(held: mut {function()}): Net.Address
   if assert(sys.uname()).sysname ~= "Linux" then
     Test.skip("only Linux leaves a connection past a full backlog unanswered")

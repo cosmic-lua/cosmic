@@ -1,6 +1,7 @@
---- Nodes written by hand, for tests of what reads a record's structure (the form and query binders of cosmic.web): the binders take the
---- node a record's spec describes, and a test of one that no declared record has the shape of draws its own. A node
---- checks nothing; [`ShapeNodes.loose`] pairs one with a check that admits any table, so a binder's tree is only bound.
+--- Hand-written nodes for tests of code that reads a record's structure (the form and query binders of cosmic.web).
+--- The binders take the node a record's spec describes, so a test needing a shape that no declared record has can
+--- build its own. A node checks nothing. [`ShapeNodes.loose`] pairs a node with a check that accepts any table, so a
+--- binder's tree is only bound.
 local Shape = require("cosmic.shape")
 
 local record ShapeNodes
@@ -14,7 +15,7 @@ local record ShapeNodes
   one_of: function(...: string | number | boolean): Shape.Node
   record: function(fields: {string: Shape.Node}): Shape.Node
   strict_record: function(fields: {string: Shape.Node}): Shape.Node
-  --- `node` as a spec of a table of untrusted values: it describes `node` and admits any table.
+  --- Returns a spec for a table of untrusted values that describes `node` and accepts any table.
   loose: function(node: Shape.Node): Shape.Spec<{string: any}>
 end
 

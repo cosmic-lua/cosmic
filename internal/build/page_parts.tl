@@ -1,10 +1,11 @@
---- The database of a program in parts, for a page of the web that starts the program before all of it has come
+--- Splits a program's database into parts so a web page can start the program before all parts have arrived
 --- (`cosmic pack --page`, `PartedBytes` in core/wasm/host.mjs).
 ---
---- What a start reads leads: the schema, the index of the modules, and the bytecode of the main module and of each that it
---- requires as it loads. The modules that a function requires later follow, nearest first, and then all the rest. The order is
---- of the pages of SQLite, and which page holds what comes from SQLite too (`dbstat`), so the program never runs for it. A
---- wrong guess costs a page time and nothing else, since a part that has not come is loaded when a page of it is read.
+--- Data read at startup comes first: the schema, the module index, the bytecode of the main module, and the bytecode
+--- of every module it requires while loading. Modules required later inside functions follow, nearest first, and then
+--- everything else. Ordering operates on SQLite pages, and SQLite's `dbstat` identifies which page holds what, so the
+--- program does not need to run to compute the layout. A wrong guess costs only time, because any missing part is
+--- fetched when one of its pages is read.
 
 local Array = require("cosmic.array")
 local Defer = require("cosmic.defer")
@@ -15,25 +16,26 @@ local Sqlite = require("cosmic.sqlite")
 
 local record PageParts
   record Laid
-    --- The files by name: `index.json`, and the parts `0.wasm` and on, named so because web hosts compress a file of that type.
+    --- The files by name: `index.json` and the parts `0.wasm` onward. They are named that way because web hosts
+    --- compress files of that type.
     files: {string:string}
-    --- How many parts there are, and how many of them a start waits for.
+    --- The total number of parts, and the number of parts a start waits for.
     parts: integer
     start: integer
   end
 end
 
---- The bytes of one page, as cosmic writes its databases, and how many pages make a part.
+--- The size of one page in bytes, as cosmic writes its databases, and the number of pages per part.
 local PAGE <const>, PER <const> = 4096, 64
 
---- The least of a row that lies on its leaf where the rest overflows, and what one page of that rest holds: the file
---- format of SQLite, for pages of 4096 bytes.
+--- The minimum bytes of a row that stay on its leaf page when the rest overflows, and the bytes one overflow page
+--- holds. Both are from the SQLite file format for 4096-byte pages.
 local LEAST_LOCAL <const>, OVERFLOW <const> = 489, 4092
 
---- More than the lengths and types before the first column of a row take.
+--- More than the size of the lengths and types before the first column of a row.
 local ROW_HEAD <const> = 64
 
---- What the checker reads of the library, whole, where a start loads it.
+--- What the checker reads in full from the library when a start loads it.
 local CHECKER <const>: {string:boolean} = { decls = true, public_modules = true }
 
 --- A module: the pages that hold its bytecode, and what it requires as it loads and later.
@@ -43,8 +45,8 @@ local record Held
   later: mut {string}
 end
 
---- The modules that `source` requires where it loads: in a line with no indent, or in the one that ends its `=`, but for a
---- `local type`, which Teal erases. A name too many costs a start some pages.
+--- Returns the modules that `source` requires when it loads: on a line with no indent, or on the line that ends its
+--- `=`, except `local type`, which Teal erases. An extra name costs a start some pages.
 local function loads(source: string): {string:boolean}
   local out: mut {string:boolean} = {}
   local open = false
@@ -73,7 +75,7 @@ end
 
 local function read(db: Sqlite.Handle): Read
   local head, checker: mut {integer}, mut {integer} = { 0 }, {}
-  -- The leaves of `modules`, in the order of its rows, and what overflows of each row, by its place.
+  -- The leaf pages of `modules` in row order, and the overflow pages of each row by its path.
   local leaves: mut {{page: integer, path: string, rows: integer}} = {}
   local more: mut {string: mut {integer}} = {}
   for _, row in ipairs(db:rows("SELECT name, path, pageno - 1, pagetype, ncell FROM dbstat ORDER BY name, path")!) do
@@ -124,7 +126,8 @@ local function read(db: Sqlite.Handle): Read
   return { head = head, checker = checker, modules = modules, main = main:as_text(1) or "" }
 end
 
---- Lays `database` out, with the modules `named` beside its main one in what a start waits for, or nil and why not.
+--- Lays out `database`, placing the modules in `named` beside its main module in the parts a start waits for. Returns
+--- nil and an error message if it fails.
 function PageParts.lay(database: string, named: {string}): PageParts.Laid?, string
   if #database % PAGE ~= 0 or #database < PAGE or string.unpack(">I2", database, 17) ~= PAGE then
     return nil, "its database does not use 4096-byte pages"
@@ -138,7 +141,7 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
   if db == nil then return nil, tostring(unopened) end
   local _ <close> = db
   local known = read(db)
-  -- The pages in their new order, by the numbers they have in the file, and the modules placed.
+  -- The pages in their new order by their file page numbers, and the modules already placed.
   local first: mut {integer} = {}
   local placed: mut {integer:boolean} = {}
   local seen: mut {string:boolean} = {}
@@ -150,7 +153,7 @@ function PageParts.lay(database: string, named: {string}): PageParts.Laid?, stri
       end
     end
   end
-  -- Places the modules `names` with all that they load, and gives those that they may require later.
+  -- Places the modules in `names` along with everything they load, and returns the modules they may require later.
   local function place_all(names: {string}): {string}
     local later: mut {string} = {}
     local stack: mut {string} = {}

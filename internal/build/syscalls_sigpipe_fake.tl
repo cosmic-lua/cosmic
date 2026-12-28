@@ -5,7 +5,7 @@ local Steps = require("cosmic.fake.steps")
 
 local int = Steps.int
 
---- Each case, handed the words past its name.
+--- Cases by name. Each receives the arguments after its name.
 local cases: {string:function({string}): integer} = {
   ["write-fd"] = function(words: {string}): integer
     return Steps.write_fd(int(words[1]!), words[2]!) or 0

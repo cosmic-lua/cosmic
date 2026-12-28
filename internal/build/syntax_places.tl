@@ -1,12 +1,12 @@
---- Where a source declares the types and the members of types that another module can name, read off its syntax tree: the
---- rows of `places` ([`internal.build.work`]), which `cosmic lsp`'s go to definition looks a declaration up in
---- ([`internal.build.lsp.source`]'s `places`) in place of reading the module again, and which it reads off the text of an open
---- document that differs from the staged file ([`internal.build.lsp.definition`]).
+--- Finds where a source file declares types and type members that another module can name, reading them from the
+--- syntax tree. This produces the `places` rows ([`internal.build.work`]) that `cosmic lsp` go-to-definition queries
+--- ([`internal.build.lsp.source`]'s `places`) instead of re-reading the module, and also reads from an open
+--- document's text when it differs from the staged file ([`internal.build.lsp.definition`]).
 ---
---- A symbol is the dotted path from the top of the module: a type `R`, one nested in it `R.Inner`, a field or method `R.f`, an
---- enum's value `Color.red`, and a `function R.f` statement, which adds to the type `R` outside its declaration. A type
---- declared in a `do` block of the module has the path from that block. Declared members come before the `function` statements, so that the first of
---- a symbol's places is the one a declaration gives and not an addition to it.
+--- A symbol is the dotted path from the top of the module: a type `R`, a nested type `R.Inner`, a field or method
+--- `R.f`, an enum value `Color.red`, or a `function R.f` statement that adds to `R` outside its declaration. A type
+--- declared in a `do` block of the module uses the path from that block. Declared members come before `function`
+--- statements, so the first place for a symbol is its declaration rather than an addition to it.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("lang.syntax_node")
@@ -21,8 +21,8 @@ local record Places
     "value"
   end
 
-  --- One declaration: its dotted `symbol`, and its name's token in the chunk, at `line` and `column` (1-based, a column
-  --- counts bytes, as [`lang.lexer`] does) and `length` bytes long.
+  --- A declaration: its dotted `symbol`, and its name token in the chunk at 1-based `line` and byte `column`
+  --- (matching [`lang.lexer`]), `length` bytes long.
   record Found
     symbol: string
     kind: Form
@@ -30,27 +30,29 @@ local record Places
     line: integer
     column: integer
     length: integer
-    --- Whether the name's protocol character ([`internal.build.lsp.lines`]) is its byte column less one, in the units of either
-    --- encoding: its line holds only ASCII, and no break before it is counted as two by the protocol and as one by the lexer
-    --- (an "\n" followed by a "\r"). Always false where `found` was given no text.
+    --- True if the name's protocol character ([`internal.build.lsp.lines`]) equals its byte column minus one in
+    --- either encoding: its line holds only ASCII, and no line break before it is counted as two by the protocol and
+    --- one by the lexer (an "\n" followed by a "\r"). Always false if `found` received no text.
     plain: boolean
   end
 
-  --- Every declaration of `chunk`, the tree of `text`, in the order they are looked up in: the first of a symbol is the one
-  --- that stands. Without the `text` no place is `plain`.
+  --- Returns every declaration in `chunk` (the syntax tree of `text`), in lookup order so the first entry for a
+  --- symbol wins. Without `text`, no place is `plain`.
   found: function(chunk: Ast.Chunk, text?: string): {Found}
 
-  --- The declarations of the type that the node with id `id` declares, wherever it stands in `chunk` (inside a function
-  --- body too), with symbols from the type's own name (`R`, `R.f`): the type the lowering names by the module and `@` and
-  --- that id ([`lang.declarations`]), which tells it from another of its name. Empty where no such type stands. No place is
-  --- `plain`: the tree is the document's own, whose positions are the checker's.
+  --- Returns the declarations of the type declared by the node with id `id` anywhere in `chunk` (including inside a
+  --- function body), with symbols rooted at the type's own name (`R`, `R.f`). This matches the type that lowering
+  --- names with the module, `@`, and `id` ([`lang.declarations`]) to distinguish it from another type of the same
+  --- name. Returns an empty list if no such type exists. No place is `plain`: the tree is the document's own, and its
+  --- positions are the checker's.
   within: function(chunk: Ast.Chunk, id: integer): {Found}
 end
 
 local type Declared = Node.Declared
 
---- The places read off `chunk` so far, and the function that adds the type `held` at `symbol` to them: its name, its
---- members and enum values, and the types nested in it. Places are `plain` ([`Places.Found`]) where the `text` of the tree is given.
+--- Returns the places collected from `chunk`, an `add` function, and a function that adds the type `held` at `symbol`
+--- (its name, members, enum values, and nested types). Places are `plain` ([`Places.Found`]) only when `text` is
+--- given.
 local function collector(chunk: Ast.Chunk, text?: string): {Places.Found}, function(string, Places.Form, integer),
     function(Declared, string)
   local tokens = chunk.tokens
@@ -59,7 +61,7 @@ local function collector(chunk: Ast.Chunk, text?: string): {Places.Found}, funct
   local doubled = 0
   if text ~= nil then doubled = text:find("\n\r", 1, true) or (#text + 1) end
   local ascii: mut {integer:boolean} = {}
-  --- Whether line `y` is plain ([`Places.Found`]'s `plain`).
+  --- Returns true if line `y` is plain ([`Places.Found`]'s `plain`).
   local function plain_line(y: integer): boolean
     if text == nil then return false end
     local held = ascii[y]
@@ -142,7 +144,7 @@ function Places.within(chunk: Ast.Chunk, id: integer): {Places.Found}
         local held = Node.declared(stat)
         if held ~= nil and stat.id == id then
           add_type(held, held.name.name)
-          -- The `function R.f` statements of the block the type is declared in add to it, as at the top of a module.
+          -- `function R.f` statements in the same block as the type add to it, as at the top of a module.
           for _, other in ipairs(node.stats) do
             if other.kind == "Function" and #other.path >= 2 then
               local names: mut {string} = {}

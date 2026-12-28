@@ -1,8 +1,7 @@
---- What a run prints of the findings it fails for, bounded. A wrong change of the checker refuses most of the tree, and
---- a report of every finding is hundreds of kilobytes, which buries what went wrong and fills an agent's context. So a
---- report longer than [`Findings.most`] shows the first of its findings, each whole, then says how many it left out,
---- of what codes and in what files, and names the file of the build directory ([`internal.build.paths`]' `findings`) that holds
---- them all.
+--- Bounds the findings printed when a run fails. A bad checker change can fail most of the tree, producing hundreds
+--- of kilobytes of output that bury the cause and fill an agent's context. When a report exceeds [`Findings.most`]
+--- bytes, it prints the first whole findings, summarizes how many were omitted (with their codes and files), and
+--- names the file in the build directory ([`internal.build.paths`]' `findings`) that holds all of them.
 
 local Fs = require("cosmic.fs")
 local TerminalText = require("cosmic.terminal_text")
@@ -11,34 +10,34 @@ local plural = require("lang.plural")
 local record Findings
   --- A report cut to what a run prints.
   record Shown
-    --- What to print of each section given, in their order: "" where nothing of it fits.
+    --- The text to print for each given section, in order, or "" if none of a section fits.
     sections: {string}
-    --- The line that says what was left out and where all of it is; nil where nothing was.
+    --- Summary line stating what was omitted and where the full report is stored, or nil if nothing was omitted.
     rest?: string
   end
 
-  --- The most bytes a report prints of its findings, the line that says what was left out apart.
+  --- The maximum number of bytes a report prints for its findings, excluding the summary line of omitted findings.
   most: integer
 end
 
 Findings.most = 8000
 
---- How many codes, and how many files, the line of what was left out names before it counts the rest.
+--- Maximum number of codes and files named in the omitted-findings summary line before counting the rest.
 local named_most <const> = 5
 
---- What ends the line over the findings of a file the build refused.
+--- Suffix of the heading line above a refused file's findings.
 local heading <const> = ": the compiler refused it"
 
---- Where a finding begins, as a line of a report says it.
+--- The start of a finding, parsed from a report line.
 local record Beginning
-  --- The file it is in, "" where the line names none.
+  --- The file containing the finding, or "" if the line names none.
   file: string
-  --- Its code, "" where it has none.
+  --- The finding's code, or "" if it has none.
   code: string
 end
 
---- The finding that begins at `line`; nil where none does: a source line shown under one, a line of a diff, the heading
---- over a file's findings.
+--- Returns the finding that starts at `line`, or nil if `line` does not start a finding (such as a source line under
+--- a finding, a diff line, or a file heading).
 local function beginning(line: string): Beginning?
   local bare = line:gsub("^%l+: FAIL  ", "")
   local file, said = bare:match("^([^:%s]+):%d+:%d+: (.*)$")
@@ -49,7 +48,8 @@ local function beginning(line: string): Beginning?
   return { file = bare:match("^not laid out  (%S+)$") or bare:match("^([^:%s]+): ") or "", code = "" }
 end
 
---- `counts` as "nil_not_allowed 12, not_assignable 3, and 2 more", the largest first, or "" where it holds none.
+--- Returns `counts` formatted as "nil_not_allowed 12, not_assignable 3, and 2 more", largest first, or "" if it is
+--- empty.
 local function ranked(counts: {string: integer}): string
   local names: mut {string} = {}
   for name in pairs(counts) do
@@ -69,9 +69,9 @@ local function ranked(counts: {string: integer}): string
   return table.concat(out, ", ")
 end
 
---- How many bytes of `text` to print where `most` is all there is room for: up to the last finding that begins within it, so
---- that each one shown is whole; where the first finding alone is longer, up to its last whole line; and where that line
---- is, up to a whole character.
+--- Returns the number of bytes of `text` to print within `most` bytes: up to the last finding that begins within
+--- `most` bytes so each finding shown is whole. If the first finding alone is longer, cuts at its last whole line. If
+--- that line is longer, cuts at a whole character.
 local function cut_at(text: string, most: integer): integer
   if #text <= most then return #text end
   local finding, line_end, at = 0, 0, 1
@@ -97,8 +97,9 @@ local function cut_at(text: string, most: integer): integer
   return cut
 end
 
---- The room each of `sections` has of [`Findings.most`]: a section that needs less than an even share leaves the rest of it
---- to the others, so the first findings of each are shown however long another is.
+--- Returns the byte limit for each section in `sections` out of [`Findings.most`]. A section that needs less than an
+--- even share leaves the remainder to the other sections, so the first findings of each section are shown however
+--- long another section is.
 local function rooms(sections: {string}): {integer}
   local order: mut {integer} = {}
   for i in ipairs(sections) do
@@ -122,14 +123,15 @@ local function rooms(sections: {string}): {integer}
   return out
 end
 
---- What to print of the report made of `sections`, each the findings of one kind as lines, and of `path`, where the whole of a
---- report too long to print is written: "" where there is no build directory.
+--- Returns the printable part of a report made of `sections`, each holding the findings of one kind as lines. `path`
+--- is where the full report is written if it is too long to print, or "" if there is no build directory.
 function Findings.shown(sections: {string}, path: string): Findings.Shown
   local room = rooms(sections)
   local shown: mut {string} = {}
   local codes: mut {string: integer} = {}
   local files: mut {string: integer} = {}
-  -- Lines are counted where no finding was left out of a section: the files a run changed, or the end of one long finding.
+  -- Lines are counted when no finding was left out of a section: the files a run changed, or the end of one long
+  -- finding.
   local findings, lines = 0, 0
   for i, text in ipairs(sections) do
     local cut = cut_at(text, room[i]!)
@@ -163,7 +165,7 @@ function Findings.shown(sections: {string}, path: string): Findings.Shown
     rest = rest .. (if wrote then "; all of them are in " .. path else "; they could not be kept: " .. tostring(why) end) }
 end
 
---- [`Findings.shown`] of a report of one kind, as one text.
+--- Returns [`Findings.shown`] for a report of one kind as one string.
 function Findings.text(text: string, path: string): string
   local shown = Findings.shown({ text }, path)
   local rest = shown.rest

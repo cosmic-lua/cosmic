@@ -1,16 +1,16 @@
---- The program a session of `cosmic lsp` ([`internal.build.lsp.check`]) checks its documents in: one [`Driver.Build`] for the project, kept between checks, in which the
---- document being checked is the module's full source and every other module is the stub it serves its dependents
---- ([`internal.build.lsp.source`]).
+--- Holds the [`Driver.Build`] program that a `cosmic lsp` session ([`internal.build.lsp.check`]) reuses between
+--- document checks. In this program, the document being checked uses its module's full source, and every other module
+--- uses the stub it serves to its dependents ([`internal.build.lsp.source`]).
 ---
---- A check puts the document's text in the program ([`Driver.Build.replace`]), which lowers the modules again from the
---- syntax they already have, and not the document's requires from their sources: what an edit costs is the standard
---- library's declarations, the stubs the document reaches, and the document. Moving to another document puts the
---- document just checked back as the stub it serves, so that the program reads each module as a build reads it for its
---- dependents. A module that is served otherwise than it was (an open document edited, the stage derived another stub) is
---- put in the same way ([`held.put`]).
+--- A check replaces the document's text in the program ([`Driver.Build.replace`]), which lowers the modules again
+--- from the syntax they already have instead of reading the document's requires from their sources. An edit therefore
+--- costs only the standard library's declarations, the stubs the document reaches, and the document itself. Switching
+--- to another document restores the previous document as its stub, so the program sees each module as a build sees it
+--- for its dependents. A module whose served stub changes (an edited open document or a new stub from the stage) is
+--- updated the same way ([`held.put`]).
 ---
---- A program cannot forget a module, so the session makes it again (`dead` of [`held.Program`]) when one is lost: a module the
---- stage no longer lists, or a document that stood for a file the stage does not list and is left.
+--- A program cannot forget a module. When a module is lost (a module removed from the stage, or a document for an
+--- unlisted file that is left), the program is marked `dead` on [`held.Program`] so the session creates a new one.
 local Driver = require("lang.driver")
 local Pipeline = require("internal.build.pipeline")
 local Alone = require("lang.alone")
@@ -37,9 +37,9 @@ local record held
     --- What resolves a `require`: the document being checked, then what serves the module.
     standard: Driver.Provider
     slot: Slot
-    --- What serves the module `module` to the program as the stub it serves its dependents (nil where none does).
+    --- Returns the stub source that `module` serves to its dependents, or nil if none exists.
     serve: function(module: string): Driver.Source?
-    --- Whether the program holds a module it should not, so the next check makes it again.
+    --- True when the program holds a module that does not belong in it, so the next check recreates the program.
     mut dead: boolean
   end
 end
@@ -51,13 +51,13 @@ local function none(_: string): boolean
   return false
 end
 
---- A program over the options `options`, whose modules but the document are served by `serve`, and whose refused `require` of a
---- name no module has is told by `meant` what it may have meant.
+--- Returns a new program with `options`. `serve` provides every module except the document being checked, and `meant`
+--- suggests candidate modules for an unresolved `require`.
 function held.new(options: Alone.Options, serve: function(module: string): Driver.Source?,
                   meant: function(name: string, file: string): {string}): Program
   local slot: held.Slot = { focus = nil }
   local index = Driver.index({}, none)
-  --- The document's source while it is the focus, then what serves the module.
+  --- Returns the focused document's source if it matches `module`, otherwise what serves `module`.
   local function provider(module: string): Driver.Source?
     local focus = slot.focus
     if focus ~= nil and focus.module == module then return focus.source end
@@ -74,7 +74,7 @@ function held.new(options: Alone.Options, serve: function(module: string): Drive
   }
 end
 
---- Puts `text`, a module's text as the program reads it, in place of what the program holds of `module`, which it must have met.
+--- Replaces the program's text for `module` with `text`. Marks `self.dead` if the program has not parsed `module`.
 local function replaced(self: Program, module: string, text: string)
   local outcome = self.build:parsed(module)
   if outcome == nil then
@@ -84,23 +84,23 @@ local function replaced(self: Program, module: string, text: string)
   if outcome.source.text ~= text then self.build:replace(module, text) end
 end
 
---- Puts the source `served` in the program as the module it is, as the stub it serves: for a module that is served otherwise
---- than it was. The document being checked is the program's reading of its module, which nothing served changes.
+--- Updates the program with the changed stub source `served` for `served.module`. Does nothing if `served.module` is
+--- the document currently being checked.
 function held.put(self: Program, served: Driver.Source)
   local focus = self.slot.focus
   if focus ~= nil and focus.module == served.module then return end
   replaced(self, served.module, served.text)
 end
 
---- Makes the module `source` is the document being checked, and the module that was before it the stub it serves again.
---- Returns the program's reading of the document, or nil where the program lost a module on the way (`dead`): it holds the
---- document it left as full source still, so nothing is checked in it, and the caller makes the program again.
+--- Sets `source` as the document being checked and restores the previous document to its served stub. Returns the
+--- program's outcome for `source`, or nil if the program lost a module (`dead`). When `dead` is set, the program
+--- still holds the previous document as full source, so nothing is checked and the caller creates a new program.
 function held.document(self: Program, source: Driver.Source, reading?: SourceParse.Reading): Driver.Outcome?
   local before = self.slot.focus
   if before ~= nil and before.module ~= source.module then
     local served = self.serve(before.module)
     if served == nil then
-      -- The module left is served no more (a document of a file the stage does not list, a template that does not compile).
+      -- The previous module is not served (a file the stage does not list, or a template that does not compile).
       self.dead = true
       return nil
     else
@@ -112,16 +112,16 @@ function held.document(self: Program, source: Driver.Source, reading?: SourcePar
   if outcome == nil then
     return nil
   end
-  -- A module the program just met was read from the source given; one it held is read from the text again.
+  -- A module new to the program was read from `source`; a module it already held is read from `source.text` again.
   if outcome.source ~= source then
     return self.build:replace(source.module, source.text, reading)
   end
   return outcome
 end
 
---- The program as [`Pipeline.review`] reads it for the document `text`, the file `file`, the module `module`: the index it
---- judges a standard-library module's stub by is made of the document alone, and `text_of` gives the text of any other module
---- of the tree.
+--- Returns the program state that [`Pipeline.review`] reads for `file` (`module`) with content `text`. The index used
+--- to judge a standard-library module's stub contains only this document, and `text_of` gives the text of any other
+--- module in the tree.
 function held.built(self: Program, file: string, text: string, module: string, tests: boolean,
                     text_of: function(name: string): string?): Pipeline.Built
   local index = Driver.index({ { file, text, module } }, none, function(_: string, _: string): Driver.Extra

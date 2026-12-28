@@ -1,15 +1,15 @@
---- What the documentation keeps of the modules a build has no rows of: a broken file, which a file run leaves out
---- ([`internal.build.importer`]'s `compile_for`) and `cosmic test` refuses, and each module that requires it. The
---- projection holds none of their rows, so their last good ones are kept in a database beside it, which `cosmic docs`
---- and `cosmic uses` read after it ([`internal.build.docs`]'s `databases`). They stay out of the projection itself
---- because a module there is one that may be loaded, and one that the next write may take the rows of. The projection
---- resolves no link to one of these, so each link that another module or a Markdown file has to one now is there too.
---- The database is marked ([`symbols.kept_key`]): a reader of several takes those links from it, whichever database
---- covers the file they are in.
+--- Keeps documentation rows for modules that a build has no rows for: a broken file (left out by a file run in
+--- [`internal.build.importer`]'s `compile_for` and refused by `cosmic test`) and each module that requires it. The
+--- projection holds none of their rows, so their last good rows are kept in a database beside the projection.
+--- `cosmic docs` and `cosmic uses` read that database after the projection ([`internal.build.docs`]'s `databases`).
+--- Those rows stay out of the projection because every module in the projection may be loaded and may supply rows to
+--- the next write. The projection resolves no links to these modules, so any link to them from another module or a
+--- Markdown file is stored here too. The database is marked ([`symbols.kept_key`]), so a reader of several databases
+--- takes those links from it regardless of which database covers the file they are in.
 ---
---- [`internal.build.writer`] calls [`LeftRows.keep`] as it replaces a projection with one that lacks a module,
---- [`LeftRows.again`] where the projection stands and a file of these is gone, and [`LeftRows.drop`] once a
---- projection lacks none.
+--- [`internal.build.writer`] calls [`LeftRows.keep`] when replacing a projection with one that lacks a module,
+--- [`LeftRows.again`] when the projection stays unchanged and one of these files is gone, and [`LeftRows.drop`] when
+--- a projection lacks no modules.
 
 local Fs = require("cosmic.fs")
 local schema = require("internal.build.schema")
@@ -26,8 +26,8 @@ end
 
 local text = bind.text
 
---- The tables a lookup reads by module: the column that names the module each row is of, and what a copy takes in
---- place of all the row's columns. A rowid is given anew, since the rows may come from two databases.
+--- Tables read by module: the column that identifies each row's module, and the column list used when copying rows.
+--- Rowids are reassigned because the rows may come from two databases.
 local tables: {{table: string, module: string, columns: string}} = {
   -- No bytecode, so no copy of these rows can be run.
   { table = "modules", module = "path", columns = "path, file, kind, source_hash, key, x'', tests, source" },
@@ -42,8 +42,8 @@ local tables: {{table: string, module: string, columns: string}} = {
   { table = "catalog", module = "module", columns = "NULL, kind, module, symbol, message, text, file, line" },
 }
 
---- Whether the database attached as `from` may be read as the projection attached as `out` is: its tables are the
---- same, and the same writer wrote it under the same compiler.
+--- Returns true if the database attached as `from` can be read like the projection attached as `out`: it has the same
+--- tables, and the same writer wrote it under the same compiler.
 local function alike(db: Sqlite.Handle, from: string): boolean
   local rows, _ = db:rows("SELECT NOT EXISTS (SELECT name, sql FROM out.sqlite_master EXCEPT " ..
       "SELECT name, sql FROM " .. from .. ".sqlite_master) AND 2 = (SELECT count(*) FROM out.meta o JOIN " .. from ..
@@ -52,8 +52,8 @@ local function alike(db: Sqlite.Handle, from: string): boolean
   return row ~= nil and row:integer(1) == 1
 end
 
---- Fills the database attached as `kept` from those of `sources` that may be read ([`alike`]), and with the links of
---- `pending` to what it then holds.
+--- Fills the database attached as `kept` from each database in `sources` that passes [`alike`], and adds the links in
+--- `pending` that point to the modules it then holds.
 local function fill(db: Build, sources: {string}, pending: link_index.Pending): boolean, string
   local function each(statements: {string}): boolean, string
     for _, statement in ipairs(statements) do
@@ -73,7 +73,7 @@ local function fill(db: Build, sources: {string}, pending: link_index.Pending): 
     if alike(db, from) then
       local statements: mut {string} = {
         "DROP TABLE IF EXISTS temp.left_out",
-        -- One whose file is gone from the tree is no module of it now, and one an earlier source gave is newer there.
+        -- Skip modules whose file is not in the tree, and modules already taken from an earlier, newer source.
         "CREATE TEMP TABLE left_out AS SELECT path FROM " .. from .. ".modules WHERE path NOT IN " ..
           "(SELECT path FROM out.modules) AND path NOT IN (SELECT path FROM kept.modules) AND file IN " ..
           "(SELECT path FROM main.files)",
@@ -83,8 +83,8 @@ local function fill(db: Build, sources: {string}, pending: link_index.Pending): 
           from .. "." .. one.table .. " WHERE " .. one.module .. " IN (SELECT path FROM temp.left_out) ORDER BY " ..
           (if one.columns:find("^NULL") ~= nil then "id" else one.module end)
       end
-      -- A module that breaks after one it links to, which may be whole again: the projection replaced had no such link,
-      -- and the older rows do.
+      -- Copy links for a module that breaks after one it links to (which may now be whole again): the replaced
+      -- projection lacks the link, but the older rows still have it.
       statements[#statements + 1] = "INSERT OR IGNORE INTO kept.links SELECT * FROM " .. from .. ".links WHERE " ..
         "from_module IN (SELECT path FROM kept.modules) AND module IN " ..
         "(SELECT path FROM kept.modules UNION SELECT path FROM out.modules) ORDER BY 1, 2, 3, 4, 5, 6, 7"
@@ -97,7 +97,7 @@ local function fill(db: Build, sources: {string}, pending: link_index.Pending): 
   return each(schema.rebuild("kept."))
 end
 
---- Writes the rows of the modules `out` leaves out that `sources` have ([`fill`]) to a new database at `path`.
+--- Writes to a new database at `path` the rows from `sources` for modules that `out` leaves out ([`fill`]).
 local function written(db: Build, sources: {string}, pending: link_index.Pending, path: string): boolean, string
   local attached, attach_trouble = db:exec("ATTACH ':memory:' AS kept")
   if not attached then return false, tostring(attach_trouble) end
@@ -113,10 +113,10 @@ local function written(db: Build, sources: {string}, pending: link_index.Pending
   return true, ""
 end
 
---- Writes beside the projection of the build directory `layout`, which a write is about to replace with the one
---- attached to `db` as `out`, the rows of the modules `out` leaves out: as the projection replaced has them, or as the rows
---- kept beside it do. `db` is the working database, in no transaction, whose `files` name the tree's and whose links are `pending`;
---- the caller holds the rebuild lock.
+--- Writes beside the projection of `layout` the rows for modules that `out` leaves out, taken from the projection
+--- about to be replaced or from the rows already kept beside it. `db` is the working database with the new projection
+--- attached as `out`, outside any transaction, whose `files` table lists the tree's files and whose links are
+--- `pending`. The caller must hold the rebuild lock.
 function LeftRows.keep(db: Build, layout: build_paths.Layout, pending: link_index.Pending): boolean, string
   local at = layout.left
   local sources: mut {string} = {}
@@ -137,8 +137,7 @@ function LeftRows.keep(db: Build, layout: build_paths.Layout, pending: link_inde
   return true, ""
 end
 
---- Whether the rows beside the projection of the build directory `layout` hold a module whose file the
---- tree no longer has.
+--- Returns true if the rows beside the projection of `layout` hold a module whose file is not in the tree.
 function LeftRows.outdated(db: Sqlite.Handle, layout: build_paths.Layout): boolean
   local at = layout.left
   local there, _ = Fs.status(at)
@@ -150,8 +149,8 @@ function LeftRows.outdated(db: Sqlite.Handle, layout: build_paths.Layout): boole
   return rows ~= nil and #rows > 0
 end
 
---- Writes the rows beside the projection of the build directory `layout`, which stands, again: less those of a module
---- whose file is gone. `db` and the lock are as [`LeftRows.keep`] takes them.
+--- Rewrites the rows beside the unchanged projection of `layout`, dropping any module whose file is gone. Expects
+--- `db` and the rebuild lock as in [`LeftRows.keep`].
 function LeftRows.again(db: Build, layout: build_paths.Layout, pending: link_index.Pending): boolean, string
   local joined, join_trouble = db:run("ATTACH DATABASE ?1 AS out", { text(layout.projection) })
   if not joined then return false, tostring(join_trouble) end
@@ -161,7 +160,7 @@ function LeftRows.again(db: Build, layout: build_paths.Layout, pending: link_ind
   return true, ""
 end
 
---- Removes the rows beside the projection of the build directory `layout`, which leaves out no module.
+--- Removes the rows kept beside the projection of `layout` (called when the projection leaves out no modules).
 function LeftRows.drop(layout: build_paths.Layout)
   local _, _ = Fs.remove(layout.left)
 end

@@ -1,4 +1,4 @@
---- Files and processes by the raw calls of [`cosmic.sys`]. Test support.
+--- Test helpers for files and processes using raw [`cosmic.sys`] calls.
 
 local sys = require("cosmic.sys")
 
@@ -12,7 +12,7 @@ function syscalls_fixture.create(path: string): integer
   return fd
 end
 
---- Whether the process `pid` is gone: reaped, or never there; false and what a signal to it was told where it is not.
+--- Returns true if process `pid` is gone (reaped or never existed), or false and the reason otherwise.
 function syscalls_fixture.gone(pid: integer): boolean, string
   local alive, why, errno = sys.kill(pid, 0)
   if alive then return false, "process " .. tostring(pid) .. " is there" end

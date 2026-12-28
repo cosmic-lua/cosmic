@@ -1,44 +1,45 @@
---- How `cosmic lsp` ([`internal.build.lsp`]) checks a document: as a build checks
---- the module it is, in memory, as the editor holds it, and what it then
---- publishes.
+--- Checks a document for `cosmic lsp` ([`internal.build.lsp`]) in memory as a build checks the module, using the
+--- editor's text, and publishes its diagnostics.
 ---
---- What it publishes: the checker's syntax and type errors, each worded as a
---- build words it ([`lang.error_render`]), and what else a build refuses of a
---- module: a `global`, a test that returns a value, an example that
---- returns none, a [`Test.policy`] outside a test, a `require` that
---- position refuses or that closes a cycle of imports
---- ([`internal.build.lsp.graph`]), and in cosmic's own tree its contracts and its
---- stub ([`internal.build.pipeline`]'s `review`). A template is checked as a build
---- checks one: compiled ([`Template.compile`]), its refusal where it
---- says, then its Teal checked as the module it is, whose errors a build
---- puts in the Teal, not the template, and which are published at its
---- start.
+--- Published diagnostics include syntax and type errors from the checker, worded as a build words them
+--- ([`lang.error_render`]), and the other checks a build refuses for a module:
 ---
---- The text is checked after the rewrites a build makes of it first
---- ([`TreeProgram.splice`]), and each place is told as the document's own ([`Driver.placed`]). A `require`
---- is resolved from an open document, then the working database
---- ([`internal.build.lsp.source`]), then the binary's own `cosmic.*` modules.
+--- - a `global`
+--- - a test that returns a value
+--- - an example that returns no value
+--- - a [`Test.policy`] outside a test
+--- - a `require` refused at its position or closing an import cycle ([`internal.build.lsp.graph`])
+--- - in cosmic's own tree, its contracts and stub ([`internal.build.pipeline`]'s `review`)
 ---
---- A file a build reads no module from ([`analysis_schema.is_module_file`]:
---- a `testdata` directory's, a site's static files) publishes nothing,
---- and an open one is no module a `require` reads; nor does one in a tree
---- of its own inside cosmic's (`eval/`), nor one that requires another
---- than `cosmic.*` in a root that is no project, whose modules no build
---- has found ([`source.outside`], [`check.alone`]), nor
---- a document that is no file below the root (another directory's, an
---- `untitled:` one, `<root>/../x.tl`), which no build at the root reads.
---- A file below the root that the stage does not list yet, one new and
---- unsaved, is the root's: the build that next stages the tree reads it,
---- so it is checked as the module it will be.
+--- A template is checked as a build checks it: first compiled ([`Template.compile`]), reporting any compile refusal
+--- at the location it names, then its generated Teal is checked as a module. A build places errors from that Teal in
+--- the generated Teal rather than the template, so they are published at the start of the template.
 ---
---- A session checks every document in one program kept between checks ([`internal.build.lsp.held`]): the document's text is put in it,
---- and each module served is put in it again where what it is served as changes, so that a check lowers the standard library
---- once and the stubs the document reaches, and not the project. A document whose text has not changed since its last check,
---- with none of the modules it reads, its own listing or the hints moved since ([`Basis`]), publishes what it published then,
---- and responds to the questions asked of its types from the result of that check ([`check.read`]), kept in memory for the few
---- documents asked of last ([`KEPT_AT_MOST`]): it depends on the editor's unsaved text, which the working database does
---- not hold. A text being typed does not parse: completion reads the types of what the parser recovers of it
---- ([`check.probe`]).
+--- The text is checked after the build's rewrites ([`TreeProgram.splice`]), and each location is reported in the
+--- document's own coordinates ([`Driver.placed`]). A `require` resolves from an open document first, then the working
+--- database ([`internal.build.lsp.source`]), then the binary's own `cosmic.*` modules.
+---
+--- These documents publish nothing:
+---
+--- - A file a build does not read as a module ([`analysis_schema.is_module_file`]: files in a `testdata` directory or
+---   a site's static files); even when open, `require` does not read it as a module.
+--- - A file in a tree of its own inside cosmic's tree (`eval/`).
+--- - A file that requires a module other than `cosmic.*` in a root that is not a project, where no build has found
+---   modules ([`source.outside`], [`check.alone`]).
+--- - A document that is not a file below the root (a file in another directory, an `untitled:` document, or
+---   `<root>/../x.tl`), which no build at the root reads.
+---
+--- A new, unsaved file below the root that the stage does not list yet still belongs to the root. The next build that
+--- stages the tree reads it, so it is checked as the module it will be.
+---
+--- A session checks every document in one program kept between checks ([`internal.build.lsp.held`]). Each check puts
+--- the document's text into that program and updates each served module when its source changes. That way a check
+--- lowers the standard library once and only the stubs the document reaches, not the whole project. If a document's
+--- text, the modules it reads, its own listing, and the hints have not changed since its last check ([`Basis`]), it
+--- republishes its previous diagnostics. Type queries ([`check.read`]) use that check's result, which is kept in
+--- memory for the most recently queried documents ([`KEPT_AT_MOST`]) because it depends on the editor's unsaved text,
+--- which the working database does not hold. When text being typed does not parse, completion reads the types of what
+--- the parser recovers from it ([`check.probe`]).
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -69,45 +70,46 @@ local record check
   record Document
     uri: string
     mut text: string
-    --- The name the checker knows it by: its path below the root, or its
-    --- absolute path or URI when it is not below it.
+    --- The name the checker knows the document by: its path below the root, or its absolute path or URI when it is
+    --- not below the root.
     name: string
-    --- Whether it is no file below the root, which no build there reads.
+    --- True if the document is not a file below the root, which no build at the root reads.
     outside: boolean
     --- The SHA-256 of `text`, once asked for.
     mut hash: string?
-    --- What it last published, each diagnostic encoded, and what that was of ([`Basis`]): it is published again, and not
-    --- checked again, while the basis stands, whether or not the result of the check is still kept.
+    --- The last published diagnostics (each encoded) and their [`Basis`]. While the basis still matches, these
+    --- diagnostics are republished without rechecking, whether or not the check result is still kept.
     mut published: {string}?
     mut published_basis: Basis?
-    --- What its text required at its last check, nil before one.
+    --- Modules required by the document's text at its last check, or nil before the first check.
     mut requires: {string}?
-    --- What its text requires now, read of the text itself for the modules a check of another document reads
-    --- ([`reads_of`]), and the hash of the text it was read of.
+    --- Modules currently required by the document's text, scanned directly from the text for another document's check
+    --- ([`reads_of`]), and the hash of the text scanned.
     mut scanned: {string}?
     mut scanned_hash: string?
-    --- The parse [`requires_of_open`] made of its text for the check about to be made of it, which takes it in place of a
-    --- parse of its own ([`checked_of`]); nil once taken.
+    --- The parse of the document's text created by [`requires_of_open`] for an upcoming check. [`checked_of`]
+    --- consumes it instead of parsing again, setting this field to nil.
     mut reading: SourceParse.Reading?
-    --- The result of its last check, for the questions asked of its types ([`check.read`]), while its [`Basis`] stands.
-    --- It is the session's and not the working database's, since the text is the editor's and not a staged file's. Only
-    --- the documents most recently asked of keep one ([`KEPT_AT_MOST`]).
+    --- The result of the document's last check, used for type queries ([`check.read`]) while its [`Basis`] still
+    --- matches. It belongs to the session rather than the working database because the text comes from the editor,
+    --- not a staged file. Only the most recently queried documents keep a result ([`KEPT_AT_MOST`]).
     mut kept: Kept?
-    --- Whether it is a probe ([`check.probe`]): a check made of it is counted toward no document's kept result.
+    --- True if this document is a probe ([`check.probe`]). Checking a probe does not count toward any document's kept
+    --- result.
     mut probe?: boolean
   end
 
-  --- What a check of a document was of: the result stands while every part of it is as it was. It holds no more than the
-  --- names of the modules read and a digest of their keys, so that a document keeps one for what it published whether or
-  --- not its result is kept.
+  --- The inputs to a document check. The check result remains valid while every field is unchanged. It holds only the
+  --- names of the modules read and a digest of their keys, so a document can keep a basis for its published
+  --- diagnostics even when its check result is not kept.
   record Basis
     text: string
-    --- The checker's `epoch` ([`Checker`]), which stands for what the modules served do not: the imports of the open
-    --- documents, and the program made again.
+    --- The checker's `epoch` ([`Checker`]), which tracks changes not reflected in the served modules: open documents'
+    --- imports and recreation of the program.
     epoch: integer
     --- What the stage lists the document as, and whether the tree is cosmic's own ([`listing_of`]).
     listing: string
-    --- The databases a message's hint looks a name up in ([`hints_key`]).
+    --- The databases used to look up names for message hints ([`hints_key`]).
     hints: string
     --- The names of the modules the document reads, sorted: the modules it requires and those they require, in turn
     --- ([`reads_of`]).
@@ -116,36 +118,37 @@ local record check
     digest: string
   end
 
-  --- What a document's check found, and what it was of.
+  --- A document's check result and the basis it was checked against.
   record Kept
     basis: Basis
     checked: Checked
   end
 
-  --- What one check of a document found: what the checker and a build refuse of it, each at its place in the document.
+  --- The result of checking a document: the refusals from the checker and the build, each with its location in the
+  --- document.
   record Checked
     refusals: {plan.Refusal}
-    --- Whether the places found are in a template's Teal, not in the
-    --- document's own text.
+    --- True if the reported locations are in a template's Teal rather than the document's own text.
     generated: boolean
-    --- The program's result for the module, with the types of its nodes: nil where nothing was checked.
+    --- The program's result for the module, including the types of its nodes, or nil if nothing was checked.
     outcome: Driver.Outcome?
-    --- The program the outcome is of: a later check in the session begins another ([`Driver.Build.replace`]), and the
-    --- declarations the outcome's types name (a type's statics, its store) are in the one it was made in. Nil with `outcome`.
+    --- The program that produced `outcome`, or nil when `outcome` is nil. A later check in the session starts a new
+    --- program ([`Driver.Build.replace`]), and the declarations named by `outcome`'s types (such as a type's statics
+    --- and store) live in the program that produced it.
     program: Declarations.Program?
   end
 
-  --- What one check of a document read, for the questions asked of the types of its nodes ([`internal.build.lsp.definition`],
-  --- [`internal.build.lsp.completion`]).
+  --- The check result for a document, used for queries about the types of its nodes
+  --- ([`internal.build.lsp.definition`], [`internal.build.lsp.completion`]).
   record Reading
-    --- The program's result for the document's module: its tree, scopes and the type of each node. It is the document's
-    --- ([`Document`]'s `kept`), and outlives the check of another document.
+    --- The program's result for the document's module: its tree, scopes, and the type of each node. It belongs to the
+    --- document ([`Document`]'s `kept`) and outlives checks of other documents.
     outcome: Driver.Outcome
-    --- The program the outcome is of ([`Checked`]'s `program`).
+    --- The program that produced `outcome` ([`Checked`]'s `program`).
     program: Declarations.Program
   end
 
-  --- The databases a message's hint looks a name up in, and whether each is read as the public standard library's.
+  --- The databases used to look up names for message hints, and whether each is read as the public standard library.
   record Hinted
     databases: {Sqlite.Handle}
     public: {boolean}
@@ -155,38 +158,37 @@ local record check
   record Checker
     root: string
     source: source.View
-    --- What the checker is made over besides the document: the declarations of the standard library the tool carries.
+    --- The standard library declarations carried by the tool, used by the checker alongside the document.
     mut options: Alone.Options?
-    --- The program the session checks in ([`internal.build.lsp.held`]), made at its first check.
+    --- The program used for the session's checks ([`internal.build.lsp.held`]), created on the first check.
     mut program: held.Program?
-    --- What each project module the checker was served was served from
-    --- ([`source.key`]), by name: "" for one not found.
+    --- Source key ([`source.key`]) for each project module served to the checker, keyed by module name, or "" if the
+    --- module was not found.
     mut served: mut {string:string}
-    --- How many times what the modules served cannot say moved: an open document's imports (a cycle of imports through
-    --- another open document may have closed or opened), the stage found a project, the program made again. A kept
-    --- result is also keyed by the modules it reads ([`Basis`]'s `reads`), so that a module it does not read moves
-    --- nothing of it.
+    --- The number of times state outside the served modules changed. It increments when an open document's imports
+    --- change (which may open or close an import cycle through another open document), when the stage finds a
+    --- project, or when the program is recreated. A kept result is also keyed by the modules it reads ([`Basis`]'s
+    --- `reads`), so a change to a module it does not read does not invalidate it.
     mut epoch: integer
-    --- What every document is told while the stage last staged nothing ([`source.banner`]), "" when it did, which moves `epoch`
-    --- when it changes, so that a publish kept is made again when a refusal starts, changes or clears.
+    --- The message reported to every document when the stage last staged nothing ([`source.banner`]), or "" when it
+    --- did. Changing it increments `epoch`, so a kept publish is recomputed when a refusal starts, changes or clears.
     mut banner: string
-    --- The documents with a kept result, the least recently asked first ([`KEPT_AT_MOST`]).
+    --- The documents with a kept result, least recently queried first ([`KEPT_AT_MOST`]).
     recent: mut {Document}
     --- The open documents, by name.
     open: mut {string:Document}
-    --- The document the last probe was made by, kept so that a probe of the same text is served from its kept result.
+    --- The document from the last probe, kept so a probe of the same text reuses its kept result.
     mut probed: Document?
-    --- The databases a message's hint looks a name up in.
+    --- Returns the databases that a message's hint searches for a name.
     hints: function(): Hinted
-    --- Whether a check found a document requiring other modules than
-    --- before, since [`check.moved`] last asked: a cycle of imports
-    --- through another open document may have closed or opened.
+    --- True if a check since the last call to [`check.moved`] found a document requiring different modules than
+    --- before. An import cycle through another open document may have opened or closed.
     mut graph_moved: boolean
-    --- How many times each document was checked, by name, those
-    --- served from its last check among them: what a test reads.
+    --- The number of times each document was checked, by name, including checks served from its last check. Read by
+    --- tests.
     checks: mut {string:integer}
-    --- How many times each document was checked for real, by name: the checks [`Checker`]'s `checks` counts that were
-    --- not served from a kept result ([`Document`]'s `kept`). What a test reads.
+    --- The number of times each document actually ran a check, by name. Counts the checks in [`Checker`]'s `checks`
+    --- that were not served from a kept result ([`Document`]'s `kept`). Read by tests.
     ran: mut {string:integer}
   end
 end
@@ -196,7 +198,7 @@ local type Document = check.Document
 local type Checked = check.Checked
 local type Basis = check.Basis
 
---- The hints of `checker` as the importer asks for them.
+--- Returns `checker`'s hints in the form the importer expects.
 local function importer_hints(checker: Checker): importer.Hints
   return function(): {Sqlite.Handle}, {boolean}
     local hinted = checker.hints()
@@ -204,7 +206,7 @@ local function importer_hints(checker: Checker): importer.Hints
   end
 end
 
---- A checker of the tree at `root`, made ready on its first check.
+--- Returns a checker for the tree at `root`, initialized on its first check.
 function check.new(root: string, err: function(line: string), hints: function(): check.Hinted,
                    carried?: string, store?: {Sqlite.Handle}): Checker
   local view = source.new(root, err, carried, store)
@@ -226,33 +228,32 @@ function check.new(root: string, err: function(line: string), hints: function():
   }
 end
 
---- A document of `text` at `uri`, named `name`, which is no file below
---- the root where `outside`.
+--- Returns a document for `text` at `uri` named `name`. If `outside` is true, the document is not a file under the
+--- root.
 function check.document(uri: string, name: string, text: string, outside?: boolean): Document
   return { uri = uri, text = text, name = name, outside = outside == true, hash = nil, published = nil,
     published_basis = nil, requires = nil, scanned = nil, scanned_hash = nil, reading = nil,
     kept = nil }
 end
 
---- Whether `document` is no module a build at the root reads
---- ([`analysis_schema.is_module_file`]), or is no file below the root.
+--- Returns true if `document` is not a module file read by a build at the root ([`analysis_schema.is_module_file`]),
+--- or is not a file under the root.
 local function unread(document: Document): boolean
   return document.outside or not analysis_schema.is_module_file(document.name)
 end
 
---- Gives `document` the text `text`.
+--- Sets `document`'s text to `text`.
 function check.set_text(document: Document, text: string)
   document.text = text
   document.hash = nil
 end
 
---- Makes `document` one a `require` reads, where it is a module a build
---- at the root reads ([`unread`]).
+--- Registers `document` as readable by `require` if it is a module that a build at the root reads ([`unread`]).
 function check.opened(checker: Checker, document: Document)
   if not unread(document) then checker.open[document.name] = document end
 end
 
---- The SHA-256 of `document`'s text.
+--- Returns the SHA-256 hash of `document`'s text.
 local function hash_of(document: Document): string
   local hash = document.hash
   if hash == nil then
@@ -262,9 +263,8 @@ local function hash_of(document: Document): string
   return hash
 end
 
---- Whether closing `document`, open as a module a `require` reads, moves
---- what the open documents require: it required other modules than its
---- file as staged.
+--- Returns true if closing `document`, when open as a module readable by `require`, changes what the open documents
+--- require. This happens when `document` required different modules than its staged file.
 function check.regraphs(checker: Checker, document: Document): boolean
   if checker.open[document.name] ~= document then return false end
   local listed = source.module(checker.source, document.name)
@@ -273,14 +273,14 @@ function check.regraphs(checker: Checker, document: Document): boolean
   return table.concat(document.requires or staged, "\0") ~= table.concat(staged, "\0")
 end
 
---- The most documents that keep the result of their check at once: the documents asked of least recently drop theirs ([`bounded`]).
---- Each holds the whole [`Declarations.Program`] of its check. A larger cap
---- holds more programs for every session; a smaller one checks again the documents a person returns to, which a sweep of more
---- open documents than the cap does for all of them. A document dropped publishes what it published where nothing it read
---- moved ([`Document`]'s `published_basis`), so only a question about its types checks it again.
+--- The maximum number of documents that keep a check result at once. The least recently queried documents drop theirs
+--- ([`bounded`]). Each kept result holds the whole [`Declarations.Program`] of its check. A larger cap holds more
+--- programs per session. A smaller cap rechecks documents the user returns to, which also happens when sweeping more
+--- open documents than the cap. A dropped document still publishes its previous result if nothing it read changed
+--- ([`Document`]'s `published_basis`), so only a query about its types rechecks it.
 local KEPT_AT_MOST <const> = 8
 
---- Lets go of the result kept for `document`, and of its place among the most recently asked.
+--- Drops the kept result for `document` and removes it from the recently queried list.
 local function forget(checker: Checker, document: Document)
   document.kept = nil
   for n, other in ipairs(checker.recent) do
@@ -291,10 +291,10 @@ local function forget(checker: Checker, document: Document)
   end
 end
 
---- Makes `document` the document most recently asked of, and drops the results kept for the one asked of least recently
---- while more than [`KEPT_AT_MOST`] documents keep one.
+--- Marks `document` as the most recently queried document, and drops the least recently queried document's kept
+--- result while more than [`KEPT_AT_MOST`] documents hold a result.
 local function bounded(checker: Checker, document: Document)
-  -- A probe takes no place from the documents the person has open.
+  -- A probe does not take a slot from open documents.
   if document.probe == true then return end
   for n, other in ipairs(checker.recent) do
     if other == document then
@@ -306,16 +306,13 @@ local function bounded(checker: Checker, document: Document)
   while #checker.recent > KEPT_AT_MOST do forget(checker, assert(checker.recent[1])) end
 end
 
---- Makes `document` one a `require` no longer reads. Where it stood for
---- its file with another text than the stage's, the modules served are
---- dropped at the next check ([`source.refresh`]); its dependents are checked
---- again where what it serves changed ([`internal.build.lsp.dependents`]). Where
---- it required other modules than the stage's, a cycle of imports may
---- have closed or opened: every other open document is to be checked
---- again ([`check.moved`]).
+--- Removes `document` from the modules readable by `require`. If its text differed from the staged file, the served
+--- modules are dropped at the next check ([`source.refresh`]), and its dependents are rechecked if what it serves
+--- changed ([`internal.build.lsp.dependents`]). If it required different modules than the staged file, an import
+--- cycle may have opened or closed, so every other open document must be rechecked ([`check.moved`]).
 function check.closed(checker: Checker, document: Document)
   forget(checker, document)
-  -- The probe made for the document goes with it.
+  -- Drop any probe kept for this document.
   local probed = checker.probed
   if probed ~= nil and probed.name == document.name then checker.probed = nil end
   if checker.open[document.name] ~= document then return end
@@ -331,28 +328,27 @@ function check.closed(checker: Checker, document: Document)
   end
 end
 
---- Stages the tree again before the next check: files changed on disk.
+--- Marks the tree to be restaged before the next check because files changed on disk.
 function check.stale(checker: Checker)
   source.stale(checker.source)
 end
 
---- Whether a check since the last ask found a document requiring other
---- modules than before ([`Checker`]'s `graph_moved`): every other open
---- document is then to be checked again.
+--- Returns true if a check since the last call found a document requiring different modules than before
+--- ([`Checker`]'s `graph_moved`). When true, every other open document must be rechecked.
 function check.moved(checker: Checker): boolean
   local moved = checker.graph_moved
   checker.graph_moved = false
   return moved
 end
 
---- Lets go of what the checker holds open.
+--- Releases what `checker` holds open.
 function check.close(checker: Checker)
   checker.program = nil
   checker.probed = nil
   source.close(checker.source)
 end
 
---- The open documents as [`source.Open`] reads them.
+--- Returns a [`source.Open`] reader for the open documents.
 function check.open_files(checker: Checker): source.Open
   return function(file: string): source.Text?
     local document = checker.open[file]
@@ -361,13 +357,13 @@ function check.open_files(checker: Checker): source.Open
   end
 end
 
---- The modules the session's program holds, served otherwise than they were ([`source.key`]) while there are no more than
---- this many, are put in it again; a program that has more is made again, which costs about what the put of that many does.
+--- The maximum number of changed modules ([`source.key`]) updated in place in the session's program. If more modules
+--- change, the program is recreated, which costs about as much as updating that many.
 local PUT_AT_MOST <const> = 12
 
---- Makes the session's program agree with what is served now ([`source.key`]): each module served otherwise than it was is
---- put in it again ([`held.put`]), and a program that cannot (`dead` of [`held.Program`]) is made again at the next check. The
---- documents already checked are checked again where a module they read moved ([`Basis`]'s `reads`).
+--- Updates the session's program to match what is currently served ([`source.key`]). Each changed module is put into
+--- the program again ([`held.put`]); if the program cannot be updated (`dead` of [`held.Program`]), it is recreated
+--- at the next check. Already-checked documents are rechecked if a module they read changed ([`Basis`]'s `reads`).
 local function refresh_program(checker: Checker)
   local open = check.open_files(checker)
   local moved = 0
@@ -384,7 +380,8 @@ local function refresh_program(checker: Checker)
     program.dead = true
     return
   end
-  -- Putting a module serves it, which sets the key of a name `served` has already: nothing is added to the table it walks.
+  -- Putting a module serves it and updates an existing key in `served`, so nothing is added to the table during
+  -- iteration.
   for name, key in pairs(checker.served) do
     if source.key(checker.source, name, open) ~= key then
       local focus = program.slot.focus
@@ -402,7 +399,7 @@ local function refresh_program(checker: Checker)
   end
 end
 
---- What each other open document required at its last check, by name.
+--- Returns what each other open document required at its last check, by name.
 local function opened_requires(checker: Checker, document: Document): {string:{string}}
   local out: mut {string:{string}} = {}
   for name, other in pairs(checker.open) do
@@ -412,10 +409,10 @@ local function opened_requires(checker: Checker, document: Document): {string:{s
   return out
 end
 
---- Keeps what `document` requires now, and says the graph moved
---- where that is not what it required before: at its last check, or, at
---- its first, as staged. What it requires is read of the rows of its text ([`source.requires_of`]) where it `derivable`
---- (its text parses and is no template's Teal), else is the names of the `sites` the check read.
+--- Records what `document` currently requires, and marks the graph as moved if that differs from its last check (or
+--- from the staged file on its first check). If `derivable` is true (its text parses and is not a template's Teal),
+--- the required modules come from the rows of its text ([`source.requires_of`]); otherwise, they come from the names
+--- in `sites`.
 local function remember(checker: Checker, document: Document, sites: {plan.Site}, derivable: boolean,
                         parsed?: Ast.Chunk, known?: Derivation.Known)
   local names: {string} = {}
@@ -447,10 +444,11 @@ local function remember(checker: Checker, document: Document, sites: {plan.Site}
   document.requires = names
 end
 
---- The options of the session's program: the declarations of the standard library the tool carries, which in cosmic's own tree
---- is the tree's own, built of it. Every error refuses in a project, and in cosmic's own tree every one that no marker holds.
---- A marker that holds nothing is told at the marker, once nothing else is refused; one in a file that may hold none, by `cosmic check`
---- alone ([`internal.build.marked_files`]).
+--- Returns the options for the session's program, using the standard library declarations carried by the tool (built
+--- from the tree itself in cosmic's own tree). In a project, every error causes a refusal; in cosmic's own tree,
+--- every error not held by a marker does. A marker that holds no error is reported at the marker once nothing else is
+--- refused. A marker in a file that allows no markers is reported only by `cosmic check`
+--- ([`internal.build.marked_files`]).
 local function options_of(checker: Checker): Alone.Options
   local own = source.standing(checker.source).own
   local reused = checker.options
@@ -463,13 +461,14 @@ local function options_of(checker: Checker): Alone.Options
   return made
 end
 
---- What serves the session's program the module a `require` names, other than the document being checked: an open document's,
---- or the working database's ([`source.served`]), as the stub it serves, or the binary's own `cosmic.*` modules. The modules
---- the stage lists are never checked here: what a `require` reads is their type.
+--- Returns a loader that serves modules named by `require` to the session's program, other than the document being
+--- checked. It serves an open document or the working database's stub ([`source.served`]), or the binary's own
+--- `cosmic.*` modules. Modules listed by the stage are never checked here; `require` only reads their types.
 local function serve_of(checker: Checker): function(module: string): Driver.Source?
   local open = check.open_files(checker)
   local carried = Alone.carried()
-  -- A project file named for a module of the language is never what a `require` of it reads, as in a build ([`Driver.reserved`]).
+  -- A project file with the same name as a language module is never loaded by `require`, as in a build
+  -- ([`Driver.reserved`]).
   local library = TreeProgram.library_modules(options_of(checker).globals)
   return function(module: string): Driver.Source?
     local listed = checker.source.modules[module]
@@ -490,15 +489,15 @@ local function serve_of(checker: Checker): function(module: string): Driver.Sour
   end
 end
 
---- Whether the program stands for the module `path` in place of a file the stage lists: the document it checked last is none
---- the stage lists, so nothing serves it once another is checked, and a `require` of it must not find it.
+--- Returns true if `program` last checked a document not listed by the stage and is now checking a different module
+--- `path`. Because nothing serves that unlisted document once another is checked, a `require` of it must not find it.
 local function left_unlisted(checker: Checker, program: held.Program, path: string): boolean
   local focus = program.slot.focus
   return focus ~= nil and focus.module ~= path and checker.source.modules[focus.module] == nil
 end
 
---- The session's program, made at the first check and again where it lost a module (`dead` of [`held.Program`]): the
---- modules served are then served again. `path` is the module of the document to be checked.
+--- Returns the session's program, creating it on the first check and recreating it if it lost a module (`dead` of
+--- [`held.Program`]). Recreating the program serves its modules again. `path` is the module of the document to check.
 local function program_of(checker: Checker, path: string): held.Program
   local program = checker.program
   if program ~= nil and (program.dead or program.options ~= options_of(checker) or left_unlisted(checker, program, path)) then
@@ -515,7 +514,7 @@ local function program_of(checker: Checker, path: string): held.Program
   return program
 end
 
---- The session's program with `document` in it as the module `path`: `text`, which `parse` read.
+--- Returns the session's program with `document` loaded as module `path`, using `text` and its `parse` result.
 local function program_with(checker: Checker, document: Document, path: string, kind: string, text: string,
                             parse: SourceParse.Reading): held.Program
   local program = program_of(checker, path)
@@ -523,25 +522,25 @@ local function program_with(checker: Checker, document: Document, path: string, 
   if document.name:match("%.d%.tl$") ~= nil then dialect = "decl" end
   local given = Driver.source(path, document.name, text, dialect, kind == "test")
   if held.document(program, given, parse) == nil then
-    -- The program lost the module of the document before this one: a new program reads nothing it held.
+    -- The program lost the previous document's module; a new program holds none of its old state.
     program = program_of(checker, path)
     assert(held.document(program, given, parse), "the checker's program has no module " .. path)
   end
   return program
 end
 
---- Checks `document` in the session's program ([`program_of`]), as a build checks it. A build checks nothing of a text that
---- does not parse, or that it refuses for more than its types; a probe ([`check.probe`]) is of the types of such a text, so
---- it is told none of that and is checked as far as the parser recovered it.
+--- Checks `document` in the session's program ([`program_of`]) as a build does. A build does not check text that
+--- fails to parse or has non-type refusals. A probe ([`check.probe`]) queries the types of such text, so it skips
+--- those refusals and checks as far as the parser recovered.
 local function checked_of(checker: Checker, document: Document): Checked
   local generated = document.name:match("%.tmpl$") ~= nil
   local text = document.text
   local kept = document.reading
   document.reading = nil
-  -- A document the refusal names is told that alone, at its first line ([`source.refusal`]); every other is told the stage's
-  -- text before what its own check finds. A file the build does not read is told none, as the refusal is not of it: a fixture
-  -- under `testdata/` ([`lang.tree_program.skipped`]), and, not checked here at all, one that is no module file (a static
-  -- asset) and one outside the root ([`unread`]).
+  -- A document named by a stage refusal gets only that refusal on its first line ([`source.refusal`]). Every other
+  -- document gets the stage banner before its own check findings. Files the build does not read get no stage message,
+  -- because the refusal does not apply to them: fixtures under `testdata/` ([`lang.tree_program.skipped`]), and (not
+  -- checked here at all) non-module files such as static assets and files outside the root ([`unread`]).
   local told = source.refusal(checker.source, document.name, text)
   local banner = source.banner(checker.source)
   local function with_banner(found: {plan.Refusal}): {plan.Refusal}
@@ -560,29 +559,30 @@ local function checked_of(checker: Checker, document: Document): Checked
     end
     text = compiled
   end
-  --- What was found.
+  --- Returns the check result.
   local function checked(refusals: {plan.Refusal}, outcome?: Driver.Outcome, declarations?: Declarations.Program): Checked
     return { refusals = with_banner(refusals), generated = generated, outcome = outcome, program = declarations }
   end
-  -- A file of a pair the stage refused, or a declaration that names no kind, is told so at its first line, whatever else it holds.
+  -- A file from a pair the stage refused, or a declaration that names no kind, reports that refusal on its first line
+  -- regardless of its other contents.
   if told ~= nil then return checked({ plan.refusal_of(told) }) end
   local named = plan.named(document.name, text)
   local path, kind = named.path, named.kind
   local listed = source.module(checker.source, document.name)
   if listed ~= nil then path, kind = listed.path, listed.kind end
   local own_tree = source.standing(checker.source).own
-  -- One parse of the text serves what it requires, its plan and the program: the plan's rows are read off it before the
-  -- program sets its names' bindings again.
+  -- One parse of the text serves its requires, its plan and the program. The plan's rows are read from it before the
+  -- program rebinds its names.
   local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
   if document.probe == true then
     local probed = program_with(checker, document, path, kind, text, parse)
-    -- What a call that is not completed returns has no type of its own.
+    -- An incomplete call has no return type of its own.
     local _, _ = TreeProgram.splice(probed.build, path, document.name, true)
     return checked({}, probed.build:result(path, true, true), probed.build.program)
   end
   local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
-  --- The refusals of `one`, then those of `other`.
+  --- Returns the refusals of `one` followed by those of `other`.
   local function joined(one: {plan.Refusal}, other: {plan.Refusal}): {plan.Refusal}
     local all: mut {plan.Refusal} = {}
     for _, refusals in ipairs({ one, other }) do
@@ -595,15 +595,15 @@ local function checked_of(checker: Checker, document: Document): Checked
   local refusals = planned.refusals
   local subject = planned.plan
   if planned.halted and subject == nil then return checked(refusals) end
-  -- A build checks where every module's requires reach before it checks
-  -- any, a declaration's aside ([`plans.collect`]), and stops there.
+  -- Before checking any module, a build checks where every module's requires reach, except for declarations
+  -- ([`plans.collect`]), and stops if any fail.
   if subject ~= nil and not analysis_schema.is_declaration(kind) then
     local placed = graph.refusals(checker.source, document.name, path, kind, planned.requires,
       opened_requires(checker, document), check.open_files(checker))
     if #placed > 0 then return checked(placed) end
   end
   if planned.halted then return checked(refusals) end
-  -- A text that does not parse halts the plan, so there is one here.
+  -- Text that does not parse halts the plan, so `parse` succeeded here.
   local program = program_with(checker, document, path, kind, text, parse)
   local tally = checker.source.tally
   if text:find("record_of(", 1, true) ~= nil then tally.whole_splices = tally.whole_splices + 1 end
@@ -631,9 +631,9 @@ local function listing_of(checker: Checker, document: Document): string
   return table.concat({ own, listed.path, listed.kind, listed.file }, "\0")
 end
 
---- The databases a message's hint looks a name up in now ([`importer_hints`]), by identity and by the version each handle reads
---- ([`hover.version`]): a restage that opens them again changes the first, a database written in place under the same
---- handle the second.
+--- Returns a key for the databases that a message's hint currently searches ([`importer_hints`]), combining each
+--- handle's identity and the version it reads ([`hover.version`]). Reopening the databases on restage changes the
+--- identity; writing a database in place under the same handle changes the version.
 local function hints_key(checker: Checker): string
   local hinted = checker.hints()
   local parts: mut {string} = {}
@@ -643,10 +643,11 @@ local function hints_key(checker: Checker): string
   return table.concat(parts, "\0")
 end
 
---- The modules the open document `other` requires now, of its text: not those of its last check, which a text edited since
---- has not moved. A template is read as the Teal it compiles to. A text that does not parse requires none, and its key
---- moves when it does; a probe's ([`check.probe`]) requires what the parser recovered of it. With `keep`, for the document
---- about to be checked, a parse made here is kept for that check ([`check.Document.reading`]).
+--- Returns the modules that the open document `other` currently requires in its text, not those from its last check
+--- (which edits since then have not updated). A template is read as the Teal it compiles to. Text that does not parse
+--- requires no modules, and its key changes once it parses; a probe ([`check.probe`]) requires what the parser
+--- recovered. If `keep` is true, the parse made here is saved for the upcoming check of `other`
+--- ([`check.Document.reading`]).
 local function requires_of_open(other: Document, keep?: boolean): {string}
   local hash = hash_of(other)
   local scanned = other.scanned
@@ -668,9 +669,9 @@ local function requires_of_open(other: Document, keep?: boolean): {string}
   return names
 end
 
---- The names of the modules `document` reads, sorted: the modules it requires now and those they require, as an open document's
---- text or the stage has them ([`requires_of_open`]). A module the program already held is not served again, so the modules
---- served in a check are no account of what the check read. `direct` are the names `document` requires.
+--- Returns the sorted names of the modules `document` reads: the modules in `direct` (which `document` requires) and
+--- those they require, from open documents or the stage ([`requires_of_open`]). A module the program already holds is
+--- not served again, so the modules served in a check do not show everything the check read.
 local function reads_of(checker: Checker, direct: {string}): {string}
   local reads: mut {string:boolean} = {}
   local pending: mut {string} = {}
@@ -700,7 +701,7 @@ local function reads_of(checker: Checker, direct: {string}): {string}
   return names
 end
 
---- The digest of the key ([`source.key`]) of each of `names` now, "" for a name no module is found for.
+--- Returns the digest of the current keys ([`source.key`]) for `names`, using "" for any name with no module.
 local function digest_of(checker: Checker, names: {string}): string
   local open = check.open_files(checker)
   local keys: mut {string} = {}
@@ -710,16 +711,16 @@ local function digest_of(checker: Checker, names: {string}): string
   return Hash.hex_sha256(table.concat(keys, "\1"))
 end
 
---- What the check of `document` just made was of. `hints` is the hints key ([`hints_key`]), and `reads` and `digest` the
---- modules it reads and their digest ([`reads_of`], [`digest_of`]), all read before the check: a docs database or a module
---- written during the check is then seen as moved by the next ask, not recorded as already read. The epoch and the listing
---- are read after, as the check may move them.
+--- Returns the basis for the check just run on `document`. `hints` is the hints key ([`hints_key`]), and `reads` and
+--- `digest` are the modules it reads and their digest ([`reads_of`], [`digest_of`]). All three are read before the
+--- check, so a docs database or a module written during the check is seen as changed on the next request instead of
+--- already read. The epoch and listing are read after the check, because the check may change them.
 local function basis_of(checker: Checker, document: Document, hints: string, reads: {string}, digest: string): Basis
   return { text = document.text, epoch = checker.epoch, listing = listing_of(checker, document),
     hints = hints, reads = reads, digest = digest }
 end
 
---- Whether a check of `document` that was of `basis` would find what it found: nothing it was of moved.
+--- Returns true if a check of `document` made with `basis` still holds: none of its inputs have changed.
 local function stands(checker: Checker, document: Document, basis: Basis): boolean
   if basis.text ~= document.text or basis.epoch ~= checker.epoch then return false end
   if basis.listing ~= listing_of(checker, document) or basis.hints ~= hints_key(checker) then
@@ -728,9 +729,9 @@ local function stands(checker: Checker, document: Document, basis: Basis): boole
   return basis.digest == digest_of(checker, basis.reads)
 end
 
---- The check of `document` as it stands: the one kept from the last, where what it was of stands ([`stands`]), else a check
---- made now and kept. A text that does not parse is kept as well, its outcome nil. The document becomes the one most
---- recently asked of ([`bounded`]).
+--- Returns the current check of `document`: the kept result if its basis still holds ([`stands`]), otherwise a new
+--- check that is kept. A text that does not parse is kept too, with a nil outcome. Marks `document` as the most
+--- recently used ([`bounded`]).
 local function checked_now(checker: Checker, document: Document): Checked
   local kept = document.kept
   if kept ~= nil and stands(checker, document, kept.basis) then
@@ -743,23 +744,24 @@ local function checked_now(checker: Checker, document: Document): Checked
   local reads = reads_of(checker, requires_of_open(document, true))
   local digest = digest_of(checker, reads)
   local checked = checked_of(checker, document)
-  -- The basis after the check, which may move the epoch (`remember`, [`program_of`]): the next ask is of the same program.
+  -- Record the basis after the check, which may advance the epoch (`remember`, [`program_of`]): the next request uses
+  -- the same program.
   document.kept = { basis = basis_of(checker, document, hints, reads, digest), checked = checked }
   bounded(checker, document)
   return checked
 end
 
---- Brings the stage up to the files on disk, and returns whether a document is checked against it: false in a root no
---- build was started in. A build started where there was none moves every open document, which is checked again against
---- the modules now found; the check that finds it says so, and no other need.
+--- Refreshes the stage from disk and returns true if documents can be checked against it, or false in a root with no
+--- build. When a build starts in a root that had none, every open document is marked to be checked again against the
+--- modules now found; only the check that detects the new build signals this.
 local function staged(checker: Checker): boolean
   local outside = source.outside(checker.source)
   source.refresh(checker.source)
   local banner = source.banner(checker.source) or ""
   if banner ~= checker.banner then
     checker.banner = banner
-    -- Every other open document shows it too, however this stage came about (a save, a change on disk, or a check that found
-    -- the stage pending): ask for them to be checked again ([`check.moved`]).
+    -- Every other open document shows the banner too, however this stage came about (a save, a change on disk, or a
+    -- check that found the stage pending). Mark them to be checked again ([`check.moved`]).
     checker.graph_moved = true
     checker.epoch = checker.epoch + 1
   end
@@ -771,9 +773,10 @@ local function staged(checker: Checker): boolean
   return true
 end
 
---- Whether `document` is checked where no build was started, by the binary's own modules: its text requires no other by a
---- literal name, as that of a script does, or does not lex, which its check says. `cosmic check` takes such a file there too.
---- A template is not: it names its modules in a way of its own.
+--- Returns true if `document` can be checked without a build using only the binary's own modules. That holds when its
+--- text requires no other module by literal name (as a script does), or when it fails to lex (which its check
+--- reports). `cosmic check` accepts such files without a build too. Templates return false because they name their
+--- modules in their own way.
 function check.alone(document: Document): boolean
   if document.name:match("%.tmpl$") ~= nil then return false end
   for _, name in ipairs(CodeText.requires(document.text, document.name) or {}) do
@@ -782,8 +785,7 @@ function check.alone(document: Document): boolean
   return true
 end
 
---- The diagnostics of `document`, each encoded, its positions counted in
---- `encoding`'s units.
+--- Returns the encoded diagnostics for `document`, with positions counted in `encoding`'s units.
 function check.diagnose(checker: Checker, document: Document, encoding: string): {string}
   local none: {string} = {}
   if unread(document) then
@@ -805,13 +807,14 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
   local text_lines = lines.lines_of(document.text)
   local starts = lines.checker_starts(document.text)
   local out: mut {string} = {}
-  --- `at`, held to the document.
+  --- Returns `at` clamped to the document.
   local function document_byte(at: integer): integer
-    -- A place in a template's Teal is none in the template.
+    -- An offset in a template's generated Teal does not map to a position in the template.
     if checked.generated then return 1 end
     return math.min(math.max(at, 1), #document.text + 1)
   end
-  --- The diagnostic of `refusal`: over the span the checker gave it, or the word at its line and column where it gave none.
+  --- Appends the diagnostic for `refusal`, covering the span the checker gave or the word at its line and column if
+  --- it gave no span.
   local function add(refusal: plan.Refusal)
     local line = math.min(math.max(refusal.line, 1), #starts)
     local given = refusal.offset
@@ -838,7 +841,7 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
     end
     local diagnostic: protocol.Diagnostic = {
       range = protocol.range(lines.position(text_lines, offset, encoding), lines.position(text_lines, stop, encoding)),
-      -- An error, as a build refuses each.
+      -- An error, because a build fails on each of these.
       severity = 1,
       source = "cosmic",
       message = refusal.message,
@@ -855,11 +858,11 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
   return out
 end
 
---- What the check of `document` read of it ([`check.diagnose`] checks it, and the last check is read where the text and the
---- program are those it was of), or nil where nothing was: a file no build reads, one that needs a build where none was, a template (whose
---- places are in its Teal), a text that does not parse or whose `require`s are refused. The result outlives the check of
---- another document: a replacement in the program ([`Driver.Build.replace`]) begins another and leaves an outcome
---- returned before as it was.
+--- Returns the check reading for `document`, reusing the last check if the text and program still match
+--- ([`check.diagnose`] runs the same check). Returns nil if nothing was read: for a file no build reads, a file that
+--- needs a build when none is present, a template (whose positions are in its Teal), or text that does not parse or
+--- has refused `require`s. The result outlives checks of other documents: replacing a module in the program
+--- ([`Driver.Build.replace`]) creates a new program and leaves any earlier outcome unchanged.
 function check.read(checker: Checker, document: Document): check.Reading?
   if unread(document) or document.name:match("%.tmpl$") ~= nil then return nil end
   if not staged(checker) and not check.alone(document) then return nil end
@@ -871,14 +874,13 @@ function check.read(checker: Checker, document: Document): check.Reading?
   return { outcome = found, program = declarations }
 end
 
---- What completion reads of `document` when its own check read nothing ([`check.read`]), as a text being typed does not
---- parse: the reading of `text`, the text of the document with a name where the word is being typed, checked as far as the
---- parser recovers its tree. nil where that is no text a build reads. The check is
---- made by a document of its own that nothing opens, so that what the document last published and what it kept stand, and that
---- takes no place of a document's kept result ([`bounded`]); the last is kept, so that a probe of the same text, as an
---- editor asks again for each key typed or for an item's documentation, is served from its result. It counts as no check
---- of the document, and the program reads the document's text again at the next real check
---- ([`held.document`]).
+--- Returns the check reading for `text` when `document`'s own check read nothing ([`check.read`]), because text being
+--- typed does not parse. `text` is the document's text with a name where the word is being typed, checked as far as
+--- the parser recovers its tree. Returns nil if no build reads that text. The check uses its own unopened probe
+--- document, so `document`'s last published diagnostics and kept result remain intact, and it does not take a slot
+--- from kept document results ([`bounded`]). The last probe is kept so repeated probes of the same text, as an editor
+--- asks again for each key typed or for an item's documentation, reuse its result. A probe does not count as a check
+--- of `document`, and the program reads `document`'s text again at the next real check ([`held.document`]).
 function check.probe(checker: Checker, document: Document, text: string): check.Reading?
   local probe = checker.probed
   if probe == nil or probe.name ~= document.name or probe.text ~= text then
@@ -897,7 +899,7 @@ function check.probe(checker: Checker, document: Document, text: string): check.
   return reading
 end
 
---- The SHA-256 of the text of `document`.
+--- Returns the SHA-256 of `document`'s text.
 function check.hash(document: Document): string
   return hash_of(document)
 end

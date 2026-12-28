@@ -1,28 +1,34 @@
---- What a source declares each type to have, read off its syntax tree: the rows of `members` ([`internal.build.work`]), which
---- `cosmic lsp`'s completion offers the members of another module from ([`internal.build.lsp.completion`]) in place of the checker's
---- declarations of the module's stub.
+--- Extracts the members declared for each type in a source from its syntax tree. These form the rows of `members`
+--- ([`internal.build.work`]), which `cosmic lsp` completion uses to offer another module's members
+--- ([`internal.build.lsp.completion`]) instead of the checker's declarations from the module's stub.
 ---
---- A row is one member of a type, or the type itself (`name` ""), under `owner`, the dotted symbol of the type from the top
---- of the module as [`internal.build.syntax_places`] spells it (`R`, `R.Inner`). The tree has no resolved types, so a member's
---- `type` is its type as written, on one line, with its comments left out: a function's is `function(` its parameters
---- `)` and `: ` its returns as written, and a method's parameters begin with its `self`. A type the text names ([`Ast.Node`])
---- is not looked up.
+--- Each row is one member of a type, or the type itself (`name` ""). Its `owner` is the dotted symbol of the type
+--- from the top of the module, as [`internal.build.syntax_places`] spells it (`R`, `R.Inner`). Because the tree has
+--- no resolved types, a member's `type` is written as it appears in source, on one line and without comments. For a
+--- function, `type` is `function(`, its parameters, `)`, and `: ` followed by its returns as written; a method's
+--- parameters begin with `self`. A type named in the text ([`Ast.Node`]) is not looked up.
 ---
---- The `scope` says where the member is offered, as the checker finds a member read: "instance" of a value of the type,
---- "value" of the type used as a value (the table of its functions), "both". A class's fields and a record's function
---- fields that take a value of the record first, when no `function R.m` or `R.m = ` statement of the module gives the
---- table of its functions that name, belong to the instance alone; so does a class's `function R.f`, once more as a method
---- of its values when the class takes no type parameters, as the metatable of its values is. That `v:m()`
---- calls a record's `function R.m` that takes a value of it first ([`lang.check.members`]) is no row: whether it does is for
---- the checker's types to say.
+--- The `scope` says where the member is offered, matching how the checker resolves member reads: "instance" for a
+--- value of the type, "value" for the type used as a value (the table of its functions), or "both". These belong to
+--- the instance alone:
+---
+--- - a class's fields
+--- - a record's function fields that take a value of the record first, when no `function R.m` or `R.m = ` statement
+---   in the module gives the table of its functions that name
+---
+--- A class's `function R.f` belongs to the type used as a value. When the class takes no type parameters, it has a
+--- second row as a method of the instance, because the class table is the metatable of its values. Whether `v:m()`
+--- calls a record's `function R.m` that takes a value of the record first ([`lang.check.members`]) is not
+--- recorded as a row, because that depends on the checker's types.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("lang.syntax_node")
 
 local record Members
-  --- One member of a type, or the type (`name` ""). The `kind` of a type is "record", "class", "interface" or "enum" and its
-  --- `type` the interfaces it lists, joined by ", ". The `kind` of a member is "field", "method" (declared in a class),
-  --- "function" (a `function R.f` statement of the module, which adds to `R`) or "value" (an enum's, with no `type`).
+  --- A member of a type, or the type itself (`name` is ""). For a type, `kind` is "record", "class", "interface" or
+  --- "enum", and `type` is the interfaces it lists, joined by ", ". For a member, `kind` is "field", "method"
+  --- (declared in a class), "function" (a `function R.f` statement of the module, which adds to `R`) or "value" (an
+  --- enum value, with no `type`).
   record Found
     owner: string
     name: string
@@ -31,14 +37,15 @@ local record Members
     type: string
   end
 
-  --- Every type `chunk` declares, at its top level and in its `do` blocks, and the nested types, with their members. The
-  --- functions `function R.f` add to a type last, so that a field or method of the same name stands before them.
+  --- Returns every type `chunk` declares at its top level and in its `do` blocks, together with nested types and
+  --- their members. Functions from `function R.f` statements come last, so a field or method of the same name comes
+  --- before them.
   found: function(chunk: Ast.Chunk): {Found}
 end
 
 local type Declared = Node.Declared
 
---- What the node `n` declares if it declares a type with members or values of its own, nil for anything else.
+--- Returns what `n` declares if it declares a type with members or values of its own, or nil otherwise.
 local function typed(n: Ast.Node): Declared?
   local held = Node.declared(n)
   if held == nil or held.kind == "alias" or held.kind == "import" then return nil end
@@ -49,8 +56,8 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
   local tokens = chunk.tokens
   local out: mut {Members.Found} = {}
 
-  --- The tokens `first` to `last` as one line: the spaces the text had between two of them are one space, and none where
-  --- it had none.
+  --- Returns tokens `first` to `last` on one line, with a single space between two tokens if the source had space
+  --- between them, and no space if it had none.
   local function spell(first: integer, last: integer): string
     local parts: mut {string} = {}
     local stopped: integer? = nil
@@ -63,7 +70,7 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     return table.concat(parts)
   end
 
-  --- A function's type: its parameters and the returns it lists, as written.
+  --- Returns a function's type from its parameters and return types, as written.
   local function function_type(params: {Ast.Param}, rets: Ast.Rets?): string
     local first, last = params[1], params[#params]
     local head = "function(" .. (if first ~= nil and last ~= nil then spell(first.first, last.last) else "" end) .. ")"
@@ -71,8 +78,8 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     return head
   end
 
-  --- The names the statements at the top of the module give the table of a type's functions: `function R.m` and `R.m = `,
-  --- by the type's name.
+  --- Member names assigned to a type's function table by top-level `function R.m` and `R.m = ` statements, keyed by
+  --- type name.
   local given: mut {string: mut {string: boolean}} = {}
   --- The top-level types by name, and how many top-level declarations (of a type, an alias, an import or a local) each name has.
   local tops: mut {string: Declared} = {}
@@ -80,8 +87,8 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
   for _, stat in ipairs(chunk.body.stats) do
     local held = typed(stat)
     if held ~= nil then tops[held.name.name] = held end
-    -- A `local R` or `local function R` binds the name again: the checker resolves `R.f` to the binding nearest, so the
-    -- statements about the type's name are no longer known to be about the type.
+    -- A `local R` or `local function R` rebinds the name. The checker resolves `R.f` to the nearest binding, so
+    -- statements using the type's name are not known to refer to the type.
     if stat.kind == "Local" then
       for _, binding in ipairs(stat.bindings) do
         counts[binding.name] = (counts[binding.name] or 0) + 1
@@ -113,8 +120,8 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     end
   end
 
-  --- Whether the field of the record `held` at `symbol` is one every value holds: a function that takes a value of the
-  --- record first, which the module's table of functions does not give.
+  --- Returns true if `member` of record `held` at `symbol` is held by every value: a function that takes a value of
+  --- the record as its first parameter and is not defined in the module's function table.
   local function held_by_values(held: Declared, symbol: string, member: Ast.FieldDecl): boolean
     local t = member.type
     if held.kind ~= "record" or t.kind ~= "TypeFunction" then return false end
@@ -133,11 +140,12 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     out[#out + 1] = { owner = owner, name = name, kind = kind, scope = scope, type = text }
   end
 
-  --- The symbols of the types added, and the names each has for members, to hold a member to one row of a name.
+  --- Symbols of types already added, and the member names recorded for each type so each member name has at most one
+  --- row.
   local added: mut {string: boolean} = {}
   local named: mut {string: mut {string: boolean}} = {}
 
-  --- Adds the type `held` is at `symbol`, its members and the types nested in it.
+  --- Adds the type `held` at `symbol`, its members, and the types nested in it.
   local function add_type(held: Declared, symbol: string)
     if added[symbol] == true then return end
     added[symbol] = true
@@ -167,16 +175,17 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     end
   end
 
-  --- Adds the types at the top of the module that no other declaration of the module has the name of. The checker names
-  --- the second of two (`R` twice), and a type in a block, by an id of its own tree ([`lang.declarations`]' `module@id`),
-  --- which a stub's tree does not share, so those have no rows and a read of them falls back to the checker.
+  --- Adds top-level types whose name is unique in the module. For a duplicate top-level type (`R` twice) or a type in
+  --- a block, the checker names it with an id from its own tree ([`lang.declarations`]' `module@id`), which a stub's
+  --- tree does not share. Those types get no rows, so reads of them fall back to the checker.
   for _, stat in ipairs(chunk.body.stats) do
     local held = typed(stat)
     if held ~= nil and counts[held.name.name] == 1 then add_type(held, held.name.name) end
   end
 
-  --- The functions `function R.f` give the table of a type, as the checker takes them: the first of a name, none that a
-  --- field or method of the type has, and none a class names for a metamethod (the checker refuses the program).
+  --- Adds `function R.f` statements for a type's function table, matching the checker's rules: only the first
+  --- function of each name, skipping names already used by a field or method of the type, and skipping class
+  --- metamethods (which the checker refuses).
   for _, stat in ipairs(chunk.body.stats) do
     if stat.kind == "Function" and #stat.path == 2 then
       local object, name = stat.path[1], stat.path[2]

@@ -1,6 +1,5 @@
---- What the tests of core/startup.c's adoption of a portable launch share
---- (core/startup_test.tl, core/startup_script_test.tl): the relaunch they
---- start the program again by, and its argv. Test support.
+--- Test support shared by the tests of core/startup.c's adoption of a portable launch (core/startup_test.tl,
+--- core/startup_script_test.tl): relaunching the program and reading its argv.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -10,7 +9,7 @@ local Test = require("cosmic.test")
 local record startup_fixture
 end
 
---- This program's environment, without the startup tests' handshake.
+--- Returns this program's environment without the startup tests' handshake.
 function startup_fixture.environment(): mut {string:string}
   local env = Test.environment()
   env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
@@ -18,8 +17,8 @@ function startup_fixture.environment(): mut {string:string}
   return env
 end
 
---- This start's [`Test.relaunch`], skipping the test where it runs no
---- artifact (a start from a database), which its argv's third word names.
+--- Returns this start's [`Test.relaunch`], skipping the test if it runs no artifact (a start from a database), which
+--- its argv's third word names.
 function startup_fixture.artifact_relaunch(): Proc.Relaunch
   local relaunch = Test.relaunch()
   if relaunch.artifact == nil then
@@ -28,7 +27,7 @@ function startup_fixture.artifact_relaunch(): Proc.Relaunch
   return relaunch
 end
 
---- Word `i` of the argv a relaunch starts: the core, `--artifact`, the artifact.
+--- Returns word `i` of the argv `relaunch` starts: the core, `--artifact`, the artifact.
 function startup_fixture.argv_at(relaunch: Proc.Relaunch, i: integer): string
   local word = assert(relaunch.argv[i], "a relaunch's argv holds word " .. tostring(i))
   return word

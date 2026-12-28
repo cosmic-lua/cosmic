@@ -1,21 +1,20 @@
---- The fake of cosmic/fake/steps_test.tl, a [`cosmic.fake`] main whose
---- cases are the steps of cosmic/fake/steps.tl, and one of
---- internal/build/steps_fixture.tl, one each, for the test to check what
---- each says and ends with.
+--- Fake main for cosmic/fake/steps_test.tl, built with [`cosmic.fake`]. Dispatches each step from
+--- cosmic/fake/steps.tl and one from internal/build/steps_fixture.tl so the test can check each step's output and
+--- exit status.
 
 local Steps = require("cosmic.fake.steps")
 local steps_fixture = require("internal.build.steps_fixture")
 
 local int = Steps.int
 
---- Each case, handed the words past its name.
+--- Case handlers, each receiving the arguments after its name.
 local cases: {string:function({string}): integer} = {
   -- Sends signal `words[1]` to pid `words[2]`, or to itself.
   signal = function(words: {string}): integer
     local pid = words[2]
     return Steps.signal(words[1]!, if pid ~= nil then int(pid) else nil end) or 0
   end,
-  -- Runs the program and words that follow, as a shell runs one.
+  -- Runs the program with the following arguments, like a shell.
   run = function(argv: {string}): integer return Steps.run(argv) or 0 end,
   ["env-of"] = function(words: {string}): integer return Steps.env_of(words[1]!) or 0 end,
   ["write-fd"] = function(words: {string}): integer

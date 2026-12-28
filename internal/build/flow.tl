@@ -1,28 +1,22 @@
---- YAML's flow style as this tree writes it: a text JSON5 and YAML read
---- alike, parsed into a tree that keeps what `cosmic.json` drops -- its
---- `#` comments, its blank lines, the order of an object's keys, and
---- whether a container was written on one line -- and laid back out in
---- one canonical form, so a text read and written again comes back byte
---- for byte once it is in that form. The workflows and actions under
---- `.github/` are held to it (internal/build/workflows_test.tl), and `cosmic fix`
---- writes it.
+--- YAML flow style as this tree writes it: a subset that JSON5 and YAML read alike. It parses into a tree that keeps
+--- what `cosmic.json` drops: `#` comments, blank lines, object key order, and whether a container was written on one
+--- line. Formatting lays the tree back out in one canonical form, so formatting an already canonical text returns it
+--- byte for byte. The workflows and actions under `.github/` follow this form (internal/build/workflows_test.tl), and
+--- `cosmic fix` writes it.
 ---
---- The subset (`problems`) is narrower than what the two readers share,
---- and anything it cannot vouch for is refused. The form: a container
---- written on one line stays on one line, `{a: 1, b: [2]}` with no
---- trailing comma; any other holds one member a line, indented two
---- spaces a level, each followed by a comma, with the comments and
---- single blank lines between members where they were and a comment
---- after a member on its line. A key is bare where YAML reads it as its
---- text (`bare`) and quoted otherwise; a string is written as
---- `cosmic.json` writes it, but for the characters the subset refuses
---- raw, which it escapes; a bare word (true, false, null, an integer) as
---- it was. The comments before and after the root keep their places,
---- and the text ends in one line break.
+--- The subset (`problems`) is narrower than what JSON5 and YAML share, and anything it cannot guarantee is refused.
+--- The canonical form follows these rules:
 ---
---- `format` refuses a text outside the subset, and one whose layout
---- would leave it, read as another value, lose a comment or change again
---- on a second pass, rather than write it.
+--- - A container written on one line stays on one line, such as `{a: 1, b: [2]}`, with no trailing comma.
+--- - Any other container puts one member per line, indented two spaces per level, each followed by a comma. Comments
+---   and single blank lines between members stay in place, and an inline comment stays on its member's line.
+--- - A key is bare if YAML reads it as its text (`bare`), and quoted otherwise.
+--- - A string is written as `cosmic.json` writes it, except that characters the subset refuses raw are escaped.
+--- - A bare word (true, false, null, or an integer) is written as it was.
+--- - Comments before and after the root keep their places, and the text ends with one line break.
+---
+--- `format` refuses any text outside the subset. Rather than write bad output, it also refuses a text whose formatted
+--- output would leave the subset, parse as a different value, lose a comment, or change again on a second pass.
 
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
@@ -65,7 +59,7 @@ local record flow
   end
 end
 
---- How deep containers may nest, as `cosmic.json` reads them by default.
+--- Maximum container nesting depth, matching `cosmic.json`'s default.
 local MAX_DEPTH <const> = Json.default_depth
 
 local READ <const>: Json.DecodeOptions = { json5 = true, hash_comments = true }
@@ -77,24 +71,25 @@ local unsafe_keys <const>: {string: boolean} = {
   null = true,
 }
 
---- Whether `key` may be written bare: an identifier YAML reads as its
---- text.
+--- Returns true if `key` can be written bare as an identifier that YAML reads as its text.
 function flow.bare(key: string): boolean
   return key:match("^[%a_$][%w_$]*$") ~= nil and unsafe_keys[key:lower()] ~= true
 end
 
---- The escapes a double-quoted string may hold, which the two read
---- alike (`\u` takes four hex digits).
+--- Escapes allowed in a double-quoted string. Both formats read them the same way (`\u` takes four hex digits).
 local ESCAPES <const>: {string: boolean} = {
   ['"'] = true, ["\\"] = true, ["/"] = true, b = true, f = true, n = true, r = true, t = true, u = true,
 }
 
---- Each character in `text` that not every YAML reader takes as JSON5
---- does, as `line N: why`: bytes that are not UTF-8; a control
---- character but a tab or a line end, which YAML refuses, among them
---- C1's NEL (U+0085), which YAML 1.1 ends a line at; a `\r` alone;
---- U+2028 and U+2029, which JSON5 ends a line at and YAML 1.2 does not;
---- and U+FEFF, U+FFFE and U+FFFF.
+--- Returns a list of `line N: why` messages for characters in `text` that not every YAML reader handles the same way
+--- as JSON5:
+---
+--- - bytes that are not valid UTF-8;
+--- - control characters other than tab or line endings, which YAML refuses (including C1's NEL, U+0085, which YAML
+---   1.1 treats as a line end);
+--- - a lone `\r`;
+--- - U+2028 and U+2029, which JSON5 treats as line ends and YAML 1.2 does not;
+--- - U+FEFF, U+FFFE and U+FFFF.
 local function characters(text: string): mut {string}
   local found: mut {string} = {}
   if utf8.len(text) == nil then
@@ -116,27 +111,20 @@ local function characters(text: string): mut {string}
   return found
 end
 
---- What in `text` either reader would read differently from the other,
---- or not at all, each as `line N: why`. It holds a text to a subset
---- narrower than the two share, where anything it cannot vouch for is
---- refused:
+--- Returns a list of `line N: why` messages for anything in `text` that JSON5 and YAML would read differently, or not
+--- at all. It enforces a subset narrower than what the two readers share, refusing anything it cannot guarantee:
 ---
---- - Anywhere, strings and comments too: UTF-8 of tabs, line ends and
----   printable characters alone (`characters`), a line ending at `\n` or
----   `\r\n`.
---- - Outside a string and a comment: only spaces, line ends,
----   `{}[],:`, `#` and bare words; a `#` after a space or a line's
----   start, since YAML reads one right after a token as part of it; a
----   space after each `:`, and the `:` on its key's line; no `//` or
----   `/*` comment and no single-quoted string, which YAML lacks or reads
----   otherwise.
---- - A bare key one [`flow.bare`] takes: an identifier YAML reads as its
----   text; a bare value true, false, null or a decimal integer of at most
----   15 digits, which both read as the same number.
---- - In a double-quoted string, only ESCAPES, and no `\u` escape of
----   half a surrogate pair, which YAML keeps as a lone half and JSON5
----   joins to its pair: write the character itself.
---- - No key twice in one object, which GitHub refuses.
+--- - Anywhere, including strings and comments: only UTF-8 tabs, line endings (`\n` or `\r\n`), and printable
+---   characters (`characters`).
+--- - Outside strings and comments: only spaces, line endings, `{}[],:`, `#`, and bare words. A `#` must follow a
+---   space or the start of a line, because YAML reads `#` right after a token as part of it. Each `:` must be on its
+---   key's line and followed by a space. No `//` or `/*` comments and no single-quoted strings, which YAML lacks or
+---   reads differently.
+--- - A bare key must be accepted by [`flow.bare`] (an identifier YAML reads as its text). A bare value must be true,
+---   false, null, or a decimal integer of at most 15 digits, which both readers parse as the same number.
+--- - In a double-quoted string, only ESCAPES are allowed, with no `\u` escape of half a surrogate pair (YAML keeps it
+---   as a lone half while JSON5 joins it to its pair; write the character itself instead).
+--- - No duplicate keys in one object, which GitHub refuses.
 local function scan(text: string, comments: mut {string}): {string}
   local found: mut {string} = characters(text)
   local line = 1
@@ -205,7 +193,7 @@ local function scan(text: string, comments: mut {string}): {string}
     elseif c == "/" and text:sub(i + 1, i + 1):match("[/*]") ~= nil then
       local opening = text:sub(i, i + 1)
       say("a " .. opening .. " comment, which YAML does not have: write #")
-      -- Past the comment, so what it holds is not read as tokens.
+      -- Skips past the comment so its contents are not read as tokens.
       if opening == "//" then
         i = text:find("\n", i, true) or (n + 1)
       else
@@ -249,8 +237,8 @@ local function scan(text: string, comments: mut {string}): {string}
   return found
 end
 
---- What in `text` either reader would read differently from the other,
---- or not at all, each as `line N: why` (see `scan`).
+--- Returns what in `text` either reader would read differently from the other, or not at all, each as `line N: why`
+--- (see `scan`).
 function flow.problems(text: string): {string}
   return scan(text, {})
 end
@@ -262,8 +250,8 @@ local RAW_REFUSED <const> = {
   "\x7f", "\xc2[\x80-\x9f]", "\xe2\x80[\xa8\xa9]", "\xef\xbb\xbf", "\xef\xbf[\xbe\xbf]",
 }
 
---- A string as the form writes it: as `cosmic.json` encodes it, with
---- each character the subset refuses raw escaped as `\uXXXX`.
+--- Returns `s` as the form writes it: encoded by `cosmic.json`, with each character the subset refuses raw escaped as
+--- `\uXXXX`.
 local function quote(s: string): string
   local out = (assert(Json.encode(s)))
   for _, pattern in ipairs(RAW_REFUSED) do
@@ -275,7 +263,7 @@ local function quote(s: string): string
   return out
 end
 
---- A key as the form writes it.
+--- Returns `key` as the form writes it.
 local function key_text(key: string): string
   if flow.bare(key) then return key end
   return quote(key)
@@ -289,7 +277,7 @@ local function fail(line: integer, why: string): never
   error(FAILURE .. ("line %d: %s"):format(line, why), 0)
 end
 
---- The parser's place in the text, and how deep it is.
+--- The parser's position in the text and its nesting depth.
 local record Reader
   text: string
   mut at: integer
@@ -297,9 +285,8 @@ local record Reader
   mut depth: integer
 end
 
---- What lies between two tokens: the comments, each with the line it
---- is on, and where a blank line fell ("" entries), and how many line
---- breaks the run held in all.
+--- Trivia between two tokens: the comments with their line numbers, blank lines ("" entries), and the total number of
+--- line breaks.
 local record Trivia
   entries: mut {string}
   lines: mut {integer}
@@ -342,8 +329,8 @@ local function trivia(r: Reader): Trivia
   return t
 end
 
---- `entries` with runs of blank lines made one, and none at the start
---- or the end where asked.
+--- Returns `entries` with runs of blank lines collapsed to one, trimming leading blank lines if `trim_start` is true
+--- and trailing blank lines if `trim_end` is true.
 local function tidy(entries: {string}?, trim_start: boolean, trim_end: boolean): {string}
   local out: mut {string} = {}
   for _, entry in ipairs(entries or {}) do
@@ -357,8 +344,8 @@ local function tidy(entries: {string}?, trim_start: boolean, trim_end: boolean):
   return out
 end
 
---- Splits `t` at the comment on `line`, the line the token before it
---- ended: that comment, then everything after it.
+--- Splits `t` at a trailing comment on `line` (the line the previous token ended on). Returns that comment and the
+--- remaining entries, or nil and all entries.
 local function trailing(t: Trivia, line: integer): string?, mut {string}
   if #t.entries > 0 and t.entries[1] ~= "" and t.lines[1] == line then
     return t.entries[1], { table.unpack(t.entries, 2) }
@@ -366,11 +353,11 @@ local function trailing(t: Trivia, line: integer): string?, mut {string}
   return nil, t.entries
 end
 
---- What reads a value, which [`parse_container`] calls and which calls that.
+--- Holds the value reader, which calls [`parse_container`] and is called by it.
 local record Values
 end
 
---- The string token at the reader's place, as the text it reads as.
+--- Reads the string token at the reader's position and returns its text.
 local function read_string(r: Reader): string
   local text = r.text
   local first = r.at
@@ -484,8 +471,8 @@ function Values.parse_value(r: Reader): flow.Node
   return { kind = "scalar", text = read_word(r) }
 end
 
---- The tree of a flow-style text, or nil and why it is not one. It does
---- not hold the text to the subset: `format` does.
+--- Parses flow-style `text` and returns its tree, or nil and an error message if parsing fails. It does not hold
+--- `text` to the subset. `format` does.
 function flow.parse(text: string): flow.Doc?, string
   local r: Reader = { text = text, at = 1, line = 1, depth = 0 }
   local doc: mut {flow.Doc} = {}
@@ -508,7 +495,7 @@ function flow.parse(text: string): flow.Doc?, string
   return doc[1], ""
 end
 
---- A container's members. A scalar has none, and is not asked.
+--- Returns a container's members. Raises if `node` is a scalar.
 local function members(node: flow.Node): mut {flow.Item}
   return (assert(node.items, "flow: a scalar has no members"))
 end
@@ -526,8 +513,8 @@ local function inline_text(node: flow.Node): string
   return open .. table.concat(parts, ", ") .. close
 end
 
---- Whether a node is written on one line: a scalar, an empty container
---- with no comments, or one written that way that holds only such.
+--- Returns true if `node` is written on one line: a scalar, an empty container with no comments, or an inline
+--- container with no comments whose items are all written on one line.
 local function one_line(node: flow.Node): boolean
   if node.kind == "scalar" then return true end
   if node.comment ~= nil or #tidy(node.tail, true, true) > 0 then return false end
@@ -554,8 +541,7 @@ local function continue_last(out: mut {string}, text: string)
   out[#out + 1] = last .. text
 end
 
---- Appends `node`'s text to `out`, whose last line it continues; `pad`
---- is its line's indentation.
+--- Appends `node`'s text to `out`, continuing its last line. `pad` is the line's indentation.
 local function write(out: mut {string}, node: flow.Node, pad: string)
   if one_line(node) then
     continue_last(out, inline_text(node))
@@ -579,7 +565,7 @@ local function write(out: mut {string}, node: flow.Node, pad: string)
   out[#out + 1] = pad .. close
 end
 
---- A tree's text, in the canonical form.
+--- Returns `doc`'s text in the canonical form.
 function flow.render(doc: flow.Doc): string
   local out: mut {string} = {}
   comment_lines(out, tidy(doc.head, true, false), "")
@@ -591,8 +577,8 @@ function flow.render(doc: flow.Doc): string
   return table.concat(out, "\n") .. "\n"
 end
 
---- `text`'s value, with `null` kept, as one canonical encoding to
---- compare.
+--- Returns `text`'s value, with `null` kept, in a canonical encoding for comparison. Returns nil and an error message
+--- if decoding or encoding fails.
 local function value_of(text: string): string?, string
   local value, trouble = Json.decode(text, { json5 = true, hash_comments = true, null_value = Json.null })
   if value == nil then return nil, tostring(trouble) end
@@ -601,7 +587,7 @@ local function value_of(text: string): string?, string
   return encoded, ""
 end
 
---- Whether two lists hold the same strings, in any order.
+--- Returns true if `a` and `b` hold the same strings, in any order.
 local function same_multiset(a: {string}, b: {string}): boolean
   if #a ~= #b then return false end
   local left, right = { table.unpack(a) }, { table.unpack(b) }
@@ -613,16 +599,15 @@ local function same_multiset(a: {string}, b: {string}): boolean
   return true
 end
 
---- The comments of `text`, as `problems` finds them.
+--- Returns the comments in `text`, as `problems` finds them.
 function flow.comments(text: string): {string}
   local found: mut {string} = {}
   scan(text, found)
   return found
 end
 
---- `text` in the canonical form, or nil and why not: a text outside the
---- subset, or whose form would leave it, read as another value, lose a
---- comment, or change again on a second pass.
+--- Returns `text` in the canonical form. Returns nil and an error message if `text` is outside the subset, or if
+--- formatting it would leave the subset, change its value, lose a comment, or change again on a second pass.
 function flow.format(text: string): string?, string
   local before_comments: mut {string} = {}
   local found = scan(text, before_comments)
@@ -647,8 +632,7 @@ function flow.format(text: string): string?, string
   return out, ""
 end
 
---- Whether `text` is in flow style: its first line that is neither
---- blank nor a comment opens with `{` or `[`.
+--- Returns true if `text` is in flow style: its first line that is neither blank nor a comment opens with `{` or `[`.
 function flow.is_flow(text: string): boolean
   for row in text:gmatch("[^\n]*") do
     if row:match("%S") ~= nil and row:match("^%s*#") == nil then

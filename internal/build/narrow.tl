@@ -1,16 +1,14 @@
---- Paths from a verb's command line, which narrow what it does to the
---- files under them, as doc/design.md's command line promises: each is
---- read the way the tree's own paths are written, relative to the root.
+--- Command-line path filters that narrow a verb's work to the files under them, as specified in doc/design.md. Each
+--- path is interpreted relative to the root, the same way the tree's own paths are written.
 
 local Fs = require("cosmic.fs")
 
 local record narrow
 end
 
---- `path` with each "." and empty component dropped and each ".."
---- taking the one before it away, lexically: a ".." with nothing before
---- it to take stays, but none climbs above "/". Absolute when `path` is.
---- No link is followed, so it names what may not exist.
+--- Returns `path` lexically cleaned, with "." and empty components dropped and each ".." removing the preceding
+--- component. A ".." with nothing before it stays, but no ".." climbs above "/". The result is absolute if `path` is.
+--- No link is followed, so `path` does not need to exist.
 function narrow.lexical(path: string): string
   local parts: mut {string} = {}
   for part in path:gmatch("[^/]+") do
@@ -31,9 +29,9 @@ function narrow.lexical(path: string): string
   return if joined == "" then "." else joined end
 end
 
---- Each word as a path relative to `root`: "." for the root itself, the
---- rest after it for a path within it, and a path outside it or not
---- there at all as written, with its "." and ".." resolved lexically.
+--- Returns each entry in `words` as a path relative to `root`: "." for `root` itself, the subpath within `root` for a
+--- path inside it, and the path as written (with "." and ".." resolved lexically) for a path outside `root` or not
+--- present.
 function narrow.paths(root: string, words: {string}): {string}
   local out: mut {string} = {}
   for _, word in ipairs(words) do
@@ -48,8 +46,8 @@ function narrow.paths(root: string, words: {string}): {string}
   return out
 end
 
---- Whether `file`, relative to the root, is one of `paths` or under one;
---- every file is when there are none.
+--- Returns true if `file` (relative to the root) matches or is under any entry in `paths`. Returns true for every
+--- file when `paths` is empty.
 function narrow.holds(paths: {string}, file: string): boolean
   if #paths == 0 then
     return true

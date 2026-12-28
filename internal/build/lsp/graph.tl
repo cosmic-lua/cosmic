@@ -1,15 +1,11 @@
---- What a build refuses of where a document's `require`s reach, as
---- `cosmic lsp` ([`internal.build.lsp.check`]) finds it among the modules the
---- working database lists ([`source.View`]): a `require` of a module
---- private to a directory the document is not in, or, in cosmic's own
---- tree, of `internal/build/` or a test ([`positions.check`]); and a cycle of
---- imports through the document ([`plans.ordered`]). Each is the
---- build's own check, worded as a build words it, put at the document's
---- `require`.
+--- Checks a document's `require` targets in `cosmic lsp` ([`internal.build.lsp.check`]) against the modules listed in
+--- the working database ([`source.View`]). It reports a `require` of a module private to another directory, a
+--- `require` of `internal/build/` or a test in cosmic's own tree ([`positions.check`]), and an import cycle through
+--- the document ([`plans.ordered`]). Each runs the build's own check, keeps the build's wording, and is placed at the
+--- document's `require`.
 ---
---- The document's requires are its text's, as the editor holds it; an
---- open document's are those of its last check; every other module's are
---- the stage's (the `requires` rows).
+--- The document uses the requires from its editor text, other open documents use those from their last check, and all
+--- other modules use the stage's `requires` rows.
 
 local AnalysisSchema = require("lang.analysis_schema")
 local Store = require("cosmic.store")
@@ -27,16 +23,14 @@ local type Module = build_module.Plan
 local type Require = plan.Site
 local type Refusal = plan.Refusal
 
---- The module `path`, the file `file` of `kind`, requiring `requires`, as
---- the build's checks read one.
+--- Returns a module record for `path`, `file`, `kind`, and `requires`, in the form the build's checks expect.
 local function module_of(path: string, file: string, kind: string, requires: {string}): Module
   return { path = path, file = file, kind = kind, source = "", source_hash = "",
     requires = requires, tests = {}, inputs = nil }
 end
 
---- The modules a build checks the positions and order of: every one the
---- database lists but a declaration, which a build's `collect` leaves
---- out, each with no requires, made once a stage.
+--- The modules whose positions and order a build checks: every module listed in the database except declarations
+--- (which the build's `collect` omits), each with no requires, built once per stage.
 local record Held
   mut files: {string:source.Module}?
   mut modules: {Module}
@@ -57,8 +51,9 @@ local function listed(src: source.View): {Module}
   return out
 end
 
---- `modules` with each module `names` names holding its text, which is all that says it is open to every importer (`--- @public`):
---- the others hold none, since a text is read of the database.
+--- Returns `modules` with source text populated only for the modules listed in `names`, which is all that can declare
+--- them open to every importer (`--- @public`). Other modules keep empty text, because reading text fetches from the
+--- database.
 local function telling(src: source.View, modules: {Module}, names: {string}, open: source.Open): {Module}
   local named: mut {string:boolean} = {}
   for _, name in ipairs(names) do
@@ -76,14 +71,14 @@ local function telling(src: source.View, modules: {Module}, names: {string}, ope
   return out
 end
 
---- Whether the running binary carries a row of the module `name`, as a
---- build asks it of a `internal.cosmic.*` name ([`positions.check`]).
+--- Returns true if the running binary carries a row for module `name`, as a build checks for `internal.cosmic.*`
+--- modules ([`positions.check`]).
 local function carried(name: string): boolean
   local bytecode, _ = Store.bytecode(name)
   return bytecode ~= nil
 end
 
---- What the binary records of the library as [`library_of`] last read it; `read` once it has been asked.
+--- Cached library record read from the binary by [`library_of`]; `read` is true once it has been loaded.
 local record Binary
   mut read: boolean
   mut library: positions.Library?
@@ -91,8 +86,8 @@ end
 
 local binary: Binary = { read = false, library = nil }
 
---- What the running binary records of the library's modules, as a build asks it of one a project requires
---- ([`positions.check`]), read once: nil for cosmic's own tree (`own`), which is held to none of it.
+--- Returns the library's module record from the running binary, read once, as a build checks for modules a project
+--- requires ([`positions.check`]). Returns nil for cosmic's own tree (`own`), which is not subject to it.
 local function library_of(own: boolean): positions.Library?
   if own then return nil end
   if not binary.read then
@@ -102,14 +97,13 @@ local function library_of(own: boolean): positions.Library?
   return binary.library
 end
 
---- The refusal `said` at `at`.
+--- Returns the refusal `said` placed at `at`.
 local function placed(said: string, at: Require): Refusal
   return { line = at.line, column = at.column, message = plan.refusal_of(said).message }
 end
 
---- The modules every module requires, by import path: `subject` its
---- `requires`, an open document its last check's (`opened`, by file),
---- every other the stage's.
+--- Returns each module's required modules by import path: `subject` uses its `requires`, open documents use their
+--- last check's requires (`opened`, by file), and all other modules use the stage's.
 local function edges_of(src: source.View, subject: Module, opened: {string:{string}}): {string:{string}}
   local out: mut {string:{string}} = {}
   for file, m in pairs(src.files) do
@@ -121,8 +115,7 @@ local function edges_of(src: source.View, subject: Module, opened: {string:{stri
   return out
 end
 
---- Every module that reaches `target` through `edges`: `target` too
---- where it reaches itself.
+--- Returns every module that reaches `target` through `edges`, including `target` if it reaches itself.
 local function reaching(edges: {string:{string}}, target: string): {string:boolean}
   local into: mut {string:mut {string}} = {}
   for from, names in pairs(edges) do
@@ -146,11 +139,9 @@ local function reaching(edges: {string:{string}}, target: string): {string:boole
   return seen
 end
 
---- The cycle of imports through `subject`, at the first of `requires`
---- that closes it; nil where there is none. It is worded as the build
---- words it, whichever document is checked: the build's own
---- [`plans.ordered`] over every module, in the build's order, by
---- import path ([`plans.collect`]).
+--- Returns the import cycle through `subject`, placed at the first entry in `requires` that closes it, or nil if
+--- there is no cycle. The wording matches the build regardless of which document is checked, using the build's
+--- [`plans.ordered`] over all modules in import-path order ([`plans.collect`]).
 local function cycle(src: source.View, subject: Module, requires: {Require},
                      opened: {string:{string}}): Refusal?
   local edges = edges_of(src, subject, opened)
@@ -174,11 +165,9 @@ local function cycle(src: source.View, subject: Module, requires: {Require},
   return nil
 end
 
---- The open documents, by file, that require the module the file
---- `file` is, or a module that does, and so on; none where the stage
---- lists no module of `file`. `opened` is what each open document
---- required at its last check, by file; every other module's requires
---- are the stage's.
+--- Returns the open documents, by file, that directly or transitively require the module for `file`, or an empty list
+--- if the stage lists no module for `file`. `opened` maps each open document file to the modules it required at its
+--- last check; all other modules use the stage's requires.
 function graph.dependents(src: source.View, file: string, opened: {string:{string}}): {string}
   local subject = src.files[file]
   if subject == nil then return {} end
@@ -200,9 +189,9 @@ function graph.dependents(src: source.View, file: string, opened: {string:{strin
   return out
 end
 
---- What a `require` of `name` in the document `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules
---- the stage lists that end in `.name` and that `file` may require, by the rules a build holds a `require` to ([`positions.permits`]).
---- `open` gives the open documents.
+--- Returns suggestions for a `require` of `name` in `file` that names no module, each formatted as "`b.m` (b/m.tl)".
+--- Includes the modules listed by the stage that end in `.name` and that `file` may require under the build's
+--- `require` rules ([`positions.permits`]). `open` gives the open documents.
 function graph.meant(src: source.View, file: string, name: string, open: source.Open): {string}
   local modules = listed(src)
   local mine = src.files[file]
@@ -228,11 +217,10 @@ function graph.meant(src: source.View, file: string, name: string, open: source.
   return out
 end
 
---- What a build refuses of the `require`s `requires` of the document
---- `file`, the module `path` of `kind`: each that reaches where position
---- closes to it, or else the cycle of imports through it. `opened` is
---- what each other open document required at its last check, by file;
---- `open` gives the open documents.
+--- Returns a build's refusals of the `require`s in `requires` for document `file` (module `path` of `kind`): one for
+--- each `require` that reaches a module closed to it by position, or else one for the import cycle through it.
+--- `opened` maps each other open document's file to what it required at its last check. `open` gives the open
+--- documents.
 function graph.refusals(src: source.View, file: string, path: string, kind: string,
                         requires: {Require}, opened: {string:{string}}, open: source.Open): {Refusal}
   local out: mut {Refusal} = {}
@@ -250,11 +238,10 @@ function graph.refusals(src: source.View, file: string, path: string, kind: stri
   modules[#modules + 1] = checked
   local standing = source.standing(src)
   local library = library_of(standing.own)
-  -- The build's check names what each breach requires but not where the
-  -- require is written: where it refuses any, each is asked alone, to
-  -- place its message at that require. The first asking knows no module
-  -- as public, which refuses the most and reads no text; where it
-  -- refuses any, the modules required are asked again with their texts.
+  -- The build's check names the required module for each breach, not where the `require` is written. If the check
+  -- refuses any `require`, each `require` is checked alone to place its message at that `require`. The first check
+  -- treats no module as public, which refuses the most and reads no text. If it refuses any, the required modules are
+  -- checked again with their texts.
   local all: mut {string} = {}
   for _, at in ipairs(requires) do
     all[#all + 1] = at.name
@@ -263,7 +250,7 @@ function graph.refusals(src: source.View, file: string, path: string, kind: stri
   local told: {Module} = modules
   local fine, _ = positions.check(told, standing, carried, library)
   if not fine then
-    -- `checked` itself stays in the list, for each asking alone sets its requires.
+    -- `checked` itself stays in the list, because each individual check sets its `requires`.
     local asked: mut {string} = {}
     for _, name in ipairs(all) do
       if name ~= path then asked[#asked + 1] = name end

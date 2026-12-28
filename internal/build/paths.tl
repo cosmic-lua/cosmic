@@ -1,25 +1,20 @@
---- The directory of a project's generated files, and the name of
---- everything a build keeps there. It lies outside the project's sources,
---- under `$XDG_CACHE_HOME/cosmic/trees` (`$HOME/.cache/...` without it) or
---- the absolute base `COSMIC_BUILD_HOME` names, in a directory of its own
---- named by the SHA-256 of the project root's canonical path: worktrees
---- and projects keep apart even under one base, and a link to a root
---- names the root's own. Nothing falls back to the checkout's `o/`: a
---- base that cannot be named or trusted, or that would put the directory
---- inside the sources, is an error that names it. [`cosmic.project`]'s
---- `directory` names and refuses it; this module adds what a build keeps
---- there ([`Layout`]) and makes it ([`prepare`]).
+--- Resolves the directory for a project's generated files and names everything a build keeps there. The directory
+--- lies outside the project's sources, under `$XDG_CACHE_HOME/cosmic/trees` (or `$HOME/.cache/...` if
+--- `$XDG_CACHE_HOME` is unset) or the absolute base in `COSMIC_BUILD_HOME`. Each project gets its own subdirectory
+--- named by the SHA-256 of its canonical root path. Worktrees and projects stay separate under the same base, and a
+--- link to a root resolves to the root's directory. Nothing falls back to the checkout's `o/`: a base that cannot be
+--- named or trusted, or that would put the directory inside the sources, produces an error naming that base.
+--- [`cosmic.project`]'s `directory` resolves and validates that path; this module adds what a build keeps there
+--- ([`Layout`]) and creates it ([`prepare`]).
 ---
---- Bootstrap and the running tool use the same resolver so a build, its
---- database and its lock always name the same directory: a consumer asks
---- [`resolve`] (or [`under`], given the directory a boot was handed)
---- rather than spell a path of its own, which `cosmic check .`
---- holds the tree to ([`internal.build.tree_checks.readers`]' `build_directory`).
+--- Bootstrap and the running tool use the same resolver so a build, its database, and its lock always name the same
+--- directory. Callers use [`resolve`] (or [`under`], given the directory a boot was handed) instead of spelling paths
+--- themselves. `cosmic check .` enforces this rule across the tree ([`internal.build.tree_checks.readers`]'
+--- `build_directory`).
 ---
---- internal/build/zig.tl and bin/cosmic run this file standalone on the bootstrap
---- release ([`main`]), so it uses nothing of the standard library that
---- release ([`internal/ci/cosmic-driver.pin`]) lacks. internal/build/zig.tl spells the
---- lock's names itself, which internal/build/paths_test.tl holds to [`Layout`].
+--- internal/build/zig.tl and bin/cosmic run this file standalone on the bootstrap release ([`main`]), so it uses only
+--- standard library features present in that release ([`internal/ci/cosmic-driver.pin`]). internal/build/zig.tl
+--- spells the lock names itself, and internal/build/paths_test.tl checks them against [`Layout`].
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -35,36 +30,35 @@ local project_directory = Project.directory
 local EEXIST = sys.EEXIST
 
 local record paths
-  --- A build directory made and its use recorded ([`paths.enter`]).
+  --- A build directory created and marked as used ([`paths.enter`]).
   record Entered
     directory: string
-    --- The directory, open; nil where it cannot be, as in a sandbox that lets no one list it.
+    --- The open file descriptor for the directory, or nil if it cannot be opened (such as in a sandbox that forbids
+    --- listing it).
     fd?: integer
   end
 
-  --- What a build keeps in its directory, each by its path where
-  --- `directory` is.
+  --- Paths for everything a build keeps in its directory, under `directory`.
   record Layout
     --- The build directory itself.
     directory: string
     --- The projection, `cosmic.db`: a pure function of the tree.
     projection: string
-    --- What a `cosmic test` of named files, or the boot it started, wrote of the tree without the other tests,
-    --- `cosmic.part.db`, where those have yet to be compiled ([`internal.build.importer`]'s `apart`). Only they read it.
+    --- `cosmic.part.db`: the database that a `cosmic test` of named files, or the boot it started, writes without the
+    --- other tests when those tests have not yet been compiled ([`internal.build.importer`]'s `apart`). Only those
+    --- runs read it.
     part: string
-    --- The last good documentation of the modules the projection has no rows of ([`internal.build.left_rows`]),
-    --- `cosmic.db.left`; none where it lacks none.
+    --- The last good documentation for modules that the projection has no rows for, `cosmic.db.left`
+    --- ([`internal.build.left_rows`]). Absent if the projection has rows for every module.
     left: string
     --- The working database, `build.db` ([`internal.build.work`]).
     working: string
-    --- The projection less the tree's tests and examples, which the
-    --- tool carries, `carried.db`.
+    --- The projection without the tree's tests and examples, `carried.db`, which the tool carries.
     carried: string
-    --- The mark internal/build/boot.tl's `--stage` leaves where the
-    --- tree's checker refused the tree and said why, `carried.db.refused`:
-    --- what zig's build, which exits 1 for any step that failed, does not
-    --- tell internal/build/zig.tl, so a stale tool that booted does not
-    --- repeat its own rebuild's findings after the stage's.
+    --- The marker file `carried.db.refused` that internal/build/boot.tl's `--stage` leaves when the tree's checker
+    --- refuses the tree and reports why. Zig's build exits 1 for any failed step and does not tell
+    --- internal/build/zig.tl the reason, so this marker stops a stale booted tool from repeating its own rebuild
+    --- findings after the stage's findings.
     refused: string
     --- The whole of the last report of findings that was too long to print, `findings.txt` ([`internal.build.findings`]).
     findings: string
@@ -83,37 +77,33 @@ local record paths
     tool: string
     --- The raw cores, a directory for each target ([`core`]).
     cores: string
-    --- Where `bin/zig build sanitized` puts the checked core and its tool,
-    --- the tool where [`under`] names one.
+    --- Where `bin/zig build sanitized` puts the checked core and its tool, with the tool at the path [`under`] names
+    --- for a tool.
     sanitized: string
     --- The rebuild lock ([`internal.build.rebuild_lock`]), the one lock every
     --- build in the directory takes.
     lock: string
-    --- Which run holds the lock, and what it is doing.
+    --- The record of which run holds the lock and what it is doing.
     holder: string
     --- Where the lock's holder sets the tool's database aside to read
     --- it ([`internal.build.reboot`]).
     probe: string
-    --- Where `cosmic lsp` puts the source of a module of the binary's own
-    --- standard library that it responds to a go to definition with, a
-    --- directory for each module's source hash
-    --- ([`internal.build.lsp.source`]'s `extracted`).
+    --- Where `cosmic lsp` puts standard library module sources from the binary for go-to-definition responses. Holds
+    --- one directory per module source hash ([`internal.build.lsp.source`]'s `extracted`).
     cosmic_source: string
-    --- The record of the directory's last use: a file whose
-    --- modification time [`prepare`] sets and whose text names the
-    --- [`view`] it was written in and the canonical root, on two lines,
-    --- which [`internal.build.cache_lifetime`] prunes the directory by.
+    --- The file recording the directory's last use. [`prepare`] sets its modification time and writes the [`view`] it
+    --- was written in and the canonical root on two lines. [`internal.build.cache_lifetime`] uses this file to prune
+    --- the directory.
     used: string
-    --- zig's global cache where the user has no cache directory.
+    --- zig's global cache when the user has no cache directory.
     zig_global: string
-    --- zig's project cache where the user has no cache directory.
+    --- zig's project cache when the user has no cache directory.
     zig_cache: string
   end
 end
 
---- The layout of the build directory `directory`, named without
---- touching the filesystem. A boot handed its directory (build.zig's
---- install prefix, or the sanitized one beneath it) names it so.
+--- Returns the layout of the build directory `directory` without touching the filesystem. A boot handed its directory
+--- (build.zig's install prefix, or the sanitized directory beneath it) calls this to get its layout.
 function paths.under(directory: string): paths.Layout
   return {
     directory = directory,
@@ -143,29 +133,27 @@ function paths.under(directory: string): paths.Layout
 end
 local under = paths.under
 
---- The raw core of `target` a boot of `layout` reads.
+--- Returns the path to the raw core for `target` that a boot of `layout` reads.
 function paths.core(layout: paths.Layout, target: string): string
   return layout.cores .. "/" .. target .. "/cosmic-core"
 end
 
---- The decoder stub of `target` a boot of `layout` reads
---- ([`core/unzstd.c`]), built beside its core.
+--- Returns the path to the decoder stub for `target` that a boot of `layout` reads ([`core/unzstd.c`]), built beside
+--- its core.
 function paths.stub(layout: paths.Layout, target: string): string
   return layout.cores .. "/" .. target .. "/cosmic-unzstd"
 end
 
---- The build directory of the project whose canonical root is `root`,
---- under the base `home`: the base and the SHA-256 of the root's path,
---- with nothing resolved or looked at. The sandbox names the directory a
---- worker has its tree's in by this ([`internal.build.test_sandbox`]).
+--- Returns the build directory for the project with canonical root `root` under the base `home`: `home` followed by
+--- the SHA-256 of `root`, without resolving paths or touching the filesystem. The sandbox uses this to name the build
+--- directory for a worker's tree ([`internal.build.test_sandbox`]).
 function paths.in_home(root: string, home: string): string
   local base = home:gsub("/+$", "")
   return base .. "/" .. hex_sha256(root)
 end
 
---- Whether the directory at `path` is one to keep builds in: this user's
---- and writable by no one else, since a later run executes the tool kept
---- there.
+--- Returns true if `path` is a directory owned by this user and not writable by anyone else, because a later run
+--- executes the tool kept there. Returns false and an error message otherwise.
 local function trusted(path: string): boolean, string
   local st, trouble = stat(path)
   if st == nil then return false, path .. ": " .. trouble end
@@ -182,14 +170,14 @@ local record Location
   output: string
   --- Whether the base is the user's cache, not COSMIC_BUILD_HOME's.
   cache: boolean
-  --- Why there can be no build directory for the root at all, as
-  --- [`cosmic.project`]'s Location says it; "" where there is one.
+  --- The reason there can be no build directory for the root at all, as [`cosmic.project`]'s Location reports it, or
+  --- "" if there is a build directory.
   none: string
 end
 
---- Where `root`'s build directory is, as [`cosmic.project`]'s
---- `directory` names it and refuses it, or nil and why: a location whose
---- `none` says why there is none where that is no configuration to fix.
+--- Returns the location of `root`'s build directory as [`cosmic.project`]'s `directory` determines it, or nil and an
+--- error message if it is refused. When there is no build directory and no configuration to fix, the returned
+--- location sets `none` to the reason.
 local function location(root: string, environment?: {string:string}): Location?, string
   local found, trouble = project_directory(root, environment)
   if found == nil then return nil, tostring(trouble) end
@@ -206,10 +194,9 @@ local function location(root: string, environment?: {string:string}): Location?,
   return { home = dirname(output), output = output, cache = given == "", none = "" }, ""
 end
 
---- `root`'s build directory, named without making it, or nil and why:
---- `root` is no directory, COSMIC_BUILD_HOME is set but not absolute,
---- the base or the directory is not this user's alone, there is no cache
---- directory to put it in, or it would be inside `root`.
+--- Returns `root`'s build directory without creating it. Returns nil and an error message if `root` is not a
+--- directory, COSMIC_BUILD_HOME is set but not absolute, the base or the directory is not this user's alone, there is
+--- no cache directory to put it in, or the build directory would be inside `root`.
 function paths.directory(root: string, environment?: {string:string}): string?, string
   local selected, trouble = location(root, environment)
   if selected == nil then return nil, trouble end
@@ -218,11 +205,10 @@ function paths.directory(root: string, environment?: {string:string}): string?, 
 end
 local directory_of = paths.directory
 
---- `root`'s build directory for a lookup that may find none: nil with
---- no trouble where there can be no build directory for `root` (no
---- cache directory, or one that would be inside `root`, as for a
---- directory above the base), so the lookup returns as for a project
---- never built. Any other trouble is returned as [`directory`] returns it.
+--- Returns `root`'s build directory for a lookup that may find none. Returns nil and "" if there can be no build
+--- directory for `root` (no cache directory, or a build directory that would be inside `root`, as for a directory
+--- above the base), so the lookup treats the project as never built. Returns any other error the same way
+--- [`directory`] does.
 function paths.optional(root: string, environment?: {string:string}): string?, string
   local selected, trouble = location(root, environment)
   if selected == nil then return nil, trouble end
@@ -230,12 +216,10 @@ function paths.optional(root: string, environment?: {string:string}): string?, s
   return selected.output, ""
 end
 
---- What names the view of the file system this process has: the boot
---- it runs in and its mount namespace, read from /proc; "" where it
---- cannot read them (macOS, a sandbox without /proc). Another machine
---- that shares the cache has another boot, and a container, a sandbox
---- or an `unshare -m` has another namespace, so none of them judges a
---- checkout it may not see.
+--- Returns a string identifying this process's view of the filesystem: the current boot ID and mount namespace, read
+--- from /proc. Returns "" if either cannot be read (such as on macOS or in a sandbox without /proc). Another machine
+--- sharing the cache has a different boot, and a container, sandbox, or `unshare -m` has a different namespace, so
+--- none of them judges a checkout it may not see.
 function paths.view(): string
   local boot, _ = Fs.read("/proc/sys/kernel/random/boot_id")
   local namespace, _ = Fs.readlink("/proc/self/ns/mnt")
@@ -245,10 +229,9 @@ function paths.view(): string
   return id .. " " .. namespace
 end
 
---- The record of use [`prepare`] writes for the canonical root
---- `canonical`: the view (`view`, default [`paths.view`]), the root, and
---- the device of the directory that holds it; "" where any cannot be
---- read, which names no checkout.
+--- Returns the use record [`prepare`] writes for the canonical root `canonical`: the view (`view`, defaulting to
+--- [`paths.view`]), the root, and the device of its parent directory. Returns "" if any of these cannot be read,
+--- which names no checkout.
 function paths.record(canonical: string, view?: string): string
   view = view or paths.view()
   local parent, _ = stat(dirname(canonical))
@@ -256,8 +239,9 @@ function paths.record(canonical: string, view?: string): string
   return view .. "\n" .. canonical .. "\n" .. tostring(parent.dev)
 end
 
---- Makes the build directory `out` where it is missing, checks it, and writes `record` as its use. The
---- directory is opened before the record is written: a `cosmic cache clean` that finds the record finds the holder too.
+--- Creates the build directory `out` if it is missing, checks that it is trusted, and writes `record` as its use.
+--- Opens the directory before writing the record so a `cosmic cache clean` that finds the record also finds the
+--- holder. Returns nil and an error message if creating or checking `out` fails.
 local function recorded(out: string, record: string): paths.Entered?, string
   local created, create_trouble, errno = mkdir(out, 0x1c0)
   if not created and errno ~= EEXIST then
@@ -270,16 +254,16 @@ local function recorded(out: string, record: string): paths.Entered?, string
   return { directory = out, fd = fd }, ""
 end
 
---- The lock [`prepare`] takes shared, and [`internal.build.cache_lifetime`] and [`internal.build.cache_places`]
---- exclusive to set a directory aside, by its name in the base.
+--- The name in the base of the lock that [`prepare`] takes shared, and that [`internal.build.cache_lifetime`] and
+--- [`internal.build.cache_places`] take exclusive to set a directory aside.
 local GATE <const> = ".pruning.lock"
 
---- How long one waits for the other, in milliseconds: each holds it for a few system calls.
+--- Timeout in milliseconds when waiting for the gate lock. Each holder keeps the lock for a few system calls.
 local GATE_MS <const> = 2000
 
---- Takes the lock that keeps a use being recorded in `base` ("shared") apart from a directory of it being set aside
---- ("exclusive"). Its descriptor, which the caller closes to let go; nil where it cannot be had, as in a base a
---- sandbox holds read-only.
+--- Takes the lock in `base` that separates recording a use ("shared") from setting a directory aside ("exclusive").
+--- Returns the lock's file descriptor, which the caller closes to release the lock, or nil if the lock cannot be
+--- acquired, such as in a base a sandbox holds read-only.
 function paths.gate(base: string, mode: string): integer?
   local fd, _ = sys.open(base .. "/" .. GATE, sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
   if fd == nil then return nil end
@@ -289,23 +273,23 @@ function paths.gate(base: string, mode: string): integer?
   return nil
 end
 
---- `root`'s build directory, made where it is missing -- the base too,
---- each new one 0700 -- and checked to be this user's alone. A directory
---- that fails the check is never repaired, only refused. It records the
---- use ([`Layout.used`]), which is what keeps the directory from
---- [`internal.build.cache_lifetime`]'s pruning, and names in it the [`view`] and
---- the canonical root ([`record`]), so a pass can tell the checkout is
---- gone. It is written whole beside the rest, and a failure to record it,
---- in a directory a sandbox holds read-only, is no failure to prepare.
---- The directory is made and its use recorded under the [`gate`], so that
---- pass (and `cosmic cache clean`) either set the old directory aside
---- before, and this makes a new one, or reads the record this writes and leaves the directory, whether
---- or not the caller goes on to take a lock. A gate not had in time, or in
---- a base held read-only, is gone without.
+--- Returns `root`'s build directory, creating it and its base if missing (each new directory with mode 0700) and
+--- checking that it is this user's alone. Returns nil and an error message if locating, creating, or checking fails;
+--- a directory that fails the check is never repaired, only refused.
 ---
---- The directory is returned open, for the caller to close: a run that opens the
---- working database keeps it ([`internal.build.work`]' `open`), and is seen to use the directory by it
---- while it has no file open there. One that cannot be opened is entered without.
+--- Records the use in [`Layout.used`] to keep the directory from [`internal.build.cache_lifetime`] pruning, writing
+--- the [`view`] and the canonical root ([`record`]) so a pass can tell when the checkout is gone. The record is
+--- written whole beside the rest. Failing to record it, such as in a directory a sandbox holds read-only, does not
+--- fail the call.
+---
+--- Creating the directory and recording its use run under [`gate`]. A pruning pass or `cosmic cache clean` either
+--- sets the old directory aside first (so this call creates a new one) or reads the new record and leaves the
+--- directory alone, whether or not the caller takes a lock later. If the gate cannot be acquired in time or the base
+--- is read-only, the call proceeds without it.
+---
+--- Returns the directory with an open file descriptor for the caller to close. A run that opens the working database
+--- keeps this descriptor ([`internal.build.work`]'s `open`) so it is seen as using the directory even while it has no
+--- file open there. If the directory cannot be opened, the call still enters it without a descriptor.
 function paths.enter(root: string, environment?: {string:string}): paths.Entered?, string
   local selected, trouble = location(root, environment)
   if selected == nil then return nil, trouble end
@@ -333,7 +317,8 @@ function paths.enter(root: string, environment?: {string:string}): paths.Entered
   return entered, ""
 end
 
---- [`paths.enter`] for a caller that does not keep the directory open.
+--- Calls [`paths.enter`] and closes the directory descriptor, returning the directory path or nil and an error
+--- message.
 function paths.prepare(root: string, environment?: {string:string}): string?, string
   local entered, trouble = paths.enter(root, environment)
   if entered == nil then return nil, trouble end
@@ -342,7 +327,7 @@ function paths.prepare(root: string, environment?: {string:string}): string?, st
 end
 local prepare = paths.prepare
 
---- `root`'s build directory, raising the diagnostic where it cannot be named.
+--- Returns `root`'s build directory, or raises the diagnostic if it cannot be named.
 function paths.required(root: string, environment?: {string:string}): string
   local directory, trouble = directory_of(root, environment)
   if directory == nil then error(trouble, 0) end
@@ -350,14 +335,14 @@ function paths.required(root: string, environment?: {string:string}): string
 end
 local required = paths.required
 
---- The layout of `root`'s build directory, raising a diagnostic where it
---- cannot be named, as [`required`] does.
+--- Returns the layout of `root`'s build directory, or raises a diagnostic if it cannot be named, as [`required`]
+--- does.
 function paths.resolve(root: string, environment?: {string:string}): paths.Layout
   return under(required(root, environment))
 end
 
---- Writes the line `text` to the descriptor `fd`: whether all of it went,
---- and why not.
+--- Writes `text` to the descriptor `fd`. Returns true if all of `text` was written, or false and an error message
+--- otherwise.
 -- TODO: write to Fs.stdout and Fs.stderr once internal/ci/cosmic-driver.pin names
 -- a release whose Fs.File has write: this file runs on the pinned release.
 local function put(fd: integer, text: string): boolean, string
@@ -367,9 +352,8 @@ local function put(fd: integer, text: string): boolean, string
   return true, ""
 end
 
---- Prints `root`'s build directory for the bootstrap scripts, which run
---- this file standalone before the project's modules have been built:
---- `[--prepare] <project-root>`, `--prepare` making it first ([`prepare`]).
+--- Prints the build directory for `root`. Bootstrap scripts run this file standalone before the project's modules are
+--- built. Takes `[--prepare] <project-root>`. Pass `--prepare` to create the directory first ([`prepare`]).
 function paths.main(argv: {string}): integer
   local making = argv[1] == "--prepare"
   local at = if making then 2 else 1 end

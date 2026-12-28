@@ -1,38 +1,48 @@
---- Go to definition for `cosmic lsp` ([`internal.build.lsp.session`]): where the name under the cursor is declared, from the
---- checker's own report of the document ([`check.read`]: its tree, its scopes and the type of each node).
+--- Go to definition for `cosmic lsp` ([`internal.build.lsp.session`]). Finds where the name under the cursor is
+--- declared using the checker's report of the document ([`check.read`]: its tree, its scopes and the type of each
+--- node).
 ---
 --- What it finds:
 ---
---- - A name that refers to a local, a parameter, a function or a type of the document: where that binding is declared.
---- - A type path ([`Stream.Reader`]) at its last name: the declaration of the type it names, in the module that declares it.
---- - A field, a method or an enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, `Color.red`): where the type the
----   object has (or the interface it lists) declares it, or the `function R.f()` that adds it, in the module that
----   declares the type.
---- - A name that is declared where it stands (a binding, the name in a `function R.f`): itself.
+--- - A name referring to a local, parameter, function or type in the document: where that binding is declared.
+--- - A type path ([`Stream.Reader`]) at its last name: the declaration of that type in its declaring module.
+--- - A field, method or enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, `Color.red`): where the object's
+---   type (or an interface it lists) declares it, or the `function R.f()` that adds it, in the module that declares
+---   the type.
+--- - A name declared where it stands (a binding, or the name in `function R.f`): itself.
 ---
---- Nothing is found for a place the report does not know: a global the standard library declares, a name the
---- checker left unresolved, a module the working database does not list and the binary carries no places of, a template, a text that does not parse, a document
---- that requires a module the build refuses (a cycle of imports, a module the project does not have).
+--- Nothing is found when the report lacks the declaration:
 ---
---- A type declared inside a function body is named by the lowering as its module, `@` and the id of its node, so that one
---- of the same name in another function is another type: its members are looked up in that node alone
---- ([`internal.build.syntax_places`]'s `within`), in the document that declares it.
---- A type named so of another module can only be one of a repeated top-level name (a tree holding a ceiling of `shadows`):
---- no value of a type declared in a function body leaves the body (a function declares what it returns, a field or
---- parameter cannot name the type, `any` takes no typed value: [`lang.check_refused_test`]'s test of it). Its members are
---- looked up in a parse of the text the checker was served of that module ([`source.served`]), where the node of that id
---- stands, and put in the module's file.
+--- - a global declared by the standard library
+--- - a name the checker left unresolved
+--- - a module that the working database does not list and the binary carries no places for
+--- - a template
+--- - text that does not parse
+--- - a document that requires a module the build refuses (an import cycle or a missing module)
 ---
---- A place in another module is looked up by its symbol in the `places` the stage derived of the module's file
---- ([`source.places`]), and put in the module's text as it is written: the checker is served the
---- module as a stub, whose positions are not the file's. Only an open document that differs from the staged file is
---- parsed. A module generated from another file (the syscall modules, from `core/*.h`) is found in that file, at the
---- line its `-- line` map gives; in an open document of the file, the lines of the generator run on its text. A symbol of
---- the binary's own `cosmic.*` modules, which a project's working database does not list, is looked up in the places the
---- tool carries ([`source.places`]), and its location is a file the tool writes below the build directory with the
---- module's text, or the header of a module generated from one ([`source.extracted`]), the binary having no source tree to
---- point at.
---- A place in the document is found in the text the checker read, which a build rewrites, and put back in the document's
+--- Lowering names a type declared inside a function body as its module, `@`, and its node id, so a same-named type in
+--- another function is distinct. Its members are looked up in that node alone ([`internal.build.syntax_places`]'s
+--- `within`) within the declaring document.
+---
+--- When another module has a type named that way, it can only be a repeated top-level name (a tree holding a
+--- `shadows` ceiling). No value of a function-local type leaves its body: a function declares its return type, fields
+--- and parameters cannot name the type, and `any` takes no typed value (tested in [`lang.check_refused_test`]). Its
+--- members are looked up by parsing the text served to the checker for that module ([`source.served`]), locating the
+--- node with that id, and mapping it into the module's file.
+---
+--- A place in another module is looked up by symbol in the staged `places` for that module's file ([`source.places`])
+--- and mapped to the module's written text. The checker is served a stub whose positions do not match the file; only
+--- an open document that differs from the staged file is parsed.
+---
+--- A module generated from another file (such as syscall modules from `core/*.h`) resolves into that source file
+--- using its `-- line` map. If that source file is open, the generator runs on its open text to produce the line map.
+---
+--- A symbol in the binary's own `cosmic.*` modules, which a project's working database does not list, is looked up in
+--- the places the tool carries ([`source.places`]). Because the binary has no source tree to point to, its location
+--- is a file written below the build directory holding the module's text, or the header it was generated from
+--- ([`source.extracted`]).
+---
+--- A place in the current document is found in the rewritten text the checker read and mapped back to the document's
 --- own text ([`Driver.read_byte`], [`Driver.placed`]).
 
 local Ast = require("lang.ast")
@@ -48,21 +58,21 @@ local protocol = require("internal.build.lsp.protocol")
 local source = require("internal.build.lsp.source")
 
 local record definition
-  --- A module's text, and what its sites are in.
+  --- A module's text and URI, which its sites refer to.
   record Place
     module: string
-    --- The text the person has: the document's own, or the module's file.
+    --- The original text: the open document's text, or the module's file.
     original: string
     uri: string
   end
 
-  --- Where a name is declared: the byte `offset` of the text of `place` its `length` bytes start at.
+  --- Where a name is declared: a span of `length` bytes starting at byte `offset` in `place`'s text.
   record Site
     place: Place
     offset: integer
     length: integer
-    --- The range, where it is known without the text of `place`: a `plain` place ([`internal.build.syntax_places`]), whose character
-    --- is its column less one in either encoding.
+    --- The range, when known without `place`'s text: a `plain` place ([`internal.build.syntax_places`]) whose
+    --- character offset is its column minus one in either encoding.
     range?: protocol.Range
   end
 
@@ -72,9 +82,10 @@ local record definition
     outcome: Driver.Outcome
     here: Place
     encoding: string
-    --- The first place of each symbol the document declares, once asked for.
+    --- The first place of each symbol declared in the document, cached on demand.
     mut own?: {string:Places.Found}
-    --- The same for the type declared inside a function body (or a `do` block) by the id of its node, once asked for.
+    --- The first place of each symbol for a type declared inside a function body or `do` block, keyed by node id and
+    --- cached on demand.
     mut nested?: {integer:{string:Places.Found}}
   end
 end
@@ -84,14 +95,14 @@ local type Request = definition.Request
 
 local base_of <const> = Ast.base
 
---- The site of the token `token` of the chunk the document's check read.
+--- Returns the site for `token` in the chunk read by the document's check.
 local function site_of_token(request: Request, token: integer): Site
   local tokens = request.outcome.chunk.tokens
   local at = Driver.placed(request.outcome, Lexer.offset(tokens, token), Lexer.length(tokens, token))
   return { place = request.here, offset = at.offset, length = at.length }
 end
 
---- The site of `spot`, a place in the module `module` whose places are `placed` ([`source.places`]).
+--- Returns the site for `spot` in `module`, whose places are in `placed` ([`source.places`]).
 local function spot_site(request: Request, module: string, placed: source.Placed, spot: source.Spot): Site?
   local checker = request.checker
   local uri: string
@@ -119,14 +130,14 @@ local function spot_site(request: Request, module: string, placed: source.Placed
     offset = start + spot.column - 1, length = spot.length }
 end
 
---- Where the type the node `id` declares in the module `home`, other than the document's, declares `symbol` (from the
---- type's own name): the node is the one the lowering named by that id in the text the checker was served of `home`, whose
---- tokens stand where the file's do (a stub keeps them), so the declaration is looked up in a parse of that text
---- ([`source.served`]) and put in the file as [`source.places`] has it. nil where `home` is not served, is a template
---- (whose Teal has other positions), is generated from another file, or declares no such type there.
+--- Returns the site where the type at node `id` in another module `home` declares `symbol` (relative to the type's
+--- own name). Lowering named the node by `id` in the text served to the checker for `home` ([`source.served`]), whose
+--- stub keeps the file's token positions, so this parses that text and maps the result into the file via
+--- [`source.places`]. Returns nil if `home` is not served, is a template (whose Teal has different positions), is
+--- generated from another file, or declares no such type there.
 local function elsewhere(request: Request, home: string, id: integer, symbol: string): Site?
   local checker = request.checker
-  -- A generated module is served as its generated text, whose positions are not its file's.
+  -- A generated module is served as generated text, whose positions do not match its file.
   local listed = checker.source.modules[home]
   if listed == nil or listed.origin ~= "tree" then return nil end
   local open = check.open_files(checker)
@@ -145,11 +156,12 @@ local function elsewhere(request: Request, home: string, id: integer, symbol: st
   return nil
 end
 
---- Where the module `module` declares `symbol` ([`internal.build.syntax_places`]): in the document's own tree where it is the
---- document's module, else in the places of the module's file ([`source.places`]). nil where it declares none, or the
---- working database lists no such module.
+--- Returns the site where `module` declares `symbol` ([`internal.build.syntax_places`]). Looks in the document's own
+--- tree if `module` is the document's module, otherwise in the module file's places ([`source.places`]). Returns nil
+--- if `module` does not declare `symbol` or is not listed in the working database.
 local function place_of(request: Request, module: string, symbol: string): Site?
-  -- A type declared where no other module can name it is the module and `@` and the id of its node ([`lang.declarations`]).
+  -- A type declared where no other module can name it is named by its module, `@`, and its node id
+  -- ([`lang.declarations`]).
   local home, id = module:match("^(.*)@(%d+)$")
   if home ~= nil and id ~= nil then
     local number = math.tointeger(id) or 0
@@ -194,21 +206,21 @@ local function place_of(request: Request, module: string, symbol: string): Site?
   return spot_site(request, module, placed, spot)
 end
 
---- Where the type `decl` is declared.
+--- Returns the site where the type `decl` is declared.
 local function decl_site(request: Request, decl: Types.Decl): Site?
   return place_of(request, decl.module, decl.name)
 end
 
---- Where the field or method `name` of the type `decl` is declared: in the type, or in the interface it lists
---- that declares it, or by a `function R.f()` statement of the module of either; a member of an integer enum where the enum
---- names it.
+--- Returns where the field or method `name` of type `decl` is declared: in `decl`, in an interface it lists that
+--- declares `name`, or by a `function R.f()` statement in either module. For a member of an integer enum, returns
+--- where the enum names it.
 local function member_site(request: Request, decl: Types.Decl, name: string): Site?
   local owner = decl
   if not Report.has_member(decl, name) then owner = Report.declaring(decl, name) or decl end
   return place_of(request, owner.module, owner.name .. "." .. name)
 end
 
---- The declaration the type `t` is, or is an optional of.
+--- Returns the declaration of type `t`, or of the type `t` is an optional of.
 local function decl_of_type(t: Types.Type?): Types.Decl?
   if t == nil then return nil end
   if t.tag == "union" then
@@ -221,7 +233,7 @@ local function decl_of_type(t: Types.Type?): Types.Decl?
   return Report.decl_of(t)
 end
 
---- The nodes of `chunk` that hold the token `tok`, the chunk first and the innermost last.
+--- Returns the nodes of `chunk` that contain token `tok`, from `chunk` first to the innermost node last.
 local function chain(chunk: Ast.Chunk, tok: integer): {Ast.Node}
   local out: mut {Ast.Node} = { chunk }
   local current: Ast.Node = chunk
@@ -238,11 +250,12 @@ local function chain(chunk: Ast.Chunk, tok: integer): {Ast.Node}
   end
 end
 
---- The tokens that hold the byte `next_byte` of the checker's text, then the byte `last_byte`: those of the byte the cursor is before and
---- of the one it is after, each nil where the checker's text has none.
+--- Returns the tokens containing `next_byte` and then `last_byte` in the checker's text. `next_byte` is the byte the
+--- cursor is before and `last_byte` is the byte the cursor is after; either is nil if the checker's text has no byte
+--- there.
 local function tokens_at(tokens: Lexer.Tokens, next_byte: integer?, last_byte: integer?): {integer}
   local out: mut {integer} = {}
-  --- The last token that starts at or before `at`, if `at` is one of its bytes.
+  --- Returns the last token that starts at or before `at`, if `at` is one of its bytes.
   local function holding(at: integer?): integer?
     if at == nil then return nil end
     local found = lines.token_before(tokens, at)
@@ -258,7 +271,7 @@ local function tokens_at(tokens: Lexer.Tokens, next_byte: integer?, last_byte: i
   return out
 end
 
---- Where the name at the token `tok` of the document is declared.
+--- Returns where the name at token `tok` of the document is declared.
 local function target(request: Request, tok: integer): Site?
   local outcome = request.outcome
   local checked = outcome.checked
@@ -269,7 +282,7 @@ local function target(request: Request, tok: integer): Site?
   local parent = nodes[#nodes - 1]
   if leaf == nil then return nil end
   local scoped = outcome.scoped
-  --- The binding the node with id `id` refers to, if the scopes resolved it.
+  --- Returns the binding that node `id` refers to, if the scopes resolved it.
   local function declaration(id: integer): Site?
     local var_id = scoped.resolved[id]
     if var_id == nil then return nil end
@@ -280,7 +293,7 @@ local function target(request: Request, tok: integer): Site?
   if leaf.kind == "Name" then
     local found = declaration(leaf.id)
     if found ~= nil then return found end
-    -- The names after the first of `function R.f()` declare where they stand.
+    -- In `function R.f()`, names after the first are declared where they appear.
     if parent ~= nil and parent.kind == "Function" and parent.path[1] ~= leaf then
       return site_of_token(request, leaf.first)
     end
@@ -309,7 +322,7 @@ local function target(request: Request, tok: integer): Site?
     if decl == nil then return nil end
     return member_site(request, decl, leaf.name)
   elseif leaf.kind == "String" then
-    -- The enum a string literal was read as is the type the report keeps for it.
+    -- The report stores the enum type that a string literal was read as.
     local decl = decl_of_type(types[leaf.id])
     if decl == nil or decl.kind ~= "enum" then return nil end
     return place_of(request, decl.module, decl.name .. "." .. leaf.value)
@@ -321,7 +334,7 @@ local function target(request: Request, tok: integer): Site?
   return nil
 end
 
---- The range of `site`, in the units of the session's encoding, in the text the person has.
+--- Returns the range of `site` in the session's encoding units, in the user's text.
 local function range_of(request: Request, site: Site): protocol.Range
   if site.range ~= nil then return site.range end
   local place = site.place
@@ -333,8 +346,8 @@ local function range_of(request: Request, site: Site): protocol.Range
     lines.position(split, last + 1, request.encoding))
 end
 
---- The location of the declaration of the name at `where` in `document`, whose characters count in `encoding`'s units, or
---- nil where the report knows none.
+--- Returns the declaration location of the name at `where` in `document`, with character offsets in `encoding` units.
+--- Returns nil if the report has no declaration for it.
 function definition.at(checker: check.Checker, document: check.Document, where: protocol.Position,
                        encoding: string): protocol.Location?
   local reading = check.read(checker, document)

@@ -6,7 +6,7 @@ local Steps = require("cosmic.fake.steps")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
-  -- Stdin to its end, to stdout.
+  -- Copies stdin to stdout until EOF.
   cat = function(_: {string}): integer return Steps.cat() or 0 end,
 }
 

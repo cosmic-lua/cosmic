@@ -1,57 +1,57 @@
---- The refusals of a compile ([`importer.Result`]'s `refused`) as a run that fails for them shows them: the
---- diagnostics of the files refused for what they hold first, each whole, then the files left out only for requiring one
---- of those in a line of their own, then how many of each. One refused module that many files require would otherwise
---- bury its diagnostic among their lines, in the order they compiled.
+--- Formats compile refusals ([`importer.Result`]'s `refused`) for a failing run. Lists the full diagnostics of files
+--- refused for their own errors first, then a single line listing files skipped only because they require a refused
+--- module, then the count of each. Without this grouping, a refused module required by many files would have its
+--- diagnostic buried among their lines in compile order.
 ---
---- A file that requires a refused module is checked all the same where that is sound ([`internal.build.importer`] says when). One with
---- findings of its own is refused for what it holds, and its line is its diagnostic. One with none has the line of a file
---- left out, which says that it was checked.
+--- A file that requires a refused module is still checked when that is sound ([`internal.build.importer`] says when).
+--- A file with findings of its own is refused for its own errors, and its line holds its diagnostic. A file with no
+--- findings of its own is listed as skipped, with a note that it was checked.
 
 local AnalysisSchema = require("lang.analysis_schema")
 local Findings = require("internal.build.findings")
 local identity = require("internal.build.identity")
 
 local record refusals
-  --- The refusals a run shows, sorted out ([`refusals.cascade`]).
+  --- Compile refusals grouped for display ([`refusals.cascade`]).
   record Cascade
-    --- The refusals of the files refused for what they hold, each whole, in the order of the compile.
+    --- Full diagnostics of files refused for their own errors, in compile order.
     roots: {string}
-    --- The files left out only for requiring a refused module, in the order of the compile.
+    --- Files skipped only because they require a refused module, in compile order.
     dependents: {string}
-    --- How many of `dependents` were checked all the same, and have no finding of their own.
+    --- Number of `dependents` that were still checked and had no findings of their own.
     checked: integer
-    --- How many files `roots` refuse.
+    --- Number of files refused by `roots`.
     own: integer
   end
 
-  --- A text of refusals in its parts ([`refusals.parted`]).
+  --- Formatted refusal text split into its parts ([`refusals.parted`]).
   record Parted
-    --- The refusals of the files refused for what they hold.
+    --- Diagnostics of files refused for their own errors.
     roots: string
-    --- The line of the dependents, and the count; "" where it has none.
+    --- The dependents line and the count line, or "" if there are no dependents.
     closing: string
   end
 end
 
---- How many file names the line of the dependents names before it counts the rest.
+--- Maximum number of file names listed on the dependents line before summarizing the rest as a count.
 local named_most <const> = 10
 
---- What ends the line [`internal.build.importer`] writes for a file left out only for requiring a refused module, where it checked
---- the file all the same against the declarations of what it requires and found nothing: the file builds once the modules
---- it requires do. A line without it is of a file not checked (a module it requires does not parse, or its declarations
---- do not stand, so nothing sound can be said of the file), which may have findings yet.
+--- Suffix that [`internal.build.importer`] appends to a skipped dependent's line when it still checked the file
+--- against its imports' declarations and found no errors. That file builds once the modules it requires do. A line
+--- without this suffix is for an unchecked file (an imported module does not parse or its declarations are invalid,
+--- so no sound check is possible), which may still have findings.
 local checked_clean <const> = "; checked all the same, it has no finding of its own"
 
---- The file a refusal line is of: what comes before its first colon.
+--- Returns the file path of a refusal line: the text before its first colon.
 local function file_of(line: string): string
   return line:match("^([^:\n]+)") or line
 end
 
---- Sorts the refusals `lines` of a compile by the positions `roots` gives each file ([`importer.Result`]'s
---- `refusal_roots`): a line at a position some file is held out by is a root, and any other line is a file that requires
---- a refused module. Where `chosen` is given, only the lines at its positions are shown, and the roots those rest on: a
---- file refused for what it holds may rest on the refusal of a module it requires too.
---- Where `roots` gives nothing, as a result from before it did, every line is a root.
+--- Groups compile refusal `lines` using the root positions `roots` records for each file ([`importer.Result`]'s
+--- `refusal_roots`). A line at a position referenced by `roots` is a root refusal; any other line is a file skipped
+--- because it requires a refused module. If `chosen` is given, includes only the lines at its positions and the roots
+--- they depend on (a file refused for its own errors may also depend on a refused import). If `roots` is empty,
+--- treats every line as a root.
 function refusals.cascade(lines: {string}, roots: {string:{integer}}, chosen?: {integer:boolean}): refusals.Cascade
   local is_root: mut {integer:boolean} = {}
   local any = false
@@ -95,7 +95,7 @@ function refusals.cascade(lines: {string}, roots: {string:{integer}}, chosen?: {
       end
     end
   end
-  -- One refusal may hold out several files (sources alike are one), each refused on its own.
+  -- One refusal can cover several files with identical source, each refused on its own.
   for file, positions in pairs(roots) do
     if leaning[file] ~= true then
       local held = false
@@ -108,10 +108,11 @@ function refusals.cascade(lines: {string}, roots: {string:{integer}}, chosen?: {
   return { roots = out, dependents = dependents, checked = checked, own = own }
 end
 
---- What begins the line of the dependents ([`refusals.collapsed`]).
+--- Prefix of the dependents line ([`refusals.collapsed`]).
 local collapsed_start <const> = "not compiled, since each requires a refused module"
 
---- The line that names the files `cascade` left out only for requiring a refused module, or nil where there are none.
+--- Returns the line listing files that `cascade` skipped only because they require a refused module, or nil if there
+--- are none.
 function refusals.collapsed(cascade: refusals.Cascade): string?
   local dependents = cascade.dependents
   if #dependents == 0 then return nil end
@@ -135,8 +136,9 @@ function refusals.collapsed(cascade: refusals.Cascade): string?
     (if more > 0 then ", and " .. tostring(more) .. " more" else "" end) .. findings
 end
 
---- How many files `cascade` refused for what they hold, and how many it left out for requiring one: "2 files refused on
---- their own, 5 not compiled because they require one". Nil where none was left out, when the roots are all there is.
+--- Returns a summary line of how many files `cascade` refused for their own errors and how many it skipped for
+--- requiring a refused module, such as "2 files refused on their own, 5 not compiled because they require one".
+--- Returns nil if no files were skipped.
 function refusals.counted(cascade: refusals.Cascade): string?
   local left = #cascade.dependents
   if left == 0 then return nil end
@@ -146,9 +148,10 @@ function refusals.counted(cascade: refusals.Cascade): string?
       " not compiled because they require one" end)
 end
 
---- The refusals `lines` of a compile, with the positions `roots` ([`refusals.cascade`]), as one text: the roots, the
---- line of the dependents and the count, a line apart. Given `path`, the roots are as [`Findings.text`] prints them, all of
---- them in that file where they are too long: for a text a run prints as it is, not one it reads the refusals of.
+--- Returns the compile refusals `lines` grouped by `roots` ([`refusals.cascade`]) as a single text: the root
+--- diagnostics, the dependents line, and the count line, each separated by a newline. If `path` is given, formats the
+--- root diagnostics with [`Findings.text`], writing the full text to `path` if it is too long. Use `path` when
+--- printing the text directly, not when parsing the refusals back out.
 function refusals.text(lines: {string}, roots: {string:{integer}}, path?: string): string
   local cascade = refusals.cascade(lines, roots)
   local out: mut {string} = {}
@@ -162,36 +165,37 @@ function refusals.text(lines: {string}, roots: {string:{integer}}, path?: string
   return table.concat(out, "\n")
 end
 
---- The parts of `text`, which [`refusals.text`] wrote.
+--- Splits `text` produced by [`refusals.text`] into its root and closing parts.
 function refusals.parted(text: string): refusals.Parted
   local at = text:find("\n" .. collapsed_start, 1, true)
   if at == nil then return { roots = text, closing = "" } end
   return { roots = text:sub(1, at - 1), closing = text:sub(at + 1) }
 end
 
---- `text`, which [`refusals.text`] wrote whole, as it writes it where it is given `path`.
+--- Formats whole `text` produced by [`refusals.text`] the same way [`refusals.text`] formats it when given `path`.
 function refusals.bounded(text: string, path: string): string
   local parts = refusals.parted(text)
   return Findings.text(parts.roots, path) .. (if parts.closing == "" then "" else "\n" .. parts.closing end)
 end
 
---- Whether `file` is a test or test support, which a tool carries none of and no module it carries may require
---- ([`lang.positions`]). By its path alone ([`analysis_schema.kind_of`]): a guide under `doc/guides/` is of the test
---- kind in `inputs`, but the tool carries its prose, so it is not one here.
+--- Returns true if `file` is a test or test support file, which the tool does not carry and no carried module may
+--- require ([`lang.positions`]). Decides by path alone ([`analysis_schema.kind_of`]): a guide under `doc/guides/` has
+--- the test kind in `inputs`, but the tool carries its prose, so it returns false here.
 local function test_side(file: string): boolean
   return AnalysisSchema.kind_of(file) == "test" or AnalysisSchema.is_support(file)
 end
 
---- Whether `file` is one the tool carries none of: a test or test support ([`test_side`]), or a file apart from the tool
---- ([`identity.apart_from_tool`]: a scratch script at the root, another app under `cmd/`).
+--- Returns true if the tool does not carry `file`: either a test or test support file ([`test_side`]), or a file
+--- outside the tool ([`identity.apart_from_tool`], such as a scratch script at the root or another app under `cmd/`).
 local function uncarried(file: string): boolean
   return test_side(file) or identity.apart_from_tool(file)
 end
 
---- Whether every refusal of `lines`, and every file `roots` holds out ([`importer.Result`]'s `refusal_roots`), is of a
---- file the tool carries none of ([`uncarried`]): the modules a tool carries all built, since one that required a refused
---- file would be refused too, so a tool written from them is whole, and the run that names a refused file says why it
---- fails. False where there is no refusal, or `roots` is nil, as a result from before it was kept.
+--- Returns true if every refusal in `lines` and every file in `roots` (`refusal_roots` of [`importer.Result`]) is a
+--- file the tool does not carry ([`uncarried`]). When true, every module the tool carries built, because a module
+--- requiring a refused file would be refused too. A tool written from them is whole, and a run that names a refused
+--- file says why it fails. Returns false if there is no refusal or `roots` is nil, as in a result from before
+--- `refusal_roots` was kept.
 function refusals.uncarried_only(lines: {string}, roots?: {string:{integer}}): boolean
   if #lines == 0 or roots == nil then return false end
   for _, line in ipairs(lines) do
@@ -203,19 +207,19 @@ function refusals.uncarried_only(lines: {string}, roots?: {string:{integer}}): b
   return true
 end
 
---- Whether a boot that refused `lines` writes the tool all the same: where all are of files the tool carries none of
---- ([`refusals.uncarried_only`]), but not where `whole`, COSMIC_BOOT_WHOLE's value, is "1". CI sets that: each of its
---- jobs boots first, so one whose tree holds a refused file ends there, in minutes, rather than after a suite that
---- cannot pass.
+--- Returns true if a boot that refused `lines` still writes the tool: all refusals are in files the tool does not
+--- carry ([`refusals.uncarried_only`]), and `whole` (the value of COSMIC_BOOT_WHOLE) is not "1". CI sets
+--- COSMIC_BOOT_WHOLE to "1". Each CI job boots first, so a job whose tree holds a refused file ends there, in
+--- minutes, rather than after a suite that cannot pass.
 function refusals.boot_goes_on(lines: {string}, roots?: {string:{integer}}, whole?: string): boolean
   return whole ~= "1" and refusals.uncarried_only(lines, roots)
 end
 
---- Whether every refusal of `lines`, and every file `roots` holds out, is of a file apart from the tool
---- ([`identity.apart_from_tool`]: a scratch script at the root, another app under `cmd/`), which no module of the tree
---- but another such file may require: the rest of the tree built, and a projection written from it is whole but for
---- them. Narrower than [`refusals.uncarried_only`], for a test the tree runs is no file apart from it. False where there
---- is no refusal, or `roots` is nil.
+--- Returns true if every refusal in `lines` and every file in `roots` is a file apart from the tool
+--- ([`identity.apart_from_tool`]: a scratch script at the root or another app under `cmd/`). No module in the tree
+--- except another such file may require them; the rest of the tree built, and a projection written from it is whole
+--- except for those files. This is narrower than [`refusals.uncarried_only`], because a test the tree runs is not a
+--- file apart from the tool. Returns false if there is no refusal or `roots` is nil.
 function refusals.apart_only(lines: {string}, roots?: {string:{integer}}): boolean
   if #lines == 0 or roots == nil then return false end
   for _, line in ipairs(lines) do
@@ -227,7 +231,8 @@ function refusals.apart_only(lines: {string}, roots?: {string:{integer}}): boole
   return true
 end
 
---- What a boot says after [`refusals.text`] where it writes the tool all the same ([`refusals.uncarried_only`]).
+--- Returns the message a boot prints after [`refusals.text`] when it still writes the tool
+--- ([`refusals.uncarried_only`]).
 function refusals.written_without_uncarried(): string
   return "only files the tool does not carry (tests, test support, files at the root, apps under cmd/ except " ..
     "cmd/cosmic/) are refused, so the tool is written; running them fails until they build"

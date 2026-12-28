@@ -1,9 +1,9 @@
---- The [`cosmic.shape`] that the build's tests of a module resolving `record_of` read in place of the library: the names the
---- code the build writes for a record refers to, and no more.
+--- A stub of [`cosmic.shape`], read in place of the real library by build tests of a module that resolves
+--- `record_of`. It declares only the names referenced by the code the build generates for a record.
 local record ShapeStub
 end
 
---- The text of the stub, by the name of the module it stands for.
+--- Returns the stub source text, keyed by the name of the module it stands for.
 function ShapeStub.standard(): mut {string: string}
   return {
     ["cosmic.shape"] = [[

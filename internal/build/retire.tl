@@ -1,21 +1,21 @@
---- Removes what no run has used for thirty days from the caches every checkout shares, at most once a day for each
---- directory: that age, the date of a pass, and the way an unused path goes.
+--- Removes paths unused for thirty days from caches shared across checkouts, at most once a day per directory.
+--- Defines the retention age, pass scheduling, and safe removal.
 ---
 ---     cosmic --standalone internal/build/retire.tl <directory> <directories' pattern> <files' pattern> [kept name...]
 ---
---- [`internal/build/zig.tl`] runs it so ([`retire.main`]) over the pinned zigs, the patched libraries beside one, and the
---- patched vendor trees. That is on the bootstrap binary's own standard library, so this file requires `cosmic.*`
---- modules only. [`internal.build.cache_lifetime`] prunes the build directories by it, [`internal.build.standalone`] its
---- kept compiles, and [`internal.build.launcher_cores`] the launcher's cores. What a live process holds stays where the
---- caller asks [`internal.build.host_holders`], which this file, on a release's library alone, cannot. The rows of the
---- shared databases live as long by a figure of their own, since the test harness, which writes some of them, cannot
---- reach this file; and [`cosmic.child.hold`], which is the standard library's, retires its copies of a core by an age
---- of its own.
+--- [`internal/build/zig.tl`] runs [`retire.main`] over the pinned zigs, the patched libraries beside each zig, and
+--- the patched vendor trees. That runs on the bootstrap binary's standard library, so this file requires only
+--- `cosmic.*` modules. [`internal.build.cache_lifetime`] uses it to prune build directories,
+--- [`internal.build.standalone`] to prune kept compiles, and [`internal.build.launcher_cores`] to prune launcher
+--- cores. Paths held by a live process are kept when the caller queries [`internal.build.host_holders`], which this
+--- file cannot import because it relies only on a release's library. Rows in the shared databases use their own copy
+--- of the same retention period because the test harness writes some of them and cannot reach this file.
+--- [`cosmic.child.hold`], part of the standard library, retires its core copies using its own age.
 ---
---- A path is renamed aside before it is removed, and put back if a run dated it in the meantime ([`retire.set_aside`]). So a
---- run that dates its use before it reads the path finds it, unless it reads in the moment between that rename and
---- the putting back, which only a path unused for thirty days can see. Nothing here fails a run: what
---- cannot be removed stays.
+--- A path is renamed aside before removal and restored if a run updates its date in the meantime
+--- ([`retire.set_aside`]). A run that updates a path's date before reading it will find it, except during the brief
+--- window between the rename and the restore, which only affects paths unused for thirty days. Nothing here fails a
+--- run: paths that cannot be removed stay.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -23,20 +23,20 @@ local Log = require("cosmic.log")
 local sys = require("cosmic.sys")
 
 local record retire
-  --- How long a path lives after its last use, in seconds.
+  --- The number of seconds a path is kept after its last use.
   KEPT_S: integer
-  --- How long a pass over a directory spares it after the one before, in seconds.
+  --- The minimum interval between passes over a directory, in seconds.
   DAY_S: integer
-  --- What the name of a path set aside to be removed has after its own, before the process's id.
+  --- Suffix inserted between a path's name and the process ID when setting it aside for removal.
   ASIDE: string
   --- The name of the file in a directory whose modification time dates the last pass over it.
   PASS: string
 
-  --- A path set aside ([`retire.set_aside`]), by its name.
+  --- Parsed fields from the name of a path set aside by [`retire.set_aside`].
   record Aside
-    --- The name it had.
+    --- The original name of the path.
     name: string
-    --- The process that set it aside.
+    --- The ID of the process that set the path aside.
     pid: integer
   end
 end
@@ -49,19 +49,21 @@ retire.PASS = ".retired"
 local KEPT_S <const>, DAY_S <const> = retire.KEPT_S, retire.DAY_S
 local ASIDE <const> = retire.ASIDE
 
---- The present, in seconds.
+--- Returns the current time in seconds.
 local function present(): integer
   return Clock.now_ns() // Clock.seconds(1)
 end
 
---- How old the regular file at `path` is on `now`, in seconds; nil where there is none, or it is a link or another kind.
+--- Returns the age of the regular file at `path` relative to `now`, in seconds. Returns nil if `path` does not exist
+--- or is not a regular file (for example, a symlink).
 function retire.age_of(path: string, now: integer): integer?
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "file" then return nil end
   return now - st.mtime
 end
 
---- Dates the file at `path` at `now`, made empty where it is missing. False and why where it could not.
+--- Sets the modification time of `path` to `now`, creating an empty file if it is missing. Returns true and "" on
+--- success, or false and an error message on failure.
 function retire.date(path: string, now: integer): boolean, string
   local fd, why = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
   if fd == nil then return false, path .. ": " .. why end
@@ -71,32 +73,33 @@ function retire.date(path: string, now: integer): boolean, string
   return true, ""
 end
 
---- Whether a pass dated by the file at `pass` is due at `now`: not where one ran in the day before. A date after `now`,
---- as a clock set back leaves, spares nothing.
+--- Returns true if a pass tracked by the file `pass` is due at `now`, and false if a pass ran within the last day. A
+--- modification time after `now` (such as after a clock step backward) does not prevent a pass.
 function retire.due(pass: string, now: integer): boolean
   local age = retire.age_of(pass, now)
   return age == nil or age < 0 or age >= DAY_S
 end
 
---- Begins a pass at `now`, dated by the file at `pass`: false where none is due, or where it cannot be dated, as each
---- run would then make one.
+--- Begins a pass at `now` by updating the date of `pass`. Returns false if no pass is due or if `pass` cannot be
+--- dated (which would otherwise cause every run to start a pass).
 function retire.begin(pass: string, now: integer): boolean
   if not retire.due(pass, now) then return false end
   local dated, _ = retire.date(pass, now)
   return dated
 end
 
---- What the name `name` of a path set aside says of it; nil for another name. A tool from before this file wrote
---- `.retiring-` for [`retire.ASIDE`].
+--- Parses the name `name` of a path set aside for removal, or returns nil if `name` does not match. Also accepts
+--- `.retiring-`, which tools from before this file wrote in place of [`retire.ASIDE`].
 function retire.aside_of(name: string): retire.Aside?
   local base, word, pid = name:match("^(.+)%.(%l+)%-(%d+)$")
   if base == nil or (word ~= "pruning" and word ~= "retiring") then return nil end
   return { name = base, pid = math.tointeger(tonumber(pid)) or 0 }
 end
 
---- Renames `path` aside, then asks `unused` of it there: where a run has used it since, it is put back. Where it is now,
---- for the caller to remove; nil and "" where it was put back, nil and why where it could not be moved. One that
---- something made again at `path` meanwhile is the caller's to remove, whoever used it.
+--- Renames `path` aside and calls `unused` on the new path; if `unused` returns false, puts it back. Returns the
+--- aside path and "" for the caller to remove, nil and "" if it was put back, or nil and an error message if it could
+--- not be moved. If something recreates `path` while restoring, returns the aside path and "" for the caller to
+--- remove regardless.
 function retire.set_aside(path: string, unused: function(at: string): boolean): string?, string
   local aside = path .. ASIDE .. tostring(sys.getpid())
   local moved, move_why = Fs.rename(path, aside)
@@ -109,8 +112,9 @@ function retire.set_aside(path: string, unused: function(at: string): boolean): 
   return nil, tostring(back_why)
 end
 
---- Removes `path`, a file or a directory's whole tree, where `unused` still says so of it once it is set aside
---- ([`retire.set_aside`]). Whether it went; nil and why where it could not.
+--- Removes `path`, a file or an entire directory tree, if `unused` still returns true after `path` is set aside
+--- ([`retire.set_aside`]). Returns true if `path` was removed, false if not, or nil and an error message if it could
+--- not be removed.
 function retire.remove(path: string, unused: function(at: string): boolean): boolean?, string
   local aside, why = retire.set_aside(path, unused)
   if aside == nil then
@@ -122,16 +126,18 @@ function retire.remove(path: string, unused: function(at: string): boolean): boo
   return true, ""
 end
 
---- [`retire.remove`] of `path` where it is unused as it is, for a pass that leaves what it cannot remove. Whether it went.
+--- Calls [`retire.remove`] on `path` if `unused` returns true for it, for a pass that leaves paths it cannot remove.
+--- Returns true if `path` was removed.
 function retire.went(path: string, unused: function(at: string): boolean): boolean
   if not unused(path) then return false end
   local gone, _ = retire.remove(path, unused)
   return gone == true
 end
 
---- The path set aside that `name` is in `dir`, where a pass that died left it; nil where it is none, or may still be a
---- pass's. A pass in another pid namespace that shares the cache looks gone too: only an aside an hour old, far past
---- the moment a pass holds one between its rename and its recheck, is another's to remove.
+--- Returns the set-aside entry for `name` in `dir` if a dead pass left it behind, or nil if `name` is not a set-aside
+--- entry or may still belong to a running pass. A pass in another pid namespace that shares the cache also looks
+--- dead, so another pass removes an aside only after it is more than an hour old, well past the moment a pass holds
+--- it between its rename and its recheck.
 function retire.abandoned(dir: string, name: string, now: integer): retire.Aside?
   local aside = retire.aside_of(name)
   if aside == nil then return nil end
@@ -145,20 +151,20 @@ function retire.abandoned(dir: string, name: string, now: integer): retire.Aside
   return aside
 end
 
---- The names [`retire.unused`] may remove from a directory, each a Lua pattern; "" names none.
+--- Lua patterns for the entries [`retire.unused`] may remove from a directory. "" matches nothing.
 local record Rule
-  --- Directories, whose use is dated by a file beside each, its name and `.used`, so the directory's own bytes are
-  --- left as made.
+  --- Pattern for directories. A directory's last use is recorded by a sibling file named with a `.used` suffix,
+  --- leaving the directory's own bytes unchanged.
   dirs: string
-  --- Files, whose use is their own modification time.
+  --- Pattern for files. A file's last use is its own modification time.
   files: string
 end
 
---- Removes from `dir` each directory and file that `rule` names, but those named in `keep`, that no run dated for thirty
---- days before `now`, with a directory's stamp. A directory with no stamp is dated now, so one from before stamps
---- lives thirty days from the first pass that sees it. One a pass that died left aside goes once that pass's process
---- is gone, and a stamp whose directory is gone once it is thirty days old. A pass runs only where one is due
---- ([`retire.due`], by `dir/.retired`). Returns the names it removed.
+--- Removes from `dir` each directory and file matching `rule`, except those listed in `keep`, that has not been used
+--- for thirty days before `now`. Removing a directory also removes its stamp. A directory without a stamp is stamped
+--- with `now`, so it lives thirty days from the first pass that sees it. An entry set aside by a dead pass is removed
+--- once that pass's process is gone, and a stamp whose directory is gone is removed once the stamp is thirty days
+--- old. A pass runs only if one is due ([`retire.due`], tracked by `dir/.retired`). Returns the names removed.
 function retire.unused(dir: string, rule: Rule, keep: {string}, now: integer): {string}
   local removed: mut {string} = {}
   if not retire.begin(dir .. "/" .. retire.PASS, now) then return removed end
@@ -184,7 +190,8 @@ function retire.unused(dir: string, rule: Rule, keep: {string}, now: integer): {
     elseif of ~= nil and named(of, rule.dirs) then
       local age = retire.age_of(path, now)
       if age ~= nil and age > KEPT_S then
-        -- A run may date and write it meanwhile; its directory, then with no stamp, is dated by the next pass.
+        -- Another run may stamp this file concurrently. If so, its directory is left without a stamp and is stamped
+        -- by the next pass.
         local there, _, errno = sys.lstat(dir .. "/" .. of)
         if there == nil and errno == sys.ENOENT then
           local _, _ = Fs.remove(path)
@@ -213,7 +220,8 @@ function retire.unused(dir: string, rule: Rule, keep: {string}, now: integer): {
   return removed
 end
 
---- The whole entry point: the directory, the patterns of [`Rule`], and the names to keep. It says nothing.
+--- Runs a retirement pass from `argv`: the directory, the [`Rule`] patterns, and any names to keep. Produces no
+--- output on success.
 function retire.main(argv: {string}): integer
   local dir, dirs, files = argv[1], argv[2], argv[3]
   if dir == nil or dirs == nil or files == nil then

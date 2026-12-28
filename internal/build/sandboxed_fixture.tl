@@ -1,4 +1,4 @@
---- The skip of a test whose own run sandboxed no worker. Test support.
+--- Skips a test when its run did not sandbox any worker. Test support.
 
 local sys = require("cosmic.sys")
 local confine = require("internal.build.confine")
@@ -7,10 +7,9 @@ local Test = require("cosmic.test")
 local record sandboxed_fixture
 end
 
---- Ends the running test as skipped ([`Test.skip`]) where a run that said `text` sandboxed no worker. A host that
---- refuses a worker's workers a sandbox of their own -- one running the tests as root, this test's run confined in a
---- sandbox already -- checks nothing here (CI's unprivileged runner nests them), and a platform that sandboxes no
---- worker has none to check.
+--- Skips the running test ([`Test.skip`]) if the run output `text` shows that no worker was sandboxed. A host that
+--- refuses nested sandboxes (such as running tests as root, or running inside an existing sandbox) cannot check this,
+--- whereas CI's unprivileged runner nests them. A platform that does not sandbox workers has nothing to check.
 function sandboxed_fixture.skip_if_unsandboxed(text: string)
   if text:find("; sandboxed", 1, true) then return end
   if assert(sys.uname()).sysname == "Linux" then

@@ -1,60 +1,44 @@
---- A project's rebuild lock, `rebuild.lock` in its build directory
---- ([`internal.build.paths`]): what makes one run at a time rebuild or boot the
---- tool, run the tree's tests, write a projection there, `cosmic.db`, or
---- remove a working database of another schema and make it again
---- ([`internal.build.work`]).
+--- A project's rebuild lock (`rebuild.lock` in its build directory, [`internal.build.paths`]) serializes runs that
+--- rebuild or boot the tool, run the tree's tests, write a projection (`cosmic.db`), or remove and recreate a working
+--- database with a different schema ([`internal.build.work`]).
 ---
---- `cosmic test` holds it for its whole run ([`internal.build.test`]), so a second
---- run in the checkout waits for the first: one run's closure stores,
---- its sweep of them ([`internal.build.test_key`]'s `sweep_stores`) and its projection
---- are never another's to remove or write under it. A run that finds
---- the tool stale holds it from then until it re-enters the command on
---- the tool it wrote (internal/build/reboot.tl's `serialize`), a `bin/zig build
---- boot` from before its build to its end (internal/build/zig.tl), and a write
---- of the projection while it writes ([`internal.build.writer`]'s `write_result`).
---- Without it, two runs in one checkout that both find the tool stale
---- (an editor, a watcher and a terminal, say) would rebuild it at once:
---- each writes cosmic.db and carried.db aside through the same
---- fixed `.building` name ([`writer.write_result`], [`writer.carried`]),
---- which the other removes and writes into under it.
+--- `cosmic test` holds the lock for its whole run ([`internal.build.test`]), so a second run in the checkout waits
+--- for the first. No run can then remove the closure stores of another, as its sweep of them would
+--- ([`internal.build.test_key`]'s `sweep_stores`), or write another's projection under it. A run that finds the tool
+--- stale holds the lock until it re-enters the command on the tool it wrote (internal/build/reboot.tl's `serialize`).
+--- `bin/zig build boot` holds it from before its build until its end (internal/build/zig.tl). A projection write
+--- holds it while writing ([`internal.build.writer`]'s `write_result`). Without the lock, two runs in one checkout
+--- that both find the tool stale (for example, an editor, a watcher, and a terminal) would rebuild it at the same
+--- time. Each writes cosmic.db and carried.db through the same fixed `.building` name ([`writer.write_result`],
+--- [`writer.carried`]), so one would remove and overwrite the other's files.
 ---
---- A verb that only reads ([`cmd/cosmic/verb_spec.tl`]'s `reads`: `docs`, `uses`,
---- `todos`, `bom`, `help`, `cosmic lsp`) never waits for it. Where
---- another run holds it, such a verb rebuilds no stale tool and writes
---- no projection ([`rebuild_lock.try_hold`]): it says so once and goes on
---- with its own code, reading what is there. `sql` never takes it.
+--- A verb that only reads ([`cmd/cosmic/verb_spec.tl`]'s `reads`: `docs`, `uses`, `todos`, `bom`, `help`,
+--- `cosmic lsp`) never waits for the lock. If another run holds the lock, a read-only verb does not rebuild a stale
+--- tool or write a projection ([`rebuild_lock.try_hold`]). Instead, it reports this once and continues with its own
+--- code, reading what is there. `sql` never takes the lock.
 ---
---- It is a `flock` of `rebuild.lock` and, on Linux, an SQLite write
---- lock on the same file as an empty database, a transaction nothing
---- writes. A tool from before the flock takes only SQLite's, which is an
---- fcntl lock. Linux keeps the two kinds of lock apart, so a run holding
---- only one would not exclude a run holding only the other: there this
---- tool takes both, the flock first and SQLite's second. No run then
---- holds SQLite's while it waits for the flock, so two runs taking both
---- cannot wait on each other, and one that holds the flock waits only on
---- a run holding SQLite's alone, which waits on nothing. macOS and the
---- BSDs keep the two in one list, where a whole-file flock conflicts
---- with any fcntl lock of another owner, this process's own SQLite
---- handle included: there the flock alone excludes both kinds of tool,
---- and taking SQLite's as well would find it always busy. So does a
---- checkout Linux reaches over NFS or SMB, which make a flock a
---- whole-file fcntl lock: [`sys.flock_kind`] says which the lock's file
---- is.
+--- The lock is a `flock` on `rebuild.lock` and, on Linux, an SQLite write lock on the same file as an empty database
+--- (a transaction that writes nothing). An older tool without `flock` takes only SQLite's lock, which is an fcntl
+--- lock. Linux keeps the two lock types separate, so a run holding only one would not exclude a run holding only the
+--- other. On Linux, this tool takes both locks: the `flock` first and SQLite's lock second. Because no run holds
+--- SQLite's lock while waiting for `flock`, two runs taking both cannot wait on each other, and a run holding `flock`
+--- waits only on a run holding SQLite's lock alone, which waits on nothing. macOS and the BSDs keep both lock types
+--- in one list, where a whole-file `flock` conflicts with any fcntl lock of another owner, including this process's
+--- own SQLite handle. There, `flock` alone excludes both kinds of tool, and taking SQLite's lock as well would always
+--- find it busy. The same holds for a checkout that Linux accesses over NFS or SMB, which turn `flock` into a
+--- whole-file fcntl lock. [`sys.flock_kind`] reports which behavior the lock file has.
 ---
---- The system drops the lock with its descriptors, so a holder that dies
---- or execs (each is opened close-on-exec) never leaves it held. Closing
---- any descriptor of the file drops every fcntl lock the process holds
---- on it, so a holder opens and closes no other while it holds the lock.
---- A sandboxed test worker never takes it, since only the tree's own
---- tool ([`tree.own_tool`]) rebuilds.
+--- The system drops the lock with its descriptors, so a holder that dies or execs (each descriptor is opened
+--- close-on-exec) never leaves the lock held. Closing any descriptor of the file drops every fcntl lock the process
+--- holds on it, so a holder does not open and close another descriptor for the file while holding the lock. A
+--- sandboxed test worker never takes the lock, because only the tree's own tool ([`tree.own_tool`]) rebuilds.
 -- The SQLite half stays: any checkout can build a commit from before
 -- the flock (a bisect, an older branch), and that tool takes only
 -- SQLite's.
 ---
---- A child of a holder that must take the lock itself -- the `bin/zig
---- build boot` a stale tool starts, and the boot bridge that boot starts
---- -- is handed it instead (`handed_variable`), since a lock its parent
---- holds keeps it out.
+--- A child of a holder that must take the lock itself (the `bin/zig build boot` a stale tool starts, and the boot
+--- bridge that boot starts) is handed the lock instead (`handed_variable`), because a lock its parent holds keeps it
+--- out.
 
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
@@ -66,8 +50,7 @@ local sys = require("cosmic.sys")
 local file_time = require("internal.build.file_time")
 local log = require("internal.build.logger").log
 
---- The lock's descriptor and SQLite handle, each nil once let go or
---- never taken; closing it lets both go.
+--- The lock's descriptor and SQLite handle, each nil if released or never taken. Closing the claim releases both.
 local class Claim
   mut fd: integer?
   mut db?: Sqlite.Handle
@@ -101,8 +84,7 @@ local record rebuild_lock
     "busy"
   end
 
-  --- The lock's descriptor and SQLite handle, each nil once let go or
-  --- never taken.
+  --- The lock's descriptor and SQLite handle, each nil if released or never taken.
   type Claim = Claim
 end
 
@@ -118,22 +100,19 @@ local doing: {string:string} = {
   remake = "is making its working database again",
 }
 
---- Set by a holder in the environment of a child that would take the
---- lock itself, to the lock's path: a boot (internal/build/zig.tl), or a write of
---- the projection or a remake of the working database (`hold` as "write"
---- or "remake"), that finds the lock busy and this naming it goes on
---- under its parent's hold rather than wait for it.
---- One that finds the lock free takes it, so a variable left in an
---- environment it no longer describes holds nothing up; a `cosmic test`
---- run never goes on under it, and gives none to its workers
+--- Environment variable set by a lock holder to the lock's path for a child that would take the lock itself. If a
+--- boot (internal/build/zig.tl), a projection write (`hold` as "write"), or a working-database remake (`hold` as
+--- "remake") finds the lock busy and this variable set to that lock's path, it continues under its parent's hold
+--- instead of waiting. If it finds the lock free, it takes the lock, so a leftover variable in the environment holds
+--- nothing up. A `cosmic test` run never continues under this variable and does not pass it to its workers
 --- ([`internal.build.test_key`]'s `worker_environment`).
 local handed_variable <const>: Env.Name = "COSMIC_REBUILD_LOCK_HANDED"
 
---- How long a waiting run waits in one go before it says it still is.
+--- How long a waiting run waits between reminders that it is still waiting.
 local reminder_ns <const> = Clock.seconds(15)
 
---- How long a run has waited, or a holder held its lock, as a waiting
---- run says it: seconds up to two minutes, whole minutes ("3 min") after.
+--- Formats `waited_ns` (how long a run has waited or a holder has held its lock) for a waiting run's message: whole
+--- seconds under two minutes, and whole minutes ("3 min") from two minutes on.
 function rebuild_lock.elapsed(waited_ns: integer): string
   if waited_ns < Clock.minutes(2) then
     return tostring(waited_ns // Clock.seconds(1)) .. " s"
@@ -142,13 +121,10 @@ function rebuild_lock.elapsed(waited_ns: integer): string
 end
 local elapsed = rebuild_lock.elapsed
 
---- How long the holder that wrote the file `path` has held its lock, as
---- [`rebuild_lock.elapsed`] says it: the file's age, since a holder
---- writes it the moment it takes the lock, as every tool that writes one
---- does. Nil where the file cannot be read or is dated ahead of the clock.
---- The age, not a time written in it, is what a reader goes by, so a
---- file of the two lines `pid` and role an older tool writes says it too,
---- and that tool still reads this one's.
+--- Returns how long the holder that wrote `path` has held its lock, formatted with [`rebuild_lock.elapsed`], or nil
+--- if the file cannot be read or has a modification time ahead of the clock. Uses the file's age rather than a
+--- timestamp inside the file, because every holder writes the file as soon as it takes the lock. This keeps the
+--- two-line `pid` and role format compatible with older tools in both directions.
 local function held_for(path: string): string?
   local st, _ = sys.stat(path)
   if st == nil then return nil end
@@ -173,8 +149,8 @@ end
 
 local held: Hold = {}
 
---- Takes SQLite's half of the lock on `path` into `lock`, waiting up to
---- `wait_ns`. Returns "held", "busy", or nil and why.
+--- Takes SQLite's half of the lock on `path` into `lock`, waiting up to `wait_ns`. Returns "held", "busy", or nil and
+--- an error message on failure.
 local function take_sqlite(lock: Lock, path: string,
                            wait_ns: integer): rebuild_lock.Taken?, string
   local db, db_trouble = Sqlite.open(path, { writable = true })
@@ -196,15 +172,13 @@ local enum Missed
   "gone"
 end
 
---- What [`acquire`] answers.
+--- What [`acquire`] returns.
 local type Asked = Lock | Missed
 
---- Takes both halves of the lock on the file `path`, making it where it
---- is missing, waiting up to `wait_ns` in all. The lock, or which of
---- [`Missed`] it met, or nil and why where it could not be asked for at
---- all. A half taken is let go again whenever the other is not. The
---- directory may be gone once a wait ends, since a build directory is set
---- aside under its lock ([`internal.build.cache_places`]).
+--- Takes both halves of the lock on `path`, creating the file if it is missing and waiting up to `wait_ns` in total.
+--- Returns the lock, a [`Missed`] reason, or nil and an error message if the lock could not be requested. If one half
+--- is taken and the other is not, the first half is released. The directory may be gone once a wait ends, because a
+--- build directory is set aside under its lock ([`internal.build.cache_places`]).
 local function acquire(path: string, wait_ns: integer): Asked?, string
   local started_ns = Clock.monotonic_ns()
   -- For writing, which an exclusive flock over NFS or SMB needs.
@@ -224,8 +198,8 @@ local function acquire(path: string, wait_ns: integer): Asked?, string
     end
     return nil, path .. ": " .. flock_trouble
   end
-  -- From here on the file stays at `path`: only a holder of this lock moves it. Over NFS, this may still be told of a
-  -- file another host has just moved.
+  -- From here on the file stays at `path`: only a holder of this lock moves it. Over NFS, this check may still see a
+  -- file that another host has just moved.
   local own, _ = sys.fstat(fd)
   local st, _ = sys.stat(path)
   if own == nil or st == nil or own.dev ~= st.dev or own.ino ~= st.ino then
@@ -249,17 +223,14 @@ local function acquire(path: string, wait_ns: integer): Asked?, string
   return holding, ""
 end
 
---- Takes the rebuild lock of `root` as `role` ("rebuild" unless
---- given), waiting up to `wait_ns` (0 to [`Poll.MOST_NS`], which [`sys.flock`]'s
---- C int of milliseconds holds; another raises)
---- in all for a run that holds it. Returns "held" once this process
---- holds it -- at once when it already does -- "busy" when another run
---- held it past the wait, or nil and why when the lock could not be
---- asked for at all (its file cannot be opened for writing, a
---- [`Signal.guard`] caught a signal during the wait, this process holds
---- another checkout's). A half taken is let go again whenever the
---- other is not. A build directory that is gone, before the wait or at its end,
---- is made again ([`internal.build.paths`]' `prepare`), and its lock is asked for with what is left of the wait.
+--- Takes the rebuild lock for `root` as `role` (defaults to "rebuild"), waiting up to `wait_ns` in total for a
+--- holding run. `wait_ns` must be between 0 and [`Poll.MOST_NS`] (the maximum [`sys.flock`]'s C int of milliseconds
+--- holds); any other value raises. Returns "held" once this process holds the lock (immediately if it already does),
+--- "busy" if another run held it past the wait, or nil and an error message if the lock could not be requested (the
+--- file cannot be opened for writing, a [`Signal.guard`] caught a signal during the wait, or this process holds
+--- another checkout's lock). If one half is taken and the other is not, the first half is released. If the build
+--- directory is gone before or after the wait, it is recreated ([`internal.build.paths`]' `prepare`) and its lock is
+--- requested with the remaining wait time.
 function rebuild_lock.take(root: string, wait_ns: integer,
                            role?: rebuild_lock.Role): rebuild_lock.Taken?, string
   if wait_ns < 0 or wait_ns > Poll.MOST_NS then
@@ -291,8 +262,8 @@ function rebuild_lock.take(root: string, wait_ns: integer,
   if got == "gone" then return nil, path .. ": its directory is gone" end
   local holding: Lock = got
   held.lock, held.path = holding, path
-  -- Written aside and moved into place, so a waiting run reads a whole
-  -- one or the one before.
+  -- Written to a temporary file and renamed into place, so a waiting run reads either the complete new file or the
+  -- old file.
   local aside = layout.holder .. "." .. tostring(sys.getpid())
   local written, _ = Fs.write(aside, tostring(sys.getpid()) .. "\n" .. (role or "rebuild") .. "\n")
   if written then
@@ -301,14 +272,11 @@ function rebuild_lock.take(root: string, wait_ns: integer,
   return "held", ""
 end
 
---- Takes the rebuild lock of the build directory `directory` without
---- waiting, for a pass over other checkouts' directories
---- ([`internal.build.cache_lifetime`]) rather than a run in one of them: it is
---- the very lock [`take`] takes, so a run that holds it keeps the
---- directory from this one. The lock, held until it is closed; nil and
---- "" where another run holds it; nil and why where it cannot be asked
---- for. It names no holder, and leaves this process's own hold of
---- another directory as it is.
+--- Takes the rebuild lock of `directory` without waiting, for a pass over other checkouts' directories
+--- ([`internal.build.cache_lifetime`]) rather than a run in one of them. It is the same lock [`take`] takes, so a run
+--- that holds it blocks this call. Returns the lock, held until closed; nil and "" if another run holds it; or nil
+--- and an error message if it cannot be acquired. Records no holder and leaves this process's own hold of another
+--- directory unchanged.
 function rebuild_lock.claim(directory: string): rebuild_lock.Claim?, string
   local path = build_paths.under(directory).lock
   local got, trouble = acquire(path, 0)
@@ -318,10 +286,9 @@ function rebuild_lock.claim(directory: string): rebuild_lock.Claim?, string
   return got, ""
 end
 
---- Whether another run holds the rebuild lock of the build directory
---- `directory` now: the lock is taken without waiting and let go again at
---- once, naming no holder, as [`rebuild_lock.claim`] takes it. False where
---- this process holds it; nil and why where it cannot be asked for.
+--- Returns true if another run holds the rebuild lock of `directory` now. Takes the lock without waiting and releases
+--- it at once, recording no holder, as [`rebuild_lock.claim`] does. Returns false if this process holds it, or nil
+--- and an error message if it cannot be acquired.
 function rebuild_lock.held_elsewhere(directory: string): boolean?, string
   local path = build_paths.under(directory).lock
   if held.lock ~= nil and held.path == path then
@@ -338,12 +305,12 @@ function rebuild_lock.held_elsewhere(directory: string): boolean?, string
   return false, ""
 end
 
---- Whether this process holds the rebuild lock of `root`.
+--- Returns true if this process holds the rebuild lock of `root`.
 function rebuild_lock.holds(root: string): boolean
   return held.lock ~= nil and held.path == build_paths.resolve(root).lock
 end
 
---- Lets go of the rebuild lock this process holds, if it holds it.
+--- Releases the rebuild lock if this process holds it.
 function rebuild_lock.release()
   local lock = held.lock
   held.lock, held.path = nil, nil
@@ -352,19 +319,15 @@ function rebuild_lock.release()
   end
 end
 
---- The run holding the lock under `root`, and what it is doing, as a
---- waiting run names them -- "another cosmic run (pid 12) in this
---- checkout is running its tests" -- read once this run has failed to
---- take it. The file may still name the run before, which a new holder
---- has not yet written over: a pid no live process has, or this one's
---- own (a holder that re-entered this process), is left unnamed. One a
---- holder in another pid namespace wrote -- a container sharing the
---- checkout -- names what that namespace called it, not a process here.
---- A holder that names no role, as a tool from before roles did, is
---- taken to be rebuilding. A holder named by its pid is said to have held
---- the lock as long as its file is old ([`held_for`]): "...
---- is running its tests (it has held the lock for 4 min)", which tells a
---- long run from one that has stopped.
+--- Returns a description of the run holding the lock under `root` and what it is doing, such as "another cosmic run
+--- (pid 12) in this checkout is running its tests". Called after this run fails to take the lock.
+---
+--- The holder file may still name the previous holder before a new holder overwrites it, so a pid with no live
+--- process, or this process's own pid (a holder that re-entered this process), is omitted. A pid written from another
+--- pid namespace (such as a container sharing the checkout) names the pid in that namespace, not a process here. A
+--- holder that names no role is treated as rebuilding. A holder named by its pid includes the file's age as the hold
+--- duration ([`held_for`]): "... is running its tests (it has held the lock for 4 min)", to tell a long run from a
+--- stopped one.
 function rebuild_lock.holder(root: string): string
   local file = build_paths.resolve(root).holder
   local text, _ = Fs.read(file)
@@ -390,13 +353,13 @@ function rebuild_lock.holder(root: string): string
   return who .. " in this checkout " .. assert(doing[role], "unknown lock role") .. since
 end
 
---- What a waiting run's line ends with: the lock it waits for.
+--- Returns the suffix appended to a waiting run's message, naming the lock of `root` that it waits for.
 function rebuild_lock.suffix(root: string): string
   return " (one run at a time holds " .. build_paths.resolve(root).lock .. ")"
 end
 
---- `environment` with the lock of `root`, which this process holds,
---- handed on to a child that would take it (`handed_variable`).
+--- Returns a copy of `environment` with `handed_variable` set to the lock of `root` held by this process, handing the
+--- lock on to a child that would take it.
 function rebuild_lock.hand(environment: {string:string}, root: string): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(environment) do
@@ -406,8 +369,8 @@ function rebuild_lock.hand(environment: {string:string}, root: string): {string:
   return out
 end
 
---- `environment` with no lock handed on in it (`handed_variable`), for
---- what a `cosmic test` run starts: none of it holds this run's lock.
+--- Returns a copy of `environment` with `handed_variable` removed, for processes started by a `cosmic test` run,
+--- which do not hold this run's lock.
 function rebuild_lock.unhanded(environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(environment) do
@@ -417,11 +380,9 @@ function rebuild_lock.unhanded(environment: {string:string}): {string:string}
   return out
 end
 
---- Whether a parent holding the rebuild lock of `root` handed it to this
---- process (`handed_variable`): the variable names the lock's file, by
---- a path that may be spelled otherwise than this process spells it (a
---- boot's bridge is given its root as `<root>/.`), so it is told by the
---- file it names.
+--- Returns true if a parent holding the rebuild lock of `root` handed it to this process through `handed_variable`.
+--- Compares the file itself rather than its path, because the variable may spell the path differently (a boot's
+--- bridge is given its root as `<root>/.`).
 local function handed(root: string): boolean
   local named = Env.read(handed_variable)
   if named == nil or named == "" then
@@ -432,12 +393,10 @@ local function handed(root: string): boolean
   return given ~= nil and own ~= nil and given.dev == own.dev and given.ino == own.ino
 end
 
---- Waits for the rebuild lock of `root`, which another run holds, to
---- take it as `role`, having said `line`; says it still waits every
---- `interval_ns` (15 seconds unless given, which a test shortens), for as
---- long as it takes; each reminder goes to `say` (the logger's complaint
---- unless given, which a test takes in its place). Returns nil and why
---- when it cannot.
+--- Waits for the rebuild lock of `root` held by another run and takes it as `role`. Logs `line` first, then emits a
+--- reminder every `interval_ns` (defaults to 15 seconds; tests shorten this) for as long as it takes. Each reminder
+--- goes to `say` (defaults to the logger's complaint; tests override this). Returns false and an error message if it
+--- cannot take the lock.
 function rebuild_lock.wait(root: string, role: rebuild_lock.Role,
                            line: string, interval_ns?: integer,
                            say?: function(string)): boolean, string
@@ -470,11 +429,9 @@ function rebuild_lock.wait(root: string, role: rebuild_lock.Role,
   end
 end
 
---- The lock of `root` taken as `role` without waiting, as
---- [`rebuild_lock.hold`] returns: true when this call took it, false
---- when this process held it already or a parent handed it on for a
---- write or a remake; nil and "" where another run holds it, nil and why
---- where it cannot be asked for.
+--- Takes the rebuild lock of `root` as `role` without waiting, with the same return convention as
+--- [`rebuild_lock.hold`]: true if this call took it, false if this process already held it or a parent handed it on
+--- for a write or a remake, nil and "" if another run holds it, or nil and an error message if it cannot be acquired.
 local function at_once(root: string, role: rebuild_lock.Role): boolean?, string
   if rebuild_lock.holds(root) then
     return false, ""
@@ -496,18 +453,14 @@ local function at_once(root: string, role: rebuild_lock.Role): boolean?, string
   return nil, ""
 end
 
---- Holds the rebuild lock of `root` as `role` before this run goes on,
---- for `what` (a verb, which names itself in what it says). Returns
---- true when this call took it -- the caller releases it
---- ([`rebuild_lock.release`]) when done, or leaves it to its exit -- and
---- false when this process held it already, or, for a write or a remake,
---- a parent that holds it handed it on (`handed_variable`). A run that finds
---- another holding it says so, naming that run and what it is doing,
---- and waits for it (`wait`): the other may be a whole `cosmic test`
---- run. Returns nil and why when it cannot take the lock.
+--- Acquires the rebuild lock of `root` as `role` for `what` (a verb name used in log messages). Returns true if this
+--- call took the lock; the caller releases it with [`rebuild_lock.release`] when done or lets process exit release
+--- it. Returns false if this process already held the lock, or, for a write or a remake, a parent that holds it
+--- handed it on (`handed_variable`). If another run holds the lock, logs that run and what it is doing and waits for
+--- it (`wait`), which may be a whole `cosmic test` run. Returns nil and an error message if taking the lock fails.
 ---
---- It must be called holding nothing that run may wait for: the working
---- database's transaction above all ([`internal.build.work`]).
+--- Must be called without holding anything the other run may wait for, especially a transaction on the working
+--- database ([`internal.build.work`]).
 function rebuild_lock.hold(root: string, role: rebuild_lock.Role,
                            what: string): boolean?, string
   local took, trouble = at_once(root, role)
@@ -525,10 +478,9 @@ function rebuild_lock.hold(root: string, role: rebuild_lock.Role,
   return true, ""
 end
 
---- Says once a process, on stderr, that `verb`, one that only reads,
---- does not wait for the run holding the rebuild lock of `root`, which
---- may be a whole `cosmic test` run, and reads what is there: once for
---- each lock, as [`work.tell_busy`] says once of a working database.
+--- Logs once per lock in this process, on stderr, that the read-only `verb` is not waiting for the run holding the
+--- rebuild lock of `root` (which may be a whole `cosmic test` run) and is reading what is there. Matches how
+--- [`work.tell_busy`] logs once for a working database.
 function rebuild_lock.tell_not_waiting(verb: string, root: string)
   local path = build_paths.resolve(root).lock
   if held.told == path then return end
@@ -537,13 +489,11 @@ function rebuild_lock.tell_not_waiting(verb: string, root: string)
       "; not waiting for it, reading what is there" .. rebuild_lock.suffix(root))
 end
 
---- Holds the rebuild lock of `root` as `role` as [`rebuild_lock.hold`]
---- does, but waits for no other run: what a verb that only reads
---- ([`cmd/cosmic/verb_spec.tl`]'s `reads`) asks before a write its lookup would
---- make under the lock, which it leaves unmade rather than wait. Returns
---- as `hold` does where this process holds the lock, and nil and ""
---- where another run holds it, having said so for `what`
---- ([`rebuild_lock.tell_not_waiting`]).
+--- Tries to acquire the rebuild lock of `root` as `role` without waiting, like [`rebuild_lock.hold`] but
+--- non-blocking. A read-only verb ([`cmd/cosmic/verb_spec.tl`]'s `reads`) calls this before a write its lookup would
+--- make under the lock, skipping the write rather than waiting. Returns the same values as `hold` if this process
+--- holds or takes the lock, or if acquiring it fails. If another run holds the lock, logs that for `what`
+--- ([`rebuild_lock.tell_not_waiting`]) and returns nil and "".
 function rebuild_lock.try_hold(root: string, role: rebuild_lock.Role,
                                what: string): boolean?, string
   local took, trouble = at_once(root, role)

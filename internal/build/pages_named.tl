@@ -1,15 +1,16 @@
---- What a program names by a string alone: the modules that its sources give the `pages` of a [`Flags.Documented`], and the
---- programs that they give the `program` of a [`Cloudflare.Worker`]. Such a name reaches what it names by no `require`, so
---- [`internal.build.embed`]'s `database` carries it beside the closure of main.
+--- Finds what a program names by string alone: the modules its sources pass to `pages` in [`Flags.Documented`], and
+--- the programs they pass to `program` in [`Cloudflare.Worker`]. Because those names are not reached through
+--- `require`, [`internal.build.embed`]'s `database` includes them beside the closure of main.
 ---
---- The value is followed through what the sources write: a local, a field of a table, a module a `require` of a literal
---- name reaches, either side of an `or`, the last of an `and`, an arm of an `if`, and any chain of these
---- (`require("names").pages`, `Names.a.b`, a field a module takes from a third). A name is told by its spelling alone: a
---- local is every value a local of that name is given in the file, and a field every value that a table or an assignment
---- in its module gives a field of that name. So the build may carry a module that the program never names, since it does
---- not know which value a name holds where it is read. Nothing else is followed: not what a function is given or
---- returns (but for `!`, `must` and `assert`), what a module returns before its last statement, what a loop steps
---- through, an index that is no written string, or a string made of others.
+--- Values are followed through what the sources write: a local, a table field, a module reached by `require` with a
+--- literal name, either side of an `or`, the last operand of an `and`, any branch of an `if`, and any chain of these
+--- (`require("names").pages`, `Names.a.b`, or a field a module takes from a third). Names are matched by spelling
+--- alone: a local collects every value assigned to a local of that name in the file, and a field collects every value
+--- given to a field of that name by a table or assignment in its module. The build may therefore include a module
+--- that the program never names, because it does not know which value a name holds where it is read. Nothing else is
+--- followed: function arguments or return values (except `!`, `must` and `assert`), values a module returns before
+--- its last statement, what a loop steps through, an index that is not a string literal, or a string built from other
+--- strings.
 
 local Ast = require("lang.ast")
 local SyntaxNode = require("lang.syntax_node")
@@ -20,7 +21,7 @@ local record PagesNamed
     file: string
     text: string
   end
-  --- The source of a module of the project by its name, or nil where the project has none.
+  --- Returns the source of a project module by name, or nil if the project has no such module.
   type Read = function(module: string): Source?
 end
 
@@ -32,22 +33,23 @@ local record Bound
   fields: mut {string: mut {Ast.Exp}}
   --- The records it declares, each of which may be the table a field is assigned to.
   records: mut {string: boolean}
-  --- The values it gives the field asked for in a table literal: the fields of the records that have one are fixed, so no
-  --- assignment gives one.
+  --- The values given to the requested field in table literals. The fields of records that have it are fixed, so no
+  --- assignment sets it.
   starts: mut {Ast.Exp}
-  --- What its last statement returns as a module, where it returns a value.
+  --- What the file's last statement returns as a module, if it returns a value.
   mut returned?: Ast.Exp
 end
 
---- An expression reached, and what it may be: strings, and tables, each told by the file whose fields it has.
+--- A reached expression and what it may evaluate to: strings, and tables identified by the file whose fields they
+--- have.
 local record Reached
   --- The file the expression is written in.
   at: Bound
   strings: mut {string: boolean}
   tables: mut {Bound: boolean}
-  --- The expressions that are whatever this one is.
+  --- The expressions that receive whatever values this expression has.
   passes: mut {Reached}
-  --- The expressions that read a field of this one, and the field of each.
+  --- The expressions that read a field of this expression, paired with the field each reads.
   readers: mut {Reader}
 end
 
@@ -57,7 +59,7 @@ local record Reader
   reached: Reached
 end
 
---- One thing `reached` was found to be, not yet told to what depends on it: a string or a table.
+--- A string or table that `reached` was found to hold, not yet propagated to the expressions that depend on it.
 local record News
   reached: Reached
   text?: string
@@ -70,7 +72,7 @@ local function put(lists: mut {string: mut {Ast.Exp}}, name: string, value: Ast.
   lists[name] = list
 end
 
---- What the text `source` of `file` binds, `field` the one asked for; nothing where it does not parse.
+--- Returns what `source` from `file` binds for the requested `field`, or empty bindings if `source` does not parse.
 local function bound_in(source: string, file: string, field: string): Bound
   local out: Bound = { locals = {}, fields = {}, records = {}, starts = {} }
   local chunk, _ = SyntaxNode.parse(source, file, "tl")
@@ -107,12 +109,12 @@ local function bound_in(source: string, file: string, field: string): Bound
   return out
 end
 
---- The strings the module file `file`, of text `source`, gives the field `key`, `pages` when nil, each once, sorted.
---- `read` gives the sources of the modules it reaches a name through.
+--- Returns the unique, sorted strings that `source` (from `file`) gives to the field `key`, which defaults to
+--- `pages`. `read` returns the sources of modules reached while following names.
 function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?: string): {string}
   local asked = key or "pages"
   local modules: mut {string: Bound} = {}
-  --- What the module `name` binds: nothing where the project has no such module.
+  --- Returns what the module `name` binds, or empty bindings if the project has no such module.
   local function module_named(name: string): Bound
     local known = modules[name]
     if known ~= nil then return known end
@@ -121,8 +123,8 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
     modules[name] = made
     return made
   end
-  -- Each thing an expression is found to be is told once to each that depends on it, so names bound in a circle end,
-  -- and the work is bounded by what there is to tell.
+  -- Each value found for an expression is propagated once to each dependent, so cyclic bindings terminate and the
+  -- work is bounded by what there is to propagate.
   local known: mut {Ast.Base: Reached} = {}
   local unread: mut {{Ast.Exp}} = {}
   local untold: mut {News} = {}
@@ -138,7 +140,8 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
       untold[#untold + 1] = { reached = reached, place = place }
     end
   end
-  --- The record of `value`, written in the file that binds `at`, which is read later where it is new.
+  --- Returns the tracking record for `value` in the file bound by `at`, queueing it to be inspected later if it is
+  --- new.
   local function reach(value: Ast.Exp, at: Bound): Reached
     local base = SyntaxNode.base(value)
     local held = known[base]
@@ -148,7 +151,7 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
     unread[#unread + 1] = { value }
     return made
   end
-  --- Makes `to` whatever `from` is or is found to be.
+  --- Propagates all current and future values of `from` to `to`.
   local function pass(from: Reached, to: Reached)
     from.passes[#from.passes + 1] = to
     for name in pairs(from.strings) do
@@ -158,8 +161,9 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
       hold_table(to, place)
     end
   end
-  --- What the values given to the name `name` of the file that binds `at` may be, one for every place that reads the
-  --- name: a file that gives a name many values and reads it many times costs their sum and not their product.
+  --- Returns the shared record for the values given to `name` in the file bound by `at`. Because every read of `name`
+  --- shares this record, a file that assigns `name` many values and reads it many times costs their sum rather than
+  --- their product.
   local function named(held: mut {Bound: mut {string: Reached}}, lists: {string: {Ast.Exp}}, name: string,
                        at: Bound): Reached
     local of_file: mut {string: Reached} = held[at] or {}
@@ -175,7 +179,7 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
   end
   local locals: mut {Bound: mut {string: Reached}} = {}
   local fields: mut {Bound: mut {string: Reached}} = {}
-  --- Makes `to` whatever the field `field` of `object` is.
+  --- Propagates the values of `field` on `object` to `to`.
   local function follow_field(to: Reached, object: Ast.Exp, field: string)
     local from = reach(object, to.at)
     from.readers[#from.readers + 1] = { field = field, reached = to }
@@ -183,7 +187,7 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
       pass(named(fields, place.fields, field, place), to)
     end
   end
-  --- Reads `value`, new, into `reached`.
+  --- Inspects a newly reached expression `value` and records its results in `reached`.
   local function look(value: Ast.Exp, reached: Reached)
     local at = reached.at
     if value.kind == "String" then
@@ -215,7 +219,8 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read, key?
     elseif value.kind == "Call" and value.callee.kind == "Name" then
       local called, given = value.callee.text, value.args[1]
       if called == "require" and given ~= nil and given.kind == "String" then
-        -- The fields the module's own file writes, and those of what it returns, which another module may have made.
+        -- The fields written in the module's own file, plus those of its return value, which another module may have
+        -- created.
         local place = module_named(given.value)
         hold_table(reached, place)
         local returned = place.returned

@@ -1,6 +1,5 @@
---- Why a tool is stale against the tree: the modules of the tree the
---- running binary does not carry as the tree has them, as the line that
---- says the tool is rebuilding names them.
+--- Reports why a tool is stale against the tree. It lists the tree modules that the running binary lacks or carries
+--- with different source, for the line that says the tool is rebuilding.
 
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
@@ -13,11 +12,11 @@ local work = require("internal.build.work")
 local _ = require("internal.build.reads.all")
 
 local record stale_reason
-  --- What [`stale_reason.moved`] found.
+  --- Result of [`stale_reason.moved`].
   record Moved
-    --- The modules that moved, the edited ones first, then the new.
+    --- The modules that moved, edited modules first, then new modules.
     names: {string}
-    --- How many modules of the tree it compared, the Teal compiler the tree vendors aside.
+    --- The number of tree modules compared, excluding the vendored Teal compiler.
     compared: integer
   end
 end
@@ -28,10 +27,10 @@ local record Carried
   hash: string
 end
 
---- The module each template of the tree in `handle` that a tool is made of compiles to, by this binary's compiler. It is
---- compiled here, since a tree staged and not built yet has no row, or an older one, of a template that was edited. An
---- edit to that compiler moves a template too, as the binary carries what an older one made. One that is refused has no
---- source this binary could carry, so its hash is "".
+--- Returns the compiled module for each tool template in `handle`'s tree, compiled with this binary's template
+--- compiler. Templates are compiled here because a staged, unbuilt tree has no row, or an older row, for an edited
+--- template. An edit to that compiler also moves a template, because the binary carries what an older compiler
+--- produced. A refused template has no source this binary could carry, so its hash is "".
 local function templates(handle: work.Handle): {Carried}?
   local rows, _ = handle.db:rows("SELECT path, CAST(data AS TEXT) FROM files " ..
       "WHERE path GLOB '*.tmpl' " .. analysis_schema.outside_apart("path") ..
@@ -47,15 +46,13 @@ local function templates(handle: work.Handle): {Carried}?
   return out
 end
 
---- The modules of the tree in `handle`, open and staged, that the running
---- binary does not carry as the tree has them: those it carries with
---- other source first (an edit), then those it lacks (a new module), each
---- part in path order, and how many of the tree's it compared. Only what a tool is made of counts
---- ([`identity.is_tool`], the `tool` table), a template's module too: a module under `internal/ci/`, which
---- no tool carries, is no reason for one to be stale. An empty list
---- where none moved. Nil and "" where the tree cannot be read; nil and
---- the reason where the binary holds a module without its source
---- ([`Store.withheld`]), which is neither moved nor not.
+--- Returns the modules in `handle`'s open, staged tree that the running binary lacks or carries with different
+--- source, plus the count of tree modules compared. Modules carried with different source (edited) come first, then
+--- modules the binary lacks (new), each group in path order. Only modules that a tool is made of count
+--- ([`identity.is_tool`], the `tool` table), including template modules. A module under `internal/ci/`, which no tool
+--- carries, does not make a tool stale. Returns an empty list if no module moved. Returns nil and "" if the tree
+--- cannot be read. Returns nil and the reason if the binary holds a module without its source ([`Store.withheld`]),
+--- which is neither moved nor unchanged.
 function stale_reason.moved(handle: work.Handle): stale_reason.Moved?, string
   local rows, _ = handle.db:rows(
     "SELECT path, source_hash, origin = 'tree' FROM inputs WHERE (origin = 'tree' " ..
@@ -81,7 +78,7 @@ function stale_reason.moved(handle: work.Handle): stale_reason.Moved?, string
   for _, one in ipairs(modules) do
     local source, _ = Store.source(one.name)
     if source == nil then
-      -- A module held without its source has not moved: say what is wrong rather than that it did.
+      -- A module held without its source has not moved. Report what is wrong instead of listing it as moved.
       local withheld, withheld_trouble = Store.withheld(one.name)
       if withheld == nil then return nil, tostring(withheld_trouble) end
       if withheld is string then return nil, withheld end
@@ -96,12 +93,10 @@ function stale_reason.moved(handle: work.Handle): stale_reason.Moved?, string
   return { names = edited, compared = compared }, ""
 end
 
---- What follows "the tool is stale; rebuilding it from the tree": how
---- many modules [`stale_reason.moved`] finds and the first three, as
---- " (2 modules moved: build.a, build.b)". "" where none is found (what
---- moved was not a module) or the tree cannot be read. Where the binary
---- holds a module without its source ([`Store.withheld`]), the reason
---- instead.
+--- Returns the suffix for "the tool is stale; rebuilding it from the tree". It gives the count of modules
+--- [`stale_reason.moved`] finds and the first three names, such as " (2 modules moved: build.a, build.b)". Returns ""
+--- if no module moved (what moved was not a module) or if the tree cannot be read. Returns the reason instead if the
+--- binary holds a module without its source ([`Store.withheld`]).
 function stale_reason.of(handle: work.Handle): string
   local found, trouble = stale_reason.moved(handle)
   if found == nil then

@@ -1,17 +1,20 @@
---- Which files may hold a marker ([`lang.markers`]). A marker lets a finding of the checker stand, so outside the tests it is
---- one of the few places where cosmic trusts itself: each file with one is a row of [`ROWS`], with the codes it holds and why the
---- checker cannot be shown them. Every other file has its findings fixed. A test may hold any marker: many pass a wrong
---- value on purpose. A row limits the codes and not how many markers hold them: a new one in a listed file is for the review. That each marker holds a finding is judged elsewhere ([`lang.ceilings`]).
+--- Lists which files may hold a marker ([`lang.markers`]). A marker lets a checker finding stand, so outside tests it
+--- is one of the few places where cosmic trusts itself. Each non-test file with a marker has a row in [`ROWS`] with
+--- the codes it holds and why the checker cannot be shown them. Every other file has its findings fixed.
+---
+--- A test may hold any marker because many tests pass a wrong value on purpose. A row limits the codes, not how many
+--- markers use them. A new marker in a listed file is left to review. Whether each marker holds a finding is checked
+--- elsewhere ([`lang.ceilings`]).
 local Fs = require("cosmic.fs")
 local Markers = require("lang.markers")
 
 local record MarkedFiles
-  --- What is wrong with the markers of `text`, the source of `file` (its path under the root): a line for each marker's
-  --- code that the file has no row for, and for each code of its row that no marker holds.
+  --- Returns the marker errors in `text`, the source of `file` (its path under the root): one line for each marker
+  --- code not listed in the file's row, and one line for each code in its row that no marker uses.
   refused: function(file: string, text: string): {string}
 
-  --- A line for each file with a row that the tree at `root` does not hold: a row left behind would let a new file of that
-  --- name hold markers unasked.
+  --- Returns a line for each file with a row that does not exist in the tree at `root`. A leftover row would let a
+  --- new file with that name hold markers unasked.
   absent: function(root: string): {string}
 end
 
@@ -60,7 +63,7 @@ local ROWS <const>: {string: Row} = {
     why = HANDED.why .. "; it compares globals before and after a test by casting `_G`, and checks a test by its type" },
 }
 
---- Whether `file` is a test's, whose markers nothing limits.
+--- Returns true if `file` is a test file, whose markers are not restricted.
 local function of_tests(file: string): boolean
   return file:sub(-8) == "_test.tl" or ("/" .. file):find("/testdata/", 1, true) ~= nil
 end
