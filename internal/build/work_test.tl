@@ -1173,6 +1173,7 @@ local function test_identity_leaves_a_root_script_and_another_app_out_of_the_too
   assert(not identity.is_tool("scratch.tl", true) and not identity.is_tool("cmd/foo/main.tl", true))
   assert(identity.is_tool("cmd/cosmic/main.tl", true) and identity.is_tool("cosmic/fs.tl", true))
   assert(identity.is_tool("build.zig", true) and identity.is_tool("eval/agent.tl", true))
+  assert(identity.is_tool("core/watch.c", true) and not identity.is_tool("core/native/watch.c", true))
   assert(identity.apart_from_tool("scratch.tl") and identity.apart_from_tool("cmd/foo/x.tl"))
   assert(not identity.apart_from_tool("cmd/cosmic/x.tl") and not identity.apart_from_tool("internal/build/x.tl"))
   -- Another app's static asset is in the payload the tool carries, so it stays part of the tool.

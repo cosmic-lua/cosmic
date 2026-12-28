@@ -116,14 +116,14 @@ end
 
 --- Returns the files listed in `text` as sorted lines, one per file with its mode, the name of its contents and its
 --- path. Accepts either of git's two listings: `ls-tree -r` (`<mode> blob <name>\t<path>`) or `ls-files -s`
---- (`<mode> <name> <stage>\t<path>`). Omits the core's Teal files because no core is built from them.
+--- (`<mode> <name> <stage>\t<path>`). Omits the core's Teal files and the native host, because no core is built from them.
 function SeededBoot.listed(text: string): string
   local lines: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
     local mode, name, path = line:match("^(%d+) blob (%x+)\t(.+)$")
     if mode == nil then mode, name, path = line:match("^(%d+) (%x+) %d+\t(.+)$") end
     if mode ~= nil and name ~= nil and path ~= nil and
-        not (path:sub(1, 5) == "core/" and path:sub(-3) == ".tl") then
+        not (path:sub(1, 5) == "core/" and path:sub(-3) == ".tl") and path:sub(1, 12) ~= "core/native/" then
       lines[#lines + 1] = mode .. " " .. name .. " " .. path
     end
   end
