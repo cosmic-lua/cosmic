@@ -1,43 +1,36 @@
---- The parser of the checker's grammar: the tokens of [`lang.lexer`] to the syntax tree of
---- [`lang.ast`], in one of two dialects, `tl` for a program and `decl` for a
---- declaration file (`.d.tl`).
+--- Parses the checker's grammar from the tokens of [`lang.lexer`] into the syntax tree of [`lang.ast`], in one of two
+--- dialects: `tl` for a program and `decl` for a declaration file (`.d.tl`).
 ---
---- It reads the tokens once, left to right, with no backtracking. It looks
---- past the current token only where the grammar's "lookahead" lists, and
---- never more than three tokens.
+--- The parser reads the tokens once, left to right, with no backtracking. It looks past the current token only where
+--- the grammar's "lookahead" lists, and never more than three tokens.
 ---
---- It never raises. A syntax error is an [`Error`] with a code, the place of
---- the token at fault, a message that says what is wrong and a fix written
---- against the program's own text; the parser then recovers and goes on, so
---- one run reports several errors. A failed production leaves an [`Error`] or
---- `TypeError` node holding the tokens it skipped, so the tree still tiles
---- the tokens. An `$ERR$` token is a form the lexer has already reported, and
---- the parser reports nothing more at it.
+--- The parser never raises. A syntax error produces an [`Error`] with a code, the place of the token at fault, a
+--- message that says what is wrong, and a fix written against the program's own text. The parser then recovers and
+--- goes on, so one run reports several errors. A failed production leaves an [`Error`] or `TypeError` node holding
+--- the tokens it skipped, so the tree still tiles the tokens. An `$ERR$` token is a form the lexer has already
+--- reported, and the parser reports nothing more for it.
 ---
---- A form the grammar cuts is refused with its own code and the form to write
---- instead (`T | nil`, `goto`, a function with a colon, a `global` in a
---- program). The one cut form that still parses is `e as T`, the transition
---- cast: the tree holds a `Cast` and the checker refuses it.
+--- A form the grammar cuts is refused with its own code and the form to write instead (`T | nil`, `goto`, a function
+--- with a colon, a `global` in a program). The one cut form that still parses is `e as T`, the transition cast: the
+--- tree holds a `Cast` and the checker refuses it.
 ---
---- Where the grammar is loose the parser settles it as below. It
---- stops at 200 levels of nesting, the size of Lua's own limit (Lua counts its
---- C levels and this parser its blocks, expressions and types), and reports nothing more of
---- that construct.
+--- Where the grammar is loose, the parser settles it as below. It stops at 200 levels of nesting, matching Lua's own
+--- limit, and reports nothing more of that construct. Lua counts its C levels; this parser counts blocks, expressions
+--- and types.
 ---
---- A tree is as deep as a chain of `a + a + ...` is long, so the recursive
---- walkers of [`lang.parser_cover`] and [`lang.ast_dump`] can overflow the
---- stack on one of a hundred thousand operands. The parser, [`Ast.number`]
---- and the search the parser makes of an `until` do not.
+--- A tree is as deep as a chain of `a + a + ...` is long, so the recursive walkers of [`lang.parser_cover`] and
+--- [`lang.ast_dump`] can overflow the stack on a chain of a hundred thousand operands. The parser, [`Ast.number`] and
+--- the parser's search of an `until` do not.
 ---
---- The parser keeps its state in a table of its own, so it is not re-entrant:
---- it runs one parse at a time, as the one thread of a cosmic program does.
+--- The parser keeps its state in a table of its own, so it is not re-entrant: it runs one parse at a time, as the one
+--- thread of a cosmic program does.
 
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local SyntaxCodes = require("lang.syntax_codes")
 
 local record Parser
-  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.ParserCode`], whose rows say the
+  --- An error code so a reader does not have to parse `msg`. One of [`SyntaxCodes.ParserCode`], whose rows state the
   --- rule, why it holds and the fix.
   type Code = SyntaxCodes.ParserCode
 
@@ -54,19 +47,19 @@ local record Parser
     x: integer
     offset: integer
     length: integer
-    --- The second place the error involves, where there is one: the opener
-    --- an `unclosed` names, the `continue` a local is declared after, the
-    --- `return` a statement follows.
+    --- The second place the error involves, if there is one: the opener an `unclosed` names, the `continue` a local
+    --- is declared after, or the `return` a statement follows.
     other?: Place
-    --- The fix as an edit of the text itself, where one edit is the fix.
+    --- The fix as a single text edit, if one edit fixes the error.
     repair?: Repair
   end
 
-  --- `text` in place of the `length` bytes from the byte `offset` (from 1): the fix of an error. A respelling is padded
-  --- with spaces, so every token outside it stays where it was. In it, only the name of a type declared the old way
-  --- (`type X = record`) moves, along its line. The `end` of an `if` expression is put in at `offset`, of `length` 0, and
-  --- moves what follows it on its line, as the longer brackets of a long string do. Written for each error of a source, the
-  --- text parses only if no error is left; a reader that wants a whole tree parses it again.
+  --- Replaces `length` bytes starting at 1-based byte `offset` with `text` to fix an error. A respelling is padded
+  --- with spaces, so every token outside it stays where it was. In a respelling, only the name of a type declared the
+  --- old way (`type X = record`) moves along its line. The `end` of an `if` expression is inserted at `offset` with
+  --- `length` 0 and moves what follows it on its line, as do the longer brackets of a long string. When applied for
+  --- each error in a source, the result parses without errors only if no error is left. A reader that wants a whole
+  --- tree parses the result again.
   record Repair
     offset: integer
     length: integer
@@ -96,27 +89,26 @@ local record Loop
   repeat_loop: boolean
   --- The block depth of a `repeat`'s body.
   depth: integer
-  --- The token of the first `continue` that targets it, 0 where none does.
+  --- The token of the first `continue` that targets this loop, or 0 if there is none.
   mut continue_at: integer
-  --- The names its body's own level declares after that `continue`, and the
-  --- token of the first statement that does, 0 where none does.
+  --- The names the loop body's own level declares after that `continue`, and the token of the first statement that
+  --- declares one (0 if none).
   after: mut {string}
   mut after_at: integer
 end
 
---- What one parse keeps. A function assigns a field of it, not a local of the
---- module, so that every function reads the one `S`.
+--- State for one parse. Functions assign fields of `S` instead of module locals, so every function reads the same
+--- `S`.
 local record State
   mut tokens: Lexer.Tokens
-  --- The arrays of `tokens`, which the parser reads far oftener than the record.
+  --- The arrays of `tokens`, which the parser reads much more often than the record.
   mut kinds: {Lexer.Kind}
   mut texts: {string}
   mut ys: {integer}
   mut yends: {integer: integer}
   --- The index of the `$EOF$` token, which a look past the end finds.
   mut last: integer
-  --- The index of the current token, and its text and kind, which the parser
-  --- reads far oftener than the token.
+  --- The index of the current token, and its text and kind, which the parser reads much more often than the token.
   mut pos: integer
   mut text: string
   mut kind: Lexer.Kind
@@ -127,12 +119,12 @@ local record State
   mut decl: boolean
   --- The index of a `>>` token whose first `>` has closed a list.
   mut half: integer
-  --- The code of the error at each token, which is not reported twice.
+  --- The error code reported at each token, so a token is not reported twice.
   mut reported: mut {integer: Parser.Code}
-  --- The tokens a `local` or `function` begins a line at, when needed, and the steps spent searching them.
+  --- Token indices where `local` or `function` begins a line (built when needed), and the steps spent searching them.
   mut beside: {integer}?
   mut beside_work: integer
-  --- The last `if` expression closed by an `end` shallower than its statement, and that `end`; 0 for none.
+  --- The last `if` expression closed by an `end` shallower than its statement, and that `end`, or 0 if none.
   mut lent_if: integer
   mut lent_end: integer
   --- The last token of that expression's `else` value.
@@ -141,25 +133,25 @@ local record State
   mut muted: boolean
   --- How many blocks, expressions and types the production being parsed is inside.
   mut nesting: integer
-  --- How many table constructors of the function being parsed it is inside.
+  --- How many table constructors of the current function the parser is inside.
   mut tables: integer
-  --- How many blocks the current one is inside, from 1 in the chunk.
+  --- How many blocks the current block is inside, starting at 1 for the chunk.
   mut depth: integer
-  --- The loops the production being parsed is inside, outermost first, and
-  --- how many of them belong to the functions around the current one.
+  --- The loops the current production is inside, outermost first, and how many belong to enclosing functions.
   mut loops: mut {Loop}
   mut loop_base: integer
-  --- The literal requires so far, and the node each is of, whose ids are set once the tree is numbered.
+  --- The literal requires found so far and their AST nodes, whose ids are set once the tree is numbered.
   mut requires: mut {Ast.Require}
   mut require_nodes: mut {Ast.Node}
   --- Each token that reads the name `require`, by its index, and whether a `require(...)` or `pcall(require, ...)` took it.
   mut require_names: mut {integer: boolean}
-  --- The text of each `<const>` local given constant text, by name, of the block at each depth that the parse is
-  --- in, as far as it has come: what a `local schema Name = <exp>` of that block reads ([`constant_text`]).
+  --- For each enclosing block depth, maps each `<const>` local declared so far with constant text to its text value.
+  --- A `local schema Name = <exp>` in that block reads this map ([`constant_text`]).
   mut consts: mut {integer: mut {string: string}}
-  --- The name of the class whose members are parsed, where it is no member of another declaration; "" elsewhere.
+  --- The name of the class whose members are being parsed, if it is not a member of another declaration, or ""
+  --- otherwise.
   mut class: string
-  --- The offset of the `=` of each `!=` read as a `~=`, by that of its `!`.
+  --- Maps the offset of `!` to the offset of `=` for each `!=` read as `~=`.
   mut unequal: mut {integer: integer}
 end
 
@@ -177,17 +169,18 @@ for _, word in ipairs(Lexer.declaration_words) do
   DECL_WORD[word] = true
 end
 
---- The words Lua 5.5 reserves that earlier versions read as names, which a use as one is refused with a rename.
+--- Words reserved by Lua 5.5 that earlier versions allowed as names. Using one as a name is refused with a rename.
 local RESERVED_NAME <const>: {string: boolean} = { ["goto"] = true, ["global"] = true }
 
---- The words Lua reserves, which Lua reads as no name: a field named by one is written `t["end"]` in the Lua made.
+--- Words Lua reserves and does not allow as names. A field with such a name is written as `t["end"]` in the generated
+--- Lua.
 local LUA_WORD <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.lua_words) do
   LUA_WORD[word] = true
 end
 
---- The reserved words that may stand where a field name does: every one, since a field name follows a `.`, a `:`, or
---- begins a field of a declaration or a table literal, where no keyword means anything else.
+--- Reserved words allowed as field names. All reserved words are included, because a field name follows `.` or `:`,
+--- or begins a field in a declaration or table literal, where no keyword means anything else.
 local FIELD_WORD <const>: mut {string: boolean} = {}
 for word in pairs(RESERVED_NAME) do
   FIELD_WORD[word] = true
@@ -199,20 +192,19 @@ end
 --- The tokens that end a block. `$EOF$` has the text "".
 local TERMINATOR <const>: {string: boolean} = { ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true, [""] = true }
 
---- The keywords that end a block, which a skip past the construct that was too deep does not stop at.
+--- Keywords that end a block. Skipping past a construct that exceeded the nesting limit does not stop at them.
 local CLOSES <const>: {string: boolean} = { ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true }
 
---- The tokens a skip stops at: those a statement begins with, and the ones that end a block.
+--- Tokens where skipping stops: those that start a statement and those that end a block.
 local SYNC <const>: {string: boolean} = {
   ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true, [""] = true,
   ["local"] = true, ["global"] = true, ["function"] = true, ["if"] = true, ["while"] = true, ["for"] = true,
   ["repeat"] = true, ["do"] = true, ["return"] = true, ["break"] = true, ["continue"] = true,
 }
 
---- The deepest nesting of blocks, expressions and types the parser follows,
---- the size of Lua's limit on syntax levels (which counts its C levels, so the
---- two differ by a few): deeper input is an error, not a stack overflow. A loop over an array is two of Lua's levels
---- ([`lang.codegen`]), so about a hundred of them nested are Lua's own error, at the load.
+--- Maximum nesting depth of blocks, expressions and types. It matches Lua's syntax-level limit (Lua counts C levels,
+--- so the two differ by a few), making deeper input an error instead of a stack overflow. An array loop takes two of
+--- Lua's levels ([`lang.codegen`]), so about a hundred nested array loops trigger Lua's own error at load time.
 local MAX_NESTING <const> = 200
 
 local function advance()
@@ -227,36 +219,35 @@ local function advance()
   s.kind = kind
 end
 
---- The text of the token `n` places after the current one; "" past the end,
---- as the `$EOF$` token's.
+--- Returns the text of the token `n` places after the current token, or "" past the end (matching `$EOF$`).
 local function peek_text(n: integer): string
   return S.texts[S.pos + n] or ""
 end
 
---- The kind of the token `n` places after the current one; `$EOF$` past the end.
+--- Returns the kind of the token `n` places after the current token, or `$EOF$` past the end.
 local function peek_kind(n: integer): Lexer.Kind
   return S.kinds[S.pos + n] or "$EOF$"
 end
 
---- Whether token `i` begins on a later line than the one before it ends.
+--- Returns true if token `i` begins on a later line than the previous token ends.
 local function begins_line(i: integer): boolean
   local ys = S.ys
   local y = ys[i]
   return y ~= nil and y > (S.yends[i - 1] or ys[i - 1] or 0)
 end
 
---- Whether token `i` begins on the line the one before it ends.
+--- Returns true if token `i` begins on the same line that the previous token ends on.
 local function same_line(i: integer): boolean
   local ys = S.ys
   return ys[i] == (S.yends[i - 1] or ys[i - 1])
 end
 
---- The line token `i` is on, for a message.
+--- Returns the line number of token `i` as a string, for error messages.
 local function line_of(i: integer): string
   return tostring(S.ys[i] or 0)
 end
 
---- How token `i` reads in a message.
+--- Returns how token `i` is formatted in an error message.
 local function shown(i: integer): string
   local kind = S.kinds[i]
   local text = S.texts[i] or ""
@@ -272,25 +263,24 @@ local function shown(i: integer): string
   return "`" .. text .. "`"
 end
 
---- The repair that writes the `end` of an `if` expression after the token `last`, the end of its `else` value.
+--- Returns a repair that inserts the `end` of an `if` expression after token `last`, the end of its `else` value.
 local function ended_after(last: integer): Parser.Repair
   local place = Lexer.place(S.tokens, last)
   return { offset = place.offset + place.length, length = 0, text = " end" }
 end
 
---- Reports an error at the token `index`, with the token `other` as the second
---- place it involves. Nothing is added for a token the lexer has already
---- reported, or twice for one token; a construct not closed may follow another
---- error there, and a statement after a `return` gives way to it. With no
---- `fix`, the error takes the fix of its code's row ([`SyntaxCodes.fix`]),
---- which raises where that fix has a placeholder: such a site passes its fix.
---- `repair` is the fix as an edit ([`Parser.Repair`]).
+--- Reports an error at token `index`, with token `other` as the second place it involves. Does nothing if the lexer
+--- already reported that token, or if an error was already reported at that token. As exceptions, an unclosed
+--- construct may follow another error at the same token, and a statement after `return` gives way to an unclosed
+--- construct. If `fix` is omitted, uses the fix from the code's row ([`SyntaxCodes.fix`]), which raises if that fix
+--- has a placeholder; callers at such sites must pass `fix`. `repair` is the fix as an edit ([`Parser.Repair`]).
 local function report(code: Parser.Code, index: integer, msg: string, fix?: string, other?: integer, repair?: Parser.Repair)
   local edit = repair
   local lent, lent_end = S.lent_if, S.lent_end
   if lent > 0 and index == lent_end + 1 and (code == "unclosed" or code == "statement_after_return") then
-    -- The block around an `if` expression is cut short at the token after an `end` that lines up with it: the `end` was the
-    -- block's, taken by the expression. It is told once, for the block and for the statement that follows its `return`.
+    -- The block around an `if` expression is cut short at the token after an `end` that lines up with the block: the
+    -- `end` belongs to the block and is taken by the expression. This is reported once, for both the block and the
+    -- statement that follows its `return`.
     if S.reported[lent_end] == "unclosed" then return end
     code, index, other = "unclosed", lent_end, lent
     msg = "the `if` expression on line " .. tostring(S.ys[lent]) .. " has no `end`: the `end` on line " .. tostring(S.ys[lent_end]) ..
@@ -315,13 +305,13 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
   })
 end
 
---- The repair that writes `text`, one byte, for the token `index`, which is one byte.
+--- Returns a repair that replaces the one-byte token at `index` with the one-byte `text`.
 local function respelled(index: integer, text: string): Parser.Repair
   return { offset = Lexer.offset(S.tokens, index), length = #text, text = text }
 end
 
---- The repair that writes `text` and spaces for the tokens `first` to `last`. Nil where they are not on one line, or `text`
---- is longer than they are.
+--- Returns a repair that replaces tokens `first` through `last` with `text` padded with spaces. Returns nil if the
+--- tokens are not on one line or `text` is longer than the span they cover.
 local function rewritten(first: integer, last: integer, text: string): Parser.Repair?
   local from, ends = Lexer.place(S.tokens, first), Lexer.place(S.tokens, last)
   local room = ends.offset + ends.length - from.offset - #text
@@ -329,8 +319,8 @@ local function rewritten(first: integer, last: integer, text: string): Parser.Re
   return { offset = from.offset, length = #text + room, text = text .. (" "):rep(room) }
 end
 
---- The last token of the production just parsed, which is the current one
---- when a `>>` has closed its list with its first `>` only.
+--- Returns the index of the last token of the production just parsed, which is the current token when a `>>` has
+--- closed a list with only its first `>`.
 local function end_of(): integer
   if S.half == S.pos then
     return S.pos
@@ -358,8 +348,8 @@ local function expect(want: string, after: string, fix: string): boolean
   return false
 end
 
---- The tokens, in order, where a `local` or a `function` begins a line. Made
---- once for a parse, when a body is found open at the end of the file.
+--- Returns the token indices, in order, where `local` or `function` begins a line. Built once per parse, when a body
+--- is found open at the end of the file.
 local function line_starts_of_statements(): {integer}
   local held = S.beside
   if held ~= nil then
@@ -377,11 +367,11 @@ local function line_starts_of_statements(): {integer}
   return found
 end
 
---- Where, after the construct that opened at the token `open`, a `local` or a
---- `function` begins a line no deeper than the construct, which shows it ended
---- there; 0 if none does. A body left open to the end of the file is read this
---- way, unless its code is written no deeper than the construct (flush left), or the
---- search has cost more than a few passes over the tokens, when it is read as at the end.
+--- Returns the token index after the construct opened at `open` where a `local` or `function` begins a line no deeper
+--- than the construct, showing the construct ended there. Returns 0 if none does. A body left open to the end of the
+--- file is read this way, with two exceptions: its code is written no deeper than the construct (flush left), or the
+--- search has cost more than a few passes over the tokens. In those cases it is read as ending at the end of the
+--- file.
 local function begins_beside(open: integer): integer
   local ys, yends, tokens = S.ys, S.yends, S.tokens
   local count = S.last
@@ -422,9 +412,8 @@ local function begins_beside(open: integer): integer
   return 0
 end
 
---- Consumes `want`, the closer of the construct `desc` that opened at the
---- token `open`, or reports it missing and names the opener and its line.
---- `repair` is the fix as an edit, where one is known.
+--- Consumes `want`, the closer of the construct `desc` that opened at token `open`, or reports it missing and names
+--- the opener and its line. `repair` is the fix as an edit, if one is known.
 local function close(want: string, open: integer, desc: string, repair?: Parser.Repair): boolean
   local example = if desc == "`if` expression" then "; an `if` expression is written `if c then a else b end`" else "" end
   if S.text == want then
@@ -448,17 +437,16 @@ local function close(want: string, open: integer, desc: string, repair?: Parser.
   return false
 end
 
---- Consumes the `want` that ends `body`, a block a construct opened at the
---- token `open` holds, or reports it missing. The block then ends before
---- the token that stopped it, which its parent leaves for what follows.
+--- Consumes the `want` token that ends `body` (a block held by the construct opened at token `open`), or reports
+--- `want` missing. If `want` is missing, `body` ends before the token that stopped it, which its parent leaves for
+--- what follows.
 local function close_block(body: Ast.Block, want: string, open: integer, desc: string)
   if not close(want, open, desc) then
     body.last = body.close - 1
   end
 end
 
---- After a `,` that has been consumed: refuses it where the `closer` of the
---- list follows, since a list of `what` takes no trailing comma.
+--- Refuses a trailing `,` (already consumed) if `closer` follows, because a list of `what` takes no trailing comma.
 local function after_comma(closer: string, what: string)
   if S.text == closer then
     report("trailing_comma", S.pos - 1, "a comma ends the list of " .. what .. " with nothing after it",
@@ -466,9 +454,8 @@ local function after_comma(closer: string, what: string)
   end
 end
 
---- Consumes the `>` that closes a list of type arguments or parameters that
---- opened at `open`; the first `>` of a `>>` closes one list and the second
---- the next. Returns the index of the token the list ended at.
+--- Consumes the `>` that closes a list of type arguments or parameters opened at `open`. The first `>` of a `>>`
+--- closes one list and the second closes the next. Returns the index of the token where the list ended.
 local function close_angle(open: integer): integer
   if S.text == ">" then
     advance()
@@ -486,9 +473,8 @@ local function close_angle(open: integer): integer
   return end_of()
 end
 
---- The source text of the tokens `first` to `last`, spaced as the source spaces
---- them. A `limit` above 0 stops it at the token that passes that many bytes, and
---- ends it with an ellipsis.
+--- Returns the source text of tokens `first` to `last`, spaced as in the source. A `limit` above 0 stops at the token
+--- that passes that many bytes and ends the text with an ellipsis.
 local function source_text(first: integer, last: integer, limit: integer): string
   local parts: mut {string} = {}
   local size = 0
@@ -509,14 +495,13 @@ local function source_text(first: integer, last: integer, limit: integer): strin
   return table.concat(parts)
 end
 
---- [`source_text`] cut to a length a message can quote.
+--- Returns [`source_text`] cut to a length a message can quote.
 local function quoted_text(first: integer, last: integer): string
   return source_text(first, last, 60)
 end
 
---- The comments that are the doc comment of the declaration that begins at
---- the token `index`: the run on the lines just before it, each comment on a
---- line of its own, not the end of a line of code. Nil where there is none.
+--- Returns the doc comments for the declaration that begins at token `index`: the run of comments on the lines just
+--- before it, each on a line of its own and not at the end of a line of code. Returns nil if there are none.
 local function doc_of(index: integer): {Lexer.Comment}?
   local comments = S.tokens.comments[index]
   if comments == nil then
@@ -547,12 +532,12 @@ end
 
 local base_of <const> = Ast.base
 
---- The productions that others call before they are written, since the grammar nests them in each other.
+--- Productions that other productions call before they are defined, because the grammar nests them in each other.
 local record Parse
 end
 
---- A binding for the name at the current token. A reserved word that no
---- block ends with is taken as the name, after the error that says to rename it.
+--- Parses a binding for the name at the current token. Takes a reserved word that no block ends with as the name,
+--- after reporting an error that says to rename it.
 local function binding(what: string): Ast.Binding
   local first = S.pos
   if S.kind == "identifier" then
@@ -578,7 +563,8 @@ local function binding(what: string): Ast.Binding
   return { kind = "Binding", id = 0, first = first, last = first - 1, name = "" }
 end
 
---- A name after `.` or `:`, where a word the grammar reserves stands too.
+--- Returns true if the current token is a name allowed after `.` or `:`, including reserved words that can stand
+--- there.
 local function is_field_word(): boolean
   return S.kind == "identifier" or (S.kind == "keyword" and FIELD_WORD[S.text] == true)
 end
@@ -636,8 +622,8 @@ end
 
 -- types
 
---- Whether a `,` at the current token ends a type list because a parameter
---- begins after it: `Name :`, `Name ? :` or `...`, or a local that has an attribute, `Name <const> :`.
+--- Returns true if a `,` at the current token ends a type list because a parameter begins after it: `Name :`,
+--- `Name ? :`, `...`, or a local with an attribute (`Name <const> :`).
 local function starts_parameter(): boolean
   if peek_text(1) == "..." then
     return true
@@ -652,9 +638,9 @@ local function starts_parameter(): boolean
   return b == ":" or (b == "?" and peek_text(3) == ":")
 end
 
---- The repair of `T | nil`, whose `T` is spelled `one` and whose `nil` is the token `at`, the last of the union: the `?`
---- after `T`, and spaces to the end of the `nil`. Nil where `nil` comes first or `T` is a function type, whose `?` needs
---- parentheses, since each moves `T`; and where the two are not on one line.
+--- Returns the repair for `T | nil`, where `T` is spelled `one` and `nil` is token `at` (the last token of the
+--- union): `?` after `T` and spaces to the end of `nil`. Returns nil if `nil` comes first or `T` is a function type
+--- (whose `?` needs parentheses), because each moves `T`, or if `T` and `nil` are not on the same line.
 local function nil_repair(one: string, at: integer, last: integer): Parser.Repair?
   if at ~= last or one:find("^function%f[^%w_]") ~= nil then return nil end
   local before, ends = Lexer.place(S.tokens, at - 2), Lexer.place(S.tokens, at)
@@ -665,9 +651,8 @@ local function nil_repair(one: string, at: integer, last: integer): Parser.Repai
   return { offset = from, length = length, text = mark .. (" "):rep(length - 1) }
 end
 
---- The union of the tokens `first` to `last` written `T | nil` or `nil | T`,
---- reported with the form to write instead: the members that are not `nil`, as
---- they are written, with `?` after them.
+--- Reports a union over tokens `first` to `last` written `T | nil` or `nil | T`, showing the form to write instead:
+--- the non-`nil` members as written, with `?` after them.
 local function refuse_nil_union(members: {Ast.Type}, first: integer, last: integer)
   local at = 0
   for _, m in ipairs(members) do
@@ -744,12 +729,13 @@ local function finish_union(first: integer, head: Ast.Type): Ast.Type
   return { kind = "TypeUnion", id = 0, first = first, last = last, members = members }
 end
 
---- A type that begins at `first` with the type `base`, already parsed: its `?` and the union it begins.
+--- Parses the rest of a type that began at `first` with the already-parsed `base`: its optional `?` and any union it
+--- begins.
 local function continue_type(first: integer, base: Ast.Type): Ast.Type
   return finish_union(first, finish_optional(first, base))
 end
 
---- `Name`, `Name.Name`, ... as the strings of its path.
+--- Parses `Name`, `Name.Name`, ... and returns the names of the path.
 local function parse_path(): {string}
   local path: mut {string} = {}
   if S.kind ~= "identifier" then
@@ -766,8 +752,8 @@ local function parse_path(): {string}
   return path
 end
 
---- A type argument list or a list of types: the types separated by `,`, a
---- `,` ending the list where a parameter begins after it.
+--- Parses a type argument list or a list of types separated by `,`. Stops before a `,` if a parameter begins after
+--- it.
 local function parse_type_list(): {Ast.Type}
   local list: mut {Ast.Type} = { Parse.type() }
   while S.text == "," and not starts_parameter() do
@@ -777,7 +763,7 @@ local function parse_type_list(): {Ast.Type}
   return list
 end
 
---- A type with its `>>` settled, for a place that nothing closes after.
+--- Parses a type and settles its `>>`, for a position that nothing closes after.
 local function parse_annotation(): Ast.Type
   local t = Parse.type()
   settle()
@@ -789,13 +775,13 @@ local AFTER_NAME <const>: {string: boolean} = {
   ["="] = true, [","] = true, ["."] = true, [":"] = true, ["["] = true, ["("] = true, ["?"] = true,
 }
 
---- Whether the token `n` places after the current one is the operator `word` (`is` or `as`). At the head of a line that goes
---- on as a statement or a field begins (`is = 1`, `as(x)`, `is: T`), it is a name.
+--- Returns true if the token `n` places after the current token is the operator `word` (`is` or `as`). At the start
+--- of a line that continues as a statement or field (`is = 1`, `as(x)`, `is: T`), it is a name.
 local function is_operator(word: string, n: integer): boolean
   return peek_text(n) == word and not (begins_line(S.pos + n) and AFTER_NAME[peek_text(n + 1)] == true)
 end
 
---- An item of a return list. TypeScript's `v is T` and `asserts v is T` are refused there, and read as no type.
+--- Parses one item of a return list. Refuses TypeScript's `v is T` and `asserts v is T`, reading them as no type.
 local function parse_rtype(): Ast.Type
   local first = S.pos
   local asserting = S.text == "asserts" and peek_kind(1) == "identifier" and is_operator("is", 2)
@@ -816,7 +802,7 @@ local function parse_rtype(): Ast.Type
   return { kind = "TypeError", id = 0, first = first, last = end_of() }
 end
 
---- The type of a function type: `function<T>(a: A, b?: B, ...: C): R`.
+--- Parses a function type: `function<T>(a: A, b?: B, ...: C): R`.
 local function parse_function_type(): Ast.Type
   local first = S.pos
   advance()
@@ -879,8 +865,8 @@ local function parse_function_type(): Ast.Type
   return { kind = "TypeFunction", id = 0, first = first, last = end_of(), typeparams = typeparams, params = params, rets = rets }
 end
 
---- The field name a key written before `:` in braces spells: a name alone, or one with `?` after it (`name?`), and
---- whether it is the second. Nil where the key is a type of another form.
+--- Returns the field name spelled by a key before `:` in braces (a plain name or `name?`) and whether it has `?`.
+--- Returns nil if the key is any other type.
 local function field_name_of(key: Ast.Type): (string, boolean) | (nil, boolean)
   local optional = false
   local t = key
@@ -894,8 +880,9 @@ local function field_name_of(key: Ast.Type): (string, boolean) | (nil, boolean)
   return nil, optional
 end
 
---- The rest of an inline record type `{a: A, b: B}` (an [`Ast.TypeRecord`]), at the `,` after its first field,
---- `first`. Each later field is `name: T` or `name?: T`; a field named twice is refused, as a key that is no name is.
+--- Parses the rest of an inline record type `{a: A, b: B}` (an [`Ast.TypeRecord`]), starting at the `,` after its
+--- first field `first`. Each later field is `name: T` or `name?: T`. Duplicate field names and keys that are not
+--- names are refused.
 local function parse_record_fields(open: integer, first: Ast.PType): Ast.Type
   local fields: mut {Ast.PType} = { first }
   local seen: mut {string: boolean} = { [assert(first.name)] = true }
@@ -923,7 +910,7 @@ local function parse_record_fields(open: integer, first: Ast.PType): Ast.Type
     end
     local t = Parse.type()
     if name == nil and S.text == ":" then
-      -- The key that is no name was read as the type: its own type follows the `:`.
+      -- The key that is not a name was read as a type; its own type follows the `:`.
       advance()
       Parse.type()
     end
@@ -939,7 +926,7 @@ local function parse_record_fields(open: integer, first: Ast.PType): Ast.Type
   return { kind = "TypeRecord", id = 0, first = open, last = S.pos, fields = fields }
 end
 
---- `{T}`, `{K: V}`, or a record of two or more fields `{a: A, b: B}`, at the `{`.
+--- Parses `{T}`, `{K: V}`, or an inline record of two or more fields `{a: A, b: B}`, starting at `{`.
 local function parse_collection(): Ast.Type
   local open = S.pos
   advance()
@@ -1064,8 +1051,8 @@ function Parse.type(): Ast.Type
   return continue_type(first, Parse.base())
 end
 
---- The items of a return list that is not in parentheses, or of the part of one
---- inside them (`parens`, where a `,` always continues the list).
+--- Parses the items of a return list, either unparenthesized or inside parentheses (`parens` is true, in which case
+--- `,` always continues the list).
 local function parse_rlist(parens: boolean): {Ast.Type}, boolean
   local items: mut {Ast.Type} = { parse_rtype() }
   while S.text == "," and (parens or not starts_parameter()) do
@@ -1160,7 +1147,7 @@ local record Operator
   op: Ast.BinaryOp
 end
 
---- Whether the current token is the `!` of a `!=`, which the lexer has reported.
+--- Returns true if the current token is the `!` of a `!=`, which the lexer has reported.
 local function at_unequal(): boolean
   return S.kind == "$ERR$" and S.text == "!" and peek_text(1) == "="
 end
@@ -1210,16 +1197,16 @@ local function parse_args(): {Ast.Exp}
   return args
 end
 
---- Whether the current token can begin an item of a table.
+--- Returns true if the current token can begin an item of a table.
 local function starts_item(): boolean
   local k = S.kind
   return k == "identifier" or k == "string" or k == "integer" or k == "number" or ITEM_START[S.text] == true or
     (is_field_word() and peek_text(1) == "=")
 end
 
---- Whether the token after the `...` at the current position of a table item begins the expression `...` spreads, rather than
---- following the vararg `...` as `,`, `}` or an operator does (`{ ... - 1 }`, `{ ... .. s }`). Lua has no
---- expression that a `...` is followed by, so a token that begins one is no continuation of the vararg.
+--- Returns true if the token after `...` in a table item begins the expression that `...` spreads, rather than
+--- continuing the vararg `...` as `,`, `}` or an operator does (`{ ... - 1 }`, `{ ... .. s }`). In Lua, an expression
+--- cannot follow `...`, so a token that begins an expression is not a continuation of the vararg.
 local function begins_spread(): boolean
   local k = peek_kind(1)
   local t = peek_text(1)
@@ -1277,8 +1264,8 @@ local function parse_table(): Ast.Exp
   return { kind = "Table", id = 0, first = open, last = S.pos - 1, items = items }
 end
 
---- The keywords that begin a statement where they follow a whole expression on a later line (a `function` there
---- declares one), which no expression continues with.
+--- Keywords that begin a statement when they follow a complete expression on a later line (a `function` there
+--- declares a function) and cannot continue an expression.
 local BEGINS_STATEMENT <const>: {string: boolean} = {
   ["local"] = true, ["global"] = true, ["return"] = true, ["if"] = true, ["for"] = true, ["while"] = true,
   ["repeat"] = true, ["do"] = true, ["break"] = true, ["continue"] = true, ["goto"] = true, ["function"] = true,
@@ -1317,8 +1304,8 @@ local function parse_if_expression(): Ast.Exp
     line = line - 1
   end
   if line < first and S.text == "end" and begins_line(S.pos) and Lexer.x(S.tokens, S.pos) < Lexer.x(S.tokens, line) then
-    -- The expression begins inside a line, and this `end` is shallower than that line: it may be the `end` of a block
-    -- around the statement. An error at the token after it is told as this expression's missing `end` ([`report`]).
+    -- The expression begins inside a line, and this `end` is shallower than that line: it may be the `end` of an
+    -- enclosing block. An error at the token after it is reported as this expression's missing `end` ([`report`]).
     S.lent_if, S.lent_end, S.lent_last = first, S.pos, S.pos - 1
   end
   if else_value.kind ~= "Error" and S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
@@ -1406,18 +1393,18 @@ local function parse_primary(): Ast.Exp
   return error_node(first)
 end
 
---- Whether `e` is the name `text`, written as a single token.
+--- Returns true if `e` is the name `text`, written as a single token.
 local function is_name(e: Ast.Exp, text: string): boolean
   return e.kind == "Name" and S.texts[e.first] == text
 end
 
---- Whether the `i`th of `list` is the name `text`.
+--- Returns true if the `i`th item of `list` is the name `text`.
 local function arg_is_name(list: {Ast.Exp}, i: integer, text: string): boolean
   local e = list[i]
   return e ~= nil and is_name(e, text)
 end
 
---- The contents of the `i`th of `list` where it is a string literal, nil where it is anything else.
+--- Returns the contents of the `i`th item of `list` if it is a string literal, or nil otherwise.
 local function literal_at(list: {Ast.Exp}, i: integer): string?
   local e = list[i]
   if e == nil then
@@ -1436,8 +1423,8 @@ local function literal_at(list: {Ast.Exp}, i: integer): string?
   return contents
 end
 
---- Reports the `i`th of `args`, the name that a `require` is given, written `how` (`require` or `pcall`) and that is
---- no string literal: the build reads a module's dependencies from literal names alone.
+--- Reports the `i`th item of `args` when a `require` call (written as `how`, `require` or `pcall`) is given a name
+--- that is not a string literal. The build reads a module's dependencies from literal names alone.
 local function report_computed_require(args: {Ast.Exp}, i: integer, how: string)
   local e = args[i]
   if e == nil then
@@ -1456,11 +1443,11 @@ local function report_computed_require(args: {Ast.Exp}, i: integer, how: string)
       "require(\"cosmic.json\") }`, then `by_name[" .. text .. "]`")
 end
 
---- Records a call of `require` with one literal string, or of `pcall(require, "m")`, for the chunk's list. A
+--- Records a `require` call with one literal string, or `pcall(require, "m")`, in the chunk's list. A
 --- `pcall(require, "m")` probes a module that may be absent and is a dependency all the same: it is carried and keyed
---- as a `require("m")` is. A name that is no literal is an error ([`report_computed_require`]).
---- A local, a parameter or a loop variable named `require` is refused by the scope builder (`shadows`, [`lang.scopes`]), and
---- `local require = require` holds the global, so the name this reads as the global is the global.
+--- like `require("m")`. A name that is not a literal is an error ([`report_computed_require`]). A local, parameter or
+--- loop variable named `require` is refused by the scope builder (`shadows`, [`lang.scopes`]), and
+--- `local require = require` holds the global, so the name read here as the global is the global.
 local function note_require(call: Ast.Call)
   local callee, args = call.callee, call.args
   local at = 0
@@ -1490,13 +1477,13 @@ end
 
 local SUFFIX <const>: {string: boolean} = { ["."] = true, ["["] = true, [":"] = true, ["("] = true, ["{"] = true }
 
---- The expression `e`, which began at the token `first`, with the suffixes after it. `prefix` says whether it is one that
---- takes a suffix.
+--- Parses any suffixes after expression `e` (which began at token `first`). `prefix` is true if `e` can take a
+--- suffix.
 local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.Exp
   while true do
     local t = S.text
     if S.tables > 0 and (t == "{" or S.kind == "string") and begins_line(S.pos) then
-      -- The next item of a table, whose `,` is missing, and no argument.
+      -- The next item of a table (missing a `,`), not a call argument.
       break
     end
     if not prefix and (SUFFIX[t] == true or S.kind == "string") and (t ~= "(" or same_line(S.pos)) then
@@ -1569,9 +1556,9 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
       }
       e = { kind = "Call", id = 0, first = first, last = S.pos - 1, callee = e, args = { string_arg } }
     elseif t == "!" and S.kind == "op" and same_line(S.pos) then
-      -- `e!` is `must(e)`, read so by every stage after this one: the value where it is not nil (`false` too), or a
-      -- raise with the reason a `T | (nil, Failure)` call gave. The `must` is written nowhere, so its name holds no
-      -- token: an empty range before `e`.
+      -- `e!` is `must(e)`, read that way by every later stage: it yields the value if not nil (`false` too), or
+      -- raises with the reason a `T | (nil, Failure)` call gave. Because `must` is not written in the source, its
+      -- name holds no token (an empty range before `e`).
       advance()
       local callee: Ast.Name = { kind = "Name", id = 0, first = first, last = first - 1, text = "must" }
       e = { kind = "Call", id = 0, first = first, last = S.pos - 1, callee = callee, args = { e } }
@@ -1582,18 +1569,17 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
   return e
 end
 
---- A name, a parenthesized expression, or one of those with its suffixes:
---- `.name`, `[key]`, `:name(args)` and calls. A `(` that begins a line
---- is refused, and read as the call it is to Lua. Any other expression takes no suffix, as in
---- Lua; one that is followed by one is refused, and the suffix parsed on.
+--- Parses a name, a parenthesized expression, or either with suffixes (`.name`, `[key]`, `:name(args)` and calls). A
+--- `(` that begins a line is refused and read as the call it is in Lua. Any other expression takes no suffix, as in
+--- Lua; if followed by a suffix, the suffix is refused and still parsed.
 function Parse.prefix(): Ast.Exp
   local first = S.pos
   local e = parse_primary()
   return parse_suffixes(first, e, e.kind == "Name" or e.kind == "Paren" or e.kind == "Error")
 end
 
---- `e`, a prefix expression that began at `first`, with a trailing `is T`, or
---- any number of `as T`: the tree writes `e as any as T` as often as `e as T`.
+--- Parses a trailing `is T` or any number of `as T` casts after prefix expression `e` (which began at `first`). The
+--- tree writes `e as any as T` as often as `e as T`.
 local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
   if is_operator("is", 0) then
     advance()
@@ -1625,14 +1611,14 @@ end
 --- The names of the types every program has.
 local BUILTIN_TYPE <const>: {string: boolean} = { any = true, boolean = true, integer = true, number = true, string = true }
 
---- Whether `e`, read as an operand between `<` and `>`, can only be a type: a builtin one, or one in braces. Any other name may
---- be a value that is compared (`n < LIMIT > (2)`), which a repair would delete.
+--- Returns true if `e`, read as an operand between `<` and `>`, can only be a type: a builtin type or a type in
+--- braces. Any other name may be a compared value (`n < LIMIT > (2)`), which a repair would delete.
 local function names_a_type(e: Ast.Exp): boolean
   return e.kind == "Table" or (e.kind == "Name" and BUILTIN_TYPE[e.text] == true)
 end
 
---- The expression at the token, with operators of priority above `limit`. `seed` is a prefix expression already
---- read from the token `first`, which the expression goes on from.
+--- Parses the expression at the current token with operators of priority above `limit`. If `seed` is given, it is a
+--- prefix expression already read from `first`, and parsing continues from it.
 local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
   local first = if seed ~= nil then seed.first else S.pos end
   local depth = S.nesting
@@ -1658,7 +1644,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     end
   end
   while true do
-    -- `!=` is read as the `~=` its error says to write, so that it is one error and not a second at the `=`.
+    -- Reads `!=` as the `~=` its error says to write, so it reports one error instead of a second at `=`.
     local unequal = at_unequal()
     local entry = BINARY[if unequal then "~=" else S.text end]
     if entry == nil or entry.left <= limit then
@@ -1690,8 +1676,7 @@ end
 
 -- functions
 
---- The parameters up to the `)`: `name`, `name?`, `name: T`, `name?: T` and
---- `...: T`.
+--- Parses the parameters up to `)`: `name`, `name?`, `name: T`, `name?: T` and `...: T`.
 local function parse_params(): {Ast.Param}
   local list: mut {Ast.Param} = {}
   while S.text ~= ")" and S.kind ~= "$EOF$" do
@@ -1702,13 +1687,13 @@ local function parse_params(): {Ast.Param}
       local t = parse_annotation()
       list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), optional = false, variadic = true, type = t }
     elseif S.text == "?" then
-      -- The old form of an omittable parameter, its type alone: the name is what makes one omittable.
+      -- The old form of an omittable parameter, with its type alone: the name makes a parameter omittable.
       report("optional_type", first, "`? T` is not in the grammar: a parameter is made omittable by its name",
         "write `name?: T`, naming the parameter")
       advance()
       local t = parse_annotation()
       if S.text == "..." then
-        -- `? T...` is both old forms at once: the one finding says what to write, and the `...` is taken with it.
+        -- `? T...` combines both old forms: the one finding says what to write, so consume `...` with it.
         advance()
       end
       list[#list + 1] = { kind = "Param", id = 0, first = first, last = end_of(), optional = true, variadic = false, type = t }
@@ -1745,8 +1730,8 @@ local function parse_params(): {Ast.Param}
   return list
 end
 
---- A block that is the body of a function: `continue` and `break` in it
---- are the function's own, and a declaration file has none.
+--- Parses a function body: `continue` and `break` inside it belong to this function, and a declaration file has no
+--- function bodies.
 local function parse_body(open: integer, desc: string): Ast.Block
   if S.decl then
     report("body_in_declaration", open, "a declaration file has no function bodies",
@@ -1760,8 +1745,8 @@ local function parse_body(open: integer, desc: string): Ast.Block
   return body
 end
 
---- The rest of a function from its `(`: parameters, return list and body.
---- `open` is the token of the keyword that opened it.
+--- Parses the rest of a function from its `(`: parameters, return list and body. `open` is the token of the keyword
+--- that opened the function.
 function Parse.fn(open: integer, desc: string): Ast.Fn
   local first = S.pos
   local tables = S.tables
@@ -1784,8 +1769,8 @@ end
 
 -- declarations
 
---- Whether a field of this name is declared again, with each declaration's
---- type a function type only in a declaration file (the overloads).
+--- Records `name` in `seen` and returns true if it is a duplicate. A repeated name is allowed only in a declaration
+--- file when every declaration of it has a function type (overloads).
 local function is_duplicate(seen: mut {string: boolean}, name: string, t: Ast.Type): boolean
   local is_function = t.kind == "TypeFunction"
   local before = seen[name]
@@ -1925,7 +1910,7 @@ local CONTINUES_TYPE <const>: {string: boolean} = { ["."] = true, ["<"] = true, 
 
 local type Decl = Ast.Record | Ast.Interface | Ast.Class | Ast.Enum | Ast.TypeAlias | Ast.Import
 
---- Whether the current token names a field, which a `:` or a `?:` after it shows.
+--- Returns true if the current token names a field, shown by a following `:` or `?:`.
 local function names_a_field(): boolean
   local nxt = peek_text(1)
   return is_field_word() and (nxt == ":" or (nxt == "?" and peek_text(2) == ":"))
@@ -1937,10 +1922,9 @@ local STATEMENT_START <const>: {string: boolean} = {
   ["else"] = true, ["elseif"] = true,
 }
 
---- Whether the current token begins a statement where the body of the
---- declaration that began at `open` ended without its `end`: a keyword no
---- member begins with, at the head of a line, or a `function` with a dotted
---- name that is no deeper than the declaration.
+--- Returns true if the current token begins a statement after the declaration body opened at `open` ended without its
+--- `end`: either a keyword that no member begins with at the start of a line, or a `function` with a dotted name no
+--- deeper than the declaration.
 local function begins_statement(open: integer): boolean
   local t = S.text
   if not begins_line(S.pos) or names_a_field() then
@@ -1958,7 +1942,7 @@ local function begins_statement(open: integer): boolean
   return STATEMENT_START[t] == true
 end
 
---- One member of a `record`, `interface` or `class` body (`owner`).
+--- Parses one member of a `record`, `interface` or `class` body (`owner`).
 local function parse_member(owner: string, seen: mut {string: boolean}): Ast.Member
   local first = S.pos
   local t = S.text
@@ -1992,15 +1976,15 @@ local function parse_member(owner: string, seen: mut {string: boolean}): Ast.Mem
   return parse_field(first, seen)
 end
 
---- Whether the current token is a keyword written as a field, `end: T` or `if?: T`, in a declaration body: a word that
---- would close the body or begin a statement is a field where a `:` or `?` follows it on its line.
+--- Returns true if the current token is a keyword written as a field (such as `end: T` or `if?: T`) in a declaration
+--- body. A keyword that would otherwise close the body or begin a statement is a field if `:` or `?` follows it on
+--- the same line.
 local function keyword_field(): boolean
   return S.kind == "keyword" and (peek_text(1) == ":" or peek_text(1) == "?") and same_line(S.pos + 1)
 end
 
---- The members up to the `end` that closes the declaration opened at `open`,
---- or up to a statement that begins a line: a body that is not closed ends
---- there, as `desc` is reported not closed.
+--- Parses the members up to the `end` that closes the declaration opened at `open`, or up to a statement at the start
+--- of a line. An unclosed body stops there, and `desc` is reported as not closed.
 local function parse_members(owner: string, open: integer, desc: string): {Ast.Member}
   local members: mut {Ast.Member} = {}
   local seen: mut {string: boolean} = {}
@@ -2021,7 +2005,7 @@ local function parse_members(owner: string, open: integer, desc: string): {Ast.M
   return members
 end
 
---- The `is` of a declaration: one or, for an interface, several supertypes.
+--- Parses the `is` clause of a declaration: one supertype, or several for an interface.
 local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   local supers: mut {Ast.TypeName} = {}
   local array: Ast.Type? = nil
@@ -2035,7 +2019,7 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
     advance()
   end
   if owner == "record" and (S.text == "{" or S.text == "mut") then
-    -- The array part, `mut` where its elements are written, and after it the one interface the record implements.
+    -- The array part (`mut` if its elements can be written), followed by the one interface the record implements.
     local first = S.pos
     if S.text == "mut" then
       advance()
@@ -2067,7 +2051,7 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
       break
     end
   end
-  -- A `>>` the last of them used half of is reported here, not read as the first member.
+  -- Report a `>>` whose first half was used by the last supertype here, instead of reading it as the first member.
   settle()
   if S.text == "," then
     report("several_supers", S.pos, (if owner == "interface" then "an " else "a " end) .. owner .. " implements one interface")
@@ -2079,7 +2063,8 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   return supers, array
 end
 
---- The rest of `enum name: integer`, from the `:`: each member is `NAME = n`, `n` an integer literal or its negation.
+--- Parses the rest of `enum name: integer` starting from `:`. Each member is `NAME = n`, with `n` an integer literal
+--- or its negation.
 local function parse_integer_enum(first: integer, at: integer, scope: Ast.Scope?, name: Ast.Binding, desc: string): Decl
   advance()
   if S.text == "integer" and S.kind == "identifier" then
@@ -2124,9 +2109,8 @@ local function parse_integer_enum(first: integer, at: integer, scope: Ast.Scope?
   return { kind = "Enum", id = 0, first = first, last = S.pos - 1, scope = scope, name = name, numeric = true, values = values }
 end
 
---- The rest of a declaration of `word` (`record`, `interface`, `class` or
---- `enum`) called `name`, which began at the token `first` and whose word is
---- the token `at`.
+--- Parses the rest of a `word` (`record`, `interface`, `class` or `enum`) declaration named `name`, starting at token
+--- `first` with `word` at token `at`.
 local function parse_declaration_body(word: string, first: integer, at: integer, scope: Ast.Scope?,
                                       name: Ast.Binding): Decl
   local desc = "`" .. word .. " " .. name.name .. "`"
@@ -2222,11 +2206,10 @@ end
 
 local PLAIN_LOOP <const>: Loop = { repeat_loop = false, depth = 0, continue_at = 0, after = {}, after_at = 0 }
 
---- Notes the names that the statement at the token `at` declares at the
---- level of a `repeat` body after a `continue`: Lua cannot jump into the scope of
---- one, since the `until` is inside it.
+--- Records the names declared by the statement at token `at` at the level of a `repeat` body after a `continue`. Lua
+--- cannot jump into a local's scope because the `until` is inside it.
 local function declared(names: {string}, at: integer)
-  -- A name declared again is no longer the constant `local schema` read for it.
+  -- A redeclared name is not the constant that `local schema` recorded for it.
   local consts = S.consts[S.depth]
   if consts ~= nil then
     for _, n in ipairs(names) do
@@ -2261,19 +2244,19 @@ local function parse_local_binding(what: string): Ast.Binding
   return b
 end
 
---- What stands in the folded DDL of a `local schema` for the DDL of another schema, which the declarations put in:
---- a NUL, which no DDL holds ([`Sqlite.schema`] refuses one).
+--- Placeholder in the folded DDL of a `local schema` for another schema's DDL, filled in by declarations. Uses a NUL
+--- byte, which no DDL holds ([`Sqlite.schema`] refuses it).
 local SCHEMA_MARK <const> = "\0"
 
---- Whether `e` may name a schema: a name, or a field of a name (`module.Schema`).
+--- Returns true if `e` can name a schema: a plain name, or a field of a name (`module.Schema`).
 local function schema_reference(e: Ast.Exp): boolean
   return (e.kind == "Name") or ((e.kind == "Field") and (e.object.kind == "Name"))
 end
 
---- The text of `e` where it is constant: a string literal, a `<const>` local of the block being parsed given
---- constant text, and a `..` or a parenthesis of them. Nil otherwise, and for a local of a block around, which the
---- parser does not tell apart from a parameter or a loop variable that shadows it. With `marks`, a schema's `ddl`
---- is the mark that stands for it.
+--- Returns the text of `e` if it is constant: a string literal, a `<const>` local of the current block given constant
+--- text, or `..` and parentheses combining them. Returns nil otherwise, including for a local from an enclosing
+--- block, which the parser cannot tell apart from a shadowing parameter or loop variable. When `marks` is true, a
+--- schema's `ddl` returns `SCHEMA_MARK`.
 local function constant_text(e: Ast.Exp, marks: boolean): string?
   if (e.kind == "String") then
     -- A NUL would read as the mark of a schema's `ddl`; no DDL holds one.
@@ -2295,8 +2278,8 @@ local function constant_text(e: Ast.Exp, marks: boolean): string?
   return nil
 end
 
---- `local schema Name [[DDL]]`: a class of the handles that hold the tables of the DDL, and the
---- value `{ ddl = DDL }`, a [`Sqlite.Schema`] of [`cosmic.sqlite`] that the first open of it reads.
+--- Parses `local schema Name [[DDL]]`: a class for handles holding the DDL's tables, and the value `{ ddl = DDL }`, a
+--- [`Sqlite.Schema`] of [`cosmic.sqlite`] read on its first open.
 local function parse_schema(first: integer): Ast.Class
   advance()
   local name = binding("a schema")
@@ -2330,10 +2313,10 @@ local function parse_schema(first: integer): Ast.Class
   return node
 end
 
---- The names after the first type of a `local` that types each name where it stands (`local a: A, b: B`), as a parameter
---- list does: read into `bindings`, whose types begin at the token `from` and are `types` so far, and reported once. The fix
---- is the form to write, or the general one where a name has no type or a type has an error: more than `errors` are
---- reported by then. Gives the types of them all.
+--- Parses the remaining names of a `local` that types each name inline (`local a: A, b: B`), like a parameter list.
+--- Appends them to `bindings` (whose types begin at token `from` and start with `types`), reports the error once, and
+--- returns all types. The suggested fix shows the rewritten declaration, or a general form if a name lacks a type or
+--- a type produced an error (more than `errors` reported).
 local function parse_typed_names(first: integer, from: integer, bindings: mut {Ast.Binding}, types: {Ast.Type},
                                  errors: integer): {Ast.Type}
   local comma = S.pos
@@ -2358,7 +2341,7 @@ local function parse_typed_names(first: integer, from: integer, bindings: mut {A
       written[#written + 1] = source_text(at, S.pos - 1, 0)
     end
   end
-  -- A type after a function's would read as one more result of it.
+  -- A type after a function type would read as another return value of that function.
   local joined = table.concat(written, ", ")
   local ambiguous = table.concat(written, ", ", 1, #written - 1):find("function", 1, true) ~= nil
   local word = S.texts[first] or "local"
@@ -2444,7 +2427,7 @@ local function parse_local(): Ast.Stat
   declared(names, first)
   local consts = S.consts[S.depth]
   if consts ~= nil then
-    -- A local that a `local schema` of its block may read: one `<const>` given constant text.
+    -- Record a local that a `local schema` in this block may read: a single `<const>` given constant text.
     local only, given = bindings[1], values[1]
     if #bindings == 1 and #values == 1 and only ~= nil and only.attr == "const" and given ~= nil then
       local text = constant_text(given, false)
@@ -2456,7 +2439,7 @@ local function parse_local(): Ast.Stat
   return { kind = "Local", id = 0, first = first, last = S.pos - 1, scope = scope, bindings = bindings, types = types, values = values }
 end
 
---- `function R.m(...)`; the colon form, a global and a longer path are refused.
+--- Parses `function R.m(...)`; refuses the colon form, a global and a longer path.
 local function parse_function_statement(): Ast.Stat
   local first = S.pos
   advance()
@@ -2530,8 +2513,8 @@ local function parse_while(): Ast.Stat
   return { kind = "While", id = 0, first = first, last = S.pos - 1, cond = cond, body = body }
 end
 
---- The names a function binds itself: its parameters and the locals and loop
---- variables of its body, not those of a function inside it.
+--- Returns the names `fn` binds itself: its parameters, locals and loop variables, excluding those of nested
+--- functions.
 local function binds(fn: Ast.Fn): {string: boolean}
   local names: mut {string: boolean} = {}
   for _, p in ipairs(fn.params) do
@@ -2559,8 +2542,8 @@ local function binds(fn: Ast.Fn): {string: boolean}
   return names
 end
 
---- The first use in `tree` of a name in `names`, or nil. A function inside
---- that binds the name itself, as a parameter or a local, reads its own.
+--- Returns the first use in `tree` of a name in `names`, or nil. A nested function that binds the name as a parameter
+--- or local shadows it.
 local function find_read(tree: Ast.Node, names: {string: boolean}): Ast.Name?
   local found: mut {Ast.Name} = {}
   local stack: mut {Ast.Node} = { tree }
@@ -2736,14 +2719,14 @@ local function parse_goto(): Ast.Stat
   return skip_junk(first, false)
 end
 
---- Whether an operator goes on from the expression just read.
+--- Returns true if an operator continues the expression just read.
 local function goes_on(): boolean
   return BINARY[S.text] ~= nil or at_unequal() or is_operator("is", 0) or is_operator("as", 0)
 end
 
---- The `return` that the last expression of the chunk is, if `e`, read from the token `first`, goes on to the end of
---- the chunk: its value is the chunk's, as `return e` would give. Only the main chunk's last statement is one;
---- `nil` for any other expression, which is no statement.
+--- Returns a `return` statement for the chunk's last expression if `e`, read from token `first`, reaches the end of
+--- the chunk. Its value is the chunk's value, as `return e` would give. This applies only to the main chunk's last
+--- statement. Returns `nil` for any other expression, which is not a statement.
 local function final_value(first: integer, e: Ast.Exp): Ast.Stat?
   if S.depth ~= 1 or S.decl then
     return nil
@@ -2764,8 +2747,8 @@ local COMPOUND <const>: {string: boolean} = {
   ["|"] = true, ["&"] = true, ["<<"] = true, [">>"] = true,
 }
 
---- `target += value`, which Lua does not have: refused with the assignment to write, and read on as that assignment, at
---- the operator.
+--- Parses `target += value` starting at the operator. Refuses it with a fix showing the equivalent assignment, and
+--- returns it as an assignment.
 local function compound_assignment(first: integer, target: Ast.Exp): Ast.Stat
   local op = S.text
   local at = S.pos
@@ -2787,7 +2770,7 @@ local function compound_assignment(first: integer, target: Ast.Exp): Ast.Stat
   return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = { target }, values = values }
 end
 
---- A call, or an assignment, which begins with a name or a parenthesis.
+--- Parses a call or an assignment, which begins with a name or a parenthesis.
 local function parse_expression_statement(): Ast.Stat
   local first = S.pos
   local e = Parse.prefix()
@@ -2808,12 +2791,12 @@ local function parse_expression_statement(): Ast.Stat
     return { kind = "Assign", id = 0, first = first, last = S.pos - 1, targets = targets, values = values }
   end
   if (e.kind == "Call" or e.kind == "MethodCall") and S.depth == 1 and not S.decl and goes_on() then
-    -- A call that an operator goes on from is an expression, so it may be the chunk's last.
+    -- A call followed by an operator is an expression, so it may be the chunk's last.
     local final = final_value(first, e)
     if final ~= nil then
       return final
     end
-    -- Not the last: the operator and its right side are read, so the whole is an expression that is no statement.
+    -- Not the last expression: the operator and its right side are read, so the whole expression is not a statement.
     report("not_a_statement", first, "`" .. quoted_text(first, S.pos - 1) .. "` is not a statement: a statement is a call or an assignment",
       "call it, assign it (`local x = ...`), or delete it; a comparison alone does nothing")
     return skip_junk(first, false)
@@ -2846,7 +2829,7 @@ local DECLARATIONS <const>: {string: boolean} = {
   Record = true, Interface = true, Class = true, Enum = true, Alias = true, Import = true, Do = true, Error = true,
 }
 
---- Whether `stat` is a `local x = require("m")`.
+--- Returns true if `stat` is `local x = require("m")`.
 local function is_require_local(stat: Ast.Local): boolean
   local value = stat.values[1]
   if #stat.bindings ~= 1 or #stat.values ~= 1 or #stat.types > 0 or value == nil or not ((value.kind == "Call")) then
@@ -2856,10 +2839,9 @@ local function is_require_local(stat: Ast.Local): boolean
   return (callee.kind == "Name") and callee.text == "require" and #value.args == 1 and literal ~= nil and (literal.kind == "String")
 end
 
---- What a declaration file does not hold in `stat`, which is at the top level
---- of the chunk if `top`, or "" where it holds it: the types, `local x =
---- require("m")`, the `global` declarations, `do` blocks of those and one
---- `return Name`.
+--- Returns why `stat` is not allowed in a declaration file, or "" if it is allowed. `top` is true when `stat` is at
+--- the top level of the chunk. A declaration file allows type declarations, `local x = require("m")`, `global`
+--- declarations, `do` blocks of those and one `return Name`.
 local function declaration_problem(stat: Ast.Stat, top: boolean): string
   if DECLARATIONS[stat.kind] == true then
     return ""
@@ -2881,15 +2863,15 @@ end
 local LITERAL_KIND <const>: {string: boolean} = { string = true, integer = true, number = true }
 local LITERAL_TEXT <const>: {string: boolean} = { ["nil"] = true, ["true"] = true, ["false"] = true, ["{"] = true, ["..."] = true }
 
---- Whether the `continue` at the current token is used as a name: it is assigned to, indexed or called.
+--- Returns true if `continue` at the current token is used as a name: assigned to, indexed or called.
 local function named_as_a_variable(): boolean
   local nxt = peek_text(1)
   return S.text == "continue" and (nxt == "=" or nxt == "," or nxt == "." or nxt == ":" or nxt == "[" or
     (nxt == "(" and S.ys[S.pos + 1] == S.ys[S.pos]))
 end
 
---- Whether the current token begins `match v do | ...`, a statement of an older grammar: a `|` begins no statement, so no
---- program that uses `match` as a name has a `do` with one after it there.
+--- Returns true if the current token begins `match v do | ...`, a statement from an older grammar. No statement
+--- begins with `|`, so a program using `match` as a name cannot have `do` followed by `|`.
 local function at_match(): boolean
   if S.text ~= "match" then
     return false
@@ -2909,8 +2891,8 @@ local function at_match(): boolean
   return false
 end
 
---- Refuses the `match` at the current token, and skips it: to the `end` that begins a line at its column, or to the end of
---- the source where none does.
+--- Refuses the `match` at the current token and skips to the `end` that begins a line at its column, or to the end of
+--- the source if none does.
 local function refuse_match(): Ast.Stat
   local first = S.pos
   report("match_statement", first, "`match` is not in the grammar")
@@ -2964,9 +2946,8 @@ function Parse.statement(): Ast.Stat
   return stat
 end
 
---- The statements of a block up to a token that ends it. `mode` is 0 for a
---- block that `end`, `else`, `elseif` or `until` ends, and 2 for the chunk, which only the end of
---- the file ends.
+--- Parses the statements of a block up to a terminating token. `mode` is 0 for a block ended by `end`, `else`,
+--- `elseif` or `until`, and 2 for the chunk, which ends only at end of file.
 function Parse.block(mode: integer): Ast.Block
   local first = S.pos
   local stats: mut {Ast.Stat} = {}
@@ -2983,13 +2964,12 @@ function Parse.block(mode: integer): Ast.Block
   S.consts[S.depth] = {}
   local returned = 0
   while true do
-    -- A statement may end in a `;`, as in Lua: it is no statement, and `cosmic fix` deletes it.
+    -- A statement may end in `;`, as in Lua: it is not a statement, and `cosmic fix` deletes it.
     while S.kind == ";" do
       advance()
     end
     if S.muted and S.depth == 1 then
-      -- What is left of the construct that was too deep is skipped, and the
-      -- statements after it are reported again.
+      -- Skip the rest of the construct that was too deep, then report errors again from the next statement on.
       S.muted = false
       local at = S.pos
       while S.kind ~= "$EOF$" and (SYNC[S.text] ~= true or CLOSES[S.text] == true) do
@@ -3036,14 +3016,15 @@ for word, production in pairs({
   STATEMENT[word] = production
 end
 
---- How many more times the bytes of `text` open a square bracket than close one.
+--- Returns the number of opening square brackets minus closing square brackets in `text`.
 local function open_brackets(text: string): integer
   local _, opened = text:gsub("%[", "")
   local _, closed = text:gsub("%]", "")
   return opened - closed
 end
 
---- The `=` signs of the long bracket that the `]` token `i` begins to close (`]]` or `]=]`), or nil where it begins none.
+--- Returns the `=` signs of the long closing bracket that the `]` token at `i` begins (`]]` or `]=]`), or nil if it
+--- does not begin one.
 local function closes_long(tokens: Lexer.Tokens, i: integer): string?
   local signs = 0
   for j = i + 1, Lexer.count(tokens) - 1 do
@@ -3057,7 +3038,7 @@ local function closes_long(tokens: Lexer.Tokens, i: integer): string?
   return nil
 end
 
---- The shortest `=` signs of a long bracket, longer than `equals`, whose closing bracket `text` does not hold.
+--- Returns the shortest string of `=` signs longer than `equals` whose closing bracket does not appear in `text`.
 local function longer_than(equals: string, text: string): string
   local more = equals .. "="
   while text:find("]" .. more .. "]", 1, true) ~= nil do
@@ -3066,20 +3047,19 @@ local function longer_than(equals: string, text: string): string
   return more
 end
 
---- The error of a long string that ended at a closing bracket within the text it was to hold, where `errors`, those of
---- the text `tokens` are of, in source order, come after one: what follows the string is then read as code, and each
---- error in it says nothing of the cause. Such a string holds an opening bracket that it does not close, and a closing
---- bracket like its own, which closes nothing after the string, stands after it, past the first of those errors. Nil where
---- there is none.
+--- Returns an error if a long string ended early at a closing bracket inside its intended text, or nil if none did.
+--- `errors` are the parse errors of `tokens` in source order. When a long string ends early, what follows it is read
+--- as code and each error in it says nothing of the cause. Such a string contains an unclosed opening bracket, and a
+--- matching closing bracket that closes nothing appears after the string, past the first of those errors.
 local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.Error}): Parser.Error?
   local latest = errors[#errors]
   if latest == nil then return nil end
-  -- The strings that may have ended early and have met no bracket that was to end them, by their `=` signs, and the `[`
-  -- tokens that are open. Each string and each `[` is put in and taken out once, so the time grows with the text alone.
+  -- Strings that may have ended early and have not met a closing bracket, grouped by their `=` signs, and open `[`
+  -- tokens. Each string and each `[` is added and removed once, so the time grows with the text alone.
   local waiting: mut {string: mut {integer}} = {}
   local open: mut {integer} = {}
   local first, stray = 0, 0
-  -- Where the last error up to the token is, and the number of the next.
+  -- Offset of the last error up to the current token, and index of the next error.
   local told, next_error = 0, 1
   for i, kind in ipairs(tokens.kind) do
     local token = tokens.text[i] or ""
@@ -3127,8 +3107,9 @@ local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.E
   }
 end
 
---- The error of a long string whose text was to end with a `]` of its own, as a pattern's `[[a[^/]]]` does: it ends at the
---- first `]]`, and the last `]` is read as code, where `errors` hold an error. Nil where there is none.
+--- Returns an error for a long string intended to end with a `]` of its own, such as the pattern `[[a[^/]]]`. The
+--- string ends at the first `]]`, and the last `]` is read as code at a position where `errors` has an error. Returns
+--- nil if there is no such string.
 local function ended_one_early(tokens: Lexer.Tokens, name: string, errors: {Parser.Error}): Parser.Error?
   local wrong: mut {integer: boolean} = {}
   for _, e in ipairs(errors) do
@@ -3211,8 +3192,8 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     local node = S.require_nodes[i]
     if node ~= nil then req.node = base_of(node).id end
   end
-  -- A call that error recovery left out of the tree has no id: its
-  -- require is of no node, so it is not one of the chunk's.
+  -- A call that error recovery left out of the tree has no node id, so its require belongs to no node and is not part
+  -- of the chunk.
   for i = #S.requires, 1, -1 do
     local req = S.requires[i]
     if req ~= nil and req.node == 0 then table.remove(S.requires, i) end
@@ -3225,8 +3206,8 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
       repair = if S.unequal[e.offset] == e.offset + 1 then { offset = e.offset, length = 1, text = "~" } else nil end,
     }
   end
-  -- A statement after a `return` that begins a line the open construct ended at is that
-  -- construct's missing `end`, which is the error.
+  -- When a statement after a `return` begins at the line where an open construct ended, the missing `end` is the real
+  -- error.
   local unclosed: mut {integer: boolean} = {}
   for _, e in ipairs(errors) do
     if e.code == "unclosed" then
@@ -3254,7 +3235,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     for _, e in ipairs(errors) do
       if e.offset < early.offset then before[#before + 1] = e end
     end
-    -- The statement that holds the string, cut short with it, is told at its first token.
+    -- The statement holding the string is cut short with it and reported at its first token.
     local last = before[#before]
     if last ~= nil and (last.code == "bad_target" or last.code == "not_a_statement") then
       before[#before] = nil

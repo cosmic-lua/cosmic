@@ -1,5 +1,5 @@
---- What the `return`s of a function give, taken together: told at its end, with one return list that takes them all, in
---- place of a list for each `return`, which the next one would not fit.
+--- Collects what a function's `return` statements give and reports them together at the end of the function. Produces
+--- one return list that fits them all, instead of a separate list for each `return` that the next one would not fit.
 
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
@@ -76,8 +76,8 @@ function Returned.fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolean
   return true
 end
 
---- Whether the call `node` is of a function of this module that returns values and declares no return list, whose type
---- `f` so answers nothing: what the call answers is not known.
+--- Whether the call `node` invokes a function in this module that returns values without declaring a return list. Its
+--- type `f` therefore returns nothing, so what the call returns is not known.
 function Returned.unlisted(ctx: Ctx, node: Ast.Node, f: Types.Fn): boolean
   local only = f.rets[1]
   if #f.rets ~= 1 or only == nil or #only.items > 0 or only.tail ~= nil then return false end
@@ -125,14 +125,16 @@ local function head(alt: Alt): string
   return if tag == "nil" or tag == "true" or tag == "false" then tag else "value" end
 end
 
---- Whether `a` and `b` have as many values and first values that say the same.
+--- Whether `a` and `b` have the same number of values and first values that say the same.
 local function one_head(a: Alt, b: Alt): boolean
   return #a.items == #b.items and head(a) == head(b)
 end
 
---- Whether `t` is or holds a type that no return list can write: that of a table literal with no declared record, of a
---- module, one declared in a function's body (its module has an `@`), or a function that returns several values, which
---- would take the items after it.
+--- Whether `t` is or holds a type that no return list can write:
+--- - a table literal with no declared record
+--- - a module
+--- - a type declared in a function's body (its module has an `@`)
+--- - a function that returns several values, which would take the items after it
 local function unwritable(t: Type): boolean
   if t.tag == "named" then
     if t.value or Types.shape_record(t.decl) or Types.inferred_record(t.decl) or t.decl.module:find("@", 1, true) ~= nil then
@@ -148,7 +150,8 @@ local function unwritable(t: Type): boolean
   return false
 end
 
---- `a` and `b` as one type. Of a declared record and a table literal beside it, the record: the literal is one of it.
+--- Combines `a` and `b` into one type. Between a declared record and a table literal, returns the record, since the
+--- literal is a value of that record.
 local function either(ctx: Ctx, a: Type, b: Type): Type
   local store = ctx.store
   if a == b then return a end
@@ -160,7 +163,7 @@ local function either(ctx: Ctx, a: Type, b: Type): Type
   return store:union({ a, b })
 end
 
---- `a` and `b`, which have as many values, as one list: the union of the two at each position.
+--- Combines `a` and `b` (which have the same number of values) into one list, taking the union at each position.
 local function joined(ctx: Ctx, a: Alt, b: Alt): Alt
   local items: mut {Type} = {}
   for i, t in ipairs(a.items) do
@@ -172,14 +175,14 @@ local function joined(ctx: Ctx, a: Alt, b: Alt): Alt
     ctx.store:union({ tail, more }) end }
 end
 
---- Whether `a` and `b` are one list of a value that may be nil: `(T)` and `(nil)`, a `T?`, and with `plain`
---- ([`reasoned`]) `(T, string)` and `(nil, string)`, a `T?, string`.
+--- Whether `a` and `b` merge into one list whose first value may be nil. Matches `(T)` and `(nil)` as `T?`, and with
+--- `plain` ([`reasoned`]) matches `(T, string)` and `(nil, string)` as `T?, string`.
 local function one_but_first(a: Alt, b: Alt, plain: boolean): boolean
   if #a.items ~= #b.items or a.tail ~= nil or b.tail ~= nil then return false end
   return #a.items == 1 or (plain and #a.items == 2 and a.items[2] == b.items[2] and (head(a) == "nil" or head(b) == "nil"))
 end
 
---- `lists` with those that `same` says are one joined.
+--- Returns `lists` with every pair that `same` matches joined into one.
 local function gathered(ctx: Ctx, lists: {Alt}, same: function(a: Alt, b: Alt): boolean): {Alt}
   local out: mut {Alt} = {}
   for _, alt in ipairs(lists) do
@@ -213,8 +216,8 @@ local function reasoned(returned: {Context.Returning}): boolean
   return true
 end
 
---- Whether `lists` are a return list that a program may declare and return by: a test tells each two apart, and a first
---- value that may be nil or false stands alone, or with `plain` ([`reasoned`]) before a reason.
+--- Whether a program can declare and return `lists`. A test must tell each pair apart. A first value that may be nil
+--- or false must stand alone, or stand before a reason when `plain` is true ([`reasoned`]).
 local function declarable(lists: {Alt}, plain: boolean): boolean
   for i, a in ipairs(lists) do
     local first = a.items[1]
@@ -229,8 +232,8 @@ local function declarable(lists: {Alt}, plain: boolean): boolean
   return true
 end
 
---- The return list that takes each list of `given`, or takes it once a first value that may be nil is tested; or nil
---- where none does.
+--- Returns a return list that fits every list in `given`, directly or after testing a first value that may be nil.
+--- Returns nil if none fits.
 local function united(ctx: Ctx, given: {Alt}, plain: boolean): {Alt}?
   local merged = gathered(ctx, gathered(ctx, given, one_head), function(a: Alt, b: Alt): boolean
     return one_but_first(a, b, plain)
@@ -287,8 +290,10 @@ local record Offer
   text?: string
   --- Whether every type is known and no list takes them all.
   torn: boolean
-  --- The lines of the `return`s that do not fit the list as they are: those of a first value that may be nil, which a test
-  --- must show not nil, those that begin with `nil` and give another number of values, and those that give none.
+  --- The lines of `return`s that do not fit the list as written:
+  --- - `tested`: first value may be nil and needs a test to show it is not nil
+  --- - `short`: begins with `nil` and gives another number of values
+  --- - `bare`: gives no values
   tested: {string}
   short: {string}
   bare: {string}
@@ -357,8 +362,8 @@ local function offered(ctx: Ctx, frame: Frame): Offer
     torn = false, tested = tested, short = short, bare = bare, foreign = foreign }
 end
 
---- Reports the values that the function of `frame` returns with no return list, once, at its first `return` of one.
---- `ends` says that control reaches its end too.
+--- Reports the values that the function of `frame` returns with no return list, once, at the first `return` with a
+--- value. `ends` is true when control also reaches the function's end.
 local function unlisted(ctx: Ctx, frame: Frame, ends: boolean)
   local first: Context.Returning? = nil
   local more: mut {string} = {}
@@ -406,9 +411,9 @@ local function unlisted(ctx: Ctx, frame: Frame, ends: boolean)
       (if #more > 0 then ", as " .. (if #more == 1 then "does " else "do " end) .. on_lines(more) else "" end), fix)
 end
 
---- Reports what waited for the end of the function of `frame`: the values it returns with no return list, and each
---- `return` of another number of values than its list has, with the list that all its `return`s fit as they are. `ends`
---- says that control reaches its end.
+--- Reports checks deferred to the end of the function of `frame`: values returned with no return list, and each
+--- `return` whose value count differs from its return list. Mismatched `return`s include the list that all the
+--- `return`s fit as they are. `ends` is true when control reaches the function's end.
 function Returned.report(ctx: Ctx, frame: Frame, ends: boolean)
   if frame.unsure then unlisted(ctx, frame, ends) end
   if #frame.miscounted == 0 then return end

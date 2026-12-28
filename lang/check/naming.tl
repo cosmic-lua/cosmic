@@ -1,4 +1,4 @@
---- How an error of the checker ([`lang.check`]) names what it shows, and the report that tells it ([`Naming.report`]).
+--- Formats names for checker errors ([`lang.check`]) and reports them ([`Naming.report`]).
 
 local Ast = require("lang.ast")
 local Codes = require("lang.check_codes")
@@ -31,8 +31,8 @@ end
 
 Naming.GLOBALS = "lang.stdlib"
 
---- The names the lowering of `module` kept for the type parameters of the generic functions it declares, by the id of
---- each one's type: a copy, which the check adds the functions in bodies to.
+--- Returns a copy of the type-parameter names kept by lowering for the generic functions declared in `module`, keyed
+--- by each function type's id. The checker adds functions from bodies to this copy.
 function Naming.declared(program: Declarations.Program, module: string): mut {integer: {string}}
   local out: mut {integer: {string}} = {}
   local info = program.modules[module]
@@ -62,9 +62,9 @@ function Naming.free_of(binders: {{string}}, names: {string}): boolean
   return true
 end
 
---- The statement a fix puts in `if <name> == nil then ... end`, written for the place it is in: a function that may
---- return `nil, string` returns that, one that may return nothing or nil returns, and the module's own chunk or a function
---- whose results take no nil raises.
+--- Returns the statement a fix puts in `if <name> == nil then ... end` for the current scope. A function that may
+--- return `nil, string` returns nil and an error string. A function that may return nothing or nil returns. The
+--- module's chunk, or a function whose results cannot be nil, raises.
 function Naming.on_nil(ctx: Ctx, name: string): string
   local missing = string.format("%q", name .. " is missing")
   local frame = ctx.frames[#ctx.frames]
@@ -90,10 +90,9 @@ function Naming.on_nil(ctx: Ctx, name: string): string
   return "error(" .. missing .. ")"
 end
 
---- The rewrite of a read of `node`, which may be nil, where Lua raises for nil (an operand of arithmetic, an
---- ordering, `..` or `#`, or what is indexed or called a method of): `node!`, which raises there as well, with the
---- name of the value. Nil where `node` is no expression `!` follows (a cast), or ends in a token none follows (a
---- string or a table given to a call).
+--- Returns the `node!` rewrite for a possibly nil `node` used where Lua raises on nil (arithmetic, ordering, `..`,
+--- `#`, indexing, or a method call). `node!` raises there too, naming the value. Returns nil if `!` cannot follow
+--- `node` (a cast) or its last token (a string or table given to a call).
 function Naming.must(ctx: Ctx, node: Ast.Node): Codes.Rewrite?
   -- `!` follows an expression of a name, a call, an index or parentheses; not a cast, which ends in a type.
   local of = node.kind
@@ -105,8 +104,8 @@ function Naming.must(ctx: Ctx, node: Ast.Node): Codes.Rewrite?
   return nil
 end
 
---- The fix that requires the module of `decl` where it is used, or nil when `decl` is this module's own or declared
---- in a block (its module has an `@`), which no require reaches.
+--- Returns a fix that requires the module of `decl` where it is used. Returns nil if `decl` belongs to this module or
+--- is declared in a block (its module name contains `@`), which require cannot reach.
 function Naming.require_fix(ctx: Ctx, decl: Types.Decl): string?
   if decl.module == ctx.input.module or decl.module:find("@", 1, true) ~= nil then
     return nil
@@ -114,9 +113,9 @@ function Naming.require_fix(ctx: Ctx, decl: Types.Decl): string?
   return "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`)"
 end
 
---- Reports `code` on the tokens of `node`. A value that may be nil because an assignment dropped what a test had
---- shown is told that (`narrowing_dropped`), with the assignment as the second place. `rewrite` is the one rewrite of
---- `node` that puts it right ([`Codes.Rewrite`]), where there is one.
+--- Reports `code` on the tokens of `node`. When a value may be nil because an assignment dropped a prior narrowing,
+--- reports `narrowing_dropped` with the assignment as the second place. `rewrite`, if given, is the rewrite of `node`
+--- that fixes the error ([`Codes.Rewrite`]).
 function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: string, shown?: {string},
                        other?: Scopes.Place, rewrite?: Codes.Rewrite, cause?: string)
   if ctx.quiet > 0 then
@@ -148,8 +147,9 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
   })
 end
 
---- Names for the values of a call returning `alts`, as a fix spells them: two at least, as many as the longest list has;
---- `ok` for a first value of `true` or `false`, `v` otherwise, then `why` for a second and `v3`, `v4`, ... for the rest.
+--- Returns the variable names a fix uses for a call returning `alts`: at least two, and as many as the longest list.
+--- The first name is `ok` if the first value can be `true` or `false`, and `v` otherwise. The second is `why`, and
+--- the rest are `v3`, `v4`, ...
 function Naming.names_of(alts: {Alt}): {string}
   local width, tagged = 2, false
   for _, alt in ipairs(alts) do
@@ -176,8 +176,8 @@ function Naming.bound(alts: {Alt}, discard?: boolean): string
   return if discard == true then ("_, "):rep(#names - 1) .. "_" else table.concat(names, ", ") end
 end
 
---- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole. Where
---- the callee is too long too, the text cut short.
+--- Formats the call `node` for a fix message: its full text, or its callee with `(...)` if the text is too long. If
+--- the callee is also too long, returns the truncated text.
 function Naming.call(ctx: Ctx, node: Ast.Node): string
   local text = text_of(ctx, node)
   if text:sub(-3) == "..." then
@@ -195,8 +195,9 @@ function Naming.call(ctx: Ctx, node: Ast.Node): string
   return text
 end
 
---- Where the call `call` reads or decodes JSON (`Json.decode(text)`), what to take instead of its value: that is a [`Json.Value`],
---- which may be false, so no `!` takes it. Empty for any other call.
+--- Returns a hint when `call` reads or decodes JSON (`Json.decode(text)`), suggesting an alternative to its result.
+--- That result is a [`Json.Value`], which may be false, so `!` does not accept it. Returns an empty string for any
+--- other call.
 function Naming.json_hint(call: string): string
   if call:find("^Json%.decode%(") == nil and call:find("^Json%.get%(") == nil and call:find("^JsonFile%.read%(") == nil then
     return ""
@@ -217,13 +218,15 @@ function Naming.language(module: string): boolean
   return LANGUAGE[module:match("^[^@]*") or module] == true
 end
 
---- Whether the program being checked cannot edit what `module` declares: the language's own modules, and cosmic's to any
---- module outside it. A fix does not tell such a program to declare a member or a parameter there.
+--- Returns whether the module being checked cannot edit what `module` declares. This is true for the language's own
+--- modules, and for cosmic's modules when checked from outside cosmic. Fixes do not suggest declaring a member or
+--- parameter in such a module.
 function Naming.fixed(ctx: Ctx, module: string): boolean
   return Naming.language(module) or (LibraryNames.has(module) and not LibraryNames.has(ctx.input.module))
 end
 
---- Notes that the library `module` wants the literal `e`, for the errors its items file ([`Context.Ctx`]'s `given_by`).
+--- Records that the library `module` expects the literal `e`, for errors reported on its items ([`Context.Ctx`]'s
+--- `given_by`).
 function Naming.wants(ctx: Ctx, module: string, e: Ast.Exp)
   local at = peel(e)
   if at.kind == "Table" and Naming.fixed(ctx, module) then ctx.given_by[at.id] = module end
@@ -245,8 +248,8 @@ local function member_type(ctx: Ctx, owner: Type, name: string): Type?
   return if member ~= nil then put_in(ctx, held, member.type) else nil end
 end
 
---- The type of the first value that the function `f` answers where it succeeds. Nil where `f` is generic, or answers values
---- of several types.
+--- Returns the type of the first value `f` returns when it succeeds, or nil if `f` is generic or returns values of
+--- different types.
 local function answered_type(f: Type?): Type?
   if f == nil or f.tag ~= "fn" or #f.tparams > 0 then return nil end
   local found: Type? = nil
@@ -260,9 +263,9 @@ local function answered_type(f: Type?): Type?
   return found
 end
 
---- The type that `e` was declared with, where it is a local, a field of a record or a class, an element of a collection or
---- the first value of a call reached from one, whatever a test says of it at this place. Nil for any other expression, and
---- for a call of a generic or an overloaded function.
+--- Returns the declared type of `e`, ignoring any flow narrowing at this point. Applies to a local, a record or class
+--- field, a collection element, or the first return value of a call reached from one of these. Returns nil for any
+--- other expression, or for a call to a generic or overloaded function.
 local function declared_type(ctx: Ctx, e: Ast.Node): Type?
   local at = peel(e)
   if at.kind == "Name" then
@@ -288,8 +291,8 @@ local function declared_type(ctx: Ctx, e: Ast.Node): Type?
   return if owner.tag == "array" then owner.element elseif owner.tag == "map" then owner.value else nil end
 end
 
---- The declarations that write the field `name` of `decl`, each with the type it gives it, added to `out`: `decl` itself where
---- it does, and the interfaces it lists, which a field declared again must agree with.
+--- Adds to `out` each declaration that declares field `name` of `decl`, mapped to the type it gives that field.
+--- Includes `decl` itself if it declares `name`, and any listed interfaces, which a redeclared field must match.
 local function add_writers(decl: Decl, name: string, out: mut {Decl: Type}, order: mut {Decl})
   local body = decl.body
   if body == nil or out[decl] ~= nil then return end
@@ -304,10 +307,10 @@ local function add_writers(decl: Decl, name: string, out: mut {Decl: Type}, orde
   end
 end
 
---- The fix of a write to the view `node`, or of its use where a `mut` collection is wanted: to declare it as `made`
---- (`mut {T}`). For a field it is the whole declaration of the field, in each type that writes it, since a `mut` before the
---- name of a field (`mut items: {T}`) lets the field be assigned and leaves the collection a view. `sparse` says that `made`
---- is a map in place of the array the field holds, since the write may leave a hole.
+--- Returns a fix for writing to the view `node`, or passing it where a `mut` collection is expected, suggesting
+--- `made` (`mut {T}`). For a field, the fix gives the full field declaration in each type that declares it. A `mut`
+--- before the field name (`mut items: {T}`) makes the field assignable while leaving the collection a view. When
+--- `sparse` is true, `made` is a map instead of the array the field holds because the write may leave a hole.
 function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string, sparse?: boolean): string
   local at = peel(node)
   local note = if sparse == true then " (a map: this write may leave a hole in an array)" else "" end
@@ -349,8 +352,8 @@ function Naming.declare_mut(ctx: Ctx, node: Ast.Node, made: string, sparse?: boo
   return "declare the field `" .. field .. made .. (if written ~= member.type then "?" else "" end) .. "`" .. note .. places
 end
 
---- The module of the first of the union's `members` whose declaration the program cannot edit, or nil. A text has the
---- functions of the library `string`.
+--- Returns the module of the first union member in `members` whose declaration the program cannot edit, or nil. A
+--- text has the functions of the `string` library.
 function Naming.library_member(ctx: Ctx, members: {Type}): string?
   for _, m in ipairs(members) do
     if Context.is_text(m) then
@@ -362,9 +365,9 @@ function Naming.library_member(ctx: Ctx, members: {Type}): string?
   return nil
 end
 
---- `, or declare <name> in every member` for a fix about a name some of `members` lack, or "" where the program cannot edit
---- the declaration of one that lacks it. No program declares a member of a text: its functions are the library `string`'s,
---- and a read of a field never finds them.
+--- Returns `, or declare <name> in every member` for a fix when some of `members` lack `name`. Returns "" if the
+--- program cannot edit the declaration of a member that lacks `name`. No program declares a member of a text: its
+--- functions belong to the `string` library, and a field read never finds them.
 function Naming.or_declare(ctx: Ctx, members: {Type}, name: string): string
   for _, m in ipairs(members) do
     if Context.is_text(m) or not (m.tag == "named") then
@@ -379,9 +382,10 @@ function Naming.or_declare(ctx: Ctx, members: {Type}, name: string): string
   return ", or declare " .. quoted(name) .. " in every member"
 end
 
---- What `t` (named) has, for a read of the field `name` it does not have: the members `name` may mean ([`Context.nearest`]
---- `close`, then [`NearNames.related`] ones) with their types, then the names of the others; nil where it has none.
---- `may` is the names to tell of, where not all of them are.
+--- Describes the members of a named type `t` when a read of `name` misses. Lists the members `name` may mean
+--- ([`Context.nearest`] `close`, then [`NearNames.related`] matches) with their types, then the names of the other
+--- members. Returns nil if `t` is not named or has no members. `may` restricts which member names to list when not
+--- all of them apply.
 function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string, may?: {string}): string?
   local NearNames = require("lang.near_names")
   if not (t.tag == "named") then return nil end
@@ -407,7 +411,7 @@ function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string, may
     local first = if list ~= nil then list[1] else nil end
     local shown = if first ~= nil then
       NearNames.cut_signature(Types.display(first.type, ctx.binders, ctx.fn_names, first.params), 120) else "" end
-    -- A type that holds a type variable of the checker's own (`?0.0`) is shown by its name alone.
+    -- When a type holds a checker type variable (`?0.0`), show the member's name alone.
     typed[#typed + 1] = if shown ~= "" and shown:find("%?%d") == nil then "`" .. n .. ": " .. shown .. "`" else quoted(n) end
   end
   local rest: mut {string} = {}

@@ -1,13 +1,11 @@
---- The codes of the checker's expression errors ([`lang.check`]), and
---- the rule behind each. An error has a [`Codes.Code`], the place at fault,
---- what is wrong in one line, and the change that fixes it written against
---- the program's own names. A [`Codes.Row`] is the rule a code stands for,
---- which `cosmic docs <code>` and the error read alike: the rule as the
---- language names it, why the language holds it, and the fix with the
---- placeholders `<...>` the error fills from the program.
+--- Error codes for the checker's expression errors ([`lang.check`]) and the rule behind each. An error has a
+--- [`Codes.Code`], the place at fault, a one-line description of what is wrong, and a fix written with the program's
+--- own names. A [`Codes.Row`] is the rule a code stands for, used by both `cosmic docs <code>` and the error. It
+--- gives the rule's name, why the language enforces it, and the fix with `<...>` placeholders that the error fills
+--- from the program.
 ---
---- `float_key`, `array_of_optional` and `param_untyped` are also the codes
---- of [`lang.declarations`]: this catalog copies their rows from that one.
+--- `float_key`, `array_of_optional` and `param_untyped` are also codes of [`lang.declarations`]. This catalog copies
+--- their rows from there.
 local Declarations = require("lang.declarations")
 local Scopes = require("lang.scopes")
 
@@ -23,7 +21,7 @@ local record Codes
     "index_may_be_nil"
     -- a view where a `mut` collection is wanted
     "view_as_mut"
-    -- two `mut` collections whose elements are two types
+    -- two `mut` collections with different element types
     "invariant_mut"
     -- a record where a map is wanted, or a map where a record is
     "record_as_map"
@@ -66,7 +64,7 @@ local record Codes
     "overload_none"
     -- a type parameter of a generic function that nothing at the call fixes
     "cannot_infer"
-    -- a type parameter that two arguments make two types
+    -- a type parameter inferred as two different types by two arguments
     "infer_conflict"
     -- a type argument that lacks the interface its parameter is bounded by
     "bound_unmet"
@@ -80,7 +78,7 @@ local record Codes
     "alternatives_as_value"
     -- a call with several return lists, as a statement that drops which one it returned
     "failure_ignored"
-    -- a call of the library that does nothing but answer a value, as a statement that drops it
+    -- a call of the library that does nothing but return a value, as a statement that drops it
     "value_unused"
     -- more or fewer values than names or targets
     "value_count"
@@ -162,7 +160,7 @@ local record Codes
     "assign_repeated"
     -- a generic `for` with a fourth expression after `in`, which Lua takes as the value to close
     "iterator_extra"
-    -- a generic `for` that names more variables than its iterator returns values
+    -- a generic `for` that declares more variables than its iterator returns
     "iterator_variables"
     -- `for x in list do`, with no `ipairs`
     "list_loop"
@@ -196,28 +194,30 @@ local record Codes
     "unread"
   end
 
-  --- The call whose argument an error is about: set on an error filed for a value given to a parameter (a refusal by
-  --- the parameter's type, in any code), so that a reader need not parse its message to know it is an argument's.
+  --- The call whose argument an error is about. Set on an error for a value passed to a parameter (a refusal by the
+  --- parameter's type, under any code), so a reader does not have to parse its message to know it is about an
+  --- argument.
   record Argument
     --- The callee as the program writes it ([`Fs.read`], `f`, `obj:method`).
     callee: string
-    --- The module that declares the callee where the checker knows it (the receiver's, or the module a field is read
-    --- from), else "": a local or global function, or a callee whose declaration the checker did not see.
+    --- The module that declares the callee when the checker knows it (the receiver's module, or the module a field is
+    --- read from). Otherwise "", for a local or global function or a callee whose declaration the checker did not
+    --- see.
     module: string
-    --- Which argument, as the message counts it: from 1, the receiver of a method call not among them.
+    --- The 1-based argument index as the message counts it, excluding the receiver of a method call.
     position: integer
   end
 
-  --- A rewrite of the place an error is at that keeps what the program means and that the checker passes: the text
-  --- to write before the place and after it (`tostring(` and `)`). A fixer ([`lang.rewrite`]) may make it unasked.
+  --- A meaning-preserving rewrite of an error's place that the checker accepts: the text to insert before and after
+  --- the place (`tostring(` and `)`). A fixer ([`lang.rewrite`]) may apply it automatically.
   record Rewrite
     before: string
     after: string
-    --- Where the place's own text is replaced by this text, between `before` and `after`: the rewrite of `c and x or y`
-    --- to its `if` expression replaces the place. Nil where the place's text stays.
+    --- Replacement text for the place itself, placed between `before` and `after` (for example, rewriting
+    --- `c and x or y` to an `if` expression). Nil when the place's original text stays.
     text?: string
-    --- The place the rewrite edits where it is not the error's: the declaration of a view that is written, not the
-    --- write. Nil for the error's place.
+    --- The place the rewrite edits when it differs from the error's place, such as the declaration of a written view
+    --- rather than the write itself. Nil for the error's place.
     place?: Scopes.Place
   end
 
@@ -227,23 +227,23 @@ local record Codes
     code: Code
     --- What is wrong, in one line.
     msg: string
-    --- How to put it right, written against the program's own names.
+    --- How to fix the error, using the program's own names.
     fix: string
     y: integer
     x: integer
-    --- The byte the place begins at, from 1, and how many bytes it spans.
+    --- The starting byte offset (from 1) and the length in bytes.
     offset: integer
     length: integer
-    --- The second place the error involves: where a field is declared, where a name was first given.
+    --- The second place the error involves: where a field is declared, or where a name was first given.
     other?: Scopes.Place
-    --- The types it is about, as the program spells them (`string?`, never `string | nil`).
+    --- The types the error involves, as the program spells them (`string?`, never `string | nil`).
     types: {string}
-    --- Set when the error is a value refused by a parameter of a call; nil for any other.
+    --- Set when a call parameter refuses a value; nil otherwise.
     argument?: Argument
-    --- Set where the error has one rewrite that puts it right with the meaning kept; nil where a fix needs a choice.
+    --- Set when one rewrite fixes the error without changing meaning; nil when a fix requires a choice.
     rewrite?: Rewrite
-    --- What the fix changes, where one change puts right each error of the code with this text: each write to one view
-    --- names the view's declaration.
+    --- What the fix changes when one change fixes every error with this code and text. For example, each write to a
+    --- view names that view's declaration.
     cause?: string
   end
 
@@ -252,29 +252,28 @@ local record Codes
     code: Code
     --- The rule, named as the language names it.
     rule: string
-    --- Why the language holds it.
+    --- Why the language enforces the rule.
     why: string
-    --- What the fix says, with the placeholders `<...>` the error fills from the program.
+    --- The fix message, with `<...>` placeholders that the error fills from the program.
     fix: string
   end
 
-  --- Every [`Code`], in the order the enum lists them: the codes of `catalog`.
+  --- Every [`Code`], in enum order, matching `catalog`.
   codes: {Code}
 
-  --- The rule behind each code, in the order the enum lists them. A code that [`lang.declarations`] also has takes its row
-  --- from there.
+  --- The rule behind each code, in enum order. A code also in [`lang.declarations`] takes its row from there.
   catalog: {Row}
 
-  --- The codes whose errors leave every type of the module known: of a name that nothing uses, and of the spelling of a call.
+  --- Codes whose errors leave every type in the module known: unused names and call spelling.
   spelling: {Code}
 
-  --- The row of `code`.
+  --- Returns the row for `code`.
   row: function(code: Code): Row?
 end
 
 local UNUSED_FIX <const> = "name it `_` or `_<name>` to say it is meant to be unused, or remove it"
 
---- The row of `code`, one of the codes [`lang.declarations`] also has, as that catalog words it.
+--- Returns the row for `code` as defined in [`lang.declarations`].
 local function shared(code: Codes.Code): Codes.Row
   local name = tostring(code)
   for _, r in ipairs(Declarations.catalog) do

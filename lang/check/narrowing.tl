@@ -63,8 +63,9 @@ function Narrowing.condition(ctx: Ctx, node: Ast.Exp): Type
   end
   mark_probes(node)
   local t = ctx.walk.expr(ctx, node, nil)
-  -- Of `a and b` and `a or b`, the left is checked where it is walked, and the right is the operand whose value is asked:
-  -- so `ok and why == nil` of an effect's `true?` holds, and `ok and flag` of a `boolean?` flag is refused.
+  -- In `a and b` and `a or b`, the left operand is checked when walked, and the right operand is the one whose value
+  -- is tested. As a result, `ok and why == nil` on an effect's `true?` holds, while `ok and flag` on a `boolean?`
+  -- flag is refused.
   local asked, asked_type = node, t
   local at = peel(node)
   while (at.kind == "Binary") and (at.op == "and" or at.op == "or") and asked_type.tag ~= "invalid" and
@@ -132,14 +133,15 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
           end
         end
       end
-      -- "" says to the hook that the fields are given, not a tag's values, so a tag of that name is not told.
+      -- "" tells the hook that fields are given instead of a tag's values, so a tag named "" is not reported.
       if tag == "" then tag, tags = nil, nil end
       if tag == nil then
         local fields: mut {string} = {}
         for _, m in ipairs(now) do
-          -- The field of a record with type arguments may be nil by one of them, which its declaration does not say.
+          -- A record with type arguments may have a field that is nil because of a type argument, which its
+          -- declaration does not show.
           local field = if m.tag == "named" and #m.args == 0 then Tests.presence_field(ctx, old, m) else nil end
-          -- The hook is given the fields as one text, joined by commas, which can hold neither of these.
+          -- The hook receives the fields as one comma-joined string, which cannot hold empty names or commas.
           if field ~= nil and field ~= "" and field:find(",", 1, true) == nil then
             fields[#fields + 1] = field
           end
@@ -167,8 +169,8 @@ function Narrowing.note_narrowed(ctx: Ctx, node: Ast.Node, declared: Type, narro
   }
 end
 
---- `f` where the place is known to have the type `t`. A type no value has makes the edge unreachable, with the place
---- kept at it so that the code there reads it as `never` and reports nothing of it.
+--- Returns `f` with `place` narrowed to `t`. If `t` is `never`, the edge becomes unreachable. `place` stays narrowed
+--- to `never` so code on that edge reads `place` as `never` and reports no errors on it.
 function Narrowing.narrowed_flow(f: Flow.State, place: Place, t: Type): Flow.State
   if t.tag == "never" then
     return Flow.dead(Flow.narrow(f, place.key, t, place.declared))
@@ -176,8 +178,8 @@ function Narrowing.narrowed_flow(f: Flow.State, place: Place, t: Type): Flow.Sta
   return Flow.narrow(f, place.key, t, place.declared)
 end
 
---- `f` where a test that the place is of type `t` holds. A test no value of the place can pass has been refused for
---- that (`compare_disjoint`, `is_disjoint`), so what follows it keeps what was known and reports nothing more.
+--- Returns `f` where a test that `place` has type `t` holds. A test no value of `place` can pass is already refused
+--- (`compare_disjoint`, `is_disjoint`), so `f` stays unchanged to avoid further errors.
 function Narrowing.when_true(f: Flow.State, place: Place, t: Type): Flow.State
   if t.tag == "never" then
     return f
@@ -185,8 +187,9 @@ function Narrowing.when_true(f: Flow.State, place: Place, t: Type): Flow.State
   return Flow.narrow(f, place.key, t, place.declared)
 end
 
---- `object[key]` read: the element of an array or the value of a map as an optional (an index read may be nil, unless a
---- length test shows the array has the element: [`Tests.length_proves`]), the fields a literal or enum key names in a record.
+--- Checks an `object[key]` read. For an array or map, returns its element or value type as an optional. An array read
+--- is non-nil when a length test proves the array has the element ([`Tests.length_proves`]). For a record, returns
+--- the fields named by a literal or enum key.
 function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
   local store = ctx.store
   local t = readable(ctx, node.object, object, "it has no elements to read")
@@ -289,23 +292,23 @@ function Narrowing.index_read(ctx: Ctx, node: Ast.Index, object: Type): Type
   return ctx.invalid
 end
 
---- The edges of `field == "lit"` for a field that tells the members of a union of records apart. The true edge keeps
---- the members whose tag enum still has the value, each with all its values. The false edge notes that the tag is not
---- the value, and drops a member once every value of its enum has been noted on the path, so that a chain of tests
---- over the values of a member leaves the rest.
+--- Returns the true and false edges of `field == "lit"` when `field` distinguishes the members of a union of records.
+--- The true edge keeps the members whose tag enum still includes `"lit"`, each with all of its values. The false edge
+--- records that the tag is not `"lit"`, and drops a member once every value of its enum is excluded on the path. A
+--- chain of tests over one member's values then leaves the remaining members.
 function Narrowing.tag_edges(ctx: Ctx, f: Flow.State, field: Ast.Field, lit: string): Flow.State, Flow.State
   local p = place_of(ctx, f, field.object)
   if p == nil then
     return f, f
   end
   local store = ctx.store
-  -- The key of the fact that a test showed the tag of the place is not `value` in the field being tested while it is the
-  -- member `m`, told by its place among the members of the declared type. The fact is a path from the place, so an
-  -- assignment to the place or to what it is read from takes it away, and a join keeps it only where both paths have it.
-  -- A member that is not one of the declared type's (a narrowing is a union of the declared members, so none is believed
-  -- to be) has no key, "": nothing is noted of it and nothing is read, so it stays in both branches and keeps every value.
+  -- Key for the fact that the place's tag field is not `value` when it is member `m`, identified by `m`'s index in
+  -- the declared type's members. Because the fact is a path from the place, assigning to the place or what it is read
+  -- from clears it. A join keeps the fact only when both paths have it. A member outside the declared type gets the
+  -- empty key "" (a narrowing is a union of the declared members, so none is expected). Nothing is recorded or read
+  -- for "", so that member stays in both branches and keeps every value.
   local whole = members_of(store, store:non_nil(p.declared))
-  -- The place of each by its id (a map is not keyed by a type), made once for the walks over the members below.
+  -- Maps each member's id to its index (maps cannot use a type as a key), built once for the loops below.
   local placed: mut {integer: integer} = {}
   for i, member in ipairs(whole) do
     if placed[member.id] == nil then
@@ -356,7 +359,7 @@ function Narrowing.tag_edges(ctx: Ctx, f: Flow.State, field: Ast.Field, lit: str
   return Narrowing.when_true(f, p, store:union(yes)), after
 end
 
---- The edges of `x == "lit"` for a place `x` whose type holds strings: each edge has it as [`Tests.by_literal`] leaves it.
+--- Returns the edges of `x == "lit"` for a place `x` whose type holds strings, narrowed by [`Tests.by_literal`].
 function Narrowing.literal_edges(ctx: Ctx, yes: Flow.State, no: Flow.State, operand: Ast.Node, lit: string): Flow.State, Flow.State
   local p = place_of(ctx, yes, operand)
   local q = place_of(ctx, no, operand)
@@ -400,15 +403,16 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
       no = Tests.has_element(ctx, f, if r.kind == "Nil" then l else r end)
     end
   elseif (r.kind == "Boolean") or (l.kind == "Boolean") then
-    -- What equals `true` or `false` is not nil, which is all the test shows: what differs from one may be the other or
-    -- nil. It is the test `condition_type` sends an optional boolean to, in a condition and in an `assert`.
+    -- A value equal to `true` or `false` is not nil, which is all the true edge shows. A value not equal to one
+    -- boolean may be the other boolean or nil. `condition_type` directs an optional boolean to this test in both
+    -- conditions and `assert`.
     local operand = if r.kind == "Boolean" then l else r end
     local literal = if r.kind == "Boolean" then r.value elseif l.kind == "Boolean" then l.value else true end
     local p = place_of(ctx, f, operand)
     if p ~= nil then
       local cur = current(f, p)
       yes = Narrowing.when_true(f, p, Tests.not_nil_of(ctx, cur))
-      -- What differs from `false` is no `false`: `T | false` is `T` there, as `boolean` is `true`.
+      -- A value not equal to `false` cannot be `false`: `T | false` narrows to `T`, and `boolean` narrows to `true`.
       local rest = Tests.drop_is(ctx, cur, ctx.store:atom(if literal then "true" else "false" end))
       if rest ~= cur then
         no = Narrowing.narrowed_flow(f, p, rest)
@@ -440,16 +444,16 @@ function Narrowing.compare_edges(ctx: Ctx, f: Flow.State, node: Ast.Binary): Flo
   return no, yes
 end
 
---- The key of the fact that the local `id` is tied to the others of `tie`: rooted in the local, so that an assignment to it,
---- a new declaration of it, or a function made before an assignment to it takes the fact away, and a join keeps it only
---- where both paths have it.
+--- Returns the key for the fact that local `id` is tied to the other locals in `tie`. The key is rooted in `id`, so
+--- an assignment to `id`, a new declaration of `id`, or a function created before an assignment to `id` clears the
+--- fact. A join keeps the fact only when both paths have it.
 function Narrowing.tie_key(ctx: Ctx, tie: Context.Tie, id: integer): string
   return id_key(ctx, id) .. ".#tie" .. tie.mark
 end
 local tie_key = Narrowing.tie_key
 
---- The key of the fact that a test showed the call of `tie` did not return its list `n`: rooted in the first local, as its tie
---- is.
+--- Returns the key for the fact that a test showed `tie`'s call did not return list `n`. Rooted in the first local,
+--- like the tie itself.
 local function left_out(ctx: Ctx, tie: Context.Tie, n: integer): string
   return tie_key(ctx, tie, (assert(tie.ids[1], "a tie has locals"))) .. "." .. tostring(n)
 end
@@ -476,9 +480,9 @@ local function answers(ctx: Ctx, t: Type, asked: Asked): boolean, boolean
   return Types.may_be_false(t), tag ~= "false"
 end
 
---- `f` where the call of `tie` returned one of the lists numbered in `kept`, of those numbered in `open` that it might have:
---- the locals other than the tested `at` are what those lists give them, and the lists left out are noted, for the test of
---- another local after this one, with the `line` of this one. A test no list can pass says nothing here.
+--- Returns `f` updated for `tie`'s call returning one of the lists in `kept` (a subset of the still-possible lists in
+--- `open`). Locals other than the tested `at` take the types those lists give them. Excluded lists are recorded with
+--- `line` for later tests on other locals. If no list can pass the test, returns `f` unchanged.
 local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer},
                           line: integer): Flow.State
   if #kept == 0 or #kept == #open then
@@ -511,9 +515,9 @@ local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer
   return out
 end
 
---- The states `yes` and `no` a test of `e` leaves, with what the test says of the locals `e` is tied to: on each edge,
---- the call returned one of the lists whose value for `e` may take that edge. They stay as they are where `e` is no local
---- of a tie, or where one of the locals has been assigned alone since the statement. `f` is the state the test is made in.
+--- Returns `yes` and `no` updated with what a test of `e` proves about the locals tied to `e`. On each edge, the call
+--- returned a list whose value for `e` can take that edge. `yes` and `no` stay unchanged if `e` is not a tied local,
+--- or if any tied local was assigned alone since the statement. `f` is the state in which the test runs.
 function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked, yes: Flow.State,
                              no: Flow.State): Flow.State, Flow.State
   local at = peel(e)
@@ -558,8 +562,9 @@ function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked,
   return kept_lists(ctx, yes, tie, id, open, passed, line), kept_lists(ctx, no, tie, id, open, failed, line)
 end
 
---- The line of the test that showed the local `e` is not nil in the state `f`, by the lists it left the call that gave `e`
---- its value: the last to leave out a list that gives `e` nil, where none is left. Nil where no one line did.
+--- Returns the line of the test that proved local `e` is not nil in `f`, using the remaining return lists of `e`'s
+--- call. This is the last line to rule out a list where `e` is nil, when no nil list remains. Returns nil if no
+--- single line did.
 function Narrowing.settled_at(ctx: Ctx, f: Flow.State, e: Ast.Node): integer?
   local at = peel(e)
   local id = if at.kind == "Name" then at.binding else nil end
@@ -606,8 +611,8 @@ function Narrowing.truthy_edges(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.Stat
   return Narrowing.tie_edges(ctx, f, e, "truth", yes, no)
 end
 
---- The edges of a test that the place `p` is a `tested`. `is table` tests that it is a table of any shape, the standard
---- library's record `table` being the type of its functions and no type of a value: it narrows as `type(v) == "table"`.
+--- Returns the edges of a test that `p` is `tested`. `is table` tests for a table of any shape and narrows like
+--- `type(v) == "table"`. The standard library's `table` record is the type of its functions, not a value type.
 function Narrowing.is_edges(ctx: Ctx, f: Flow.State, p: Place, tested: Type): Flow.State, Flow.State
   local cur = current(f, p)
   local library = ctx.program.globals["table"]

@@ -1,12 +1,16 @@
---- The literal arguments of the standard library that Lua reads at run time and raises on: the pattern of `find`,
---- `match`, `gmatch` and `gsub`, the replacement string of `gsub`, the format of `string.format` and the format of
---- `string.pack`, `unpack` and `packsize`. [`lang.check`] reads a literal one passes and refuses what Lua would raise
---- on, where the fork's `parse_pattern_string`, `parse_format_string` and `parse_pack_string` did, with the checks of
---- `lstrlib.c` in the Lua the tree is built with (5.5).
+--- Checks standard-library literal arguments that Lua reads at run time and raises on:
+--- - the pattern of `find`, `match`, `gmatch` and `gsub`
+--- - the replacement string of `gsub`
+--- - the format of `string.format`
+--- - the format of `string.pack`, `unpack` and `packsize`
 ---
---- A reader walks the whole string, as the matcher would if it reached every part: Lua raises on a pattern only where
---- the match gets as far as the fault, which is a property of the subject, and a pattern that is wrong for some subject
---- is wrong. Each returns the first fault it finds, with what it is and the fix.
+--- [`lang.check`] checks literal arguments passed to these calls and refuses what Lua raises on, in the role of the
+--- fork's `parse_pattern_string`, `parse_format_string` and `parse_pack_string`. The checks follow `lstrlib.c` in Lua
+--- 5.5, the version the tree is built with.
+---
+--- Each reader walks the whole string, as the matcher would if it reached every part. Lua raises on a pattern only
+--- when the match reaches the fault, which depends on the subject. A pattern that fails for some subject is invalid.
+--- Each reader returns the first fault it finds, with what it is and the fix.
 local Codes = require("lang.check_codes")
 
 local record Literals
@@ -33,7 +37,7 @@ local record Literals
     problem: Problem?
   end
 
-  --- What a replacement string of `gsub` is, and its fault, if it has one.
+  --- The result of reading a `gsub` replacement string, and its fault if it has one.
   record PackRead
     --- The type each value has, in order, for `pack` (the arguments after the format) and `unpack` (its results before the
     --- position): `integer`, `number` or `string`.
@@ -53,10 +57,11 @@ local record Literals
     fix: string
   end
 
-  --- The literal arguments of a call of a function of the string library, as the call is written: `fn` is its name
-  --- (`find`, `match`, `gmatch`, `gsub`, `format`, `pack`, `unpack` or `packsize`), `literals` the text of each
-  --- argument that is a string literal, or a name given one and never assigned, by its place (the receiver of a method
-  --- call is the first). `plain` is the fourth argument of `find`: "none", "false", "true" or "other" for what is not a literal.
+  --- The literal arguments of a call to a string library function, as written. `fn` is the function name (`find`,
+  --- `match`, `gmatch`, `gsub`, `format`, `pack`, `unpack` or `packsize`). `literals` holds the text of each argument
+  --- that is a string literal, or a name given one and never reassigned, keyed by place. For a method call, the
+  --- receiver is the first argument. `plain` is the fourth argument of `find`: "none", "false", "true", or "other"
+  --- for anything that is not a literal.
   record Call
     fn: string
     literals: {integer: string}
@@ -78,12 +83,12 @@ local record Literals
   --- The functions of the string library whose literal arguments are read, by name.
   functions: {string: boolean}
 
-  --- The faults in the literal arguments of `call`, in the order of the arguments.
+  --- Returns the faults in the literal arguments of `call`, in argument order.
   check: function(call: Call): {Finding}
 
-  --- The type of the keys of the table a `gsub` with the literal `pattern` looks its matches up in: `integer` where
-  --- the first capture is a position `()`, and `string` otherwise (the whole match, or a captured text). Nil when
-  --- the pattern is malformed.
+  --- Returns the table key type that `gsub` uses for the literal `pattern`. It is `integer` when the first capture is
+  --- a position `()`, and `string` otherwise (the whole match or captured text). Returns nil when `pattern` is
+  --- malformed.
   key: function(pattern: string): string?
 end
 
@@ -91,9 +96,9 @@ end
 local MAX_CAPTURES <const> = 32
 --- `MAXINTSIZE`: the most bytes an integer option may take.
 local MAX_INT_SIZE <const> = 16
---- The alignment `!` sets when it names none: that of the widest type of the build (`LUAI_MAXALIGN` is a `long double`, 16
---- here and 8 on a host whose `long double` is a `double`). A host with less accepts what this refuses (`!i12` clamps to 8
---- there and raises here), so a format that depends on it is refused.
+--- The default alignment for `!` when no size is given, matching the widest type of the build. `LUAI_MAXALIGN` is
+--- `long double`: 16 here, and 8 on a host where `long double` is `double`. A host with smaller alignment accepts
+--- what this refuses (`!i12` clamps to 8 there and raises here), so a format that depends on it is refused.
 local NATIVE_ALIGN <const> = 16
 
 local function at(i: integer): string
@@ -110,9 +115,9 @@ end
 
 -- patterns ---------------------------------------------------------------------------------------------------------
 
---- The index after the set that opens at `i` (a `[`), or nil when no `]` closes it. A `]` right after the opening
---- (or after `^`) belongs to the set, and a `%` skips the character after it. A repetition mark and a `$` are characters
---- like the rest to this walk, which looks for the faults of a pattern and not for what it matches.
+--- Returns the index after the set that opens at `i` (a `[`), or nil when no `]` closes it. A `]` right after the
+--- opening (or after `^`) belongs to the set, and a `%` skips the character after it. This walk checks only for
+--- pattern faults, not matches, so it treats repetition marks and `$` as ordinary characters.
 local function set_end(pattern: string, i: integer): integer?
   local n = #pattern
   local p = i + 1
@@ -201,7 +206,7 @@ local function read_pattern(pattern: string): Literals.PatternRead
       elseif d:find("^%d") ~= nil then
         local digit = assert(d:byte(), "`d` matched `^%d`, so it holds a digit")
         local k = digit - 48
-        -- `closed` holds the captures a `)` has closed, so `%0` and an index past the captures are none
+        -- `closed` holds only captures closed by `)`, so `%0` and indices past the captures are absent.
         if closed[k] ~= true then
           return stop(shown("%" .. d) .. " refers to a capture that is not closed before it (" .. at(i) .. "), and Lua " ..
               "raises \"invalid capture index %" .. d .. "\"",
@@ -264,7 +269,7 @@ end
 
 -- formats ----------------------------------------------------------------------------------------------------------
 
---- The index after the run of `chars` (a set of single characters) in `s` from `i`, at most `limit` characters.
+--- Returns the index after a run of at most `limit` characters from `chars` in `s`, starting at `i`.
 local function span(s: string, i: integer, chars: string, limit: integer): integer
   local j = i
   while j <= #s and j - i < limit and chars:find(s:sub(j, j), 1, true) ~= nil do
@@ -337,7 +342,8 @@ local function read_format(format: string): Literals.FormatRead
             "write `%d` or `%i` for an integer, `%f`, `%e` or `%g` for a number, `%s` for text, `%q` for a quoted " ..
               "string, `%x` for hexadecimal, `%c` for a character, or `%%` for a percent sign") }
         end
-        -- after the flags the width may not begin with `0`, then at most two digits and a precision of at most two
+        -- After the flags, the width cannot start with `0`, has at most two digits, and may have a precision of at
+        -- most two digits.
         local p = span(format, i + 1, rule.flags, n)
         if format:sub(p, p) ~= "0" then
           p = span(format, p, "0123456789", 2)
@@ -360,7 +366,7 @@ end
 
 -- packed formats ---------------------------------------------------------------------------------------------------
 
---- What an option of a pack format is.
+--- An option in a pack format.
 local record Option
   --- The letter read.
   kind: string
@@ -374,7 +380,7 @@ local record Option
   fixed_string: boolean
 end
 
---- Where a walk of a format is.
+--- State of a pack format walk.
 local record PackState
   format: string
   --- The next character.
@@ -392,7 +398,7 @@ local SIZES <const>: {string: integer} = {
   b = 1, B = 1, h = 2, H = 2, l = 8, L = 8, j = 8, J = 8, T = 8, f = 4, n = 8, d = 8,
 }
 
---- The value of the digit at `i` of the format, or nil where it holds none.
+--- Returns the digit value at index `i` of the format, or nil if that character is not a digit.
 local function digit_at(s: PackState, i: integer): integer?
   if s.format:sub(i, i):find("^%d") == nil then
     return nil
@@ -408,7 +414,7 @@ local function has_digit(s: PackState, i: integer): boolean
   return digit_at(s, i) ~= nil
 end
 
---- The number at the walk, or `default`; the walk moves past it.
+--- Reads a number at the current position and advances past it, or returns `default` if none is there.
 local function pack_number(s: PackState, default: integer): integer
   local value = 0
   local j = s.i
@@ -440,7 +446,8 @@ local function plain(kind: string, size: integer, value: boolean): Option
   return { kind = kind, size = size, value = value, variable = false, fixed_string = false }
 end
 
---- Reads the option at the walk and moves past it. A fault is left in the state, and the option is then nil.
+--- Reads the option at the current position and advances past it. On a fault, records the fault in `s` and returns
+--- nil.
 local function pack_option(s: PackState): Option?
   local at_i = s.i
   local c = s.format:sub(at_i, at_i)
@@ -483,7 +490,8 @@ local function pack_option(s: PackState): Option?
   return nil
 end
 
---- The type of the value of each option that takes one; the sized integers `b h i j l T` and their unsigned forms are `integer`.
+--- The value type for each option that takes a value. The sized integers `b h i j l T` and their unsigned forms are
+--- `integer`.
 local PACK_KINDS <const>: {string: string} = { f = "number", d = "number", n = "number", s = "string", z = "string", c = "string" }
 
 local function read_pack(format: string): Literals.PackRead

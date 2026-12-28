@@ -1,4 +1,5 @@
---- The operands of the operators: the types an arithmetic, a comparison or a length takes, and the fix of one it refuses.
+--- Operator operands: the types accepted by arithmetic, comparison and length operators, and the fix for a refused
+--- operand.
 
 local Ast = require("lang.ast")
 local Codes = require("lang.check_codes")
@@ -106,8 +107,8 @@ function Operands.bad_operand(ctx: Ctx, node: Ast.Node, t: Type, op: string, tak
   end
 end
 
---- Whether no value of `t` is nil ([`Types.present`]), where a type parameter of the code around is never nil once a
---- bound bounds it: each bound is below `Some`, which holds no `nil`.
+--- Returns whether no value of `t` is nil ([`Types.present`]). A bounded type parameter from the surrounding code is
+--- never nil, because every bound is below `Some`, which excludes `nil`.
 function Operands.present(ctx: Ctx, t: Type): boolean
   return ValueLists.present(ctx, t)
 end
@@ -157,7 +158,7 @@ end
 
 --- Whether `t` is a string, as an operand of `..`; reports it where not.
 function Operands.string_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
-  -- A union of enums and strings, none of it nil, is a string whichever member it is.
+  -- A union of enums and strings with no nil is always a string.
   if all_text(t) or t.tag == "never" then
     return true
   end
@@ -175,7 +176,7 @@ function Operands.string_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
   return false
 end
 
---- Whether `t` has a length: a string, an array, a record with an array part.
+--- Returns whether `t` has a length: a string, an array, or a record with an array part.
 function Operands.length_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
   if all_text(t) or (t.tag == "array") or t.tag == "never" then
     return true
@@ -192,8 +193,8 @@ function Operands.length_operand(ctx: Ctx, node: Ast.Node, t: Type): boolean
   return false
 end
 
---- Whether the type of an `==` operand and another may be equal: they overlap, some member of one is below some member
---- of the other. `any` and `invalid` overlap everything; a type variable overlaps itself and nil.
+--- Returns whether two `==` operand types may be equal. They overlap when some member of one is below some member of
+--- the other. `any` and `invalid` overlap everything. A type variable overlaps itself and nil.
 function Operands.overlaps(ctx: Ctx, a: Type, b: Type): boolean
   if a == b or a.tag == "any" or b.tag == "any" or a.tag == "invalid" or b.tag == "invalid" or a.tag == "never" or
       b.tag == "never" then
@@ -213,8 +214,8 @@ function Operands.overlaps(ctx: Ctx, a: Type, b: Type): boolean
   return false
 end
 
---- What the fix of a write through the view `base` adds where a local holds it: a local read out of a collection is a
---- view by that collection's type, which is where `mut` goes.
+--- Returns what the fix for a write through the view `base` adds when a local holds `base`. A local read from a
+--- collection is a view because of that collection's type, which is where `mut` goes.
 function Operands.read_out(ctx: Ctx, target: Ast.Index, base: Type): string
   local object = target.object
   if object.kind ~= "Name" then
@@ -228,14 +229,14 @@ function Operands.read_out(ctx: Ctx, target: Ast.Index, base: Type): string
   return "; one read out of a collection is `mut` where that collection's type says so (`{K: mut " .. show(ctx, base) .. "}`)"
 end
 
---- Whether the return `s` returns the results of one call alone.
+--- Returns whether `s` returns only the results of a single call.
 function Operands.returns_call(s: Ast.Return): boolean
   local only = s.values[1]
   return #s.values == 1 and only ~= nil and (only.kind == "Call" or only.kind == "MethodCall")
 end
 
---- The fix of a value returned by a function that declares no return list: a function literal passed where one that
---- returns nothing is wanted is such a function, and the call it returns is written as a statement.
+--- Fix text for a value returned by a function that declares no return list. A function literal passed where a
+--- function returning nothing is expected is one such function, so a call it returns is written as a statement.
 local UNDECLARED_RETURN_FIX <const> = "declare the return list: `function f(): T`"
 Operands.UNDECLARED_RETURN_FIX = UNDECLARED_RETURN_FIX
 
@@ -243,10 +244,9 @@ local UNDECLARED_CALL_FIX <const> = "; where a function that returns nothing is 
   "a statement, with no `return`"
 Operands.UNDECLARED_CALL_FIX = UNDECLARED_CALL_FIX
 
---- The rewrite of a `boolean?` condition `node` to the test it makes: it holds where the value is `true`, so `== true`.
---- The rewrite of a `boolean?` condition `node` to the test it makes: it holds where the value is `true`, so `== true`.
---- A place that binds less tightly than `==` is put in parentheses before the test, and where `tight` (the operand of an
---- operator that binds more tightly than `==`), the test is too.
+--- Returns the rewrite of a `boolean?` condition `node` to `== true`, since the condition holds when the value is
+--- `true`. Parenthesizes `node` if it binds less tightly than `==`. When `tight` is true (for an operand of an
+--- operator that binds more tightly than `==`), parenthesizes the whole test too.
 function Operands.is_true(node: Ast.Node, tight?: boolean): Codes.Rewrite
   local kind = node.kind
   local primary = kind == "Name" or kind == "Field" or kind == "Index" or kind == "Call" or kind == "MethodCall" or
@@ -257,18 +257,19 @@ function Operands.is_true(node: Ast.Node, tight?: boolean): Codes.Rewrite
   return { before = before, after = after }
 end
 
---- Whether `t` is `boolean?`: past nil, a boolean and nothing else. Only there is a condition `x` the same as `x ==
---- true`; a `string | boolean | nil` that holds `"a"` holds as a condition, and is not `true`.
+--- Returns whether `t` is `boolean?`: a boolean and nothing else once nil is removed. Only then is a condition `x`
+--- the same as `x == true`. For example, a `string | boolean | nil` holding `"a"` holds as a condition, yet is not
+--- `true`.
 function Operands.only_boolean(ctx: Ctx, t: Type): boolean
   return is_bool(ctx.store:non_nil(t))
 end
 
---- What a condition of type `t` is: "bool", "opt" (a `T?` for a `T` that is not a boolean), "true" (the table of a
---- module or another declaration, which is always there), or "bad" after the error.
---- `default` is the `or` whose left `node` is, which asks for a default: a value that is never nil there needs no test, and
---- no default. `within` is the operator that holds `node`, where that is `and` or `not`: the value of the left of an
---- `and` is the value of the whole, where `nil` and `false` are told apart, so a `boolean?` there has no rewrite to
---- `== true`; and `not` binds more tightly than `==`, so the rewrite of its operand is in parentheses.
+--- Classifies a condition `node` of type `t` as "bool", "opt" (a `T?` where `T` is not a boolean), "true" (the table
+--- of a module or other declaration, which is always present), or "bad" after reporting an error. `default` is the
+--- `or` whose left operand is `node`, asking for a default. A value that is never nil there needs no test and no
+--- default. `within` is the operator holding `node` when that operator is `and` or `not`. The left operand of `and`
+--- can be the value of the whole expression, where `nil` and `false` differ, so a `boolean?` there has no rewrite to
+--- `== true`. Because `not` binds more tightly than `==`, the rewrite of its operand is put in parentheses.
 function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: Ast.Binary, within?: string): string
   local tag = t.tag
   if is_bool(t) or tag == "never" or tag == "invalid" then
@@ -281,9 +282,9 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   local s = subject(ctx, node)
   if nilable(t) then
     local inner = ctx.store:non_nil(t)
-    -- Only a member that may be false makes nil and false two answers: a `true?` (an effect's `(true) | (nil, Failure)`)
-    -- is an optional like any other. An optional of a type parameter is held as one that may be `false`, whatever the
-    -- parameter's bounds: nothing here tells which types it stands for.
+    -- Only a member that may be false makes nil and false distinct cases. A `true?` (an effect's
+    -- `(true) | (nil, Failure)`) is an ordinary optional. An optional of a type parameter is treated as one that may
+    -- be `false`, regardless of its bounds, because nothing here tells which types it stands for.
     local boolean, parameter = false, false
     for _, m in ipairs(members_of(ctx.store, inner)) do
       boolean = boolean or (is_bool(m) and m.tag ~= "true")
@@ -309,8 +310,8 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
       "test its tag (`type(" .. text_of(ctx, node) .. ") == \"string\"`) or validate it, and use the checked value", { "any" })
     return "bad"
   end
-  -- A probe of a module (`Http and nil`, `if Fs then`) asks whether the module is there, which its name already says:
-  -- the table of a declaration is always there, so the test always holds and hides no mistake.
+  -- Probing a module (`Http and nil`, `if Fs then`) asks whether the module exists, which its name already
+  -- establishes. The table of a declaration is always present, so the test always holds and hides no mistake.
   if default == nil and (t.tag == "named") and t.value and peel(node).kind == "Name" then
     return "true"
   end
@@ -322,9 +323,9 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
     fix = "a type parameter may be nil or false: test it with `" .. text_of(ctx, node) .. " ~= nil` where it is bounded"
   elseif default ~= nil then
     local place = peel(node).kind
-    -- `or` cuts a call to its first value. Where the call would then end a list of values (a return, the arguments of
-    -- a call, a table), deleting the `or` passes on the values after it, so the fix keeps the cut for a call that may
-    -- return more. `...` is always optional and never reaches here.
+    -- `or` cuts a call to its first value. If the call ends a list of values (a return, call arguments, or a table),
+    -- deleting the `or` passes on the values after it. The fix keeps the cut for a call that may return more. `...`
+    -- is always optional and never reaches here.
     local cut = if ctx.spare[base_of(node).id] == true then "replace `" ..
         text_of(ctx, default) .. "` with `(" .. text_of(ctx, node) .. ")`, which keeps only the first value, as `or` did" else
       "delete `or ...`" end
