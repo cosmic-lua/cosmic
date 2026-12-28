@@ -501,17 +501,15 @@ function Host.docs(query: string): string
     -- Match a guide by name before searching for other results.
     local guide = Docs.guide(view, query:match("%S+") or "")
     if guide is string then return guide end
+    local short, short_why = Docs.compact(view, query, MODULE_BYTES)
+    if short == nil then return "host: docs: " .. tostring(short_why) end
+    if short is string then return short end
   end
   if bare then
     local brief, brief_why = Docs.brief(view, words)
     if brief == nil then return "host: docs: " .. tostring(brief_why) end
     local listing = Docs.listing(brief)
     if listing ~= nil then return listing end
-  end
-  if #words == 1 then
-    local short, short_why = Docs.compact(view, query, MODULE_BYTES)
-    if short == nil then return "host: docs: " .. tostring(short_why) end
-    if short is string then return short end
   end
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end

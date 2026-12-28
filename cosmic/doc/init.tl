@@ -39,6 +39,7 @@ local across = Usage.across
 local clipped = Search.clipped
 local coded = Usage.coded
 local columns = Examples.columns
+local command_of = Usage.command_of
 local database_of = Usage.database_of
 local docs_command = Usage.docs_command
 local effective_counts = Usage.effective_counts
@@ -47,7 +48,6 @@ local entry_module = Usage.entry_module
 local example_of = Search.example_of
 local first_sentence = Search.first_sentence
 local has_docs = Search.has_docs
-local heading = Search.heading
 local is_library = Usage.is_library
 local is_public = Usage.is_public
 local lookup = Resolve.lookup
@@ -62,6 +62,7 @@ local refuse_pure = Search.refuse_pure
 local call_line = Pages.call_line
 local compact = Pages.compact
 local is_offered = Pages.is_offered
+local offered = Pages.offered
 local render = Pages.render
 local taking_of = Members.taking_of
 local text = Examples.text
@@ -555,15 +556,37 @@ function Doc.render(view: Doc.View, entry: Doc.Entry): ({string}) | (nil, Failur
   return render(view, entry)
 end
 
---- How many entries a search shows whole, when nothing is named
---- exactly; the rest it lists a line each. A search ("read whole
---- file") touches dozens of entries, each a page with its examples.
---- What a query names exactly is shown whole however many there are:
---- the reader asked for each of them by name.
-local SHOWN_WHOLE <const> = 5
+--- How long the signature on a line for an entry runs.
+local LINE_SIGNATURE <const> = 90
 
---- How long the note after a listed entry's heading runs.
-local LISTED_NOTE <const> = 80
+--- How long the note on a line for an entry runs.
+local LINE_NOTE <const> = 100
+
+--- Returns `entry` as one line: its module, what it is and the first sentence of its documentation
+--- (`cosmic.fs Fs.read(path: string): string -- Returns a file.`).
+local function line_of(entry: Entry): string
+  local name = entry.module
+  local said = entry.text
+  if entry.kind == "example" then
+    local ex = example_of(entry)
+    name, said = name .. " " .. entry.symbol, ex.text
+  elseif entry.kind == "section" then
+    name = entry.source_symbol
+  elseif entry.kind == "code" or entry.kind == "removed" then
+    name = name .. " " .. entry.symbol
+  elseif entry.symbol ~= "" then
+    name = name .. " " .. clipped(call_line(entry), LINE_SIGNATURE)
+  end
+  local note = clipped(first_sentence(said), LINE_NOTE)
+  return name .. (if note ~= "" then " -- " .. note else "" end)
+end
+
+--- Returns the words that look `entry` up by name.
+local function name_of(entry: Entry): string
+  if entry.kind == "example" then return entry.module .. "." .. entry.symbol end
+  if entry.symbol == "" then return entry.module end
+  return if entry.source_symbol:find("[.:]") == nil then entry.module .. "." .. entry.symbol else entry.source_symbol end
+end
 
 --- Returns whether `word` is a qualified name ([`Fs.read`], [`cosmic.fs`], `Lid:open`) rather than prose. Multiple
 --- qualified names are looked up one by one, while bare words are searched together because bare words often match
@@ -573,9 +596,26 @@ local function qualified(word: string): boolean
     word:find("[.:][.:]") == nil and word:match("[.:]$") == nil
 end
 
---- Formats `found` (the result of `query`) as lines. Exact matches are shown in full; search results start with a
---- note that they only relate, followed by the first [`SHOWN_WHOLE`] entries in full and the rest one line each. A
---- guide [`written`] for another program returns its text alone.
+--- Returns how many entries of `found` (the result of `query`), from the first, a page shows whole. A name that several
+--- modules share ("read") and a search each find many entries, and a page of each buries the one the reader wants.
+local function shown_whole(view: View, found: Lookup, query: string): integer
+  local first = found[1]
+  if first == nil then return 0 end
+  if #found == 1 then return 1 end
+  if not found.exact then return 0 end
+  -- No name is more exact than a qualified one, so a line would leave no way to the page.
+  if found.named == 1 or first.kind == "example" or query:find("[.:#]") ~= nil then
+    return found.named
+  end
+  -- A module, a checker code or a command is what its bare name means most often.
+  local command = command_of(view, first)
+  local leads = first.symbol == "" or first.kind == "code" or (command ~= nil and command.name == query)
+  return if leads then 1 else 0 end
+end
+
+--- Formats `found` (the result of `query`) as lines: the entries of [`shown_whole`], then one line for each other entry.
+--- Search results start with a note that they only relate. A guide [`written`] for another program returns its text
+--- alone.
 local function page(view: View, found: Lookup,
                     query: string): ({string}) | (nil, Failure)
   local lines: mut {string} = {}
@@ -594,12 +634,12 @@ local function page(view: View, found: Lookup,
   if found.closest then
     lines[#lines + 1] = "No entry has every word of '" .. (meant or query) .. "'; closest matches:"
     lines[#lines + 1] = ""
-  elseif not found.exact then
-    lines[#lines + 1] = "No exact symbol match for '" .. (meant or query) ..
+  elseif not found.exact and meant == nil then
+    lines[#lines + 1] = "No exact symbol match for '" .. query ..
       "'; showing related documentation:"
     lines[#lines + 1] = ""
   end
-  local whole = if found.exact then #found else math.min(#found, SHOWN_WHOLE) end
+  local whole = shown_whole(view, found, query)
   for index = 1, whole do
     if index > 1 then
       lines[#lines + 1] = ""
@@ -611,25 +651,27 @@ local function page(view: View, found: Lookup,
     for _, line in ipairs(rendered) do
       lines[#lines + 1] = line
     end
-    local verb = found.verb
-    if verb ~= nil and index == found.modules then
-      lines[#lines + 1] = ""
-      local program = view.program or "cosmic"
-      local asked = if verb.symbol == "" then verb.module else verb.source_symbol end
-      lines[#lines + 1] = "See also: the command `" .. program .. " " .. query .. "` (`" .. docs_command(view) .. " " ..
-        asked .. "`, `" .. program .. " help " .. query .. "`)."
-    end
   end
-  if #found > whole then
+  local verb = found.verb
+  if verb ~= nil then
     lines[#lines + 1] = ""
-    lines[#lines + 1] = tostring((#found - whole)) .. " more; narrow the search, or look one up by name:"
-    for index = whole + 1, #found do
-      local entry = (assert(found[index], "index is within the lookup"))
-      local said = if entry.kind == "example" then example_of(entry).text else entry.text end
-      local note = clipped(first_sentence(said), LISTED_NOTE)
-      lines[#lines + 1] = "  " .. heading(entry) .. (if note ~= "" then " -- " .. note else "" end)
-    end
+    local program = view.program or "cosmic"
+    local asked = if verb.symbol == "" then verb.module else verb.source_symbol end
+    lines[#lines + 1] = "See also: the command `" .. program .. " " .. query .. "` (`" .. docs_command(view) .. " " ..
+      asked .. "`, `" .. program .. " help " .. query .. "`)."
   end
+  local next_one = found[whole + 1]
+  if next_one == nil then return lines end
+  if whole > 0 then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = tostring(#found - whole) .. " more:"
+  end
+  for index = whole + 1, #found do
+    local line = line_of((assert(found[index], "index is within the lookup")))
+    lines[#lines + 1] = line
+  end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "`" .. docs_command(view) .. " " .. name_of(next_one) .. "` shows one whole."
   return lines
 end
 
@@ -750,8 +792,8 @@ end
 ---   list in a page.
 --- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]): each is looked up in turn, as it would be
 ---   alone.
---- - otherwise: the words together as one query to [`Doc.lookup`] (a symbol, a module or words to search for). A
----   search lists at most [`SHOWN_WHOLE`] entries whole.
+--- - otherwise: the words together as one query to [`Doc.lookup`] (a symbol, a module or words to search for). One
+---   match is shown whole, and several are a line each ([`page`]).
 ---
 --- Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
@@ -819,70 +861,72 @@ function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failu
   return { lines = lines, found = #missed == 0, said = table.concat(said, ", ") }
 end
 
---- How long the signature on a line of [`Doc.brief`] runs.
-local BRIEF_SIGNATURE <const> = 90
+--- Returns whether `found` names one module, whatever symbols share its name. Several modules of a name are a list.
+local function names_one_module(found: Lookup): boolean
+  local first = found[1]
+  return found.exact and first ~= nil and first.symbol == "" and first.kind == "module" and
+    found.modules <= 1
+end
 
---- How long the note on a line of [`Doc.brief`] runs.
-local BRIEF_NOTE <const> = 100
-
---- Returns what a search for `words` finds as one line per function, with no full page:
+--- Returns what a lookup of `words` finds as one line per function, with no full page:
 --- `Module.name(signature) -- first sentence`. Results keep the order from [`Doc.lookup`] and leave out tests and
---- examples. Use this for a name that several modules share ("walk") or a search word, where full pages would be too
---- long. A field of a function type is listed when its module exposes it directly or when it is a method. With no
---- words, this lists the same modules as [`Doc.answer`]. `found` is false when there are no lines, and `said` counts
---- the lines. Returns nil and a [`Failure`] when a database cannot be read.
+--- examples. Use this for a module, for a name that several modules share ("walk") or for a search word, where full
+--- pages would be too long. A word that names one module lists each function the module offers after the module's own
+--- line, then its types on one line. A field of a function type is listed when its module exposes it directly or when
+--- it is a method. With no query ([`Doc.asked`]), this lists the same modules as [`Doc.answer`]. `found` is false when
+--- a query finds no line, and `said` counts the lines. Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
-  if table.concat(words, " ") == "" then
+  local asked = asked_of(view, words)
+  if asked == nil then
     local index, trouble = modules_asked(view, words)
     if index == nil then return nil, trouble end
     local lines: mut {string} = {}
     for _, summary in ipairs(index) do
-      local note = clipped((if summary.closed ~= "" then "(" .. summary.closed .. ") " else "" end) .. summary.text, BRIEF_NOTE)
+      local note = clipped((if summary.closed ~= "" then "(" .. summary.closed .. ") " else "" end) .. summary.text, LINE_NOTE)
       lines[#lines + 1] = summary.module .. (if note ~= "" then " -- " .. note else "" end)
     end
     return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
   end
-  -- Qualified names are each looked up alone, as [`Doc.answer`] does. Other words form one query.
-  local by_name = #words > 1
-  for _, word in ipairs(words) do
-    if word:find(".", 1, true) == nil then by_name = false end
-  end
-  local queries: mut {string} = {}
-  if by_name then
-    for _, word in ipairs(words) do
-      queries[#queries + 1] = word
-    end
-  else
-    queries[1] = table.concat(words, " ")
-  end
-  local found: mut {Types.Entry} = {}
-  for _, query in ipairs(queries) do
-    local part, why = Doc.lookup(view, query)
-    if part == nil then return nil, why end
-    for _, entry in ipairs(part) do
-      found[#found + 1] = entry
-    end
-  end
   local lines: mut {string} = {}
   local seen: mut {string: boolean} = {}
-  for _, entry in ipairs(found) do
-    local called, called_why = is_offered(view, entry)
-    if called == nil then return nil, called_why end
-    local listed = called or (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or
-      entry.kind == "module"
-    local module = entry.module
-    if listed and module:sub(-5) ~= "_test" and module:sub(-8) ~= "_example" then
-      local name = if entry.kind == "module" then module else module .. " " .. clipped(call_line(entry), BRIEF_SIGNATURE) end
-      -- A method that its record declares and its module defines (`function Watch.close(self: Watch)`) is one line.
-      local key = module .. " " .. entry.symbol
-      if seen[key] ~= true then
-        seen[key] = true
-        local note = clipped(first_sentence(entry.text), BRIEF_NOTE)
-        lines[#lines + 1] = name .. (if note ~= "" then " -- " .. note else "" end)
+  local all, missed = true, false
+  -- A method that its record declares and its module defines (`function Watch.close(self: Watch)`) is one line.
+  local function add(entry: Entry)
+    missed = false
+    local key = entry.module .. " " .. entry.symbol
+    if seen[key] == true then return end
+    seen[key] = true
+    local line = line_of(entry)
+    lines[#lines + 1] = line
+  end
+  for _, query in ipairs(asked) do
+    local found, why = Doc.lookup(view, query)
+    if found == nil then return nil, why end
+    missed = true
+    local module = if names_one_module(found) then found[1] else nil end
+    if module ~= nil then
+      local calls, kinds = offered(view, module)
+      if calls == nil then return nil, kinds end
+      add(module)
+      for _, call in ipairs(calls) do
+        add(call)
+      end
+      if #kinds > 0 then
+        lines[#lines + 1] = module.module .. " -- types: " .. table.concat(kinds, ", ")
       end
     end
+    for _, entry in ipairs(found) do
+      local called, called_why = is_offered(view, entry)
+      if called == nil then return nil, called_why end
+      local listed = called or (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or
+        entry.kind == "module"
+      if listed and entry.module:sub(-5) ~= "_test" and entry.module:sub(-8) ~= "_example" then
+        add(entry)
+      end
+    end
+    all = all and not missed
   end
-  return { lines = lines, found = #lines > 0, said = String.counted(#lines, "line") }
+  return { lines = lines, found = all, said = String.counted(#lines, "line") }
 end
 
 --- Returns the lines of a [`Doc.brief`] answer as text, with a final line naming the first function's full page
@@ -902,16 +946,28 @@ end
 --- few KB. It includes the first paragraph of the module's docs, one line per call (signature and start of its note),
 --- and the names of its types. To stay within `most` bytes, notes are shortened and then omitted. If the signatures
 --- alone exceed `most`, only the call names are shown. Returns false when `query` names no module or a module with no
---- calls, such as a guide. Returns nil and a [`Failure`] when a database cannot be read.
+--- calls, such as a guide, or when several modules have the name. The last lines name the symbols that share the module's
+--- name. Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.compact(view: Doc.View, query: string, most: integer): (string | false) | (nil, Failure)
   local found, why = Doc.lookup(view, query)
   if found == nil then return nil, why end
   local entry = found[1]
-  if not found.exact or entry == nil or entry.symbol ~= "" or entry.kind ~= "module" or
-      (found.named > 1 and found.verb == nil) then
+  if entry == nil or not names_one_module(found) then
     return false
   end
-  return compact(view, entry, most)
+  -- Past a third of the page, the names are cut: `cosmic docs` lists them all.
+  local others: mut {string} = {}
+  for index = 2, #found do
+    local other = (assert(found[index], "index is within the lookup"))
+    if other.module:sub(-5) ~= "_test" and other.module:sub(-8) ~= "_example" then
+      others[#others + 1] = name_of(other)
+    end
+  end
+  local tail = if #others > 0 then "\n" .. clipped("also named " .. query .. ": " .. table.concat(others, ", "), most // 3) else "" end
+  local shown, shown_why = compact(view, entry, most - #tail)
+  if shown == nil then return nil, shown_why end
+  if shown == false then return false end
+  return shown .. tail
 end
 
 --- Returns what `cosmic docs` prints for `query` as a single string by joining the lines of [`Doc.answer`]. Returns
@@ -956,7 +1012,7 @@ function Doc.library(index: {Doc.Summary}, skip?: {string: boolean}): string
 end
 
 --- Returns the entries for `cosmic docs --json <words...>`, which prints one JSON object per line. Unlike
---- [`Doc.answer`], it returns every entry in order rather than only the first few:
+--- [`Doc.answer`], it returns every entry whole and in order:
 --- - For each query [`Doc.asked`] returns, each entry from [`Doc.lookup`] has `query`, `exact` (whether the query
 ---   names the entry, and the entry does not stand in for a name the query gave), `module`, `symbol` (as the page
 ---   displays it, such as [`Fs.read`] or `doc.guides.x#heading`, or "" for a module), `kind`, `signature` and `text`.
