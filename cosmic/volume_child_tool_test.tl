@@ -90,7 +90,7 @@ local function test_a_program_of_the_same_core_starts_by_it(tmp: string)
   env["COSMIC_PORTABLE_CORE_OFFSET"] = tostring(layout.shell_length)
   env["COSMIC_PORTABLE_CORE_LENGTH"] = tostring(core.length)
   env["COSMIC_PORTABLE_CORE_SHA256"] = Codec.hex(core.digest)
-  local words = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v", "made" }
+  local words: mut {string} = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v", "made" }
   local function run(bytes: string, mode?: integer): Child.Result
     local _, _ = Fs.remove(tmp .. "/v/run")
     assert(Fs.write(tmp .. "/v/run", bytes, mode or 0x1ed))
@@ -110,4 +110,12 @@ local function test_a_program_of_the_same_core_starts_by_it(tmp: string)
     local launched = run(other)
     assert(launched.code == 7, tostring(launched.code) .. tostring(launched.stderr))
   end
+  -- The group and others may run it, and not its owner.
+  assert(not run(portable(program, fails, core), 0x1b5).ok)
+  -- The core that the parent runs is removed.
+  local own = tmp .. "/bin/core"
+  assert(Fs.write(own, program:sub(1, core.length), 0x1ed))
+  words = { own, "--artifact", parent, "without", own, table.unpack(words, 4) }
+  local alone = run(portable(program, fails, core))
+  assert(alone.code == 7, tostring(alone.code) .. tostring(alone.stderr))
 end
