@@ -8,6 +8,7 @@ local String = require("cosmic.string")
 local Yaml = require("cosmic.yaml")
 local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
+local Distance = require("internal.cosmic.distance")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
 local type Example = Types.Example
@@ -47,6 +48,7 @@ local record Search
   type Section = Section
   type Scored = Scored
   STOP_WORDS: {string:boolean}
+  DOC_WRITTEN: string
   CLOSEST: integer
   NOTE_LIMIT: integer
 end
@@ -83,13 +85,13 @@ end
 --- Returns the module rows for self-documenting modules whose last dotted segment is `query` (`json` for
 --- `cosmic.json`, `util` for `myproj.util`), with project modules before the standard library. Modules under
 --- `internal.cosmic`, test modules, and example modules are always excluded, as in [`Doc.index`], so a bare name
---- matches what a library user expects. A public source also excludes guides for working on the tree
---- ([`symbols.is_public_guide`]).
+--- matches what a library user expects. A public source also excludes the modules it does not record as public and the
+--- guides for working on the tree ([`symbols.is_public_guide`]).
 function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
-  local guides = if public then " AND (d.module NOT GLOB 'doc.guides.*' OR " .. symbols.guide_module("d.module") ..
-      ")" else "" end
+  local shown = if public then " AND (" .. symbols.public_only("d.module", true) .. " OR " ..
+      symbols.guide_module("d.module") .. ")" else "" end
   local rows, trouble = db:rows(
-    "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.module_ending_where("d") .. guides ..
+    "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.module_ending_where("d") .. shown ..
       " ORDER BY d.module LIKE 'cosmic.%', d.module, d.id",
     { text(query) })
   if rows == nil then
@@ -293,13 +295,18 @@ Search.STOP_WORDS = STOP_WORDS
 
 --- Returns the words of `query` that a search matches. Single-letter words are dropped when other words are present:
 --- they are usually flags ("cp -r", "rm -f") that no documentation spells alone, so requiring them would find
---- nothing. Stop words are dropped the same way, so "read from the file" searches for "read" and "file".
+--- nothing. Stop words are dropped the same way, so "read from the file" searches for "read" and "file". A name with
+--- dots or colons ([`Fs.read`], `package.json`) is one word, which matches only where it is written whole
+--- ([`written_whole`]).
 function Search.query_words(query: string): {string}
   local words: mut {string} = {}
   local short: mut {string} = {}
   local stop: mut {string} = {}
-  for word in query:gmatch("[%w_]+") do
-    if STOP_WORDS[word:lower()] == true then
+  for run in query:gmatch("[%w_.:]+") do
+    local word = run:gsub("^[.:]+", ""):gsub("[.:]+$", "")
+    if word == "" then
+      -- Punctuation alone, such as the `..` operator, is no word.
+    elseif STOP_WORDS[word:lower()] == true then
       stop[#stop + 1] = word
     elseif #word > 1 then
       words[#words + 1] = word
@@ -314,6 +321,25 @@ function Search.query_words(query: string): {string}
   return if #short > 0 then short else stop end
 end
 local query_words = Search.query_words
+
+--- Returns the SQL condition that `written`, an SQL text, contains each name with dots or colons in `words` as typed, in
+--- any letter case. It opens with " AND ", and is "" if no word is such a name. The index alone would match the parts of
+--- a name in a sentence, stemmed: `Link.take` in "what links take". Adds each name to `binds`.
+function Search.written_whole(words: {string}, written: string, binds: mut {Sqlite.Value}): string
+  local out = ""
+  for _, word in ipairs(words) do
+    if word:find("[.:]") ~= nil then
+      local typed = text(word:lower())
+      binds[#binds + 1] = typed
+      out = out .. " AND instr(lower(" .. written .. "), ?" .. tostring(#binds) .. ") > 0"
+    end
+  end
+  return out
+end
+local written_whole = Search.written_whole
+
+--- The SQL text of `docs` row `d` that [`written_whole`] reads.
+Search.DOC_WRITTEN = "d.module || ' ' || d.source_symbol || ' ' || d.signature || ' ' || " .. SHOWN_TEXT
 
 --- The first word of `query` a search keeps (see [`query_words`]).
 local function lead_word(query: string): string
@@ -347,8 +373,8 @@ function Search.stand_ins(db: Sqlite.Handle, public: boolean,
 end
 
 --- Returns fallback matches within `qualifier` when a qualified name (`Proc.which`) has no exact match. Searches
---- `qualifier`'s members for `name`'s words, best match first, or returns every exported function in `qualifier` if
---- none matches. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
+--- `qualifier`'s members for `name`'s words, best match first. If none matches, returns the functions `name` may be a
+--- mistyping of ([`Distance.reach`]), or every exported function in `qualifier` if there are none. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
 --- matches elsewhere.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
                        name: string): ({Entry}) | (nil, Failure)
@@ -379,7 +405,15 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
   if rows == nil then
     return nil, trouble
   end
-  return entries_of(rows)
+  local all = entries_of(rows)
+  local typed = name:lower()
+  local reach = Distance.reach(typed)
+  local near: mut {Entry} = {}
+  for _, entry in ipairs(all) do
+    local last = entry.source_symbol:match("[%w_]+$") or ""
+    if Distance.between(typed, last:lower(), reach) <= reach then near[#near + 1] = entry end
+  end
+  return if #near > 0 then near else all end
 end
 
 --- Relevance weights for `docs_fts` columns. A match in a symbol name weighs more than one in a signature, and both
@@ -397,6 +431,10 @@ Search.CLOSEST = CLOSEST
 local SECTIONS = 3
 
 local AHEAD = 3
+
+--- The most worked examples a search offers. They follow the documentation because most only use the words in passing,
+--- and the page of a symbol shows its own.
+local EXAMPLES = 5
 
 --- Returns how many of `count` words a row must match when no row matches all. Requires half (at least two), so a
 --- query with one unknown word does not match rows containing only the other.
@@ -528,9 +566,10 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
     binds[#binds + 1] = text(table.concat(typed, " "))
     phrase = "instr(replace(lower(" .. SHOWN_TEXT .. "), char(10), ' '), ?" .. tostring(#binds) .. ") > 0 DESC, "
   end
+  local whole = written_whole(words, Search.DOC_WRITTEN, binds)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. ", d.id FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid " ..
-      "WHERE docs_fts MATCH ?1 AND " .. symbols.shown_in(db, "d", public) ..
+      "WHERE docs_fts MATCH ?1 AND " .. symbols.shown_in(db, "d", public) .. whole ..
       " ORDER BY " .. stands_in .. "lower(d.symbol) IN (" .. table.concat(hits, ", ") ..
       ") DESC, " .. said .. phrase .. "d.kind = 'field', bm25(docs_fts, " .. DOCS_WEIGHTS ..
       "), d.module, d.id LIMIT " .. tostring(LIMIT),
@@ -558,14 +597,16 @@ end
 
 --- Returns every worked example whose name, comment, or checked source contains every word of `query`. Each example
 --- is returned as itself rather than as a symbol it calls, because its source cannot say which call is its subject.
-local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string): ({Entry}) | (nil, Failure)
+local function searched_examples(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
+  local binds: mut {Sqlite.Value} = { text(fts_query(query)) }
+  local whole = written_whole(query_words(query), "e.name || ' ' || e.text || ' ' || e.source", binds)
   local rows, trouble = db:rows(
     "SELECT " .. example_columns .. " FROM examples_fts " ..
       "JOIN examples e ON e.id = examples_fts.rowid " ..
-      "WHERE examples_fts MATCH ?1 AND " .. symbols.public_only("e.module", public) ..
+      "WHERE examples_fts MATCH ?1 AND " .. symbols.public_only("e.module", public) .. whole ..
       -- Names and prose describe intent; source often mentions incidental APIs.
-      " ORDER BY bm25(examples_fts, 3.0, 2.0, 0.2), e.module, e.file, e.line LIMIT 20",
-    { text(fts) })
+      " ORDER BY bm25(examples_fts, 3.0, 2.0, 0.2), e.module, e.file, e.line LIMIT " .. tostring(EXAMPLES),
+    binds)
   if rows == nil then
     return nil, trouble
   end
@@ -663,6 +704,14 @@ local function sections_of(guide: string): {Section}
   return out
 end
 
+--- Returns the entry of kind `section` for `section` of `guide`.
+local function section_entry(guide: Entry, section: Section): Entry
+  return { module = guide.module, symbol = "#" .. section.anchor,
+    source_symbol = guide.module .. "#" .. section.anchor, exported = true, kind = "section",
+    signature = "## " .. section.heading, text = section.body, file = guide.file, line = 0, uses = 0, links = 0,
+    examples = 0, related = {} }
+end
+
 --- Returns guide sections that contain every word of `query`, either stemmed in the heading (so "narrowing" finds
 --- "narrowing a value") or as a whole word in the text. Each result is an entry of kind `section` naming the guide
 --- and heading, ordered best first: sections with a word in the heading come first, then by word frequency. Each
@@ -701,11 +750,7 @@ local function guide_sections(db: Sqlite.Handle, public: boolean, query: string)
       end
       if score >= 0 then
         if headed then score = score + 100 end
-        local at = guide.module .. "#" .. section.anchor
-        scored[#scored + 1] = { entry = { module = guide.module, symbol = "#" .. section.anchor,
-          source_symbol = at, exported = true, kind = "section", signature = "## " .. section.heading,
-          text = section.body, file = guide.file, line = 0, uses = 0, links = 0, examples = 0,
-          related = {} }, score = score }
+        scored[#scored + 1] = { entry = section_entry(guide, section), score = score }
       end
     end
   end
@@ -721,6 +766,25 @@ local function guide_sections(db: Sqlite.Handle, public: boolean, query: string)
   return out
 end
 
+--- Returns the section that `guide` (its last name or its full name) has under `anchor`, as an entry of kind `section`,
+--- or an empty list if there is none.
+function Search.section(db: Sqlite.Handle, public: boolean, guide: string, anchor: string): ({Entry}) | (nil, Failure)
+  local rows, trouble = db:rows(
+    "SELECT " .. columns .. " FROM docs d WHERE d.symbol = '' AND d.kind = 'module' AND d.module IN (?1, 'doc.guides.' || ?1) AND " ..
+      (if public then symbols.guide_module("d.module") else "d.module GLOB 'doc.guides.*'" end) .. " ORDER BY d.module",
+    { text(guide) })
+  if rows == nil then
+    return nil, trouble
+  end
+  local out: mut {Entry} = {}
+  for _, page in ipairs(entries_of(rows)) do
+    for _, section in ipairs(sections_of(page.text)) do
+      if section.anchor == anchor then out[#out + 1] = section_entry(page, section) end
+    end
+  end
+  return out
+end
+
 --- Returns results from [`searched_docs`] and [`searched_examples`] together. Each example is kept once as itself,
 --- and documentation rows keep their real symbol identity.
 function Search.searched(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
@@ -732,7 +796,7 @@ function Search.searched(db: Sqlite.Handle, public: boolean, query: string): ({E
   if from_docs == nil then
     return nil, docs_trouble
   end
-  local from_examples, examples_trouble = searched_examples(db, public, fts)
+  local from_examples, examples_trouble = searched_examples(db, public, query)
   if from_examples == nil then
     return nil, examples_trouble
   end

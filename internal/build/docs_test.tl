@@ -668,7 +668,7 @@ local function test_a_modules_member_in_full_is_exact(dir: string)
   assert(ok == "", ok)
   for _, query in ipairs({ "cosmic.thing.ok", "Thing.ok" }) do
     local found = assert(Doc.lookup(view({ db }), query))
-    assert(not found.exact or #found == 0 or support.nth(found, 1).source_symbol ~= "Result.ok", query)
+    assert(not found.exact, query)
   end
   assert(db:close())
 end
@@ -1585,12 +1585,12 @@ local function test_cosmic_alone_lists_the_standard_library(dir: string)
   end
 end
 
---- A search with no exact match shows its first five entries whole and
---- names the rest a line each, so a broad word's results fit in a page.
-local function test_a_search_shows_five_whole_and_lists_the_rest(dir: string)
+--- A search with several matches lists each on a line and shows none whole, so a broad word's results fit in a page. A
+--- search with one match shows it whole.
+local function test_a_search_lists_a_line_a_match_and_shows_a_single_match_whole(dir: string)
   local lines: mut {string} = { "--- Many things.", "local record Many", "end", "" }
   for at = 1, 8 do
-    lines[#lines + 1] = "--- Sentinel number " .. tostring(at) .. ". Then more words."
+    lines[#lines + 1] = "--- Sentinel number " .. tostring(at) .. ". Then more words" .. (if at == 8 then ", alone." else "." end)
     lines[#lines + 1] = "function Many.f" .. tostring(at) .. "(): integer"
     lines[#lines + 1] = "  return " .. tostring(at)
     lines[#lines + 1] = "end"
@@ -1602,18 +1602,89 @@ local function test_a_search_shows_five_whole_and_lists_the_rest(dir: string)
   local text = answered(answer)
   assert(answer.found and answer.said == "8 found", answer.said)
   assert(text:find("No exact symbol match for 'sentinel'", 1, true), text)
-  local whole, listed = 0, 0
+  local listed = 0
   for _, line in ipairs(answer.lines) do
-    if line:match("^cosmic%.many Many%.f%d %(") then whole = whole + 1 end
-    if line:match("^  cosmic%.many Many%.f%d %(cosmic/many%.tl:%d+%) %-%- Sentinel number %d%.$") then
+    if line:match("^cosmic%.many Many%.f%d%(%): integer %-%- Sentinel number %d%.$") then
       listed = listed + 1
     end
   end
-  assert(whole == 5 and listed == 3, tostring(whole) .. " whole, " .. tostring(listed) .. " listed:\n" .. text)
-  assert(text:find("3 more; narrow the search", 1, true), text)
+  assert(listed == 8, tostring(listed) .. " listed:\n" .. text)
+  assert(text:find("`cosmic docs Many.f1` shows one whole.", 1, true) ~= nil and not text:find("Then more words", 1, true), text)
+  local single = answered(assert(Doc.answer(view({ db }), { "sentinel", "alone" })))
+  assert(single:find("cosmic.many Many.f8 (cosmic/many.tl:", 1, true) ~= nil and
+      single:find("Then more words, alone.", 1, true) ~= nil and not single:find("shows one whole", 1, true), single)
   local near = assert(Doc.answer(view({ db }), { "sentinel", "number", "unheard" }))
   assert(answered(near):find("No entry has every word of 'sentinel number unheard'; closest matches:",
     1, true), answered(near))
+end
+
+--- A name that several things have lists them, each by a name of its own; a module of the name is shown whole first.
+local function test_a_shared_name_lists_what_has_it(_: string)
+  local db = database({
+    { "cosmic.door", "", "module", "", "Doors.", "cosmic/door.tl", "1" },
+    { "cosmic.door", "Door.open", "function", "function Door.open()", "Opens a door.\n\nSlowly.", "cosmic/door.tl", "3" },
+    { "cosmic.shop", "", "module", "", "Shops.", "cosmic/shop.tl", "1" },
+    { "cosmic.shop", "Shop.open", "function", "function Shop.open()", "Opens a shop.", "cosmic/shop.tl", "3" },
+    { "cosmic.shop", "Shop.door", "function", "function Shop.door()", "Finds its door.", "cosmic/shop.tl", "9" },
+  }, {}, { "cosmic.door", "cosmic.shop" })
+  local open = answered(assert(Doc.answer(view({ db }), { "open" })))
+  assert(open == "cosmic.door Door.open() -- Opens a door.\ncosmic.shop Shop.open() -- Opens a shop.\n\n" ..
+      "`cosmic docs Door.open` shows one whole.\n", open)
+  -- A qualified name shows each thing of that name whole, because no name is more exact.
+  local twice = database({
+    { "cosmic.shop", "Shop.File", "record", "record File", "A file.\n\nOpen.", "cosmic/shop.tl", "1" },
+    { "cosmic.shop", "Shop.File", "field", "type File = File", "Its file.\n\nNamed.", "cosmic/shop.tl", "3" },
+    { "cosmic.shop", "File:shut", "method", "function shut(self): boolean", "Shuts it.", "cosmic/shop.tl", "5" },
+    { "cosmic.shop", "Shop.shut", "function", "function Shop.shut()", "Shuts up.", "cosmic/shop.tl", "7" },
+  }, {}, { "cosmic.shop" })
+  local bare = answered(assert(Doc.answer(view({ twice }), { "File" })))
+  assert(bare:find("cosmic.shop record Shop.File -- A file.\ncosmic.shop type Shop.File = File -- Its file.\n", 1, true) == 1 and
+      bare:find("`cosmic docs Shop.File` shows one whole.", 1, true) ~= nil, bare)
+  local each = answered(assert(Doc.answer(view({ twice }), { "Shop.File" })))
+  assert(each:find("Open.", 1, true) ~= nil and each:find("Named.", 1, true) ~= nil, each)
+  local shut = answered(assert(Doc.answer(view({ twice }), { "shut" })))
+  assert(shut:find("cosmic.shop File:shut(self): boolean -- Shuts it.\n", 1, true) == 1, shut)
+  assert(twice:close())
+  local door = answered(assert(Doc.answer(view({ db }), { "door" })))
+  assert(door:find("cosmic.door (cosmic/door.tl)\n  Doors.", 1, true) == 1 and
+      door:find("\n1 more:\ncosmic.shop Shop.door() -- Finds its door.\n", 1, true) ~= nil, door)
+  assert(db:close())
+end
+
+--- A qualified name that nothing has finds a member it may be a mistyping of, then what has its last part as a name,
+--- and otherwise nothing: not the entries that only say its parts.
+local function test_a_qualified_name_that_nothing_has_finds_no_unrelated_words(_: string)
+  local db = database({
+    { "cosmic.shop", "", "module", "", "Shops. What the links take is told here, as `clerk.toml` says.", "cosmic/shop.tl", "1" },
+    { "cosmic.shop", "Shop.open", "function", "function Shop.open()", "Opens a shop.", "cosmic/shop.tl", "3" },
+    { "cosmic.shop", "Shop.close", "function", "function Shop.close()", "Closes a shop.", "cosmic/shop.tl", "9" },
+  }, {}, { "cosmic.shop" })
+  local typed = assert(Doc.lookup(view({ db }), "Shop.opne"))
+  assert(#typed == 1 and support.nth(typed, 1).source_symbol == "Shop.open" and not typed.exact, tostring(#typed))
+  local far = assert(Doc.lookup(view({ db }), "Shop.wander"))
+  assert(#far == 2, tostring(#far))
+  local other = assert(Doc.lookup(view({ db }), "Link.open"))
+  assert(#other == 1 and support.nth(other, 1).source_symbol == "Shop.open" and not other.exact and
+      other.respelled == "open", tostring(#other))
+  local none = assert(Doc.answer(view({ db }), { "Link.take" }))
+  assert(not none.found and #none.lines == 0, answered(none))
+  local written = assert(Doc.lookup(view({ db }), "clerk.toml"))
+  assert(#written == 1 and support.nth(written, 1).module == "cosmic.shop", tostring(#written))
+  assert(db:close())
+end
+
+--- A brief of one module lists the calls it offers and its types, and a guide or a shared module name stays a line.
+local function test_brief_lists_what_a_module_offers(dir: string)
+  local db = built(dir, fs_tree())
+  for _, query in ipairs({ "cosmic.fs", "fs" }) do
+    local brief = assert(Doc.brief(view({ db }), { query }))
+    local text = answered(brief)
+    assert(text:find("cosmic.fs -- ", 1, true) == 1 and text:find("\ncosmic.fs Fs.read(path: string)", 1, true) ~= nil and
+        text:find("\ncosmic.fs Fs.write(", 1, true) ~= nil, text)
+  end
+  local both = assert(Doc.brief(view({ db }), { "Fs.read", "Nope.unheard" }))
+  assert(#both.lines == 1 and not both.found, answered(both))
+  assert(db:close())
 end
 
 --- A name counts as documented by an example only when the example
@@ -3134,6 +3205,7 @@ local function test_a_type_takes_members_through_a_required_module(dir: string)
   local function found(query: string): string
     local rows = assert(Doc.lookup(looked, query))
     local out: mut {string} = {}
+    if not rows.exact then return "" end
     for _, row in ipairs(rows) do
       out[#out + 1] = row.module .. " " .. row.source_symbol .. " " .. row.signature
     end
@@ -3290,6 +3362,7 @@ local function test_a_public_source_answers_for_what_its_database_records(_: str
   assert(table.concat(listed, " ") == "cosmic.fs greet", table.concat(listed, " "))
   assert(#assert(Doc.lookup(public, "veil")) == 0, "a module the database does not record answers")
   assert(#assert(Doc.lookup(public, "cosmic.hidden")) == 0, "a module the database does not record is found by name")
+  assert(#assert(Doc.lookup(public, "hidden")) == 0, "a module the database does not record is found by its last name")
   local found = assert(Doc.lookup(public, "salutation"))
   assert(#found == 1 and support.nth(found, 1).source_symbol == "Greet.hello", tostring(#found))
   -- Read as the tree's own, the same database covers everything.
@@ -3759,7 +3832,13 @@ local function test_a_search_finds_the_section_of_a_guide_that_says_the_word()
   end
   assert(seen == 1, "a section is offered once, not " .. tostring(seen))
   local text = table.concat(assert(Doc.answer(view({ db }), { "narrowing" })).lines, "\n")
-  assert(text:find("doc.guides.language#narrowing (doc/guides/language.md)", 1, true), text)
+  assert(text:find("\ndoc.guides.language#narrowing -- A test narrows a value in the branch it guards.\n", 1, true) ~= nil, text)
+  -- The line names the section, and its name shows the section alone.
+  for _, name in ipairs({ "doc.guides.language#narrowing", "language#narrowing" }) do
+    local whole = table.concat(assert(Doc.answer(view({ db }), { name })).lines, "\n")
+    assert(whole:find("doc.guides.language#narrowing (doc/guides/language.md)", 1, true) == 1, whole)
+    assert(whole:find("field narrows nothing", 1, true) ~= nil and not whole:find("fixed unless", 1, true), whole)
+  end
   assert(text:find("A test narrows a value", 1, true) ~= nil and not text:find("Rules of the language", 1, true), text)
   assert(db:close())
 end
