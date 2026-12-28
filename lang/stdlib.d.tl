@@ -1,16 +1,16 @@
 --- @kind language
--- The Lua standard library's declarations, as the checker reads them: the trust boundary of the type layer, the typing
--- the checker takes without proof.
--- Auditing or changing a declaration is an edit of this file.
+-- The Lua standard library's declarations as the checker reads them. This file is the trust boundary of the type
+-- layer: the types the checker takes without proof. Auditing or changing a declaration is an edit to this file.
 --
--- A function that returns nil where Lua does says so (`string.find`, `tonumber`, `math.tointeger`), one that changes a
--- collection it is given takes it `mut`, and one that the fork types by a special case in its checker (`assert`,
--- `math.abs`) is declared by overloads, and `math.max` and `math.min` over a `Numeric` type parameter. The
--- `coroutine` library is Lua's own, but for the values that Lua lets a `resume` send in.
+-- Functions that can return nil in Lua declare an optional return (`string.find`, `tonumber`, `math.tointeger`).
+-- Functions that modify a collection take it as `mut`. Functions that the fork types by a special case in its checker
+-- (`assert`, `math.abs`) use overloads, and `math.max` and `math.min` use a `Numeric` type parameter. The `coroutine`
+-- library matches Lua's, except for values that `resume` can pass in.
 do
-  -- A coroutine. Nothing says which one a `coroutine.yield` feeds, so what comes out of one is `any`. Nothing is sent in,
-  -- though Lua can: a `function()` may be one with an optional parameter of any type, which the values of a `resume`
-  -- would fill. A body reads its inputs from the locals around it, which have their types.
+  -- A coroutine. Nothing says which coroutine a `coroutine.yield` feeds, so values yielded from a coroutine have type
+  -- `any`. `resume` sends no arguments in, though Lua allows it: a `function()` may be a function with an optional
+  -- parameter of any type that `resume` would fill. A coroutine body reads its inputs from surrounding locals, which
+  -- have their own types.
   global record Coroutine
     userdata
   end
@@ -29,7 +29,7 @@ do
 
   global record coroutine
     close: function(co: Coroutine): (true) | (false, any)
-    -- A body returns nothing, one value, or any number of what is `any` already.
+    -- A coroutine body returns nothing, one value, or any number of `any` values.
     create: function(f: function()): Coroutine
     create: function<R>(f: function(): R): Coroutine
     create: function(f: function(): any...): Coroutine
@@ -52,8 +52,8 @@ do
   end
 
   global record debug
-    -- The opaque value of a function's upvalue or a userdata's user value: no type of the language names a userdata, so
-    -- the functions of `debug` that take or return one say this.
+    -- The opaque value of a function's upvalue or a userdata's user value. No language type names a userdata, so
+    -- `debug` functions that take or return one use this type.
     record Userdata
       userdata
     end
@@ -203,14 +203,14 @@ do
     acos: function(x: number): number
     asin: function(x: number): number
     atan: function(y: number, x?: number): number
-    --- The least integer not below `x`. Unlike Lua's, it raises where no integer equals the result: for `1e300`, an
-    --- infinity or NaN.
+    --- Returns the smallest integer greater than or equal to `x`. Unlike Lua's, this function raises if no integer
+    --- equals the result, such as for `1e300`, an infinity or NaN.
     ceil: function(x: number): integer
     cos: function(x: number): number
     deg: function(x: number): number
     exp: function(x: number): number
-    --- The greatest integer not above `x`. Unlike Lua's, it raises where no integer equals the result: for `1e300`, an
-    --- infinity or NaN.
+    --- Returns the largest integer less than or equal to `x`. Unlike Lua's, this function raises if no integer equals
+    --- the result, such as for `1e300`, an infinity or NaN.
     floor: function(x: number): integer
 
     fmod: function(x: integer, y: integer): integer
@@ -243,7 +243,7 @@ do
     sqrt: function(x: number): number
     tan: function(x: number): number
     tointeger: function(x: any): integer?
-    -- What kind of number `x` is, nil where it is no number.
+    -- The kind of number `x` is, or nil if `x` is not a number.
     enum NumberType
       "integer" "float"
     end
@@ -290,15 +290,15 @@ do
     config: string
     loaded: mut {string:any}
     preload: {string : function(modname?: string, extra?: any): (any) }
-    --- Each takes a module's name and returns its loader and the loader's extra value; where it knows no such module,
-    --- it returns a message that says why (the standard searchers and the store's) or nothing.
+    --- Each searcher takes a module name and returns its loader and the loader's extra value. If it does not know the
+    --- module, it returns a reason message (the standard searchers and the store's) or nothing.
     mut searchers: { (function(string): (((function(modname?: string, extra?: any): (any)) | string)?, any)) }
 
-    -- The runtime removes `path`, `cpath`, `loadlib` and `searchpath` (core/surface.c): a module comes only from the
-    -- database, so none is declared.
-    -- A program outside the tree may not read `package` ([`lang.project_refusals`]): it would be handed the raw table of a
-    -- C binding by `package.searchers[n]("cosmic.net")`, which unchecked calls then reach. The tree check `package_readers`
-    -- holds the tree to the files that read it.
+    -- The runtime removes `path`, `cpath`, `loadlib` and `searchpath` (core/surface.c). Modules come only from the
+    -- database, so none of those fields are declared. A program outside the tree may not read `package`
+    -- ([`lang.project_refusals`]), because `package.searchers[n]("cosmic.net")` would return the raw table of a C
+    -- binding that unchecked calls could then reach. The tree check `package_readers` limits `package` reads in the
+    -- tree to the files allowed to read it.
   end
 
   global record string
@@ -307,9 +307,9 @@ do
 
     char: function(...: integer): string
     dump: function(f: function(...: any): (any...), strip?: boolean): string
-    -- The checker types the captures of `find`, `match` and `gmatch` and the arguments of a `gsub` callback from a literal
-    -- pattern (lang/check/init.tl, [`Calls.refine`]): a position capture `()` is an integer, and these declarations hold
-    -- for a pattern that is no literal, where every capture is a string.
+    -- The checker types the captures of `find`, `match` and `gmatch`, and the arguments of a `gsub` callback, from a
+    -- literal pattern (lang/check/init.tl, [`Calls.refine`]). A position capture `()` is an integer. These
+    -- declarations hold for a non-literal pattern, where every capture is a string.
     find: function(s: string, pattern: string, init?: integer, plain?: boolean): integer?, integer?, string...
     format: function(formatstring: string, ...: any): string
     gmatch: function(s: string, pattern: string, init?: integer): (function(): string...)
@@ -358,7 +358,8 @@ do
     sort: function<A is Ordered>(list: mut {A}, comp?: function(A, A): boolean)
     sort: function<A>(list: mut {A}, comp: function(A, A): boolean)
 
-    --- The checker gives `A...` where the range is shown to be inside the array: a key outside it reads nil.
+    --- The checker types the result as `A...` when the range is shown to be inside the array. A key outside the array
+    --- reads nil.
     unpack: function<A>(list: {A}, i?: integer, j?: integer): A?...
   end
 
@@ -379,8 +380,8 @@ do
       "restart"
     end
 
-    -- Lua 5.5's "param" option reads (and with a value, sets) one of the collector's parameters, and answers its value
-    -- before the call. 5.4's "setpause" and "setstepmul" are gone, and a mode takes no parameters.
+    -- Lua 5.5's "param" option reads (and with a value, sets) one of the collector's parameters, and returns its
+    -- value before the call. Lua 5.4's "setpause" and "setstepmul" are gone, and a mode takes no parameters.
     enum CollectGarbageParamOption
       "param"
     end
@@ -427,8 +428,8 @@ do
     -- `A | nil` straight back.
     assert: function<A>(v: A?): A
     assert: function<A, B>(v: A?, message: B, ...: any): (A, B, any...)
-    -- What `v!` calls: `v` where it is not nil, `false` among them, and a raise
-    -- of `message` (a Failure as it is) where it is nil.
+    -- What `v!` calls: returns `v` if it is not nil (including `false`), or raises `message` (passing a Failure
+    -- through as-is) if `v` is nil.
     must: function<A>(v: A?): A
     must: function<A, B>(v: A?, message: B, ...: any): (A, B, any...)
 
@@ -446,25 +447,26 @@ do
     -- An iterator called directly gives nil at the end, which `for` reads as the end and never as a value.
     ipairs: function<A>(t: {A}): ((function({A}, integer): (integer, A) | (nil)), {A}, integer)
 
-    -- A chunk given no environment is loaded as text and reads a table of its own: the base functions that reach nothing
-    -- else and share no state with the host (not `collectgarbage` or `warn`), and copies of `coroutine`, `math`, `string`,
-    -- `table` and `utf8` without `string.dump`, `math.random` and `math.randomseed`. A chunk that assigns into a library
-    -- changes its copy; `getmetatable("x")` returns a copy of the string metatable. A method call on a string,
-    -- `("x"):rep(2)`, goes through the real metatable to the host's own library, which the chunk cannot change (so
-    -- `("x").dump` reaches the host's `string.dump`, which is harmless: the chunk can load text alone). `print` writes
-    -- to the host's standard output. The chunk
-    -- holds neither `require` nor `package`, `_G` or `_ENV`, so it cannot load a module the build does not see, and the
-    -- `load` it reaches takes text alone. A program that needs more passes the environment, the globals for all of them.
+    -- A chunk given no environment is loaded as text and runs with a fresh table of its own. That table holds the
+    -- base functions that reach nothing else and share no state with the host (excluding `collectgarbage` and
+    -- `warn`), plus copies of `coroutine`, `math`, `string`, `table` and `utf8` without `string.dump`, `math.random`
+    -- and `math.randomseed`. A chunk that assigns into a library changes only its copy, and `getmetatable("x")`
+    -- returns a copy of the string metatable. A method call on a string, `("x"):rep(2)`, goes through the real
+    -- metatable to the host's own library, which the chunk cannot change. Thus `("x").dump` reaches the host's
+    -- `string.dump`, which is harmless because the chunk can only load text. `print` writes to the host's standard
+    -- output. The chunk has none of `require`, `package`, `_G` or `_ENV`, so it cannot load a module the build does
+    -- not see, and its `load` takes only text. A program that needs more passes an environment, which supplies all of
+    -- the chunk's globals.
     --
-    -- No chunk is bytecode: `load` takes text alone, whatever environment it is given, and raises at the mode 'b' (or
-    -- "bt") by name. Lua checks no bytecode, so a crafted chunk would break the VM's memory safety: read and write memory
-    -- it was given no reference to and reach anything the process can. A binary chunk given the mode "t" or none fails
-    -- to load, as Lua says ("attempt to load a binary chunk"). Load the source text instead. `loadfile` and `dofile` are
-    -- removed, so a file's bytes reach a chunk only through this `load`, as text.
+    -- No chunk is bytecode: `load` takes only text, whatever environment it is given, and raises on mode 'b' (or
+    -- "bt") by name. Lua does not verify bytecode, so a crafted chunk would break the VM's memory safety by reading
+    -- and writing memory it has no reference to and reaching anything the process can. A binary chunk given mode "t"
+    -- or no mode fails to load with Lua's error ("attempt to load a binary chunk"). Load the source text instead.
+    -- `loadfile` and `dofile` are removed, so a file's bytes reach a chunk only through this `load`, as text.
     --
-    -- The environment of the chunk is a `mut {string: any}`: the chunk assigns the globals it defines into it, so a table of
-    -- one value type would be unsound there. [`cosmic.env`]'s [`Env.chunk`] makes one from a table of the values the chunk
-    -- reads.
+    -- The chunk's environment is a `mut {string: any}` because the chunk assigns the globals it defines into that
+    -- table, so a table with one value type would be unsound. [`cosmic.env`]'s [`Env.chunk`] builds an environment
+    -- from a table of the values the chunk reads.
     load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: LoadMode, env?: mut {string:any}): ((function(...: any): any...)?, string?)
     load: function(chunk: (string | LoadFunction), chunkname?: string, mode?: string, env?: mut {string:any}): ((function(...: any): any...)?, string?)
 
@@ -474,9 +476,10 @@ do
     next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
 
     pairs: function<K is Key, V>(t: {K:V}): ((function(t: {K:V}, index?: K): (K, V) | (nil)), {K:V}, K?)
-    -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3,
-    -- or any number of one type, `R...`): the result is `(true, R...) | (false, any)`, and for `xpcall`
-    -- `(false, H | string)`, what the message handler returns or the string Lua gives when the handler itself raises.
+    -- One overload for each count of arguments passed (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and values returned
+    -- (0 to 3, or any number of one type, `R...`). `pcall` returns `(true, R...) | (false, any)`. For `xpcall`, the
+    -- failure branch is `(false, H | string)`: what the message handler returns, or the string Lua gives when the
+    -- handler itself raises.
     pcall: function(f: (function())): (true) | (false, any)
     pcall: function<R1>(f: (function(): R1)): (true, R1) | (false, any)
     pcall: function<R1, R2>(f: (function(): (R1, R2))): (true, R1, R2) | (false, any)
@@ -512,10 +515,11 @@ do
     pcall: function<A1, A2, A3, A4, R>(f: (function(A1, A2, A3, A4): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4): (true, R...) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, R>(f: (function(A1, A2, A3, A4, A5): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5): (true, R...) | (false, any)
     pcall: function<A1, A2, A3, A4, A5, A6, R>(f: (function(A1, A2, A3, A4, A5, A6): R...), arg1: A1, arg2: A2, arg3: A3, arg4: A4, arg5: A5, arg6: A6): (true, R...) | (false, any)
-    --- Writes its arguments to standard output, a tab between each and a newline after: each as `tostring` gives
-    --- it, but a table with no `__tostring` or `__name` (a record, a list, a map, or an instance of a class with no
-    --- `__tostring`, by its fields) as JSON, laid out as [`Json.encode_any`]'s `"fractured"` lays it out, where JSON
-    --- can say it in at most 1 MiB; else by its address, as `tostring` gives it.
+    --- Writes its arguments to standard output, separated by tabs and followed by a newline. Each argument uses
+    --- `tostring`, except a table with no `__tostring` or `__name` (a record, a list, a map, or an instance of a
+    --- class with no `__tostring`, formatted by its fields). That table is formatted as JSON with
+    --- [`Json.encode_any`]'s `"fractured"` layout if JSON can represent it in at most 1 MiB. Otherwise, it is
+    --- formatted by its address, as `tostring` gives it.
     print: function(...: any)
     rawequal: function(v1: any, v2: any): boolean
 

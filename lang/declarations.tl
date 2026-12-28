@@ -1,75 +1,70 @@
---- The lowering of the checker's declarations and annotations:
---- every type declaration of a module (record, class, interface, enum, userdata and alias) and every
---- type written in it (`local x: T`, a parameter, a return, an `is` test, a field) becomes a type of a
---- [`lang.types`] store, once [`lang.scopes`] has resolved the names.
+--- Lowers the checker's declarations and annotations into a [`lang.types`] store after [`lang.scopes`] resolves
+--- names. Every type declaration in a module (record, class, interface, enum, userdata and alias) and every written
+--- type (`local x: T`, parameter, return, `is` test or field) becomes a type in the store.
 ---
---- A [`Declarations.Program`] holds the store, the judge of [`lang.relation`] and what every module
---- lowered into them. [`Declarations.Program.lower`] lowers one module: it declares its declarations
---- ([`Types.Store.declare`], the arity from the syntax, so a use may come before the declaration),
---- walks the tree lowering each annotation with the type parameters in scope, gives each declaration
---- its body ([`Types.Store.define`]), and then runs the checks that need every body. A module that
---- imports types (`local type Stream = require("cosmic.stream")`) finds them in the program: lower
---- the module that declares them first, or give the program a `provider` that declares a module
---- on demand ([`Declarations.Program.provider`]).
+--- A [`Declarations.Program`] holds the store, the [`lang.relation`] judge and everything lowered from each module.
+--- [`Declarations.Program.lower`] lowers one module: first it declares each type with its syntactic arity
+--- ([`Types.Store.declare`]) so uses may precede declarations. Next it walks the tree to lower each annotation with
+--- the type parameters in scope, defines each declaration's body ([`Types.Store.define`]), and runs the checks that
+--- need every body. A module that imports types (`local type Stream = require("cosmic.stream")`) finds them in the
+--- program. Lower the declaring module first, or give the program a `provider` that declares modules on demand
+--- ([`Declarations.Program.provider`]).
 ---
---- **What it refuses**, each with an error that has a code, the place, what is wrong and a fix in the
---- program's own names ([`Declarations.catalog`] holds the rule behind each code):
+--- **What it refuses.** Each error includes a code, location, problem and fix in the program's own names
+--- ([`Declarations.catalog`] holds the rule behind each code):
 ---
---- - agreement: a type that lists an interface has every field of it and of every interface it
----   extends, of exactly the interface's type (the receiver, the first parameter that is the
----   interface itself, is the implementing type's own) and `mut` and omittable where the interface
----   is. One it leaves out it has from the interface, but a class writes a method for each function
----   field that is neither `mut` nor omittable: `interface_disagrees`. What it lists is an interface, and no declaration lists itself, even
----   through the declarations it lists: `super_not_interface`, `super_cycle`, `listing_too_large`.
---- - tags: a union with two records or more is legal only if each has one shared fixed field typed
----   by a string literal or an enum, and no value of it is in two members, or each requires a fixed field, never nil, that
----   no other member declares: `untagged_union`.
---- - dense arrays: `{T?}`, `{K: V?}` and an instance that makes one (`List<string?>` for `record
----   List<T>` that holds a `{T}`): `array_of_optional`.
---- - keys: a map's key is `integer`, `string`, `boolean`, an enum or a record, class, interface or
----   userdata, never `number` (`float_key`), an optional or a union (`key_type`). `any` keys
----   `{any: any}` alone, the type of a table nothing is known of, which is never `mut`. A type
----   parameter keys a map only where it is bounded by `Key` or an interface (`key_type`).
---- - distinct names: a field or a method of the name another has, apart from the overloads of a
----   declaration file, and an enum value written twice: `repeated_field`, `repeated_value`. A class
----   holds its fields, its methods and its functions (`function C.m(...)`) in one namespace, since the
----   table of its methods is the metatable of its values.
+--- - agreement: a type that lists an interface must have every field of that interface and of every interface it
+---   extends. Each field must match the interface's exact type (with the receiver, the first parameter typed as the
+---   interface itself, replaced by the implementing type) and be `mut` and omittable where the interface is. A type
+---   inherits fields it leaves out from the interface, except a class must write a method for each function field
+---   that is neither `mut` nor omittable (`interface_disagrees`). Each listed type must be an interface, and no
+---   declaration may list itself directly or through another listed declaration (`super_not_interface`,
+---   `super_cycle`, `listing_too_large`).
+--- - tags: a union of two or more records is legal only if either each record has a shared fixed field typed by a
+---   string literal or an enum with no value in two members, or each record requires a fixed, non-nil field that no
+---   other member declares (`untagged_union`).
+--- - dense arrays: `{T?}`, `{K: V?}` and an instance that makes one (`List<string?>` for `record List<T>` that holds
+---   a `{T}`): `array_of_optional`.
+--- - keys: a map's key must be `integer`, `string`, `boolean`, an enum, a record, a class, an interface or userdata.
+---   It is never `number` (`float_key`), an optional or a union (`key_type`). `any` keys `{any: any}` alone (the type
+---   of a table nothing is known of), and it is never `mut`. A type parameter keys a map only when bounded by `Key`
+---   or an interface (`key_type`).
+--- - distinct names: duplicate field or method names (apart from overloads in a declaration file) and duplicate enum
+---   values (`repeated_field`, `repeated_value`). A class holds its fields, methods and functions
+---   (`function C.m(...)`) in one namespace, because its method table is the metatable of its values.
 --- - optional fields: a field that may be nil is never a metamethod (`optional_metamethod`).
---- - classes: a method named for a metamethod, other than `__close` (which takes the value, and the error object as `any` if it likes, and returns
----   nothing), `__tostring` (which also returns a `string`) and `__lt` and `__le` (which take the value and another
----   of the class and return a `boolean`), and a function of a class with such a name: `class_metamethod`,
----   `metamethod_signature`.
---- - the form of a type: the count of type arguments (`type_arguments`), a type that nests deeper
----   than a store allows (`type_too_deep`), an alias that reaches itself (`alias_cycle`), except in the element of an
----   array or the value of a map, where the alias is given a name (a declaration of kind `alias`) and the type may be
----   recursive (`type Json = string | {Json}`), a bound that
----   is no interface (`bound_not_interface`), return lists that no position of `true` and `false` tells apart
----   (`lists_overlap`), a type argument that neither lists nor has the fields of the interface its parameter is bounded by
----   (`bound_not_met`), a declaration that names the type parameter of
----   the one around it (`outer_type_parameter`), a name that a module or a record does not
----   declare (`member_missing`), a parameter of a method with no type (`param_untyped`) and
----   `thread` (`thread_type`).
+--- - classes: a method named for a metamethod other than `__close`, `__gc`, `__tostring`, `__lt` or `__le`, or any
+---   class function with a metamethod name (`class_metamethod`). `__close` takes the value, optionally an error
+---   object as `any`, and returns nothing. `__gc` takes the value alone and returns nothing. `__tostring` takes the
+---   value and returns a `string`. `__lt` and `__le` take the value and another value of the class and return a
+---   `boolean` (`metamethod_signature`).
+--- - the form of a type: wrong count of type arguments (`type_arguments`), nesting deeper than the store allows
+---   (`type_too_deep`), a bound that is not an interface (`bound_not_interface`), and `thread` (`thread_type`). An
+---   alias cannot reach itself (`alias_cycle`), except inside an array element or map value, where the alias is named
+---   (a declaration of kind `alias`) and may be recursive (`type Json = string | {Json}`). Also refused: return lists
+---   that no position of `true` and `false` distinguishes (`lists_overlap`), a type argument that neither lists nor
+---   has the fields of its parameter's interface bound (`bound_not_met`), a declaration that names a type parameter
+---   of an enclosing declaration (`outer_type_parameter`), a name that a module or record does not declare
+---   (`member_missing`), and a method parameter with no type (`param_untyped`).
 ---
---- A type that fails to lower is `invalid`, which relates to everything, so a mistake is reported
---- once where it is made. The lowering never raises: what a store refuses that none of these rules
---- caught is `store_refused`, which a property test holds to never happening.
+--- A type that fails to lower is `invalid`, which relates to everything, so a mistake is reported once where it is
+--- made. The lowering never raises. A store refusal that no rule catches becomes `store_refused`, and a property test
+--- checks that this never happens.
 ---
---- **Statics.** The functions a module gives a record, class or userdata record with `function R.m(...)`
---- ([`Declarations.Program.statics`]) are members of the declaration used as a value, a type of its own
---- ([`Types.Named`]'s `value`), and of no value of the declaration.
+--- **Statics.** A module gives functions to a record, class or userdata record with `function R.m(...)`
+--- ([`Declarations.Program.statics`]). Those functions are members of the declaration used as a value (a type of its
+--- own, [`Types.Named`]'s `value`), not of values of the declaration.
 ---
---- **Declarations** are paths in the store: the module's name and the names the declaration is nested
---- under. One that is not at the top of its module (in a function's body) is in the module `<name>@<id>`
---- of its node, so that two of one name never meet, and no other module can name it. A repeated top-level
---- name is in such a module too, after the first.
+--- **Declarations** are paths in the store: the module's name and the names the declaration is nested under. A
+--- declaration not at the top of its module (in a function's body) is placed in module `<name>@<id>`, using its node
+--- id. That keeps two declarations of the same name apart, and no other module can name it. A repeated top-level name
+--- after the first is placed in such a module too.
 ---
---- **Aliases** create no type: a use is the type the alias names, its arguments put in. They are
---- lowered where first used, so one may be declared after its use; a use from another module needs
---- that module lowered.
+--- **Aliases** create no type. A use is the type the alias names, with its arguments substituted. An alias is lowered
+--- where first used, so it may be declared after its use. A use from another module needs that module to be lowered.
 ---
---- **Checks** that read the bodies of other declarations (agreement, tags, instances) wait until every
---- declaration they read is defined, so that a module whose imports cycle is checked once the last of
---- them is lowered.
+--- **Checks** that read the bodies of other declarations (agreement, tags, instances) wait until every declaration
+--- they read is defined. A module whose imports cycle is checked once the last of them is lowered.
 local Ast = require("lang.ast")
 local Generics = require("lang.generics")
 local Lexer = require("lang.lexer")
@@ -85,7 +80,8 @@ local type Decl = Types.Decl
 local record Declarations
   --- What an error is, so that a reader does not parse its `msg`.
   enum Code
-    -- a type that lists an interface and declares a field of it otherwise, or a class that lacks a method of it
+    -- a type that lists an interface and declares one of its fields differently, or a class that lacks one of its
+    -- methods
     "interface_disagrees"
     -- a type after `is` that is not an interface
     "super_not_interface"
@@ -99,7 +95,7 @@ local record Declarations
     "array_of_optional"
     -- a map keyed by `number`
     "float_key"
-    -- a map keyed by a type that is no key
+    -- a map keyed by a type that is not a key
     "key_type"
     -- a record type in braces that holds a type parameter
     "shape_generic"
@@ -113,7 +109,7 @@ local record Declarations
     "type_too_deep"
     -- an alias that names itself
     "alias_cycle"
-    -- a type parameter bounded by what is no interface
+    -- a type parameter with a bound that is not an interface
     "bound_not_interface"
     -- `Ordered`, `Numeric`, `Key` or `Some`, a bound, written as the type of a value
     "bound_as_type"
@@ -127,9 +123,9 @@ local record Declarations
     "member_missing"
     -- a parameter of a method with no type
     "param_untyped"
-    -- a `__close` that takes more than the value and the error object or returns one, a `__gc` that takes more than the
-    -- value or returns one, a `__tostring` that does not return a
-    -- string, or a `__lt` or `__le` that takes other than two values of the class or does not return a boolean
+    -- a metamethod with the wrong signature: `__close` taking more than the value and error object or returning a
+    -- value, `__gc` taking more than the value or returning a value, `__tostring` not returning a string, or `__lt`
+    -- or `__le` not taking two values of the class or not returning a boolean
     "metamethod_signature"
     -- a method or function of a class named for a metamethod other than `__close`, `__gc`, `__tostring`, `__lt` and `__le`
     "class_metamethod"
@@ -141,9 +137,9 @@ local record Declarations
     "unused_type_parameter"
     -- a function statement of a `local schema`, whose handles never reach the table of the schema
     "schema_member"
-    -- a `local schema` that joins the `ddl` of a name that is no schema the checker knows the DDL of
+    -- a `local schema` that joins the `ddl` of a name that is not a schema whose DDL the checker knows
     "schema_unknown"
-    -- a field named with two underscores that is the name of no metamethod
+    -- a field named with two underscores that is not a metamethod name
     "metamethod_unknown"
     -- `is {K: V}` on a record, which declares a map where the array part is a `{T}`
     "array_part_map"
@@ -163,8 +159,8 @@ local record Declarations
     x: integer
     offset: integer
     length: integer
-    --- The second place the error involves: the first of two names, the declaration of an alias
-    --- that names itself.
+    --- The second place the error involves, such as the first of two names or the declaration of an alias that names
+    --- itself.
     other?: Scopes.Place
     --- The types it is about, as the program spells them (`string?`, never `string | nil`).
     types: {string}
@@ -190,10 +186,11 @@ local record Declarations
     --- The module the declaration is in, and the names it is nested under, then its own.
     module: string
     names: {string}
-    --- On a module's export only: that the module returns a value of the declaration and not the table of its functions. It
-    --- is a local declared with the type (`local x: T = ... return x`), or the record of a declaration file, whose table has
-    --- exactly the fields the record declares. A declaration file must not name its module record as the type of an
-    --- instance (a field `update: function(hy, string)` of `record hy`), which the module's table would then be taken to have.
+    --- On a module's export only: true when the module returns a value of the declaration rather than the table of
+    --- its functions. That value is a local declared with the type (`local x: T = ... return x`), or the record of a
+    --- declaration file, whose table has exactly the fields the record declares. A declaration file must not name its
+    --- module record as the type of an instance (such as a field `update: function(hy, string)` of `record hy`), or
+    --- the module's table would be taken to have it.
     instance?: boolean
   end
 
@@ -204,23 +201,23 @@ local record Declarations
     names: {string}
     --- How many type parameters it takes.
     count: integer
-    --- The type it names, the parameters being the variables of one binder, once lowered.
+    --- Once lowered, the type the alias names, with its parameters as the variables of one binder.
     mut type?: Type
     mut tparams: {Types.DeclParam}
-    --- "declared": no one lowered it yet, "lowering": it is being lowered, "done", or
-    --- "unavailable": it was declared by a module not yet lowered.
+    --- The lowering state: "declared" (not yet lowered), "lowering" (in progress), "done", or "unavailable" (declared
+    --- by a module not yet lowered).
     mut state: string
-    --- Lowers it in the module that declares it, for a use `depth` aliases and `collections` arrays and maps deep in the
-    --- lowering in progress, which may be another module's of its circle ([`Declarations.Program.lower_circle`]); nil
-    --- unless it is "declared".
+    --- Lowers the alias in the module that declares it, for a use `depth` aliases and `collections` arrays and maps
+    --- deep in the lowering in progress. That lowering may belong to another module in the same circle
+    --- ([`Declarations.Program.lower_circle`]). This function is nil unless the alias is "declared".
     mut lower?: function(depth: integer, collections: integer)
     --- What its uses must meet ([`Declarations.Program.lower`] computes it when asked).
     mut requires?: Requires
     --- How many arrays and maps the lowering in progress was inside when this alias began, so that a use of
     --- the alias inside itself tells whether an array or a map lies between.
     mut collections?: integer
-    --- The declaration of kind `alias` that stands for it, once a use inside its own body needs a name to
-    --- hold: the alias is then recursive, and its uses are that declaration's.
+    --- The declaration of kind `alias` that stands for the alias once a use inside its own body needs a name to hold.
+    --- The alias is then recursive, and its uses become uses of that declaration.
     mut decl?: Decl
   end
 
@@ -246,12 +243,13 @@ local record Declarations
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
     dialect: Ast.Dialect
-    --- Whether it is an entry point: what it returns, a function or a record with a `main` function, is called with
-    --- the command line's words, `{string}` (cmd/cosmic/dispatch.tl's `run`; a built program's main module must be a
-    --- function, core/main.c). Its returns are held to that ([`lang.check`]'s `entry_signature`).
+    --- Whether the module is an entry point. Its return value (a function, or a record with a `main` function) is
+    --- called with the command-line words `{string}` (cmd/cosmic/dispatch.tl's `run`). A built program's main module
+    --- must be a function (core/main.c). Its returns are held to that ([`lang.check`]'s `entry_signature`).
     entry?: boolean
-    --- The lines where a marker (`-- checked: map_field`) holds what the checker finds, as cosmic's own tree may: what is
-    --- refused there keeps its type, so that a wrong use of it later is found too ([`lang.check.context`]'s `kept`).
+    --- The lines where a marker (`-- checked: map_field`) holds what the checker finds, as cosmic's own tree may.
+    --- What is refused there keeps its type, so a wrong use of it later is found too ([`lang.check.context`]'s
+    --- `kept`).
     held?: {integer: boolean}
   end
 
@@ -280,16 +278,16 @@ local record Declarations
   record Module
     name: string
     mut export?: Entry
-    --- The type of what the module returns when that is no declaration but its type is written: a function with
-    --- written parameters (a `local function` or a literal), or a local declared with a type.
+    --- The type of what the module returns when it is not a declaration, provided its type is written. This covers a
+    --- function with written parameters (a `local function` or a literal) and a local declared with a type.
     mut value?: Type
     --- Whether [`Declarations.Program.lower`] ran for it.
     mut lowered: boolean
     --- Whether it declares a global (a type or a value): a module that every other can name with no `require`.
     mut globals: boolean
     errors: mut {Error}
-    --- The names of the type parameters of the generic functions it declares, by the id of each one's type, so an
-    --- error shows a function with the names its author wrote ([`Types.kept_names`]).
+    --- The type parameter names of the generic functions the module declares, keyed by each function type's id.
+    --- Errors use these to show a function with the names its author wrote ([`Types.kept_names`]).
     mut fn_names?: mut {integer: {string}}
     --- The types `fn_names` names, held so that the store, which holds its types weakly, keeps each with its id.
     mut fn_named?: mut {Type}
@@ -313,100 +311,105 @@ local record Declarations
     entries: mut {string: Entry}
     globals: mut {string: Entry}
     mut waiting: mut {Waiting}
-    --- The names of the language's own modules: a `require` of one resolves to the binary's own module, which no module
-    --- of the program can stand for, and a `require` of one the program lacks is a global to use directly.
+    --- The names of the language's own modules. A `require` of one resolves to the binary's own module, which no
+    --- module of the program can replace. A `require` of one the program lacks is a global to use directly.
     library: {string: boolean}
     --- Asked for a module that a type name imports and the program lacks.
     mut provider?: Provider
     requires: mut {Decl: Requires}
     --- The types of the values a declaration file declares as globals (`global print <const> = Lib.print`,
-    --- `global arg: {string}`), by name: one type, or the overloads of a function in the order they are declared.
+    --- `global arg: {string}`), by name. Each entry holds one type, or a function's overloads in declaration order.
     values: mut {string: {Type}}
-    --- The names of the parameters of each global a declaration file binds to a function field of a record
-    --- (`global tostring <const> = StandardLibrary.tostring`), as the field writes them (as `params` keeps them), by
-    --- name: a function type holds no names, so a tool that names the arguments of a call (completion) reads them here.
-    --- None for a global with a written type.
+    --- The parameter names, by name, for each global a declaration file binds to a record's function field
+    --- (`global tostring <const> = StandardLibrary.tostring`). They match what the field writes, as `params` keeps
+    --- them. A function type holds no names, so a tool that names call arguments (completion) reads them here. None
+    --- for a global with a written type.
     value_params: mut {string: {string}}
-    --- The functions its `function R.m(...)` statements gave a declaration, by name: members of the declaration used
-    --- as a value (`R.m(...)`), the table of its functions, and of no instance of it ([`Types.Named`]'s `value`).
+    --- The functions given to a declaration by `function R.m(...)` statements, by name. They are members of the
+    --- declaration used as a value (`R.m(...)`, the table of its functions), not of its instances ([`Types.Named`]'s
+    --- `value`).
     --
-    -- TODO: write the statics into the row of the declaration, once the rows of the checker are written: a
-    -- module that imports it reads them from the program until then.
+    -- TODO: write the statics into the declaration's row once the checker's rows are written. Until then, a module
+    -- that imports the declaration reads them from the program.
     statics: mut {Decl: mut {string: Types.Field}}
-    --- The fields of a record of a module in cosmic's grammar that are never nil and that no statement of the module gives
-    --- the table of its functions (`function R.m(...)` or `R.m = ...` at the top level), by name: the table holds nil for
-    --- each. A value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
-    --- False for one that a statement gives, but below a `return` that may hand the table out: only a module that requires
-    --- this one may find nil.
+    --- The fields, by name, of a record in a module in cosmic's grammar that are never nil and never assigned to its
+    --- function table by a top-level statement (`function R.m(...)` or `R.m = ...`). The table holds nil for each. A
+    --- value of the record holds them: `size: integer`, or `m: function(self: R, ...)` that the constructor fills.
+    --- False when a statement assigns the field below a `return` that may hand the table out. In that case, only a
+    --- module that requires this one may find nil.
     absent: mut {Decl: mut {string: boolean}}
-    --- The names of the parameters a function field of a declaration writes, by field name and in order, from the first
-    --- declaration of it (`find: function(s: string, pattern: string)` gives `{ "s", "pattern" }`): "" where only a type
-    --- is written, and no name for `...`. A function type holds no names ([`Types`]), so a tool that names the arguments
-    --- of a call (completion) reads them here.
+    --- The parameter names written on each function field of a declaration, by field name and in order, from its
+    --- first declaration (`find: function(s: string, pattern: string)` gives `{ "s", "pattern" }`). Uses "" where
+    --- only a type is written, and includes no name for `...`. A function type holds no names ([`Types`]), so a tool
+    --- that names call arguments (completion) reads them here.
     params: mut {Decl: {string: {string}}}
 
     --- Makes `name` another name of the module `module`, which the program knows.
     alias: function(Program, name: string, module: string)
-    --- Declares the declarations of `input` without lowering their bodies: enough for a module that
-    --- imports them to name them. Declares the same again as the same.
+    --- Declares the declarations of `input` without lowering their bodies, so a module that imports them can name
+    --- them. Declaring the same `input` again keeps the same declarations.
     declare: function(Program, input: Input)
-    --- Lowers `input`, declaring it first. Modules that require one another are given to [`lower_circle`] together.
+    --- Lowers `input`, declaring it first. Pass modules that require one another together to [`lower_circle`].
     lower: function(Program, input: Input): Lowered
-    --- Lowers modules that require one another, in the order given, each declared before any is lowered: an alias of one is
-    --- lowered where another first names it, so none finds a type of the circle missing.
+    --- Lowers modules that require one another in the order given, declaring all of them before lowering any. An
+    --- alias in one module is lowered where another module first names it, so none finds a type of the circle
+    --- missing.
     lower_circle: function(Program, inputs: {Input}): {Lowered}
-    --- The errors of a module so far, with those of checks that waited.
+    --- Returns the errors of `module` so far, including those from checks that waited.
     errors: function(Program, module: string): {Error}
-    --- How many checks still wait for a declaration that no module has defined.
+    --- Returns how many checks still wait for a declaration that no module has defined.
     unsettled: function(Program): integer
-    --- The names this program's declaration files declare as globals, as the scope builder wants them.
+    --- Returns the names this program's declaration files declare as globals, in the form the scope builder expects.
     scope_globals: function(Program): {string: Scopes.Global}
   end
 
-  --- A program for a new store, or for `store`, that knows the language's own modules `library` names.
+  --- Returns a program for `store` (or a new store) that knows the language's own modules listed in `library`.
   new: function(store?: Store, library?: {string: boolean}): Program
-  --- A program that knows what `base` lowered, in a store layered on `base`'s ([`Types.layer`]): what it lowers after is
-  --- its own, and `base` is not written again. `base` lowers nothing more once a program is layered on it, and has no
-  --- check waiting.
+  --- Returns a program that knows what `base` lowered, in a store layered on `base`'s ([`Types.layer`]). What the new
+  --- program lowers is its own, and `base` is not written again. `base` has no checks waiting and lowers nothing more
+  --- once a program is layered on it.
   layer: function(base: Program): Program
 
-  --- Takes the modules `modules` out of the program as if they had never been declared: their declarations, aliases, the
-  --- checks that wait for them and what the program derived from them, and the types of the store that name a declaration
-  --- of theirs. Returns false and changes nothing where one of them declares a global, which a module that does not require
-  --- it may name. The caller names every module that requires one of `modules`, through others that require it, as well
-  --- ([`Declarations.Program.lower`] then takes them again): a type of a module left that names a forgotten declaration is
-  --- dead, and the store refuses it.
+  --- Removes `modules` from `program` as if they had never been declared. This drops their declarations, aliases,
+  --- checks waiting for them, what the program derived from them, and store types that name their declarations.
+  --- Returns false and changes nothing if one of `modules` declares a global, which a module that does not require it
+  --- may name. The caller must also include every module that requires one of `modules`, directly or through others
+  --- ([`Declarations.Program.lower`] then takes them again). A type in a remaining module that names a forgotten
+  --- declaration is dead, and the store refuses it.
   forget: function(program: Program, modules: {string}): boolean
 
-  --- The module a file is: its path without `.tl`, `.d.tl` or a trailing `/init`, with dots for slashes.
+  --- Returns the module name for `path`: strips `.tl`, `.d.tl` or a trailing `/init`, and replaces slashes with dots.
   module_of: function(path: string): string
-  --- The module of the file the module of a declaration is in: `name` of `name@id`.
+  --- Returns the file's module name for a declaration's `module`: `name` from `name@id`.
   module_of_file: function(module: string): string
 
-  --- The names of the type parameters of `list`.
+  --- Returns the names of the type parameters in `list`.
   parameter_names: function(list: {Ast.TypeParam}): {string}
-  --- Whether the lists `a` and `b` are told apart at a position: it is `true` in one and `false` in the other, or `nil` in
-  --- one and a value that is never nil, as `present` says, in the other.
+  --- Returns whether `a` and `b` can be told apart at some position. That holds when one has `true` and the other
+  --- `false`, or when one has `nil` and the other has a value that is never nil according to `present`.
   told_apart: function(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
 
-  --- The fields `decl` has from the interfaces it lists and leaves out ([`Declarations.inherited`]).
+  --- Returns the fields `decl` inherits from the interfaces it lists: those `decl` does not declare
+  --- ([`Declarations.inherited`]).
   inherited: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
 
-  --- The fields of a value of `decl`, its own and those it has from the interfaces it lists ([`Declarations.fields_of`]).
+  --- Returns the fields of a value of `decl`, including its own and those inherited from the interfaces it lists
+  --- ([`Declarations.fields_of`]).
   fields_of: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
 
-  --- The fields the table of an integer enum holds ([`Declarations.integer_enum_table`]).
+  --- Returns the fields that an integer enum's table holds ([`Declarations.integer_enum_table`]).
   integer_enum_table: function(store: Store, decl: Types.Decl): {Types.Field}
 
-  --- The names a value of the record or class `decl` may hold: its fields, those it has from the interfaces it lists,
-  --- and its methods.
+  --- Returns the names a value of the record or class `decl` may hold: its own fields, fields from the interfaces it
+  --- lists, and its methods.
   names_held: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {string: boolean}
 
-  --- The field that tells the record `r` apart from the other records of `records` by being there, or nil.
+  --- Returns the field whose presence tells `r` apart from the other records in `records`, or nil.
   presence_field: function(store: Store, judge: Relation.Judge, records: {Named}, r: Named): string?
 
-  --- Whether `made`, the type of a method named `__close`, is what Lua calls at the end of a `<close>` local's block:
-  --- a function that takes the value (and may take the error object Lua passes, declared `any`) and returns nothing.
+  --- Returns whether `made`, the type of a `__close` method, matches what Lua calls at the end of a `<close>` local's
+  --- block. It must be a function that takes the value (and may take the error object Lua passes, declared `any`) and
+  --- returns nothing.
   close_is_callable: function(made: Type): boolean
 
   --- Every [`Code`], in the order the enum lists them: the codes of `catalog`.
@@ -667,7 +670,8 @@ local function entry_key(module: string, names: {string}): string
   return module .. "\0" .. table.concat(names, ".")
 end
 
---- The module of the file a declaration's module is in: `name` of `name@id`, which a declaration inside a function has.
+--- Returns the file's module name for a declaration's `module`: `name` from `name@id`, which a declaration inside a
+--- function has.
 function Declarations.module_of_file(module: string): string
   return (module:gsub("@.*$", ""))
 end
@@ -845,8 +849,8 @@ local function pop_frame(ctx: Ctx)
   ctx.frames[#ctx.frames] = nil
 end
 
---- The variable the type parameter bound at `id` is here, and whether it is out of reach: a
---- binder past the start of the declaration being lowered.
+--- Returns the type variable for the type parameter bound at `id`, and whether it is out of reach because its binder
+--- is outside the declaration being lowered.
 local function parameter_type(ctx: Ctx, id: integer): Type?, boolean
   local depth = 0
   local blocked = false
@@ -870,7 +874,7 @@ local function parameter_type(ctx: Ctx, id: integer): Type?, boolean
   return nil, false
 end
 
---- The binder in `ctx.frames` that the type variable `v` is of, or nil where none is.
+--- Returns the binder in `ctx.frames` that owns type variable `v`, or nil if none does.
 local function frame_of(ctx: Ctx, v: Types.Var): Frame?
   local depth = 0
   for i = #ctx.frames, 1, -1 do
@@ -981,8 +985,8 @@ local function attempt(ctx: Ctx, node: Ast.Node, build: function(): Type): Type
   return ctx.store.invalid
 end
 
---- Whether a map keyed by `k` is legal: nil, or the code that refuses it. A type variable is read by `bound`, its
---- bound, which is `Key` or an interface where it keys a map.
+--- Returns nil if `k` can key a map, or the code that refuses it. Checks a type variable using its `bound`, which
+--- must be `Key` or an interface to key a map.
 local function key_refusal(k: Type, bound?: Type): Declarations.Code?
   if k.tag == "invalid" or Types.keys_a_map(k) then
     return nil
@@ -1050,7 +1054,7 @@ local MOVED_TYPES <const>: {string:string} = {
   ["cosmic.http Body"] = "write `Http.Reply`",
 }
 
---- The entry `rest` names under `base`, reporting the module or record that does not declare it.
+--- Returns the entry that `rest` names under `base`. Reports the module or record that does not declare it.
 local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): Entry?
   if #rest == 0 then
     return base
@@ -1082,7 +1086,7 @@ local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): E
   return found
 end
 
---- The module `module` as the program knows it, asking its provider for it.
+--- Returns `module` from the program, asking the provider if needed.
 local function known_module(ctx: Ctx, module: string): Module?
   local program = ctx.program
   local info = program.modules[module]
@@ -1095,9 +1099,9 @@ local function known_module(ctx: Ctx, module: string): Module?
   return info
 end
 
---- The entry a type name refers to: a declaration of this module, of one it imports, or a declared
---- global; nil with an error where the module or record has no such type, and with none where the scope
---- builder has already said the name is no type.
+--- Returns the entry that `t` refers to: a declaration of this module, an imported module, or a declared global.
+--- Returns nil with an error if the module or record has no such type. Returns nil with no error if the scope builder
+--- already reported that the name is not a type.
 local function resolve_entry(ctx: Ctx, t: Ast.TypeName): Entry?
   local path = t.path
   local head = path[1]
@@ -1148,7 +1152,7 @@ end
 
 -- Aliases -----------------------------------------------------------------------------------
 
---- Lowers the alias, which names a type with its own type parameters as the one binder.
+--- Lowers `alias`, using only its own type parameters as the binder.
 local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias)
   alias.state = "lowering"
   alias.collections = ctx.collections
@@ -1172,8 +1176,8 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias)
   ctx.frames = saved
   local named = alias.decl
   if named ~= nil then
-    -- A use inside the body, in an array or a map, needed a name: the alias is that declaration, whose body is
-    -- what was lowered.
+    -- A use inside the body, in an array or a map, needed a name. The alias becomes that declaration with the lowered
+    -- body.
     local store = ctx.store
     if nilable(body) then
       report_at(ctx, "alias_cycle", node.type, "the alias " .. quoted(alias.name) .. " names itself and may be nil, " ..
@@ -1196,8 +1200,8 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias)
   ctx.aliases[node.id] = body
 end
 
---- The alias with its body lowered, by the module that declares it, if that is being lowered; any other state is left as
---- it is.
+--- Lowers the body of `alias` in its declaring module if that module is being lowered. Leaves any other state as it
+--- is.
 local function ensure_alias(ctx: Ctx, alias: AliasInfo)
   local lower = alias.lower
   if lower ~= nil then
@@ -1209,7 +1213,7 @@ end
 
 -- Uses ---------------------------------------------------------------------------------------
 
---- `T` of a declaration [`lower_name`] met with its arguments lowered.
+--- The `T` of a declaration that [`lower_name`] found, with its arguments lowered.
 local function lower_arguments(ctx: Ctx, t: Ast.TypeName): {Type}
   local args: mut {Type} = {}
   for i, a in ipairs(t.args) do
@@ -1231,7 +1235,7 @@ local function wrong_count(ctx: Ctx, t: Ast.TypeName, e: Entry, expected: intege
       ", not " .. tostring(given), fix)
 end
 
---- The type a name that resolved to `e` is, with the arguments of `t`.
+--- Returns the type for `t`, using its resolved entry `e` and its type arguments.
 local function use_entry(ctx: Ctx, t: Ast.TypeName, e: Entry): Type
   local store = ctx.store
   local decl = e.decl
@@ -1305,7 +1309,7 @@ local function use_entry(ctx: Ctx, t: Ast.TypeName, e: Entry): Type
   return made
 end
 
---- The type a name is.
+--- Returns the type that `t` names.
 local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
   local store = ctx.store
   local path = t.path
@@ -1369,7 +1373,7 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
   return use_entry(ctx, t, e)
 end
 
---- The bound of a type parameter, an interface used with no arguments or a built-in bound, or nil where it has none.
+--- Returns the bound of `p` (an interface with no arguments or a built-in bound), or nil if it has none.
 function Lower.lower_bound(ctx: Ctx, p: Ast.TypeParam): Type?
   local written = p.bound
   if written == nil then
@@ -1434,8 +1438,8 @@ function Declarations.told_apart(a: Types.Alt, b: Types.Alt, present: function(T
   return false
 end
 
---- The first type parameter with no bound that a list's first value holds, where the other list's first value is
---- `nil`: the one a `Some` bound would tell the two lists apart by.
+--- Returns the first unbounded type parameter in one list's first value when the other list's first value is `nil`.
+--- Adding a `Some` bound to that parameter would tell the two lists apart.
 local function unbounded_at_head(a: Types.Alt, b: Types.Alt, bounded: function(Types.Var): boolean): Types.Var?
   local left, right = a.items[1], b.items[1]
   if left == nil or right == nil then
@@ -1459,7 +1463,7 @@ local function unbounded_at_head(a: Types.Alt, b: Types.Alt, bounded: function(T
   return nil
 end
 
---- The return list `each`, shown.
+--- Formats the return list `each` for display.
 local function spell_alt(ctx: Ctx, each: Types.Alt): string
   local items: mut {string} = {}
   for k, t in ipairs(each.items) do
@@ -1534,8 +1538,8 @@ local function name_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Type
   held[made.id] = Types.kept_names(held[made.id], names)
 end
 
---- Reports the type parameters of `typeparams` that the function type `made` does not use.
---- A signature that drew an error since `before` errors (it names a type that is none) is left to that error.
+--- Reports the type parameters in `typeparams` that `made` does not use. Does nothing if errors were reported since
+--- `before`, leaving the signature to that error.
 local function unused_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Type, before: integer)
   if #typeparams == 0 or not ((made.tag == "fn")) or #ctx.errors > before then
     return
@@ -1590,8 +1594,8 @@ local function lower_function(ctx: Ctx, t: Ast.TypeFunction): Type
   return made
 end
 
---- A collection `{T}` or `{K: V}`, `mut` where `mutable`: refused where the elements are optional or the key
---- is no key.
+--- Lowers a collection `{T}` or `{K: V}`, marked `mut` when `mutable` is true. Refuses the collection if the elements
+--- are optional or the key is not a valid key.
 local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): Type
   local store = ctx.store
   if (t.kind == "TypeArray") then
@@ -1653,7 +1657,7 @@ local function lower_collection_parts(ctx: Ctx, t: Ast.Type, mutable: boolean): 
   return store.invalid
 end
 
---- [`lower_collection_parts`], counting that what it lowers is in a collection.
+--- Calls [`lower_collection_parts`] while counting the lowered type as inside a collection.
 local function lower_collection(ctx: Ctx, t: Ast.Type, mutable: boolean): Type
   ctx.collections = ctx.collections + 1
   local made = lower_collection_parts(ctx, t, mutable)
@@ -1729,9 +1733,9 @@ end
 
 -- Declaring ----------------------------------------------------------------------------------
 
---- Where a declaration stands while the tree is walked for them.
+--- Where a declaration stands while walking the tree for declarations.
 local record Place
-  --- The names the declarations around are nested under, and the module they are in.
+  --- The enclosing declaration names and the module they are in.
   names: {string}
   module: string
   --- Whether a declaration here is one of the module's own (not in the body of a function).
@@ -1796,8 +1800,8 @@ local function decl_kind(node: Ast.Node): Types.DeclKind?
   return DECL_KINDS[node.kind]
 end
 
---- Makes the entry of the declaration `node` standing at `place`, declares it in the store, and returns
---- the place its members stand at, or nil where it could not be declared.
+--- Creates the entry for `node` at `place` and declares it in the store. Returns the place for its members, or nil if
+--- it could not be declared.
 local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {string: boolean}): Place?
   local program = ctx.program
   local binding = name_of(node)
@@ -1920,8 +1924,8 @@ local function declare_all(ctx: Ctx)
   end
 end
 
---- What the module returns, when it is a declaration: `return Name` last in the chunk, where `Name` is
---- a declaration or a top-level `local Name: Declaration = ...`.
+--- Returns the declaration that the module exports: a final `return Name`, where `Name` is a declaration or a
+--- top-level `local Name: Declaration = ...`.
 local function find_export(ctx: Ctx): Entry?
   local stats = ctx.input.chunk.body.stats
   local last = stats[#stats]
@@ -1938,8 +1942,8 @@ local function find_export(ctx: Ctx): Entry?
   end
   local held = ctx.by_binding[bound]
   if held ~= nil then
-    -- A declaration file's record is the module's table, which has the fields it declares and no function a statement gave
-    -- it: a value of the record, when the record takes no type argument.
+    -- A declaration file's record is the module's table, with only the fields it declares and no functions added by
+    -- statements. When it takes no type arguments, it is exported as a value of the record.
     local decl = held.decl
     if ctx.decl_file and decl ~= nil and decl.kind == "record" and (decl.arity or 0) == 0 then
       return { decl = decl, module = held.module, names = held.names, instance = true }
@@ -1978,8 +1982,8 @@ local function find_export(ctx: Ctx): Entry?
   return nil
 end
 
---- The type of what the module returns when no declaration describes it and the type is written: the signature of
---- a function the module returns, or the annotation of a local it returns. Run once the tree is lowered.
+--- Returns the written type of the module's return value when no declaration describes it: a returned function's
+--- signature or a returned local's annotation. Call after lowering the tree.
 local function find_value(ctx: Ctx): Type?
   local stats = ctx.input.chunk.body.stats
   local last = stats[#stats]
@@ -2041,8 +2045,8 @@ local function lower_fn(ctx: Ctx, fn: Ast.Fn, tparams: {Types.TParam}, typeparam
   end
 end
 
---- Claims `name` for the member `node` of the declaration being built: returns whether it is new, or an
---- overload of a declaration file; reports it where it repeats one.
+--- Claims `name` for member `node` of the declaration being built. Returns true if `name` is new or an overload in a
+--- declaration file. Otherwise reports a duplicate and returns false.
 local function claim(ctx: Ctx, build: Build, node: Ast.Node, binding: Ast.Binding, overload: boolean): boolean
   local name = binding.name
   local held = build.overloads[name]
@@ -2063,7 +2067,7 @@ local function claim(ctx: Ctx, build: Build, node: Ast.Node, binding: Ast.Bindin
   return false
 end
 
---- Whether `name` is one a metatable gives a meaning to: two underscores begin it.
+--- Returns whether `name` begins with two underscores, indicating a metamethod name.
 local function metamethod_name(name: string): boolean
   return name:sub(1, 2) == "__"
 end
@@ -2076,9 +2080,9 @@ local METAMETHODS <const>: {string: boolean} = {
   __mode = true, __tostring = true, __name = true, __metatable = true, __pairs = true,
 }
 
---- Whether `made`, the type of a method named `__close`, is what Lua calls at the end of a `<close>` block and drops the
---- result of: it takes the value and, if it likes, the error object Lua passes as a second argument (declared `any`), and
---- it returns nothing. A class's declaration and a userdata record's are held to this one rule.
+--- Returns whether `made` is a valid `__close` method type. Lua calls `__close` at the end of a `<close>` block and
+--- drops the result. It must take the value, optionally a second `any` error argument, and return nothing. Both
+--- classes and userdata records use this rule.
 function Declarations.close_is_callable(made: Type): boolean
   if made.tag ~= "fn" then
     return false
@@ -2089,11 +2093,12 @@ function Declarations.close_is_callable(made: Type): boolean
   return arity and made.rest == nil and #made.rets == 1 and alt ~= nil and #alt.items == 0 and alt.tail == nil
 end
 
---- Holds the method `m` of a class, of function type `made`, to what its name means when it is `__close` (it
---- takes the value and may take the error object, and returns nothing), `__tostring` (it takes the value alone and
---- returns a `string`) or `__lt` or `__le` (it takes the value and another of the class and returns a `boolean`, for
---- `<`, `>`, `<=` and `>=`) or `__gc` (it takes the value alone and returns nothing), and refuses a name of any other
---- metamethod.
+--- Checks that class method `m` (of function type `made`) matches the required signature for its metamethod name, and
+--- refuses all other metamethod names:
+--- - `__close`: takes the value, optionally the error object, and returns nothing.
+--- - `__tostring`: takes the value alone and returns `string`.
+--- - `__lt` and `__le`: take the value and another of the class and return `boolean` (for `<`, `>`, `<=` and `>=`).
+--- - `__gc`: takes the value alone and returns nothing.
 local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Type)
   local name = m.name.name
   local class = quoted(build.decl.name)
@@ -2133,8 +2138,8 @@ local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Typ
     return
   end
   if name == "__gc" then
-    -- Lua calls a finalizer with the value alone and drops what it returns; it runs only at a call the checker does not
-    -- count as inert (patch/lua/19-finalizers-at-calls-gc.txt), so no fact about lengths spans one.
+    -- Lua calls a finalizer with the value alone and drops what it returns. It runs only at a call the checker does
+    -- not count as inert (patch/lua/19-finalizers-at-calls-gc.txt), so no fact about lengths spans one.
     local alt = made.rets[1]
     if #made.params ~= 1 or made.rest ~= nil or #made.rets ~= 1 or alt == nil or #alt.items ~= 0 or alt.tail ~= nil then
       report_at(ctx, "metamethod_signature", m.name, "the method `__gc` of " .. class .. " takes more than the value " ..
@@ -2161,7 +2166,7 @@ local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Typ
   end
 end
 
---- The method `m` of a class: its function type, the class its first parameter.
+--- Lowers class method `m` to its function type, with the class as its first parameter.
 local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   local before = #ctx.errors
   local store = ctx.store
@@ -2214,8 +2219,9 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   end
 end
 
---- The names of the parameters `t` writes, where it is a function type, or one made optional, that names one ("" for
---- one it does not name), for [`Types.Field.params`] and a global's `value_params`; nil otherwise.
+--- Returns the parameter names written in `t` for [`Types.Field.params`] and a global's `value_params`, with "" for
+--- unnamed parameters. Returns nil unless `t` is a function type (possibly optional) that names at least one
+--- parameter.
 local function type_param_names(t: Ast.Type): {string}?
   if t.kind == "TypeOptional" then return type_param_names(t.inner) end
   if not (t.kind == "TypeFunction") then return nil end
@@ -2291,9 +2297,9 @@ end
 
 -- Static functions ---------------------------------------------------------------------
 
---- Lowers the signature of the statement `function R.m(...)`, which stands outside the declaration `R`: its
---- type parameters are the one binder, and no type parameter of the code around it is in scope. Returns its
---- function type, or `invalid` where a parameter has no type.
+--- Lowers the signature of `function R.m(...)`, which stands outside the declaration `R`. Its type parameters are the
+--- only binder, and no enclosing type parameter is in scope. Returns its function type, or `invalid` if a parameter
+--- has no type.
 local function lower_static(ctx: Ctx, f: Ast.Function): Type
   local saved = ctx.frames
   ctx.frames = {}
@@ -2305,8 +2311,8 @@ local function lower_static(ctx: Ctx, f: Ast.Function): Type
   return ctx.types[f.fn.id] or ctx.store.invalid
 end
 
---- Finds the statements `function R.m(...)` at the top of the module whose `R` is a record, class or userdata
---- record of the module, for [`enter_declaration`] to give `R` the field `m`.
+--- Finds top-level `function R.m(...)` statements where `R` is a record, class or userdata record of the module, so
+--- [`enter_declaration`] can add field `m` to `R`.
 local function collect_statics(ctx: Ctx)
   for _, stat in ipairs(ctx.input.chunk.body.stats) do
     if (stat.kind == "Function") and #stat.path == 2 then
@@ -2322,8 +2328,9 @@ local function collect_statics(ctx: Ctx)
   end
 end
 
---- Notes the fields of the records of the module that are never nil and that no statement gives the table of the record
---- ([`Declarations.Program.absent`]): one at the top level, or, for a record of a block or a function, any.
+--- Notes non-nil fields of the module's records that no statement assigns to the record table
+--- ([`Declarations.Program.absent`]). Checks top-level statements for top-level records, and any statement for
+--- records in a block or function.
 local function note_absent(ctx: Ctx)
   local given: mut {Decl: mut {string: boolean}} = {}
   local function declared_by(head: Ast.Exp?): Decl?
@@ -2333,8 +2340,8 @@ local function note_absent(ctx: Ctx)
   end
   local stats = ctx.input.chunk.body.stats
   local last = stats[#stats]
-  -- The module's table, and whether a `return` above may have handed it out: `require` then answers it without what a
-  -- later statement would give it. `M` may be returned by another name, so any value counts but nil.
+  -- The module's table, and whether an earlier `return` may have handed it out. If so, `require` returns it without
+  -- fields added by later statements. `M` may be returned under another name, so any non-nil value counts.
   local exported = if last ~= nil and (last.kind == "Return") then declared_by(last.values[1]) else nil end
   local handed = false
   local function note(head: Ast.Exp, field: string)
@@ -2374,7 +2381,7 @@ local function note_absent(ctx: Ctx)
   end
   local walked = false
   for _, entry in pairs(ctx.by_binding) do
-    -- A record of a block or a function has the place of that after an `@`.
+    -- A record declared in a block or function has its location appended after `@`.
     local nested = entry.module:sub(1, #ctx.module + 1) == ctx.module .. "@"
     local decl = if nested or entry.module == ctx.module then entry.decl else nil end
     local body = if decl ~= nil and decl.kind == "record" then decl.body else nil end
@@ -2398,7 +2405,7 @@ local function note_absent(ctx: Ctx)
   end
 end
 
---- Lists the supers of a declaration: interfaces, none that lists the declaration.
+--- Lowers the supers of a declaration: interfaces, none of which lists the declaration.
 local function lower_supers(ctx: Ctx, build: Build, supers: {Ast.TypeName})
   for _, s in ipairs(supers) do
     local t = lower_name(ctx, s)
@@ -2453,9 +2460,9 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}})
   Lower.queue_checks(ctx, build, frames_names)
 end
 
---- The DDL of the schema `e` names as a value: a `local schema` of the module declared before, or one a record names
---- (`Store.Other` or `module.Other`, of `type Other = Other`). Nil where it names none, and false where its first name
---- is no binding, which the scope builder reported.
+--- Returns the DDL of the schema that `e` names: an earlier `local schema` in this module, or one on a record
+--- (`Store.Other` or `module.Other`, of `type Other = Other`). Returns nil if `e` names no schema, or false if its
+--- first name is unbound (already reported by the scope builder).
 local function named_schema(ctx: Ctx, e: Ast.Exp): string | boolean
   local head = if (e.kind == "Field") then e.object else e end
   local binding = if (head.kind == "Name") then head.binding else nil end
@@ -2501,7 +2508,8 @@ local function joined_schemas(e: Ast.Exp, out: mut {Ast.Exp})
   end
 end
 
---- The DDL of `node`: the parser's folded text, each mark of another schema's `ddl` its DDL.
+--- Returns the DDL of `node`: the parser's folded text, with each marker for another schema's `ddl` replaced by that
+--- schema's DDL.
 local function schema_ddl(ctx: Ctx, node: Ast.Class): string
   local text = node.schema or ""
   local value = node.schema_value
@@ -2530,8 +2538,8 @@ local function schema_ddl(ctx: Ctx, node: Ast.Class): string
   end))
 end
 
---- The class of `local schema Name [[DDL]]`: it lists the class of [`cosmic.sqlite`]'s handles and
---- holds its fields and methods, so that a handle of the schema is used as any handle is.
+--- The class of `local schema Name [[DDL]]`. It lists the class of [`cosmic.sqlite`]'s handles and holds its fields
+--- and methods, so a handle of the schema works like any handle.
 local function schema_body(ctx: Ctx, build: Build, node: Ast.Class)
   build.schema = schema_ddl(ctx, node)
   local _ = known_module(ctx, "cosmic.sqlite")
@@ -2615,8 +2623,8 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
       kids[#kids + 1] = m
     end
   end
-  -- A function statement `function R.m(...)` gives the declaration used as a value the fixed field `m` unless `R`
-  -- declares one: that field is then what the statement implements. An instance of `R` has no such field.
+  -- A `function R.m(...)` statement adds the fixed field `m` to `R` when used as a value. If `R` already declares
+  -- `m`, the statement implements that field. An instance of `R` has no such field.
   for _, f in ipairs(ctx.statics[decl] or {}) do
     local name = assert(f.path[2], "`collect_statics` keeps the functions whose path has two names").text
     if build.schema ~= nil then
@@ -2645,8 +2653,9 @@ local function enter_declaration(ctx: Ctx, node: Ast.Node): {Ast.Node}
     end
   end
   ctx.program.params[decl] = written_params
-  -- `type Notes = Notes` of a `local schema` of the module: the table of the record holds the schema's value under the
-  -- name ([`lang.codegen`]'s `record_table`), so the declaration used as a value has it, as a schema's own name does.
+  -- When a record writes `type Notes = Notes` for a `local schema` in the module, the record's table holds the
+  -- schema's value under that name ([`lang.codegen`]'s `record_table`). The declaration used as a value then has it,
+  -- just as the schema's own name does.
   if (node.kind == "Record") and #node.typeparams == 0 then
     for _, m in ipairs(node.members) do
       if (m.kind == "Alias") and (m.type.kind == "TypeName") and #m.type.path == 1 and #m.type.args == 0 then
@@ -2689,7 +2698,7 @@ local function enter_enum(ctx: Ctx, node: Ast.Enum)
     return
   end
   local values: mut {string} = {}
-  -- The integer of each member kept, where the enum is an integer enum.
+  -- The integer of each kept member, for an integer enum.
   local numbers: mut {integer} = {}
   local first: mut {string: Ast.Node} = {}
   local numbered: mut {integer: Ast.EnumValue} = {}
@@ -2757,7 +2766,7 @@ local function supplies(body: Types.Body, name: string): {Supply}
   return out
 end
 
---- What an interface has of a field from an interface it lists.
+--- A field an interface inherits from an interface it lists.
 local record Inherited
   from: Named
   type: Type
@@ -2765,7 +2774,7 @@ local record Inherited
   omittable: boolean
 end
 
---- How a field of `held` is written, to say how two declarations of one name differ.
+--- Formats `held` as text, to show how two declarations of the same name differ.
 local function inherited_text(display: function(Type): string, held: Inherited): string
   return (if held.mut then "mut " else "" end) .. display(held.type) .. (if held.omittable then " (omittable)" else "" end)
 end
@@ -2775,8 +2784,8 @@ local function undefined_message(why: any): boolean
   return tostring(why):find("relation: .* is not defined") ~= nil
 end
 
---- Agreement of a declaration with the interfaces it lists. Returns false where a declaration it reads is
---- not defined yet.
+--- Checks that a declaration agrees with the interfaces it lists. Returns false if a declaration it reads is not
+--- defined yet.
 local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
   local program = ctx.program
   local store = ctx.store
@@ -2815,8 +2824,8 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
   local function display(t: Type): string
     return Types.display(t, names)
   end
-  -- The field an interface has from the first interface it lists that declares it, by name, and the names listed ones
-  -- declare differently.
+  -- `inherited` maps each field name to its declaration from the first listed interface that declares it.
+  -- `conflicted` marks names that listed interfaces declare differently.
   local inherited: mut {string: Inherited} = {}
   local conflicted: mut {string: boolean} = {}
   for _, x in ipairs(listing.types) do
@@ -2839,7 +2848,8 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
               satisfied = true
               break
             end
-            -- A fixed field is only read, so one below the interface's gives a reader of the interface what it expects.
+            -- A fixed field is only read, so a subtype of the interface's field gives a reader of the interface what
+            -- it expects.
             if f.mut ~= true and not s.mut and (f.omittable == true or not s.omittable) then
               local below: mut {boolean} = {}
               local judged, trouble = pcall(function()
@@ -2873,13 +2883,14 @@ local function check_listing(ctx: Ctx, build: Build, names: {{string}}): boolean
                     (if is_class and (expected.tag == "fn") and f.mut ~= true then " (or write the method `function " .. f.name .. "(self, ...)` of that type)" else "" end),
                   if tainted(ctx, expected) then {} else { display(expected) } end)
               else
-                -- A declaration that leaves a field out has it from the interfaces it lists, so they must say it alike.
+                -- A declaration that omits a field inherits it from the interfaces it lists, so those interfaces must
+                -- declare it the same way.
                 local held = inherited[f.name]
                 if held == nil then
                   inherited[f.name] = { from = x, type = expected, mut = f.mut == true, omittable = f.omittable == true }
                 elseif not (held.type == expected or tainted(ctx, held.type) or tainted(ctx, expected)) or
                     held.mut ~= (f.mut == true) or held.omittable ~= (f.omittable == true) then
-                  -- One that lists the other has said so where it declares the field.
+                  -- If one interface lists the other, their agreement is already checked where it declares the field.
                   local chained = false
                   for _, above in ipairs(program.judge:listed(x).types) do
                     chained = chained or above == held.from
@@ -2940,8 +2951,9 @@ end
 
 -- Tags --------------------------------------------------------------------------------------
 
---- The values of the enum a tag field has, or nil and whether the enum is not defined yet. A tag may have several values:
---- a test of one of them selects its member, as long as no other member has it ([`check_union`]).
+--- Returns the enum values of a tag `field`, or nil and a boolean indicating whether the enum is not defined yet. A
+--- tag may have several values: testing for any of them selects its member, as long as no other member has that value
+--- ([`check_union`]).
 local function tag_values(field: Types.Field): {string}?, boolean
   local t = field.type
   if field.mut == true or field.omittable == true or not ((t.tag == "named")) or t.decl.kind ~= "enum" then
@@ -2957,7 +2969,7 @@ local function tag_values(field: Types.Field): {string}?, boolean
   return body.values, false
 end
 
---- The field of `body` of this name, the first.
+--- Returns the first field of `body` with this name.
 local function field_named(fields: {Types.Field}, name: string): Types.Field?
   for _, f in ipairs(fields) do
     if f.name == name then
@@ -2967,9 +2979,9 @@ local function field_named(fields: {Types.Field}, name: string): Types.Field?
   return nil
 end
 
---- The fields the table of `decl`, an integer enum, holds: its members, each a value of the enum, then two functions:
---- `of` returns the member an integer is, or nil, and `name` the name of a member. No member takes either name. None
---- for a `decl` of another kind.
+--- Returns the fields on the table of an integer enum `decl`: its members (each a value of the enum), followed by two
+--- functions. `of` returns the member an integer is, or nil if it is none, and `name` returns a member's name. No
+--- member takes either name. Returns an empty list for any other kind of `decl`.
 function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types.Field}
   local out: mut {Types.Field} = {}
   local body = decl.body
@@ -2987,8 +2999,8 @@ function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types
   return out
 end
 
---- Whether the Lua of the module `module` can reach the table of the record `decl`: one that module declares at its top, or
---- what another module returns or a record nested in it, which a `require` of that module gives.
+--- Whether Lua code in `module` can reach the table of record `decl`. This holds for a top-level record declared in
+--- `module`, or a record returned by another module (or nested in it), which `require` gives.
 function Declarations.reaches_table(program: Declarations.Program, module: string, decl: Types.Decl): boolean
   if decl.module == module then
     return #decl.names == 1
@@ -3007,12 +3019,12 @@ function Declarations.reaches_table(program: Declarations.Program, module: strin
   return true
 end
 
---- The fields `decl`, an interface, record or class, has from the interfaces it lists and the ones they list, those
---- it leaves out (interface agreement): each from the first interface of its closure that declares
---- it, with that interface's arguments put in and the receiver of a function field replaced by `decl`. Where those
---- interfaces declare a field differently `interface_disagrees` says so at the declaration, and the first is the one
---- given. A class has no fixed function field that takes the interface first: it meets each with a method
---- ([`Relation.brought_in`]).
+--- Returns the fields that `decl` (an interface, record or class) inherits from the interfaces it lists and the ones
+--- they list, omitting fields `decl` declares itself (interface agreement). Each field comes from the first interface
+--- in the closure that declares it, with that interface's arguments substituted and the receiver of a function field
+--- replaced by `decl`. If those interfaces declare a field differently, `interface_disagrees` reports it at the
+--- declaration and the first is used. A class has no fixed function field that takes the interface first; it meets
+--- each with a method ([`Relation.brought_in`]).
 function Declarations.inherited(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
   local out: mut {Types.Field} = {}
   local body = decl.body
@@ -3051,8 +3063,8 @@ function Declarations.inherited(store: Store, judge: Relation.Judge, decl: Types
   return out
 end
 
---- The fields of a value of `decl`: those it declares, then those it has from the interfaces it lists
---- ([`Declarations.inherited`]).
+--- Returns the fields of a value of `decl`: those it declares, followed by those it inherits from the interfaces it
+--- lists ([`Declarations.inherited`]).
 function Declarations.fields_of(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
   local out: mut {Types.Field} = {}
   local body = decl.body
@@ -3064,8 +3076,8 @@ function Declarations.fields_of(store: Store, judge: Relation.Judge, decl: Types
   return out
 end
 
---- The names a value of the record or class `decl` may hold: its fields, those it has from the interfaces it lists,
---- and its methods, which no record value holds but a class value does.
+--- Returns the names a value of record or class `decl` may hold: its own fields, fields inherited from listed
+--- interfaces, and its methods (which class values hold, not record values).
 function Declarations.names_held(store: Store, judge: Relation.Judge, decl: Types.Decl): {string: boolean}
   local out: mut {string: boolean} = {}
   for _, f in ipairs(Declarations.fields_of(store, judge, decl)) do
@@ -3080,9 +3092,10 @@ function Declarations.names_held(store: Store, judge: Relation.Judge, decl: Type
   return out
 end
 
---- The field that tells the record `r` apart from the other records of `records` by being there: the first `r`
---- requires, fixed, of a type that is never nil, that no other record declares, so that `x.name ~= nil` tells `r`.
---- Nil where `r` has none, or where a field every record types by an enum reads as a tag, which alone tells them.
+--- Returns the name of the field that identifies record `r` among `records` by its presence. It is the first
+--- required, fixed, non-nilable field of `r` that no other record declares, so `x.name ~= nil` identifies `r`.
+--- Returns nil if `r` has no such field, or if every record has an enum-typed field that serves as a tag (which alone
+--- distinguishes them).
 function Declarations.presence_field(store: Store, judge: Relation.Judge, records: {Named}, r: Named): string?
   local fields = Declarations.fields_of(store, judge, r.decl)
   local others: mut {{string: boolean}} = {}
@@ -3108,7 +3121,8 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
   end
   for _, f in ipairs(fields) do
     local t = f.type
-    -- A field of the empty name tells no record: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    -- A field with an empty name cannot identify a record: [`Check.Checked`]'s `tags` uses the empty name to identify
+    -- the one table a value may be.
     if f.name ~= "" and f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
         t.tag ~= "invalid" then
       local alone = true
@@ -3134,7 +3148,7 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   if #records < 2 then
     return true
   end
-  -- The fields of each record, those it has from the interface it lists too ([`Declarations.inherited`]).
+  -- The fields of each record, including those inherited from listed interfaces ([`Declarations.inherited`]).
   local fields_of: mut {Decl: {Types.Field}} = {}
   for _, r in ipairs(records) do
     if r.decl.body == nil then
@@ -3183,7 +3197,7 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   local blamed = ""
   local shared = false
   for _, candidate in ipairs(first_fields) do
-    -- The name is no tag ([`Declarations.presence_field`]).
+    -- An empty name is not a tag ([`Declarations.presence_field`]).
     if candidate.name == "" then
       continue
     end
@@ -3237,8 +3251,8 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
       blamed = candidate.name
     end
   end
-  -- Else each record may be told by being there ([`Declarations.presence_field`]), where every other member is no
-  -- table.
+  -- Otherwise, each record may be identified by a presence field ([`Declarations.presence_field`]), as long as no
+  -- other member is a table.
   local present = true
   for _, m in ipairs(site.type.members) do
     if m.tag == "array" or m.tag == "map" or m.tag == "any" or m.tag == "var" or
@@ -3247,7 +3261,7 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
       present = false
     end
   end
-  -- Beside another table, no field of its own tells a record.
+  -- Beside another table, a record's own field cannot identify it.
   local alone = present
   local unmarked: Named? = nil
   for _, r in ipairs(records) do
@@ -3283,8 +3297,8 @@ end
 
 -- Instances ---------------------------------------------------------------------------------
 
---- What the parameters of a declaration or alias must be: every place a type parameter is the element of
---- an array or the value of a map, or an argument another declaration needs of its own.
+--- Collects the requirements on a declaration's or alias's type parameters: every place a type parameter is an array
+--- element, a map value, or an argument to another declaration that may have its own requirements.
 local function scan_requires(roots: {Type}): Requires
   local req: Requires = { dense = {}, flows = {} }
   local seen: mut {string: boolean} = {}
@@ -3334,7 +3348,7 @@ local function scan_requires(roots: {Type}): Requires
   return req
 end
 
---- What the parameters of `decl` must be, or nil where it has no body yet.
+--- Returns the requirements on `decl`'s type parameters, or nil if `decl` has no body yet.
 local function requires_of(program: Program, decl: Decl): Requires?
   local held = program.requires[decl]
   if held ~= nil then
@@ -3370,8 +3384,8 @@ local function requires_of(program: Program, decl: Decl): Requires?
   return made
 end
 
---- Whether parameter `index` (from 0) of what `req` describes must be dense, or nil where a declaration it passes the
---- parameter to has no body yet. A key is a bound, `Key`.
+--- Whether 0-based parameter `index` in `req` must be dense, or nil if a declaration it passes the parameter to has
+--- no body yet. A key is a `Key` bound.
 local function must_be_dense(program: Program, req: Requires, index: integer,
                              seen: mut {Decl: mut {string: boolean}}): boolean?
   if req.dense[index + 1] == true then
@@ -3398,7 +3412,8 @@ local function must_be_dense(program: Program, req: Requires, index: integer,
   return false
 end
 
---- Whether `argument` is below the interface `bound`, or nil where a declaration either names has no body yet.
+--- Returns whether `argument` is a subtype of the interface `bound`, or nil if a declaration named by either has no
+--- body yet.
 local function bound_met(ctx: Ctx, argument: Type, bound: Type): boolean?
   local answer: mut {boolean} = {}
   local ok, why = pcall(function()
@@ -3451,7 +3466,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
       local bound = if param ~= nil then param.bound else nil end
       if bound ~= nil then
         if (argument.tag == "var") then
-          -- A type parameter of the code around meets the bound through its own.
+          -- A type parameter from the enclosing scope meets the bound through its own bound.
           local held = use.held[i]
           local met = if held ~= nil then bound_met(ctx, held, bound) else false end
           if met == nil then
@@ -3466,8 +3481,8 @@ local function check_use(ctx: Ctx, use: Use): boolean
               Types.bound_fix(shown, wanted, if held ~= nil then Types.display(held, use.names) else nil end), { shown })
           end
         end
-        -- A built-in bound holds atoms, named types and type parameters: a union, an optional, a collection or a function
-        -- made of variables of the code around meets none, whatever they are.
+        -- A built-in bound holds atoms, named types and type parameters. A union, optional, collection or function
+        -- containing enclosing type variables meets no built-in bound, whatever those variables are.
         if Types.builtin_bound(bound) and argument.open > 0 and not (argument.tag == "var") and
             not (bound.tag == "Key" and Types.keys_a_map(argument)) and
             not (bound.tag == "Some" and Types.present(argument)) then
@@ -3477,7 +3492,7 @@ local function check_use(ctx: Ctx, use: Use): boolean
               " is not " .. Types.bound_meets(bound.tag) .. ", whatever its type parameters are",
             "pass " .. Types.bound_meets(bound.tag), { shown })
         end
-        -- A type made of variables of the code around stays unchecked until it is instantiated.
+        -- A type containing enclosing type variables stays unchecked until it is instantiated.
         if argument.open == 0 then
           local met = bound_met(ctx, argument, bound)
           if met == nil then
@@ -3533,8 +3548,8 @@ end
 
 -- The walk ------------------------------------------------------------------------------------
 
---- The names of the parameters the field `value` names (`StandardLibrary.tostring`) writes, where its record is a
---- declaration of the program: nil for any other value.
+--- Returns the parameter names written on the field that `value` names (`StandardLibrary.tostring`), if its record is
+--- declared in the program. Returns nil for any other value.
 local function bound_params(ctx: Ctx, value: Ast.Field): {string}?
   local head = value.object
   if not (head.kind == "Name") then return nil end
@@ -3549,9 +3564,9 @@ local function bound_params(ctx: Ctx, value: Ast.Field): {string}?
   return written[value.name]
 end
 
---- The types of the globals a `global` statement of a declaration file declares: the annotation of a binding, or
---- the fields of a record that its value names (`global print <const> = Lib.print`), one for each overload; and the
---- names of the parameters the annotation or the field writes.
+--- Records the types of the globals declared by a `global` statement in a declaration file, along with the parameter
+--- names written on each annotation or field. Each type comes from the binding's annotation, or from the record
+--- fields named by its value (`global print <const> = Lib.print`), one per overload.
 local function declare_values(ctx: Ctx, node: Ast.Local)
   for i, b in ipairs(node.bindings) do
     local annotation = node.types[i]
@@ -3581,7 +3596,7 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
     end
     if #found > 0 then
       ctx.program.values[b.name] = found
-      -- A binding again drops the names of the one before.
+      -- Rebinding a name clears the parameter names from the previous binding.
       if named ~= nil then
         ctx.program.value_params[b.name] = named
       else
@@ -3592,8 +3607,8 @@ local function declare_values(ctx: Ctx, node: Ast.Local)
   end
 end
 
---- What a node does when the walk reaches it: the nodes to walk next (nil for all its children), and whether
---- a frame of type parameters it pushed is popped when the walk leaves it.
+--- Handles `node` when the walk reaches it. Returns the nodes to walk next (or nil for all children) and whether to
+--- pop a type parameter frame when leaving `node`.
 local function enter(ctx: Ctx, node: Ast.Node): {Ast.Node}?, boolean
   if SKIP[node.kind] == true then
     return {}, false
@@ -3698,7 +3713,7 @@ local function new_ctx(program: Program, input: Declarations.Input, lowering: bo
   }
 end
 
---- The errors in source order, copied.
+--- Returns a copy of `errors` sorted in source order.
 local function in_order(errors: {Error}): {Error}
   local keyed: {{Error | integer}} = {}
   local out: mut {Error} = {}
@@ -3721,7 +3736,7 @@ local function in_order(errors: {Error}): {Error}
   return out
 end
 
---- Runs the checks that were waiting for a declaration, until none more can run.
+--- Runs checks waiting on a declaration until no more can run.
 local function retry_waiting(program: Program)
   local progress = true
   while progress do
@@ -3738,7 +3753,8 @@ local function retry_waiting(program: Program)
   end
 end
 
---- The module a declaration's `module` belongs to: the text before the `@` that marks a declaration inside a body.
+--- Returns whether `module` (or an enclosing module before `@`, which marks a declaration inside a body) is in
+--- `held`.
 local function owner_in(held: {string: boolean}, module: string): boolean
   if held[module] == true then
     return true
@@ -3806,7 +3822,7 @@ function Declarations.forget(self: Program, modules: {string}): boolean
   return true
 end
 
---- Lowers the module of `ctx`, declared already and what it exports found.
+--- Lowers `ctx`'s module, which is already declared with its export found.
 local function lower_declared(ctx: Ctx): Declarations.Lowered
   local program = ctx.program
   collect_statics(ctx)
@@ -3869,8 +3885,8 @@ local class Made is Declarations.Program
       declare_all(ctx)
       ctxs[#ctxs + 1] = ctx
     end
-    -- What one returns may be a value of a type another exports (`local x: Mod.Type = ...`), which must be found first:
-    -- each turn finds one more of such a chain, until one finds none.
+    -- A module's export may be a value of a type another module exports (`local x: Mod.Type = ...`), which must be
+    -- found first. Each pass resolves one more link in such a chain until a pass finds none.
     local found: boolean
     repeat
       found = false
@@ -3932,7 +3948,7 @@ function Declarations.layer(base: Program): Program
     error("declarations: a program with checks waiting is not layered on", 2)
   end
   local s = Types.layer(base.store)
-  -- Copies of the base's maps, which the layered program writes to: the base's stay as they were.
+  -- Copies of `base`'s maps for the layered program to write to, leaving `base` unchanged.
   local modules: mut {string: Module} = {}
   for k, v in pairs(base.modules) do
     modules[k] = v

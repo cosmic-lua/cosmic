@@ -150,9 +150,11 @@ const isFull = error => error.errno === 51 || error.name === 'QuotaExceededError
 
 /** `n`, and now and then so much more that a commit comes in the middle of a write. */
 const large = n => random(40) ? n : n * (50 + random(600));
+/** The name of one of five files, two of them the journal of a database, which keeps its room. */
+const some = () => { const number = random(5); return '/f' + number + (number > 2 ? '-journal' : ''); };
 /** One change of a file of `pool`, as a program makes them, and the same of `model`, name to bytes. */
 function change(pool, model) {
-  const path = '/f' + random(5), named = pool.named, before = model.get(path) ?? new Uint8Array();
+  const path = some(), named = pool.named, before = model.get(path) ?? new Uint8Array();
   const file = named.get(path) ?? pool.create(path, 'file');
   model.set(path, before);
   const kind = random(12);
@@ -171,7 +173,7 @@ function change(pool, model) {
     pool.release(file);
     model.delete(path);
   } else {
-    const to = '/f' + random(5), old = named.get(to);
+    const to = some(), old = named.get(to);
     if (to === path) return;
     pool.move(file, path, to);
     if (old) {
@@ -347,6 +349,72 @@ async function fills() {
     pool.close();
     pools.delete('full');
     storage.room = Infinity;
+  }
+  // A full storage takes a journal of 800,000 bytes where the disk ever had a short one, after a stop or a new opening too. An empty one
+  // keeps no more than its room over an opening.
+  for (const how of ['open', 'close', 'stop', 'power']) for (const size of [1000, 3 * 2 ** 20]) for (const committed of [false, true]) {
+    storage.exact = true;
+    let pool = await PrivateFiles.open('full', sealed), file = pool.create('/a.db-journal', 'file');
+    const again = async () => {
+      if (how === 'open') return;
+      if (how === 'close') pool.close(); else afterStop(how === 'power');
+      storage.room = 0;
+      pool = await PrivateFiles.open('full', sealed);
+      file = pool.named.get('/a.db-journal');
+    };
+    file.write(new Uint8Array(size).fill(1), 0);
+    if (committed) pool.commit();
+    file.resize(0);
+    pool.commit();
+    storage.room = 0;
+    for (let round = 0; round < 3; round++) {
+      await again();
+      assert.equal(file.size, 0);
+      if (how !== 'open') assert.equal(file.length, 8192 + 2 ** 20);
+      const bytes = new Uint8Array(800_000).fill(2 + round);
+      file.write(bytes, 0);
+      if (round < 2) pool.commit();
+      assert.deepEqual(contents(file), bytes);
+      file.resize(round * 5000);
+      pool.commit();
+      await again();
+      assert.deepEqual(contents(file), bytes.subarray(0, round * 5000));
+      file.resize(0);
+      pool.commit();
+      assert.equal(file.length, file.handle.getSize());
+    }
+    pool.close();
+    pools.delete('full');
+    storage.room = Infinity;
+    // A commit in the middle of a write leaves the place of what is not written yet; one that cut the bytes gives it back.
+    pool = await PrivateFiles.open('full', sealed);
+    file = pool.create('/a.db-journal', 'file');
+    const long = new Uint8Array(3 * 2 ** 20).fill(1), other = pool.create('/b', 'file');
+    file.write(long, 0);
+    other.write(new Uint8Array(1000 * 4096), 0);
+    pool.commit();
+    file.resize(0);
+    storage.room = 0;
+    other.write(new Uint8Array(1000 * 4096).fill(2), 0);
+    file.write(long.fill(3), 0);
+    storage.room = 0;
+    pool.commit();
+    assert.deepEqual(contents(file), long);
+    file.resize(0);
+    pool.commit();
+    assert.equal(file.length, 8192 + 2 ** 20);
+    assert.equal(file.length, file.handle.getSize());
+    // What no commit wrote goes at the next opening, where the log is of another file by then.
+    storage.room = Infinity;
+    file.write(long, 0);
+    file.resize(0);
+    pool.commit();
+    other.write(new Uint8Array(1), 0);
+    pool.close();
+    pool = await PrivateFiles.open('full', sealed);
+    assert.equal(pool.named.get('/a.db-journal').length, 8192 + 2 ** 20);
+    pool.close();
+    pools.delete('full');
   }
   // A shared database that has no place is not kept in part, whatever else is.
   const shared = new SharedFiles(await PrivateFiles.open('full', sealed), {databases: ['/s.db'], most: 2 ** 26}), db = shared.create('/s.db', 'file');
@@ -591,6 +659,7 @@ unlinked false, a terminal false
 mode 100750 through held
 child read of its parent
 child read of its parent
+child given of its parent
 `]);
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['files']), [0, `written EBADF, cut EINVAL, synced EBADF
 a long name ENAMETOOLONG
@@ -615,6 +684,14 @@ run without its mode EACCES
     // A program serves files, which another uses.
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
       'has body ctl event, by a child, twice\n/windows/ctl: no such command\nfollows\nsignal 130\nholds by a child, twice, and itself reads by a child, twice\n']);
+    if (Host.PAUSES || workers) {
+      let locks = 0, reading = true;
+      const watches = (host, said) => { const process = Host.prototype.process; host.process = function (what) { if (reading &&= !Buffer.concat(said).includes('read')) locks += what.startsWith('lock:'); return process.call(this, what); }; };
+      assert.deepEqual(await run({PWD: '/data'}, undefined, ['readers'], watches), [0, 'read\ncounted 120\nby another handle 7\nand back 8\nalone again 9\ntaken back 9\n']);
+      // 200 reads one after another take the lock once.
+      if (workers) assert(locks < 60, `${locks} calls for locks`);
+      assert.deepEqual(await run({PWD: '/data'}, undefined, ['halves']), [0, 'whole 0 0 0\nundone 0 0 0\nonly read refused refused refused\nread 0\nby the same name 0 0 0\nthe same descriptor true\nmany\n']);
+    }
     if (Host.PAUSES || workers) assert.deepEqual(await run({PWD: '/data'}, undefined, ['turns']), [0, "the child's turn true 0\nstopped 130\n"]);
     let page = '', ended = false;
     assert.throws(() => new Host().connect(49152, {}), {errno: 14});
@@ -695,6 +772,7 @@ sandbox: restrict: a web page can restrict a child, not the running program: sta
     const [status, said] = await run({}, 0);
     assert.equal(status, 2);
     assert.match(said, /^a part of cosmic did not load \(none\/0\.wasm\)/);
+    if (workers) await saves(bare, database);
   } finally {
     rmSync(folder, {recursive: true});
   }
@@ -856,6 +934,79 @@ async function computes() {
   await host.run(await WebAssembly.compile(readFileSync(program)));
   assert.equal(host.stopped.signal, 2);
   assert.equal(Buffer.concat(said).toString(), 'computes\n');
+}
+
+/** A machine that one page saves goes on in the next, where that has the same program, files and policy and wants it, and once. `compiled` is the bare core, and `database` the program. */
+async function saves(compiled, database) {
+  const said = [];
+  const held = () => [new Policy('{"paths":[{"path":"/","letters":"rwxc"}]}')];
+  const page = async (word = 'saved', policies = []) => {
+    const files = await PrivateFiles.open('saved', sealed), beside = await PrivateFiles.open('beside', sealed), host = new Host({workers: inWorker, args: ['page', '--database', '/bin/page', word], files: {'/bin/page': new Uint8Array(database)}, schemes: {tcp: (_, stream) => { stream.opened(); return {write() {}, close() {}}; }}, policies, out: (_, bytes) => said.push(bytes)});
+    host.mount('/data', files); host.mount('/beside', beside);
+    return {files, beside, host, close() { files.close(); beside.close(); }};
+  };
+  const until = async what => { while (!Buffer.concat(said).includes(what)) await new Promise(done => setTimeout(done, 5)); };
+  const start = async ({room = Infinity, word, policies} = {}) => {
+    said.length = 0; pools.delete('saved'); pools.delete('beside');
+    const {files, host, close} = await page(word, policies);
+    assert.equal(await host.save(files), false, 'nothing runs yet');
+    const ends = host.run(compiled);
+    await until(word ?? 'saves\n');
+    policies?.[0].connect.push('granted.example:7');
+    storage.room = room;
+    assert.equal(await host.save(files, () => ({word: 'noted'})), room === Infinity);
+    storage.room = Infinity;
+    assert.equal(await ends, -1);
+    close();
+  };
+  await start({room: 2 ** 20});
+  await start();
+  const {files, host, close} = await page(), resumed = host.resume(files, compiled);
+  host.stdin.push(Buffer.from('early'));
+  assert.deepEqual(await resumed, {note: {word: 'noted'}});
+  assert.equal(await host.run(compiled), 0);
+  assert.equal(Buffer.concat(said).toString(), `saves
+typed early, the clock went on true
+slept it all true
+filled 500000 0
+guards 143
+echoes a line 1
+computed 137
+within sent before true
+out nil ECONNRESET
+no name, a name, the same file true
+changed /tmp/named
+a child's lock false
+a child writes true
+then 2
+rows 2
+ended 0
+`);
+  assert.equal(await files.takes(), null, 'an image that was taken is there again');
+  close();
+  {
+    await start({word: 'naps', policies: held()});
+    const policies = held(), {files, host, close} = await page('naps', policies);
+    assert.deepEqual(await host.resume(files, compiled), {note: {word: 'noted'}});
+    // The page may grant more by the one that it gave.
+    assert.equal(host.policies[0], policies[0]);
+    assert.deepEqual(policies[0].connect, ['granted.example:7']);
+    assert.equal(await host.run(compiled), 0);
+    assert.equal(Buffer.concat(said).toString(), 'naps\nslept it all true\n');
+    close();
+  }
+  // What another page wrote since, there or in the other pool, a page that does not want it or grants something else, and one that was changed, or cut short.
+  for (const [what, wants, does, policies] of [['written beside', () => true, ({beside, host}) => { host.make('/beside/new', 'file').bytes.write(Buffer.from('x'), 0); beside.commit(); }], ['granted', () => true, () => {}, held()],
+    ['written', () => true, ({files, host}) => { host.make('/data/new', 'file').bytes.write(Buffer.from('x'), 0); files.commit(); }], ['wanted', ({word}) => word !== 'noted', () => {}],
+    ['changed', () => true, ({files}) => { const one = new Uint8Array(1); files.image.read(one, {at: 5000}); files.image.write(one.map(byte => byte ^ 1), {at: 5000}); }],
+    ['cut short', () => true, ({files}) => { const size = new Uint8Array(new Float64Array([2 ** 20]).buffer); files.image.write(size, {at: 16}); files.image.truncate(2 ** 20 + 48); }]]) {
+    await start();
+    const next = await page('saved', policies);
+    does(next);
+    assert.equal(await next.host.resume(next.files, compiled, wants), null, what);
+    assert.equal(next.files.image.getSize(), 0, what);
+    next.close();
+  }
 }
 
 /** While a program asks without rest, the page has its turns, and one that a call of it wakes goes on at once. */
@@ -1120,6 +1271,49 @@ async function keysOfHosts() {
   await assert.rejects(Keys.open('other'), error => error.message === 'other is no file of keys');
 }
 
+/** A lock that a program keeps between two reads goes back to the host once another wants to write, or writes with no lock. */
+function leases() {
+  const host = new Host({files: {'/db': new Uint8Array(100)}}), node = host.nodes.get('/db'), words = host.leases = new Int32Array(16), P = 0x40000000;
+  const [IDLE, TAKEN, WANTED] = [1, 2, 3], owners = () => node.locks.map(lock => lock.owner), other = 7;
+  const fd = host.descriptor({kind: 'file', node, path: '/db', at: 0, rights: 0x1fffffffn});
+  const reads = () => { host.lock(node, host.pid, 'r', P + 2, P + 512); return host.lease(fd); };
+  const writes = () => host.lock(node, other, 'w', P + 2, P + 512);
+  assert.throws(() => host.lease(fd), {errno: 28}, 'a lease of no lock');
+  const at = reads();
+  assert.equal(words[at], IDLE);
+  // Another reader, and the one who is about to write, leave it.
+  host.lock(node, other, 'r', P + 2, P + 512);
+  host.lock(node, other, 'w', P, P + 2);
+  assert.equal(words[at], IDLE);
+  writes();
+  assert.deepEqual([words[at], [...new Set(owners())]], [0, [other]]);
+  host.unlock(node, lock => lock.owner === other);
+  // One that reads meanwhile keeps its lock until it has read.
+  words[reads()] = TAKEN;
+  assert.throws(writes, {errno: 6});
+  assert.equal(words[at], WANTED);
+  assert.throws(writes, {errno: 6});
+  host.lock(node, host.pid, 'u', 0, Infinity);
+  assert.equal(words[at], 0);
+  writes();
+  host.unlock(node, lock => lock.owner === other);
+  // One that ends its read just as the host looks.
+  words[reads()] = TAKEN;
+  const swap = Atomics.compareExchange;
+  Atomics.compareExchange = (all, i, from, to) => { const was = swap(all, i, from, to); if (from === IDLE && was === TAKEN) swap(all, i, TAKEN, IDLE); return was; };
+  try { writes(); } finally { Atomics.compareExchange = swap; }
+  assert.deepEqual([words[at], [...new Set(owners())]], [0, [other]]);
+  host.unlock(node, lock => lock.owner === other);
+  // A write past the locks, and a close.
+  host.memory = new WebAssembly.Memory({initial: 1});
+  reads();
+  assert.equal(host.calls().fd_filestat_set_size(fd, 50n), 0);
+  assert.deepEqual([words[at], owners()], [0, []]);
+  reads();
+  host.release(fd);
+  assert.deepEqual([words[at], owners(), node.leases.size], [0, [], 0]);
+}
+
 /** A program that a page starts by itself, as js/core.js does, has its sleep in C done when the call returns. */
 function sleeps() {
   const host = new Host(), memory = host.memory = new WebAssembly.Memory({initial: 1}), view = new DataView(memory.buffer), began = performance.now();
@@ -1129,6 +1323,7 @@ function sleeps() {
 }
 
 sleeps();
+leases();
 await agrees();
 await asks();
 await keysOfHosts();

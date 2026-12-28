@@ -1,26 +1,26 @@
---- The Lua kinds a value of a checker type may have: what a run-time check of a declared
---- boundary (a parameter, a return value, a field written or a local) holds the value to.
+--- Maps a checker type to the Lua kinds its value may have. A run-time check of a declared boundary (a parameter, a
+--- return value, a written field or a local) holds the value to these kinds.
 ---
---- [`Boundaries.kinds`] returns the kinds, and [`Boundaries.spec`] spells them as the
---- worker's `__cosmic_tc` reads them ([`internal.build.test_worker`]): `type`'s names joined by "|",
---- and "integer" for a number that `math.type` says is one. The mapping:
+--- [`Boundaries.kinds`] returns the kinds. [`Boundaries.spec`] formats them as the worker's `__cosmic_tc` reads them
+--- ([`internal.build.test_worker`]): `type` names joined by "|", with "integer" for a number that `math.type` reports
+--- as an integer. The mapping:
 ---
 --- * `integer`: "integer"; `number`: "number"
---- * `string`: "string"; an enum: "string", and its values in `strings`
---- * an integer enum: "integer", and its members' integers in `integers`; its table of members, a declaration used as a
----   value: "table"
+--- * `string`: "string"; an enum: "string", with its values in `strings`
+--- * an integer enum: "integer", with its members' integers in `integers`; its table of members (a declaration used
+---   as a value): "table"
 --- * `boolean`, `true`, `false`: "boolean"
 --- * `nil`, and a union that holds `nil`: "nil"
 --- * an array, a map, a record, a declaration used as a value: "table"
---- * an interface: "table" and "userdata", since a userdata record may implement one
---- * a class instance: "table", and its declaration in `classes`, but for a `schema`'s, whose values are the database's
----   handles: "table"
+--- * an interface: "table" and "userdata", because a userdata record may implement one
+--- * a class instance: "table", with its declaration in `classes` (except a `schema` class, whose values are database
+---   handles: "table" only)
 --- * a userdata record: "userdata"
 --- * a function: "function"
 --- * a union: the kinds of its members
---- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` (a thread at
----   run time): no check
---- * `never`: no kind at all, since no value has the type
+--- * `any`, a type variable, `invalid`, a union with one of them, and the stdlib's `Coroutine` (a thread at run
+---   time): no check
+--- * `never`: no kind at all, because no value has the type
 ---
 --- `nil` is a kind only where the type admits it. A recursive alias is read one level, as
 --- [`Types.unfold`] does: `type Json = string | {Json}` is "string" or "table", and the
@@ -31,38 +31,38 @@ local Types = require("lang.types")
 local record Boundaries
   --- What a value of a type may be.
   record Kinds
-    --- The kinds, in one order whatever the type was: some of integer, number, string, boolean, table,
-    --- function, userdata and nil. "integer" is left out where "number" is in.
+    --- The kinds in a fixed order, regardless of the type: any of integer, number, string, boolean, table, function,
+    --- userdata and nil. "integer" is omitted when "number" is present.
     list: {string}
-    --- The values of the enums the type's strings come from, sorted, where every string it admits is one of an
-    --- enum's; nil where it admits a string of any text, or none.
+    --- The sorted enum values when every string the type admits comes from an enum. Nil when the type admits any
+    --- string, or no strings.
     strings: {string}?
-    --- The integers of the members of the integer enums the type's integers come from, sorted, where every integer it
-    --- admits is one of an integer enum's; nil where it admits an integer of any value (or any number), or none.
+    --- The sorted member integers when every integer the type admits comes from an integer enum. Nil when the type
+    --- admits any integer (or any number), or no integers.
     integers: {integer}?
-    --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (whose
-    --- metatables [`lang.boundary_checks`] holds a value to); nil where any other table, a record's or an interface's, is admitted.
+    --- The classes when every table the type admits is an instance of one of them; [`lang.boundary_checks`] checks
+    --- values against their metatables. Nil when the type admits any other table, such as a record or an interface.
     classes: {Types.Decl}?
   end
 
-  --- The kinds a value of `t` may have, or nil where the type says nothing of its value (`any`, a type variable,
-  --- `invalid`, a union with one of them, or an alias with no body yet) and no check is made.
+  --- Returns the kinds a value of `t` may have, or nil when `t` does not constrain the value (`any`, a type variable,
+  --- `invalid`, a union containing one of them, or an alias with no body yet) and no check is made.
   kinds: function(t: Types.Type): Kinds?
 
-  --- `kinds` as the worker reads a declared type: its kinds joined by "|", or "-" where nothing is checked. "integer" is
-  --- written "integer:<n>,<n>,..." where `integers` lists the integers admitted, and "table" as "class <name>" for each of
-  --- the `classes`, by its [`Boundaries.class_name`].
+  --- Formats `kinds` as the worker reads a declared type: its kinds joined by "|", or "-" when nothing is checked.
+  --- When `integers` lists the admitted integers, "integer" is written as "integer:<n>,<n>,...". When `classes` is
+  --- present, "table" is written as "class <name>" for each class, using [`Boundaries.class_name`].
   spec: function(kinds: Kinds?): string
 
-  --- The name a checked run knows the class `decl` by: its module's and its own, with "," for a character that ends a word
-  --- of a spec.
+  --- Returns the name a checked run uses for the class `decl`: its module name and its own name, with "," replacing
+  --- any character that ends a word of a spec.
   class_name: function(decl: Types.Decl): string
 end
 
 local ORDER <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
 
--- The userdata records of lang/stdlib.d.tl that are no userdata at run time: a coroutine is a thread. No kind of ours is
--- a thread's, so a boundary typed with one is not checked.
+-- Userdata records in lang/stdlib.d.tl that are not userdata at run time: a coroutine is a thread. There is no kind
+-- for threads, so a boundary typed with one is not checked.
 local THREADS <const>: {string: boolean} = { Coroutine = true }
 
 --- What the members of a type admit as it is read.
@@ -220,7 +220,7 @@ function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
         decls[#decls + 1] = decl
       end
     end
-    -- The members of a union stand in no order a source gives.
+    -- Union members are not in source order.
     table.sort(decls, function(a: Types.Decl, b: Types.Decl): boolean
       return Boundaries.class_name(a) < Boundaries.class_name(b)
     end)

@@ -1,29 +1,26 @@
---- A tree as text, one S-expression: the form tests assert and a person
---- reads. `(Binary "+" (Name "a") (Integer 1))` is `a + 1`.
+--- Formats a syntax tree as one S-expression for tests and human readers. `(Binary "+" (Name "a") (Integer 1))` is
+--- `a + 1`.
 ---
---- A node is its kind and then its fields in the order [`lang.ast`]'s
---- `fields` lists them. A string is quoted, a number written as it is, a
---- list is `[a b]` (a list of lists `[[a b] [c]]`) and a `true` is written as
---- the field's name (`mut`), except in a `value`, which is `true` or `false`.
---- A field that is nil, false, an empty list or a list of no `true` is `_`,
---- a `false` in a list of flags is `_` (`[_ variadic]`), and the `_`s that
---- end a node are left out.
+--- A node is its kind followed by its fields in the order [`lang.ast`]'s `fields` lists them. A string is quoted, a
+--- number is written as is, and a list is `[a b]` (a list of lists is `[[a b] [c]]`). A `true` is written as the
+--- field's name (`mut`), except in `value`, which is `true` or `false`. A field that is nil, false, an empty list or
+--- a list with no `true` is `_`. A `false` in a list of flags is `_` (`[_ variadic]`). Trailing `_` fields are
+--- omitted.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 
 local record Dump
-  --- `node` as one line.
+  --- Returns `node` formatted on one line.
   dump: function(node: Ast.Node): string
 end
 
---- What writes the value of a field, which a list or a node in it calls again.
+--- Holds the field writer, which a list or a node inside it calls recursively.
 local record Values
 end
 
 local quoted = Lexer.lua_string
 
---- Whether `field` is an empty list or a list of no `true` (flags all false), which writes as `_` like a field that is
---- not there.
+--- Returns true if `field` is absent, an empty list, or a list with no `true` (flags all false), which writes as `_`.
 local function is_blank(field: any, name: string): boolean
   if field == nil or (field == false and name ~= "value") then
     return true

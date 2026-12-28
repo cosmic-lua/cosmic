@@ -311,7 +311,13 @@ thread blocks. Processes then run in parallel, a page can offer files in
 any browser, and a signal can stop a busy process. A call that the host
 answers at once takes about 3 µs, because the host and the program each
 look for the other's word for a moment before their thread sleeps.
-Reading the program's own database needs no host call. When a process
+Reading the program's own database needs no host call. A process keeps
+its shared lock of up to 16 other SQLite databases between two reads,
+as a lease. A read then calls the host only for pages that it does not
+hold: to take the lock and look for a journal is about twenty calls. A
+database whose bytes several pages share has no lease. The host takes a lease back by
+itself when another process asks to write
+([`core/wasm/leases.c`]). When a process
 ends, its worker runs the next one. A signal stops a waiting process or
 wakes one that catches it ([`cosmic/signal.tl`]), except for a process
 running elsewhere, which it always stops.
@@ -361,10 +367,13 @@ makes multi-file changes atomic, so a closed tab or power loss leaves
 either the old state or the new. A write reserves its space in the
 browser's quota before it is accepted and is refused when the quota is
 full, so accepted bytes can be committed, and files can still be read,
-changed, and removed. Reserved space that no commit used is zeros at the
-end of a file. A database in shared memory (`SharedFiles`) reserves only
-at the commit. Each block is sealed with
-XChaCha20-Poly1305 and bound to its pool, file, and offset. This does
+changed, and removed. The journal of a database reserves 1 MiB with its
+first write and keeps them, because SQLite needs a journal to remove what
+fills a disk. A volume deletes a large file in several transactions, each
+with a short journal. Reserved space that no commit used is zeros at the end of a
+file. A database in shared memory (`SharedFiles`) reserves only at the
+commit. Each block is sealed with XChaCha20-Poly1305 and bound to its
+pool, file, and offset. This does
 not hide or detect file counts, file lengths, rollback to an older copy
 of a file or block, or file truncation. Other code in the same origin is
 trusted. [`core/wasm/host_check.mjs`] interrupts `PrivateFiles` at
@@ -373,6 +382,21 @@ random points and verifies the remaining state.
 Firefox, and Chrome, where cosmic checks and runs a program whose files
 persist across a reload, and where the app starts with its server
 stopped.
+
+A reload ends every worker of a page. `Host.save` writes the whole
+machine into the pool first, and `Host.resume` goes on from there in the
+next page. A program that waits has nothing on the stack of wasm, since
+its Lua coroutine has yielded, so its linear memory is all of it. The
+host adds what it holds for the programs: descriptors, pipes, locks,
+connections within the page, and files in memory. A program that comes
+to no wait within 500 ms after the others is ended: one that computes,
+or waits in another coroutine or under a call of C. A connection that
+leaves the page is reset. An image is used once, only by the same cosmic
+in a page that grants the same, and is gone as soon as a file of a
+mounted pool changes: a program that went on from an older one would
+hold what the files do not, or repeat its random numbers. It is sealed
+with AES-GCM, which browsers do in machine code, by a key derived from
+the pool's.
 
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
@@ -2342,8 +2366,8 @@ A name marked intended is not a module yet.
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`], [`cosmic.codec`],
   [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
-  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`] and
-  [`cosmic.volume`]. SSE is
+  [`cosmic.directory`], [`cosmic.stream`], [`cosmic.template`],
+  [`cosmic.volume`] and [`cosmic.browser`]. SSE is
   [`cosmic.web.sse`]. A UUID is [`Rand.uuid`]. A fetch is the
   `cosmic fetch` verb over [`cosmic.http`]. Intended: `re`, `ip`,
   `ksuid`, `fd`, `tty`, `ansi`, `user`, `host`, `deep`, `graph`, `fuzzy`
@@ -2441,6 +2465,7 @@ with the status `proposed`.
 [`cosmic.errors`]: ../cosmic/errors.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
+[`cosmic.browser`]: ../cosmic/browser.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
 [`cosmic.http`]: ../cosmic/http/init.tl
 [`internal.cosmic.cipher`]: ../internal/cosmic/cipher.d.tl
@@ -2509,6 +2534,7 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
+[`core/wasm/leases.c`]: ../core/wasm/leases.c
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c

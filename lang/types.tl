@@ -1,64 +1,57 @@
---- The type store of the checker:
---- the forms a type takes, a [`Store`] that interns them so that
---- equal types are one object and equality is `==`, the normal form of a union,
---- the spelling of a type in the grammar's own words (what an error prints), and
---- the canonical text a type crosses processes as.
+--- The type store of the checker. It defines the forms a type takes, a [`Store`] that interns them so equal types are
+--- one object and equality is `==`, the normal form of a union, the spelling of a type in the grammar's own words
+--- (what an error prints), and the canonical text a type uses across processes.
 ---
---- **Forms.** An [`Atom`] is `integer`, `number`, `string`, `boolean`, `true`,
---- `false`, `nil`, `never`, `any` or `invalid`; the others are a [`Named`] type
---- (a declaration and its arguments), an [`Array`] `{T}` or `mut {T}`, a [`Map`]
---- `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function
---- ([`Fn`]) and a type variable ([`Var`]). A type is immutable to a reader. The fields it is made
---- without are `mut`, and only this module writes them: `digest`, which [`Types.digest`] fills once, and the
---- `id`, `owner` and measures a store sets as it interns the type. A form is told by its `tag`.
+--- **Forms.** An [`Atom`] is `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`, `any` or
+--- `invalid`. The other forms are a [`Named`] type (a declaration and its arguments), an [`Array`] `{T}` or
+--- `mut {T}`, a [`Map`] `{K: V}` or `mut {K: V}`, a [`Union`] (which also holds `T?`), a function ([`Fn`]) and a type
+--- variable ([`Var`]). A type is immutable to a reader. The fields absent at construction are `mut`, and only this
+--- module writes them: `digest`, which [`Types.digest`] fills once, and `id`, `owner` and the measures a store sets
+--- when it interns the type. Each form is identified by its `tag`.
 ---
---- **Identity.** A structural form is interned by its parts, so a store holds
---- one `{integer}`. A named type is its declaration's path and its arguments: a
---- [`Decl`] is made by [`Store.declare`] and given a body by [`Store.define`],
---- and a type never unfolds the body, so a record that mentions itself is a
---- type like any other. A type belongs to the store that made it, and a
---- constructor refuses a part from another store.
+--- **Identity.** A structural form is interned by its parts, so a store holds one `{integer}`. A named type is its
+--- declaration's path and its arguments. [`Store.declare`] creates a [`Decl`] and [`Store.define`] gives it a body. A
+--- type never unfolds that body, so a record that mentions itself is a type like any other. A type belongs to the
+--- store that made it, and a constructor refuses a part from another store.
 ---
---- **Checks.** What the store can tell where a type is made it refuses by raising: a named type
---- with other than its declaration's count of arguments (a use made before the count is known is
---- checked when [`Store.define`] gives it), a variable that names a type parameter its binder lacks
---- (checked where a function type or a declaration holds it), a bound that is not an interface
---- used with no arguments, a declaration that lists itself directly or through the declarations
---- it lists, and a type that nests past [`Types.max_depth`]. The rest of "declarations" in the
---- plan (agreement, tags, keys, dense arrays, distinct names) is for [`lang.declarations`], which
---- lowers the syntax tree's declarations and refuses with an error rather than raising, and
---- makes `invalid` of a type that nests too deep.
+--- **Checks.** The store raises when a type violates a check it can enforce at construction:
 ---
---- **Union normal form.** [`Store.union`] flattens nested unions, drops `never`
---- and duplicates, keeps `nil` as a flag beside the other members, and lets `any`
---- absorb the rest (`invalid` absorbs `any`). These collapse: `integer`
---- into `number`, an enum into `string`, an integer enum into `integer` or
---- `number`, and `true` with `false` into `boolean`. A union of one member is that member, and a union of no member
---- and a nil flag is `nil`. The members are in the order of their [`Types.digest`],
---- which depends on structure alone, so the order is the same in every store.
---- No other subsumption is searched for.
+--- - a named type whose argument count does not match its declaration (a use created before the count is known is
+---   checked when [`Store.define`] sets it)
+--- - a variable that refers to a type parameter its binder lacks (checked when a function type or declaration holds
+---   it)
+--- - a bound that is not an interface used with no arguments
+--- - a declaration that lists itself directly or through the declarations it lists
+--- - a type that nests past [`Types.max_depth`]
 ---
---- **A declaration as a value.** The name of a record, class or userdata record used as a value
---- (`Circle.make()`, `require("m")`) is the table of its functions, and no instance of it: a
---- [`Named`] with `value` set, written `(val ...)` in the text. It is a type of its own, below only
---- itself, so `local c: Circle = Circle` is refused.
+--- The remaining checks in "declarations" in the plan (agreement, tags, keys, dense arrays, distinct names) belong to
+--- [`lang.declarations`]. That module lowers the syntax tree's declarations, refuses with an error instead of
+--- raising, and turns a type that nests too deep into `invalid`.
 ---
---- **Type variables.** A variable is `(depth, index)`: `index` is the position
---- in a binder's list of type parameters, and `depth` counts the binders between
---- the variable and its own, 0 for the nearest. Only a function type with type
---- parameters or a declaration with them is a binder. Two spellings of one
---- generic signature are one type, and a closed one is the same type wherever
---- it stands. `open` says how many binders outside a type it reaches.
+--- **Union normal form.** [`Store.union`] flattens nested unions, drops `never` and duplicates, keeps `nil` as a flag
+--- beside the other members, and lets `any` absorb the rest (`invalid` absorbs `any`). These collapse: `integer` into
+--- `number`, an enum into `string`, an integer enum into `integer` or `number`, and `true` with `false` into
+--- `boolean`. A union of one member is that member, and a union of no members and a nil flag is `nil`. The members
+--- are in the order of their [`Types.digest`], which depends on structure alone, so the order is the same in every
+--- store. No other subsumption is searched for.
 ---
---- **Functions.** A function type holds no parameter names: they are in the syntax tree, and
---- a signature is the same type whatever its parameters were called. A field or method keeps the
---- names it was declared with beside its type ([`Field.params`]), for a message to show. Its returns are a set
---- of alternatives, kept without repeats and in digest order. Display names an omittable parameter
---- `p<position>` where it was given no name.
+--- **A declaration as a value.** The name of a record, class or userdata record used as a value (`Circle.make()`,
+--- `require("m")`) is the table of its functions, not an instance of it. It is a [`Named`] with `value` set, written
+--- `(val ...)` in the text. It is a type of its own, below only itself, so `local c: Circle = Circle` is refused.
 ---
---- **Text.** [`Types.encode`] writes a type as canonical text, an S-expression that names
---- a declaration by its path, and [`Store.decode`] reads it into any store, in normal form
---- whatever the text was. Equal types have equal text, so the text can be hashed or compared:
+--- **Type variables.** A variable is `(depth, index)`: `index` is the position in a binder's list of type parameters,
+--- and `depth` counts the binders between the variable and its own, 0 for the nearest. Only a function type with type
+--- parameters or a declaration with them is a binder. Two spellings of one generic signature are one type, and a
+--- closed type is the same wherever it stands. `open` counts how many binders outside a type its variables reach.
+---
+--- **Functions.** A function type holds no parameter names. Those stay in the syntax tree, so a signature is the same
+--- type regardless of its parameter names. A field or method stores its declared parameter names beside its type
+--- ([`Field.params`]) for messages to show. A function's returns are a set of alternatives, kept without repeats and
+--- in digest order. Display names an omittable parameter `p<position>` if it was given no name.
+---
+--- **Text.** [`Types.encode`] writes a type as canonical text, an S-expression that names a declaration by its path.
+--- [`Store.decode`] reads that text into any store in normal form, regardless of how the text was written. Equal
+--- types have equal text, so the text can be hashed or compared:
 ---
 ---     (array (ref "cosmic.stream" "Stream.Reader"))   {Stream.Reader}
 ---     (val "cosmic.stream" "Stream")                  the declaration Stream used as a value
@@ -68,21 +61,20 @@
 ---     (fn (tp) () (rets (true string) (false any)))
 ---                                         function(): (true, string) | (false, any)
 ---
---- A declaration has text of its own ([`Types.encode_declaration`]). A decoder that meets a
---- path its store lacks asks the [`Loader`] the store was made with for it, and takes the result
---- only if it is that path's. Text is UTF-8, and a decoder refuses what is not, text that nests
---- past 1000 types (across the declarations a loader returns) and a declaration that has no
---- body. A refused decode leaves the store as it was, and says why in a message that begins
---- `types:`.
+--- A declaration has text of its own ([`Types.encode_declaration`]). When a decoder meets a path its store lacks, it
+--- asks the store's [`Loader`] for that declaration and accepts the result only if it matches that path. Text is
+--- UTF-8. A decoder refuses non-UTF-8 text, text that nests past 1000 types (across the declarations a loader
+--- returns), and any declaration without a body. A refused decode leaves the store unchanged and gives the reason in
+--- a message that begins `types:`.
 
 local Digests = require("internal.cosmic.digests")
 local Lexer = require("lang.lexer")
 
 local record Types
-  --- What a declaration declares. An `alias` is the name a recursive alias is given: `type Json = string |
-  --- {Json}` reaches itself through the element of an array, which a type could not hold without a name, so
-  --- the store holds a [`Named`] of kind `alias` whose body is the type the alias names. Nothing but the
-  --- relation and the reading of a value ([`Types.unfold`]) looks through it.
+  --- The kind of a declaration. An `alias` names a recursive type alias: `type Json = string | {Json}` reaches itself
+  --- through an array element, which a type cannot hold without a name. The store represents it as a [`Named`] of
+  --- kind `alias` whose body is the aliased type. Only the relation and reading a value ([`Types.unfold`]) look
+  --- through it.
   enum DeclKind
     "record"
     "class"
@@ -93,8 +85,8 @@ local record Types
     "alias"
   end
 
-  --- What every type holds besides its tag: each form declares a `tag` of its own, and [`Type`] is told apart by it. No
-  --- two forms share a tag (`untagged_union` otherwise), and a tag is never `mut`.
+  --- Fields shared by every type besides its tag. Each form declares its own `tag`, which distinguishes the forms of
+  --- [`Type`]. No two forms share a tag (`untagged_union` otherwise), and a tag is never `mut`.
   interface Base
     --- Whether it is an atom, for the code that treats the fourteen atoms alike without listing their tags.
     atom: boolean
@@ -105,13 +97,13 @@ local record Types
     mut owner: integer
     --- Filled by [`Types.digest`]; "" until then.
     mut digest: string
-    --- How many binders outside this type its variables reach: 0 where it is closed.
+    --- How many binders outside this type its variables reach; 0 if it is closed.
     mut open: integer
-    --- Whether a view of it differs from it: it holds a `mut` collection that a view reaches
-    --- through collections and unions, and not through a named type or a function.
+    --- True if a view of this type differs from it: the type holds a `mut` collection reachable through collections
+    --- and unions, not through a named type or a function.
     mut has_mut: boolean
-    --- How many types its text has, a type that is held twice counted twice, saturating at
-    --- 2^40: a type that shares its parts has far more text than it has types.
+    --- The number of types in this type's text, counting shared types each time they appear, saturating at 2^40. A
+    --- type that shares parts has far more text than it has types.
     mut weight: integer
     --- How deeply it nests, 1 for an atom. A store refuses a type that nests past 1000.
     mut height: integer
@@ -135,12 +127,15 @@ local record Types
     "Some"
   end
 
-  --- `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`, `any`,
-  --- `invalid` (what a type that failed to lower becomes), or one of the four built-in bounds of a type parameter:
-  --- `Ordered`, which the types `<` takes two values of are below (a number type, a string type), `Numeric`, which
-  --- the types arithmetic gives its own type for are below (`integer`, `number`), `Key`, which the types a map
-  --- is keyed by are below ([`Types.keys_a_map`]), and `Some`, which the types that are never nil are below
-  --- ([`Types.present`]). The tag is the name. A bound is the type of no value.
+  --- One of `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`, `any`, `invalid` (what a type
+  --- that failed to lower becomes), or one of the four built-in bounds of a type parameter:
+  ---
+  --- - `Ordered`: types that `<` takes two values of (a number type, a string type) are below it
+  --- - `Numeric`: types that arithmetic gives its own type for (`integer`, `number`) are below it
+  --- - `Key`: types that can key a map ([`Types.keys_a_map`]) are below it
+  --- - `Some`: types that are never nil ([`Types.present`]) are below it
+  ---
+  --- The tag is the name. A bound is not the type of any value.
   record Atom is Base
     tag: Atom_tag
   end
@@ -150,20 +145,20 @@ local record Types
     tag: "named"
     decl: Decl
     args: {Type}
-    --- Whether it is the declaration used as a value (`Circle` in `Circle.make()`): the table of its
-    --- functions, which is no instance of it and has no interface listed. A declaration and its
-    --- value are two types.
+    --- True if this is the declaration used as a value (`Circle` in `Circle.make()`): the table of its functions,
+    --- which is not an instance of the declaration and lists no interfaces. A declaration and its value are two
+    --- types.
     value: boolean
   end
 
-  --- `{T}`, or `mut {T}` where `mut`.
+  --- `{T}`, or `mut {T}` when `mut` is true.
   record Array is Base
     tag: "array"
     element: Type
     mut: boolean
   end
 
-  --- `{K: V}`, or `mut {K: V}` where `mut`.
+  --- `{K: V}`, or `mut {K: V}` when `mut` is true.
   record Map is Base
     tag: "map"
     key: Type
@@ -171,8 +166,8 @@ local record Types
     mut: boolean
   end
 
-  --- Two or more types, or one and `nil`. `members` are never `nil`, `never`, `any` or a
-  --- union, hold at least one type, and are in digest order; `nilable` is the `nil`.
+  --- Two or more types, or one type and `nil`. `members` holds at least one type in digest order and never contains
+  --- `nil`, `never`, `any` or a union. `nilable` records whether `nil` is part of the union.
   record Union is Base
     tag: "union"
     members: {Type}
@@ -186,14 +181,14 @@ local record Types
     index: integer
   end
 
-  --- A type parameter of a function type or a declaration, and its bound, which a type argument meets: nil for none,
-  --- else an interface used with no arguments or a built-in bound.
+  --- A type parameter of a function type or declaration and the bound that a type argument meets. `bound` is nil if
+  --- unbounded; otherwise it is an interface used with no arguments or a built-in bound.
   record TParam
     bound?: Type
   end
 
-  --- A parameter. `type` is as the checker reads it inside: where `omittable` (`name?: T`) it is
-  --- `T?`.
+  --- A parameter. `type` is the type as the checker reads it inside the function: if `omittable` is true
+  --- (`name?: T`), `type` is `T?`.
   record Param
     type: Type
     omittable?: boolean
@@ -211,8 +206,8 @@ local record Types
     params?: {Param}
     --- The type of the rest parameter `...: T`.
     rest?: Type
-    --- The alternatives. Absent, the function returns nothing: one empty alternative. Empty,
-    --- it never returns: the type `function(): never`.
+    --- The return alternatives. If nil, the function returns nothing (one empty alternative). If empty, the function
+    --- never returns (`function(): never`).
     rets?: {Alt}
   end
 
@@ -234,8 +229,8 @@ local record Types
     type: Type
     mut?: boolean
     omittable?: boolean
-    --- The names the parameters of a function field have where it is declared ("" for one written with its type
-    --- alone), for a message that shows the field: they are no part of its type.
+    --- The parameter names of a function field as declared ("" for a parameter written with only its type), kept for
+    --- messages that show the field. They are not part of its type.
     params?: {string}
   end
 
@@ -244,36 +239,35 @@ local record Types
   record Method
     name: string
     type: Type
-    --- As [`Field.params`].
+    --- Same as [`Field.params`].
     params?: {string}
   end
 
   --- A type parameter of a declaration.
   record DeclParam
     name: string
-    --- As [`TParam.bound`].
+    --- Same as [`TParam.bound`].
     mut bound?: Type
   end
 
-  --- What a declaration holds besides its path: the type parameters, the types it lists after
-  --- `is` (named types), ordered fields, the array part of `record Node is {Node}`, methods,
-  --- or an enum's values; an alias's body is the type it names (`alias`), which is no `nil`-able type
-  --- and mentions the alias only inside an array or a map.
+  --- The contents of a declaration besides its path: type parameters, named types listed after `is`, ordered fields,
+  --- the array part of `record Node is {Node}`, methods, or an enum's values. An alias's body is the type it names
+  --- (`alias`), which is not a `nil`-able type and mentions the alias only inside an array or a map.
   record Body
     tparams: mut {DeclParam}
     mut supers: mut {Type}
     fields: mut {Field}
     mut array?: Type
-    --- Whether the array part is `mut` (`record R is mut {T}`): written as a `mut {T}` is, where `array` is a view.
+    --- True if the array part is `mut` (`record R is mut {T}`): written as a `mut {T}` is, whereas `array` is a view.
     mut array_mut?: boolean
     methods: mut {Method}
     values: mut {string}
-    --- The integer each member of an integer enum stands for, in the order of `values`; nil for any other declaration,
-    --- and for an integer enum whose maker gave none.
+    --- The integer each member of an integer enum stands for, in the order of `values`. Nil for any other
+    --- declaration, and for an integer enum whose maker gave no integers.
     mut numbers?: mut {integer}
     mut alias?: Type
-    --- The DDL of a class of `local schema`, whose handles hold its tables: the class lists
-    --- the class of [`cosmic.sqlite`]'s handles, and is below it.
+    --- The DDL of a `local schema` class whose handles hold its tables. The class lists the class of
+    --- [`cosmic.sqlite`]'s handles and is below it.
     mut schema?: string
   end
 
@@ -289,21 +283,22 @@ local record Types
     mut owner: integer
     --- The path as the text spells it.
     text: string
-    --- How many type arguments a use takes, once the declaration or its maker says.
+    --- The number of type arguments a use takes, once known from the declaration or its maker.
     mut arity?: integer
     mut body?: Body
-    --- Whether the checker made it, a record for a table literal of named items ([`Types.inferred_record`]).
+    --- True if the checker created this declaration as a record for a table literal of named items
+    --- ([`Types.inferred_record`]).
     mut inferred?: boolean
   end
 
-  --- Gives the text of the declaration at a path ([`Types.encode_declaration`]), or nil where
-  --- there is none. What a loader makes in the store while a decode that is then refused is
-  --- gone with it: a type or declaration it kept is dead, and the store refuses it.
+  --- Returns the text of the declaration at a path ([`Types.encode_declaration`]), or nil if no declaration exists
+  --- there. Anything a loader creates in the store during a refused decode is discarded with it: any type or
+  --- declaration the loader kept is dead, and the store refuses it.
   type Loader = function(module: string, name: string): string?
 
-  --- What a decode did to the store apart from the types and declarations it made, to take back
-  --- if it fails: it gave `decl` a body and an `arity`, added a use to the uses `pending` holds at
-  --- `key`, or took `list` from `pending` at `key`.
+  --- A store change made by a decode, apart from creating types and declarations, to undo if the decode fails. A
+  --- decode either gave `decl` a body and an `arity`, added a use to `pending` at `key`, or took `list` from
+  --- `pending` at `key`.
   enum UndoKind
     "decl"
     "use"
@@ -322,16 +317,16 @@ local record Types
   interface Store
     -- The fields down to `depth` are the store's own.
     owner: integer
-    --- The owner of the store this one is layered on ([`Types.layer`]), whose types and declarations it holds as its
-    --- own; 0 where it is layered on none.
+    --- The owner of the store this store is layered on ([`Types.layer`]), whose types and declarations it holds as
+    --- its own, or 0 if it is not layered on another.
     base: integer
-    --- The store this one is layered on, whose `interned` and `declared` a lookup here falls through to; nil where it
-    --- is layered on none.
+    --- The store this store is layered on, whose `interned` and `declared` a lookup here falls through to, or nil if
+    --- it is not layered on another.
     under: Store?
     mut count: integer
-    --- Every type something else still holds, by id. The store holds its types weakly, here and in `interned`: a type
-    --- nothing holds is collected, and one made again is a new type with a new id, so a long build keeps the types of
-    --- the modules it still has, not every type it ever made.
+    --- Every type something else still holds, by id. The store holds its types weakly here and in `interned`. A type
+    --- nothing holds is collected, and creating it again makes a new type with a new id. A long build therefore keeps
+    --- only the types of the modules it still has, not every type it ever made.
     types: mut {integer: Type}
     interned: mut {string: Type}
     declared: mut {string: Decl}
@@ -346,8 +341,7 @@ local record Types
     --- The declarations being decoded, by path, and in order.
     building: mut {string: boolean}
     building_order: mut {string}
-    --- How deeply decoding is nested, across the declarations a loader returns, and how many
-    --- decodes are open.
+    --- The nesting depth of decoding across declarations returned by a loader, and the number of open decodes.
     mut depth: integer
     mut transactions: integer
 
@@ -359,74 +353,81 @@ local record Types
     any: Type
     invalid: Type
 
-    --- The atom of this name: `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`,
-    --- `never`, `any` or `invalid`.
+    --- Returns the atom type for `name`: `integer`, `number`, `string`, `boolean`, `true`, `false`, `nil`, `never`,
+    --- `any` or `invalid`.
     atom: function(Store, name: Atom_tag): Type
-    --- `{T}`, or `mut {T}` where `mut`.
+    --- Returns `{T}`, or `mut {T}` if `mut` is true.
     array: function(Store, element: Type, mutable?: boolean): Type
-    --- `{K: V}`, or `mut {K: V}` where `mut`.
+    --- Returns `{K: V}`, or `mut {K: V}` if `mut` is true.
     map: function(Store, key: Type, value: Type, mutable?: boolean): Type
-    --- The union of `members` in normal form.
+    --- Returns the union of `members` in normal form.
     union: function(Store, members: {Type}): Type
     --- `t | nil`.
     optional: function(Store, t: Type): Type
-    --- `t` without its `nil`: `never` for `nil`, the other members of a union that has one.
+    --- Returns `t` without `nil`: returns `never` for `nil`, and the other members for a union that includes `nil`.
     non_nil: function(Store, t: Type): Type
-    --- The variable at `depth` and `index`. It is checked against its binder when a function
-    --- type or a declaration holds it: a variable in no binder has none to check against.
+    --- Returns the type variable at `depth` and `index`. It is checked against its binder when a function type or a
+    --- declaration holds it. A variable outside any binder has no binder to check against.
     var: function(Store, depth: integer, index: integer): Type
-    --- The use of `decl` with `args`, or the declaration itself as a value where `value`.
+    --- Returns a use of `decl` with `args`, or the declaration itself as a value if `value` is true.
     named: function(Store, decl: Decl, args?: {Type}, value?: boolean): Type
-    --- The function type of `spec`.
+    --- Returns the function type for `spec`.
     fn: function(Store, spec: FnSpec): Type
-    --- The declaration at a path, made if it is new. A use of it takes `arity` type arguments
-    --- once that is known: from here or from `define`. Raises where the path has another kind or
-    --- arity, where the module or a name is not UTF-8, or where the name is a primitive type's.
+    --- Returns the declaration at a path, creating it if it is new. A use of the declaration takes `arity` type
+    --- arguments once that is known, from here or from `define`. Raises if the path has another kind or arity, if the
+    --- module or a name is not UTF-8, or if the name is a primitive type's.
     declare: function(Store, kind: DeclKind, module: string, names: {string}, arity?: integer): Decl
-    --- Gives `decl` its body. Raises where it has one, or the body does not suit its kind, holds a
-    --- variable that no binder of it binds, or has a bound that is not an interface, or a use of
-    --- the declaration with another count of arguments than its parameters, or lists the declaration
-    --- itself, directly or through the declarations it lists.
+    --- Gives `decl` its `body` and returns `decl`. Raises if:
+    ---
+    --- - `decl` already has a body,
+    --- - `body` does not suit `decl`'s kind,
+    --- - `body` holds a variable that no binder binds,
+    --- - `body` has a bound that is not an interface,
+    --- - a use of `decl` has a different number of arguments than its parameters, or
+    --- - `body` lists `decl` itself, directly or through the declarations it lists.
     define: function(Store, decl: Decl, body: Body): Decl
-    --- The declaration at a path, or nil.
+    --- Returns the declaration at a path, or nil if none exists.
     find: function(Store, module: string, name: string): Decl?
-    --- Every declaration, in the order they were declared.
+    --- Returns every declaration in the order it was declared.
     declarations: function(Store): {Decl}
-    --- How many ids the store has given its types, a type it has let go of among them.
+    --- Returns the number of ids the store has assigned to types, including types it has let go of.
     size: function(Store): integer
-    --- The type canonical text `text` spells, or nil and why (a message that begins `types:`).
-    --- It is in normal form whatever the text was. A refusal leaves the store as it was.
+    --- Decodes and returns the type spelled by canonical text `text`, in normal form regardless of how `text` was
+    --- written. Returns nil and an error message beginning with `types:` if decoding fails. A refusal leaves the
+    --- store unchanged.
     decode: function(Store, text: string): Type?, string
-    --- The declaration text `text` spells, declared and defined here, or nil and why. A
-    --- declaration the store holds is returned if the text has its body, and refused if not.
-    --- A refusal leaves the store as it was.
+    --- Decodes, declares, and defines the declaration spelled by `text`, and returns it. Returns nil and an error
+    --- message if decoding fails. If the store already holds the declaration, returns it when `text` matches its body
+    --- and refuses otherwise. A refusal leaves the store unchanged.
     decode_declaration: function(Store, text: string): Decl?, string
   end
 
-  --- The store of a check. `loader` is asked for a declaration that decoding meets and the
-  --- store lacks.
+  --- Returns a new store for a check. `loader` is called for any declaration that decoding encounters and the store
+  --- lacks.
   new: function(loader?: Loader): Store
-  --- A store layered on `base`: it holds the types and declarations of `base` as its own, and makes the new ones
-  --- itself, so `base` is not written again. `base` takes no new type after it is layered on, and is layered on no
-  --- other store itself: lowered once, the declarations of the globals serve every build that layers a store on them.
+  --- Returns a store layered on `base`. The new store holds the types and declarations of `base` as its own and
+  --- creates new ones itself, so `base` is not written to again. `base` takes no new types after it is layered on and
+  --- is not layered on another store itself. Lowered once, the declarations of the globals serve every build that
+  --- layers a store on them.
   layer: function(base: Store): Store
-  --- Whether a store whose owner is `owner` holds what `held`, the owner of a type or declaration, names: its own, or
-  --- that of the store it is layered on.
+  --- Returns true if a store with owner `owner` holds a type or declaration owned by `held` (either its own or that
+  --- of the store it is layered on).
   holds: function(owner: integer, held: integer): boolean
-  --- How many times any store took types or declarations back: a refused decode, or a forget. A memo of what a type
-  --- reads as holds the count it was made at and is dropped once the count moves, since an id, a type or a body it
-  --- read may then be gone.
+  --- Returns the number of times any store has taken back types or declarations through a refused decode or a forget.
+  --- A memo of what a type reads as records this count when created and is dropped once the count changes, because an
+  --- id, type, or body it read may then be gone.
   taken_back: function(): integer
 
-  --- How deeply a type may nest in a store and in text being decoded: the innermost type counts
-  --- as one. A constructor raises for a type that would nest deeper.
+  --- The maximum nesting depth of a type in a store and in text being decoded. The innermost type counts as one. A
+  --- constructor raises for a type that would nest deeper.
   max_depth: integer
 
-  --- Takes `decls` out of the store, with every type that names one (an array of one, a function that takes one), so that a
-  --- declaration at the same path is made new by [`Store.declare`] and no type of the old one is found for it. The caller
-  --- forgets every declaration whose body names one of `decls` as well: a type a kept declaration holds that names a
-  --- forgotten one is dead, and a constructor refuses it as a type of another store. The ids of the types forgotten are not
-  --- given again, so a judge's memory of them is unreachable and no more. Raises while a decode is open.
+  --- Removes `decls` from `store`, along with every type that names any of them (such as an array of a declaration in
+  --- `decls` or a function that takes one). A later [`Store.declare`] at the same path creates a new declaration and
+  --- finds no type from the old declaration. The caller also forgets every declaration whose body names one of
+  --- `decls`. Any type held by a kept declaration that names a forgotten declaration is dead, and a constructor
+  --- refuses it as a type from another store. The ids of forgotten types are not reused, so a judge's memory of them
+  --- is unreachable and nothing more. Raises if a decode is open.
   forget: function(store: Store, decls: {Decl})
 
   --- What [`Types.held`] counts.
@@ -435,132 +436,133 @@ local record Types
     dead: integer
   end
 
-  --- How many types the store holds still: those it owns (live), and those [`Types.forget`] took out that something else
-  --- keeps from the collector, or that it has not yet swept (dead). The store holds its types weakly, so a type nothing
-  --- keeps is in neither count once it is collected. A store layered on another counts only its own types. Reads each
-  --- type held, as [`Types.forget`] does.
+  --- Returns the number of types `store` still holds: types it owns (`live`), and types removed by [`Types.forget`]
+  --- that something else still references or that the collector has not yet swept (`dead`). Because `store` holds its
+  --- types weakly, an unreferenced type is in neither count once collected. A store layered on another counts only
+  --- its own types. Reads each held type, as [`Types.forget`] does.
   held: function(store: Store): Held
 
-  --- The types `t` is made of, in the order its text writes them: the arguments of a named type,
-  --- the element, key and value of a collection, the members of a union, and for a function the
-  --- bounds, parameters, rest, and each alternative's items and tail. A variable
-  --- and an atom have none. The list may be the type's own: it is not changed.
+  --- Returns the component types of `t`, in the order its text writes them: the arguments of a named type; the
+  --- element, key, and value of a collection; the members of a union; and for a function, the bounds, parameters,
+  --- rest, and each alternative's items and tail. A variable and an atom have no parts. The returned list may be the
+  --- type's own and is not modified.
   parts: function(t: Type): {Type}
 
-  --- The types that the parameters and the results of `f` name: [`Types.parts`] of it without the bounds.
+  --- Returns the types named by the parameters and results of `f`: [`Types.parts`] of `f` without the bounds.
   signature: function(f: Fn): {Type}
 
-  --- The declaration that lists `decl` among the declarations `supers` and what those list, or
-  --- nil: `decl` itself where one of `supers` is `decl`. A declaration with no body lists
-  --- nothing, so a cycle shows when its last declaration is defined. [`Store.define`] raises for
-  --- a body whose `supers` have one.
+  --- Returns the declaration that lists `decl` among `supers` and the declarations they list, or nil if none does.
+  --- Returns `decl` itself if one of `supers` is `decl`. A declaration with no body lists nothing, so a cycle appears
+  --- when its last declaration is defined. [`Store.define`] raises for a body whose `supers` have a cycle.
   listing_cycle: function(decl: Decl, supers: {Type}): Decl?
 
-  --- The type a recursive alias names, one level of it: for a [`Named`] of kind `alias`, the type its
-  --- declaration names (which mentions the alias again only inside an array or a map), and for any other
-  --- type, or an alias with no body yet, the type itself. A walk over a type does not call it, so that it
-  --- needs no unfold to end; a reader of a value calls it once where it looks at the value's form.
+  --- Unfolds one level of a recursive alias. For a [`Named`] of kind `alias`, returns the type its declaration names
+  --- (which mentions the alias again only inside an array or a map). For any other type, or an alias with no body
+  --- yet, returns `t` itself. A walk over a type does not call `unfold`, so the walk terminates without unfolding. A
+  --- reader of a value calls `unfold` once when inspecting the value's form.
   unfold: function(t: Type): Type
 
-  --- Whether no value of `t` is nil: each member, with each alias unfolded, is no `nil`, `any`, type variable, `never`
-  --- or `invalid`, and no alias whose body is not known yet. It is what tells one list of a call from another that has
-  --- `nil` at a position ([`lang.declarations`], [`lang.check`]).
+  --- Returns true if no value of `t` is nil: each member, with each alias unfolded, is not `nil`, `any`, a type
+  --- variable, `never`, `invalid`, or an alias whose body is not known yet. This distinguishes one list of a call
+  --- from another that has `nil` at a position ([`lang.declarations`], [`lang.check`]).
   present: function(t: Type): boolean
 
-  --- [`present`], where a type variable for which `bounded` returns true is never nil too: a type parameter with a
-  --- bound takes only types that are never nil, since no bound holds `nil`.
+  --- Returns the same result as [`present`], except a type variable for which `bounded` returns true is also treated
+  --- as never nil. A type parameter with a bound takes only types that are never nil, because no bound holds `nil`.
   present_where: function(t: Type, bounded: function(v: Var): boolean): boolean
 
-  --- Whether a value of `t` may be `false`: a member, with each alias unfolded, is `boolean`, `false`, `any`, a type
-  --- variable or `invalid`, or an alias whose body is not known yet.
+  --- Returns true if a value of `t` may be `false`: some member, with each alias unfolded, is `boolean`, `false`,
+  --- `any`, a type variable, `invalid`, or an alias whose body is not known yet.
   may_be_false: function(t: Type): boolean
 
-  --- The type in the grammar's own spelling, as an error prints it. `binders` names the
-  --- type parameters a free variable stands for, outermost first. `fns` holds the names a generic function was
-  --- declared with, by the id of its type: it is shown with them, not with letters, where they are free. `params`
-  --- names the parameters of `t`, a function type, as a declaration wrote them ([`Field.params`]). `qualify` holds the
-  --- names written with their modules before them ([`Types.clashing`]).
+  --- Returns `t` in the grammar's own spelling, as an error prints it. `binders` lists the type parameters a free
+  --- variable stands for, outermost first. `fns` maps a generic function's type id to the names it was declared with;
+  --- it is shown with those names instead of letters if they are free. `params` lists the parameters of `t`, a
+  --- function type, as a declaration wrote them ([`Field.params`]). `qualify` holds the names written with their
+  --- modules before them ([`Types.clashing`]).
   display: function(t: Type, binders?: {{string}}, fns?: {integer: {string}}, params?: {string},
     qualify?: {string: boolean}): string
 
-  --- The names two declarations of two modules in `types` share, or nil where none do.
+  --- Returns the names shared by declarations from different modules in `types`, or nil if no declarations share a
+  --- name.
   clashing: function(types: {Type}): {string: boolean}?
 
-  --- The name of `decl`, after its module where `qualify` holds it.
+  --- Returns the name of `decl`, with its module before it if `qualify` holds the name.
   spelled: function(decl: Decl, qualify?: {string: boolean}): string
 
-  --- The name display gives the type parameter at `index` (from 0) of a function type that has no binder around it:
-  --- a letter, and `P` and the index from the 27th.
+  --- Returns the name display gives the type parameter at `index` (from 0) of a function type with no surrounding
+  --- binder: a letter, or `P` followed by the index from the 27th.
   letter: function(index: integer): string
 
-  --- Whether `t` is `Ordered`, `Numeric`, `Key` or `Some`, the bounds the language declares.
+  --- Returns true if `t` is `Ordered`, `Numeric`, `Key` or `Some`, the bounds the language declares.
   builtin_bound: function(t: Type): boolean
 
-  --- Whether a map may be keyed by `t`: `integer`, `string`, `boolean`, an enum, or a record, class, interface or
-  --- userdata, each equal to a key only by one rule (the value, or the identity of the table or userdata). A type
-  --- parameter is read by its bound, and so is not one here.
+  --- Returns true if a map may be keyed by `t`: `integer`, `string`, `boolean`, an enum, or a record, class,
+  --- interface or userdata. Each is equal to a key by one rule only (the value, or the identity of the table or
+  --- userdata). A type parameter is read by its bound, so it is not a map key here.
   keys_a_map: function(t: Type): boolean
 
-  --- Whether `t` is `{any: any}`, the type of a table nothing is known of. It is read alone, never `mut`, and each
-  --- table is one.
+  --- Returns true if `t` is `{any: any}`, the type of a table nothing is known about. It is read-only, never `mut`,
+  --- and every table is an `{any: any}`.
   any_table: function(t: Type): boolean
 
-  --- Whether `t` is a class that declares the method `name`, as a class declares a metamethod (`__lt`, `__le`).
+  --- Returns true if `t` is a class that declares the method `name`, such as a metamethod (`__lt`, `__le`).
   declares_method: function(t: Type, name: string): boolean
 
-  --- Whether `decl` is a record the checker inferred for a table literal of named items, which is shown by its fields
-  --- (`{ x: integer }`) and named `__literal` and a number.
+  --- Returns true if `decl` is a record the checker inferred for a table literal of named items. Such a record is
+  --- shown by its fields (`{ x: integer }`) and named `__literal` followed by a number.
   inferred_record: function(decl: Decl): boolean
 
-  --- The type of the one string `value`, written `"circle"`: an enum of that value alone, declared in the module of
-  --- literals ([`Types.LITERALS`]), and the same declaration in every store.
+  --- Returns the type of the single string `value`, written `"circle"`: an enum of that value alone, declared in
+  --- [`Types.LITERALS`], and the same declaration in every store.
   literal: function(store: Store, value: string): Type
 
-  --- The string `t` is the type of, where `t` is a string literal type (`"circle"`, [`Types.literal`]), or nil.
+  --- Returns the string value of `t` if `t` is a string literal type (`"circle"`, [`Types.literal`]), or nil.
   literal_value: function(t: Type): string?
 
-  --- The module that holds the enums of one value that string literal types are.
+  --- The module that holds the single-value enums used for string literal types.
   LITERALS: string
 
-  --- The record written in braces with the fields `fields` (`{a: A, b?: B}`): a record declared in the module of shapes
-  --- ([`Types.SHAPES`]) under a name its fields spell, so that one written with the same fields, in any module and any
-  --- store, is the same declaration. The fields' types are closed (no type variable) and the fields are fixed.
+  --- Returns the record written in braces with `fields` (`{a: A, b?: B}`). It is declared in [`Types.SHAPES`] under a
+  --- name spelled from its fields, so any shape written with the same fields in any module and any store is the same
+  --- declaration. The fields' types are closed (no type variables) and the fields are fixed.
   shape: function(store: Store, fields: {Field}): Type
 
-  --- Whether `decl` is a record written in braces ([`Types.shape`]), which is shown by its fields.
+  --- Returns true if `decl` is a record written in braces ([`Types.shape`]), which is shown by its fields.
   shape_record: function(decl: Decl): boolean
 
   --- The module that holds the records written in braces.
   SHAPES: string
 
-  --- The name of `decl` as a message writes it: its name, or the fields of a record written in braces
+  --- Returns the name of `decl` as a message writes it: its name, or the fields of a record written in braces
   --- (`{ n: integer, name: string }`).
   decl_name: function(decl: Decl): string
 
-  --- What meets the built-in bound `tag`, for a message: "a number type, a string type, or a class that declares `__lt` and `__le`" for `Ordered`.
+  --- Returns a phrase describing what meets the built-in bound `tag`, for a message: for example, "a number type, a
+  --- string type, or a class that declares `__lt` and `__le`" for `Ordered`.
   bound_meets: function(tag: string): string
 
-  --- The fix of a type parameter shown as `name` that is to meet the bound shown as `wanted`. One that has the
-  --- bound shown as `own` has no place for a second.
+  --- Returns a suggested fix for a type parameter shown as `name` that must meet the bound `wanted`. A parameter that
+  --- already has the bound `own` has no place for a second bound.
   bound_fix: function(name: string, wanted: string, own: string?): string
 
-  --- The names to keep for a generic function type, which `held` already has from another declaration, when a
-  --- declaration gives it `names`: `held` where the two agree, none (`{}`, so display writes letters) where two
-  --- declarations of one type differ, since a type does not say which declaration a value came from.
-  --- TODO: name a value by its own declaration (the binding an expression reads), so that two functions of one type
-  --- each keep their names; and keep the names of another module's generics, which this module's table lacks.
+  --- Returns the type parameter names to keep for a generic function type when `held` has names from another
+  --- declaration and a declaration gives `names`: `held` if the two agree, or `{}` (so display writes letters) if two
+  --- declarations of one type differ, because a type does not say which declaration a value came from. TODO: name a
+  --- value by its own declaration (the binding an expression reads), so that two functions of one type each keep
+  --- their names; and keep the names of another module's generics, which this module's table lacks.
   kept_names: function(held: {string}?, names: {string}): {string}
 
-  --- The canonical text of the type. Raises for a type of more than 100,000 types of text: a
-  --- type that shares its parts has the text of the tree it unfolds to.
+  --- Returns the canonical text of `t`. Raises if the text contains more than 100,000 types: a type that shares its
+  --- parts has the text of the tree it unfolds to.
   encode: function(t: Type): string
 
-  --- The canonical text of a defined declaration. Raises as [`Types.encode`] does.
+  --- Returns the canonical text of a defined declaration. Raises as [`Types.encode`] does.
   encode_declaration: function(decl: Decl): string
 
-  --- A hex string that depends on the structure of the type alone, in every store: the first 32
-  --- hex digits of the SHA-256 of its canonical text with each part written as its own digest
-  --- (a Merkle hash, so a type held many times costs once). Union members are in its order.
+  --- Returns a hex string that depends on the structure of `t` alone, in every store: the first 32 hex digits of the
+  --- SHA-256 of its canonical text with each part written as its own digest (a Merkle hash, so a shared part is
+  --- hashed once). Union members are in the order of their digests.
   digest: function(t: Type): string
 end
 
@@ -592,19 +594,19 @@ local DECL_KINDS <const>: {string: Types.DeclKind} = {
   userdata = "userdata", alias = "alias",
 }
 
---- The most a type may nest, in a store and in text being decoded, whose innermost type counts
---- as one. It bounds every recursion over a type, so that no type or text exhausts the stack.
+--- The maximum nesting depth of a type, in a store and in text being decoded, with the innermost type counting as
+--- one. Bounds every recursion over a type so that no type or text exhausts the stack.
 local MAX_DEPTH <const> = 1000
 
 Types.max_depth = MAX_DEPTH
 
---- The most types of text [`Types.encode`] writes.
+--- The maximum number of types [`Types.encode`] writes.
 local TEXT_LIMIT <const> = 100000
 
---- The most a weight counts.
+--- The maximum value of a weight.
 local WEIGHT_CAP <const> = 1 << 40
 
---- The types of text display writes before it ends the rest with `...`.
+--- The maximum number of types display writes before ending the rest with `...`.
 local DISPLAY_BUDGET <const> = 5000
 
 --- The names of the primitive types, which no declaration takes.
@@ -613,11 +615,11 @@ local PRIMITIVE_NAMES <const>: {string: boolean} = {
   ["nil"] = true, never = true, any = true, invalid = true, thread = true,
 }
 
---- The hex digits of a digest that are kept.
+--- The number of hex digits kept for a digest.
 local DIGEST_LENGTH <const> = 32
 
 local counter = { stores = 0, taken_back = 0 }
---- The owner of the store each layered store is layered on, by the layered store's owner ([`Types.layer`]).
+--- Maps each layered store's owner to the owner of its base store ([`Types.layer`]).
 local bases: mut {integer: integer} = {}
 
 function Types.holds(owner: integer, held: integer): boolean
@@ -630,8 +632,8 @@ end
 
 -- Text -----------------------------------------------------------------------
 
---- A string in quotes, with a backslash and three digits for every byte that could end it or is not
---- printable ASCII, so that the text is ASCII whatever bytes the string holds.
+--- Returns `s` in quotes, escaping with a backslash and three digits every byte that could end the string or is not
+--- printable ASCII, so that the result is always ASCII.
 local function quote(s: string): string
   local escaped = s:gsub('[%c"\\\127-\255]', function(c: string): string
     local code = assert(c:byte(), "the pattern matches one byte")
@@ -640,7 +642,7 @@ local function quote(s: string): string
   return '"' .. escaped .. '"'
 end
 
---- The text of an alternative, its parts written by `sub`.
+--- Returns the text of `alt`, with its parts written by `sub`.
 local function render_alt(alt: Alt, sub: function(Type): string): string
   local parts: mut {string} = {}
   for _, item in ipairs(alt.items) do
@@ -653,9 +655,9 @@ local function render_alt(alt: Alt, sub: function(Type): string): string
   return "(" .. table.concat(parts, " ") .. ")"
 end
 
---- The text of one type with the text of each part it holds written by `sub`: the canonical
---- text when `sub` is the text itself, the key of the store's table when it is the part's id, and
---- what a digest hashes when it is the part's digest.
+--- Returns the text of `t` with each part written by `sub`: the canonical text when `sub` returns the part's text,
+--- the store's table key when `sub` returns the part's id, and the input to the digest hash when `sub` returns the
+--- part's digest.
 local function render(t: Type, sub: function(Type): string): string
   if (t.atom == true) then
     return t.tag
@@ -709,7 +711,7 @@ local function render(t: Type, sub: function(Type): string): string
   return table.concat(parts)
 end
 
---- Adds the types that the parameters and the results of `f` name to `parts`, in order.
+--- Adds the parameter and return types of `f` to `parts`, in order.
 local function add_signature(parts: mut {Type}, f: Fn)
   for _, p in ipairs(f.params) do
     parts[#parts + 1] = p.type
@@ -775,7 +777,7 @@ local function encode_text(t: Type): string
   return render(t, encode_text)
 end
 
---- The text of `t`, which is refused where it would be too large.
+--- Returns the text of `t`, or raises if it would be too large.
 local function written(t: Type): string
   -- TODO: write a part that a type holds many times once, with a name, so that the text of a
   -- type that shares its parts is as large as the type, once a declaration in the tree has text
@@ -795,14 +797,14 @@ Types.encode = written
 --- binder first.
 local record Names
   binders: mut {{string}}
-  --- How many more types display writes; past it the rest is `...`.
+  --- Remaining number of types display writes before replacing the rest with `...`.
   mut budget: integer
   --- The root of the display, and the names of the declarations in it, which a type parameter
   --- does not take. Found when the first type parameter is named.
   root: Type
   mut taken?: {string: boolean}
-  --- The names a generic function was declared with, by the id of its type, which it is shown with where they take
-  --- no name already in use.
+  --- Maps a generic function's type id to the names it was declared with, which are shown if they do not clash with a
+  --- name already in use.
   fns?: {integer: {string}}
   --- The names of the parameters of `root`, a function type, as its declaration wrote them.
   params?: {string}
@@ -812,7 +814,7 @@ end
 
 local NAME_LETTERS <const> = "TUVWXYZABCDEFGHIJKLMNOPQRS"
 
---- The names of the declarations in `root`.
+--- Returns the names of the declarations in `root`.
 local function declared_names(root: Type): {string: boolean}
   local taken: mut {string: boolean} = {}
   local seen: mut {integer: boolean} = {}
@@ -823,7 +825,7 @@ local function declared_names(root: Type): {string: boolean}
     if seen[t.id] ~= true then
       seen[t.id] = true
       if (t.tag == "named") then
-        -- The first name of a dotted one is what the text writes first.
+        -- The first segment of a dotted name is what the text writes first.
         local first = t.decl.names[1]
         if first ~= nil then
           taken[first] = true
@@ -837,10 +839,10 @@ local function declared_names(root: Type): {string: boolean}
   return taken
 end
 
---- The name display gives the type parameter at `index` of the binder that has `level` binders
---- outside it: a letter, with `_` and the level after it from the second binder on, and `_` after
---- that while a declaration in the type has the name (or its first name), so that a type variable
---- is never taken for a type. The letters have no `_`, so no two variables get one name.
+--- Returns the name display gives the type parameter at `index` of the binder with `level` outer binders: a letter,
+--- followed by `_` and `level` from the second binder on. Appends `_` while a declaration in the type uses that name
+--- (or its first name), so a type variable is never taken for a type. The letters have no `_`, so no two variables
+--- get the same name.
 local function parameter_name(names: Names, level: integer, index: integer): string
   local name = "P" .. tostring(index) .. (if level == 0 then "" else "_" .. tostring(level) end)
   if index < #NAME_LETTERS then
@@ -898,8 +900,8 @@ Types.SHAPES = "{}"
 
 local HEX_DIGITS = "0123456789abcdef"
 
---- The name of the declaration of the literal type of `value`: its bytes in hexadecimal after `__`, which any string
---- has and which is a name.
+--- Returns the declaration name for the literal type of `value`: `__` followed by its bytes in hexadecimal, which
+--- works for any string and is always a valid name.
 local function literal_name(value: string): string
   local hex = value:gsub(".", function(c: string): string
     return string.format("%02x", (assert(c:byte(), "a character has a byte")))
@@ -907,8 +909,9 @@ local function literal_name(value: string): string
   return "__" .. hex
 end
 
---- The name of a shape's declaration that spells `text`: its letters and digits as they are and each other byte as `_`
---- and two hexadecimal digits, so that a shape whose fields name a shape grows by what it adds, not twofold.
+--- Returns the declaration name for a shape spelling `text`: `__` followed by letters and digits as they are and each
+--- other byte as `_` and two hexadecimal digits, so a shape whose fields reference another shape grows only by what
+--- it adds, not twofold.
 local function shape_name(text: string): string
   local escaped = text:gsub("[^%w]", function(c: string): string
     return string.format("_%02x", (assert(c:byte(), "a character has a byte")))
@@ -916,7 +919,7 @@ local function shape_name(text: string): string
   return "__" .. escaped
 end
 
---- The text a shape's declaration name spells, or nil where `name` is not one.
+--- Returns the text a shape's declaration name spells, or nil if `name` is not a shape declaration name.
 local function shape_of_name(name: string): string?
   local escaped = name:match("^__([%w_]*)$")
   if escaped == nil or escaped:gsub("_[0-9a-f][0-9a-f]", ""):find("_", 1, true) ~= nil then
@@ -931,7 +934,7 @@ local function shape_of_name(name: string): string?
   return if shape_name(out) == name then out else nil end
 end
 
---- The value a literal's declaration name spells, or nil where `name` is not one.
+--- Returns the value a literal's declaration name spells, or nil if `name` is not a literal declaration name.
 local function literal_of_name(name: string): string?
   local hex = name:match("^__([0-9a-f]*)$")
   if hex == nil or #hex % 2 ~= 0 then
@@ -992,9 +995,8 @@ function Types.letter(index: integer): string
   return "P" .. tostring(index)
 end
 
---- How an atom or a form is told from another when a union is written: atoms
---- in the order of this table, which fixes how a union is written, then named
---- types, collections, variables and functions.
+--- Sort order for union members when written: atoms in the order of this table, then named types, collections,
+--- variables and functions.
 local ATOM_RANK <const>: {string: integer} = {
   integer = 1, number = 2, string = 3, boolean = 4, ["true"] = 5, ["false"] = 6, ["nil"] = 7,
   never = 8, any = 9, invalid = 10, Ordered = 11, Numeric = 12, Key = 13,
@@ -1014,17 +1016,17 @@ local function rank(t: Type): integer
   return 50
 end
 
---- What writes a type, which the writers of its parts call before it is written.
+--- Forward declaration for the type writer, called by the part writers defined before it.
 local record Show
 end
 
---- `t` written before a comma: a function type is parenthesized, or the types after it would be
---- taken for its returns. `last` says that nothing follows it in the list.
+--- Returns `t` formatted as a list element. A function type is parenthesized unless `last` is true, so following
+--- types are not taken for its returns.
 local function show_element(t: Type, names: Names, last: boolean): string
   return Show.show(t, names, not last and (t.tag == "fn"))
 end
 
---- The types written in order, as `show` writes them in a list of type arguments.
+--- Returns `types` written in order, as `show` writes them in a list of type arguments.
 local function show_list(types: {Type}, names: Names): {string}
   local out: mut {string} = {}
   for i, t in ipairs(types) do
@@ -1038,8 +1040,8 @@ local record Ranked
   text: string
 end
 
---- The members of a union written as a union is, without its `nil`, in the order that reads best
---- and that depends on the types alone.
+--- Returns the members of `u` formatted as a union without `nil`, in the order that reads best and depends on the
+--- types alone.
 local function show_members(u: Union, names: Names): string
   local items: mut {Ranked} = {}
   for i, m in ipairs(u.members) do
@@ -1058,7 +1060,7 @@ local function show_members(u: Union, names: Names): string
   return table.concat(out, " | ")
 end
 
---- A type written as an optional parameter `name?: T` has it: `T` without its `nil`.
+--- Returns `t` formatted without `nil`, as `T` is written in an optional parameter `name?: T`.
 local function show_without_nil(t: Type, names: Names, last: boolean): string
   if (t.tag == "union") then
     local u: Union = t
@@ -1072,8 +1074,8 @@ local function show_without_nil(t: Type, names: Names, last: boolean): string
   return show_element(t, names, last)
 end
 
---- A return item, written so that a function type among a list's items does not take the rest
---- of the list as its own returns.
+--- Returns `t` formatted as a return item, parenthesizing a function type so it does not take the rest of the list as
+--- its own returns.
 local function show_item(t: Type, names: Names): string
   if (t.tag == "fn") then
     return "(" .. Show.show(t, names, false) .. ")"
@@ -1093,8 +1095,8 @@ local function show_alt(alt: Alt, names: Names): string
   return table.concat(parts, ", ")
 end
 
---- The order the alternatives of a function are written in: by the ranks of their items, so
---- that `(true, R)` comes before `(false, E)`, and then by their text.
+--- Returns the sort key for a function's return alternatives: ordered by item ranks, so that `(true, R)` comes before
+--- `(false, E)`, and then by `text`.
 local function alt_order(alt: Alt, text: string): string
   local ranks: mut {string} = {}
   for i, item in ipairs(alt.items) do
@@ -1108,7 +1110,7 @@ local record SortedAlt
   order: string
 end
 
---- The returns of a function type, with their `: `, or "" where it returns nothing.
+--- Returns the formatted return types of `f` prefixed with `: `, or "" if `f` returns nothing.
 local function show_rets(f: Fn, names: Names): string
   local alts: mut {SortedAlt} = {}
   for _, alt in ipairs(f.rets) do
@@ -1135,8 +1137,8 @@ local function show_rets(f: Fn, names: Names): string
   table.sort(alts, function(a: SortedAlt, b: SortedAlt): boolean
     return a.order < b.order
   end)
-  -- Each alternative in its own parentheses, an empty one as `()` and one with a tail as `(A, T...)`, as the grammar reads
-  -- them back.
+  -- Wrap each alternative in parentheses (an empty alternative as `()`, and one with a tail as `(A, T...)`), matching
+  -- how the grammar reads them back.
   local out: mut {string} = {}
   for i, alt in ipairs(alts) do
     out[i] = "(" .. alt.text .. ")"
@@ -1144,8 +1146,8 @@ local function show_rets(f: Fn, names: Names): string
   return ": " .. table.concat(out, " | ")
 end
 
---- Whether `given` are names a function's own type parameters can be shown with: each distinct, none the name of a type
---- parameter in scope or of a declaration in the type shown, so that no name is read as another.
+--- Returns true if `given` can be used to show a function's own type parameters: each name is distinct, and none is
+--- the name of a type parameter in scope or of a declaration in the type shown, so no name is read as another.
 local function free_names(names: Names, given: {string}): boolean
   local taken: {string: boolean} = names.taken or declared_names(names.root)
   names.taken = taken
@@ -1212,8 +1214,8 @@ local function show_fn(f: Fn, names: Names): string
   return text
 end
 
---- `t` in the grammar's spelling. `parenthesized` is true where a union or a function type would
---- take the text beside it for its own: as a member of a union and under `?`.
+--- Returns `t` in the grammar's spelling. `parenthesized` is true when a union or a function type would take the text
+--- beside it for its own: as a member of a union and under `?`.
 function Show.show(t: Type, names: Names, parenthesized: boolean): string
   names.budget = names.budget - 1
   if names.budget < 0 then
@@ -1222,14 +1224,14 @@ function Show.show(t: Type, names: Names, parenthesized: boolean): string
   if (t.atom == true) then
     return t.tag
   elseif (t.tag == "named") then
-    -- Where two declarations of one text share a name, each is written with its module before it.
+    -- When two declarations in one text share a name, each is written with its module before it.
     local text = Types.spelled(t.decl, names.qualify)
     local body = t.decl.body
     local literal = Types.literal_value(t)
     if literal ~= nil then
       text = Lexer.lua_string(literal)
       if utf8.len(literal) == nil then
-        -- Bytes that are no UTF-8 are written as Lua escapes, so a message is text.
+        -- Bytes that are not UTF-8 are written as Lua escapes, so a message is text.
         text = text:gsub("[\128-\255]", function(c: string): string
           return "\\" .. tostring(c:byte())
         end)
@@ -1239,7 +1241,7 @@ function Show.show(t: Type, names: Names, parenthesized: boolean): string
       for _, f in ipairs(body.fields) do
         local shown_type = Show.show(f.type, names, false)
         if f.omittable == true and shown_type:sub(-1) == "?" then
-          -- What may be left out may be nil, which its `?` after the name says.
+          -- An omittable field may be nil, which the `?` after its name already shows.
           shown_type = shown_type:sub(1, -2)
         end
         fields[#fields + 1] = (if f.mut == true then "mut " else "" end) .. f.name ..
@@ -1281,14 +1283,14 @@ function Show.show(t: Type, names: Names, parenthesized: boolean): string
   return ""
 end
 
---- The module a declaration of a block (`m@12`) is in, or `module` itself.
+--- Returns the module containing a block declaration (`m@12`), or `module` itself.
 local function base_module(module: string): string
   local at = module:find("@", 1, true)
   return if at ~= nil then module:sub(1, at - 1) else module end
 end
 
---- The name of `decl`, after its module where `qualify` holds the name ([`Types.clashing`]). A declaration in a block
---- is written with the module it is in.
+--- Returns the name of `decl`, prefixed with its module if `qualify` holds the name ([`Types.clashing`]). A
+--- declaration in a block is written with the module it is in.
 function Types.spelled(decl: Decl, qualify?: {string: boolean}): string
   if qualify == nil or qualify[decl.name] ~= true then
     return decl.name
@@ -1296,9 +1298,10 @@ function Types.spelled(decl: Decl, qualify?: {string: boolean}): string
   return base_module(decl.module) .. "." .. decl.name
 end
 
---- The names that two declarations of two modules in `types` share (`Request` of two modules), which one text that shows them all
---- writes with their modules ([`Types.display`]'s `qualify`), or nil where none do. Literal types and records shown by
---- their fields are no names; the fields of the latter are looked into.
+--- Returns the names shared by two declarations from different modules in `types` (such as `Request` from two
+--- modules), or nil if none clash. A single text that shows all of `types` writes those names with their modules
+--- ([`Types.display`]'s `qualify`). Literal types and records shown by their fields are not names, though the fields
+--- of those records are inspected.
 function Types.clashing(types: {Type}): {string: boolean}?
   local seen: mut {string: Decl} = {}
   local visited: mut {integer: boolean} = {}
@@ -1321,7 +1324,8 @@ function Types.clashing(types: {Type}): {string: boolean}?
         if held == nil then
           seen[decl.name] = decl
         elseif base_module(held.module) ~= base_module(decl.module) then
-          -- Two of one module (a block's own beside the top level's) would read alike written with it.
+          -- Two declarations in one module (a block's own beside the top level's) would read alike even with the
+          -- module prefix.
           out[decl.name] = true
           any = true
         end
@@ -1386,8 +1390,8 @@ local function measure(t: Type)
   t.height = height + 1
 end
 
---- The one type of a store with the parts of `candidate`: `candidate` itself, numbered, if it is
---- new.
+--- Returns the unique type in `store` with the parts of `candidate`, or numbers and stores `candidate` itself if it
+--- is new.
 local function intern(store: Store, candidate: Type): Type
   local key = render(candidate, id_text)
   local found = store.interned[key]
@@ -1403,7 +1407,7 @@ local function intern(store: Store, candidate: Type): Type
   end
   measure(candidate)
   if candidate.height > MAX_DEPTH then
-    -- [`lang.declarations`] makes `invalid` of a type that would nest this deep before it asks.
+    -- [`lang.declarations`] turns a type that would nest this deep into `invalid` before calling here.
     error("types: a type nested deeper than " .. tostring(MAX_DEPTH), 3)
   end
   store.count = store.count + 1
@@ -1429,7 +1433,7 @@ local record Gathered
   mut invalid: boolean
 end
 
---- Adds `m`, or the members of the union it is, to what a union gathers.
+--- Adds `m` (or its members if `m` is a union) to `g`.
 local function gather(g: Gathered, m: Type)
   if (m.tag == "union") then
     for _, inner in ipairs(m.members) do
@@ -1499,7 +1503,7 @@ local function union_of(store: Store, members: {Type}): Type
   if #kept == 1 and not g.nilable then
     return kept[1]
   end
-  -- The members often come from a union, so already in order: a pass that finds them so spares the sort its compares.
+  -- The members often come from a union and are already in order. Checking first avoids sorting them.
   local ordered = true
   local last = ""
   for _, m in ipairs(kept) do
@@ -1521,14 +1525,14 @@ local function union_of(store: Store, members: {Type}): Type
   return intern(store, union)
 end
 
---- The key of a path in the store's tables: the length of the module before the module, so that
---- no module and name make the key of another pair.
+--- Returns the key for a path in the store's tables. It prefixes `module` with its length so no two module-and-name
+--- pairs produce the same key.
 local function path_key(module: string, name: string): string
   return tostring(#module) .. ":" .. module .. name
 end
 
---- Why a variable that `t` holds at `level` binders inside it, which is bound by the binder of
---- `count` parameters just outside, has no parameter, or "". `seen` holds what was visited.
+--- Checks variables in `t` at `level` binders deep that target the enclosing binder of `count` parameters. Returns a
+--- reason if one has no matching parameter, or "" otherwise. `seen` holds what was visited.
 local function unbound(t: Type, level: integer, count: integer, seen: mut {string: boolean}): string
   if t.open <= level then
     return ""
@@ -1554,7 +1558,7 @@ local function unbound(t: Type, level: integer, count: integer, seen: mut {strin
   return ""
 end
 
---- Raises where `t` is not what a type parameter is bounded by: a named interface used with no
+--- Raises if `bound` is not a valid type parameter bound: a built-in bound, or a named interface with no
 --- arguments.
 local function bound_ok(store: Store, bound: Type)
   owned(store, bound)
@@ -1567,7 +1571,7 @@ local function bound_ok(store: Store, bound: Type)
   end
 end
 
---- The alternative as the store keeps it, or nil where it has a `never` in it and is no list.
+--- Returns `alt` as `store` keeps it, or nil if it contains `never` and is not a list.
 local function normal_alt(store: Store, alt: Alt): Alt?
   local items: mut {Type} = {}
   for i, item in ipairs(alt.items) do
@@ -1594,12 +1598,12 @@ end
 
 -- Declarations ------------------------------------------------------------------
 
---- Whether `s` is a name as the lexer reads one.
+--- Returns true if `s` is a name as the lexer reads one.
 local function is_name(s: string): boolean
   return s:match("^[A-Za-z_][A-Za-z0-9_]*$") ~= nil
 end
 
---- Whether `s` can name a declaration or a type parameter: a name the lexer does not reserve.
+--- Returns true if `s` can name a declaration or a type parameter: a name the lexer does not reserve.
 local function is_binding_name(s: string): boolean
   return is_name(s) and Lexer.reserved[s] ~= true
 end
@@ -1622,7 +1626,7 @@ local function declaration_name(module: string, names: {string}): string
   return table.concat(names, ".")
 end
 
---- Notes what `decl` is before a decode changes it, so that a failed decode can take it back.
+--- Records `decl`'s state before a decode changes it, so a failed decode can restore it.
 local function note(store: Store, decl: Decl)
   if store.transactions > 0 then
     store.journal[#store.journal + 1] = { what = "decl", decl = decl, arity = decl.arity }
@@ -1679,8 +1683,8 @@ function Types.forget(self: Store, decls: {Decl})
   if next(dead) == nil then
     return
   end
-  -- A shape's declaration is of no module: it goes with each declaration its fields name, and so with each shape that
-  -- names it in turn.
+  -- A shape's declaration belongs to no module: it goes with each declaration its fields name, and with each shape
+  -- that names it in turn.
   local function names_dead(t: Type): boolean
     if t.tag == "named" and dead[t.decl] == true then
       return true
@@ -1785,9 +1789,9 @@ function Types.unfold(t: Type): Type
   return t
 end
 
---- Whether `test` holds of the tag of no member of `t`, each alias unfolded, the nil flag as `nil`; true for one it cannot read: an alias with no body,
---- or one met more than `MEMBER_DEPTH` aliases deep. An alias names itself only inside an array or a map, so the
---- walk ends.
+--- Returns true if `test` is false for the tag of every member of `t` (unfolding each alias and treating the nil flag
+--- as `nil`). Returns false for a type it cannot read: an alias with no body, or one met more than `MEMBER_DEPTH`
+--- aliases deep. An alias names itself only inside an array or a map, so the walk ends.
 local MEMBER_DEPTH <const> = 32
 local function no_member(t: Type, test: function(string): boolean, depth: integer): boolean
   local whole = Types.unfold(t)
@@ -1877,8 +1881,8 @@ function Types.listing_cycle(decl: Decl, supers: {Type}): Decl?
   return nil
 end
 
---- `body` as the store keeps it: copied, with an omittable field typed `T?`. Raises where it does
---- not suit `decl`, or lists `decl` itself.
+--- Returns `body` as `store` keeps it: copied, with each omittable field typed `T?`. Raises if `body` does not suit
+--- `decl`, or if it lists `decl` itself.
 local function normal_body(store: Store, decl: Decl, body: Body): Body
   local is_enum = decl.kind == "enum" or decl.kind == "integer_enum"
   local is_alias = decl.kind == "alias"
@@ -1999,8 +2003,7 @@ local function normal_body(store: Store, decl: Decl, body: Body): Body
   return made
 end
 
---- Gives `decl`, which has no body, the `body`, after checking the uses made of the declaration
---- before it knew its parameters.
+--- Gives `body` to a bodiless `decl`, after checking uses made of `decl` before its parameters were known.
 local function give_body(store: Store, decl: Decl, body: Body)
   local held = decl.arity
   if held ~= nil and held ~= #body.tparams then
@@ -2026,7 +2029,8 @@ end
 
 -- Declaration text -----------------------------------------------------------------
 
---- ` (params "a" "b")` of the names a function field's parameters were declared with, or "" where none is held.
+--- Returns ` (params "a" "b")` for the names a function field's parameters were declared with, or "" if `params` is
+--- nil.
 local function params_text(params?: {string}): string
   if params == nil then return "" end
   local quoted_names: mut {string} = {}
@@ -2036,7 +2040,7 @@ local function params_text(params?: {string}): string
   return " (params " .. table.concat(quoted_names, " ") .. ")"
 end
 
---- `(opt T)` for an omittable slot (a parameter or a field), or `T`.
+--- Returns `(opt T)` for an omittable slot (a parameter or a field), or `T`.
 
 local function slot_text(type_: Type, omittable: boolean?): string
   if omittable == true then
@@ -2045,7 +2049,7 @@ local function slot_text(type_: Type, omittable: boolean?): string
   return written(type_)
 end
 
---- The text of `decl` with the body `body`.
+--- Returns the text of `decl` with `body`.
 local function declaration_text(decl: Decl, body: Body): string
   local parts: mut {string} = { "(decl ", decl.kind, " ", decl.text }
   parts[#parts + 1] = " (tparams"
@@ -2100,7 +2104,7 @@ local function declaration_text(decl: Decl, body: Body): string
   return table.concat(parts)
 end
 
---- The text the name of a shape's declaration spells: its fields as a declaration writes them.
+--- Returns the text spelled by a shape declaration's name: its fields as a declaration writes them.
 local function shape_fields_text(fields: {Types.Field}): string
   local parts: mut {string} = {}
   for _, field in ipairs(fields) do
@@ -2132,7 +2136,7 @@ end
 function Types.shape(store: Store, fields: {Types.Field}): Type
   local sorted: mut {Types.Field} = {}
   for _, f in ipairs(fields) do
-    -- `a?: T?` is `a?: T`: a field that may be left out may be nil, and the one is named as the other.
+    -- `a?: T?` is `a?: T`: a field that may be left out may be nil, and both are named the same.
     local t = if f.omittable == true and (f.type.tag == "union") and f.type.nilable then store:non_nil(f.type) else f.type end
     sorted[#sorted + 1] = { name = f.name, type = t, omittable = if f.omittable == true then true else nil end }
   end
@@ -2168,7 +2172,7 @@ local function skip(r: Reader)
   r.at = r.text:find("%S", r.at) or (#r.text + 1)
 end
 
---- What comes next: "(", ")", a quote, "a" for an atom or "" at the end.
+--- Returns what comes next: "(", ")", a quote, "a" for an atom, or "" at the end.
 local function peek(r: Reader): string
   skip(r)
   local c = r.text:sub(r.at, r.at)
@@ -2238,7 +2242,7 @@ local function string_of(r: Reader): string
   end
 end
 
---- The word after the `(` that is next, or "" where the next is not a `(`, without reading it.
+--- Returns the word after the next `(` without reading it, or "" if the next token is not `(`.
 local function head(r: Reader): string
   skip(r)
   return r.text:match("^%(%s*([%w_%.]+)", r.at) or ""
@@ -2252,11 +2256,11 @@ local function expect(r: Reader, word: string)
   end
 end
 
---- The readers that others call before they are written.
+--- Readers called before they are defined.
 local record Read
 end
 
---- One more level of nesting, which fails where there are too many.
+--- Enters one more level of nesting, failing if depth exceeds `MAX_DEPTH`.
 local function descend(r: Reader)
   local store = r.store
   store.depth = store.depth + 1
@@ -2265,12 +2269,13 @@ local function descend(r: Reader)
   end
 end
 
---- The declaration at a path: the store's, or the loader's.
+--- Returns the declaration at `module` and `name`, from the store or the loader.
 local function resolve(r: Reader, module: string, name: string): Decl
   local store = r.store
   local found = store:find(module, name)
   if found ~= nil then
-    -- One that is not being read has a body: a bodiless one was declared and never defined.
+    -- A declaration that is not being read must have a body. A declaration with no body was declared and never
+    -- defined.
     if found.body == nil and store.building[path_key(module, name)] ~= true then
       fail(r, "the declaration " .. module .. " " .. name .. " has no body")
     end
@@ -2298,7 +2303,7 @@ local function resolve(r: Reader, module: string, name: string): Decl
   return fail(r, "there is no declaration " .. module .. " " .. name)
 end
 
---- A parameter or field type, which `(opt T)` marks omittable.
+--- Reads a parameter or field type and whether `(opt T)` marks it omittable.
 local function read_slot(r: Reader): Type, boolean
   if head(r) == "opt" then
     expect(r, "opt")
@@ -2309,7 +2314,7 @@ local function read_slot(r: Reader): Type, boolean
   return Read.read_type(r), false
 end
 
---- The names ` (params ...)` holds, where the reader is at one; nil where it is not.
+--- Reads the names inside ` (params ...)` if `r` is at one, or returns nil otherwise.
 local function read_params(r: Reader): {string}?
   if peek(r) ~= "(" or head(r) ~= "params" then return nil end
   expect(r, "params")
@@ -2439,7 +2444,7 @@ local function check_utf8(r: Reader)
   end
 end
 
---- The body of a declaration `r` reads, whose `(decl`, kind, path and `(tparams` are read.
+--- Reads the body of `decl` from `r`, after `(decl`, the kind, the path, and `(tparams` have been read.
 local function read_body(r: Reader, decl: Decl): Body
   local store = r.store
   local body: Body = { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} }
@@ -2453,7 +2458,7 @@ local function read_body(r: Reader, decl: Decl): Body
     body.tparams[#body.tparams + 1] = param
   end
   close(r)
-  -- Known before anything else in the body, which may use the declaration.
+  -- Declare the arity before reading the rest of the body, which may use `decl`.
   store:declare(decl.kind, decl.module, decl.names, #body.tparams)
   expect(r, "supers")
   body.supers = read_types(r)
@@ -2529,8 +2534,8 @@ local function read_body(r: Reader, decl: Decl): Body
   return body
 end
 
---- Reads the declaration `text` spells, which has the path `module` and `name` where they are
---- given, and defines it, or checks that the store defines it so.
+--- Reads the declaration that `text` spells, with path `module` and `name` if given. Defines it in `store`, or checks
+--- that `store` already defines it the same way.
 function Read.read_declaration(store: Store, text: string, module: string?, name: string?): Decl
   local r: Reader = { text = text, at = 1, store = store }
   check_utf8(r)
@@ -2586,7 +2591,7 @@ local record Mark
   depth: integer
 end
 
---- Takes back what the decode that began at `mark` added to `store`.
+--- Reverts what the decode that began at `mark` added to `store`.
 local function roll_back(store: Store, mark: Mark)
   for i = #store.journal, mark.journal + 1, -1 do
     local undo = store.journal[i]
@@ -2610,8 +2615,8 @@ local function roll_back(store: Store, mark: Mark)
     end
     store.journal[#store.journal] = nil
   end
-  -- What is taken back is dead: a loader that kept a type or a declaration made in a refused
-  -- decode finds the store refusing it, and not the type that next takes its id.
+  -- Reverted items are marked dead. If a loader kept a type or declaration from a refused decode, the store refuses
+  -- it instead of returning the next type that reuses its id.
   for i = #store.list, mark.decls + 1, -1 do
     local decl = store.list[i]
     assert(decl ~= nil, "the list holds a declaration at each index to its length")
@@ -2638,8 +2643,8 @@ local function roll_back(store: Store, mark: Mark)
   counter.taken_back = counter.taken_back + 1
 end
 
---- Runs `work`, which raises to refuse, and returns "" or the refusal, which begins `types:`; a
---- refusal leaves the store as it was.
+--- Runs `work`, which raises on refusal, and returns "" or the refusal message (beginning with `types:`). A refusal
+--- leaves `store` as it was.
 local function attempt(store: Store, work: function()): string
   local mark: Mark = {
     count = store.count, decls = #store.list, journal = #store.journal, building = #store.building_order,
@@ -2804,7 +2809,7 @@ local class Made is Types.Store
       tparams = tparams, params = params, rest = rest, rets = rets,
     }
     if #tparams > 0 then
-      -- Its own variables, which may be anywhere in it, name a parameter it has.
+      -- Check that every variable bound by `f`, anywhere in `f`, names one of its type parameters.
       local seen: mut {string: boolean} = {}
       for _, part in ipairs(Types.parts(f)) do
         local why = unbound(part, 0, #tparams, seen)
@@ -2938,8 +2943,8 @@ function Types.layer(base: Store): Store
   end
   counter.stores = counter.stores + 1
   bases[counter.stores] = base.owner
-  -- Read through to the base, written here: a type or declaration the base holds is found in it, and one made here
-  -- stays here.
+  -- Reads fall through to `base`, and writes stay here: a type or declaration in `base` is found there, and any new
+  -- one stays in this store.
   local interned: mut {string: Type} = setmetatable({}, { __mode = "v" })
   local types: mut {integer: Type} = setmetatable({}, { __mode = "v" })
   local declared: mut {string: Decl} = {}

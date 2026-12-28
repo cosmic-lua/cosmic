@@ -1,56 +1,43 @@
---- The scope builder of the checker's grammar: it walks the tree
---- [`lang.parser`] builds and says, for every name that refers to something,
---- which [`Binding`](lang.ast) it refers to, and what the program does to each
---- binding: read it, assign it, capture it in a function.
+--- The scope builder for the checker's grammar. It walks the tree built by [`lang.parser`] and determines which
+--- [`Binding`](lang.ast) each name refers to. It also records what the program does to each binding: reading it,
+--- assigning it, or capturing it in a function.
 ---
---- [`Scopes.build`] sets `binding` on each [`Name`](lang.ast) it resolves, and
---- returns a [`Scoped`]: a [`Var`] for each binding, by the id of the
---- [`Binding`](lang.ast) node; `resolved`, which maps the id of each [`Name`](lang.ast),
---- [`TypeName`](lang.ast) to the id of its [`Var`]; the
---- globals the program uses; and the [`Error`]s, each with a code, a place and
---- a fix written against the program's own names.
+--- [`Scopes.build`] sets `binding` on each [`Name`](lang.ast) it resolves and returns a [`Scoped`] containing:
 ---
---- Scoping is Lua 5.5's. A local is visible from the statement after its
---- declaration, so the value of `local x = x` is the outer `x`. A `local
---- function`, a record, a class and the other type declarations see their own
---- name. A parameter is visible in the whole body, the control variables of a
---- `for` in its body, and the locals of a
---- `repeat` body in its `until`. Type parameters are visible in the
---- declaration or function that declares them.
+--- - a [`Var`] for each binding, keyed by the id of its [`Binding`](lang.ast) node
+--- - `resolved`, mapping each [`Name`](lang.ast) or [`TypeName`](lang.ast) id to its [`Var`] id
+--- - the globals the program uses
+--- - the [`Error`]s, each with a code, a place, and a fix written against the program's own names
 ---
---- A name has one namespace, as in the fork. A [`Space`] says what a binding
---- is for: a variable is a value, an enum, an alias, an interface and a type
---- parameter are types, and a record, a class and an imported module are both.
---- A name that meets the wrong space is the error `not_a_value` or `not_a_type`.
---- A local is the head of a type path only if it holds a module
---- (`local Stream = require("cosmic.stream")`, then [`Stream.Reader`]).
+--- Scoping is Lua 5.5's. A local is visible from the statement after its declaration, so the value of `local x = x`
+--- is the outer `x`. A `local function`, a record, a class, and the other type declarations see their own name. A
+--- parameter is visible in the whole body, the control variables of a `for` in its body, and the locals of a `repeat`
+--- body in its `until`. Type parameters are visible in the declaration or function that declares them.
 ---
---- A name that resolves to no binding is a global. The program's globals are
---- the ones a declaration file declares ([`Scopes.declared`]), which the caller
---- passes in. A global use that the declared names do not hold is the error
---- `unknown_variable` or [`unknown_type`]; the type names `integer`, `number`,
---- `string`, `boolean`, `any`, `thread` and `never` need no declaration
+--- A name has one namespace, as in the fork. A [`Space`] says what a binding is for. A variable is a value. An enum,
+--- an alias, an interface, and a type parameter are types. A record, a class, and an imported module are both. A name
+--- used in the wrong space produces `not_a_value` or `not_a_type`. A local is the head of a type path only if it
+--- holds a module (`local Stream = require("cosmic.stream")`, then [`Stream.Reader`]).
+---
+--- A name that resolves to no binding is a global. The caller passes in the program's globals from a declaration file
+--- ([`Scopes.declared`]). A global use not in those declared names produces `unknown_variable` or [`unknown_type`].
+--- The type names `integer`, `number`, `string`, `boolean`, `any`, `thread`, and `never` need no declaration
 --- ([`Scopes.primitives`]).
 ---
---- What each [`Var`] records is what the rules of the checker read:
---- that a local is assigned after its declaration
---- (`writes`), that a function reads it from outside (`captures`) and, for each
---- such function, whether an assignment may run after that function is made
---- ([`Capture.after`]), which a test inside the function must know before it
---- narrows the local ("narrowing only what nothing else can change"). A write
---- from inside another function is allowed and recorded as [`Var.closure_assigned`]: the
---- checker never narrows a local any function assigns, wherever the function is
---- made, so the write cannot invalidate a test. A declaration whose name is already visible, in an
---- enclosing scope, the same scope or the declared globals, is the error
---- `shadows`, with these
---- exceptions: a name that begins with `_`, `self`, a nested type declaration
---- and `local x = x`, which copies the outer value ([`Var.copies`]).
+--- Each [`Var`] records what the checker's rules need: whether a local is assigned after its declaration (`writes`),
+--- which functions read it from outside (`captures`), and for each capturing function whether an assignment may run
+--- after that function is created ([`Capture.after`]). A test inside the function checks [`Capture.after`] before
+--- narrowing the local ("narrowing only what nothing else can change"). A write from inside another function is
+--- allowed and recorded as [`Var.closure_assigned`]. The checker never narrows a local that any function assigns,
+--- regardless of where the function is created, so the write cannot invalidate a test. A declaration whose name is
+--- already visible in an enclosing scope, the same scope, or the declared globals produces `shadows`. The exceptions
+--- are a name beginning with `_`, `self`, a nested type declaration, and `local x = x`, which copies the outer value
+--- ([`Var.copies`]).
 ---
---- A chain that leans left (`a + b + c`, `a.b.c`, `f()()`, `e is T`) is walked
---- without recursion, so one of any length is walked. What nests (blocks,
---- parentheses, unary operators, types, function literals and the right
---- operand of `..` and `^`) recurses as deep as the parser lets it (200).
---- The builder keeps its state in a table of its own, so it is not re-entrant.
+--- Left-leaning chains (`a + b + c`, `a.b.c`, `f()()`, `e is T`) are walked without recursion, so a chain of any
+--- length works. Nested constructs (blocks, parentheses, unary operators, types, function literals, and the right
+--- operand of `..` and `^`) recurse up to the parser's depth limit (200). The builder keeps its state in its own
+--- table, so it is not re-entrant.
 
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
@@ -81,15 +68,15 @@ local record Scopes
     "both"
   end
 
-  --- What an error is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.ScopesCode`], whose rows say the
-  --- rule, why it holds and the fix.
+  --- The error code, so callers do not parse `msg`. Each value is a [`SyntaxCodes.ScopesCode`], whose rows describe
+  --- the rule, why it holds, and the fix.
   type Code = SyntaxCodes.ScopesCode
 
   --- A place of a token or a run of tokens.
   type Place = Lexer.Place
 
-  --- An error, with the places of [`lang.parser`]'s: `y`, `x`, `offset` and
-  --- `length` place the name at fault.
+  --- A scope error using the same position fields as [`lang.parser`]: `y`, `x`, `offset`, and `length` locate the
+  --- name at fault.
   record Error
     filename: string
     code: Code
@@ -101,8 +88,8 @@ local record Scopes
     x: integer
     offset: integer
     length: integer
-    --- The second place the error involves: the declaration a name shadows
-    --- or a function assigns, nil where it is a declared global.
+    --- The second location the error involves: the declaration a name shadows or a function assigns, or nil if it is
+    --- a declared global.
     other?: Place
   end
 
@@ -115,16 +102,15 @@ local record Scopes
 
   --- A function that reads a local declared outside it.
   record Capture
-    --- The id of the function ([`Ast.Fn`](lang.ast) or [`Ast.Method`](lang.ast))
-    --- that holds the reads and is made by the code that declares the local: the
-    --- outermost function nested in the declaring one, when a read is in a function
-    --- inside it.
+    --- The id of the function ([`Ast.Fn`](lang.ast) or [`Ast.Method`](lang.ast)) that holds the reads and is created
+    --- by the function that declares the local. If a read is inside a deeper nested function, this is the outermost
+    --- function nested in the declaring function.
     fn: integer
-    --- The ids of the names in it that read the local.
+    --- The ids of the names in the function that read the local.
     uses: mut {integer}
-    --- Whether an assignment to the local may run after the function is made:
-    --- one that follows it in the source, one in the same statement, or one in a
-    --- loop that holds both and is inside the local's scope.
+    --- True if an assignment to the local may run after the function is created: an assignment that follows the
+    --- function in the source, is in the same statement, or is in a loop that contains both and is inside the local's
+    --- scope.
     mut after: boolean
   end
 
@@ -158,8 +144,7 @@ local record Scopes
     mut module: string
     --- For `local x = a.b`, the text `a.b`: what `local type x = a.b` would name.
     mut alias?: string
-    --- For `local x = x`, the id of the [`Var`] whose value it copies. Nil
-    --- where the right side is a global.
+    --- For `local x = x`, the id of the [`Var`] whose value it copies. Nil if the right side is a global.
     mut copies?: integer
     --- A loop's control variable, a `<const>` and a `<close>` are read-only.
     mut readonly: boolean
@@ -171,15 +156,15 @@ local record Scopes
     --- Whether anything assigns it after its declaration: `#writes > 0`.
     mut assigned: boolean
     --- Whether a function other than the one that declares it assigns it, wherever in its scope that function is
-    --- made. Known when the build ends, before the checker's first test: the checker never narrows such a local,
+    --- made. Known when the build ends, before the checker's first test. The checker never narrows such a local,
     --- because a function suspended between a test and a use may run an assignment.
     mut closure_assigned: boolean
     --- The functions that read it from outside, in source order.
     captures: mut {Capture}
     --- Whether it is a type declared in the body of another type, named through it (`Outer.Inner`).
     mut nested: boolean
-    --- For `local function f`, the id of the [`Ast.Fn`](lang.ast) it binds: the reads inside it are the function's own
-    --- (a recursive call), which [`lang.check.unused`] does not count as use.
+    --- For `local function f`, the id of the [`Ast.Fn`](lang.ast) it binds. Reads inside the function are its own (a
+    --- recursive call), which [`lang.check.unused`] does not count as use.
     mut fn?: integer
   end
 
@@ -189,41 +174,39 @@ local record Scopes
     vars: {integer: Var}
     --- Every binding, in the order the walk declared them.
     list: {Var}
-    --- The id of each name and type name that resolved to a
-    --- binding, to the id of the [`Var`].
+    --- Maps the id of each name and type name that resolved to a binding to the id of its [`Var`].
     resolved: {integer: integer}
-    --- For each global the program uses, the ids of the names and type names
-    --- that use it, in source order; the names that are assigned are also in `global_writes`.
+    --- For each global the program uses, the ids of the names and type names that use it, in source order. Names that
+    --- are assigned are also in `global_writes`.
     globals: {string: {integer}}
     global_writes: {string: {integer}}
     --- Every error, in source order.
     errors: {Error}
-    --- The functions that return a value, past a lone call, and declare no return list, by the id of each one's [`Ast.Fn`](lang.ast) or
-    --- method, and by the id of the binding of a local one; and the name of each such member of a declaration. What a call
-    --- of one answers is not known, and the missing list is the one mistake to tell.
+    --- Functions that return a value, past a lone call, and declare no return list. `unlisted` holds each function by
+    --- the id of its [`Ast.Fn`](lang.ast) or method, and a local function by its binding id. `unlisted_members` holds
+    --- the name of each such member of a declaration. What a call to such a function returns is not known, and the
+    --- missing list is the only mistake to report.
     unlisted: {integer: boolean}
     unlisted_members: {string: boolean}
   end
 
-  --- Resolves the names of `chunk`, which is the parse of a source named
-  --- `name`, against the globals `declared`: sets `binding` on each [`Name`](lang.ast)
-  --- that refers to a binding (and clears it on one that does not) and returns the
-  --- facts. The chunk must be numbered, as [`lang.parser`] returns it. It never raises. With no globals, a caller reads
-  --- no error of an unknown name (`print` is one), so none names the nearest name.
+  --- Resolves the names of `chunk` (parsed from source `name`) against the globals `declared`. Sets `binding` on each
+  --- [`Name`](lang.ast) that refers to a binding, clears it on each that does not, and returns the facts. The chunk
+  --- must be numbered, as [`lang.parser`] returns it. It never raises. With no globals, a caller reads no
+  --- unknown-name error (`print` is unknown), so no error names the nearest name.
   build: function(chunk: Ast.Chunk, name: string, declared: {string: Global}): Scoped
 
-  --- The globals a declaration file declares: its `global` declarations,
-  --- including those in a `do` block.
+  --- Returns the globals a declaration file declares: its `global` declarations, including those in a `do` block.
   declared: function(chunk: Ast.Chunk): {string: Global}
 
-  --- The bindings visible at the token `at` (an index of [`Ast.Chunk.tokens`](lang.ast)),
-  --- by name: the innermost of each, as Lua reads it there. It looks at every binding, so it
-  --- costs the number of bindings; ask it for a few places, not for every token.
+  --- Returns the bindings visible at token `at` (an index of [`Ast.Chunk.tokens`](lang.ast)), by name: the innermost
+  --- of each, as Lua reads it there. It checks every binding, so it costs the number of bindings. Call it for a few
+  --- places, not for every token.
   in_scope: function(scoped: Scoped, at: integer): {string: Var}
 
-  --- `name`, or where a name the program declares or a global it uses begins with it, `name` with as many `_` after it as
-  --- make it longer than any that does: a variable a generator writes under it, or under it with more after it, hides none
-  --- of the program's.
+  --- Returns `name` if no declared name or used global begins with it. Otherwise, returns `name` with enough `_`
+  --- characters appended to be longer than any that does. A variable a generator writes under the returned name, or
+  --- with more characters after it, hides none of the program's names.
   unused_name: function(scoped: Scoped, name: string): string
 
   --- The type names a program may use with no declaration.
@@ -258,7 +241,7 @@ local record Unknown
   name: string
   --- "variable", "assigned" or "type".
   what: string
-  --- The nearest name there is, and the place of its declaration, "" where it is a declared global.
+  --- The nearest name there is, and the place of its declaration, or "" if it is a declared global.
   guess: string
   guess_at: Scopes.Place?
   --- For a type, the nested types of its name whose outermost declaration is the binding of that name the use sees.
@@ -291,8 +274,8 @@ local record State
   mut declared: {string: Scopes.Global}
   --- For each name, its bindings in scope, the innermost last.
   mut visible: mut {string: mut {Scopes.Var}}
-  --- The names declared in the open scopes, innermost last; `marks` holds how
-  --- many there were when each scope opened and `ends` the token it ends at.
+  --- The names declared in the open scopes, innermost last. `marks` holds how many there were when each scope opened,
+  --- and `ends` holds the token each scope ends at.
   mut names: mut {string}
   mut marks: mut {integer}
   mut ends: mut {integer}
@@ -311,7 +294,7 @@ local record State
   --- Whether a `return` of the function being walked gives a value.
   mut returning: boolean
   mut unknown: mut {Unknown}
-  --- How many nearest-name searches have been made; they stop at `GUESSES`, where a run with no globals begins.
+  --- How many nearest-name searches have been made. Searches stop at `GUESSES`, where a run with no globals begins.
   mut guessed: integer
   --- Where the assignment being walked ends.
   mut assign_end: integer
@@ -344,7 +327,8 @@ local record State
   mut nested_types: mut {string: mut {Nested}}
 end
 
--- The most nearest-name searches a run makes: a run of many unknown names does not cost a scan of the scope for each.
+-- The maximum number of nearest-name searches a run makes. A run of many unknown names does not cost a scan of the
+-- scope for each.
 local GUESSES <const> = 50
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -456,7 +440,8 @@ local function lookup(name: string): Scopes.Var?
   return stack[#stack]
 end
 
--- Whether `other` is near enough to `name` to be what was meant.
+-- Returns the distance between `other` and `name`, or a value above `limit` if they are equal or too far apart. If
+-- names that differ only in case are past `limit`, their distance counts as 1.
 local function near(name: string, other: string, limit: integer): integer
   if other == name then
     return limit + 1
@@ -468,7 +453,7 @@ local function near(name: string, other: string, limit: integer): integer
   return d
 end
 
--- Whether a binding of `space` can stand where a type (`types`) or a value goes.
+-- Returns true if a binding of `space` can stand where a type (`types`) or a value goes.
 local function fits(space: Scopes.Space, types: boolean): boolean
   if types then
     return space ~= "value"
@@ -476,7 +461,7 @@ local function fits(space: Scopes.Space, types: boolean): boolean
   return space ~= "type"
 end
 
--- The sorted names of the declared globals and the primitives.
+-- Returns the sorted names of the declared globals and the primitives.
 local function global_names(): {string}
   local held = S.global_names
   if held ~= nil then
@@ -494,9 +479,8 @@ local function global_names(): {string}
   return made
 end
 
--- The name nearest to `name` among those in scope, the declared globals and, for a type, the
--- primitives, with the place it is declared (nil for a global or a primitive); "" where
--- none is near.
+-- Returns the name nearest to `name` among bindings in scope, declared globals and, for a type, primitives, along
+-- with its declaration place (nil for a global or primitive). Returns "" and nil if no name is near.
 local function nearest(name: string, types: boolean): string, Scopes.Place?
   if S.guessed >= GUESSES then
     return "", nil
@@ -557,7 +541,7 @@ local KIND_WORDS <const>: {Scopes.Kind: string} = {
   class = "class", enum = "enum", integer_enum = "integer enum", alias = "type", import = "imported module",
 }
 
--- The word for a binding of `kind`, for a message.
+-- Returns the word for a binding of `kind`, for a message.
 local function word_of(kind: Scopes.Kind): string
   return KIND_WORDS[kind]!
 end
@@ -568,13 +552,13 @@ local TYPE_KINDS <const>: {Scopes.Kind: boolean} = {
   import = true,
 }
 
--- `word` with its indefinite article.
+-- Returns `word` with its indefinite article.
 local function with_article(word: string): string
   local first = word:sub(1, 1)
   return if (first == "a" or first == "e" or first == "i" or first == "o") then "an " .. word else "a " .. word end
 end
 
--- The error for a declaration of `name` that hides `prior`, or a declared global where there is none.
+-- Reports a shadowing error for a declaration of `name` that hides `prior`, or a declared global if `prior` is nil.
 local function shadowed(token: integer, name: string, kind: Scopes.Kind, prior: Scopes.Var?)
   local word = word_of(kind)
   if prior == nil then
@@ -603,7 +587,7 @@ local function shadowed(token: integer, name: string, kind: Scopes.Kind, prior: 
   report("shadows", token, msg, fix, place_of(prior.declared))
 end
 
--- Whether a declaration of `name` hides a global: a type that is declared (`thread`) is hidden by no value.
+-- Returns true if a declaration of `name` hides a global. A declared type (`thread`) is not hidden by a value.
 local function hides_global(name: string, kind: Scopes.Kind): boolean
   local declared = S.declared[name]
   return declared ~= nil and (declared.space ~= "type" or SPACES[kind] ~= "value")
@@ -673,7 +657,7 @@ local function add_global(table_of: mut {string: mut {integer}}, name: string, i
   held[#held + 1] = id
 end
 
--- A read of the value `name`, or an assignment to it (`write`).
+-- Resolves a read of the value `name`, or an assignment to `name` if `write` is true.
 local function use_name(n: Ast.Name, write: boolean)
   local name = n.text
   local id = n.id
@@ -731,9 +715,9 @@ local function use_name(n: Ast.Name, write: boolean)
       end
       report("const_assigned", token, why, fix, place_of(v.declared))
     elseif v.depth < depth and not v.exported then
-      -- The write runs whenever the function does, which no position in the source bounds: it is left out of
-      -- `write_end` and `write_loop` (they return [`Capture.after`], which only a narrowed local needs), and the
-      -- local is marked so that the checker never narrows it.
+      -- The write runs whenever the function does, which no source position bounds. It is left out of `write_end` and
+      -- `write_loop` (they return [`Capture.after`], which only a narrowed local needs), and the local is marked so
+      -- the checker never narrows it.
       v.closure_assigned = true
     else
       local ends: mut {integer} = S.write_end[v] or {}
@@ -783,10 +767,11 @@ local function type_use(t: Ast.TypeName, v: Scopes.Var)
   end
 end
 
--- Settles which nested types named `name` a use reaches by their qualified names, as far as the scopes now open
--- say: a nested type is reached where the innermost binding of its outermost declaration's name is that declaration.
--- One whose name nothing binds yet waits for a scope around, which a deferred use (a signature, a record's field)
--- also sees declared after it; one bound to anything else (a local that shadows it) is not reached.
+-- Settles which nested types named `name` a use reaches by their qualified names, based on the open scopes. A nested
+-- type is reached if the innermost binding of its outermost declaration's name is that declaration. If nothing binds
+-- that name yet, the nested type waits for an enclosing scope, where a deferred use (a signature or a record field)
+-- also sees declarations after it. If that name is bound to anything else (a local that shadows it), the nested type
+-- is not reached.
 local function settle_nested(name: string, settled: mut {Nested: boolean}, reached: mut {Nested})
   for _, n in ipairs(S.nested_types[name] or {}) do
     local bound = if settled[n] == true then nil else lookup(n.outer.name) end
@@ -799,8 +784,8 @@ local function settle_nested(name: string, settled: mut {Nested: boolean}, reach
   end
 end
 
--- The type name `t` that nothing declares; `reached` holds the nested types of its name the use reaches, for a use
--- that waited for its scopes to end, and the scopes open now settle them for one that did not.
+-- Records `t` as an unknown type name. For a use that waited for its scopes to end, `reached` holds the nested types
+-- with its name that the use reaches. For a use that did not wait, the open scopes settle them.
 local function unknown_type(t: Ast.TypeName, head: string, reached?: mut {Nested})
   local guess, at = nearest(head, true)
   local nested: mut {Nested} = reached or {}
@@ -810,8 +795,8 @@ local function unknown_type(t: Ast.TypeName, head: string, reached?: mut {Nested
   S.unknown[#S.unknown + 1] = { token = t.first, name = head, what = "type", guess = guess, guess_at = at, nested = nested }
 end
 
--- Looks for the pending type names that the scope at `depth`, which ends, declares; what it does not
--- declare waits for the scope around it, and at the chunk's end is unknown.
+-- Resolves pending type names declared by the ending scope at `depth`. Names not declared in that scope wait for the
+-- enclosing scope, and become unknown at the end of the chunk.
 function Walk.resolve_pending(depth: integer)
   local pending = S.pending
   local n = #pending
@@ -821,7 +806,7 @@ function Walk.resolve_pending(depth: integer)
     if before == nil or before.depth < depth then break end
     first = first - 1
   end
-  -- The names of the ending scope are taken off the end, and those it passes on to the scope around it go back, in order.
+  -- Removes the ending scope's names from the end, then puts back any passed to the enclosing scope in order.
   local taken: mut {Pending} = {}
   for i = first, n do
     local each = pending[i]
@@ -846,7 +831,7 @@ function Walk.resolve_pending(depth: integer)
   end
 end
 
--- The head of the type name `t`.
+-- Resolves the head of the type name `t`.
 local function use_type(t: Ast.TypeName)
   local path = t.path
   local head = path[1]
@@ -937,16 +922,15 @@ function Walk.ty(t: Ast.Type)
   end
 end
 
--- Walks a function: its parameters, return list and body. `typeparams` are declared by the
--- construct that holds it, in a scope around `id`'s. `implicit` is the function statement
--- whose refused colon form gives it a `self`.
+-- Walks a function's parameters, return list and body. The enclosing construct declares `typeparams` in a scope
+-- around `id`'s. `implicit` is the function statement whose refused colon form gives the function a `self`.
 local function walk_function(id: integer, last: integer, params: {Ast.Param}, rets: Ast.Rets?,
                              body: Ast.Block, implicit: Ast.Function?)
   push_frame(id, last)
   open(last)
   local deferring = S.defer
   S.defer = true
-  -- The names of the signature are looked for outside the function, not among its parameters and locals.
+  -- Signature names resolve outside the function, not among its parameters and locals.
   local floor = S.floor
   S.floor = #S.marks - 1
   for _, p in ipairs(params) do
@@ -1018,7 +1002,7 @@ local function walk_exps(list: {Ast.Exp})
   end
 end
 
--- The expression `e` when it is not one of the kinds that has a left side the walk goes down.
+-- Walks an expression `e` whose kind has no left side to descend into.
 local function leaf(e: Ast.Exp)
   if (e.kind == "Name") then
     use_name(e, false)
@@ -1039,7 +1023,7 @@ local function leaf(e: Ast.Exp)
   end
 end
 
--- The rest of an expression whose left side has been walked.
+-- Walks the rest of an expression whose left side has already been walked.
 local function finish(e: Ast.Exp)
   if (e.kind == "Binary") then
     Walk.exp(e.right)
@@ -1094,7 +1078,7 @@ function Walk.exp(e: Ast.Exp)
   S.top = floor
 end
 
--- The `require("module")` a call is, with `require` not shadowed: the module, else "".
+-- Returns the module name if `e` is a `require("module")` call and `require` is not shadowed, or "" otherwise.
 local function required(e: Ast.Exp?): string
   if e ~= nil and (e.kind == "Call") then
     local callee = e.callee
@@ -1109,7 +1093,7 @@ local function required(e: Ast.Exp?): string
   return ""
 end
 
--- The text `a.b.c` of a name or a chain of fields on one, nil for any other expression.
+-- Returns the `a.b.c` text of a name or a chain of fields on a name, or nil for any other expression.
 local function dotted(e: Ast.Exp?): string?, Ast.Name?
   local parts: mut {string} = {}
   local head: Ast.Name? = nil
@@ -1152,7 +1136,7 @@ local function stat_local(s: Ast.Local)
     end
     if #bindings == 1 and #values == 1 then
       v.module = required(value)
-      -- Offered as the fix only where the chain starts at a module or a type.
+      -- Offered as the fix only if the chain starts at a module or a type.
       local text, head = dotted(value)
       local bound: Scopes.Var? = nil
       if head ~= nil then
@@ -1215,8 +1199,8 @@ function Walk.typedecl(d: Ast.Node, nested: boolean)
     -- The DDL of `local schema Name = <exp>` reads the locals it joins, before its own name is declared.
     Walk.exp(schema_value)
   end
-  -- An alias does not see its own name, so that `type Node = Node` inside a record names the `Node`
-  -- around it; the name is declared once its type is walked.
+  -- An alias does not see its own name, so `type Node = Node` inside a record refers to the enclosing `Node`. The
+  -- name is declared after its type is walked.
   local v: Scopes.Var? = nil
   if d.kind ~= "Alias" then
     local key = if (d.kind == "Enum") and d.numeric == true then "IntegerEnum" else d.kind end
@@ -1352,7 +1336,7 @@ function Walk.stat(s: Ast.Stat)
     stat_function(s)
   elseif (s.kind == "Return") then
     walk_exps(s.values)
-    -- One call alone may answer nothing: `return done()` ends a function that returns no value too.
+    -- A single call may return nothing: `return done()` can also end a function that returns no value.
     local only = s.values[1]
     if only ~= nil and (#s.values > 1 or (only.kind ~= "Call" and only.kind ~= "MethodCall")) then
       S.returning = true
@@ -1424,7 +1408,7 @@ local function settle(v: Scopes.Var)
   end
 end
 
--- `items` in prose: "a", "a and b", "a, b and c", with `last` (" and ") before the last.
+-- Formats `items` as prose ("a", "a and b", "a, b and c"), using `last` (defaults to " and ") before the final item.
 local function listed(items: {string}, last?: string): string
   local final = items[#items] or ""
   if #items <= 1 then
@@ -1433,12 +1417,12 @@ local function listed(items: {string}, last?: string): string
   return table.concat(items, ", ", 1, #items - 1) .. (last or " and ") .. final
 end
 
--- The errors of the names no binding or declared global holds.
+-- Records errors for names not defined by any binding or declared global.
 local function unknown_errors()
   if #S.unknown == 0 then
     return
   end
-  -- The bindings by token, of the names that are unknown somewhere, to find the one declared after a use.
+  -- Bindings in token order for each name that is unknown somewhere, used to find a binding declared after a use.
   local by_name: mut {string: mut {Scopes.Var}} = {}
   for _, u in ipairs(S.unknown) do
     if u.what ~= "type" then
@@ -1460,7 +1444,8 @@ local function unknown_errors()
     local name = u.name
     local later: Scopes.Var? = nil
     if u.what ~= "type" then
-      -- The first declaration after the use, then the next few: one whose scope holds the use.
+      -- Finds the first declaration after the use, then checks the next few for a declaration whose scope contains
+      -- the use.
       local held = by_name[name] or {}
       local low, high = 1, #held + 1
       while low < high do
@@ -1569,8 +1554,8 @@ function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.
   return answer
 end
 
--- What a chunk declares, by the chunk: a parse that many builds share (the library's, one per process) is scoped once,
--- not once a build. A chunk's syntax is read and not written, so what it declares stays what it was.
+-- Caches what each chunk declares so a shared parse (such as the library's, one per process) is scoped once instead
+-- of once per build. A chunk's syntax is read-only, so its declarations never change.
 local declared_of: mut {Ast.Chunk: {string: Scopes.Global}} = setmetatable({}, { __mode = "k" })
 
 function Scopes.declared(chunk: Ast.Chunk): {string: Scopes.Global}

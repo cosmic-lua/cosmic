@@ -1,27 +1,26 @@
---- The flow state of the checker: what a
---- function's body knows at one point of it, which [`lang.check`] keeps as a register of its walk and replaces
---- where control branches, joins and loops.
+--- The checker's flow state: what a function's body knows at a given point. [`lang.check`] keeps it during its walk
+--- and replaces it where control branches, joins and loops.
 ---
---- A [`Flow.State`] holds four things about the places of the body, all keyed by the binding they are about
---- ([`Scopes.Var.id`]), so a name that is declared again is another place:
+--- A [`Flow.State`] tracks four things about places in the body, all keyed by binding ([`Scopes.Var.id`]) so a
+--- redeclared name is a different place:
 ---
---- * **facts**: a place that has been narrowed, and the type it has been narrowed to. A place is a local (`17`) or a
----   path of fixed fields from one (`17.a.b`). A fact never changes the declared type, which it carries beside the
----   narrowed one so that a join that learns nothing drops it. They are a [`Flow.Facts`], read by [`Flow.fact`]: a
----   narrowing shares the facts before it, so narrowing k places costs about k log k, not k squared.
---- * **lengths**: for an array place, the least number of elements it is known to have ([`Flow.know_length`]). They are
----   kept apart from the facts because code that runs may shorten any array: [`Flow.forget_lengths`] returns a state
----   that shares its other tables, at a cost that is neither the facts held nor the times it is asked.
---- * **unset**: the locals declared with no value that no path has assigned yet (definite assignment).
---- * **gone**: for a place that lost its fact to an assignment, where the assignment is, so that a use that relied
----   on the fact is told which assignment dropped it.
+--- * **facts**: a narrowed place and its narrowed type. A place is a local (`17`) or a path of fixed fields from one
+---   (`17.a.b`). A fact keeps the declared type beside the narrowed one without changing it, so a join that learns
+---   nothing drops the fact. Facts live in a [`Flow.Facts`] and are read with [`Flow.fact`]. Each narrowing shares
+---   the prior facts, so narrowing k places costs about k log k instead of k squared.
+--- * **lengths**: for an array place, the minimum number of elements it is known to have ([`Flow.know_length`]).
+---   Lengths stay separate from facts because running code can shorten any array. [`Flow.forget_lengths`] returns a
+---   state sharing the other tables at a cost that does not depend on the facts held or how often it is called.
+--- * **unset**: locals declared without a value that no path has assigned yet (definite assignment).
+--- * **gone**: for a place whose fact was dropped by an assignment, the location of that assignment, so a use that
+---   relied on the fact can report which assignment dropped it.
 ---
---- `live` says whether control reaches the point. A state that is not live keeps the facts at the jump, and code
---- after the jump is checked from them; a join of a live state and a dead one is the live one.
+--- `live` says whether control reaches the point. A dead state keeps the facts from the jump, and code after the jump
+--- is checked against them. Joining a live state and a dead state returns the live one.
 ---
---- A state is a value: every function here returns a new state, or the very one it was given when nothing changes,
---- and writes to none; a state is never changed after it is made. So an edge of the flow that is kept (a loop's head, a branch, a function's entry) is
---- never changed by what happens on another path, and "nothing changed" is an identity test.
+--- A state is an immutable value. Every function here returns a new state, or the input state itself when nothing
+--- changes, and mutates none. A saved flow edge (a loop head, a branch, a function entry) is unaffected by other
+--- paths, and checking whether anything changed is an identity test.
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 
@@ -36,19 +35,21 @@ local record Flow
     declared: Type
   end
 
-  --- The facts of a state, by place: the id of a local, then `.` and the field for each step of a path. They are
-  --- levels of tables that are never changed, the oldest first, each at least twice the size of the next, and a newer
-  --- level's fact of a place stands for an older one's: a narrowing adds a level of one fact and merges the levels under
-  --- twice its size, as a binary counter carries, so a run of them costs about the log of the facts held
-  --- each, and a lookup reads each level once. A removal makes again the levels that hold what it removes, and shares each other one that is still at
-  --- least twice the size of the next; one that removes a large share of the facts makes one level of the rest.
+  --- The facts of a state, keyed by place: a local's id followed by `.` and the field name for each path step. Facts
+  --- are stored in immutable table levels, oldest first, each at least twice the size of the next. A newer level's
+  --- fact for a place overrides an older one's.
+  ---
+  --- A narrowing adds a single-fact level and merges levels smaller than twice its size, like a binary counter
+  --- carrying. A sequence of narrowings costs about log of the facts held each, and a lookup reads each level once. A
+  --- removal rebuilds the levels containing removed facts and shares every other level that stays at least twice the
+  --- size of the next. A removal that drops a large share of the facts collapses the rest into one level.
   record Facts
     --- The levels, the oldest first.
     levels: {{string: Fact}}
     --- How many facts each level holds, by its index.
     sizes: {integer}
-    --- The locals each level holds a fact rooted in, by its index: a removal of the facts of a local
-    --- ([`Flow.assign`], [`Flow.declare`]) that no level names walks none of them.
+    --- The locals that each level holds a fact rooted in, by level index. Removing a local's facts ([`Flow.assign`],
+    --- [`Flow.declare`]) skips walking any levels if none names that local.
     roots: {{integer: boolean}}
     --- How many places have a fact.
     count: integer
@@ -63,8 +64,8 @@ local record Flow
     facts: Facts
     --- How many keys of `facts` are paths.
     paths: integer
-    --- The facts of the lengths of arrays, by the key of the array, then `.#len.` and the number of elements known (the
-    --- first few): a length fact is not in `facts`, and no path is.
+    --- Array length facts, keyed by the array's key followed by `.#len.` and the known element count (the first few).
+    --- Length facts are not in `facts`, and `paths` counts none of them.
     lens: {string: Fact}
     --- The locals not yet assigned, by id, and how many.
     unset: {integer: boolean}
@@ -73,54 +74,55 @@ local record Flow
     gone: {string: Scopes.Place}
   end
 
-  --- The state of a body's first statement: live, with nothing known.
+  --- Returns the state for a body's first statement: live, with nothing known.
   start: function(): State
 
-  --- How many facts the walks of the states have read since the process began: each walk over the facts of a state
-  --- (gathering the levels in one table, a removal, a join, an entry, a comparison, a merge of levels, a copy of the
-  --- lengths, tombstones or unset locals) adds the entries it walks, and a lookup the levels it reads. A count of work
-  --- and not a time, so a speed test ([`lang.check_speed_test`]) holds the walks to the input's size on any machine,
-  --- however loaded. It counts what this module walks, and nothing of the checker around it.
+  --- Returns how many facts state walks have read since the process began. Each walk over a state's facts (gathering
+  --- levels into one table, removing, joining, entering, comparing, merging levels, or copying lengths, tombstones or
+  --- unset locals) adds the entries it visits, and each lookup adds the levels it reads. Because this counts work
+  --- rather than time, a speed test ([`lang.check_speed_test`]) bounds walk cost to the input's size on any machine,
+  --- regardless of load. It counts only what this module walks, not the checker around it.
   visits: function(): integer
 
   --- The fact of the place `key`, or nil.
   get: function(f: State, key: string): Fact?
 
-  --- The fact of the place `key` that a narrowing gave, or nil: [`Flow.get`] without the facts of lengths.
+  --- Returns the narrowing fact for the place `key`, or nil. Same as [`Flow.get`], without length facts.
   fact: function(f: State, key: string): Fact?
 
-  --- Whether `f` holds a fact of any place, a length left out.
+  --- Returns whether `f` holds a fact for any place, excluding length facts.
   has_facts: function(f: State): boolean
 
-  --- `f` with the place `key` narrowed to `narrowed`, which was declared `declared`. Returns `f` itself when that is
-  --- what it holds, and a state with no fact of the place when `narrowed` is `declared`.
+  --- Returns `f` with the place `key` (declared as `declared`) narrowed to `narrowed`. Returns `f` unchanged if `f`
+  --- already holds that fact, or a state with no fact for `key` if `narrowed` is `declared`.
   narrow: function(f: State, key: string, narrowed: Type, declared: Type): State
 
   --- `f` where control does not arrive.
   dead: function(f: State): State
 
-  --- `f` after an assignment to the local `id` ([`Scopes.Var.id`]): its fact, the facts of the paths from it and
-  --- the facts that an array has the key it holds are gone, `why` says where, and it is assigned.
+  --- Returns `f` after an assignment to the local `id` ([`Scopes.Var.id`]). Removes the fact for `id`, facts for
+  --- paths from `id`, and facts that an array has the key `id` holds. Marks `id` assigned, with `why` recording
+  --- where.
   assign: function(f: State, id: integer, why: Scopes.Place?): State
 
-  --- `f` after the local `id` is declared: it is a place of its own, with no fact and no memory of an assignment, and
-  --- it is unset where `unset`.
+  --- Returns `f` after the local `id` is declared. Gives `id` a fresh place with no fact and no memory of an
+  --- assignment, and marks `id` unset if `unset` is true.
   declare: function(f: State, id: integer, unset: boolean): State
 
-  --- `f` with the local `id` assigned, where an error has said it is not.
+  --- Returns `f` with the local `id` marked assigned, used after an error has reported that `id` is not.
   assigned: function(f: State, id: integer): State
 
-  --- The state a function's body starts from, made where `f` is: live, with the facts of `f` except the places rooted
-  --- in a local of `unfixed` (assigned after the function is made), and nothing unset.
+  --- Returns the starting state for a function body created at `f`. The state is live with nothing unset. It keeps
+  --- the facts of `f`, excluding places rooted in a local in `unfixed` (assigned after the function is created).
   enter: function(f: State, unfixed: {integer: boolean}?): State
 
   --- `f` without any fact, for a loop that does not settle.
   forget: function(f: State): State
 
-  --- The state where the edges `a` and `b` meet. A dead edge is the identity. A place keeps a fact only if both edges
-  --- hold one, of the type `unite` gives the two types, unless `covers(declared, united)` says the union tells nothing
-  --- the declared type did not. A local is unset if either edge leaves it so. The drop of a place on either edge is
-  --- kept while the result holds no fact of it.
+  --- Returns the state where edges `a` and `b` meet. A dead edge is the identity. A place keeps a fact only if both
+  --- edges hold one, using the type `unite` returns for the two types. That fact is dropped if
+  --- `covers(declared, united)` says the union adds nothing to the declared type. A local is unset if either edge
+  --- leaves it unset. A drop recorded for a place on either edge is kept if the result holds no fact for that place.
   join: function(a: State, b: State, unite: function(Type, Type): Type, covers: function(Type, Type): boolean): State
 
   --- Whether `a` and `b` hold the same facts and the same unset locals, and are both live or both dead.
@@ -129,24 +131,24 @@ local record Flow
   --- The id of the local a place key is rooted in.
   root: function(key: string): integer
 
-  --- `f` knowing that the array at the place `key` has at least `n` elements, for the first of them (the facts are kept
-  --- for the indexes up to a few, which a literal reads). A fact is of a key rooted in the place, so an assignment to the
-  --- place takes it away and a join keeps the ones both edges hold; `marker` is the type it is narrowed to, `declared` the type
-  --- that is not. Code that runs can shorten any array, so [`Flow.forget_lengths`] takes the facts of every array away,
-  --- and a function made at the point does not inherit them ([`Flow.enter`]).
+  --- Returns `f` recording that the array at `key` has at least `n` elements, up to a small index cap for literal
+  --- reads. Each length fact is rooted in `key`, so assigning to `key` removes it and a join keeps only facts held on
+  --- both edges. `marker` is the narrowed type, and `declared` is the unnarrowed type. Running code can shorten any
+  --- array, so [`Flow.forget_lengths`] clears all length facts, and functions created here do not inherit them
+  --- ([`Flow.enter`]).
   know_length: function(f: State, key: string, n: integer, marker: Type, declared: Type): State
 
   --- Whether `f` knows the array at the place `key` has at least `n` elements.
   knows_length: function(f: State, key: string, n: integer): boolean
 
-  --- `f` knowing that the array at the place `key` has the key the local `id` holds: a fact of its length like those of
-  --- [`Flow.know_length`], which an assignment to `id` also takes away.
+  --- Returns `f` recording that the array at `key` has the key held in local `id`. This is a length fact like
+  --- [`Flow.know_length`], and assigning to `id` also removes it.
   know_key: function(f: State, key: string, id: integer, marker: Type, declared: Type): State
 
   --- Whether `f` knows the array at the place `key` has the key the local `id` holds.
   knows_key: function(f: State, key: string, id: integer): boolean
 
-  --- `f` without the facts of the lengths of arrays: control passes code that may shorten any array.
+  --- Returns `f` without array length facts, for when control passes code that may shorten any array.
   forget_lengths: function(f: State): State
 end
 
@@ -167,10 +169,10 @@ local function is_path(key: string): boolean
   return key:find(".", 1, true) ~= nil
 end
 
---- What the key of a fact of a length has after the place.
+--- Suffix appended to a place key for a length fact.
 local LENGTH <const> = ".#len"
 
---- The most elements of an array a fact tells: a literal index past it is not proved.
+--- Maximum array length tracked by length facts. A literal index past this is not proved.
 local MOST <const> = 16
 
 function Flow.knows_length(f: Flow.State, key: string, n: integer): boolean
@@ -225,7 +227,7 @@ function Flow.get(f: Flow.State, key: string): Flow.Fact?
   return lookup(f.facts, key) or f.lens[key]
 end
 
---- `older` and then `newer` in a new table, and how many places it holds.
+--- Returns a new table with `older` overlaid by `newer`, and the number of places it holds.
 local function merged(older: {string: Flow.Fact}, newer: {string: Flow.Fact}): {string: Flow.Fact}, integer
   local out: mut {string: Flow.Fact} = {}
   local n = 0
@@ -255,7 +257,7 @@ local function roots_of(level: {string: Flow.Fact}): {integer: boolean}
   return out
 end
 
---- Every fact of `facts` in one table, which is never to be written.
+--- Returns all facts in `facts` as one read-only table.
 local function flat(facts: Flow.Facts): {string: Flow.Fact}
   local levels = facts.levels
   if #levels == 0 then
@@ -278,7 +280,7 @@ local function flat(facts: Flow.Facts): {string: Flow.Fact}
   return out
 end
 
---- The facts of `t`, a table no one writes, as one level.
+--- Wraps the read-only table `t` as a single level.
 local function one_level(t: {string: Flow.Fact}, count: integer): Flow.Facts
   if count == 0 then
     return NONE
@@ -304,8 +306,8 @@ local record Stack
   roots: mut {{integer: boolean}}
 end
 
---- Puts `level`, a table no one writes of `size` facts, at least one, rooted in `rooted`, on `stack`, merged with the levels
---- there that are under twice its size.
+--- Puts `level` on `stack` and merges it with the levels there that are under twice its size. Nothing writes to
+--- `level`. It holds `size` facts, at least one, rooted in `rooted`.
 local function push(stack: Stack, level: {string: Flow.Fact}, size: integer, rooted: {integer: boolean})
   local levels, sizes, roots = stack.levels, stack.sizes, stack.roots
   while #levels > 0 and sizes[#levels]! < 2 * size do
@@ -327,7 +329,7 @@ local function push(stack: Stack, level: {string: Flow.Fact}, size: integer, roo
   roots[#roots + 1] = rooted
 end
 
---- `facts` with `key` narrowed to `fact`, where `held` says whether it held a fact of `key`.
+--- Returns `facts` with `key` narrowed to `fact`. `held` says whether `facts` already held a fact for `key`.
 local function put(facts: Flow.Facts, key: string, fact: Flow.Fact, held: boolean): Flow.Facts
   local stack: Stack = { levels = {}, sizes = {}, roots = {} }
   for i, level in ipairs(facts.levels) do
@@ -340,7 +342,7 @@ local function put(facts: Flow.Facts, key: string, fact: Flow.Fact, held: boolea
     count = facts.count + (if held then 0 else 1 end) }
 end
 
---- How many of the places of `doomed` `level` holds.
+--- Returns how many places from `doomed` are in `level`.
 local function held_of(level: {string: Flow.Fact}, doomed: {string}): integer
   local n = 0
   for _, k in ipairs(doomed) do
@@ -367,13 +369,13 @@ local function less(level: {string: Flow.Fact}, doomed: {string}): {string: Flow
   return out
 end
 
---- `facts` without the places of `doomed`, which it holds, each named once.
+--- Returns `facts` without the places in `doomed`. Each place in `doomed` must be present in `facts` and listed once.
 local function drop(facts: Flow.Facts, doomed: {string}): Flow.Facts
   local count = facts.count - #doomed
   if count == 0 then
     return NONE
   elseif #doomed * #facts.levels >= facts.count then
-    -- To ask each level for each place costs more than to make one level of all.
+    -- Checking each level for each place costs more than flattening into one level.
     return one_level(less(flat(facts), doomed), count)
   end
   local stack: Stack = { levels = {}, sizes = {}, roots = {} }
@@ -427,7 +429,7 @@ function Flow.narrow(f: Flow.State, key: string, narrowed: Type, declared: Type)
   return made(f.live, facts, paths, f.lens, f.unset, f.unsets, gone)
 end
 
---- A copy of the facts of lengths `lens`, to add to.
+--- Returns a mutable copy of the length facts `lens`.
 local function copy_lens(lens: {string: Flow.Fact}): mut {string: Flow.Fact}
   local out: mut {string: Flow.Fact} = {}
   local n = 0
@@ -480,21 +482,21 @@ local function is_rooted(key: string, id: integer): boolean
   return key == own or key:sub(1, #own + 1) == own .. "."
 end
 
---- Whether `key` is a fact of a length about the key the local `id` holds ([`Flow.know_key`]).
+--- Returns whether `key` is a length fact for the key held in local `id` ([`Flow.know_key`]).
 local function keyed_by(key: string, id: integer): boolean
   local own = ".@" .. tostring(id)
   return key:sub(-#own) == own and key:find(LENGTH, 1, true) ~= nil
 end
 
---- `f` without the facts rooted in `id` or of the keys it holds, and without the tombstones of its places. Where `why` is given the places
---- that held a fact keep a tombstone of it.
+--- Returns `f` without facts rooted in `id`, facts for keys held in `id`, or tombstones for `id`'s places. If `why`
+--- is given, places that held a fact keep a tombstone for `why`.
 local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.State
   if f.facts.count == 0 and next(f.lens) == nil and next(f.gone) == nil then
     return f
   end
   local doomed: mut {string} = {}
-  -- A level that names no fact of `id` holds none to remove, so most removals read only the levels' roots. Two levels may
-  -- hold a fact of one place.
+  -- A level whose roots do not include `id` has nothing to remove, so most removals read only the roots. Two levels
+  -- may hold a fact for the same place.
   local once: mut {string: boolean} = {}
   local walked = #f.facts.roots
   for i, r in ipairs(f.facts.roots) do
@@ -620,7 +622,7 @@ function Flow.enter(f: Flow.State, unfixed: {integer: boolean}?): Flow.State
       end
     end
   end
-  -- A function runs when the arrays of the code around it have another length: it starts with no fact of one.
+  -- Surrounding arrays may have different lengths when the function runs, so it starts with no length facts.
   return made(true, facts, paths, NO_LENS, NO_UNSET, 0, NO_GONE)
 end
 
@@ -643,7 +645,7 @@ local function earlier(a: Scopes.Place, b: Scopes.Place): Scopes.Place
   return if b.offset < a.offset then b else a end
 end
 
---- The fact [`Flow.join`] keeps of `fa` and `fb`, a key's facts on its two edges, or nil.
+--- Returns the combined fact [`Flow.join`] keeps from `fa` and `fb` (a key's facts on the two edges), or nil.
 local function met(fa: Flow.Fact, fb: Flow.Fact, unite: function(Type, Type): Type,
                    covers: function(Type, Type): boolean): Flow.Fact?
   local t = fa.type
@@ -658,8 +660,8 @@ local function met(fa: Flow.Fact, fb: Flow.Fact, unite: function(Type, Type): Ty
   return nil
 end
 
---- The facts of `a` that `b` holds too, as [`Flow.join`] keeps them, how many there are, and how many of them are
---- paths. It walks the one that holds fewer, so a join of a state of many facts and one of few costs the few.
+--- Returns the facts held in both `a` and `b` as [`Flow.join`] keeps them, the total count, and the path count. Walks
+--- the smaller state, so joining a large state with a small one costs only the smaller size.
 local function meet_facts(a: Flow.Facts, b: Flow.Facts, unite: function(Type, Type): Type,
                           covers: function(Type, Type): boolean): {string: Flow.Fact}, integer, integer
   local out: mut {string: Flow.Fact} = {}
@@ -781,7 +783,7 @@ function Flow.same(a: Flow.State, b: Flow.State): boolean
   elseif a.live ~= b.live or a.unsets ~= b.unsets then
     return false
   end
-  -- Charged whole, before the walks, whose early ends would make the count hang on the order `pairs` takes.
+  -- Charged up front so early exits do not make the count depend on `pairs` iteration order.
   visited = visited + a.facts.count + b.facts.count
   if a.facts.count ~= b.facts.count or not same_facts(flat(a.facts), flat(b.facts)) or not same_facts(a.lens, b.lens) then
     return false

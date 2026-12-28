@@ -1,11 +1,8 @@
---- Programs for the tests of [`lang.scopes`]: a generator of programs that
---- bind and use names in every way Lua's scoping allows (nested blocks and
---- functions, shadowing, `local x = x`, `repeat ... until`, loop variables,
---- assignments to names of the enclosing function), written in the part of
---- the grammar that Teal shares, so that the fork and the checker read
---- the same text. Names come from a small pool, so that one is often bound
---- twice and used from a function inside the scope that binds it, and now
---- and then a name that nothing binds, which is a global.
+--- Generates test programs for [`lang.scopes`]. The programs bind and use names in every way Lua's scoping allows:
+--- nested blocks and functions, shadowing, `local x = x`, `repeat ... until`, loop variables, and assignments to
+--- names from an enclosing function. They use the subset of the grammar that Teal shares, so the fork and the checker
+--- read the same text. Names come from a small pool so a name is often bound twice and used inside a nested function,
+--- with an occasional unbound name that acts as a global.
 local record Programs
   record Options
     --- Whether a program may assign a loop's control variable, which Lua 5.5 refuses.
@@ -14,7 +11,7 @@ local record Programs
     unknown: boolean
   end
 
-  --- A program from the integers `draw` hands out, one in the range asked for each time.
+  --- Generates a program from the integers `draw` returns, each within the requested range.
   generate: function(draw: function(min: integer, max: integer): integer, options: Options): string
 end
 
@@ -29,7 +26,7 @@ local record Gen
   options: Programs.Options
 end
 
---- The makers that others call before they are written.
+--- Generators called before they are defined.
 local record Walk
 end
 
@@ -38,8 +35,8 @@ local function pick(g: Gen, choices: {string}): string
   return choice
 end
 
---- Whether a list that holds `have` elements of at most `max` takes one more: a draw before
---- each, so that a shrinking input can drop any one.
+--- Returns true if a list with `have` of at most `max` elements takes another element. Draws before each element so a
+--- shrinking input can drop any element.
 local function more(g: Gen, have: integer, max: integer): boolean
   return have < max and g.draw(0, math.max(1, (max + 1) // 2)) ~= 0
 end
@@ -62,7 +59,7 @@ local function forget(g: Gen, mark: integer)
   end
 end
 
---- A name to read: mostly one in scope, sometimes any of the pool.
+--- Returns a name to read: usually one in scope, sometimes any name from the pool.
 local function use(g: Gen): string
   local n = #g.seen
   if n > 0 and g.draw(1, 10) <= 8 then
@@ -92,7 +89,7 @@ local function gen_list(g: Gen, depth: integer, max: integer)
   end
 end
 
---- A function literal or the rest of a `local function`: `(params) body end`.
+--- Generates a function literal or the rest of a `local function`: `(params) body end`.
 local function gen_function(g: Gen, depth: integer)
   local mark = #g.seen
   add(g, "(")

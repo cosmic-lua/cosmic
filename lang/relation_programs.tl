@@ -1,7 +1,9 @@
---- A fixture for the tests of [`lang.relation`]: the declarations of
---- [`lang.types_programs`] and those that the relation reads, which are interfaces and the
---- records, classes and generics that list them, a record with an array part that takes a type
---- parameter, and records that differ in whether a function never returns.
+--- Test fixture for [`lang.relation`]. Includes the declarations from [`lang.types_programs`] plus declarations that
+--- the relation reads:
+---
+--- - interfaces and the records, classes and generics that list them
+--- - a record with an array part that takes a type parameter
+--- - records that differ in whether a function never returns
 local Programs = require("lang.types_programs")
 local Relation = require("lang.relation")
 local Types = require("lang.types")
@@ -9,15 +11,18 @@ local Types = require("lang.types")
 local record RelationPrograms
   type Fixture = Programs.Fixture
 
-  --- [`Programs.fixture`] and, in module `m`: `Event` (an interface), `KeyEvent` and `MouseEvent`
-  --- (records that list it); `Source<T>` (an interface), `IntSource` (a class that lists
-  --- `Source<integer>`), `Box<T>` (lists `Source<T>`, with a `mut` field), `Wrapped<T>` (lists `Source<{T}>`) and
-  --- `Gen<T>` (lists `Source<function<U>(U, T): U>`, whose argument holds `T` inside a binder);
-  --- `ReadWriter` (an interface that extends [`Stream.Reader`]) and `Duplex` (a class that lists it);
-  --- `Ordered` (an interface) and `Ranked` (a class that lists it); `Ring<T>` (a record
-  --- whose array part is `T`); `Quiet` (a record whose `die` never returns) and `Loud` (whose
-  --- `die` may). The names without type parameters are added to `plain`, so that
-  --- [`Programs.generate`] draws them.
+  --- Returns [`Programs.fixture`] with these additions in module `m`:
+  ---
+  --- - `Event` (interface), and `KeyEvent` and `MouseEvent` (records that list `Event`)
+  --- - `Source<T>` (interface), `IntSource` (class that lists `Source<integer>`), `Box<T>` (lists `Source<T>`, with a
+  ---   `mut` field), `Wrapped<T>` (lists `Source<{T}>`), and `Gen<T>` (lists `Source<function<U>(U, T): U>`, whose
+  ---   argument holds `T` inside a binder)
+  --- - `ReadWriter` (interface that extends [`Stream.Reader`]) and `Duplex` (class that lists `ReadWriter`)
+  --- - `Ordered` (interface) and `Ranked` (class that lists `Ordered`)
+  --- - `Ring<T>` (record whose array part is `T`)
+  --- - `Quiet` (record whose `die` never returns) and `Loud` (record whose `die` may return)
+  ---
+  --- The names without type parameters are added to `plain`, so [`Programs.generate`] draws them.
   fixture: function(store: Types.Store): Fixture
 
   --- A store, the fixture's declarations in it and a judge of it.
@@ -29,36 +34,36 @@ local record RelationPrograms
 
   world: function(): World
 
-  --- The use of the fixture's declaration `name` with `args`.
+  --- Returns the use of the fixture's declaration `name` with `args`.
   named: function(w: World, name: string, args?: {Types.Type}): Types.Type
 
-  --- `function(params): returns`: one alternative.
+  --- Returns the type `function(params): returns` with one alternative.
   func: function(w: World, params: {Types.Type}, returns: {Types.Type}): Types.Type
 
-  --- `function(params)`, which returns nothing.
+  --- Returns the type `function(params)`, which returns nothing.
   nothing: function(w: World, params: {Types.Type}): Types.Type
 
-  --- The kinds and positions of the steps of a refusal, as `parameter 1 > element`.
+  --- Returns the kinds and positions of the steps in `r`, such as `parameter 1 > element`.
   steps: function(r: Relation.Refusal): string
 
-  --- `t` as an error would print it.
+  --- Returns `t` formatted as an error prints it.
   shown: function(t: Types.Type): string
 
-  --- Whether `a` is below `b`. It fails if the result and the reason disagree.
+  --- Returns true if `a` is below `b`. Fails if the result and the reason disagree.
   below: function(w: World, a: Types.Type, b: Types.Type): boolean
 
-  --- The reason `a` is not below `b`. It fails if `a` is below `b`.
+  --- Returns the reason `a` is not below `b`. Fails if `a` is below `b`.
   refusal: function(w: World, a: Types.Type, b: Types.Type): Relation.Refusal
 
-  --- Fails unless `a` is not below `b` for the rule `code`, at `path` (as [`RelationPrograms.steps`]
-  --- writes it, "" for none). Returns the reason.
+  --- Fails unless `a` is not below `b` for the rule `code` at `path` (as [`RelationPrograms.steps`] writes it, or ""
+  --- for no path). Returns the reason.
   refused: function(w: World, a: Types.Type, b: Types.Type, code: Relation.Code, path?: string): Relation.Refusal
 
-  --- The code of a refusal, or "" for none.
+  --- Returns the code of `r`, or "" if `r` is nil.
   code_of: function(r: Relation.Refusal?): string
 end
 
---- A body with `fields`, the types it lists and its type parameters.
+--- Returns a body with `fields`, the types in `supers`, and the type parameters in `tparams`.
 local function body(fields: mut {Types.Field}, supers?: mut {Types.Type}, tparams?: mut {Types.DeclParam}): Types.Body
   return { tparams = tparams or {}, supers = supers or {}, fields = fields, methods = {}, values = {} }
 end
@@ -101,7 +106,7 @@ function RelationPrograms.fixture(store: Types.Store): Programs.Fixture
 
   store:define(source, body({ { name = "last", type = store:var(0, 0) } }, nil, { { name = "T" } }))
   store:define(int_source, body({ { name = "last", type = store.integer } }, { use("Source", { store.integer }) }))
-  -- A `mut` field makes Box invariant in `T`, where Source is covariant.
+  -- A `mut` field makes Box invariant in `T`, whereas Source is covariant.
   store:define(box, body({ { name = "last", type = store:var(0, 0), mut = true } }, { use("Source", { store:var(0, 0) }) }, { { name = "T" } }))
   store:define(wrapped, body({ { name = "last", type = store:array(store:var(0, 0)) } }, { use("Source", { store:array(store:var(0, 0)) }) }, { { name = "T" } }))
   -- function<U>(U, T): U, where T is the variable of Gen and U the function's own.

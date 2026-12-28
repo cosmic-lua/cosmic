@@ -43,6 +43,10 @@ local function in_child(word: string): integer
     local argv, env, _, _ = Proc.relaunch_command({ "safe" })
     if argv == nil then error(tostring(env)) end
     error(tostring(Proc.exec(argv, { env = env! })))
+  elseif word == "becomes given" or word == "becomes given twice" then
+    error(tostring(Proc.exec({ assert(Proc.executable()), if word == "becomes given" then "given" else "becomes given" end })))
+  elseif word == "given" then
+    print("child given " .. assert(sys.read(9, 100)))
   elseif word == "safe" then
     print("child read " .. assert(Fs.read("/safe/word")))
   elseif word == "long" then
@@ -129,6 +133,11 @@ local function family(): integer
   assert(Fs.write("/safe/word", "of its parent"))
   local _ = child("safe", { timeout_ns = Clock.seconds(20) })
   local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
+  -- What a child is given stays open in each program that it becomes.
+  assert(Fs.write("/tmp/word", "of its parent"))
+  local word = assert(sys.open("/tmp/word", sys.O_RDONLY, 0))
+  local _ = Child.run({ assert(Proc.executable()), "becomes given twice" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })!
+  assert(sys.close(word))
   return 0
 end
 
@@ -159,6 +168,165 @@ local function two_writers(): integer
   assert(Clock.sleep(Clock.ms(50)))
   assert(slept:stop(sys.SIGINT))
   print("stopped " .. tostring(Child.shell_status(assert(slept:wait()))))
+  return 0
+end
+
+--- How many children count in one database at a time, and how far each counts.
+local COUNTERS <const> = 3
+local COUNTS <const> = 40
+
+--- The number in the database that several programs count in.
+local function counted(db: Sqlite.Handle): integer
+  return assert(db:one("SELECT n FROM counted")):integer(1)
+end
+
+--- Adds one to that number, `COUNTS` times, and reads it between two changes.
+local function counts(): integer
+  local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+  local before = counted(db)
+  for _ = 1, COUNTS do
+    assert(db:run("UPDATE counted SET n = n + 1"))
+    local now = counted(db)
+    assert(now > before, "a program read what was there before its own change")
+    before = now
+  end
+  return 0
+end
+
+--- A program keeps its lock of a database that it only reads, and still sees each change: those of others, and those
+--- of another handle of its own.
+local function reads_and_counts(): integer
+  local db <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+  assert(db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (0)"))
+  for _ = 1, 200 do
+    assert(counted(db) == 0)
+  end
+  print("read")
+  local running = COUNTERS
+  Poll.run(function()
+    for _ = 1, COUNTERS do
+      Poll.spawn(function()
+        assert(child("counts", { timeout_ns = Clock.seconds(60) }).code == 0)
+        running = running - 1
+      end)
+    end
+    local before = 0
+    while running > 0 do
+      local now = counted(db)
+      assert(now >= before, "a number that only grows was less")
+      before = now
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+  end)
+  print("counted " .. tostring(counted(db)))
+  do
+    local other <close> = assert(Sqlite.open("/tmp/counted.db", { writable = true }))
+    assert(other:run("UPDATE counted SET n = 7"))
+    print("by another handle " .. tostring(counted(db)))
+    assert(db:run("UPDATE counted SET n = 8"))
+    print("and back " .. tostring(counted(other)))
+  end
+  assert(db:run("UPDATE counted SET n = 9"))
+  print("alone again " .. tostring(counted(db)))
+  -- A change that is taken back leaves a journal to be read first.
+  assert(db:exec("BEGIN; UPDATE counted SET n = 10; ROLLBACK"))
+  print("taken back " .. tostring(counted(db)))
+  return 0
+end
+
+--- How many rows a change that stops halfway touches. SQLite holds few pages of them, so it writes some before its end.
+local HALF_ROWS <const> = 1000
+
+--- Changes all rows of a database, and waits before the end to be killed.
+local function stops_halfway(): integer
+  local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+  assert(db:exec("PRAGMA cache_size = 10; BEGIN; UPDATE half SET n = 1"))
+  assert(Fs.write("/tmp/half.ready", ""))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 1
+end
+
+--- The sum of the rows' numbers, `times` times: 0 where each change that stopped halfway was undone.
+local function sums(db: Sqlite.Handle, times: integer): string
+  local all: mut {string} = {}
+  for i = 1, times do
+    local row = db:one("SELECT sum(n) FROM half")
+    all[i] = "refused"
+    if row ~= nil then all[i] = tostring(row:integer(1)) end
+  end
+  return table.concat(all, " ")
+end
+
+--- A program that keeps its locks between two reads undoes what another left half done, says so where it may not
+--- write, keeps no descriptor open by them, and has more databases than there are places for such locks.
+local function reads_after_halves(): integer
+  local db <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+  assert(db:exec("CREATE TABLE half (n INTEGER NOT NULL, x TEXT NOT NULL)"))
+  assert(db:run("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ?)" ..
+      " INSERT INTO half SELECT 0, hex(randomblob(400)) FROM c", { HALF_ROWS }))
+  assert(db:exec("PRAGMA cache_size = 10"))
+  print("whole " .. sums(db, 3))
+  Poll.run(function()
+    local writer <close> = assert(Child.start({ Proc.executable()!, "halfway" }, { timeout_ns = Clock.seconds(60) }))
+    while not Fs.status("/tmp/half.ready")!.exists do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(writer:stop())
+  end)
+  local base, journal = assert(Fs.read("/tmp/half.db")), assert(Fs.read("/tmp/half.db-journal"))
+  print("undone " .. sums(db, 3))
+  -- The same half, for a program that may not undo it.
+  assert(Fs.write("/tmp/half2.db", base))
+  assert(Fs.write("/tmp/half2.db-journal", journal))
+  do
+    local reader <close> = assert(Sqlite.open("/tmp/half2.db"))
+    print("only read " .. sums(reader, 3))
+  end
+  -- Another database gets the name of one that is being read, and has a journal.
+  assert(db:exec("BEGIN"))
+  print("read " .. sums(db, 1))
+  assert(sys.rename("/tmp/half.db", "/tmp/half3.db"))
+  assert(Fs.write("/tmp/half.db", base))
+  assert(Fs.write("/tmp/half.db-journal", journal))
+  do
+    local other <close> = assert(Sqlite.open("/tmp/half.db", { writable = true }))
+    print("by the same name " .. sums(other, 3))
+  end
+  assert(db:exec("COMMIT"))
+  local first, last = 0, 0
+  for i = 1, 50 do
+    -- Half of them are closed during a read.
+    if i % 2 == 0 then assert(db:exec("BEGIN")) end
+    sums(db, 1)
+    local fd = assert(sys.open("/tmp/half3.db", sys.O_RDWR))
+    assert(sys.close(fd))
+    if i % 2 == 0 then assert(db:exec("COMMIT")) end
+    if i == 1 then first = fd end
+    last = fd
+  end
+  print("the same descriptor " .. tostring(first == last))
+  sums(db, 1)
+  local onto, other_file = assert(sys.open("/tmp/half3.db", sys.O_RDWR)), assert(sys.open("/tmp/half.ready", sys.O_RDWR))
+  assert(sys.dup2(other_file, onto))
+  assert(sys.close(onto))
+  assert(sys.close(other_file))
+  local many: mut {Sqlite.Handle} = {}
+  for i = 1, 20 do
+    local one = assert(Sqlite.open("/tmp/many" .. tostring(i), { writable = true }))
+    assert(one:exec("CREATE TABLE half (n INTEGER NOT NULL); INSERT INTO half VALUES (" .. tostring(i) .. ")"))
+    many[i] = one
+  end
+  for _ = 1, 3 do
+    for i, one in ipairs(many) do
+      assert(sums(one, 2) == tostring(i) .. " " .. tostring(i))
+    end
+  end
+  for i, one in ipairs(many) do
+    assert(one:run("UPDATE half SET n = n + 1"))
+    assert(sums(one, 1) == tostring(i + 1))
+    assert(one:close())
+  end
+  print("many")
   return 0
 end
 
@@ -275,6 +443,83 @@ local function serve(): integer
     end,
   }))
   print("stopped " .. tostring(trouble))
+  return 0
+end
+
+--- Goes on in a second page from where the first one saved it, with all that it holds: a child at two pipes, one that computes, a connection
+--- within the page and one that leads out of it, a file with no name, a lock and a change of a database that is not committed. One child sleeps, one
+--- holds the signals, and one writes more than its pipe takes.
+local function saved(): integer
+  local function start(word: string): Child.Handle
+    local argv, env, fds, cwd = Proc.relaunch_command({ word })
+    if argv == nil then error(tostring(env)) end
+    return assert(Child.start(argv, { stdin = "stream", stdout = "stream", env = env, fds = fds, cwd = cwd, timeout_ns = Clock.seconds(20) }))
+  end
+  local echoes <close> = start("echoes")
+  local busy <close> = start("computes")
+  local said = Stream.lines(assert(echoes.stdout_stream))
+  local far = assert(Net.dial("echo.example", 7))
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local near = assert(Net.connect(listener.address))
+  local other = assert(listener:accept())
+  assert(near:write("sent before"))
+  local file = assert(sys.open("/tmp/nameless", sys.O_RDWR | sys.O_CREAT, 0x180))
+  assert(sys.unlink("/tmp/nameless"))
+  assert(sys.write(file, "no name"))
+  assert(Fs.write("/tmp/named", "a name"))
+  assert(sys.symlink("named", "/tmp/leads"))
+  local watch <close> = assert(Watch.open({ "/tmp/named", "/data" }))
+  local lock = assert(sys.open("/data/lock", sys.O_RDWR | sys.O_CREAT, 0x180))
+  assert(sys.flock(lock, "exclusive", 0))
+  local db <close> = assert(Sqlite.open("/data/saved.db", { writable = true }))
+  assert(db:exec("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2)"))
+  -- A lock that this program only keeps between two reads holds up no writer of the second page.
+  local kept_db <close> = assert(Sqlite.open("/data/kept.db", { writable = true }))
+  assert(kept_db:exec("CREATE TABLE counted (n INTEGER NOT NULL); INSERT INTO counted VALUES (1)"))
+  assert(counted(kept_db) == 1 and counted(kept_db) == 1)
+  local fills <close> = start("fills")
+  local filled = Stream.lines(assert(fills.stdout_stream))
+  assert(filled:next()! == "fills")
+  local guards <close> = start("guards")
+  local guarded = Stream.lines(assert(guards.stdout_stream))
+  assert(guarded:next()! == "holds")
+  local naps <close> = start("naps")
+  local napped = Stream.lines(assert(naps.stdout_stream))
+  assert(napped:next()! == "naps")
+  local kept, began = assert(Fs.stat("/data/lock")).ino, Clock.monotonic_ns()
+  assert(Stream.lines(assert(busy.stdout_stream)):next()! == "computes")
+  print("saves")
+  -- The second page types this.
+  local typed, _ = Fs.stdin:read(100)
+  print("typed " .. tostring(typed) .. ", the clock went on " .. tostring(Clock.monotonic_ns() >= began))
+  print(tostring(napped:next()!))
+  local size = 0
+  for line in filled:each() do
+    size = size + #line
+  end
+  print("filled " .. tostring(size) .. " " .. tostring(Child.shell_status(assert(fills:wait()))))
+  assert(assert(guards.stdin_stream):write("a line\n"))
+  assert(guarded:next()! == "lets go")
+  assert(sys.kill(guards.pid, sys.SIGTERM))
+  print("guards " .. tostring(Child.shell_status(assert(guards:wait()))))
+  assert(assert(echoes.stdin_stream):write("a line\n"))
+  print(tostring(said:next()!))
+  print("computed " .. tostring(Child.shell_status(assert(busy:wait()))))
+  print("within " .. tostring(other:read(100)!) .. " " .. tostring(near:close()!))
+  local got, lost = far:read(100)
+  print("out " .. tostring(got) .. " " .. named(lost!.errno))
+  assert(sys.lseek(file, 0, sys.SEEK_SET))
+  print(assert(sys.read(file, 100)) .. ", " .. assert(Fs.read("/tmp/leads")) .. ", the same file " .. tostring(assert(Fs.stat("/data/lock")).ino == kept))
+  local _, _ = watch:wait(0)
+  assert(Fs.write("/tmp/named", "another"))
+  print("changed " .. table.concat(assert(watch:wait()), " "))
+  local _ = child("lock of data", { timeout_ns = Clock.seconds(20) })
+  local _ = child("write of data", { timeout_ns = Clock.seconds(20) })
+  print("then " .. tostring(counted(kept_db)))
+  assert(db:exec("COMMIT"))
+  print("rows " .. tostring(assert(db:one("SELECT count(*) FROM t")):integer(1)))
+  assert(echoes.stdin_stream):close()!
+  print("ended " .. tostring(Child.shell_status(assert(echoes:wait()))))
   return 0
 end
 
@@ -559,6 +804,10 @@ local function main(words: {string}): integer
   if word == "watches" then return watches() end
   if word == "directories" then return serves_directory() end
   if word == "directory" then return uses_directory() end
+  if word == "readers" then return reads_and_counts() end
+  if word == "halves" then return reads_after_halves() end
+  if word == "halfway" then return stops_halfway() end
+  if word == "counts" then return counts() end
   if word == "turns" then return two_writers() end
   if word == "turn" then
     local db <close> = assert(Sqlite.open("/tmp/turns.db", { writable = true }))
@@ -574,6 +823,49 @@ local function main(words: {string}): integer
       assert(sys.close(pipe.reader))
       assert(sys.close(pipe.writer))
     end
+    return 0
+  end
+  if word == "saved" then return saved() end
+  if word == "echoes" then
+    local count = 0
+    for line in Stream.lines(Stream.from_fd(0)):each() do
+      count = count + 1
+      print("echoes " .. line .. " " .. tostring(count))
+    end
+    return 0
+  end
+  if word == "fills" then
+    print("fills")
+    for _ = 1, 5 do
+      print(string.rep("x", 100000))
+    end
+    return 0
+  end
+  if word == "naps" then
+    print("naps")
+    local began = Clock.monotonic_ns()
+    assert(Clock.sleep(Clock.ms(300)))
+    print("slept it all " .. tostring(Clock.monotonic_ns() - began >= Clock.ms(300)))
+    return 0
+  end
+  if word == "guards" then
+    local guard <close> = assert(Signal.guard())
+    print("holds")
+    local _, _ = Fs.stdin:read(100)
+    guard:close()!
+    print("lets go")
+    assert(Clock.sleep(Clock.seconds(20)))
+    return 0
+  end
+  if word == "lock of data" then
+    local file = assert(sys.open("/data/lock", sys.O_RDWR, 0))
+    local held, _ = sys.flock(file, "exclusive", 0)
+    print("a child's lock " .. tostring(held))
+    return 0
+  end
+  if word == "write of data" then
+    local db <close> = assert(Sqlite.open("/data/kept.db", { writable = true, busy_timeout_ns = 0 }))
+    print("a child writes " .. tostring((db:run("UPDATE counted SET n = 2")) ~= nil))
     return 0
   end
   if word == "computes" then
