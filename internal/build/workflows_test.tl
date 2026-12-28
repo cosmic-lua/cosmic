@@ -32,10 +32,8 @@ Test.policy{
     { path = "build.zig", letters = "r" },
     { path = "core", letters = "r" },
     { path = "internal/build", letters = "r" },
-    { path = "vendor/aws-lc", letters = "r" },
-    { path = "vendor/picosha2", letters = "r" },
-    { path = "vendor/simde", letters = "r" },
-    { path = "vendor/wabt", letters = "r" },
+    { path = "patch", letters = "r" },
+    { path = "vendor", letters = "r" },
     -- mcp-conformance.yml's path filter names them.
     { path = "test/mcp_conformance", letters = "r" },
     { path = "cosmic/mcp", letters = "r" },
