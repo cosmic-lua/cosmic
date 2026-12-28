@@ -1,11 +1,11 @@
---- A tree with a merge base that answers from fields, for the tests of what main's checks passed ([`internal.build.landed`]).
+--- A test fixture for [`internal.build.landed`] whose merge base reads from fields.
 local type Checkout = require("internal.build.checkout")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Landed = require("internal.build.landed")
 local Store = require("cosmic.store")
--- A test's store holds a module with its bytecode only where something loads it, and the code of the checks names only a
--- type of some: these are them, and the importer, which loads the rest.
+-- A test's store holds a module's bytecode only if something loads it. The checks only reference types from some
+-- modules; these requires load those modules and the importer, which loads the rest.
 local _ = require("cosmic.tailscale.node")
 local _ = require("internal.build.importer")
 local _ = require("internal.build.landed_base")
@@ -15,9 +15,9 @@ local _ = require("internal.build.module")
 local class LandedFixture is Checkout.Source
   mut base?: string
   mut files: mut {string: string}
-  --- Whether it says of every path that the tree holds what the base does, whatever either holds.
+  --- If true, reports every path as matching the base regardless of what either holds.
   mut agrees: boolean
-  --- How many times it was asked anything.
+  --- Number of times this fixture was queried.
   mut asked: integer
 
   function checkout(self): boolean
@@ -48,8 +48,8 @@ local class LandedFixture is Checkout.Source
     self.files[path] = text
   end
 
-  --- Holds a file for each module of the closure of `modules` and of the compiler, and the rest [`Landed`] compares, so
-  --- that their code is what it was at the base.
+  --- Writes identical files to `root` and the base for the closure of `modules`, the compiler, and the other files
+  --- [`Landed`] compares, so their code matches the base.
   function hold_code(self, root: string, modules: {string})
     self:hold(root, "lang/prelude.d.tl", "-- the globals\n")
     self:hold(root, "lang/stdlib.d.tl", "-- the globals\n")
@@ -68,14 +68,14 @@ local class LandedFixture is Checkout.Source
     end
   end
 
-  --- What main's checks passed of the tree at `root`, in the environment `environment` (by default none).
+  --- Returns what main's checks passed for the tree at `root`, in `environment` (empty by default).
   function landed(self, root: string, environment?: {string: string}): Landed?
     return Landed.at(root, environment or {}, self)
   end
 end
 
 local record made
-  --- A base that holds nothing yet.
+  --- Returns a new fixture whose base holds no files.
   new: function(): LandedFixture
 end
 

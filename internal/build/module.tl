@@ -14,13 +14,12 @@ local record module
     source: string
     source_hash: string
     mut requires: {string}
-    --- The names the runner calls, bare: a `kind = "test"` module's own
-    --- `local function test_*` names, or a `kind = "example"` module's
-    --- `Example.<name>` names -- empty for any other kind. The two
-    --- never mix in one module, since a file is only ever one kind.
+    --- The bare names the runner calls: a `kind = "test"` module's own `local function test_*` names, or a
+    --- `kind = "example"` module's `Example.<name>` names. Empty for any other kind. The two never mix in one module,
+    --- because a file is only ever one kind.
     tests: {string}
-    --- A test or example module's `policy` declaration ([`cosmic.test`]),
-    --- or nil for none (see [`internal.build.test_inputs`]).
+    --- A test or example module's `policy` declaration ([`cosmic.test`]), or nil if it has no declaration (see
+    --- [`internal.build.test_inputs`]).
     inputs: PolicyRules.Declared?
     has_top_level_return?: boolean
     --- True only for a module [`internal.build.doctest`] produced from a
@@ -28,18 +27,15 @@ local record module
     --- source.
     generated?: boolean
     mut key?: string
-    --- `key` less the compiler: the digest of the kinds and sources of
-    --- the module's import graph alone, which a sandboxed test's key
-    --- holds in `key`'s place ([`internal.build.declared_key`]), since what the
-    --- compiler made of that graph it holds by the bytes it made.
+    --- `key` without the compiler: the digest of the kinds and sources of the module's import graph alone. A
+    --- sandboxed test's key holds this in place of `key` ([`internal.build.declared_key`]), because that key holds
+    --- what the compiler made of the graph by the bytes the compiler produced.
     mut graph_key?: string
-    --- The compiled Lua of a module [`internal.build.importer.compile`] made this
-    --- run, or copied from another checkout's compile; none for a compile
-    --- that stood in the cache, whose Lua it does not read back.
+    --- The compiled Lua of a module that [`internal.build.importer.compile`] compiled in this run or copied from
+    --- another checkout's compile. Nil for a compile that was already in the cache, whose Lua is not read back.
     mut lua?: string
-    --- Its source's stub ([`internal.build.syntax_stub`]), which cosmic's own build holds
-    --- to the source's type, and whether it is declaration-only; none for
-    --- a source with no top-level `return`, which has none.
+    --- The source's stub ([`internal.build.syntax_stub`]), which cosmic's own build holds to the source's type, and
+    --- whether it is declaration-only. Nil for a source with no top-level `return`, which has no stub.
     mut stub?: SyntaxStub.Made
   end
 end

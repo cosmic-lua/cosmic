@@ -1,6 +1,6 @@
---- How the identities of the code hash the modules of their walks ([`internal.build.code_walk`]): by name and code text
---- ([`internal.build.code_text`]), so that a comment or layout moves no key. A module apart from internal.build.code_walk, which a test's
---- worker loads with no native module.
+--- Hashes the modules of a code walk ([`internal.build.code_walk`]) by name and code text
+--- ([`internal.build.code_text`]), so a comment or layout change moves no key. This module is separate from
+--- internal.build.code_walk, because a test's worker loads internal.build.code_walk with no native module.
 
 local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
@@ -8,65 +8,70 @@ local Store = require("cosmic.store")
 local type Failure = require("cosmic.failure")
 local type Sqlite = require("cosmic.sqlite")
 
---- The modules an identity names ([`code_hash.identity`]) and what says their code.
+--- The modules for [`code_hash.identity`] and how to hash their code.
 local record Named
   --- The modules, by name.
   names: {string}
-  --- The hash of a module's code text ([`code_hash.text_hash`], [`code_hash.of`]); nil and "" for one with no source,
-  --- and nil and why for one the identity may not leave out (a module a binary holds without its source).
+  --- Returns the hash of a module's code text ([`code_hash.text_hash`], [`code_hash.of`]). Returns nil and "" for a
+  --- module with no source, or nil and an error message for a module the identity may not leave out (a module a
+  --- binary holds without its source).
   hash: function(name: string): string?, string
   --- What the identity holds before the modules (the analyzer's runtime basis) and after them (the core's image), if
   --- anything.
   head?: string
   tail?: string
-  --- Whether a module with no source names the binary whole ([`code_hash.whole`]) rather than being left out.
+  --- If true, one module with no source makes the identity that of the whole binary ([`code_hash.whole`]). Otherwise
+  --- that module is left out.
   whole?: boolean
 end
 
 local record code_hash
-  --- Where an identity reads the code it names, as [`Store.source`] and [`Store.requires`] read the running binary's:
-  --- a module's source, a declaration's ahead of a module's of the same name, nil and "" for a name with none, nil and
-  --- why for one the identity may not leave out (a module held without its source); and what a module requires.
+  --- Reads module sources and dependencies for an identity, as [`Store.source`] and [`Store.requires`] read the
+  --- running binary's. `source` returns a module's source, preferring a declaration over a module of the same name.
+  --- It returns nil and "" for a name with no source, or nil and an error message for a module the identity may not
+  --- leave out (a module held without its source). `requires` returns the modules a module requires.
   record Reader
     source: function(name: string): string?, string
     requires: function(name: string): ({string}) | (nil, Failure)
   end
 
-  --- The code the running binary carries, read through `source` and `withheld` ([`Store.source`] and
-  --- [`Store.withheld`], which a caller names, so that it declares the text it reads, internal/build/reads/) and
-  --- [`Store.requires`].
+  --- Returns a reader for the code the running binary carries, using `source` and `withheld` ([`Store.source`] and
+  --- [`Store.withheld`]) along with [`Store.requires`]. The caller passes `source` and `withheld` so it declares the
+  --- text it reads (internal/build/reads/).
   carried: function(source: function(name: string): (string) | (nil, Failure),
                     withheld: function(name: string): (string | false) | (nil, Failure)): Reader
 
-  --- The code the working database `db` stages: a module's requires among the planned modules (every input but a
-  --- declaration), as the binary a build writes from it records them, but read from its tokens ([`internal.build.code_text`]'s
-  --- `requires`) and not from the rows of a parse, so that a tree not yet parsed says the same of itself as a parsed one;
-  --- and its source as the binary carries it: the tree's text, or, for a template or a C header, the Teal the build
-  --- made from it (`derived`). Of two files of one import path, which a build refuses, it reads the first by name.
-  --- A reader is for one state of the database: it finds the files once.
+  --- Returns a reader for the code staged in the working database `db`. A module's requires cover the planned modules
+  --- (every input except a declaration), matching what a built binary records, but read from its tokens
+  --- ([`internal.build.code_text`]'s `requires`) rather than parse rows so an unparsed tree matches a parsed one. A
+  --- module's source matches what the binary carries: the tree's text, or, for a template or a C header, the Teal the
+  --- build made from it (`derived`). If two files share one import path (which a build refuses), the reader uses the
+  --- first by name. A reader is for one state of the database: it finds the files once.
   staged: function(db: Sqlite.Handle): Reader
 
-  --- What names the lexer this process runs, which the rows `lexed_code` keeps are of: the image hash of the
-  --- running tool and its internal.build.code_text ([`code_hash.lexer_key`]). Nil in a boot, which keeps none. A field, so that
-  --- a test can name a lexer of its own.
+  --- Returns the key for the lexer this process runs, which the rows in `lexed_code` belong to: the image hash of the
+  --- running tool and its internal.build.code_text ([`code_hash.lexer_key`]). Returns nil in a boot, which keeps no
+  --- rows. Exposed as a field so a test can name a lexer of its own.
   mut lexed_by: function(): string?
 
-  --- The identity of the code of `named.names`: a hash of `named.head`, then a line of each module's name and
-  --- the hash of its code text, in the order of the names, then `named.tail`, so an edit to a comment or to layout moves
-  --- none. A module with no source (a native module) is left out, or where `named.whole` is set names the
-  --- binary whole ([`code_hash.whole`]). Nil and why where `named.hash` refuses a module.
+  --- Returns the code identity of `named.names`: a hash of `named.head`, each module's name and code-text hash on its
+  --- own line sorted by name, and `named.tail`. Editing a comment or layout does not change the identity. A module
+  --- with no source (a native module) is omitted. If `named.whole` is set, such a module instead makes the result the
+  --- whole binary's identity ([`code_hash.whole`]). Returns nil and an error message if `named.hash` refuses a
+  --- module.
   identity: function(named: Named): string?, string
 
-  --- The identity of a binary that carries no source to name its code by: `binary` and its boot hash, which is
-  --- every such binary's own, or `binary ` alone in a boot, which has none.
+  --- Returns the identity of a binary that carries no source: `binary` and its unique boot hash, or `binary ` alone
+  --- during a boot, which has no boot hash.
   whole: function(): string
 
-  --- The hash of `source`'s code text ([`internal.build.code_text`]), as a module at `path`: what [`code_hash.identity`] names a
-  --- module by, and what [`internal.build.identity`] keeps in `lexed_code` for each.
+  --- Returns the hash of `source`'s code text ([`internal.build.code_text`]) as a module at `path`.
+  --- [`code_hash.identity`] identifies each module by this hash, and [`internal.build.identity`] stores it in
+  --- `lexed_code`.
   text_hash: function(source: string, path: string): string
 
-  --- A `hash` for [`code_hash.identity`] that reads each module through `source`: the [`code_hash.text_hash`] of the
-  --- text it returns, and nil and its reason where it returns none.
+  --- Returns a `hash` function for [`code_hash.identity`] that reads each module through `source`. It returns the
+  --- [`code_hash.text_hash`] of the text `source` returns, or nil and the error message if `source` returns nil.
   of: function(source: function(name: string): string?, string): (function(name: string): string?, string)
 end
 
@@ -85,16 +90,17 @@ function code_hash.carried(source: function(name: string): (string) | (nil, Fail
   }
 end
 
---- A module the working database stages: its file, and what it requires, a line each, where `lexed_code` keeps it.
+--- A module staged in the working database: its file and its required modules, one per line, when `lexed_code` stores
+--- them.
 local record Staged
   file: string
   requires: string?
 end
 
 function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
-  -- A walk asks of each module it reaches: one query names every module's file, where a query a module by its path
-  -- would read `inputs` as many times. An edge to a declaration is none: the binary's `imports` holds an edge between
-  -- planned modules alone.
+  -- A walk queries each module it reaches. Fetching every module's file in one query avoids reading `inputs` once per
+  -- module by path. Edges to declarations are omitted: the binary's `imports` only holds edges between planned
+  -- modules.
   local modules: mut {string: Staged} = {}
   local declarations: mut {string: string} = {}
   local listed = false
@@ -167,12 +173,14 @@ function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
   }
 end
 
--- The lexer is the seed's (lang/lexer.tl is in internal/build/seed.txt), which the image hash covers, and internal.build.code_text, which
--- is not: the key is both, the image hash and the hash of the running tool's own internal.build.code_text bytecode. A rebuild
--- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
--- the tool, threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
---- The key of a lexer ([`code_hash.lexed_by`]) of the tool's image hash and its internal.build.code_text bytecode: nil where
---- either is missing, since a key without it would stand for any lexer, and no cached code hash is then taken.
+-- The lexer combines the seed's lexer (lang/lexer.tl in internal/build/seed.txt, covered by the image hash) and
+-- internal.build.code_text (which is not). The key pairs the image hash with the hash of the running tool's own
+-- internal.build.code_text bytecode. A rebuild that changes neither lexes the same way, so its cached code hashes
+-- remain valid. Using the boot hash, which changes with every module of the tool, would discard those hashes on each
+-- rebuild and re-lex the compiler's three hundred modules.
+--- Returns the lexer key ([`code_hash.lexed_by`]) from the tool's `image` hash and internal.build.code_text bytecode
+--- (`code_text`). Returns nil if either is missing, because an incomplete key would match any lexer; no cached code
+--- hash is used.
 function code_hash.lexer_key(image?: string, code_text?: string): string?
   if image == nil or code_text == nil then return nil end
   return image .. " " .. Hash.hex_sha256(code_text)
@@ -192,7 +200,7 @@ function code_hash.whole(): string
 end
 
 function code_hash.text_hash(source: string, path: string): string
-  -- Required here: a run whose identities its binary's stamps hold loads no lexer.
+  -- Required here: a run whose identities are already in its binary's stamps loads no lexer.
   return Hash.hex_sha256(require("internal.build.code_text").of(source, path))
 end
 

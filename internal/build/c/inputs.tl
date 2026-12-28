@@ -1,40 +1,47 @@
---- What a compile of one C file reads, as a key: the file, every header it could include and the command that compiles
---- it ([`internal.build.c`] keeps what it made of a compile's syntax tree under it, so a file whose inputs have not changed is
---- not compiled again).
+--- Builds a key for the inputs a compile of one C file reads: the file, every header it could include, and the
+--- compile command. [`internal.build.c`] stores its syntax-tree results under this key so a file whose inputs have
+--- not changed is not compiled again.
 ---
---- The tree clang prints is a function of the translation unit the preprocessor makes and the target, and that of the
---- text of the file, the text of each header it includes and the command's defines. The key holds the file and every
---- header the file could include, along any branch of a conditional: the headers of `dirs` and the file's own directory
---- are found as the compiler finds them (a quoted name beside the including file first, then each directory in order),
---- by the text of each `#include`, and each is held by the hash of its bytes and the path it was found at, so a header
---- added ahead of another in the search order changes the key. A path under the tree's root is named from the root. A header found nowhere is the compiler's own, by the pinned
---- zig's install, which the key's caller names, and is held by its name.
+--- The tree clang prints depends on the target and the preprocessed translation unit, which in turn depends on the
+--- file's text, each included header's text, and the command's defines. The key covers the file and every header it
+--- could include along any conditional branch. Headers in `dirs` and the file's own directory are resolved from the
+--- text of each `#include` just as the compiler resolves them: a quoted name beside the including file first, then
+--- each directory in order. Each found header is recorded by its byte hash and resolved path, so adding a header
+--- earlier in the search order changes the key. Paths under the tree's root are named relative to the root. A header
+--- found nowhere is the compiler's own, covered by the pinned zig install that the caller names, and is recorded by
+--- its name.
 ---
---- An include through a macro names every string the macro is defined as anywhere in the headers read and in the command
---- (a macro defined nowhere there names none: only the compiler's own macros come from elsewhere, and none of them is
---- included). A `__has_include` of a name is held by where the name is found.
+--- An include through a macro resolves to every string the macro is defined as anywhere in the headers read or in the
+--- command. A macro defined nowhere in them resolves to no header: only the compiler's own macros come from
+--- elsewhere, and none of them is included. A `__has_include` of a name is keyed by where the name is found.
 ---
---- The key is nil, so that the file is compiled, where its includes cannot be read from text: a macro that is defined
---- as more than a string or another macro and is included, `include_next`, `import`, a `__has_include` that is not of a
---- literal name, a digraph or a trigraph, a comment between the `#` and the directive, a header that cannot be read, or
---- the date and time macros.
+--- The key is nil, so that the file is compiled, when its includes cannot be read from text:
+---
+--- - an included macro defined as more than a string or another macro
+--- - `include_next` or `import`
+--- - a `__has_include` that is not of a literal name
+--- - a digraph or a trigraph
+--- - a comment between the `#` and the directive
+--- - a header that cannot be read
+--- - the date and time macros
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local String = require("cosmic.string")
 
 local record inputs
-  --- What a run keeps of each header it has read: shared by the keys of one run, which have the same `dirs`.
+  --- Information a run keeps for each header it has read. Shared by the keys of one run, which have the same `dirs`.
   record Reader
-    --- The root of the tree, which a key leaves out of the paths under it, so checkouts at other paths make one key.
+    --- The root of the tree. Keys omit this prefix from paths under it so checkouts at different paths produce the
+    --- same key.
     root: string
     dirs: {string}
-    --- What the command defines, as [`Header.defines`] lists a header's.
+    --- Macros defined by the command, in the same form as [`Header.defines`].
     defined: {inputs.Define}
     held: mut {string: Header}
   end
 
-  --- A macro defined as `text` of a `kind`: a string or a name between `"` or `<>`, another macro (`alias`), or anything
-  --- else (`other`), which a file that includes through the macro cannot be keyed for.
+  --- A macro defined as `text` with a `kind`: a string or name between `"` or `<>`, another macro (`alias`), or
+  --- anything else (`other`). A file that includes through an `other` macro cannot be keyed.
   record Define
     name: string
     kind: string
@@ -55,7 +62,7 @@ local record inputs
     unreadable: boolean
   end
 
-  --- A string a macro can be, with whether it was written `"` or `<>`.
+  --- A string a macro can expand to, and whether it was written with `"` or `<>`.
   record Target
     quoted: boolean
     text: string
@@ -67,17 +74,18 @@ local record inputs
     macro: string
   end
 
-  --- A reader of the headers of the tree at `root` searched through `dirs` (absolute paths), for the compiler `command`. Given `beside`, a reader of
-  --- the same `dirs` for another command, the two share what each reads: what a header says is its text's and the
-  --- directories', whatever the command defines.
+  --- Returns a reader for headers in the tree at `root`, searched through `dirs` (absolute paths), for the compiler
+  --- `command`. If `beside` is given (a reader for the same `dirs` and another command), the two readers share their
+  --- cached headers, because a header's parsed result depends only on its text and `dirs`, regardless of what the
+  --- command defines.
   reader: function(root: string, dirs: {string}, command: {string}, beside?: inputs.Reader): inputs.Reader
-  --- The key for compiling `file` (an absolute path) with `command` under `install`, the zig the compiler runs from, and
-  --- the files the compile could read or that a probe (`__has_include`) finds, `file` among them, each by its path from
-  --- the reader's root; nil and no files where that cannot be known.
+  --- Returns the key for compiling `file` (an absolute path) with `command` under `install` (the zig the compiler
+  --- runs from), and the files the compile can read or that a `__has_include` probe finds. The list includes `file`,
+  --- each by its path from the reader's root. Returns nil and an empty list if those files cannot be known.
   key: function(reader: inputs.Reader, file: string, command: {string}, install: string): string?, {string}
 end
 
---- How a macro's text is defined, as a [`Define`] says.
+--- Parses a macro's `name` and `text` into a [`Define`].
 local function definition(name: string, text: string): inputs.Define
   local trimmed = text:gsub("^%s+", "")
   local quoted = trimmed:match('^"([^"]*)"%s*$') or trimmed:match('^"([^"]*)"%s*//') or trimmed:match('^"([^"]*)"%s*/%*')
@@ -111,28 +119,30 @@ function inputs.reader(root: string, dirs: {string}, command: {string}, beside?:
   return { root = root, dirs = dirs, defined = defined, held = if beside ~= nil then beside.held else {} end }
 end
 
---- Text that makes a file's includes unreadable from its text, apart from the directives [`header_of`] reads.
+--- Returns true if `text` contains constructs that make a file's includes unreadable from text, apart from the
+--- directives [`header_of`] reads.
 local function opaque(text: string): boolean
   return text:find("%:", 1, true) ~= nil or (text:find("??", 1, true) ~= nil and text:find("%?%?[=/'()!<>%-]") ~= nil) or
     text:find("__DATE__", 1, true) ~= nil or text:find("__TIME__", 1, true) ~= nil or
     text:find("__TIMESTAMP__", 1, true) ~= nil
 end
 
---- `path` as a key names it: `./` and its path under the reader's root, or as it is where it is outside it.
+--- Returns `path` formatted for a key: `./` followed by its path under the reader's root, or `path` unchanged if it
+--- is outside the root.
 local function keyed(reader: inputs.Reader, path: string): string
   if String.starts_with(path, reader.root .. "/") then return "." .. path:sub(#reader.root + 1) end
   return path
 end
 
---- Whether the file or directory `path` is there.
+--- Returns true if the file or directory at `path` exists.
 local function present(path: string): boolean
   local there_status, _ = Fs.status(path)
   local there = there_status ~= nil and there_status.exists
   return there == true
 end
 
---- The path `name` names for an include of the file at `from`, as the compiler finds it: `quoted` names are looked for
---- beside the includer first. Nil where no directory holds it.
+--- Returns the path that `name` resolves to when included from `from`, matching the compiler's search order. If
+--- `quoted` is true, searches beside `from` first. Returns nil if no directory contains it.
 local function resolved(reader: inputs.Reader, from: string, name: string, quoted: boolean): string?
   if name:sub(1, 1) == "/" then
     if present(name) then
@@ -155,15 +165,16 @@ local function resolved(reader: inputs.Reader, from: string, name: string, quote
   return nil
 end
 
---- Whether the `#` at `at` of `text` is in a line that is a `//` comment, and so is no directive. A line with a `*/` ahead
---- of the `#` is not taken for one: it can end a block comment, with a directive after it. A lone carriage return ends a line, as it does for clang.
+--- Returns true if the `#` at `at` in `text` is in a `//` comment line and therefore is not a directive. A line with
+--- `*/` before the `#` is not treated as a `//` comment, because it can end a block comment with a directive after
+--- it. A lone carriage return ends a line, as in clang.
 local function commented(text: string, at: integer): boolean
   local start = at
   while start > 1 and text:find("^[\r\n]", start - 1) == nil do start = start - 1 end
   return text:find("^[ \t]*//", start) ~= nil and text:sub(start, at):find("*/", 1, true) == nil
 end
 
---- How many times `text` holds `word` as written.
+--- Returns how many times `text` contains `word` as written.
 local function count_of(text: string, word: string): integer
   local n, from = 0, 1
   while true do
@@ -176,12 +187,12 @@ local function count_of(text: string, word: string): integer
   end
 end
 
---- A header whose includes are not read.
+--- Returns a header marked as having unreadable includes.
 local function unreadable_header(): inputs.Header
   return { hash = "", found = {}, system = {}, macros = {}, defines = {}, probes = {}, unreadable = true }
 end
 
---- What the header at `path` says, made afresh.
+--- Reads and parses the header at `path` without using the cache.
 local function read_header(reader: inputs.Reader, path: string): inputs.Header
   local text, _ = Fs.read(path)
   if text == nil or opaque(text) then
@@ -197,8 +208,8 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
   if text:find("\\\n", 1, true) ~= nil or text:find("\\\r", 1, true) ~= nil then
     joined = text:gsub("\\\r?\n", "")
   end
-  -- Each `#` of the text, but one of a `//` line: a directive, or a word of a comment or a string, which can only add to
-  -- what is read, or leave the file with no key.
+  -- Scan each `#` except on `//` lines: either a directive, or text in a comment or string (which can only add to
+  -- what is read or leave the file with no key).
   local from = 1
   while true do
     local hash = joined:find("#", from, true)
@@ -208,7 +219,7 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
     from = hash + 1
     local word, after = joined:match("^[ \t]*([%a_]*)()", from)
     if commented(joined, hash) then
-      -- What a comment says of an include or a define is no input of the compile.
+      -- An include or define inside a comment is not an input to the compile.
     elseif word == "" then
       if joined:find("^[ \t]*/[/*]", from) ~= nil then
         return unreadable_header()
@@ -227,7 +238,8 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
       elseif first == "<" then
         name = line:match("^<([^>]*)>")
       else
-        -- An include through a macro: the macro's name, or nothing where the line is not one (a word of a comment).
+        -- An include through a macro: record the macro's name, or nothing if the line is not a macro include (such as
+        -- text in a comment).
         through = true
         local macro = line:match("^([%a_][%w_]*)")
         if macro ~= nil then
@@ -260,8 +272,8 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
     end
   end
   if joined:find("__has_include", 1, true) ~= nil then
-    -- Where `__has_include` is asked of a literal name, directly or through a macro that wraps it, the names; any other use
-    -- is not read. Asking whether the compiler has it at all is the pinned compiler's to say.
+    -- Record literal names passed to `__has_include`, directly or through a wrapper macro; any other use is not read.
+    -- Checking whether the compiler supports `__has_include` at all is fixed by the pinned compiler.
     local wrappers: mut {string: boolean} = { __has_include = true }
     local wrapper_defines = 0
     for wrapper in joined:gmatch("#%s*define%s+([%a_][%w_]*)%s*%(%s*[%a_][%w_]*%s*%)%s*__has_include%s*%(%s*[%a_][%w_]*%s*%)") do
@@ -292,7 +304,7 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
     probes = probes, unreadable = false }
 end
 
---- What the header at `path` says, read once.
+--- Returns the parsed header at `path`, reading it once and caching the result.
 local function header_of(reader: inputs.Reader, path: string): inputs.Header
   local kept = reader.held[path]
   if kept ~= nil then
@@ -303,8 +315,9 @@ local function header_of(reader: inputs.Reader, path: string): inputs.Header
   return header
 end
 
---- The strings the macro `name` can be, as the strings it is defined as in `defines` with whether each was written `"`,
---- following the macros it is defined as; nil where one definition is neither, or the chain is long.
+--- Returns the target strings that macro `name` can expand to in `defines`, recording whether each was written with
+--- `"` and following alias macros. Returns nil if any definition is neither a string nor an alias, or if the alias
+--- chain is too long.
 local function targets_of(defines: {string: {inputs.Define}}, name: string, depth: integer): {inputs.Target}?
   if depth > 8 then
     return nil
@@ -328,7 +341,8 @@ local function targets_of(defines: {string: {inputs.Define}}, name: string, dept
   return out
 end
 
---- `path` with each directory a `..` climbs out of taken out: an included name can climb (`../../internal.h`).
+--- Returns `path` with each directory that a `..` climbs out of removed. An included name can climb
+--- (`../../internal.h`).
 local function climbed(path: string): string
   while true do
     local shorter, count = path:gsub("/[^/]+/%.%./", "/", 1)
@@ -396,7 +410,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
         end
       end
     end
-    -- Each macro included through names what the headers read define it as so far; a definition read later is found in
+    -- Each macro include resolves to what the headers read so far define it as. Any definition read later is found in
     -- the next round.
     local grew = false
     local marks: mut {string} = {}
@@ -419,7 +433,8 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       end
       marks[#marks + 1] = mark
     end
-    -- What a header found now defines can change what a macro names, so the marks are those of a round that found none.
+    -- A newly found header can define macros that change what earlier macros expand to, so record marks only from a
+    -- round that finds no new headers.
     if not grew then
       for _, mark in ipairs(marks) do
         entries[#entries + 1] = mark

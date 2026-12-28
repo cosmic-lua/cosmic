@@ -1,21 +1,21 @@
---- What the working database holds that a build is made from, as one digest: the part of the key of a last good run
---- ([`internal.build.run_stamp`]) that a write takes while its transaction is open ([`internal.build.writer`]'s
---- `write_result`). Taken after it, the rows could be those another run staged since.
+--- Digests the working-database rows that a build depends on. This digest is the part of the last-good-run key
+--- ([`internal.build.run_stamp`]) that [`internal.build.writer`]'s `write_result` computes while its transaction is
+--- open. If taken after the transaction ends, the rows could include changes staged by another run.
 
 local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
 local Stamp = require("internal.build.stamp")
 
 local record run_inputs
-  --- The digest of the rows of `db` that a stage, a boot or a refresh wrote and a build reads, and of the `derived`
-  --- and the `plan` a build leaves. Nil where `db` cannot say.
+  --- Returns the digest of the rows in `db` that a stage, boot, or refresh wrote and a build reads, along with the
+  --- `derived` and `plan` rows a build leaves. Returns nil if `db` cannot be read.
   digest: function(db: Database): string?
 end
 
---- Each row by path or name and digest. The `inputs` a build reads are a view of `files` and `derived`, whose rows stand
---- for its own: to read it works out the kind of every file. The `meta` of `db` is left out: the identities a write
---- keeps there are the running binary's, which the key holds as the binary carries them, and a build writes them after
---- the stage.
+--- Hashes each row by path or name and digest. The `inputs` that a build reads are a view of `files` and `derived`,
+--- so the rows of those two are hashed instead: reading `inputs` would compute the kind of every file. The `meta`
+--- table of `db` is omitted, because the identities a write stores there are the running binary's: the key already
+--- holds them as the binary carries them, and a build writes them only after the stage.
 local inputs_sql <const> = "SELECT lower(hex(sha256(" ..
   Stamp.joined("path || ' ' || sha256", "files", "path") .. " || char(10) || " ..
   Stamp.joined("path || ' ' || kind || ' ' || sha256", "linked", "path") .. " || char(10) || " ..

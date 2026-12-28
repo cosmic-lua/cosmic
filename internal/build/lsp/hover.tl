@@ -1,16 +1,12 @@
---- What `cosmic lsp` ([`internal.build.lsp.session`]) shows of the symbol under the
---- cursor: its docs, from the binary's own and the project's last build,
---- as `cosmic docs` finds them. A name whose first part is a local bound
---- to a `require` is looked up in the module required: [`Fs.read`], with
---- `local Fs = require("cosmic.fs")`, is [`cosmic.fs.read`].
+--- Hover support for `cosmic lsp` ([`internal.build.lsp.session`]). Shows docs for the symbol under the cursor from
+--- the binary's own docs and the project's last build, as `cosmic docs` finds them. If the first part of a name is a
+--- local bound to `require`, lookup resolves it in that module: with `local Fs = require("cosmic.fs")`, [`Fs.read`]
+--- resolves to [`cosmic.fs.read`].
 ---
---- The project's build is the one the stage found ([`source.View`]'s
---- `where`), so a hover looks at none of the project's own paths. A
---- build writes its projection, `cosmic.db`, anew and puts it in place
---- of the old by a rename ([`internal.build.writer`]), and a handle on the old
---- would read it forever: each time the docs are read, the device and
---- inode of the file the projection's path names are compared with
---- those of the one read, and the docs are opened again when they part.
+--- The project's build comes from the stage ([`source.View`]'s `where`), so hover does not inspect the project's own
+--- paths. A build writes a new projection, `cosmic.db`, and renames it into place ([`internal.build.writer`]), so an
+--- open handle on the old file would keep reading it forever. On each docs read, the device and inode at the
+--- projection path are compared with those of the opened file; if they differ, the docs are reopened.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -24,38 +20,35 @@ local protocol = require("internal.build.lsp.protocol")
 local source = require("internal.build.lsp.source")
 
 local record hover
-  --- The docs one session reads.
+  --- The docs state for one session.
   record Docs
     root: string
-    --- The databases docs are read from: [`Store.databases()`] when nil.
+    --- The databases to read docs from; defaults to [`Store.databases()`].
     store: {Sqlite.Handle}?
-    --- Where complaints go, without their newline.
+    --- Called with each error message, without a trailing newline.
     err: function(line: string)
-    --- The tree's view of the working database, whose stage found what
-    --- the root is.
+    --- The tree's view of the working database, whose stage found what the root is.
     tree: source.View
-    --- The docs databases, once read, and the device and inode of the
-    --- projection among them ("" where there was none).
+    --- The docs databases once opened, and the device and inode of the projection among them ("" if there is none).
     mut sources: docs.Sources?
     mut projection: string
     mut view: Doc.View?
-    --- Why the docs could not be read, once they were tried.
+    --- The error message from reading the docs, if a read attempt failed.
     mut view_trouble: string?
   end
 end
 
 local type Docs = hover.Docs
 
---- The docs of the tree `tree` holds, at `root`, read from `store` when
---- given.
+--- Returns the docs state for `tree` at `root`, reading from `store` when given.
 function hover.new(root: string, tree: source.View, store: {Sqlite.Handle}?,
                    err: function(line: string)): Docs
   return { root = root, store = store, err = err, tree = tree, sources = nil, projection = "",
     view = nil, view_trouble = nil }
 end
 
---- The device and inode of the projection of the build the stage found, and of the rows kept beside it where there
---- are any, or "" where there is no projection.
+--- Returns the device and inode of the build projection found by the stage, plus those of the rows kept beside it if
+--- present, or "" if there is no projection.
 local function projection_of(d: Docs): string
   local where = d.tree.where
   if where == nil then return "" end
@@ -69,7 +62,7 @@ local function projection_of(d: Docs): string
     (if left == nil then "" else ":" .. tostring(left.dev) .. ":" .. tostring(left.ino) end)
 end
 
---- Lets go of the databases the docs opened, and of the view of them.
+--- Closes the opened docs databases and clears the cached view.
 local function closed(d: Docs)
   local sources = d.sources
   if sources ~= nil then
@@ -80,8 +73,8 @@ local function closed(d: Docs)
   d.sources, d.view, d.view_trouble = nil, nil, nil
 end
 
---- The docs databases, opened again where the path of one of them names
---- another file than the one they read: a build wrote it again.
+--- Returns the docs databases. Reopens them if a projection path now refers to a different file because a build
+--- rewrote it.
 function hover.sources(d: Docs): docs.Sources
   local sources = d.sources
   local projection = projection_of(d)
@@ -99,17 +92,18 @@ function hover.sources(d: Docs): docs.Sources
   return sources
 end
 
---- Which version of its database `handle`, one of the handles [`hover.sources`] returns, reads: SQLite's `data_version`, which
---- moves when another connection commits to the file (a build writing it in place) and stays while it does not. A
---- write through `handle` itself moves nothing, and the docs never write through theirs. Cheap to ask (it reads the header
---- of the file), so a key can hold it for every check. "" where it cannot be read.
+--- Returns SQLite's `data_version` for `handle` (a handle from [`hover.sources`]), or "" if it cannot be read.
+--- `data_version` changes when another connection commits to the file (such as a build writing it in place) and stays
+--- unchanged otherwise. Writes through `handle` itself do not change it, and docs never write through their handles.
+--- Reading it only checks the file header, so a key can include it on every check.
 function hover.version(handle: Sqlite.Handle): string
   local row, _ = handle:one("PRAGMA data_version")
   if row == nil then return "" end
   return tostring(row:integer(1))
 end
 
---- The docs view, read once of the databases [`hover.sources`] returns, or nil where they could not be read (said once).
+--- Returns the docs view loaded once from the databases that [`hover.sources`] returns, or nil if they cannot be read
+--- (reporting the error once).
 function hover.view(d: Docs): Doc.View?
   local sources = hover.sources(d)
   if d.view ~= nil or d.view_trouble ~= nil then return d.view end
@@ -120,8 +114,8 @@ function hover.view(d: Docs): Doc.View?
   return view
 end
 
---- The dotted name under byte `x` of `line`, up to the end of the word
---- the cursor is in: [`Fs.read`] with the cursor anywhere in `Fs`'s `read`.
+--- Returns the dotted name under byte `x` of `line`, up to the end of the word the cursor is in: for example,
+--- [`Fs.read`] when the cursor is anywhere in its `read`.
 local function name_at(line: string, x: integer): string?
   local first = x
   while first > 1 do
@@ -138,8 +132,8 @@ local function name_at(line: string, x: integer): string?
   return name
 end
 
---- `name` with its first part read as the module a `require` in `text`
---- bound to it: [`Fs.read`] as [`cosmic.fs.read`]. Nil when no `require` did.
+--- Returns `name` with its leading identifier replaced by the module bound to it by a `require` in `text` (for
+--- example, [`Fs.read`] becomes [`cosmic.fs.read`]). Returns nil if no `require` binds it.
 local function resolved(text: string, name: string): string?
   local head, rest = name:match("^([%a_][%w_]*)(.*)$")
   if head == nil or rest == nil then return nil end
@@ -149,8 +143,8 @@ local function resolved(text: string, name: string): string?
   return nil
 end
 
---- The hover of `text` at `where`, its character counted in
---- `encoding`'s units, or nil when nothing is documented there.
+--- Returns the hover for `text` at `where` (with the character offset in `encoding` units), or nil if nothing is
+--- documented there.
 function hover.at(d: Docs, text: string, where: protocol.Position, encoding: string): protocol.Hover?
   local line = lines.lines_of(text).texts[where.line + 1] or ""
   local name = name_at(line, lines.byte_of(line, where.character, encoding))
@@ -164,7 +158,7 @@ function hover.at(d: Docs, text: string, where: protocol.Position, encoding: str
   for _, query in ipairs(queries) do
     local found, _ = Doc.exact(view, query)
     local entry: Doc.Entry? = nil
-    -- A worked example ([`Search.named`]) is no declaration of the name.
+    -- A worked example ([`Search.named`]) is not a declaration of the name.
     if found ~= nil and found[1] ~= nil and assert(found[1]).kind ~= "example" then
       entry = found[1]
     end
@@ -182,8 +176,7 @@ function hover.at(d: Docs, text: string, where: protocol.Position, encoding: str
   return nil
 end
 
---- Lets go of the databases the docs opened, which are opened again when
---- next read.
+--- Closes the opened docs databases. They are reopened on the next read.
 function hover.close(d: Docs)
   closed(d)
 end

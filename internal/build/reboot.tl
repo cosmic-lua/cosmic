@@ -1,32 +1,24 @@
---- A stale tool, rebuilt from the tree it is stale against and re-entered.
+--- Rebuilds a stale tool from the tree it is stale against and re-enters it.
 ---
---- Cosmic builds itself, so the tool is also an artifact of the tree. When
---- only Teal differs, the tool projects a new database, combines it with
---- the exact retained portable prefix, atomically replaces the same
---- logical artifact, and re-enters the original argv once. When the
---- rebuilt tool's writer is not the code that wrote its database, that
---- tool writes the database again itself and re-enters once more, so a
---- rebuild lands on the bytes a boot writes. When a core input differs,
---- only zig can rebuild it: the tool runs `bin/zig build boot`
---- ([`reboot.boot_command`] says with what) and
---- re-enters the original argv on the tool that boot wrote, unless
---- `COSMIC_AUTO_BOOT=0` says to refuse instead ([`reboot.auto_boot`]).
---- A Teal rebuild whose compile fails after the compiler's own modules,
---- or the checker and the rules it holds a tree to, moved is taken for a
---- core change too: the stale tool's compiler cannot be trusted to
---- compile what the tree's now means
---- ([`reboot.rebuild_failed`]).
+--- Cosmic builds itself, so the tool is also an artifact of the tree. When only Teal differs, the tool projects a new
+--- database, combines it with the exact retained portable prefix, atomically replaces the same logical artifact, and
+--- re-enters the original argv once. When the rebuilt tool's writer is not the code that wrote its database, that
+--- tool writes the database again itself and re-enters once more, so a rebuild lands on the bytes a boot writes.
 ---
---- A boot the tool starts for one of those reasons is of the cores it
---- carries. One command asks for more: `cosmic build` of a portable
---- program, on a tool of the host's core alone, boots every core and
---- re-enters ([`reboot.every_core_into`]).
+--- When a core input differs, only zig can rebuild it. Unless `COSMIC_AUTO_BOOT=0` refuses auto-boot
+--- ([`reboot.auto_boot`]), the tool runs `bin/zig build boot` (with arguments from [`reboot.boot_command`]) and
+--- re-enters the original argv on the tool that boot wrote. A Teal rebuild whose compile fails after the compiler's
+--- own modules, or the checker and its rules, changed is also treated as a core change, because the stale tool's
+--- compiler cannot be trusted to compile what the tree now means ([`reboot.rebuild_failed`]).
 ---
---- One rule for the working database's handle: a function here that is
---- handed it and stops the command -- `into` on every path,
---- [`reboot.guard`] whenever it returns an exit code -- closes it first;
---- only [`reboot.guard`]'s nil, "go on", hands it back open. A function
---- handed none, [`reboot.boot_into`], needs it closed already.
+--- A boot started for any of those reasons builds the cores the running tool carries. One command asks for more:
+--- `cosmic build` of a portable program on a tool carrying only the host's core boots every core and re-enters
+--- ([`reboot.every_core_into`]).
+---
+--- Rule for the working database handle: any function here that takes the handle and stops the command closes it
+--- first. This applies to `into` on every path and to [`reboot.guard`] whenever it returns an exit code. Only
+--- [`reboot.guard`] returning nil ("go on") leaves the handle open. [`reboot.boot_into`] takes no handle and requires
+--- the database to be closed already.
 
 local build_paths = require("internal.build.paths")
 local Child = require("cosmic.child")
@@ -71,40 +63,39 @@ local record reboot
   type Seen = fresh_tool.Seen
 end
 
---- Set in the environment of the process a reboot enters, so a tool
---- still stale after one refuses rather than rebooting again: "1" after
---- a rebuild or a boot, "2" after the database is written again by the
---- rebuilt tool's own writer (`unsettled`), and `every_core` after the
---- boot of every core a command asked for ([`reboot.every_core_into`]),
---- which that command asks for once: a rebuild or a boot of a stale tool
---- may come before it in the same run.
+--- Environment variable set in the re-entered process so a tool that is still stale after a reboot refuses instead of
+--- rebooting again. Its value is "1" after a rebuild or a boot, "2" after the rebuilt tool's own writer rewrites the
+--- database (`unsettled`), or `every_core` after booting every core ([`reboot.every_core_into`]). A command asks for
+--- every core once, and a rebuild or boot of a stale tool may come before it in the same run.
 local marker = "COSMIC_REBOOTED"
 
---- Set beside `marker`: the process the reboot entered the tool in, which keeps its number across the exec. A process
---- it starts inherits both, and `marker` holds only in the one it names: a reboot there says nothing of whether the tool
---- a child runs may rebuild, which the tree may have outdated again since (a merge between two commands of one script).
---- A `marker` without it, which a tool from before it set, holds in any process.
+--- Environment variable set beside `marker` to the PID of the process that re-entered the tool, which keeps its PID
+--- across the exec. Child processes inherit both variables, but `marker` applies only in the process named here: a
+--- reboot in the parent does not stop a child's tool from rebuilding, because the tree may have changed again (such
+--- as a merge between two commands in one script). If `marker` is set without this variable, `marker` applies in any
+--- process.
 local marker_process = "COSMIC_REBOOTED_PROCESS"
 
---- What [`reboot.start_check`] names its candidate by, the path it runs: a lean candidate ([`reboot.lean_exit`]) runs
---- the check's snippet as it is, since building itself again there would wait on the lock the rebuild holds.
+--- Environment variable set by [`reboot.start_check`] to the candidate path it runs. A lean candidate
+--- ([`reboot.lean_exit`]) runs the check's snippet as it is, because rebuilding itself there would wait on the lock
+--- the rebuild holds.
 local start_checking = "COSMIC_START_CHECK"
 local every_core <const> = "cores"
 
---- What tells a boot to leave the tests uncompiled ([`internal.build.boot`]).
+--- Environment variable that tells a boot to leave the tests uncompiled ([`internal.build.boot`]).
 local boot_tests <const> = "COSMIC_BOOT_TESTS"
 
---- Whether this process let go of the `marker` it was entered with
---- ([`reboot.release_entry`]).
+--- True if this process released the `marker` it was entered with ([`reboot.release_entry`]).
 local released = false
 
 local meta_of = fresh_tool.meta_of
 local stamped = fresh_tool.stamped
 local unsettled = fresh_tool.unsettled
 
---- Whether the running binary is `unsettled` only for carrying no stamps: its own writer wrote its database and its
---- own compiler compiled it, but the tool that wrote it ran other stamping code ([`internal.build.stamps`]), as a rebuild
---- after an edit to that code leaves it. Its stamps alone are then written again (`restamp`), with its own code.
+--- Returns true if the running binary is `unsettled` only because it carries no stamps. Its own writer wrote its
+--- database and its own compiler compiled it, but the tool that wrote it ran different stamping code
+--- ([`internal.build.stamps`]), such as after an edit to that code. Its stamps alone are then written again
+--- (`restamp`) with its own code.
 local function only_unstamped(seen?: reboot.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
@@ -113,13 +104,10 @@ local function only_unstamped(seen?: reboot.Seen): boolean
     compiled_by == require("internal.build.code_identity").coded()
 end
 
---- The command that renews a tool that carries every core, or, with
---- `host_only`, the host's core alone (a boot without `-Dboot-cores=all`
---- wrote it), run as `zig`: the same kind, so that a boot the tool starts
---- because it is stale never changes what it can do. Every boot was of
---- every core before there was a choice. A command that needs the cores a
---- host-only tool lacks boots every one ([`reboot.every_core_into`]).
---- `zig` is the program that runs zig: a tree's [`bin/zig`].
+--- Returns the command to boot a tool carrying every core, or only the host's core if `host_only` is true (without
+--- `-Dboot-cores=all`), using `zig`. Matching the running tool ensures that a boot started because the tool is stale
+--- never changes what it can do. A command that needs the cores a host-only tool lacks boots every core
+--- ([`reboot.every_core_into`]). `zig` is the program that runs zig: a tree's [`bin/zig`].
 function reboot.boot_command(zig: string, host_only: boolean): {string}
   if host_only then
     return { zig, "build", "boot" }
@@ -127,22 +115,21 @@ function reboot.boot_command(zig: string, host_only: boolean): {string}
   return { zig, "build", "boot", "-Dboot-cores=all" }
 end
 
---- Whether the running tool carries the host's core alone, as a boot
---- without `-Dboot-cores=all` leaves it ([`artifact.host_only`]). A tool
---- with no portable prefix to read says no: it is no host-only boot's.
+--- Returns true if the running tool carries only the host's core, as a boot without `-Dboot-cores=all` produces
+--- ([`artifact.host_only`]). A tool with no portable prefix to read is not a host-only boot, so this returns false.
 local function host_only_tool(): boolean
   local prefix, _ = artifact.trusted_prefix()
   return prefix ~= nil and artifact.host_only(prefix)
 end
 
---- The command that builds the checked core and its tool, run as `zig`, of the cores the running tool carries, as
---- [`reboot.boot_command`] is.
+--- Returns the `zig` command that builds the checked core and its tool for the cores the running tool carries,
+--- matching [`reboot.boot_command`].
 function reboot.sanitized_command(zig: string): {string}
   if host_only_tool() then return { zig, "build", "sanitized" } end
   return { zig, "build", "sanitized", "-Dboot-cores=all" }
 end
 
---- What a tool stale against the core says when it does not boot.
+--- Returns the message a tool stale against the core shows when it does not boot.
 local function core_refusal(): string
   if Wasm.here then
     return "the tool is stale, and only zig, which no page runs, boots another: build this tree on a machine of its own"
@@ -151,16 +138,16 @@ local function core_refusal(): string
     table.concat(reboot.boot_command("bin/zig", host_only_tool()), " ")
 end
 
---- What a stale cosmic that is not the tree's own tool says: it neither
---- rebuilds itself nor boots the tree. bin/cosmic runs the tree's own,
---- booting it first where there is none.
+--- Refusal message for a stale cosmic that is not the tree's own tool: it neither rebuilds itself nor boots the tree.
+--- bin/cosmic runs the tree's own tool, booting it first if none exists.
 local foreign_refusal = "this cosmic is stale against the tree and is not " ..
   "the tree's own tool (in its build directory), so it will not rebuild itself; " ..
   "run bin/cosmic, which runs that tool"
 
---- What the checked suite's sanitized tool says when it is stale or unsettled against the tree: it neither rebuilds
---- itself nor boots, since both write the tree's shared build directory (its projection, and the tool a boot writes)
---- under any `cosmic test` running there, whose workers then start a core other than their launcher's.
+--- Returns the message the checked suite's sanitized tool shows when it is stale or unsettled against the tree. It
+--- neither rebuilds itself nor boots, because both write to the tree's shared build directory (its projection and the
+--- tool a boot writes) under any `cosmic test` running there, which would cause workers to start a different core
+--- than their launcher's.
 -- TODO: once a sanitized tool builds into a directory of its own, let it rebuild itself there.
 local function sanitized_refusal(): string
   return "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
@@ -168,8 +155,8 @@ local function sanitized_refusal(): string
     table.concat(reboot.sanitized_command("bin/zig"), " ")
 end
 
---- Whether `tool`, the path the running tool was started as (by default this process's), is the checked suite's
---- sanitized tool of `root` (under [`internal.build.paths`]'s `sanitized`), judged as [`tree.own_tool`] judges a path.
+--- Returns true if `tool` is the checked suite's sanitized tool for `root` (under [`internal.build.paths`]'s
+--- `sanitized`), judged as [`tree.own_tool`] judges a path. `tool` defaults to the path this process was started as.
 local function sanitized(root: string, tool?: string): boolean
   local running = tool
   if running == nil then
@@ -185,10 +172,9 @@ local function sanitized(root: string, tool?: string): boolean
   return Fs.within(directory .. "/" .. Fs.basename(running), below)
 end
 
---- Whether a tool stale against the core boots it: unless
---- it runs in a page, which has no zig ([`internal.build.page_tool`]), or
---- `COSMIC_AUTO_BOOT` is "0", which a caller that wants the refusal
---- (a fixture holding the artifact still, say) sets.
+--- Returns true if a tool stale against the core boots it. Returns false when running in a page, which has no zig
+--- ([`internal.build.page_tool`]), or when `COSMIC_AUTO_BOOT` is "0", which a caller sets when it wants the refusal
+--- (such as a fixture holding the artifact still).
 function reboot.auto_boot(environment?: {string:string}): boolean
   local value: string?
   if environment ~= nil then
@@ -200,8 +186,7 @@ function reboot.auto_boot(environment?: {string:string}): boolean
   return value ~= "0"
 end
 
---- `argv` from slot 1 on, led by `program`, the path to exec, as the
---- list [`Proc.exec`] takes.
+--- Returns `argv` from slot 1 on, led by `program` (the path to exec), as the list [`Proc.exec`] takes.
 local function reentry(program: string, argv: {string}): {string}
   local arguments: mut {string} = { program }
   for _, argument in ipairs(argv) do
@@ -210,34 +195,31 @@ local function reentry(program: string, argv: {string}): {string}
   return arguments
 end
 
---- What is asked just before this process is replaced by the tool a
---- reboot enters, while [`reboot.recheck`] runs: it returns the
---- environment entries the successor is given in addition, or nil and
---- why the process must not be replaced.
+--- Hook called while [`reboot.recheck`] runs, just before a reboot replaces this process with the new tool. Returns
+--- extra environment entries for the successor, or nil and a reason if the process must not be replaced.
 local entering: (function(): {string:string}?, string)? = nil
 
---- A rebuild that failed in a process that goes on ([`reboot.recheck`]): the checkout it read ([`staged_state`]), and
---- when it had failed, on the monotonic clock.
+--- A failed rebuild in a process that continues running ([`reboot.recheck`]): the checkout it read ([`staged_state`])
+--- and the monotonic clock time when it failed.
 local record Attempt
   state: string
   at_ns: integer
 end
 
---- Whether [`reboot.recheck`] makes the check under way.
+--- True while [`reboot.recheck`] is running a check.
 local rechecking = false
 
---- The checkout the rebuild the check under way started reads, and the last that failed.
+--- The checkout read by the rebuild that the current check started, and the last rebuild that failed.
 local attempted: string? = nil
 local failed_attempt: Attempt? = nil
 
---- How long a rebuild that failed stands for a checkout that has not changed: what failed it may be outside the checkout,
---- or in what [`staged_state`] does not see.
+--- How long a failed rebuild remains in effect for an unchanged checkout. The cause of the failure may lie outside
+--- the checkout, or in something [`staged_state`] does not see.
 local RETRY_NS <const> = Clock.seconds(120)
 
---- Replaces this process with `program` running `argv`, in
---- `environment`, after the hook of [`reboot.recheck`], if one is set,
---- has said it may and added its entries. Returns only when it cannot,
---- saying why.
+--- Replaces this process with `program` running `argv` in `environment`. If a [`reboot.recheck`] hook is set, calls
+--- it first to allow the replacement and add its entries. Returns an error message only if it cannot replace the
+--- process.
 local function enter(program: string, argv: {string}, given: {string:string}): string
   local environment: mut {string:string} = {}
   for name, value in pairs(given) do
@@ -275,9 +257,9 @@ local function state_of(handle: work.Handle, seen?: reboot.Seen): reboot.State?,
   return "core", ""
 end
 
---- A digest of every file a stage of `handle` hashed: a rebuild may be refused for one the tool does not carry, a program
---- under `internal/ci/` or [`bin/cosmic-bootstrap`] say, which its fingerprint leaves out. The sources under `vendor/` and the modes
---- of files are not in it, so a checkout mended there waits for `RETRY_NS`.
+--- Returns a digest of every file hashed by a stage of `handle`. A rebuild may be refused for a file the tool does
+--- not carry (such as a program under `internal/ci/` or [`bin/cosmic-bootstrap`]), which its fingerprint leaves out.
+--- Sources under `vendor/` and file modes are not included, so a checkout fixed there waits for `RETRY_NS`.
 local function staged_state(handle: work.Handle): string?, string
   local rows, trouble = handle.db:rows("SELECT lower(hex(sha256(group_concat(path || ' ' || sha256, char(10) " ..
       "ORDER BY path)))) FROM (SELECT path, sha256 FROM files UNION SELECT path, sha256 FROM tool " ..
@@ -292,9 +274,9 @@ local function closing(handle: work.Handle, trouble: string): string
   return trouble
 end
 
---- Leaves the build `result`, just written to `projection`, as the one the new tool finds already made
---- ([`run_stamp.leave`]), so that it compiles nothing again before the verb. Not where this tool's writer is not the tree's,
---- or where its rules refused a module it kept unjudged: the new tool judges that one itself.
+--- Leaves the build `result` just written to `projection` for the new tool to reuse ([`run_stamp.leave`]), so the new
+--- tool compiles nothing again before running the verb. Does nothing if this tool's writer differs from the tree's,
+--- or if its rules refused a module it kept unjudged; the new tool judges that module itself.
 local function leave_built(handle: work.Handle, projection: string, result: importer.Result)
   local identities = result.identities
   if identities == nil or Store.meta("writer") ~= identities.writer or #result.refused > 0 or #result.left_out > 0 then
@@ -306,10 +288,9 @@ local function leave_built(handle: work.Handle, projection: string, result: impo
   run_stamp.leave(handle.dir, projection, result.tool, signed.rows, signed.links, signed.signature)
 end
 
---- What a failed build says, `trouble` and then why no tool is written:
---- that files moved under the run, which checked them as staged
---- ([`work.moved_since_stage`]), or else that the tree did not build.
---- It closes `handle`.
+--- Closes `handle` and returns the message for a failed build: `trouble`, followed by why no tool was written.
+--- Reports that files moved during the run, which checked them as staged ([`work.moved_since_stage`]), or else
+--- appends `plain` (that the tree did not build).
 local function not_built(handle: work.Handle, trouble: string, plain?: string): string
   local moved_paths, _ = work.moved_since_stage(handle)
   if moved_paths ~= nil and #moved_paths > 0 then
@@ -319,9 +300,8 @@ local function not_built(handle: work.Handle, trouble: string, plain?: string): 
   return closing(handle, trouble .. "\n" .. plain)
 end
 
---- A copy of this process's environment, for a boot and the tool it enters
---- to run in, without the `marker` this process let go of
---- ([`reboot.release_entry`]).
+--- Returns a copy of this process's environment for a boot and the tool it enters, omitting `marker` if this process
+--- released it ([`reboot.release_entry`]).
 local function running_in(): mut {string:string}
   local run_in: mut {string:string} = {}
   for name, value in pairs(sys.environ()) do
@@ -333,42 +313,37 @@ local function running_in(): mut {string:string}
   return run_in
 end
 
---- The `marker` that `environment` holds in this process: nil where the `marker_process` beside it names another.
+--- Returns the `marker` value from `environment` for this process, or nil if `marker_process` names another process.
 local function stage_of(environment: {string:string}): string?
   local process = environment[marker_process]
   if process ~= nil and process ~= tostring(sys.getpid()) then return nil end
   return environment[marker]
 end
 
---- The `marker` this process runs under, as `seen` ([`reboot.Seen`]) has it
---- where given: nil where no reboot entered it, or where the reboot entered
---- the process that started this one.
+--- Returns the `marker` this process runs under, reading from `seen` ([`reboot.Seen`]) if given. Returns nil if no
+--- reboot entered this process, or if the reboot entered the process that started it.
 local function entered_by(seen?: reboot.Seen): string?
   if seen ~= nil then return stage_of(seen.environment) end
   if released then return nil end
   return stage_of(sys.environ())
 end
 
---- Whether a reboot entered this process: it runs the tool a rebuild or
---- a boot wrote, re-entered with the command line it was started with.
---- A process that [`reboot.release_entry`] let go of is none.
+--- Returns true if a reboot entered this process, meaning it runs the tool written by a rebuild or boot, re-entered
+--- with the original command line. Returns false after [`reboot.release_entry`] is called.
 function reboot.entered(): boolean
   return entered_by() ~= nil
 end
 
---- Lets a process a reboot entered rebuild again. The `marker` it was
---- entered with only keeps a tool that is still stale after one reboot
---- from rebuilding at once, forever; a process that serves for good
---- (`cosmic lsp`, [`reboot.recheck`]) has shown its tool fresh by
---- serving, and has no way to change its own environment, so it says so
---- here. Whatever it rebuilds then enters its successor with the marker
---- set, as any does.
+--- Lets a process entered by a reboot rebuild again. The `marker` it was entered with only keeps a tool that is still
+--- stale after one reboot from rebuilding immediately in a loop. A long-running process (`cosmic lsp`,
+--- [`reboot.recheck`]) has shown its tool is fresh by serving and cannot change its own environment, so it calls this
+--- function. Any later rebuild enters its successor with the marker set, as usual.
 function reboot.release_entry()
   released = true
 end
 
---- Why a rebuild (`into`, settling when `settle`) refuses in this
---- process, which a reboot has entered: nil when it may go on.
+--- Returns a reason why a rebuild (`into`, settling when `settle` is true) refuses to run in a process entered by a
+--- reboot, or nil if the rebuild may proceed.
 local function refusal(settle: boolean, seen?: reboot.Seen): string?
   local entered = entered_by(seen)
   if entered == nil or (settle and entered == "1") then
@@ -380,19 +355,14 @@ local function refusal(settle: boolean, seen?: reboot.Seen): string?
   return "the tool is still stale after a reboot"
 end
 
---- Whether the running binary carries the tree's code: every module of
---- the tree in `handle`, open and staged, that a tool carries (its
---- modules and its main, not its tests, examples, declarations or what
---- is under `internal/ci/`: [`stale_reason.moved`]) is one the binary carries, with the same source, and so is the Teal
---- compiler the tree holds (`vendor.tl`, origin 'vendor'). A tool that a
---- stale tool rebuilt from this tree does, though it may still be stale
---- by its own code, its fingerprint having been taken by the older
---- definition the stale tool ran. What it computes of the tree (the
---- fingerprint, the identities of the writer and of the code that compiles) is then what
---- the tree's own code computes, and what a tool it writes carries.
---- False when any module is missing or differs, when there is none, or the tree cannot be
---- read. Raises why where the binary holds a module without its source
---- ([`Store.withheld`]), which is neither.
+--- Returns true if the running binary carries the tree's code from `handle` (open and staged). This holds when every
+--- module the tool carries (its modules and main, excluding tests, examples, declarations, and files under
+--- `internal/ci/`: [`stale_reason.moved`]) and the tree's Teal compiler (`vendor.tl`, origin 'vendor') match the
+--- binary's source. A tool rebuilt from this tree by a stale tool satisfies this, even if it is still stale by its
+--- own code because its fingerprint used the stale tool's older definition. What it computes for the tree (the
+--- fingerprint, the writer identity, and the compiling code identity) then matches what the tree's own code computes
+--- and what a tool it writes carries. Returns false if any module is missing or differs, if there are no modules, or
+--- if the tree cannot be read. Raises an error if the binary holds a module without its source ([`Store.withheld`]).
 function reboot.carries_tree_code(handle: work.Handle): boolean
   local moved, trouble = stale_reason.moved(handle)
   if moved == nil then
@@ -403,11 +373,11 @@ function reboot.carries_tree_code(handle: work.Handle): boolean
   return moved.compared > 0 and #moved.names == 0
 end
 
---- Whether the code that compiles ([`code_identity.coded`]: the checker, the readers and the rules they hold a tree to,
---- lang.positions among them) is not the one the running tool carries: the tree's, as staged in `handle`, against the
---- binary's. A stale tool refuses with its own, older code, so a refusal by it may be one the tree's code no longer
---- makes: a boot, which compiles with the tree's, says. False where the tree's cannot be named: that is no evidence of
---- a move, and its failure is reported as the tree's own.
+--- Returns true if the compiling code staged in `handle` differs from the compiling code the running tool carries
+--- ([`code_identity.coded`]: the checker, the readers, and the rules they enforce on a tree, including
+--- lang.positions). A stale tool refuses with its own older code, so it may refuse something the tree's code does
+--- not; a boot compiles with the tree's code to decide. Returns false if the tree's compiling code cannot be
+--- identified: that is not evidence of a change, and the failure is reported as the tree's own.
 local function code_moved(handle: work.Handle): boolean
   local basis, _ = identity.runtime_basis(handle.db)
   if basis == nil then return false end
@@ -416,11 +386,11 @@ local function code_moved(handle: work.Handle): boolean
   return tree_code ~= nil and tree_code ~= code_identity.coded()
 end
 
---- The first of `files`, refused for what they hold, that is part of the code that compiles and checks the tree (what
---- [`code_moved`] hashes) and is not as HEAD has it: nil where there is none, or no git
---- checkout to tell by. That code is what a boot would check the tree with, so a refusal of it is taken for a fault of the
---- change, which a boot of a minute or more would only say again. A merge not committed yet counts as a change too.
---- `files`: paths from the root of the tree `handle` holds, staged and parsed.
+--- Returns the first path in `files` (paths from the root of the staged and parsed tree in `handle`, refused for
+--- their contents) that is part of the code that compiles and checks the tree (what [`code_moved`] hashes) and
+--- differs from HEAD. Returns nil if no file matches or there is no git checkout to compare against. Because a boot
+--- would check the tree with that same code, a refusal there is treated as a fault in the change that a boot taking a
+--- minute or more would only repeat. An uncommitted merge also counts as a change.
 function reboot.edited_reader(handle: work.Handle, files: {string}): string?
   local CodeWalk = require("internal.build.code_walk")
   local requires = require("internal.build.code_hash").staged(handle.db).requires
@@ -441,10 +411,9 @@ function reboot.edited_reader(handle: work.Handle, files: {string}): string?
   return nil
 end
 
---- The web assets a rebuilt tool carries: those of `db`, the running
---- binary's database, else, for a binary from before the table that has
---- none, those of the vendored trees under `root` (a project's tree has
---- no vendor/, and then the tool carries none).
+--- Returns the web assets a rebuilt tool carries, read from the running binary's database `db`. If `db` has none (as
+--- in a binary without that table), falls back to the vendored trees under `root`; a project tree has no vendor/, so
+--- the tool carries none. Returns nil and an error message if reading `db` fails.
 function reboot.web_assets(db: Sqlite.Handle, root: string): {work.WebAsset}?, string
   local web, trouble = work.web_assets_of(db)
   if web == nil then
@@ -457,15 +426,14 @@ function reboot.web_assets(db: Sqlite.Handle, root: string): {work.WebAsset}?, s
   return web, ""
 end
 
---- Runs the tool written at `candidate` on a snippet that prints `cosmic ok`
---- before it takes the place of the running one: `--version` returns before
---- the start a verb takes, a snippet does not. A tool whose code compiled
---- but raises there would otherwise stop every later [`bin/cosmic`] call,
---- `help` included, before it could see that it is stale and rebuild. Nil
---- when it started; else why, with what it said.
+--- Runs the tool written at `candidate` on a snippet that prints `cosmic ok` before it replaces the running tool.
+--- `--version` returns before the startup path a verb runs, whereas a snippet runs it; a tool whose code compiled but
+--- raises during startup would otherwise break every later [`bin/cosmic`] call, including `help`, before it could
+--- detect that it is stale and rebuild. Returns nil if the tool starts, or an error message including its output if
+--- it fails.
 function reboot.start_check(candidate: string): string?
-  -- Without the portable startup test's handshake, which this process may hold: a child would wait on it for a signal
-  -- no one sends it.
+  -- Clear the portable startup test's handshake from the child's environment, or the child would wait for a signal
+  -- that never arrives.
   local environment = Env.all()
   environment["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
   environment["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
@@ -487,9 +455,9 @@ function reboot.start_check(candidate: string): string?
     (if said ~= "" then ":\n" .. said else "" end)
 end
 
---- Puts in place at `out`, the path of the running tool, the program of `prefix` and `database`: written beside it and
---- checked there first, so the tool in place is replaced only by one that starts ([`reboot.start_check`]). Nil when
---- done, else why not.
+--- Installs the program built from `prefix` and `database` at `out` (the path of the running tool). Writes it beside
+--- `out` and checks it there first, so the existing tool is replaced only by one that starts
+--- ([`reboot.start_check`]). Returns nil on success, or an error message on failure.
 local function install(prefix: string, out: string, database: string): string?
   local program, program_trouble = artifact.program(prefix, database)
   if program == nil then
@@ -513,17 +481,14 @@ local function install(prefix: string, out: string, database: string): string?
   return nil
 end
 
---- Rebuilds the tool from the tree and replaces this process with it,
---- running `argv` again. Returns only when it cannot, saying why, and
---- whether the failure was a compile that failed while the tree's
---- code that compiles ([`code_moved`]) differs from this tool's, which
---- only a boot can mend ([`reboot.rebuild_failed`]); not so where the refused file is an edited one of that code
---- ([`reboot.edited_reader`]). A `settle` is never that: a boot it would start is refused by the `marker` it runs under,
---- and the rebuild it follows made the compiler this tool's. It takes `handle`, open and staged, and closes
---- it on every path: before it publishes the rebuilt tool, or on the way
---- out of a failure. `settle` rebuilds a fresh but `unsettled` tool,
---- which a rebuild may enter; anything else refuses once a reboot has
---- entered this process.
+--- Rebuilds the tool from the tree and replaces this process with it, running `argv` again. Returns only on failure,
+--- with an error message and a boolean that is true if compilation failed while the tree's compiling code
+--- ([`code_moved`]) differs from this tool's, which only a boot can fix ([`reboot.rebuild_failed`]). That boolean is
+--- false if the refused file is an edited file of that compiling code ([`reboot.edited_reader`]), and is always false
+--- when `settle` is true because the `marker` would refuse a boot and the preceding rebuild already gave this tool
+--- the tree's compiler. Takes an open, staged `handle` and closes it on every path, either before publishing the
+--- rebuilt tool or on failure. When `settle` is true, it rebuilds a fresh but `unsettled` tool, which a rebuild may
+--- enter; otherwise it refuses once a reboot has entered this process.
 local function into(handle: work.Handle, argv: {string}, settle: boolean): string, boolean
   local started = Clock.monotonic_ns()
   local _phase <close> = Clock.phase("tool rebuild")
@@ -540,8 +505,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return closing(handle, tostring(executable_trouble)), false
   end
 
-  -- The zones and web assets it carries, which only a boot reads from
-  -- the tree.
+  -- Copy the zones and web assets this binary carries, because only a boot reads them from the tree.
   local databases = Store.databases()
   local own_database = databases[#databases]
   if own_database == nil then
@@ -564,14 +528,12 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return closing(handle, web_put_trouble), false
   end
 
-  -- Compiled by this tool's code and keyed by its identity on the tree's runtime basis ([`code_identity.coded`]), which
-  -- is the tree's own only where the code that compiles has not moved: a row this code made is never taken for the
-  -- tree's. The tool that replaces this one carries the tree's code, and compiles again itself what other code
-  -- compiled (`unsettled`).
-  -- Unjudged: this tool's lang.syntax_contracts, rules and exemptions alike,
-  -- may be older than the tree's, so a module it refuses is built
-  -- anyway, and the tool built here judges it again, by the tree's own,
-  -- when it re-enters the command.
+  -- Compiled by this tool's code and keyed by its identity on the tree's runtime basis ([`code_identity.coded`]),
+  -- which matches the tree's own only if the compiling code has not moved; a row made by this code is never mistaken
+  -- for the tree's. The replacement tool carries the tree's code and recompiles anything compiled by other code
+  -- (`unsettled`). Unjudged: this tool's lang.syntax_contracts (both rules and exemptions) may be older than the
+  -- tree's, so a refused module is still built and the new tool judges it again with the tree's rules when it
+  -- re-enters the command.
   local result, compile_trouble = importer.compile_tree(handle, true, shared_compiles.for_build(),
     importer.telling(argv[1] ~= "check"))
   if result == nil then
@@ -584,8 +546,9 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     local moved = code_moved(handle)
     return not_built(handle, compile_trouble), moved
   end
-  -- The checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
-  -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
+  -- The checker continues past a refused module to report every refusal. A tool is not written from a refused tree,
+  -- unless the checker refused only files the tool does not carry ([`refusals.uncarried_only`]): tests, a root
+  -- script, or another app.
   local breaches = result.refused
   if refusals.uncarried_only(breaches, result.refusal_roots) then
     log:complain(refusals.text(breaches, result.refusal_roots or {}, build_paths.resolve(handle.root).findings) .. "\n" .. refusals.written_without_uncarried())
@@ -600,8 +563,8 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     end
     local root = handle.root
     told = not_built(handle, told, "the tree did not build, so no tool is written from it")
-    -- Where a boot goes on from here, it makes the rewrites, by the tree's own rules; where the checker itself is what
-    -- was refused, this tool's rules may be older than those it is to be held to.
+    -- If a boot continues from here, it makes the rewrites using the tree's own rules. If the checker itself was
+    -- refused, this tool's rules may be older than the rules that apply to it.
     local FixMend = require("internal.build.fix.mend")
     local words = if moved or edited ~= nil then nil else FixMend.words(root, argv) end
     if words ~= nil then
@@ -616,17 +579,17 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return told, moved
   end
   local layout = build_paths.resolve(handle.root)
-  -- A tool settling carries the tree's code when its recorded fingerprint is the tree's by its own code, and also when
-  -- a stale tool rebuilt it across a change to the fingerprint's definition: it is stale by its own code, and settles
-  -- on the "teal" path ([`reboot.carries_tree_code`]).
+  -- A settling tool carries the tree's code when its recorded fingerprint matches the tree's under its own code. It
+  -- also carries the tree's code when a stale tool rebuilt it across a change to the fingerprint's definition: it is
+  -- stale under its own code and settles on the "teal" path ([`reboot.carries_tree_code`]).
   local own_code = false
   if settle then
     local boot_hash, _ = identity.recorded_boot_hash(handle.db)
     own_code = (boot_hash ~= nil and boot_hash == Store.meta("boot_hash")) or reboot.carries_tree_code(handle)
   end
-  -- A stale tool whose writer is not the tree's writes a tool that builds itself again at once with the tree's
-  -- writer (`unsettled`), so it writes only what that tool runs on (`lean`), and no stamps: the settle writes both
-  -- whole. The lean projection is written beside the projection, which a reader of it still finds whole, and goes
+  -- A stale tool whose writer differs from the tree's writes a tool that rebuilds itself at once with the tree's
+  -- writer (`unsettled`), so it writes only what that tool runs on (`lean`) and no stamps. The settle writes both in
+  -- full. The lean projection is written beside the main projection, which readers still find whole, and is removed
   -- once the tool is carried from it.
   local recorded = result.identities
   local lean = not settle and recorded ~= nil and Store.meta("writer") ~= recorded.writer
@@ -637,15 +600,12 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return closing(handle, write_trouble), false
   end
   if not lean then leave_built(handle, database_path, result) end
-  -- The running tool's own [`writer.carried`], which may not be the
-  -- tree's: the projection it carries is signed by that writer, and a
-  -- tool it wrote whose writer differs writes itself again on re-entry
-  -- (`unsettled`).
+  -- This uses the running tool's own [`writer.carried`], which may differ from the tree's. The carried projection is
+  -- signed by that writer, and a tool it wrote whose writer differs writes itself again on re-entry (`unsettled`).
   local carried_path = layout.carried
-  -- Required here: working the stamps out takes the harness's and the
-  -- importer's code, which a start that rebuilds nothing never loads.
-  -- A settling tool that carries the tree's code stamps by that, not by the name of its stamping code, which the stale
-  -- tool that wrote it may have taken by an older definition.
+  -- Required here because computing the stamps needs the harness and importer code, which a start that rebuilds
+  -- nothing never loads. A settling tool that carries the tree's code stamps using that code, not the name of its
+  -- stamping code, which the stale tool that wrote it may have taken under an older definition.
   local stamping: (function(db: Sqlite.Handle): boolean, string)? = nil
   if own_code then
     stamping = require("internal.build.stamps").fill_own
@@ -672,8 +632,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return installed, false
   end
 
-  -- The wait a verb's own summary never counts: it times the run the new
-  -- tool makes.
+  -- A verb's own summary never counts this rebuild time. It times the run the new tool makes.
   log:complain(string.format("rebuilt the tool in %.1f s (%s compiled, %d cached)",
     (Clock.monotonic_ns() - started) / Clock.seconds(1),
     plural.count(result.compiled, "module"), result.cached))
@@ -683,10 +642,10 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   return enter(out, argv, environment), false
 end
 
---- Writes the stamps of the running tool's own database with its own code ([`internal.build.stamps`]), where only they are
---- missing ([`only_unstamped`]), and replaces this process with the tool that carries them, running `argv` again, as
---- `into` settling does but with nothing compiled or written again: the rows are the ones its own writer and compiler
---- made. Takes `handle` and closes it on every path. Returns only when it cannot, saying why.
+--- Writes the stamps of the running tool's own database with its own code ([`internal.build.stamps`]) when only the
+--- stamps are missing ([`only_unstamped`]). Replaces this process with the stamped tool and runs `argv` again, as a
+--- settling `into` does, but without compiling or writing anything again: the rows are the ones its own writer and
+--- compiler made. Takes `handle` and closes it on every path. Returns an error message only if it fails.
 local function restamp(handle: work.Handle, argv: {string}): string
   local started = Clock.monotonic_ns()
   local _phase <close> = Clock.phase("tool restamp")
@@ -711,8 +670,9 @@ local function restamp(handle: work.Handle, argv: {string}): string
   if not closed then
     return close_trouble
   end
-  -- A tool whose own stamping code writes no stamps into its own database (it carries no internal.build.stamps, or records
-  -- no `stamper` identity) would be as unstamped after as before: it says so, rather than entering a tool that refuses as still unsettled.
+  -- A tool whose own stamping code writes no stamps into its own database (it carries no internal.build.stamps, or
+  -- records no `stamper` identity) would still be unstamped afterward. Fail here instead of entering a tool that
+  -- refuses as still unsettled.
   local fill = require("internal.build.stamps").fill
   local function fill_or_refuse(db: Sqlite.Handle): boolean, string
     local filled, fill_trouble = fill(db)
@@ -742,26 +702,21 @@ local function restamp(handle: work.Handle, argv: {string}): string
   return enter(out, argv, environment)
 end
 
---- What `serialize` returns for a verb that only reads, which found
---- another run holding the rebuild lock: it has closed the working
---- database, and the verb goes on with its own code. No exit code is
---- negative.
+--- Returned by `serialize` for a verb that only reads when another run holds the rebuild lock. The working database
+--- is closed, and the verb continues with its own code. No exit code is negative.
 local read_on <const> = -1
 
---- What `guard` returns in place of `read_on` where the tool is the
---- tree's, fresh but unsettled: the verb goes on with code as new as the
---- tree's, so its lookup builds as any does.
+--- Returned by `guard` in place of `read_on` when the tool is the tree's, fresh but unsettled. The verb continues
+--- with code as new as the tree's, so its lookup builds as usual.
 local read_on_fresh <const> = -2
 
---- The build directories of the trees this process's check of the tool
---- ([`reboot.stale_exit`]) went on in without holding the tool to them
---- ([`reboot.unchecked`]), each a tree however its root is spelled.
+--- Build directories of trees where this process's tool check ([`reboot.stale_exit`]) continued without holding the
+--- tool to the tree ([`reboot.unchecked`]). Each entry identifies a tree regardless of how its root is spelled.
 local unchecked_trees: mut {string:boolean} = {}
 
---- Whether this process has held the tool to the checkout it was built
---- from, from a tree that is not cosmic's own ([`reboot.stale_exit`]): it
---- does so once, before the first verb that asks, until
---- [`reboot.recheck`] asks again.
+--- True once this process has held the tool to the checkout it was built from while running in a tree other than
+--- cosmic's own ([`reboot.stale_exit`]). This happens once before the first verb that asks, until [`reboot.recheck`]
+--- asks again.
 local checkout_held = false
 
 --- Leaves the tree at `root` unchecked for the life of this process.
@@ -769,47 +724,43 @@ local function leave_unchecked(root: string)
   unchecked_trees[build_paths.resolve(root).directory] = true
 end
 
---- Whether this process's check before a verb that only reads
---- ([`reboot.stale_exit`]) went on in the tree at `root` without
---- holding the tool to it: another run held its working database, or
---- that database was of another schema, so the check was skipped; or
---- another run held the rebuild lock while the tool was older than the
---- tree. The tool's code may then be older than the tree's, so for the
---- life of the process, or until [`reboot.recheck`] holds it to the
---- tree, nothing derived from it is written there: a lookup builds
---- nothing ([`rebuild.here`]), `cosmic lsp` stages nothing
---- ([`rebuild.stage`]), and each reads what is there.
+--- Returns true if this process's check before a verb that only reads ([`reboot.stale_exit`]) continued in the tree
+--- at `root` without holding the tool to it. This happens when another run held the working database or the database
+--- had another schema (skipping the check), or when another run held the rebuild lock while the tool was older than
+--- the tree.
+---
+--- The tool's code may then be older than the tree's. For the life of the process, or until [`reboot.recheck`] holds
+--- the tool to the tree, nothing derived from the tool is written there. A lookup builds nothing ([`rebuild.here`]),
+--- `cosmic lsp` stages nothing ([`rebuild.stage`]), and each reads what is there.
 function reboot.unchecked(root: string): boolean
-  -- A directory that can have no build directory, as one the build home
-  -- is beneath, was never checked, and so never left unchecked.
+  -- A directory that cannot have a build directory, such as one the build home is under, was never checked and is
+  -- never left unchecked.
   local directory, _ = build_paths.optional(root)
   return directory ~= nil and unchecked_trees[directory] == true
 end
 
---- Holds the tool of a process that goes on running, `cosmic lsp`, to
---- the tree at `root` again: forgets that the check before it went on
---- without doing so ([`reboot.unchecked`]), then makes it as
---- [`reboot.stale_exit`] does for a verb that only reads. Where another
---- run still holds the working database or the rebuild lock, the tree
---- stays unchecked and nothing else happens, so the caller tries again
---- later; where the tool is stale and the locks are free, this process
---- is replaced by the rebuilt tool running `argv` again and does not
---- return. Returns nil where the tool is the tree's or the check was
---- deferred, and otherwise the exit code of a check or a rebuild that
---- failed, having said why on stderr: the tree is then left unchecked,
---- as nothing this tool derives of it can be trusted. Where `root` is a
---- project, the tool is held to the checkout it was built from, as
---- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
---- check deferred leaves the project staged by the tool as it is. With a
---- lean tool ([`reboot.lean_exit`]) that is told on stderr, and 3 returned. A rebuild that failed is
---- not made again, nor its reason said again, while the checkout has not changed, for two minutes. `before_enter`,
---- when given, is asked only once the rebuild has succeeded,
---- immediately before the exec, and nothing is written for the
---- successor earlier: it returns the environment entries the successor
---- is given, or nil and why the process is not to be replaced, which
---- fails the check. A process that dies during the rebuild leaves
---- nothing behind. `argv` is the command line, re-entered after a rebuild. `seen` is how a test has the check see
---- the running tool ([`reboot.Seen`]).
+--- Holds the tool of a long-running process (`cosmic lsp`) to the tree at `root` again. Clears the tree's unchecked
+--- state ([`reboot.unchecked`]), then runs the check as [`reboot.stale_exit`] does for a verb that only reads.
+---
+--- If another run still holds the working database or the rebuild lock, the tree stays unchecked and nothing else
+--- happens, so the caller tries again later. If the tool is stale and the locks are free, this process is replaced by
+--- the rebuilt tool running `argv` again and does not return.
+---
+--- Returns nil if the tool matches the tree or the check was deferred. A deferred check of a lean tool
+--- ([`reboot.lean_exit`]) is the exception: it reports that on stderr and returns 3. Otherwise, reports the reason on
+--- stderr, leaves the tree unchecked because nothing this tool derives from it can be trusted, and returns the exit
+--- code of the failed check or rebuild. A failed rebuild is not retried, nor its reason reported again, for two
+--- minutes while the checkout has not changed.
+---
+--- If `root` is a project, the tool is held to the checkout it was built from, as [`reboot.stale_exit`] describes.
+--- That checkout is what is checked and rebuilt, and a deferred check leaves the project staged by the tool as it is.
+---
+--- When `before_enter` is given, it is called only after the rebuild succeeds, immediately before exec, and nothing
+--- is written for the successor earlier. It returns the environment entries for the successor, or nil and a reason
+--- not to replace the process, which fails the check. A process that dies during the rebuild leaves nothing behind.
+---
+--- `argv` is the command line re-entered after a rebuild. `seen` lets a test control how the check sees the running
+--- tool ([`reboot.Seen`]).
 function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
                         before_enter?: function(): {string:string}?, string): integer?
   local directory, _ = build_paths.optional(root)
@@ -822,10 +773,10 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   if attempt ~= nil then failed_attempt = { state = attempt, at_ns = Clock.monotonic_ns() } end
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
-  -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
+  -- A failed run exits and releases the rebuild lock it took, whereas this process continues running.
   if code ~= nil then rebuild_lock.release() end
-  -- A check that is made replaces a lean tool, so this one was not. What the tool lacks is no code, so the project is
-  -- staged by it as it is.
+  -- A check that runs replaces a lean tool, so this check did not run. A lean tool is not missing any code, so the
+  -- project stays staged by it as it is.
   if code == nil and meta_of(writer.lean_key, seen) ~= nil then
     log:complain("this is a lean tool (without the docs and more) and is not rebuilt yet: another run may hold " ..
         "the checkout it was built from, or that checkout may be gone")
@@ -834,34 +785,27 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   return code
 end
 
--- The rebuild lock ([`internal.build.rebuild_lock`]) is held by a run from the
--- moment it finds it must rebuild or boot the tool until it re-enters
--- the command on the tool it wrote, or exits. A `cosmic test` run holds
--- it already, from its start, and a sandboxed test worker never takes
--- it, since only the tree's own tool ([`tree.own_tool`]) rebuilds. A run
--- waits for its holder as long as it takes, as [`rebuild_lock.hold`]
--- does: that may be a whole `cosmic test` run, and a holder that dies
--- lets it go. A verb that only reads waits for none (`read_on`).
+-- A run holds the rebuild lock ([`internal.build.rebuild_lock`]) from the moment it finds it must rebuild or boot the
+-- tool until it re-enters the command on the rebuilt tool or exits. A `cosmic test` run already holds the lock from
+-- its start, and a sandboxed test worker never takes it because only the tree's own tool ([`tree.own_tool`])
+-- rebuilds. A run waits for the lock holder as long as it takes, as [`rebuild_lock.hold`] does. That may be an entire
+-- `cosmic test` run, and a holder that dies releases the lock. A verb that only reads never waits (`read_on`).
 
---- The meta a tool's database carries that tells one written apart
---- from another: a rebuild moves `boot_hash` (the tree's, which is why it
---- rebuilt), settling it moves `written_by` or `compiled_by`, and
---- writing its stamps alone (`restamp`) moves the row that binds them
---- (`stamp_of`). The projection's `projected` is no part of it, since a
---- tool does not carry it ([`internal.build.writer`]'s `carried`).
+--- Metadata keys in a tool's database that distinguish one written tool from another. A rebuild changes `boot_hash`
+--- (the tree's, which is why it rebuilt), settling changes `written_by` or `compiled_by`, and writing stamps alone
+--- (`restamp`) changes the row that binds them (`stamp_of`). The projection's `projected` key is not included because
+--- a tool does not carry it ([`internal.build.writer`]'s `carried`).
 local identity_keys <const> = { "written_by", "compiled_by", "boot_hash", Stamp.of }
 
---- What `replaced` found comparing a tool's identity with the running
---- one's, inside [`Store.alone`].
+--- Result of `replaced` comparing a tool's identity with the running tool's inside [`Store.alone`].
 local record Compared
   mut differs: boolean
 end
 
---- Whether the program at `out` is no longer the one this process runs:
---- another run rebuilt the tool, and exec'd, between this run's start
---- and its taking the rebuild lock. Read from the database `out` carries,
---- set aside in the build directory while this run holds the lock; anything that
---- cannot be read gives false, and this run rebuilds as it would have.
+--- Returns true if the program at `out` differs from the one this process runs. That happens when another run rebuilt
+--- the tool and exec'd between this run's start and this run taking the rebuild lock. Reads the database carried by
+--- `out`, set aside in the build directory while this run holds the lock. Returns false if anything cannot be read,
+--- and this run rebuilds as it would have.
 local function replaced(root: string, out: string): boolean
   local bytes, _ = Fs.read(out)
   if bytes == nil then
@@ -892,8 +836,8 @@ local function replaced(root: string, out: string): boolean
     -- A meta value is a blob column of any type a binary wrote.
     carried[row:text(1)] = row:as_text(2) or ""
   end
-  -- The running tool's own, not a database a verb attached before
-  -- [`stale_exit`] ran (the projection, whose meta Store.meta finds first).
+  -- Read the running tool's own database, not a database a verb attached before [`stale_exit`] ran (the projection,
+  -- whose meta Store.meta finds first).
   local compared: Compared = { differs = false }
   Store.alone(function()
     for _, key in ipairs(identity_keys) do
@@ -905,9 +849,9 @@ local function replaced(root: string, out: string): boolean
   return compared.differs
 end
 
---- Closes `handle` and replaces this process with the tool at `out`,
---- running `argv` again in this process's environment, its `marker`
---- as it was, or gone where it was let go of ([`running_in`]). Returns the exit code when it cannot.
+--- Closes `handle` and replaces this process with the tool at `out`, running `argv` again in this process's
+--- environment, keeping `marker` as it was or omitting it if cleared ([`running_in`]). Returns an exit code if it
+--- fails.
 local function reenter(handle: work.Handle, out: string,
                        argv: {string}): integer
   local closed, close_trouble = work.close(handle)
@@ -919,37 +863,27 @@ local function reenter(handle: work.Handle, out: string,
   return 3
 end
 
---- Before a run rebuilds or boots the tool, takes the rebuild lock, so
---- that only one run in a checkout does so at a time. Returns nil, the
---- lock held and `handle` still open, when this run is to go on and
---- rebuild. Otherwise it has said why, closed `handle`, and returns the
---- exit code to return.
+--- Takes the rebuild lock before a run rebuilds or boots the tool, so only one run in a checkout does so at a time.
+--- Returns nil, with the lock held and `handle` still open, when this run proceeds to rebuild. Otherwise, reports
+--- why, closes `handle`, and returns the exit code.
 ---
---- When another run holds the lock, this one closes `handle` (the holder
---- needs the working database to finish), says so, waits for the holder
---- to re-enter or exit, and replaces itself with the tool now in the
---- build directory,
---- running `argv` again. That tool is fresh when the holder's rebuild
---- landed; when it did not, the re-entered run takes the lock and
---- rebuilds itself. A run that takes the lock at once but finds the tool
---- there is no longer the one it runs (`replaced`) re-enters that
---- tool too, rather than rebuild from an older one.
+--- When another run holds the lock, this run closes `handle` (the holder needs the working database to finish),
+--- reports this, waits for the holder to re-enter or exit, and replaces itself with the tool now in the build
+--- directory, running `argv` again. That tool is fresh if the holder's rebuild succeeded. If it did not, the
+--- re-entered run takes the lock and rebuilds itself. A run that takes the lock immediately but finds the tool in the
+--- build directory differs from the one it runs (`replaced`) also re-enters that tool instead of rebuilding from an
+--- older one.
 ---
---- A re-entered run keeps `marker` as it was, unless it let go of it: a run a reboot entered
---- that waits on a rebuild that failed refuses rather than rebuild, so
---- runs never rebuild one after another for good. The caller makes the
---- `marker` refusal (`refusal`) before it comes here, so a run that
---- would refuse never waits.
+--- A re-entered run keeps `marker` as it was unless it cleared it. A run entered by a reboot that waits on a failed
+--- rebuild refuses instead of rebuilding, so runs never rebuild one after another indefinitely. The caller checks
+--- `refusal` before calling this function, so a run that would refuse never waits.
 ---
---- A verb that only reads (`reads`) never waits: where another run holds
---- the lock, it closes `handle`, says so once
---- ([`rebuild_lock.tell_not_waiting`]) and returns `read_on`, going on
---- with its own code.
+--- A verb that only reads (`reads`) never waits. If another run holds the lock, `serialize` closes `handle`, says so
+--- once ([`rebuild_lock.tell_not_waiting`]), and returns `read_on`. The verb then continues with its own code.
 local function serialize(handle: work.Handle, root: string,
                          argv: {string}, reads: boolean): integer?
-  -- Tried at once, while this run holds the working database: a run
-  -- holding the lock may be waiting for that database, so this run
-  -- waits for the lock only once it has closed it.
+  -- Try the lock without waiting while this run holds the working database. A run holding the lock may be waiting for
+  -- that database, so this run waits for the lock only after closing the database.
   local taken, trouble = rebuild_lock.take(root, 0, "rebuild")
   if taken == nil then
     log:complain(closing(handle, trouble))
@@ -977,8 +911,8 @@ local function serialize(handle: work.Handle, root: string,
       end
       return nil
     end
-    -- Another run's rebuild landed before this one took the lock: enter
-    -- it rather than rebuild again from this older tool.
+    -- Another run's rebuild finished before this run took the lock. Enter the rebuilt tool instead of rebuilding
+    -- again from this older tool.
     rebuild_lock.release()
     log:complain("another cosmic run in this checkout rebuilt the tool; entering it")
     return reenter(handle, out, argv)
@@ -998,22 +932,20 @@ local function serialize(handle: work.Handle, root: string,
     log:complain(wait_trouble)
     return 5
   end
-  -- Released at once: the run entered below takes it again if it must.
+  -- Release the rebuild lock now. The run entered below takes the lock again if it must.
   rebuild_lock.release()
   log:complain(enter(out, argv, running_in()))
   return 3
 end
 
---- Runs `root/bin/zig build boot`, of the host's core alone when
---- `host_only` and of every core when not ([`reboot.boot_command`]), having
---- said `why`, its output on stderr so a verb's own stdout stays its own,
---- then replaces this process with the tool the boot wrote
---- ([`internal.build.paths`]' `tool`), running `argv` again in `run_in` with the
---- `marker` set to `entered`. Returns only when it cannot, saying why.
+--- Logs `why` and runs `root/bin/zig build boot`, building only the host core when `host_only` is true and every core
+--- otherwise ([`reboot.boot_command`]). Sends boot output to stderr so the verb's stdout stays separate. Then
+--- replaces this process with the tool the boot wrote ([`internal.build.paths`]' `tool`), running `argv` again in
+--- `run_in` with `marker` set to `entered`. Returns only when it cannot, giving the reason.
 local function boot(root: string, argv: {string}, host_only: boolean, why: string,
                     run_in: mut {string:string}, entered: string): string, boolean
   local command = table.concat(reboot.boot_command("bin/zig", host_only), " ")
-  -- A binding header the boot would refuse is refused here, before minutes of zig.
+  -- Refuse a binding header here if the boot would refuse it, before spending minutes running zig.
   local headers: mut {string:string} = {}
   for _, derivation in ipairs(gen_syscalls.targets) do
     local text, _ = Fs.read(root .. "/" .. derivation.target.header)
@@ -1023,7 +955,8 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   local prechecked = gen_syscalls.prechecked(headers, fd_test)
   local refused = prechecked.refused
   if refused ~= nil then
-    -- Only this tool's own reader may refuse: a tree whose reader moved may take what this one does not.
+    -- Refuse only when the tree's reader matches this tool's own reader. A tree whose reader changed may accept what
+    -- this tool's reader does not.
     local own, _ = Store.source("internal.build.gen_syscalls")
     local tree_reader, _ = Fs.read(root .. "/internal/build/gen_syscalls.tl")
     if own ~= nil and own == tree_reader then
@@ -1037,8 +970,8 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   end
   -- The rebuild takes minutes with cold caches (about 3 on a 4-vCPU VM), so a caller can put it in the background at once.
   log:complain(why .. "; running " .. command .. " (a cold rebuild takes a few minutes)")
-  -- The boot takes the rebuild lock (internal/build/zig.tl), which a guard
-  -- calling this holds: handed on, rather than waited for.
+  -- The boot takes the rebuild lock (internal/build/zig.tl), which a calling guard already holds. Pass the lock to
+  -- the boot process instead of waiting for it.
   local boot_environment: mut {string:string} = {}
   for name, value in pairs(if rebuild_lock.holds(root) then rebuild_lock.hand(run_in, root) else run_in end) do
     boot_environment[name] = value
@@ -1046,7 +979,8 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   local FixMend = require("internal.build.fix.mend")
   boot_environment[FixMend.handed] = FixMend.text(FixMend.words(root, argv))
   boot_environment[boot_tests] = if reboot.names_tests(argv) then "0" else "" end
-  -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
+  -- A leftover refusal mark from an earlier boot would falsely report that this boot's stage refused the tree even if
+  -- it never ran.
   local mark = build_paths.resolve(root).refused
   local _, _ = Fs.remove(mark)
   local result, trouble = Child.run(reboot.boot_command(root .. "/bin/zig", host_only),
@@ -1054,8 +988,8 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  -- The boot's stage, seeded or zig's, refused the tree and said why (internal/build/zig.tl's `refused_status`). With no
-  -- mark, it is internal/build/zig.tl that the pinned release refused.
+  -- If the mark exists, the boot's stage (seeded or zig's) refused the tree and reported why (internal/build/zig.tl's
+  -- `refused_status`). Without the mark, the pinned release refused internal/build/zig.tl itself.
   local marked, _ = Fs.status(mark)
   if result.code == exit_status.uncompiled and marked ~= nil and marked.exists then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
@@ -1069,10 +1003,10 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   return enter(tool, argv, run_in), false
 end
 
---- Whether `argv` is a `cosmic test` of named files, which leaves the other tests out
---- ([`internal.build.test`]), so that a boot for it need compile none. A word of the line is taken for a file by its
---- look: one that is the value of an option costs the run time and changes nothing it does, and so does a test named
---- in another way, for which the boot compiles them all.
+--- Returns true if `argv` is a `cosmic test` command with named test files. That leaves the other tests out
+--- ([`internal.build.test`]), so a boot for it compiles no tests. Arguments are matched by shape: an option value
+--- that looks like a file, or a test named another way (for which the boot compiles all tests), affects only runtime
+--- and not behavior.
 function reboot.names_tests(argv: {string}): boolean
   if argv[1] ~= "test" then return false end
   for slot = 2, #argv do
@@ -1081,16 +1015,12 @@ function reboot.names_tests(argv: {string}): boolean
   return false
 end
 
---- Rebuilds the core with `root/bin/zig build boot`, as the running tool's
---- own cores ask ([`reboot.boot_command`]), whose output goes to
---- stderr so a verb's own stdout stays its own, then replaces this process
---- with the tool the boot wrote ([`internal.build.paths`]' `tool`), running `argv`
---- again.
---- It is handed no handle: the caller closes its working database
---- first, since the boot writes it ([`reboot.guard`] does).
---- `environment` is what both run in, this process's by default.
---- Returns only when it cannot, saying why, and whether the boot's own
---- checker refused the tree, which it has said itself.
+--- Rebuilds the core with `root/bin/zig build boot` for the cores the running tool carries ([`reboot.boot_command`]),
+--- sending boot output to stderr so the verb's stdout stays separate. Then replaces this process with the tool the
+--- boot wrote ([`internal.build.paths`]' `tool`), running `argv` again. The caller must close its working database
+--- first, because the boot writes that database ([`reboot.guard`] does this). `environment` sets the environment for
+--- both the boot and the new process, defaulting to this process's environment. Returns only on failure: an error
+--- message and whether the boot's own checker refused the tree (which the checker has already printed).
 local function boot_stale(root: string, argv: {string}, environment?: {string:string}): string, boolean
   local run_in: mut {string: string} = running_in()
   if environment ~= nil then
@@ -1112,25 +1042,19 @@ function reboot.boot_into(root: string, argv: {string},
   return trouble
 end
 
---- What a Teal rebuild does once it has failed with `trouble`; `moved`
---- is whether the failure was a compile that failed while the tree's code
---- that compiles differs from the tool's ([`code_identity.coded`]: the
---- checker and the rules it holds a tree to, lang.positions among
---- them): the second result of `into`. Returns the
---- exit code, having said why.
+--- Handles a failed Teal rebuild that reported `trouble`, logging the reason and returning the exit code. `moved` is
+--- the second result of `into`: true when compilation failed while the tree's compiler code differs from the tool's
+--- ([`code_identity.coded`], covering the checker and its rules, including lang.positions).
 ---
---- A failure while the compiler has not moved is the tree's own error,
---- and is said as it is. When it has, the tool's checker may simply not
---- understand what the tree's compiler modules now do (a stale tool's
---- result for a call it has no rule for is `T (unresolved generic)`),
---- so no rebuild by it can finish and a boot is what mends it: the path
---- a core change takes, unless `COSMIC_AUTO_BOOT=0` says to refuse
---- ([`reboot.auto_boot`]). Only a failure boots, not every edit to a
---- compiler module, most of which change nothing a compile stores, and none
---- where the refused file is an edited one of the checker's own ([`reboot.edited_reader`]).
---- The caller has closed its working database ([`reboot.boot_into`]).
---- `environment` is what the boot runs in, this process's by default.
---- A boot that starts re-enters `argv` and does not return here.
+--- If the compiler has not changed, the failure is the tree's own error and is reported as is. If the compiler has
+--- changed, the tool's checker may not understand what the tree's compiler modules now do (for example, reporting
+--- `T (unresolved generic)` for a call it has no rule for). Because the stale tool cannot finish the rebuild, this
+--- function boots the tree instead (the path a core change takes), unless `COSMIC_AUTO_BOOT=0` refuses auto-boot
+--- ([`reboot.auto_boot`]). Only a compile failure triggers a boot, not every edit to a compiler module (most edits
+--- change nothing a compile stores), and never if the refused file is an edited checker file
+--- ([`reboot.edited_reader`]). The caller must close its working database first ([`reboot.boot_into`]). `environment`
+--- sets the boot environment, defaulting to this process's environment. A boot that starts re-enters `argv` and does
+--- not return.
 function reboot.rebuild_failed(root: string, argv: {string},
                                trouble: string, moved: boolean,
                                environment?: {string:string}): integer
@@ -1152,55 +1076,45 @@ function reboot.rebuild_failed(root: string, argv: {string},
   log:complain("the tool cannot compile the tree and its compiler or checker has changed; " ..
       "booting it instead of rebuilding")
   local booted, refused = boot_stale(root, argv, environment)
-  -- Only a boot that failed returns: the compile failure it was to mend
-  -- is then the first thing the person needs, unless the boot's checker,
-  -- the tree's own, refused the tree and said why itself.
+  -- Execution reaches here only if the boot failed. Report the original compile failure first, unless the boot's own
+  -- checker already refused the tree and printed why.
   if not refused then log:complain(trouble) end
   log:complain(booted)
   return 3
 end
 
---- Whether the tool is as new as cosmic's own tree, whose working database is `db`, and settled: the case where
---- [`reboot.guard`] returns nil at once, rebuilding and re-entering nothing. Unlike the guard it writes nothing, so it
---- reads a database it does not hold ([`work.settled_read`]).
+--- Returns true if the running tool is as new as cosmic's own tree (whose working database is `db`) and settled. In
+--- that case [`reboot.guard`] returns nil immediately without rebuilding or re-entering. Unlike [`reboot.guard`],
+--- this function writes nothing, so it can read a database it does not hold ([`work.settled_read`]).
 function reboot.settled(db: Sqlite.Handle): boolean
   local fingerprint, _ = identity.hash_over(db, "1")
   return fingerprint ~= nil and fingerprint == (meta_of("boot_hash") or "") and not unsettled()
 end
 
---- The staleness guard every verb that builds the tree applies once
---- it has staged it, before it compiles anything: `cosmic <file.tl>`,
---- `cosmic test`, and through [`reboot.stale_exit`] the read-only verbs.
---- A stale tool would check and compile the tree with a checker the
---- tree no longer agrees with, and run embedded `cosmic.*` and `internal.build.*`
---- code from an old tree. When only Teal moved, the tool rebuilds itself
---- and re-enters `argv`; when the C core moved, it has zig boot it,
---- unless `COSMIC_AUTO_BOOT=0` says to refuse; so does a rebuild whose
---- compile fails once the compiler's modules moved
---- ([`reboot.rebuild_failed`]). Only the tree's own tool
---- ([`tree.own_tool`]) does either; another refuses with
---- `foreign_refusal`, rebuilding nothing, and so does the checked
---- suite's sanitized tool, with [`sanitized_refusal`]. A fresh tool of the tree's
---- own whose database another writer wrote (`unsettled`) writes itself
---- again, as a rebuild does, and re-enters `argv` (where only its stamps
---- are missing, it writes those alone: `restamp`); so does one a
---- rebuild just wrote that is stale by its own code, which a rebuild
---- across a change to the fingerprint itself leaves. Each takes the
---- rebuild lock first (`serialize`): a run that finds another rebuilding
---- waits for it and re-enters `argv` on the tool it wrote.
+--- Checks whether the running tool is stale after staging the tree and before compiling anything. Every verb that
+--- builds the tree calls this guard: `cosmic <file.tl>`, `cosmic test`, and (through [`reboot.stale_exit`]) the
+--- read-only verbs. A stale tool would check and compile the tree with a checker the tree does not agree with, and
+--- run embedded `cosmic.*` and `internal.build.*` code from an old tree.
 ---
---- `handle` is the working database of `root`, which must be cosmic's
---- own tree ([`tree.standing`]), open and staged. Returns nil when the tool
---- is fresh, handing `handle` back open for the caller to go on with.
---- Otherwise it has said why on stderr and closed `handle`, and returns
---- the exit code the caller returns at once: 3 for a refusal, or a
---- rebuild or boot that failed, and 1 when the check itself failed.
---- With `reads`, for a verb that only reads, it waits for no run holding
---- the rebuild lock: where one does, it closes `handle`, says so once,
---- and returns -1 (`read_on`), or -2 (`read_on_fresh`) for a tool as new
---- as the tree but unsettled, the verb going on with its own code.
---- `seen` is [`reboot.Seen`]. `argv` is the command line, re-entered after a
---- rebuild.
+--- - When only Teal changed, the tool rebuilds itself and re-enters `argv`.
+--- - When the C core changed, the tool runs zig to boot itself, unless `COSMIC_AUTO_BOOT=0` refuses auto-boot. A
+---   rebuild whose compile fails after compiler modules changed also boots ([`reboot.rebuild_failed`]).
+--- - Only the tree's own tool ([`tree.own_tool`]) rebuilds or boots. Any other tool refuses with `foreign_refusal`
+---   without rebuilding, and the checked suite's sanitized tool refuses with [`sanitized_refusal`].
+--- - A fresh tool of the tree's own whose database was written by another writer (`unsettled`) writes itself again
+---   and re-enters `argv` (if only its stamps are missing, it writes those alone with `restamp`). A tool a rebuild
+---   just wrote that is stale by its own code, left by a rebuild across a change to the fingerprint itself, does the
+---   same.
+--- - Each rebuild or boot takes the rebuild lock first (`serialize`). A run that finds another run rebuilding waits
+---   for that run and re-enters `argv` on the tool it wrote.
+---
+--- `handle` is the open, staged working database of `root`, which must be cosmic's own tree ([`tree.standing`]).
+--- Returns nil when the tool is fresh, leaving `handle` open for the caller. Otherwise it prints the reason to
+--- stderr, closes `handle`, and returns an exit code for the caller to return immediately: 3 for a refusal or a
+--- failed rebuild or boot, and 1 when the check itself fails. With `reads` set for a read-only verb, it does not wait
+--- for a run holding the rebuild lock. If another run holds the lock, it closes `handle`, says so once, and returns
+--- -1 (`read_on`), or -2 (`read_on_fresh`) for a tool as new as the tree but unsettled; the verb then continues with
+--- its own code. `seen` is [`reboot.Seen`]. `argv` is the command line to re-enter after a rebuild.
 function reboot.guard(handle: work.Handle, root: string,
                       argv: {string}, reads?: boolean, seen?: reboot.Seen): integer?
   local state, state_trouble = state_of(handle, seen)
@@ -1231,8 +1145,8 @@ function reboot.guard(handle: work.Handle, root: string,
       log:complain(closing(handle, refused))
       return 3
     end
-    -- A lean tool ([`writer.lean_key`]) holds none of what a reader asks for: a reader waits for the run that
-    -- builds it again rather than read on with it, but an editor's session, which cannot wait, goes on.
+    -- A lean tool ([`writer.lean_key`]) lacks what a reader needs. A reader waits for the run rebuilding the tool
+    -- instead of continuing with the lean tool, except an editor session, which cannot wait and continues.
     local waited = serialize(handle, root, argv, reads == true and (rechecking or meta_of(writer.lean_key, seen) == nil))
     if waited == read_on then
       return read_on_fresh
@@ -1263,8 +1177,8 @@ function reboot.guard(handle: work.Handle, root: string,
       return 3
     end
     if entered_by(seen) ~= nil then
-      -- Named before the handle closes: which modules the tool lacks as the tree has them, or that the
-      -- core itself differs, so a caller sees what to run (a run started again, `bin/zig build boot`).
+      -- Collect the reason before closing `handle` (the modules that differ from the tree, or a core mismatch) so the
+      -- caller sees what to run next (rerun the command, or run `bin/zig build boot`).
       local moved = stale_reason.of(handle)
       if moved == "" then
         moved = " (the core differs from the tree's: `bin/zig build boot` rebuilds it)"
@@ -1284,22 +1198,19 @@ function reboot.guard(handle: work.Handle, root: string,
     log:complain(reboot.boot_into(root, argv))
     return 3
   end
-  -- state == "teal"
-  -- A rebuild records the tree's fingerprint by the rebuilding tool's
-  -- own internal.build.identity, so when the tree moved what that fingerprint covers
-  -- (`is_tool`, `record_fingerprint`) the tool it wrote is stale by its
-  -- own code. internal.build.identity is in the writer's identity (`writer_roots`),
-  -- so that tool is `unsettled` too: it builds itself again, once, as a
-  -- fresh unsettled tool does, keyed and signed by what its own code,
-  -- which is the tree's ([`carries_tree_code`]), takes of the tree, rather
-  -- than refusing; `into` sets the marker to "2", so a tool stale after
-  -- that refuses.
+  -- Here `state` is "teal": only Teal differs, or this runs in a page, which cannot rebuild the core ([`state_of`]).
+  --
+  -- A rebuild records the tree's fingerprint using the rebuilding tool's own internal.build.identity.
+  -- When the tree changed what that fingerprint covers (`is_tool`, `record_fingerprint`), the rebuilt tool is stale
+  -- by its own code. Because internal.build.identity is part of the writer's identity (`writer_roots`), that tool is
+  -- also `unsettled`. Instead of refusing, it builds itself once more (like a fresh unsettled tool), keyed and signed
+  -- by its own code, which matches the tree ([`carries_tree_code`]). `into` sets the marker to "2", so a tool that is
+  -- still stale after that refuses.
   local settle = entered_by(seen) == "1" and unsettled(seen)
   local refused = refusal(settle, seen)
   if refused ~= nil then
-    -- What still differs says whether the tree moved after the rebuild
-    -- read it (an edit while the command ran), which a run started again
-    -- rebuilds, or the rebuild wrote a tool that is not the tree's.
+    -- The remaining differences show whether the tree changed after the rebuild read it (an edit while the command
+    -- ran, which rerunning the command rebuilds) or the rebuild wrote a tool that does not match the tree.
     if not settle then
       refused = refused .. stale_reason.of(handle) ..
         "; if a module changed after the rebuild read it, run the command again to rebuild the tool"
@@ -1322,7 +1233,7 @@ function reboot.guard(handle: work.Handle, root: string,
   return reboot.rebuild_failed(root, argv, trouble, moved)
 end
 
---- Whether the running tool, as `seen` has it, is known to be the own tool of `root` ([`tree.own_tool`]).
+--- Returns true if the running tool (as reported by `seen`) is known to be `root`'s own tool ([`tree.own_tool`]).
 function reboot.runs_own(root: string, seen?: reboot.Seen): boolean
   local tool: string? = nil
   if seen ~= nil then tool = seen.tool end
@@ -1330,13 +1241,15 @@ function reboot.runs_own(root: string, seen?: reboot.Seen): boolean
   return own == true
 end
 
---- What says which files the running tool is older than, for a process that serves others until it is replaced (a `cosmic
---- lsp` that listens): a digest of `home`, the checkout it was built from ([`fresh_tool.checkout`]), as it stands
---- ([`staged_state`]), by which the caller knows the files a rebuild failed on. Nil where the tool is the checkout's, which
---- is then held to it, and nil where no rebuild can put it right now: another run holds the checkout's rebuild lock or its
---- working database, or the tool rebuilds nothing. A tool that is not known to be the checkout's leaves it unchecked
---- ([`reboot.unchecked`]). It stages the checkout where a file moved, and rebuilds nothing: [`reboot.recheck`] does.
---- `seen` is how a test has the check see the running tool ([`reboot.Seen`]).
+--- Returns a digest of `home` (the checkout the running tool was built from, [`fresh_tool.checkout`]) as it stands
+--- ([`staged_state`]), identifying which files the running tool is older than. Used by a process that serves others
+--- until replaced (such as a listening `cosmic lsp`) so the caller knows which files a rebuild failed on.
+---
+--- Returns nil if the tool already matches the checkout (which is then held to it), or if no rebuild can update the
+--- tool right now because another run holds the checkout's rebuild lock or working database, or because the tool does
+--- not rebuild. A tool not known to be the checkout's own leaves the checkout unchecked ([`reboot.unchecked`]).
+--- Stages the checkout when a file changed, without rebuilding ([`reboot.recheck`] rebuilds). `seen` lets a test
+--- control how the check sees the running tool ([`reboot.Seen`]).
 function reboot.outdated(home: string, seen?: reboot.Seen): string?
   local directory, _ = build_paths.optional(home)
   if directory == nil then return nil end
@@ -1373,18 +1286,17 @@ function reboot.outdated(home: string, seen?: reboot.Seen): string?
   return if elsewhere == false then digest else nil end
 end
 
---- What the tree at `root` is to the running tool, as `seen` has the tool
---- ([`reboot.Seen`]): [`tree.standing`] for the tool's `built_from` and the
---- path it was started as. A verb that stages the tree asks this once, on
---- the way into [`reboot.stale_exit`], and again only if it stages.
+--- Returns [`tree.standing`] for the tree at `root`, using the running tool's `built_from` and the path it was
+--- started as (or `seen`, [`reboot.Seen`]). A verb that stages the tree calls this once on the way into
+--- [`reboot.stale_exit`], and again only if it stages.
 function reboot.standing(root: string, seen?: reboot.Seen): tree.Standing?, string
   local started_as: string? = nil
   if seen ~= nil then started_as = seen.tool end
   return tree.standing(root, meta_of("built_from", seen), started_as)
 end
 
---- The checkout the running tool holds itself to from a tree that is not
---- cosmic's own, as `seen` has the tool ([`tree.checkout`]), and its standing.
+--- Returns the checkout path and standing ([`tree.checkout`]) that the running tool holds itself to when run outside
+--- cosmic's own tree, using `seen` if given. Returns nil, nil if no checkout applies.
 local function checkout_of(seen?: reboot.Seen): string?, tree.Standing?
   local tool: string? = nil
   if seen ~= nil then tool = seen.tool end
@@ -1394,15 +1306,18 @@ local function checkout_of(seen?: reboot.Seen): string?, tree.Standing?
   return built, standing
 end
 
---- Builds a lean tool ([`writer.lean_key`]) again before it runs `argv`, whatever the verb and wherever it is run:
---- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no other path that goes on
---- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
---- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
---- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
---- [`reboot.recheck`], and where that check is not made it tells the person and serves with what the tool has.
---- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
---- a lean tool whose settle the tree refuses; else the exit code, having said why: the caller goes on past it only to
---- print help ([`cmd.cosmic.dispatch`]), which says what it lacks.
+--- Rebuilds a lean tool ([`writer.lean_key`]) before it runs `argv`, regardless of the verb or directory. A lean tool
+--- lacks docs, links, CA roots, and notices, so no unchecked path (such as a run in a project or a run that finds the
+--- working database busy) may run with it. This waits for the rebuild lock, settles in the checkout the tool was
+--- built from ([`reboot.guard`]), and re-enters `argv`.
+---
+--- A `cosmic lsp` session does not take this path. It settles before its first message via [`reboot.recheck`]. If
+--- that check is not made, it informs the user and serves with what the tool has.
+---
+--- Returns nil if the tool is not lean, or for `--version`. `--version` reads only the file the tool runs from, so it
+--- works on a lean tool even if the tree refuses to settle it. Otherwise, reports the reason and returns an exit
+--- code. The caller continues past this only to print help ([`cmd.cosmic.dispatch`]), which states what the tool
+--- lacks.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
   if meta_of(writer.lean_key, seen) == nil or argv[1] == "--version" then
     return nil
@@ -1434,38 +1349,35 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, `help`
-  -- ([`cmd.cosmic.dispatch`] goes on with it past this), and a session.
+  -- A successful settle replaced this process. A failed settle leaves a tool that runs only `--version`, `help`
+  -- ([`cmd.cosmic.dispatch`] continues past this), and a session.
   log:complain("this lean tool runs only `--version` and `help` until it is rebuilt: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
 end
 
---- Boots every core for a command that needs one the running tool lacks,
---- a tool of the host's core alone ([`artifact.host_only`]) asked for a
---- portable program, and replaces this process with the tool that boot
---- wrote, running `argv` again: `bin/zig build boot -Dboot-cores=all` in
---- the checkout the tool was built from. The tool is of every core from
---- then on, and so is each boot it starts ([`reboot.boot_command`]). The
---- caller has found the tool host-only, and holds no lock and no database
---- of the checkout.
+--- Boots every core when a host-only tool ([`artifact.host_only`]) is asked for a portable program and lacks a
+--- required core. Runs `bin/zig build boot -Dboot-cores=all` in the checkout the tool was built from, replaces this
+--- process with the new tool, and re-runs `argv`. From then on, the tool carries every core, and so does each boot it
+--- starts ([`reboot.boot_command`]). The caller has already found the tool to be host-only and holds no lock or
+--- database of the checkout.
 ---
---- Only that checkout's own tool boots ([`checkout_of`]), and not under
---- `COSMIC_AUTO_BOOT=0` ([`reboot.auto_boot`]). It boots once: a process
---- this boot entered (the `marker` is `every_core`) runs a tool still
---- host-only after it, and boots nothing. One a rebuild or a boot of a
---- stale tool entered boots, since a tool is often both stale and
---- host-only, after an edit or a pull. Nor does it wait for another run
---- that holds the checkout's rebuild lock, a `cosmic test` there above
---- all, whose own tests run this command and whose lock the boot would
---- wait on for good. In each of those it returns nil, for the caller
---- to say what it lacks. Otherwise it returns only when the boot failed
---- or its tool could not be entered, saying why. `argv` is the command
---- line, re-entered after the boot. `seen` is how a test has it see the
---- running tool ([`reboot.Seen`]): the path it runs as and the checkout it
---- records. `environment` is what says whether it boots and what entered
---- it, and what the boot and the tool it enters run in, this process's by
---- default.
+--- Returns nil (leaving the caller to report what is missing) in any of these cases:
+---
+--- - The tool is not that checkout's own tool ([`checkout_of`]).
+--- - `COSMIC_AUTO_BOOT=0` is set ([`reboot.auto_boot`]).
+--- - This process was already entered by this boot (`marker` is `every_core`), even if the tool is still host-only.
+--- - Another run holds the checkout's rebuild lock, such as a `cosmic test` in the checkout whose own tests run this
+---   command and whose lock the boot would wait on forever.
+---
+--- A process entered by a rebuild or a boot of a stale tool still boots, because a tool is often both stale and
+--- host-only after an edit or a pull. Otherwise, it returns only if the boot fails or the new tool cannot be entered,
+--- returning the reason.
+---
+--- `argv` is the command line re-entered after the boot. `seen` lets a test specify the running tool
+--- ([`reboot.Seen`]): the path it runs as and the checkout it records. `environment` controls whether it boots and
+--- what entered it, and is the environment in which the boot and the re-entered tool run. It defaults to this
+--- process's environment.
 function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
                                 environment?: mut {string:string}): string?
   local home, _ = checkout_of(seen)
@@ -1486,80 +1398,63 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
       "or one that carries Workers for Cloudflare, needs every core", environment or running_in(), every_core))
 end
 
---- The staleness guard for a verb that runs `internal.build.*` Teal this binary
---- embedded at its own boot before, or without, compiling the tree
---- itself -- `docs`, `uses`, `help`, `todos`, `fix`, and the
---- `fresh` ones, `lsp` among them ([`cmd/cosmic/verb_spec.tl`]). `fix` compiles
---- the tree after this check, with the code the check holds to it. Inside
---- cosmic's own tree, an edit to that Teal is otherwise invisible
---- until `bin/zig build boot`, where `AGENTS.md` (step 3) promises an
---- edit to Teal rebuilds on its own.
+--- Guards a verb that runs `internal.build.*` Teal embedded in this binary at boot, before or without compiling the
+--- tree itself. These are `docs`, `uses`, `help`, `todos`, `fix`, and the `fresh` verbs, including `lsp`
+--- ([`cmd/cosmic/verb_spec.tl`]). `fix` compiles the tree after this check, with the code this check verified against
+--- the tree. Inside cosmic's own tree, an edit to that Teal would otherwise stay invisible until
+--- `bin/zig build boot`, while `AGENTS.md` (step 3) promises that an edit to Teal rebuilds on its own.
 ---
---- The fresh case -- overwhelmingly the common one for a read-only
---- verb run again and again while nothing changed -- stats the tool's
---- recorded files and discovery directories ([`work.tool_moved`]). A
---- membership change takes the same full stage as an edit to a known file.
---- When neither moved, the `boot_hash` that same last stage recorded into
---- `meta` ([`identity.recorded_boot_hash`]) still describes `tool` exactly,
---- so it is read back rather than recomputed. Only when something moved,
---- or the database has no
---- recorded `boot_hash` yet (a fresh build directory, or one nothing has staged
---- for), does this fall back to [`work.stage`]'s directory walk and
---- [`reboot.guard`] -- the same path `cosmic test` always takes.
+--- In the fresh case (the common case for a read-only verb run repeatedly with no changes), this stats the tool's
+--- recorded files and discovery directories ([`work.tool_moved`]). A membership change triggers the same full stage
+--- as an edit to a known file. When neither changed, the `boot_hash` recorded into `meta` by the last stage
+--- ([`identity.recorded_boot_hash`]) still describes `tool` exactly, so it is read back instead of recomputed. Only
+--- when something changed, or when the database has no recorded `boot_hash` yet (a fresh build directory, or a
+--- directory nothing has staged for), does this fall back to [`work.stage`]'s directory walk and [`reboot.guard`],
+--- the same path `cosmic test` always takes.
 ---
---- A verb that only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never
---- waits here for another run that holds the working database's write
---- lock, whatever that run is: a build or a test run, which checks the
---- tool against the tree as it goes; a lookup's own build or `cosmic
---- lsp`'s stage, which stage the tree and check no tool; or a boot,
---- which writes a newer tool. This check is skipped, said once on stderr
---- ([`work.tell_busy`]), and the verb goes on with this binary's code,
---- stale or not, reading what that run last committed, which a newer
---- tool may have written. A database of another schema that another run
---- may be using, holding its write lock or the checkout's rebuild lock,
---- is skipped so too, said as [`work.tell_other_schema`] says, as is one
---- of a newer schema where the tool is not the tree's own. Where the
---- locks are free, the check is otherwise as for any verb, a database of another
---- schema made again as a build makes it ([`work.try_open_remaking`]).
---- Nor does it wait for another run that holds the checkout's rebuild
---- lock, a whole `cosmic test` run above all: where the tool is stale,
---- it rebuilds nothing, says so once
---- ([`rebuild_lock.tell_not_waiting`]), and goes on with this binary's
---- code as above, saying once too that the code is older than the
---- tree's. A tool as new as the tree but unsettled goes on so too. A verb
---- that writes waits for either lock, as its build would. Where it went
---- on without holding the tool to the tree, the verb's lookup builds
+--- A read-only verb (`reads` in [`cmd/cosmic/verb_spec.tl`]) never waits here for another run holding the working
+--- database's write lock, whatever that run is: a build or test run (which checks the tool against the tree as it
+--- goes), a lookup's own build or `cosmic lsp`'s stage (which stage the tree without checking the tool), or a boot
+--- (which writes a newer tool). Instead, the check is skipped and reported once on stderr ([`work.tell_busy`]). The
+--- verb continues with this binary's code, stale or not, reading what that run last committed (which a newer tool may
+--- have written).
+---
+--- A database with another schema is also skipped and reported via [`work.tell_other_schema`] if another run may be
+--- using it (holding its write lock or the checkout's rebuild lock), or if the schema is newer and the tool is not
+--- the tree's own. When the locks are free, the check proceeds as for any verb, recreating a database of another
+--- schema as a build does ([`work.try_open_remaking`]).
+---
+--- A read-only verb also does not wait for another run holding the checkout's rebuild lock, such as a full
+--- `cosmic test` run. If the tool is stale, it does not rebuild, reports this once
+--- ([`rebuild_lock.tell_not_waiting`]), notes once that the code is older than the tree's, and continues with this
+--- binary's code. A tool as new as the tree but unsettled continues the same way. A verb that writes waits for either
+--- lock, as its build would. Whenever a verb continues without verifying the tool against the tree, its lookup builds
 --- nothing ([`reboot.unchecked`]).
 ---
---- What such a reader reads, another run, of a newer tool or an older
---- one, may have written with code other than its own. So the working
---- database records the boot hash of the code that staged it
---- ([`work.other_code`]), and the projection the writer and the compiler
---- that wrote it ([`writer.other_code`]), and a reader whose code is
---- other than that says so once and reads none of it: `todos` lists no
---- TODO, `docs`, `uses` and `help` read the binary's own
---- databases alone, and `cosmic lsp`, which runs for good and so reads
---- them at every stage and hover once a boot or a rebuild has moved the
---- tool on, finds no module in the one and no docs in the other. `sql`
---- shows the rows as stored, taking them to mean nothing.
+--- Another run, using a newer or older tool, may have written the databases with different code. The working database
+--- therefore records the boot hash of the code that staged it ([`work.other_code`]), and the projection records the
+--- writer and compiler that wrote it ([`writer.other_code`]). A reader with different code reports this once and
+--- reads none of that data:
 ---
---- Where the tree is not cosmic's own (a project, or `internal/ci/`), the tool is
---- held instead to the checkout it was built from, when it is that
---- checkout's own tool ([`checkout_of`]): [`bin/cosmic`] runs it from any
---- directory, and a project run with a tool older than its checkout would
---- otherwise run the checkout's old code without a word. That check is
---- made once in a process ([`reboot.recheck`] makes it again), and as for a
---- verb that only reads whatever the verb is. It waits for no run in the
---- checkout and says nothing of one: where another run holds the
---- checkout's rebuild lock (a `cosmic test` there, whose own tests start
---- this program in projects) or its working database, the project run goes
---- on unchecked, as it does where that database cannot be opened.
+--- - `todos` lists no TODOs.
+--- - `docs`, `uses`, and `help` read only the binary's own databases.
+--- - `cosmic lsp` stays running and reads both databases on every stage and hover after a boot or rebuild advances
+---   the tool. It finds no modules in the working database and no docs in the projection.
 ---
---- Returns as [`reboot.guard`] does for the tree at `root`, the working
---- directory by default: nil to go on, when the tool is fresh or is held
---- to no tree, or an exit code to return at once, having said why. `argv` is
---- the command line, re-entered after a rebuild. `seen` is how a test has the
---- check see the running tool ([`reboot.Seen`]).
+--- `sql` shows the rows as stored, without interpreting them.
+---
+--- If the tree is not cosmic's own (a project, or `internal/ci/`), the tool is instead checked against the checkout
+--- it was built from, if it is that checkout's own tool ([`checkout_of`]). [`bin/cosmic`] runs the tool from any
+--- directory, so a project run with an outdated tool would otherwise run the checkout's old code without warning.
+--- This check runs once per process ([`reboot.recheck`] runs it again) and behaves like a read-only verb regardless
+--- of the verb. It never waits for a run in the checkout and reports nothing about it. If another run holds the
+--- checkout's rebuild lock (such as a `cosmic test` whose own tests start this program in projects) or its working
+--- database, or if that database cannot be opened, the project run continues unchecked.
+---
+--- Returns the same values as [`reboot.guard`] for the tree at `root` (the working directory by default): nil to
+--- continue when the tool is fresh or not tied to any tree, or an exit code to return immediately after reporting the
+--- reason. `argv` is the command line re-entered after a rebuild. `seen` lets a test specify the running tool
+--- ([`reboot.Seen`]).
 function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
                            seen?: reboot.Seen): integer?
   local at = root
@@ -1588,12 +1483,10 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
       return nil
     end
     checkout_held = true
-    -- A run in the checkout holds its rebuild lock for as long as it
-    -- runs: a `cosmic test` there above all, whose tests start this
-    -- program in projects of their own, unsandboxed ones finding the
-    -- checkout's build directory through their build home. The project
-    -- run leaves the checkout to that run, unchecked and saying nothing,
-    -- since what it would say is not about the project.
+    -- A run in the checkout holds its rebuild lock for its entire duration, especially a `cosmic test` whose tests
+    -- start this program in their own projects (unsandboxed tests find the checkout's build directory through their
+    -- build home). The project run leaves the checkout to that run, skipping the check silently because any message
+    -- would not be about the project.
     local directory, _ = build_paths.optional(home)
     if directory == nil then
       return nil
@@ -1602,12 +1495,9 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     if elsewhere ~= false then
       return nil
     end
-    -- The checkout's working database is read first without writing it
-    -- ([`work.tool_read_unwritten`]): opened as a stage opens it, it would
-    -- count a run and commit, so a project run with a fresh tool would
-    -- change the checkout's database, which nothing outside it asked to.
-    -- Only a tool that may be stale, or unsettled, opens it for the stage
-    -- and the guard below.
+    -- First read the checkout's working database without writing to it ([`work.tool_read_unwritten`]). Opening it as
+    -- a stage does would count a run and commit, modifying the checkout's database during a project run with a fresh
+    -- tool. Only a tool that may be stale or unsettled opens it for the stage and guard below.
     if fresh_tool.reads_fresh(home, seen) and not unsettled(seen) then
       return nil
     end
@@ -1662,8 +1552,8 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
       return 5
     end
     fresh = recorded ~= nil and recorded == (meta_of("boot_hash", seen) or "")
-    -- A tool that is not the tree's own never settles ([`reboot.guard`]),
-    -- so only the tree's own is sent there to.
+    -- A tool that is not the tree's own never settles ([`reboot.guard`]), so only the tree's own tool is sent there
+    -- to settle.
     if fresh and unsettled(seen) then
       local tool: string? = nil
       if seen ~= nil then tool = seen.tool end
@@ -1672,8 +1562,8 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     end
   end
   if not fresh then
-    -- What tells a stale tool is the staged rows, so a stale reader writes them even where another run holds the rebuild
-    -- lock, which `serialize` finds only after it.
+    -- The staged rows show whether a tool is stale, so a stale reader writes them even if another run holds the
+    -- rebuild lock. `serialize` finds the lock only after staging.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))
@@ -1702,14 +1592,11 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   return nil
 end
 
---- The check before a verb that holds the tool only to cosmic's own tree,
---- as it builds it ([`reboot.guard`]): `cosmic <file.tl>`, `test`, `build`
---- and `fix`. Where `root` is not cosmic's own, it holds the tool to the
---- checkout it was built from, as [`reboot.stale_exit`] does; where it
---- is, or `root` cannot be held to the tool, it returns nil at once, the
---- verb's own guard or its own reading of the tree saying the rest. `argv` is
---- the command line, re-entered after a rebuild. `seen` is how a test has the
---- check see the running tool ([`reboot.Seen`]).
+--- Runs the check before a verb that holds the tool only to cosmic's own tree as it builds it ([`reboot.guard`]):
+--- `cosmic <file.tl>`, `test`, `build` and `fix`. If `root` is not cosmic's own tree, holds the tool to the checkout
+--- it was built from, as [`reboot.stale_exit`] does. If `root` is cosmic's own tree, or cannot be held to the tool,
+--- returns nil at once; the verb's own guard or reading of the tree handles the rest. `argv` is the command line,
+--- re-entered after a rebuild. `seen` lets a test control how the check sees the running tool ([`reboot.Seen`]).
 function reboot.checkout_exit(argv: {string}, root: string, seen?: reboot.Seen): integer?
   local standing, _ = reboot.standing(root, seen)
   if standing == nil or standing.own then

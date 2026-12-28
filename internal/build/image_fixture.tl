@@ -1,5 +1,5 @@
---- The images that the tests of [`cosmic.image`] read: small JPEGs and
---- WebPs, and the parts to build a PNG, a GIF or a WebP of.
+--- The images that the [`cosmic.image`] tests read: small JPEGs and WebPs, and helpers to build a PNG, a GIF, or a
+--- WebP.
 
 local Codec = require("cosmic.codec")
 
@@ -8,19 +8,16 @@ local raw_compress = require("internal.cosmic.compress")
 local record image_fixture
   --- The bytes every PNG begins with.
   PNG_MAGIC: string
-  --- A gradient 17 wide and 9 high, whose pixel at (x, y) is (15 * x,
-  --- 28 * y, 10 * (x + y)), as Pillow writes it: a baseline JPEG with its
-  --- colours at half the size, a progressive one, one in grey and one in
-  --- CMYK.
+  --- A 17-by-9 gradient whose pixel at (x, y) is (15 * x, 28 * y, 10 * (x + y)), as Pillow writes it: a baseline JPEG
+  --- with its colours at half size, a progressive JPEG, a greyscale JPEG, and a CMYK JPEG.
   BASELINE: string
   PROGRESSIVE: string
   GREY: string
   CMYK: string
-  --- A PNG's chunk of `kind`, with its length and its checksum.
+  --- Returns a PNG chunk of `kind` containing `data`, with its length and checksum.
   chunk: function(kind: string, data: string): string
-  --- The same gradient as Pillow writes it as a WebP: lossy, lossless, and
-  --- both with an alpha, 0 where x + y is a multiple of three and
-  --- 255 - 20 * y elsewhere, which the lossless one holds beside an EXIF.
+  --- The same gradient as Pillow writes it as WebP: lossy, lossless, and both with alpha (0 where x + y is a multiple
+  --- of three and 255 - 20 * y elsewhere). The lossless alpha image also holds an EXIF.
   WEBP_LOSSY: string
   WEBP_LOSSLESS: string
   WEBP_LOSSY_ALPHA: string
@@ -29,22 +26,20 @@ local record image_fixture
   --- of their own strengths, one of them 0, and steps that meet their bound.
   WEBP_SEGMENTS: string
   WEBP_STEPS: string
-  --- A WebP's chunk of `kind`, with its length and its padding.
+  --- Returns a WebP chunk of `kind` containing `data`, with its length and padding.
   riff: function(kind: string, data: string): string
-  --- A WebP of `chunks`.
+  --- Returns a WebP containing `chunks`.
   webp: function(chunks: string): string
-  --- The header chunk of a WebP of more than one chunk, whose canvas is
-  --- `width` by `height`.
+  --- Returns the header chunk for a multi-chunk WebP with a `width` by `height` canvas.
   vp8x: function(flags: integer, width: integer, height: integer): string
-  --- The chunk of an animation's frame, `width` by `height`, at column
-  --- `left` and row `top`, which are even, that `chunks` hold.
+  --- Returns an animation frame chunk (`width` by `height`) holding `chunks` at column `left` and row `top`. Both
+  --- `left` and `top` must be even.
   anmf: function(left: integer, top: integer, width: integer, height: integer, chunks: string, flags?: integer): string
-  --- A GIF's header for a canvas of `width` by `height`, with a palette of
-  --- 128 colours, of which colour n is (n, 2 * n, 255 - n).
+  --- Returns a GIF header for a `width` by `height` canvas with a 128-colour palette where colour n is (n, 2 * n, 255 -
+  --- n).
   gif_header: function(width: integer, height: integer): string
-  --- A GIF's frame at column `left` and row `top`, whose `indexes`, a byte
-  --- of 0 to 127 for each pixel in the order of the file, are stored with
-  --- no compression. A pixel of the index `clear` is transparent.
+  --- Returns an uncompressed GIF frame at column `left` and row `top`. `indexes` holds one byte (0 to 127) per pixel
+  --- in file order. A pixel with index `clear` is transparent.
   gif_frame: function(left: integer, top: integer, width: integer, height: integer, indexes: string, clear?: integer, interlaced?: boolean, disposal?: integer): string
 end
 

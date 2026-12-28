@@ -35,17 +35,16 @@ local record docs_checks
   --- A search in words and what it must find.
   record Search
     query: string
-    --- The symbols any one of which must be among the first three answers. A trailing `.` names every symbol under a
-    --- prefix (`Hash.` is any of `Hash`'s).
+    --- Symbols of which at least one must appear among the first three results. A trailing `.` matches every symbol
+    --- under a prefix (`Hash.` matches any symbol of `Hash`).
     reaches: {string}
   end
 end
 
---- The database a release binary carries of the projection at `whole`
---- ([`internal.build.writer`]'s `carried`): the only rows a public source has,
---- read without a query of the rest. Made at `scratch`, opened, and
---- unlinked, so nothing is left behind; with `kept`, left at `scratch` for
---- another process to open too, for the caller to remove once it is done.
+--- Builds and opens the release-binary subset of the projection at `whole` ([`internal.build.writer`]'s `carried`),
+--- containing only the rows a public source has so queries never touch the rest. Writes the database at `scratch`,
+--- opens it and unlinks it so nothing is left behind. If `kept` is true, leaves the file at `scratch` for another
+--- process to open, and the caller removes it when done.
 function docs_checks.carried(whole: string, scratch: string, kept?: boolean): Build?, string
   local made, made_trouble = writer.carried(whole, scratch)
   if not made then
@@ -96,14 +95,13 @@ unresolved["cosmic docs Tally.words"] = "the project guide's own module, which i
 --- fine or what it waits on.
 local undocumented: {string: string} = {}
 
---- Where an internal path (`internal/cosmic/`, `internal/build/`, `core/`) or a
---- module name of the build (`internal.cosmic.`) shows in a rendered
---- page's text, as a Lua pattern for what precedes it.
+--- Lua pattern for what precedes an internal path (`internal/cosmic/`, `internal/build/`, `core/`) or a build module
+--- name (`internal.cosmic.`) in a rendered page's text.
 local boundary = "[^%w_/%.]"
 
 local internal_paths: {string} = { "internal/cosmic/", "internal/build/", "core/", "internal%.cosmic%." }
 
---- Whether `line` names an internal path outside a code sample.
+--- Returns the internal path named in `line` outside a code sample, or nil if there is none.
 local function internal_in(line: string): string?
   -- Each path has one of the two, and few lines have either.
   if line:find("/", 1, true) == nil and line:find("internal.", 1, true) == nil then return nil end
@@ -117,10 +115,9 @@ local function internal_in(line: string): string?
   return nil
 end
 
---- The lines of a rendered page that are prose or listing, not the
---- location line (the first, `cosmic.fs Fs.read (cosmic/fs.tl:37)`,
---- which names the file on purpose) and not an example's source, which
---- is a worked program and may say what it likes.
+--- Returns the lines of a rendered page that are prose or listings. Excludes the first line (the location line, such
+--- as `cosmic.fs Fs.read (cosmic/fs.tl:37)`, which names the file on purpose) and example source code, which is a
+--- worked program and may contain any text.
 local function shown_prose(lines: {string}): {string}
   local out: mut {string} = {}
   local source = false
@@ -145,8 +142,8 @@ local function shown_prose(lines: {string}): {string}
   return out
 end
 
---- Whether a rendered line lists a member whose name a module keeps to
---- itself: a field, value or function written `_name`.
+--- Returns true if a rendered line lists a member whose name a module keeps to itself: a field, value or function
+--- written `_name`.
 local function private_member(line: string): boolean
   return line:match("^%s+_[^_][%w_]*%??:") ~= nil or
     line:match("^%s+function [%w_%.]*[%.:]_[^_][%w_]*%(") ~= nil or
@@ -154,33 +151,25 @@ local function private_member(line: string): boolean
     line:match("^%s+_[^_][%w_]*%(") ~= nil
 end
 
---- What the projection `db`, read as a public source, renders wrongly.
---- Every public module and every record, enum, interface, type and
---- function is looked up as `cosmic docs <name>` would and, for a
---- module or a type, rendered; a field or an enum value is judged by
---- its row and by the page of the type that lists it.
+--- Returns the rendering problems found in the projection `db` when read as a public source. Every public module,
+--- record, enum, interface, type and function is looked up as `cosmic docs <name>` would; modules and types are
+--- rendered, and fields and enum values are checked by their row and by the page of the type that lists them.
 ---
---- - Every name the index lists resolves to a page, and so does every
----   name a type's page lists under a type it stands for
----   ([`Child.Options.fds`], [`Sqlite.Handle.exec`]).
---- - No `local` type is shown that no public signature names (a
----   record the module returns is named by its members instead), and no
----   `_`-named member is listed.
---- - No `--` in a signature, where a comment inside a function body
----   would surface.
---- - Every public function, and every field of a public record, has a
----   doc comment; `exempt.undocumented` names the ones left out and
----   why, and one now documented is reported as stale.
---- - No internal path (`internal/cosmic/`, `internal/build/`, `core/`) in the
----   prose, a note under an inherited member included. The first line
----   of a page, which locates the declaration in its file, is not
----   prose, and an example's source is a program of its own. A member
----   inherited from a `internal.cosmic` type is shown without a
----   location, so no internal file is named for one.
+--- - Every name the index lists resolves to a page, and so does every name a type's page lists under a type it stands
+---   for ([`Child.Options.fds`], [`Sqlite.Handle.exec`]).
+--- - No `local` type is shown unless a public signature names it (a record the module returns is named by its members
+---   instead), and no `_`-named member is listed.
+--- - No `--` appears in a signature, where a comment inside a function body would surface.
+--- - Every public function and every field of a public record has a doc comment; `exempt.undocumented` lists the
+---   exceptions and why, and an exempted member that is now documented is reported as stale.
+--- - No internal path (`internal/cosmic/`, `internal/build/`, `core/`) appears in prose, including a note under an
+---   inherited member. The first line of a page, which locates the declaration in its file, is not prose, and an
+---   example's source is a program of its own. A member inherited from an `internal.cosmic` type is shown without a
+---   location, so no internal file is named for it.
 ---
---- `exempt` is what to let stand; defaults to the tree's own. `files`, where given, is the files whose modules
---- alone are judged, by their paths from the root (a narrowed `cosmic fix <paths>`): an exemption of another
---- module's is not reported as stale.
+--- `exempt` holds the exemptions to allow and defaults to the tree's own. If `files` is given, only the modules in
+--- those files (by path from the root, for a narrowed `cosmic fix <paths>`) are checked. An exemption for another
+--- module is not reported as stale.
 function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {string: boolean}): {string}
   local excused = (exempt and exempt.undocumented) or undocumented
   local kept = (exempt and exempt.surfaces) or surfaces
@@ -205,7 +194,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
     return { "reading the docs: " .. tostring(trouble) }
   end
   local shown: Sqlite.Rows = rows
-  -- The modules judged: every one, or those `files` declare.
+  -- The modules to check: all modules, or only those declared in `files`.
   local judged: {string: boolean}? = nil
   if files ~= nil then
     local declared: mut {string: boolean} = {}
@@ -235,8 +224,8 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
     return found
   end
 
-  -- The page of a container: its rendered lines, held to what a reader
-  -- may see, and each name it lists under a type it stands for.
+  -- Checks a container's rendered page against what a reader may see, and checks each name it lists under a type it
+  -- stands for.
   local function inspect(label: string, entry: Doc.Entry)
     local lines, render_trouble = Doc.render(view, entry)
     if lines == nil then
@@ -257,8 +246,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
         break
       end
     end
-    -- What a type stands for lists its target's members, each of which
-    -- has to resolve as `Type.member`.
+    -- A type that stands for another lists its target's members, and each must resolve as `Type.member`.
     local alias = entry.signature:match("^type ") ~= nil
     local inherited = false
     for _, line in ipairs(lines) do
@@ -269,7 +257,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
       elseif line:match("^  %S") ~= nil then
         inherited = false
       elseif inherited and line:match("^    [%a_]") ~= nil then
-        -- A field a record writes is listed with its `mut`.
+        -- A mutable field is listed with `mut`.
         local name = assert(line:match("^    mut ([%w_]+)") or line:match("^    ([%w_]+)"),
           "a line that starts with a letter or an underscore has a name")
         local asked = entry.source_symbol .. "." .. name
@@ -303,7 +291,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
         if entry.module == summary.module and entry.symbol == "" then
           answered = true
           inspect(summary.module, entry)
-          -- A module typed as another record has a row with no text where it has no doc comment.
+          -- A module typed as another record has a row with no text if it has no doc comment.
           if entry.text:match("%S") == nil then
             out[#out + 1] = summary.module .. ": no doc comment of its own; write one at the top of its file"
           end
@@ -316,9 +304,8 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
     end
   end
 
-  -- A `local` type is shown only where a public signature names it, or
-  -- as the record the module returns, whose members are named for it
-  -- ([`Fs.read`] is `read`). Nothing else of a module's own is a reader's.
+  -- A `local` type is shown only if a public signature names it, or if it is the record the module returns, whose
+  -- members are named for it ([`Fs.read`] is `read`). Nothing else private to a module is shown.
   local signatures: mut {string: mut {string}} = {}
   local canonical: mut {string: boolean} = {}
   for _, row in ipairs(shown) do
@@ -391,7 +378,7 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
           end
         end
       end
-      -- `type Result = Result` re-exports a type: the type's own docs are its.
+      -- `type Result = Result` re-exports a type and uses the type's own docs.
       local under = source_symbol:match("^(.*)%.[^.]*$")
       local is_field = kind == "field" and under ~= nil and signature:sub(1, 5) ~= "type "
       if (kind == "function" or kind == "method" or is_field) and text:match("%S") == nil then
@@ -404,9 +391,9 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
       end
     end
   end
-  -- An exemption names its module and then the symbol ([`cosmic.fs.Fs.read`]); where only some modules are judged, the
-  -- others' are neither used nor stale. The longest module the key starts with is its own: `cosmic.mcp.server.X` is
-  -- not cosmic.mcp's.
+  -- An exemption names its module and then the symbol ([`cosmic.fs.Fs.read`]). When only some modules are checked,
+  -- exemptions for other modules are neither used nor stale. The longest module name that a key starts with owns it:
+  -- `cosmic.mcp.server.X` does not belong to cosmic.mcp.
   local all_modules: mut {string: boolean} = {}
   if judged ~= nil then
     for _, row in ipairs(shown) do
@@ -435,8 +422,8 @@ function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {s
   return out
 end
 
---- Every backticked span of `text` outside a fenced block, with its
---- line breaks read as spaces: a doc comment wraps where it likes.
+--- Returns every backticked span in `text` outside fenced blocks, with line breaks replaced by spaces. Doc comments
+--- can wrap anywhere.
 local function spans(text: string): {string}
   local out: mut {string} = {}
   local prose = (text:gsub("```.-```", " "):gsub("%s+", " "))
@@ -446,28 +433,26 @@ local function spans(text: string): {string}
   return out
 end
 
---- Whether `word` stands for something the reader fills in
---- (`<module>`, `[verb]`, `...`, an option): no name to resolve.
+--- Returns true if `word` is a placeholder the reader fills in (`<module>`, `[verb]`, `...`, or an option) rather
+--- than a name to resolve.
 local function placeholder(word: string): boolean
   return word:find("[<>%[%]]") ~= nil or word:find("...", 1, true) ~= nil or
     word:sub(1, 1) == "-"
 end
 
---- What the projection `db` and the texts `help` name, that names
---- nothing: a backticked `cosmic docs <q>` whose query finds no page, a
---- `cosmic help <verb>` naming no verb, and a `Module.symbol` ([`Fs.read`])
---- of a public module that resolves to no symbol. Read in a public
---- module's docs (its own and its symbols'), in each user guide, and in
---- every text `cosmic help` prints. `help` is what `cosmic help` prints, by
---- what asks for it (see [`internal.build.help_source`]' `texts`); none by
---- default. `verbs` are the words `cosmic help <verb>` takes; defaults to
---- the verbs dispatch provides ([`internal.build.help_source`]' `verbs`).
---- `allowed` is the references left dangling on purpose, by the text
---- between the backticks, with the reason; defaults to the tree's own, and
---- one that now resolves is reported as stale. `files`, where given, is the
---- files (by their path under the tree's root) whose docs are read, and
---- nothing else: no help text, and no stale reference left to dangle, which
---- only every file can tell.
+--- Returns the broken references in `db` and `help`: a backticked `cosmic docs <q>` whose query finds no page, a
+--- `cosmic help <verb>` that names no verb, or a `Module.symbol` ([`Fs.read`]) of a public module that resolves to no
+--- symbol. Checks each public module's docs (the module's own and its symbols'), each user guide, and every text
+--- `cosmic help` prints.
+---
+--- `help` maps each query to the text `cosmic help` prints (see [`internal.build.help_source`]'s `texts`) and
+--- defaults to empty. `verbs` lists the verbs `cosmic help <verb>` accepts and defaults to the verbs dispatch
+--- provides ([`internal.build.help_source`]'s `verbs`). `allowed` maps intentionally dangling references (by the text
+--- between the backticks) to their reasons and defaults to the tree's own. An entry in `allowed` that now resolves is
+--- reported as stale.
+---
+--- If `files` is given, checks only the docs in those files (by path under the tree's root). In that mode, help texts
+--- are skipped and stale `allowed` entries are not reported, because detecting stale entries requires all files.
 function docs_checks.references(db: Build, help?: {string: string},
                                 verbs?: {string}, allowed?: {string: string},
                                 files?: {string: boolean}): {string}
@@ -487,19 +472,17 @@ function docs_checks.references(db: Build, help?: {string: string},
   if index == nil then
     return { "reading the index: " .. tostring(index_trouble) }
   end
-  -- The record a module of the library returns is its last name,
-  -- capitalized: `Fs` for [`cosmic.fs`]. One a closed directory keeps to
-  -- itself counts too, so that a public page naming its symbol
-  -- ([`Router.match`]) is held to a lookup a reader can make.
+  -- The record a library module returns is its last name, capitalized: `Fs` for [`cosmic.fs`]. A module that a closed
+  -- directory keeps to itself counts too, so a public page naming its symbol ([`Router.match`]) is checked against
+  -- what a reader can look up.
   local records: mut {string: boolean} = {}
   local library, library_trouble = db:rows("SELECT path FROM modules WHERE kind = 'module' AND " ..
       symbols.library_modules("path"))
   if library == nil then
     return { "reading the modules: " .. tostring(library_trouble) }
   end
-  -- Each module of the library a closed directory keeps to itself, by its
-  -- name and by its file: a public page that names one sends its reader
-  -- to a page `cosmic docs` does not have.
+  -- Each library module that a closed directory keeps to itself, by its name and by its file. A public page that
+  -- names such a module sends its reader to a page `cosmic docs` does not have.
   local kept: mut {string: boolean} = {}
   local read_public, _ = symbols.public_modules(db)
   local public = read_public or {}
@@ -526,13 +509,11 @@ function docs_checks.references(db: Build, help?: {string: string},
 
   local out: mut {string} = {}
   local answered: mut {string: boolean} = {}
-  -- What cosmic.removed says to write instead, for a query it lists as
-  -- gone: `cosmic docs` finds such a name, but a page that names it is
-  -- stale.
+  -- Maps each removed query in cosmic.removed to what to write instead. `cosmic docs` still finds a removed name, but
+  -- a page that names it is stale.
   local gone: mut {string: string} = {}
-  -- An exact symbol, a worked example by its own name
-  -- (`cosmic docs records_interfaces_methods`, [`Search.named`]) or a
-  -- query of several words passes here.
+  -- Returns true if `query` resolves as an exact symbol, a worked example by its own name
+  -- (`cosmic docs records_interfaces_methods`, [`Search.named`]), or a multi-word query.
   local function resolves(query: string): boolean
     local words: mut {string} = {}
     for word in query:gmatch("%S+") do
@@ -561,7 +542,7 @@ function docs_checks.references(db: Build, help?: {string: string},
     end
     return cached
   end
-  --- Whether `span` is a module the library keeps, or a symbol under one (`cosmic.web.router.Router.match`).
+  --- Returns true if `span` is a private library module or a symbol under one (`cosmic.web.router.Router.match`).
   local function names_kept(span: string): boolean
     local name: string? = span
     while name ~= nil do
@@ -595,9 +576,8 @@ function docs_checks.references(db: Build, help?: {string: string},
         if chain ~= nil and head ~= nil and records[head] == true and
             (#chain == #span or span:sub(#chain + 1, #chain + 1):match("[%s(]") ~= nil) then
           chain = chain:gsub(":", ".")
-          -- A name the module itself declares wins, as a link's does: a
-          -- local class's member (`Client.serve` in cosmic.tailscale) is
-          -- not some other module's `client`.
+          -- A name declared in the module itself wins, as it does for links: a local class's member (`Client.serve`
+          -- in cosmic.tailscale) is not another module's `client`.
           if not resolves(chain) and (module == nil or not resolves(module .. "." .. chain)) then
             local removal = gone[chain]
             problem = if removal ~= nil then "names a removed symbol: " .. removal else
@@ -651,10 +631,10 @@ local SEARCHES: {docs_checks.Search} = {
   { query = "command line options", reaches = { "Flags.parse" } },
 }
 
---- Each search in words that does not find what a person means by it among its first three answers over the projection
---- `db`, with the answers it gives and where each is: a word added to a doc comment there may be what moved the
---- symbol meant below them. `wanted` is the searches and what each must find; defaults to those of the standard
---- library.
+--- Returns a report for each word search in `wanted` whose expected symbol is not among the first three results over
+--- `db`. Each report includes the results returned and where each is, because a word added to a doc comment there may
+--- have pushed the expected symbol below them. `wanted` lists the searches and what each must find, and defaults to
+--- the standard library searches.
 function docs_checks.searches(db: Build, wanted?: {docs_checks.Search}): {string}
   local view, view_trouble = docs.view({ db }, { true })
   if view == nil then

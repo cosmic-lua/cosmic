@@ -1,20 +1,15 @@
---- Fenced code blocks out of a markdown doc, in document order. This
---- is the whole of what [`internal.build.doctest`] reads from the markdown itself;
---- everything the grammar in doc/writing.md means by a block's tag
---- (`teal`, `lua`, `sh`, `output`, `text`, and the `continue`/`file=`/
---- `skip=` modifiers on `teal`/`lua`) is decided here, once, so
+--- Parses fenced code blocks from a markdown doc, in document order. This is everything [`internal.build.doctest`]
+--- reads from the markdown itself. Every block tag defined in doc/writing.md (`teal`, `lua`, `sh`, `output`, `text`,
+--- and the `continue`/`file=`/`skip=` modifiers on `teal`/`lua`) is resolved here once, so
 --- [`internal.build.doctest.generate`] never re-parses a tag string.
 ---
---- Prose outside a fence is not read at all: a line only matters here
---- once it opens or closes a fence, or is a whole line
---- `<!-- policy: <fields> -->`, what the doc's examples are held to and
---- read beyond their default inputs ([`cosmic.test`]'s `policy`), which
---- renders as nothing and comes back as a block of its own, `policy`,
---- holding `<fields>`. A `<!-- needs: ... -->` or `<!-- inputs: ... -->`
---- line is refused.
+--- Prose outside a fence is ignored. A line matters only if it opens or closes a fence, or if it is a whole line
+--- `<!-- policy: <fields> -->`. That policy line sets what the doc's examples are held to and read beyond their
+--- default inputs ([`cosmic.test`]'s `policy`). It renders as nothing and is returned as its own `policy` block
+--- holding `<fields>`. A `<!-- needs: ... -->` or `<!-- inputs: ... -->` line is refused.
 ---
---- A fence opens with a backtick or tilde run of at least three. It
---- closes with the same marker in a run at least as long as the opener.
+--- A fence opens with a backtick or tilde run of at least three. It closes with the same marker in a run at least as
+--- long as the opener.
 
 local String = require("cosmic.string")
 
@@ -53,12 +48,9 @@ local record Tag
   modifiers: Modifiers
 end
 
---- The trimmed info string after an opening fence (e.g. `teal
---- file=main.tl`) into its language and modifiers, or a reason it is
---- not a tag this grammar knows. Returns the language and its
---- modifiers, bundled: a fallible return admits at most two slots, and
---- there is no single value here to carry the other in, or nil and why
---- `info` was refused.
+--- Parses the trimmed info string after an opening fence (e.g. `teal file=main.tl`) into its language and modifiers.
+--- Returns the language and modifiers bundled because a fallible return has at most two slots and no single value can
+--- carry the other. Returns nil and an error message if `info` is refused by this grammar.
 local function parse_tag(info: string): Tag?, string
   local words: mut {string} = {}
   for word in info:gmatch("%S+") do
@@ -100,8 +92,8 @@ local record Fence
   info: string
 end
 
---- The column-0 fence opening `line`, including its marker, run length,
---- and info string, or nil when the line is not an opener.
+--- Returns the column-0 fence opening `line`, including its marker, run length, and info string, or nil if `line` is
+--- not an opener.
 local function open_fence(line: string): Fence?
   local run, info = line:match("^(```+)(.*)$")
   if run == nil then
@@ -113,8 +105,8 @@ local function open_fence(line: string): Fence?
   return { marker = run:sub(1, 1), length = #run, info = info }
 end
 
---- Whether `line` closes `fence`: only whitespace may surround a same-marker
---- run at least as long as the opening run.
+--- Returns true if `line` closes `fence`: only whitespace may surround a same-marker run at least as long as the
+--- opening run.
 local function closes_fence(line: string, fence: Fence): boolean
   local run: string?
   if fence.marker == "`" then
@@ -125,12 +117,9 @@ local function closes_fence(line: string, fence: Fence): boolean
   return run ~= nil and #run >= fence.length
 end
 
---- Whether `line`, already ruled out as a column-0 fence opener, still
---- looks like one that was meant to be: an indented run of three or
---- more backticks or tildes. CommonMark allows a fence indented up to
---- three spaces; this grammar does not. Treating such a line as prose
---- would leave the author's example silently never compiled or run, so
---- it is refused loudly instead.
+--- Returns true if `line`, already ruled out as a column-0 fence opener, is an indented run of three or more
+--- backticks or tildes. CommonMark allows a fence indented up to three spaces; this grammar does not. Treating such a
+--- line as prose would silently skip compiling and running the author's example, so it is refused loudly instead.
 local function looks_like_an_indented_fence(line: string): boolean
   local indented = line:match("^%s+(.*)$")
   if indented == nil then
@@ -139,10 +128,9 @@ local function looks_like_an_indented_fence(line: string): boolean
   return indented:match("^```") ~= nil or indented:match("^~~~") ~= nil
 end
 
---- Every fenced code block in `source`, in document order. Returns nil
---- when a fence never closes, a tag is not one this grammar knows, or a
---- line looks like an indented fence this grammar does not support; the
---- second value is why, naming the source line.
+--- Returns every fenced code block in `source`, in document order. Returns nil and an error message naming the source
+--- line if a fence never closes, a tag is unknown to this grammar, or a line looks like an unsupported indented
+--- fence.
 function markdown.parse_blocks(source: string): {Block}?, string
   local lines: mut {string} = {}
   for line in String.lines(source) do

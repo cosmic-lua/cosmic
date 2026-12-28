@@ -1,33 +1,33 @@
---- The line breaks of a Teal source that the layout adds: the fifth layer of the Teal formatter, which reads the syntax
---- tree and says where a line must begin that the source began no line at. [`internal.build.fix.layout`] writes the lines and
---- asks this layer when it reaches a block.
+--- Determines the line breaks that the layout adds to a Teal source. This fifth layer of the Teal formatter reads the
+--- syntax tree and finds where a line must begin even though the source has no break there.
+--- [`internal.build.fix.layout`] writes the lines and asks this layer when it reaches a block.
 ---
---- Every break the source has is kept. A break is added only before a token of this plan, in these two cases:
+--- Every break in the source is kept. A break is added only before a token in this plan, in two cases:
 --- - a statement that follows another on the same line begins a line of its own (`a = 1 b = 2`);
---- - a block is opened to its full form, each of its bodies' first statement and each word that ends a body (`elseif`,
----   `else`, `end`, `until`) beginning a line, unless it is to stay on one line. The blocks are the bodies of `if`,
+--- - a block is opened to its full form unless it stays on one line, so the first statement of each body and each
+---   word that ends a body (`elseif`, `else`, `end`, `until`) begins a line. The blocks are the bodies of `if`,
 ---   `while`, `for`, `do`, `repeat`, a named function, a function written in an expression and a method.
 ---
---- A block that has any of those on a line with the code before it is judged where the layout reaches its first
---- statement (so after the statement around it has moved, and an inner block is judged where it lands). It stays as
---- it is when all of the following hold, and is otherwise opened:
---- - it is no `for` loop (a `for` body begins its own line, so a loop that prints each item reads as three lines;
----   but a `for` in code written as it stands, below, is left as it is);
---- - the whole of it from the first statement on is on one line in the source (and each piece shares that line);
---- - each body holds at most one statement, that statement is no block (an `if`, loop, `do`, `repeat`, function,
+--- A block that has any of those tokens on the same line as the code before it is judged when the layout reaches its
+--- first statement (after the surrounding statement has moved, and an inner block is judged where it lands). It stays
+--- as it is when all of the following hold, and is otherwise opened:
+--- - it is not a `for` loop (a `for` body begins its own line, so a loop that prints each item reads as three lines;
+---   a `for` in code written as it stands, below, is left as it is);
+--- - the whole block from its first statement on is on one line in the source (and each piece shares that line);
+--- - each body holds at most one statement, that statement is not a block (an `if`, loop, `do`, `repeat`, function,
 ---   or declaration), and an `if` has at most two branches;
---- - every block inside it, a function written in an expression, holds to the same (but for those written as they
----   stand, below);
+--- - every block inside it (a function written in an expression) meets the same conditions (except those written as
+---   they stand, below);
 --- - the layout writes it to end by column 100 (bytes).
 ---
---- Some code is written as it stands, with no break added in it and no width applied:
---- - an `if` expression and everything in it, a function written in one among them (it keeps the breaks the source
----   gave it, and a source that has the whole on one line keeps it so);
---- - a record, interface, class or enum that is written on one line, and everything in it: its members stay on the
----   line they share, and no method in it is opened. One that spans lines is not frozen, and a method in it is judged
----   as any function is. A declaration is no block statement: a block that holds one on its line stays on it.
+--- Some code is written as it stands, with no break added in it and no width limit applied:
+--- - an `if` expression and everything in it, including a function written in it (it keeps the breaks from the
+---   source, and one written on a single line stays on one line);
+--- - a record, interface, class or enum written on one line, and everything in it: its members stay on the line they
+---   share, and no method in it is opened. A declaration that spans lines is not frozen, and a method in it is judged
+---   like any other function. A declaration is not a block statement: a block that holds one on its line stays on it.
 ---
---- Widths are counted in bytes, a multibyte character as many as it has, as the previous formatter counted.
+--- Widths are counted in bytes, with each multibyte character counting for its byte length.
 local Lexer = require("lang.lexer")
 local Nodes = require("internal.build.fix.nodes")
 
@@ -39,11 +39,12 @@ local record Breaks
     pieces: {integer}
     --- The last token of the construct.
     last: integer
-    --- Whether any piece is on the line of the code before it in the source.
+    --- Whether any piece is on the same line as the code before it in the source.
     shares: boolean
-    --- Whether every piece is, and the construct from its first piece to its last token is on one line.
+    --- Whether every piece is on the same line as the code before it, and the construct from its first piece to its
+    --- last token is on one line.
     inline: boolean
-    --- Whether its bodies and the blocks inside it hold to the shape a block on one line has.
+    --- Whether its bodies and the blocks inside it have the shape allowed for a one-line block.
     mut flat: boolean
   end
 
@@ -54,16 +55,15 @@ local record Breaks
     constructs: {integer: Construct}
   end
 
-  --- The plan of the tree `listed` holds, a parse without errors.
+  --- Returns the break plan for `listed` (a parse without errors).
   of: function(listed: Nodes.Listed): Plan
 
-  --- Whether `construct` is opened, given the column `end_col` a layout writing it on one line ends at (read only
-  --- where the construct is inline and flat). Only a construct with a piece that shares its line is
-  --- opened.
+  --- Returns true if `construct` is opened, given `end_col`, the ending column if written on one line (`end_col` is
+  --- read only when `construct` is inline and flat). Only a construct with a piece that shares its line is opened.
   opens: function(construct: Construct, end_col: integer): boolean
 
-  --- The tokens a break may be added before, whatever the layout decides: the statements that follow another on
-  --- their line and the pieces of every block.
+  --- Returns the tokens before which a break may be added, regardless of what the layout decides: statements that
+  --- follow another on the same line and the pieces of every block.
   candidates: function(plan: Plan): {integer: boolean}
 end
 
@@ -71,9 +71,8 @@ end
 --- of text with multibyte characters ends earlier than it looks.
 local WIDTH <const>: integer = 100
 
---- The kinds of statement that are a block of their own: a block that holds one is opened. A declaration is not
---- among them: a record, interface, class or enum written on one line stays on it (the previous formatter wrote the
---- bodies of declarations as they were).
+--- The kinds of statement that are a block of their own: a block that holds one is opened. A declaration is not among
+--- them: a record, interface, class or enum written on one line stays on it.
 local BLOCK_STATEMENTS <const>: {string: boolean} = {
   If = true, While = true, Repeat = true, Do = true, ForNum = true, ForIn = true, LocalFunction = true,
   Function = true,
@@ -82,7 +81,7 @@ local BLOCK_STATEMENTS <const>: {string: boolean} = {
 --- The kinds of node written as they are, when on one line, with all they hold.
 local DECLARATIONS <const>: {string: boolean} = { Record = true, Interface = true, Class = true, Enum = true }
 
---- The place in `listed` of the block among the children of the node at `at`, if it has one.
+--- Returns the index in `listed` of the `Block` child of the node at `at`, or nil if it has none.
 local function body_of(listed: Nodes.Listed, at: integer): integer?
   for k, kid in ipairs(listed.kids[at]!) do
     if kid.kind == "Block" then
@@ -97,20 +96,20 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
   local parted: mut {integer: boolean} = {}
   local constructs: mut {integer: Breaks.Construct} = {}
 
-  --- Whether token `t` is on the line where the token before it ends.
+  --- Returns true if token `t` is on the line where the token before it ends.
   local function shares(t: integer): boolean
     return t > 1 and Lexer.y(tokens, t) == Lexer.yend(tokens, t - 1)
   end
 
-  -- The children of a node come after it in the list; the blocks' `flat` is settled walking back.
-  -- By place in the list: the construct a node is, and whether it or a block inside it is not flat.
+  -- Children come after their parent in the list; each block's `flat` is settled walking backward. Indexed by node
+  -- position: each node's construct (`made`), and whether it or a block inside it is not flat (`spoilt`).
   local made: mut {integer: Breaks.Construct} = {}
   local spoilt: mut {integer: boolean} = {}
-  -- By place in the list: whether what the node holds is written as it stands.
+  -- Indexed by node position: whether what the node holds is written as it stands.
   local freezes: mut {boolean} = {}
 
-  --- Notes the construct that the node at `at` is.
-  --- `bodies` are the places of all its bodies; `last` is its last token.
+  --- Records the construct for the node at `at`. `bodies` holds the indices of all its bodies; `last` is its last
+  --- token.
   local function construct(at: integer, bodies: {integer}, last: integer, branches: integer, always: boolean)
     local pieces: mut {integer} = {}
     local shaped = branches <= 2 and not always

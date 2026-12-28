@@ -1,26 +1,27 @@
---- Programs in the checker's grammar, for the tests of the `__fact` hook of the test worker
---- ([`internal.build.fact_hook_test`], [`internal.build.fact_hook_tool_test`]): each is compiled by [`lang.compile_grammar`] with the
---- wraps of [`lang.fact_wraps`], and the Lua is run where the hook is defined.
+--- Test programs in the checker's grammar for the test worker's `__fact` hook ([`internal.build.fact_hook_test`],
+--- [`internal.build.fact_hook_tool_test`]). Each program is compiled by [`lang.compile_grammar`] with
+--- [`lang.fact_wraps`], and the generated Lua runs with the hook defined.
 ---
---- A SOUND program narrows places and reads them as the narrowing says. An UNSOUND one is accepted by the checker and
---- is wrong at run time in one place, which a test plants and the hook must find: `assert` that does not raise, and a
---- function that writes a field the checker took to be fixed behind its back (a cast, in the host's Lua).
+--- A SOUND program narrows locations and reads them as narrowed. An UNSOUND program is accepted by the checker but
+--- fails at run time at one planted location that the hook must catch: an `assert` that does not raise, or a function
+--- that mutates a field the checker assumed was fixed (via a cast in host Lua).
 local Grammar = require("lang.compile_grammar")
 
 local record Programs
-  --- Reads `x` after a test of it and gives `none` for nil.
+  --- Reads `x` after testing it and returns `none` for nil.
   sound: string
-  --- Narrows an enum, a class and a tag as well as nil: `paint`, `pet` and `area` read what their tests took the value to be,
-  --- and `dog`, `cat`, `square` and `circle` make values for them. `area_after` and `pet_after` call a function between the
-  --- test and the read, which can make the conclusion false (the class of a value, the tag of a record).
+  --- Narrows an enum, a class, a tag, and nil. `paint`, `pet`, and `area` read the narrowed value, and `dog`, `cat`,
+  --- `square`, and `circle` construct values for them. `area_after` and `pet_after` call a function between the test
+  --- and the read, which can invalidate the narrowed class or record tag.
   shapes: string
-  --- Reads `x` after `assert(x)`: unsound where `assert` does not raise. The read is at line 3, column 10 of `unsound_assert.tl`.
+  --- Reads `x` after `assert(x)`, which is unsound if `assert` does not raise. The read is at line 3, column 10 of
+  --- `unsound_assert.tl`.
   unsound_assert: string
-  --- Reads the fixed field `b.value` after a test of it and a call that may clear it: unsound where the call does. The
-  --- read is at line 7, column 12 of `unsound_poke.tl`.
+  --- Reads the fixed field `b.value` after testing it and making a call that may clear it, which is unsound if the
+  --- call clears it. The read is at line 7, column 12 of `unsound_poke.tl`.
   unsound_poke: string
-  --- The Lua of `text`, the module `name` (a file name ending `.tl`), with the wraps of the `__fact` hook where `facts`.
-  --- Fails where the checker finds an error in it.
+  --- Compiles module `name` (a file name ending in `.tl`) from `text` to Lua, adding `__fact` hook wraps if `facts`
+  --- is true. Raises an error if the checker finds an error.
   compiled: function(name: string, text: string, facts: boolean): string
 end
 

@@ -3,8 +3,8 @@
 local record crypto_fixture
 end
 
---- `n` bytes counting up from `start`, wrapping at 256: the keys, nonces and inputs the Go generator of the vectors
---- used.
+--- Returns `n` bytes counting up from `start`, wrapping at 256: the keys, nonces and inputs used by the Go vector
+--- generator.
 function crypto_fixture.counting(n: integer, start: integer): string
   local bytes: mut {string} = {}
   for i = 0, n - 1 do
@@ -13,7 +13,7 @@ function crypto_fixture.counting(n: integer, start: integer): string
   return table.concat(bytes)
 end
 
---- `s` with bit `bit` (0 is the lowest bit of the first byte) inverted.
+--- Returns `s` with bit `bit` inverted (0 is the lowest bit of the first byte).
 function crypto_fixture.flipped(s: string, bit: integer): string
   local at = bit // 8 + 1
   local byte = assert(s:byte(at))

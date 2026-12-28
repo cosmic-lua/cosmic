@@ -1,21 +1,17 @@
---- `cosmic machine`: runs programs for a client that asks by messages ([`cosmic.machine`]).
---- It reads requests from its standard input and writes what happens to
---- its standard output, a JSON object a line, and runs until its input
---- ends. A user interface starts it, in a web page or on this machine.
+--- `cosmic machine`: runs programs for a client that asks by messages ([`cosmic.machine`]). It reads requests from
+--- standard input and writes what happens to standard output, one JSON object per line, until its input ends. A user
+--- interface starts it, in a web page or on this machine.
 ---
---- With a file, that is the machine's disk: a volume ([`cosmic.volume`]),
---- made where it is not there, that the programs have at `/machine`, their
---- home and the directory they start in. Without one they have the files
---- of the directory where the machine was started.
+--- If you pass a file, it is the machine's disk: a volume ([`cosmic.volume`]), created if it does not exist. Programs
+--- have it at `/machine`, their home and the directory they start in. Without a file, they have the files of the
+--- directory where the machine was started.
 ---
---- A client can give it the key of a person for a host. Programs then
---- send `key:HOST` in an authorization header, and the machine puts the
---- key there as the request leaves. The key is in no file and no variable.
+--- A client can give the machine a person's key for a host. Programs then send `key:HOST` in an authorization header,
+--- and the machine puts the key there as the request leaves. The key is in no file and no variable.
 ---
---- With `--encrypted` the disk is one that only its key opens, and a new
---- one is made with it. The key is 32 random bytes, which the client
---- writes to standard input ahead of the first request. A disk that is
---- there and not encrypted is refused.
+--- With `--encrypted`, only the key opens the disk, and a new disk is created with that key. The key is 32 random
+--- bytes that the client writes to standard input before the first request. An existing disk that is not encrypted is
+--- refused.
 --- @public
 
 local Flags = require("cosmic.flags")

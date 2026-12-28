@@ -130,26 +130,21 @@
 ---     cosmic tailscale run ssh hub
 ---     cosmic tailscale run git clone https://code.example.ts.net/will/app
 ---
---- A program that reads the usual proxy variables (`curl`, `git` over
---- https, `npm`, `pip`, most Go programs) finds a proxy into the tailnet
---- in them. `ssh`, `scp` and `sftp` read none, so each is given a
---- configuration (`-F`) that reads yours and then connects through the
---- proxy, save to a host for which yours has a `ProxyCommand` or
---- `ProxyJump`; a `-F` of your own replaces it. `git` over ssh and
---- `rsync` get the same by `GIT_SSH_COMMAND`, which wins over git's
---- `core.sshCommand`, and `RSYNC_RSH`, unless you set those or `GIT_SSH`.
---- A shell or a script that runs `ssh` itself does not. An `ssh -f` loses
---- its connection as the `run` ends.
+--- A program that reads the usual proxy variables (`curl`, `git` over https, `npm`, `pip`, most Go programs) finds a
+--- proxy into the tailnet in them. `ssh`, `scp` and `sftp` do not read those variables, so `run` passes each a
+--- configuration (`-F`) that reads your configuration and then connects through the proxy, except for a host that has
+--- a `ProxyCommand` or `ProxyJump` in your configuration. Passing your own `-F` replaces this configuration. `git`
+--- over ssh and `rsync` get the same configuration through `GIT_SSH_COMMAND` (which overrides git's
+--- `core.sshCommand`) and `RSYNC_RSH`, unless you set those variables or `GIT_SSH`. A shell or a script that runs
+--- `ssh` itself does not. An `ssh -f` loses its connection when `run` ends.
 ---
---- What the tailnet does not name goes out by the machine's own network,
---- directly, whatever proxy the environment named before. The proxy is
---- the run's own, with a password drawn for it, and ends with it. The
---- node is the one a `proxy`, `browse`, `run`, `forward`, `exec` or `machine` already runs,
---- or one it starts, and stops at its end; where the command that ran it
---- ends first, the connections through it end and the next starts it
---- here. The program is not given `TS_AUTHKEY` or `TS_AUTH_KEY`. SIGTERM
---- and SIGHUP are passed to it, and a terminal's Ctrl-C reaches it
---- itself.
+--- Anything the tailnet does not name goes directly over the machine's own network, regardless of any proxy set in
+--- the environment. `run` starts its own proxy with a password generated for it, and stops the proxy when `run` ends.
+--- `run` shares the node already started by a `proxy`, `browse`, `run`, `forward`, `exec` or `machine`. If no node is
+--- running, `run` starts one and stops it when `run` ends. If the command that started a shared node ends first,
+--- connections through that node end, and the next connection starts a node here. `run` does not pass `TS_AUTHKEY` or
+--- `TS_AUTH_KEY` to the program. It forwards SIGTERM and SIGHUP to the program, and Ctrl-C from a terminal reaches
+--- the program directly.
 ---
 --- `cosmic tailscale connect host port`: joins standard input and output to a port of the tailnet, for a program that
 --- takes a command to connect with. In `~/.ssh/config`, it lets `ssh`, `scp`, `rsync` and `git` over ssh reach the
@@ -167,49 +162,41 @@
 ---
 ---     cosmic tailscale forward db:5432 18080:wiki:80
 ---
---- makes `db`'s 5432 the one here, and `wiki`'s 80 this machine's 18080.
---- It runs until it is stopped, through the node `run` would use. It asks
---- for no password, as such a program could give none: while it runs, any
---- program on this machine reaches those ports as you, so forward the few
---- you need. TLS to a name at 127.0.0.1 fails its certificate check: give
---- the program the name to expect, or use `run`.
+--- forwards local port 5432 to `db`'s port 5432, and local port 18080 to `wiki`'s port 80. `forward` runs until
+--- stopped, using the same node `run` would use. It asks for no password, because such a program cannot send one.
+--- While `forward` runs, any program on this machine reaches those ports as you, so forward only the ports you need.
+--- TLS to a name at 127.0.0.1 fails its certificate check. Give the program the name to expect, or use `run`.
 ---
---- `cosmic tailscale machine [options]`: lets the tailnet run programs on
---- this machine, as `exec` does from another. It joins the tailnet as a
---- node of its own and listens at one port of it. It takes those whom the
---- tailnet's policy grants the capability `cosmic.as/cap/machine` there,
---- and tells any other that reaches the port why not. A grant for it, which opens the port too:
+--- `cosmic tailscale machine [options]`: lets the tailnet run programs on this machine, as `exec` does from another.
+--- It joins the tailnet as a node of its own and listens on one port on the tailnet. It accepts callers that the
+--- tailnet's policy grants the capability `cosmic.as/cap/machine` on that port, and tells any other caller why it is
+--- refused. An example grant, which also opens the port:
 ---
 ---     {"src": ["you@example.com"], "dst": ["tag:build"], "ip": ["tcp:2676"],
 ---      "app": {"cosmic.as/cap/machine": [{}]}}
 ---
---- Whoever has it runs any program here, as the user who started `machine`
---- and in the directory it was started in. The policy is asked as a
---- connection begins: one that is open outlives the grant. The programs of
---- a connection end with it. It runs until it is stopped.
+--- Whoever has it runs any program here, as the user who started `machine` and in the directory `machine` was started
+--- in. The policy is checked when a connection begins: an open connection outlives the grant. A connection's programs
+--- end when the connection ends. `machine` runs until stopped.
 ---
---- `cosmic tailscale exec [options] host command [args...]`: runs a
---- command of cosmic on the machine `host`, where `machine` runs, and
---- exits with its status:
+--- `cosmic tailscale exec [options] host command [args...]`: runs a cosmic command on the machine `host`, where
+--- `machine` runs, and exits with its status:
 ---
 ---     cosmic tailscale exec mack sh -c 'cd src && git status && make test'
 ---     cosmic tailscale exec mack - < script.tl
 ---
---- The first runs `cosmic sh -c ...` there: a shell, which runs any
---- program of that machine. The command reads the standard input given
---- here, and its two outputs come out as the two here. SIGHUP, SIGINT and
---- SIGTERM are passed to it; SIGQUIT (Ctrl-\) ends `exec` itself, where the
---- machine no longer answers. Where `http_proxy` or `all_proxy` names a proxy
---- on this machine (a `proxy`, a `run`, a sandbox), `exec` goes through that
---- one, unless you name a node or its control server; else through the node `run` would use. It exits
---- 5 where the machine could not be reached, refused, or was lost before the
---- command ended. `connect host 2676` gives a program the machine's own
---- messages ([`cosmic.machine`]), for more than one command at a time.
+--- The first runs `cosmic sh -c ...` on `host`: a shell that can run any program on that machine. The command reads
+--- standard input from here, and writes its standard output and standard error here. SIGHUP, SIGINT and SIGTERM are
+--- passed to the command. SIGQUIT (Ctrl-\) always ends `exec` itself: use it when the machine no longer answers. If
+--- `http_proxy` or `all_proxy` names a proxy on this machine (a `proxy`, a `run` or a sandbox), `exec` uses that
+--- proxy unless you name a node or its control server. Otherwise `exec` uses the node that `run` would use. `exec`
+--- exits 5 if the machine cannot be reached, refuses the connection, or is lost before the command ends.
+--- `connect host 2676` gives a program the machine's own messages ([`cosmic.machine`]), for more than one command at
+--- a time.
 ---
---- Without `--hostname`, each of these commands takes the last name given
---- to a command whose node joined, `cosmic-proxy` before any. Commands of
---- one node find each other by a socket in its state (`proxy.sock`, its
---- user's alone, so it asks for no password).
+--- Without `--hostname`, each of these commands uses the last hostname given to a command whose node joined, or
+--- `cosmic-proxy` if none has. Commands for the same node find each other through a socket in its state directory
+--- (`proxy.sock`, accessible only to its user, so it asks for no password).
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -220,8 +207,8 @@ local json: Flags.Option = { about = "print the reply as JSON" }
 
 local lines: Flags.Option = { about = "print one JSON object per item, one per line" }
 
---- The slot of the first word that is a program's own, after the options, each of which takes a value, and `named` words;
---- a `--` before it is passed over. Nil for none.
+--- Returns the index of the first word that belongs to the program, after options (each taking a value) and `named`
+--- words, skipping a `--` before it. Returns nil if none is found.
 local function own_words(argv: {string}, from: integer, named: integer): integer?
   local slot, left = from, named
   while argv[slot] ~= nil do

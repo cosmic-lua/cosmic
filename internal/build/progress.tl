@@ -1,9 +1,7 @@
---- A line of progress from a phase that can take long, so that a run
---- that is slow says where it is: "test: running 120/2300 tests, 40 s".
---- A phase that ends within ten seconds says nothing. Past it the phase
---- says a line each ten seconds where stderr is a terminal, and each
---- thirty where it is not, so that a CI log holds a few lines a minute,
---- never a stream. A line is a plain line, never one rewritten in place.
+--- Progress lines for a phase that can take a long time, so a slow run reports where it is: "test: running 120/2300
+--- tests, 40 s". A phase that finishes within ten seconds prints nothing. After ten seconds, it prints a line every
+--- ten seconds if stderr is a terminal, and every thirty seconds if it is not, so a CI log gets a few lines per
+--- minute instead of a stream. Each line is a plain line, never rewritten in place.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -11,8 +9,8 @@ local Proc = require("cosmic.proc")
 local logger = require("internal.build.logger")
 
 local record progress
-  --- Where a phase says its lines, and how it reads the time: what a
-  --- test supplies in place of stderr and the monotonic clock.
+  --- Where a phase writes its lines and how it reads the time, supplied by tests in place of stderr and the monotonic
+  --- clock.
   record Options
     say: function(verb: string, detail: string)
     terminal: boolean
@@ -25,24 +23,23 @@ local record progress
     started_ns: integer
   end
 
-  --- A phase's progress, which `tick` is told of as work finishes.
+  --- Progress tracker for a phase; call `tick` as work finishes.
   record Phase
-    --- Says a line, when one is due, that `done` of `total` are finished,
-    --- followed by `; <detail>` when `detail` is not empty: what is still
-    --- running, say, so that a phase that stops moving names what holds it.
-    --- `detail` is a function, called only when a line is due.
+    --- Prints a progress line when one is due, reporting `done` of `total` finished, followed by `; <detail>` if
+    --- `detail` returns a non-empty string (for example, what is still running, so a stalled phase shows what holds
+    --- it). `detail` is called only when a line is due.
     tick: function(done: integer, total: integer, detail?: function(): string)
   end
 end
 
---- How long a phase runs before it says its first line.
+--- Delay before a phase prints its first progress line.
 local after_ns <const> = Clock.seconds(10)
---- How long between lines where stderr is a terminal, and where it is not.
+--- Interval between progress lines when stderr is a terminal, and when it is not.
 local terminal_ns <const> = Clock.seconds(10)
 local pipe_ns <const> = Clock.seconds(30)
 
---- How long a phase has run, as a line says it: seconds, and from two
---- minutes whole minutes and the seconds left.
+--- Formats elapsed nanoseconds `ns` for a progress line: seconds under two minutes, and whole minutes with remaining
+--- seconds from two minutes on.
 function progress.elapsed(ns: integer): string
   local seconds = ns // Clock.seconds(1)
   if seconds < 120 then
@@ -51,9 +48,8 @@ function progress.elapsed(ns: integer): string
   return tostring(seconds // 60) .. " min " .. tostring(seconds % 60) .. " s"
 end
 
---- The `count` longest-running of `running` at `now`, longest first, each
---- as `name <elapsed>` and joined by ", ": what a line names when a
---- phase stops moving. Empty when nothing runs.
+--- Returns the `count` longest-running items in `running` at `now`, longest first, formatted as `name <elapsed>` and
+--- joined by ", ". Used in progress lines when a phase stalls. Returns "" if `running` is empty.
 function progress.longest(running: {progress.Running}, now: integer, count: integer): string
   local oldest: mut {progress.Running} = {}
   for _, work in ipairs(running) do
@@ -74,7 +70,7 @@ local function say_to_stderr(verb: string, detail: string)
   local _, _ = logger.summary(verb, detail)
 end
 
---- A phase that began now, said as `verb: what <done>/<total> <unit>s,
+--- Starts a phase now, formatted as `verb: what <done>/<total> <unit>s,
 --- <elapsed>[; <detail>]`, `unit` a noun made plural by an `s`. `options` is
 --- where it says its lines and reads the time, by default stderr, as
 --- [`internal.build.logger`]'s `summary` writes it, and the monotonic clock.
@@ -89,8 +85,8 @@ function progress.phase(verb: string, what: string, unit: string,
   local every_ns = pipe_ns
   if terminal then every_ns = terminal_ns end
   local started_ns = now()
-  -- The time of the last line said, held in a list of at most one: a
-  -- function may change what a table holds, not a local of its maker.
+  -- Timestamp of the last printed line, stored in a list of at most one element because a closure can mutate a table
+  -- but not an outer local.
   local said: mut {integer} = {}
   return {
     tick = function(done: integer, total: integer, detail?: function(): string)

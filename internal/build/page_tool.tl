@@ -1,9 +1,11 @@
---- The tool of cosmic's own tree in a web page, where cosmic runs as wasm (doc/design.md, "A fourth core") and there is
---- no zig: a clone made in the page has no tool yet, and [`bin/zig`] can boot none. The cosmic the page runs carries a
---- whole database, so a copy of it is put where a boot writes the tree's tool ([`internal.build.paths`]' `tool`), as
---- built from the tree, and runs the command. From there on it is a tool like another's: older than the tree, it
---- rebuilds itself ([`internal.build.reboot`]), on the core of the page, since only zig builds C. A database runs on any
---- core of its time, so the tool is put there again once the page has another core than it was put there on.
+--- Manages the tool for cosmic's own tree in a web page, where cosmic runs as wasm (doc/design.md, "A fourth core")
+--- and there is no zig. A clone made in the page has no tool yet, and [`bin/zig`] cannot boot one. The cosmic that
+--- the page runs carries a complete database. A copy of it is placed where a boot writes the tree's tool
+--- ([`internal.build.paths`]'s `tool`), as built from the tree, and runs the command.
+---
+--- From then on it works like any other tool. If it is older than the tree, it rebuilds itself
+--- ([`internal.build.reboot`]) on the page's core, because only zig builds C. A database runs on any core of its
+--- time, so the tool is copied again when the page has a different core than the one it was copied on.
 
 local build_paths = require("internal.build.paths")
 local Env = require("cosmic.env")
@@ -17,13 +19,13 @@ local Wasm = require("internal.cosmic.wasm")
 local record page_tool
 end
 
---- What the page's host names its core by; "" where it has no word of it.
+--- Returns the name the page's host gives its core, or "" if the host does not provide one.
 local function core(): string
   local named, _ = Fs.read("/dev/process/core")
   return named or ""
 end
 
---- Whether `root` holds cosmic's own sources, by the two a tool is built from.
+--- Returns true if `root` holds cosmic's own sources, checking the two files a tool is built from.
 local function is_cosmic(root: string): boolean
   for _, file in ipairs({ "core/main.c", "cmd/cosmic/main.tl" }) do
     local status, _ = Fs.status(root .. "/" .. file)
@@ -32,7 +34,8 @@ local function is_cosmic(root: string): boolean
   return true
 end
 
---- Writes the database at `own` at `tool` too, as the tool of `root`. Nil when done, else why not.
+--- Copies the database at `own` to `tool` as the tool for `root`. Returns nil on success, or an error message if it
+--- fails.
 function page_tool.put(own: string, root: string, tool: string): string?
   local built, built_trouble = tree.built_from(root)
   if built == nil then return built_trouble end
@@ -55,12 +58,12 @@ function page_tool.put(own: string, root: string, tool: string): string?
   return nil
 end
 
---- In a page and in cosmic's own tree at `root`, replaces this process with the tree's own tool running `argv`, which it
---- first puts there where there is none. Nil to go on: anywhere else, and where this is that tool. An exit code to
---- return at once, having said why, where it cannot.
+--- In a page and in cosmic's own tree at `root`, replaces this process with the tree's own tool running `argv`,
+--- placing the tool there first if it is missing. Returns nil to continue anywhere else or when this process is
+--- already that tool. On failure, logs the reason and returns an exit code to return immediately.
 function page_tool.enter(root: string, argv: {string}): integer?
   if not Wasm.here or not is_cosmic(root) then return nil end
-  -- A host with no processes has none to become the tool.
+  -- A host with no processes has no process to become the tool.
   local running, _ = Proc.executable()
   if running == nil then return nil end
   local own, own_trouble = tree.own_tool(root)
@@ -96,13 +99,14 @@ function page_tool.enter(root: string, argv: {string}): integer?
   return 3
 end
 
---- The variable that names the process a file run started anew after its build ([`page_tool.anew`]).
+--- The environment variable that identifies the process started anew by a file run after its build
+--- ([`page_tool.anew`]).
 local ANEW = "COSMIC_RUN_BUILT"
 
---- In a page, replaces this process, a file run that has just built its program, with one of the same command line `argv`,
---- which finds that build and runs it. The memory of a WebAssembly program only grows: without this the program keeps what
---- the build took for as long as it runs, some 30 MiB. Returns where there is no page, where this process is already one
---- started so, and where it cannot start: the caller then runs the program itself.
+--- In a page, replaces this process (a file run that has just built its program) with a new process using the same
+--- command line `argv`, which finds that build and runs it. A WebAssembly program's memory only grows, so without
+--- this the program keeps the memory the build used (about 30 MiB) for as long as it runs. Returns if not in a page,
+--- if this process was already restarted this way, or if it cannot start; the caller then runs the program itself.
 function page_tool.anew(argv: {string})
   if not Wasm.here or Env.get(ANEW) == tostring(Proc.pid()) then return end
   local running, _ = Proc.executable()
@@ -116,7 +120,7 @@ function page_tool.anew(argv: {string})
   local _ = Proc.exec(arguments, { env = environment })
 end
 
---- Takes the word of [`page_tool.anew`] out of the environment, which the program that runs now would find there.
+--- Removes the environment variable set by [`page_tool.anew`] so the program about to run does not see it.
 function page_tool.started()
   local _, _ = Env.set(ANEW)
 end

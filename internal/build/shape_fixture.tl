@@ -1,11 +1,12 @@
---- What a [`Shape.Spec`] decodes and describes, for the tests that hold one to it. Test support.
+--- Helpers for testing what a [`Shape.Spec`] decodes and describes. Test support.
 
 local Shape = require("cosmic.shape")
 
 local record shape_fixture
 end
 
---- The values of `spec` that JSON Lines `text` holds, one a line, or a failed assertion that says why a line is none.
+--- Decodes each line of JSON Lines `text` with `spec` and returns the values. Raises an assertion error with the
+--- reason if any line fails to decode.
 function shape_fixture.lines<T is Some>(text: string, spec: Shape.Spec<T>): {T}
   assert(text == "" or text:sub(-1) == "\n", "the last line does not end: " .. text)
   local values: mut {T} = {}
@@ -17,7 +18,7 @@ function shape_fixture.lines<T is Some>(text: string, spec: Shape.Spec<T>): {T}
   return values
 end
 
---- The node `spec` describes.
+--- Returns the node that `spec` describes.
 function shape_fixture.described<T>(spec: Shape.Spec<T>): Shape.Node
   local describe = spec.describe
   assert(describe ~= nil, "a spec that describes nothing")

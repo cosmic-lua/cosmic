@@ -3,7 +3,7 @@
 local record draw_fixture
 end
 
---- A generator of integers in [1, n], the same for a seed on every host.
+--- Returns a generator of integers in [1, n] that produces the same sequence for a given `seed` on every host.
 function draw_fixture.drawer(seed: integer): function(integer): integer
   local state = seed
   return function(n: integer): integer

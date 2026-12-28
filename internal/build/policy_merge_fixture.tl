@@ -1,13 +1,12 @@
---- The merge of policies the tests of [`cosmic.sandbox`] and
---- [`cosmic.policy`] build their cases from (cosmic/sandbox_test.tl and
---- cosmic/policy_test.tl). Test support.
+--- Test helper that merges policies for [`cosmic.sandbox`] and [`cosmic.policy`] tests (cosmic/sandbox_test.tl and
+--- cosmic/policy_test.tl).
 
 local Sandbox = require("cosmic.sandbox")
 
 local record policy_merge_fixture
 end
 
---- The merged policy of `...`, which must merge.
+--- Returns the merged policy of `...`, asserting that the merge succeeds.
 function policy_merge_fixture.merged(...: Sandbox.Policy): Sandbox.Policy
   local out, why = Sandbox.union(...)
   assert(out ~= nil, why)

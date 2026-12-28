@@ -1,7 +1,5 @@
---- What the tests of the portable launcher's core cache share
---- (core/launcher_cache_test.tl, core/launcher_cache_warm_test.tl): the
---- launches they make through the launcher and what they read of the
---- cache leaf. Test support.
+--- Shared test helpers for the portable launcher's core cache tests (core/launcher_cache_test.tl,
+--- core/launcher_cache_warm_test.tl). Provides launcher invocations and cache-leaf inspection.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -12,7 +10,7 @@ local Test = require("cosmic.test")
 local record launcher_cache_fixture
 end
 
---- This program's environment, without the startup tests' handshake.
+--- Returns the test environment without the startup tests' handshake variables.
 function launcher_cache_fixture.environment(): mut {string:string}
   local env = Test.environment()
   env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
@@ -20,8 +18,9 @@ function launcher_cache_fixture.environment(): mut {string:string}
   return env
 end
 
---- Names `cache` to a launch in `env`: a leaf that ends in /.cache/cosmic/cores as the default one under HOME, the
---- only leaf a warm start takes (internal/build/launcher.tl), and any other by COSMIC_PORTABLE_CACHE.
+--- Sets `cache` as the cache leaf in `env`. If `cache` ends in /.cache/cosmic/cores, sets HOME so it acts as the
+--- default leaf, which is the only leaf a warm start accepts (internal/build/launcher.tl). Otherwise, sets
+--- COSMIC_PORTABLE_CACHE.
 function launcher_cache_fixture.name_leaf(env: mut {string:string}, cache: string)
   local home = cache:match("^(.*)/%.cache/cosmic/cores$")
   if home ~= nil then
@@ -33,7 +32,7 @@ function launcher_cache_fixture.name_leaf(env: mut {string:string}, cache: strin
   end
 end
 
---- Launches this artifact with `cache` as its cache leaf.
+--- Launches `program` in `dir` with `cache` as its cache leaf.
 function launcher_cache_fixture.launch(program: string, cache: string, dir: string)
   local env = launcher_cache_fixture.environment()
   launcher_cache_fixture.name_leaf(env, cache)
@@ -42,9 +41,9 @@ function launcher_cache_fixture.launch(program: string, cache: string, dir: stri
   assert(r.ok and r.stdout == "ok\n", tostring(r.stderr))
 end
 
---- Waits until startup will stamp the entry at `path`: it holds a stamp back until the second the entry last changed
---- in is over. The wait is what is left of that second, not a second and a tenth on top of however long the
---- test took to get here.
+--- Waits until startup will stamp the entry at `path`. Startup withholds a stamp until the second in which the entry
+--- last changed has passed. The wait is only what remains of that second, not a second and a tenth on top of the time
+--- the test already spent.
 function launcher_cache_fixture.settle(path: string)
   local entry = assert(sys.lstat(path))
   local ready_ns = (math.max(entry.ctime, entry.mtime) + 1) * Clock.seconds(1) + Clock.ms(100)
@@ -52,7 +51,7 @@ function launcher_cache_fixture.settle(path: string)
   if wait_ns > 0 then assert(Clock.sleep(wait_ns)) end
 end
 
---- How many entries of `cache` are stamped.
+--- Returns the number of stamped entries in `cache`.
 function launcher_cache_fixture.stamps(cache: string): integer
   local count = 0
   for _, name in ipairs((assert(Fs.list(cache)))) do
@@ -61,7 +60,7 @@ function launcher_cache_fixture.stamps(cache: string): integer
   return count
 end
 
---- The entry of `cache`: its one core.
+--- Returns the path to the single core entry in `cache`, or raises an error if none exists.
 function launcher_cache_fixture.entry_of(cache: string): string
   for _, name in ipairs((assert(Fs.list(cache)))) do
     if name:sub(1, 5) == "core-" then return cache .. "/" .. name end

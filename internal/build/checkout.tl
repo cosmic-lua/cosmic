@@ -1,25 +1,26 @@
---- The git checkout a tree is, as the build asks of it: the commit it grew from, the files a commit holds and which of
---- them the tree still holds. Answered from the checkout's own files ([`cosmic.git`]); nothing is fetched.
+--- Git checkout queries used by the build: the commit a tree grew from, the files in a commit, and which of those
+--- files the tree still holds. Reads only from the checkout's own files ([`cosmic.git`]); nothing is fetched.
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 
 local record Checkout
-  --- What is asked of a checkout. [`Checkout.live`] answers from the files, a test from its own fields.
+  --- Checkout queries. [`Checkout.live`] reads from the checkout's files; a test supplies its own fields.
   interface Source
-    --- Whether the tree is a git checkout.
+    --- Returns true if the tree is a git checkout.
     checkout: function(Source): boolean
-    --- The commit that `a` and `b` (revisions) grew from, or nil where they share none or either cannot be read.
+    --- Returns the commit that revisions `a` and `b` grew from, or nil if they share no common commit or either
+    --- cannot be read.
     merge_base: function(Source, a: string, b: string): string?
-    --- Every file of the commit `base`, by path; nil where it cannot be read.
+    --- Returns the set of file paths in commit `base`, or nil if `base` cannot be read.
     paths: function(Source, base: string): {string: boolean}?
-    --- Which of `paths` the tree at `root` holds as the commit `base` does, the same bytes, by path. A path it cannot tell
-    --- of is left out.
+    --- Returns the subset of `paths` whose bytes in the tree at `root` match commit `base`. Any path that cannot be
+    --- checked is omitted.
     same: function(Source, base: string, root: string, paths: {string}): {string: boolean}
   end
 
-  --- The [`Checkout.Source`] of the checkout at `root`.
+  --- Returns a [`Checkout.Source`] for the checkout at `root`.
   live: function(root: string): Source
 end
 
@@ -45,7 +46,7 @@ local class Live is Checkout.Source
   function open(self): Git.Repo?
     if not self.opened then
       self.opened = true
-      -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
+      -- `plain` prevents a hook's GIT_DIR or GIT_WORK_TREE from naming another repository.
       local repo, _ = Git.open(self.root, { plain = true })
       self.repo = repo
     end

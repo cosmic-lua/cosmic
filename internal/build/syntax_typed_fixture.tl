@@ -1,7 +1,7 @@
---- What the tests of the readers that need the checker's types ([`internal.build.syntax_receivers`], [`lang.syntax_contracts`]) read
---- a program with: the program read by the checker, with a small prelude of functions that fail and a stand-in
---- [`cosmic.log`]. The checker reads it against the real standard library's declarations. A test that uses this module
---- grants [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
+--- Test fixture for readers that need the checker's types ([`internal.build.syntax_receivers`],
+--- [`lang.syntax_contracts`]). Runs the checker on a program with a small prelude of functions that fail and a
+--- stand-in [`cosmic.log`], against the real standard library's declarations. A test that uses this module grants
+--- [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
 local ErrorRender = require("lang.error_render")
 local AnalysisSchema = require("lang.analysis_schema")
 local Rules = require("lang.contract_rules")
@@ -22,20 +22,20 @@ local record Fixture
     line: integer
   end
 
-  --- What one reader says of a program.
+  --- A reader's output for a program.
   record Said
     refs: {Use}
     problems: {string}
-    --- The exemptions it found use for (the new reader only).
+    --- Exemptions used (the new reader only).
     used: {string}
-    --- How many places each rule judged (the new reader only).
+    --- Number of sites each rule judged (the new reader only).
     sites: {string: integer}
   end
 
-  --- The checker's subject for a program: the tree, the names and the type report.
+  --- Returns the checker's subject for a program: the tree, the names and the type report.
   subject: function(source: string, modules?: {string: string}): Report.Subject
 
-  --- The checker's reader of a program.
+  --- Runs the checker's reader on a program.
   port: function(source: string, modules?: {string: string}, given?: Rules.Exemptions): Said
 
   --- The functions the programs may call: `get` fails with a value, `put` with an effect, `name` cannot fail.
@@ -84,7 +84,7 @@ local record Session
 end
 
 local sessions: mut {string: Session} = {}
---- The count of the programs run, which names the next one.
+--- Count of programs run, used to name the next program.
 local record Counter
   mut value: integer
 end
@@ -98,7 +98,7 @@ local counter: Counter = { value = 0 }
 local standard_library: Standard? = nil
 local bindings: mut {string: string} = {}
 
---- Whether `code` is of an error of the parser.
+--- Returns true if `code` is a parser error code.
 local function of_parser(code: string): boolean
   for _, row in ipairs(SyntaxCodes.parser) do
     if row.code == code then
@@ -113,13 +113,13 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
   if standard == nil then
     standard = { prelude = assert(Fs.read("lang/prelude.d.tl")), stdlib = assert(Fs.read("lang/stdlib.d.tl")) }
     standard_library = standard
-    -- The bindings of C are typed from the declarations the build derives from their headers, as the tree checks have them.
+    -- C bindings are typed from the declarations derived from their headers, matching the tree checks.
     for _, derivation in ipairs(GenSyscalls.targets) do
       local text = assert(GenSyscalls.declaration(assert(Fs.read(derivation.target.header)), derivation.target))
       bindings[derivation.path] = text
     end
   end
-  -- A module the caller gives under the name of a binding stands in its place.
+  -- A caller-supplied module with the same name as a binding overrides it.
   local all: mut {string: string} = {}
   for module, text in pairs(bindings) do
     all[module] = text
@@ -150,7 +150,7 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
   counter.value = counter.value + 1
   local module = "t" .. tostring(counter.value)
   local run = held.run(source, module, given_modules)
-  -- A form the grammar refuses makes a tree with a hole, which no rule judges: the test would hold nothing.
+  -- A syntax error produces a tree with a hole that no rule judges, so the test would check nothing.
   for _, code in ipairs(run.before) do
     assert(not of_parser(code), "the parser refused the program (" .. code .. "):\n" .. source)
   end

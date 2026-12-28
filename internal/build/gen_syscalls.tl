@@ -1,10 +1,8 @@
---- The declaration of the syscall table, derived from its header.
+--- Generates the syscall table declaration from its header.
 ---
---- [`core/syscalls.h`] carries one annotation block per call, in the
---- LuaCATS grammar, followed by the macro that names it. This turns
---- those blocks into the Teal record the rest of the tree checks
---- against, with each block's prose as the doc comment `cosmic docs`
---- shows, and refuses a call whose block is missing a slot, so a
+--- [`core/syscalls.h`] carries one annotation block per call, in the LuaCATS grammar, followed by the macro that
+--- names it. This module turns those blocks into the Teal record the rest of the tree checks against, using each
+--- block's prose as the doc comment `cosmic docs` shows. It refuses a call whose block is missing a slot, so a
 --- binding cannot exist without its type.
 
 local String = require("cosmic.string")
@@ -44,9 +42,8 @@ end
 
 local record Class
   mut name: string
-  --- Whether it is a userdata (`@class Name: userdata`) rather than a
-  --- table: its `fun(...)` fields are methods, and those named `__*`
-  --- metamethods.
+  --- True if the class is a userdata (`@class Name: userdata`) rather than a table. For a userdata, its `fun(...)`
+  --- fields are methods, and those named `__*` are metamethods.
   mut userdata: boolean
   mut summary: string
   mut prose: mut {string}
@@ -80,8 +77,7 @@ local record Declarations
   aliases: {Alias}
 end
 
---- What one header declares a module of: the header, the record the
---- declaration names, and the doc comment it opens with.
+--- A module declaration target: the header path, the record name, and the opening doc comment.
 local record Target
   header: string
   record_name: string
@@ -109,7 +105,7 @@ local record generator
 
   --- What [`generator.prechecked`] finds before a boot.
   record Prechecked
-    --- The first header's refusal, naming the header; nil for none.
+    --- The first header's refusal, naming the header, or nil if none.
     refused: string?
     --- A line for each binding that takes a descriptor and has no case
     --- in core/artifact_fd_test.tl.
@@ -117,11 +113,9 @@ local record generator
   end
 end
 
---- Whether a binding's parameter, by its name and its declaration's
---- words, is a descriptor of this process: `fd`, `fds`, `dirfd`,
---- `sock`, `*_fd`, `*_fds`, a standard stream (`stdin`, `stdout`,
---- `stderr`), or one described as "the descriptor", "the descriptors"
---- or "the open descriptor". internal/build/c/rules.tl holds each such argument
+--- Returns true if a binding's parameter, by its name or description, is a descriptor of this process: `fd`, `fds`,
+--- `dirfd`, `sock`, `*_fd`, `*_fds`, a standard stream (`stdin`, `stdout`, `stderr`), or a parameter described as
+--- "the descriptor", "the descriptors" or "the open descriptor". internal/build/c/rules.tl holds each such argument
 --- to core/check.h's refusal of the artifact's retained descriptor.
 local function named_descriptor(name: string, description: string): boolean
   local said = description:lower()
@@ -136,19 +130,16 @@ function generator.descriptor(parameter: Parameter): boolean
   return named_descriptor(parameter.name, parameter.description)
 end
 
---- Whether a class's field is a descriptor of this process, by the same
---- words as [`generator.descriptor`]: a binding that takes the class
---- reads it out of a table (core/check.h's `cosmic_argfd`), so
---- core/artifact_fd_test.tl walks each one. A method (a `fun(...)`
---- field, read as `function(...)`) is none: it answers a descriptor,
---- and takes none.
+--- Returns true if `field` is a descriptor of this process, by the same words as [`generator.descriptor`]. A binding
+--- that takes the class reads the descriptor from a table (core/check.h's `cosmic_argfd`), so
+--- core/artifact_fd_test.tl walks each descriptor field. A method (a `fun(...)` field, read as `function(...)`) is
+--- not one: it returns a descriptor and takes none.
 function generator.descriptor_field(field: Field): boolean
   return not field.kind:match("^function%(") and named_descriptor(field.name, field.description)
 end
 
---- The returns of a fallible call whose results are `results`, the first
---- `boolean` or `T?`: its value alone, or the failure and its reason. Two
---- lists, so that a reason is never read as there where the call succeeded.
+--- Returns the return type of a fallible call whose `results` start with `boolean` or `T?`: the value alone, or the
+--- failure and its reason. Splitting into two lists ensures a reason is never read as present when the call succeeds.
 local function alternatives(results: {string}): string
   local first = results[1]!
   local failed: mut {string} = { if first == "boolean" then "false" else "nil" end }
@@ -159,14 +150,11 @@ local function alternatives(results: {string}): string
   return "(" .. value .. ") | (" .. table.concat(failed, ", ") .. ")"
 end
 
---- Turns a LuaCATS type into a Teal one. The two agree on everything
---- this header uses except the spelling of a union and of a function:
---- a field's type is one word, so `fun(self:Socket):boolean,string`
---- is written without spaces, and becomes
---- `function(self: Socket): boolean, string`. One that returns a
---- value, a string and an integer is fallible as a call is, and returns
---- [`alternatives`]; one whose alternatives are others writes them
---- itself, `fun(self:Lookup):(string,string,integer)|(nil)`.
+--- Converts a LuaCATS type in `text` to a Teal type. The two agree on everything this header uses except unions and
+--- functions. Because a field's type is one word, `fun(self:Socket):boolean,string` has no spaces and becomes
+--- `function(self: Socket): boolean, string`. A function that returns a value, a string and an integer is fallible
+--- like a call and uses [`alternatives`]. A function with other alternatives writes them itself, such as
+--- `fun(self:Lookup):(string,string,integer)|(nil)`.
 local function teal_type(text: string): string
   if text:sub(1, 4) == "fun(" then
     local spaced = text:sub(4):gsub("([^,%(%)%s|]+)|nil", "%1?"):gsub(":", ": "):gsub(",", ", "):gsub("%)|%(", ") | (")
@@ -189,9 +177,9 @@ local function teal_type(text: string): string
   return table.concat(parts, " | ")
 end
 
---- The annotation lines of a block comment that opens on header line
---- `first`, with the comment's own decoration removed, and the header
---- line each one is on. Both are empty when the comment is not one.
+--- Returns the annotation lines of a block `comment` starting on header line `first`, with the comment decoration
+--- removed, and the header line number of each annotation line. Both tables are empty if `comment` is not an
+--- annotation.
 local function annotation_lines(comment: string, first: integer): {string}, {integer}
   local lines: mut {string} = {}
   local at: mut {integer} = {}
@@ -208,7 +196,7 @@ local function annotation_lines(comment: string, first: integer): {string}, {int
   return lines, at
 end
 
---- `lines` without the blank lines at either end.
+--- Returns `lines` without the blank lines at either end.
 local function trimmed(lines: mut {string}): mut {string}
   local first, last = 1, #lines
   while first <= last and lines[first] == "" do
@@ -233,8 +221,7 @@ local record Tag
   rest: string
 end
 
---- The tag a line of an annotation opens, or nil for a line that opens
---- none.
+--- Returns the tag that `line` opens, or nil if `line` opens no tag.
 local function tagged(line: string): Tag?
   local tag, rest = line:match("^@(%a+)%s+(.*)$")
   if tag == nil or rest == nil then
@@ -433,11 +420,9 @@ local function parse_alias(lines: {string}, at: {integer}): Alias?, string
   return alias, ""
 end
 
---- Whether the `COSMIC_CONSTANT` lines right after a `Constants` class's
---- block, from `at` in `header`, name exactly its fields in their order:
---- core/syscalls.c builds the table the constants are set from out of
---- those lines, so a field without one would be declared and never set,
---- and one without a field set and never declared.
+--- Returns true if the `COSMIC_CONSTANT` lines right after a `Constants` class block, starting at `at` in `header`,
+--- name exactly the class's fields in order. core/syscalls.c builds the constants table from those lines, so a field
+--- without a line would be declared and never set, and a line without a field would be set and never declared.
 local function constants_follow(class: Class, header: string,
                                 at: integer): boolean, string
   local named: mut {string} = {}
@@ -470,16 +455,15 @@ local function constants_follow(class: Class, header: string,
   return true, ""
 end
 
---- Reads every annotated call, class and alias out of the header. The
---- lists travel together in one record, so a fallible read stays two
---- slots: the record, or nil and why. `header` is the whole text of
---- core/syscalls.h.
+--- Reads every annotated call, class and alias from `header`, the full text of core/syscalls.h. The lists travel
+--- together in one record so this fallible read returns two values: the record, or nil and an error message if
+--- reading fails.
 function generator.read(header: string): Declarations?, string
   local calls: mut {Call} = {}
   local classes: mut {Class} = {}
   local aliases: mut {Alias} = {}
-  -- The header line `position` is on. The positions asked only grow, so the newlines are counted on from the last
-  -- one asked, once across the header, not again from its start each time.
+  -- The header line that `position` is on. Requested positions only grow, so newlines are counted from the last
+  -- position in one pass instead of from the start each time.
   local counted_to, counted = 1, 0
   local function line_of(position: integer): integer
     if position < counted_to then counted_to, counted = 1, 0 end
@@ -557,9 +541,8 @@ function generator.read(header: string): Declarations?, string
       end
     end
   end
-  -- core/syscalls.c registers every COSMIC_CONSTANT in the header, so
-  -- one anywhere but after the `Constants` block, where
-  -- [`constants_follow`] holds it to a field, would be set undeclared.
+  -- core/syscalls.c registers every COSMIC_CONSTANT in the header. Any COSMIC_CONSTANT outside the block after
+  -- `Constants`, where [`constants_follow`] checks it against a field, would be set undeclared.
   local declared = 0
   for _, class in ipairs(classes) do
     if class.name == "Constants" then
@@ -584,8 +567,8 @@ local function comment(out: mut {string}, indent: string, lines: {string})
   end
 end
 
---- A call's doc comment: its prose, then one line per parameter and
---- result that says anything.
+--- Returns the doc comment lines for `call`: its prose, followed by one line for each parameter and result with a
+--- description.
 local function call_comment(call: Call): {string}
   local lines: mut {string} = {}
   for _, line in ipairs(call.prose) do
@@ -659,17 +642,15 @@ local socket_target: Target = {
   },
 }
 
---- Every header a declaration is derived from, and the import path each
---- one's declaration goes by.
+--- Every header used to derive a declaration, paired with its module import path.
 generator.targets = {
   { path = "cosmic.sys", target = syscalls_target },
   { path = "internal.cosmic.process", target = process_target },
   { path = "internal.cosmic.socket", target = socket_target },
 }
 
---- The Teal declaration of the module the header describes: `target`'s
---- (by default the syscall table's, [`cosmic.sys`]). `header` is the
---- whole text of the target's header.
+--- Returns the Teal declaration for `target` (defaulting to [`cosmic.sys`]) from `header`, the full text of the
+--- target's header. Returns nil and an error message if reading `header` fails.
 function generator.declaration(header: string, target?: Target): string?, string
   target = target or syscalls_target
   local found, trouble = generator.read(header)
@@ -770,9 +751,8 @@ function generator.declaration(header: string, target?: Target): string?, string
   return table.concat(out, "\n"), ""
 end
 
---- The keys of the table `name` declared in core/artifact_fd_test.tl's
---- text (`fd_test`), one per line (`  key = ...`): its `cases`, and the
---- `not_descriptors` it exempts.
+--- Returns the keys of the table `name` declared in core/artifact_fd_test.tl's text (`fd_test`), one per line
+--- (`  key = ...`), such as its `cases` and the `not_descriptors` it exempts.
 local function fd_test_keys(fd_test: string, name: string): {string:boolean}
   local out: mut {string:boolean} = {}
   local block = ("\n" .. fd_test):match("\nlocal " .. name .. "[^\n]*= {\n(.-)\n}\n") or ""
@@ -786,16 +766,12 @@ end
 -- a header's `@field` line can say which they are: it writes no `mut`, so a write to a stand-in's field (field_fixed) is
 -- refused, and the `checked` markers of the files that use the bindings hold those findings.
 
---- What a boot would refuse in the binding headers, read before it
---- compiles a line, so that a slip in an annotation costs no zig build:
---- `headers` holds each of [`generator.targets`]' header texts by its
---- path (one missing is skipped). Its `refused` is the first header's
---- refusal, naming the header; its `notes` say of every binding that
---- takes a descriptor ([`generator.descriptor`]) with no case in
---- core/artifact_fd_test.tl (`fd_test`, its text; none when nil), and
---- of every class with a descriptor field ([`generator.descriptor_field`])
---- that is in neither its `field_cases` nor its `unread_classes`, that
---- its test fails until it has one.
+--- Checks the binding headers before compiling so an annotation slip costs no zig build. `headers` maps each path in
+--- [`generator.targets`] to its header text; missing headers are skipped. The returned `refused` holds the first
+--- header's refusal, naming the header. When `fd_test` (the text of core/artifact_fd_test.tl; nil produces no notes)
+--- is given, `notes` reports every binding that takes a descriptor ([`generator.descriptor`]) with no case, and every
+--- class with a descriptor field ([`generator.descriptor_field`]) in neither `field_cases` nor `unread_classes`,
+--- noting that its test fails until it has one.
 function generator.prechecked(headers: {string:string}, fd_test?: string): generator.Prechecked
   local cases = if fd_test ~= nil then fd_test_keys(fd_test, "cases") else nil end
   local none: {string:boolean} = {}

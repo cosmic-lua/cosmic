@@ -1,17 +1,19 @@
---- Which modules the identities of the build's code hash.
+--- Defines which modules the build's code identities hash.
 ---
---- Three identities hold the code that decides what a compile or a parse stores: the code that compiles
---- ([`code_identity.coded`]), the analyzer ([`internal.build.importer`]'s `analyzer_identity`) and the code that finds the links of the files ([`internal.build.work`]'s
---- `links_finder`). Each is a walk from roots over `require`, defined here once, so that the identities and the writer
---- of a test's pure store ([`internal.build.closure_store`]) reach the same modules: the pure store keeps the source of exactly the
---- walks a test's closure declares it reads (it requires [`internal.build.reads.pipeline`], `analyzer` or `links`).
---- Each identity hashes the modules of its walk one way, [`internal.build.code_hash`]'s `identity`: by name and code text, so
---- that a comment or layout in any of them moves no key.
+--- Three identities cover the code that decides what a compile or parse stores: the compiler
+--- ([`code_identity.coded`]), the analyzer ([`internal.build.importer`]'s `analyzer_identity`), and the link finder
+--- ([`internal.build.work`]'s `links_finder`). Each walk starts from roots and follows `require`. Defining them once
+--- here ensures that the identities and a test's pure store writer ([`internal.build.closure_store`]) reach the same
+--- modules: the pure store keeps the source for exactly the walks a test's closure declares it reads by requiring
+--- [`internal.build.reads.pipeline`], `analyzer`, or `links`. Each identity hashes its walk's modules the same way
+--- via [`internal.build.code_hash`]'s `identity`, by name and code text, so changing a comment or layout in any
+--- module does not change any key.
 
 local type Failure = require("cosmic.failure")
 
 local record Walks
-  --- What a module requires, by name, as [`Store.requires`] returns it: the names, sorted, or nil and why.
+  --- Returns the sorted names of the modules a given module requires, as [`Store.requires`] does, or nil and a
+  --- failure.
   type Requires = function(string): ({string}) | (nil, Failure)
 
   --- The walk of the code that compiles, from [`compile_roots`].
@@ -23,47 +25,57 @@ local record Walks
   --- Every walk, in a fixed order.
   walks: {string}
 
-  --- The modules the analyzer walks from: the derivation, the parse ([`internal.build.parse_derive`], which reads a source and
-  --- writes its rows) and the extractors, generators and parser they call. Each is in the walk of the code that compiles too
-  --- ([`compile_roots`]), so a parse made again is a compile made again. The schema of the rows a
-  --- parse stores ([`lang.analysis_schema`]) is among them: what a source parses to is recorded in its columns. The
-  --- walk reaches no module of the checker ([`lang.check`] and what only it runs), which a parse does not run: a root
-  --- or a module it reaches that came to require one, for a type alone even, would parse the tree again on every edit
-  --- to the checker, and internal/build/importer_test.tl holds the walk to none.
+  --- The modules the analyzer walks from: the derivation, the parse ([`internal.build.parse_derive`], which reads a
+  --- source and writes its rows), and the extractors, generators and parser they call. Each is also in the walk of
+  --- the code that compiles ([`compile_roots`]), so re-parsing also recompiles. The schema of the rows a parse stores
+  --- ([`lang.analysis_schema`]) is among them. What a source parses to is recorded in its columns. The walk reaches
+  --- no module of the checker ([`lang.check`] and what only it runs), which a parse does not run. If a root or a
+  --- module it reaches required a checker module, even for a type alone, every edit to the checker would re-parse the
+  --- tree. internal/build/importer_test.tl enforces that the walk reaches no checker module.
   analyzer_roots: {string}
 
-  --- The modules the code that compiles walks from: the checker and its readers ([`internal.build.pipeline`]), and what else
-  --- [`internal.build.importer`] calls that can change a row a compile or a parse stores: the analyzer's roots
-  --- ([`analyzer_roots`]), whose `tests` rows a compile appends a test module's tail from; the plans; the tree the rules hold in and
-  --- the globals the checker is stripped of ([`lang.withheld`]); and [`internal.build.stamp`], since a stamp it read wrongly would store
-  --- a row under another code's key. The walk follows a require of the build's own code (`internal.build.*`, `lang.*`) and of
-  --- the template compiler ([`cosmic.template`] and its submodules), whose output [`internal.build.derivation`] stores. It leaves out
-  --- the rest of the standard library, which is plumbing (a bug there breaks the build loudly rather than changing
-  --- bytecode quietly), and what only stages, fingerprints, reports or finds the host's caches, so an edit to either compiles
-  --- nothing again. internal/build/importer_test.tl's `test_the_compile_walk_is_closed_under_require` classifies the
-  --- importer's requires outside it.
+  --- The modules the code that compiles walks from: the checker and its readers ([`internal.build.pipeline`]), plus
+  --- everything else [`internal.build.importer`] calls that can change a row stored by a compile or parse. Those
+  --- include:
+  ---
+  --- - the analyzer's roots ([`analyzer_roots`]), whose `tests` rows a compile uses to append a test module's tail
+  --- - the plans
+  --- - the tree the rules hold in and the globals stripped from the checker ([`lang.withheld`])
+  --- - [`internal.build.stamp`], because a stamp read wrongly would store a row under another code's key
+  ---
+  --- The walk follows requires of the build's own code (`internal.build.*`, `lang.*`) and of the template compiler
+  --- ([`cosmic.template`] and its submodules), whose output [`internal.build.derivation`] stores. It leaves out the
+  --- rest of the standard library, which is plumbing (a bug there breaks the build loudly rather than changing
+  --- bytecode quietly). It also leaves out code that only stages, fingerprints, reports or finds the host's caches.
+  --- Edits to those modules do not trigger a recompile. `test_the_compile_walk_is_closed_under_require` in
+  --- internal/build/importer_test.tl classifies the importer's requires outside the walk.
   compile_roots: {string}
 
-  --- The modules a module declares what text it reads by requiring (a value `require`, which the closure of a test follows),
-  --- each with the word it declares ([`internal.build.reads.all`] and its siblings): `pipeline`, `analyzer` and `links` for the walks of this
-  --- module, whose sources a pure store keeps; `stubs` for the stubs of the standard-library modules a test names
-  --- ([`lang.standard_text`]); `declarations` for a reader of the declarations alone, which every store keeps; and `all`
-  --- for a reader of any text, which gives a test the full store.
+  --- Maps each marker module to the word it declares ([`internal.build.reads.all`] and its siblings). A module
+  --- declares what text it reads by requiring one of these modules with a value `require`, which a test's closure
+  --- follows:
+  ---
+  --- - `pipeline`, `analyzer` and `links`: the walks of this module, whose sources a pure store keeps
+  --- - `stubs`: the stubs of the standard-library modules a test names ([`lang.standard_text`])
+  --- - `declarations`: a reader of declarations alone, which every store keeps
+  --- - `all`: a reader of any text, which gives a test the full store
   markers: {string:string}
 
-  --- The modules the walk `which` ([`pipeline`], [`analyzer`] or [`links`]) reaches over `requires`,
-  --- sorted. Nil and why where `requires` failed.
+  --- Returns the sorted list of modules that walk `which` ([`pipeline`], [`analyzer`] or [`links`]) reaches over
+  --- `requires`. Returns nil and a failure if `requires` fails.
   reach: function(which: string, requires: Walks.Requires): ({string}) | (nil, Failure)
 
-  --- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module
-  --- requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it. The
-  --- one walk over `require`: [`reach`]'s and the identities' ([`internal.build.identity`]'s `writer_modules` and
-  --- `modules`), a check memo's salts' ([`internal.build.check_memo`]) and a closure store's
-  --- declarations' ([`internal.build.closure_store`]). Nil and why where `requires` fails.
+  --- Returns the sorted list of modules reached by `require` from `roots`, including `roots`, using `requires` to get
+  --- what each module requires. If `skip` is given and returns true for an edge from `name` to `next_name`, the walk
+  --- does not follow that edge. This is the single walk over `require` used by [`reach`], identities
+  --- ([`internal.build.identity`]'s `writer_modules` and `modules`), check memo salts
+  --- ([`internal.build.check_memo`]), and closure store declarations ([`internal.build.closure_store`]). Returns nil
+  --- and a failure if `requires` fails.
   walk: function(roots: {string}, requires: Walks.Requires,
                  skip?: function(name: string, next_name: string): boolean): ({string}) | (nil, Failure)
 
-  --- The modules that start the walk `which`: the identity is named only where one of them is in the store.
+  --- Returns the modules that start the walk `which`. The identity is named only if one of those modules is in the
+  --- store.
   roots_of: function(which: string): {string}
 end
 
@@ -79,7 +91,7 @@ local analyzer_roots <const>: {string} = {
 
 local compile_roots <const>: {string} = {
   "internal.build.pipeline", "internal.build.plans",
-  -- The analyzer's roots ([`analyzer_roots`]) but the parse, which the pipeline requires.
+  -- The analyzer's roots ([`analyzer_roots`]) except the parse, which the pipeline requires.
   "internal.build.derivation", "lang.analysis_schema", "internal.build.bind", "internal.build.doctest", "internal.build.gen_syscalls", "internal.cosmic.link_text",
   "internal.build.tree", "lang.withheld", "internal.build.stamp",
 }
@@ -125,7 +137,8 @@ local function walk(roots: {string}, requires: Walks.Requires,
   return names
 end
 
---- Whether the walk of the code that compiles ([`pipeline`]) follows a require of `name` ([`Walks.compile_roots`]).
+--- Returns true if the walk of the code that compiles ([`pipeline`]) follows a require of `name`
+--- ([`Walks.compile_roots`]).
 local function compiles(name: string): boolean
   return name:sub(1, 5) == "lang." or name:sub(1, 15) == "internal.build." or name == "cosmic.template" or
     name:sub(1, 16) == "cosmic.template."

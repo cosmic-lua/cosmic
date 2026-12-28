@@ -1,17 +1,17 @@
---- Structural rewrite over [`lang.syntax_match`] patterns: every match in a tree found, and a replacement template
---- spliced over the original source bytes.
+--- Rewrites source structurally using [`lang.syntax_match`] patterns. It finds every match in a tree and splices a
+--- replacement template over the original source bytes.
 ---
---- The result is the raw spliced source: byte for byte the original wherever no hit landed, the template's bytes where
---- one did, nothing reflowed. Rendering is the caller's: [`internal.build.fix`] parses the spliced source again and writes it
---- through its renderer, and rendering here too would render twice.
+--- The result is the raw spliced source: the original bytes where no hit landed, the template bytes where a hit
+--- landed, with nothing reflowed. The caller renders the result. [`internal.build.fix`] parses the spliced source
+--- again and writes it through its renderer, and rendering here too would render twice.
 ---
 --- A `keep` predicate narrows the hits before anything is spliced. A rewrite that would delete a comment is refused
---- instead of applied ([`dropped_comments`]), and the refusal reported. It is one pass over one file: no fixpoint, no
---- project-wide loop.
+--- instead of applied ([`dropped_comments`]), and the refusal is reported. Each rewrite is one pass over one file,
+--- with no fixpoint and no project-wide loop.
 ---
---- A replacement of exactly `""` against a call that is a statement removes the whole line range of the call, not only
---- its bytes, so deleting `test_a()` leaves no blank line; the comments of that wider range are held to the same refusal.
---- A call inside a larger statement is an expression, and an empty replacement removes its bytes only.
+--- A replacement of exactly `""` against a call that is a statement removes the whole line range of the call, not
+--- only its bytes, so deleting `test_a()` leaves no blank line. Comments in that wider range are held to the same
+--- refusal. A call inside a larger statement is an expression, and an empty replacement removes its bytes only.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Match = require("lang.syntax_match")
@@ -24,32 +24,33 @@ local record Rewrite
   --- A hit left alone because its replacement would delete a comment.
   record Refusal
     node: Ast.Node
-    --- The comments that would have gone, as written.
+    --- The comments that would be deleted, as written.
     comments: {string}
   end
 
   --- What one rewrite did.
   record Result
-    --- The source with every accepted hit replaced; the bytes of a refused hit are as they were.
+    --- The source with every accepted hit replaced. The bytes of a refused hit stay unchanged.
     code: string
     refused: {Refusal}
     --- The accepted hits, in source order, with the nodes of the original tree.
     edits: {Hit}
   end
 
-  --- Every match of `pattern` in the tree of `chunk`, in source order.
+  --- Returns every match of `pattern` in the tree of `chunk`, in source order.
   find_all: function(pattern: Match.Pattern, chunk: Ast.Chunk): {Hit}
 
-  --- Replaces each match of `pattern` in `source`, a file named `name`, with `replacement`, written in the pattern's
-  --- `$NAME` syntax: a capture stands for the bytes it matched, comments included. Splicing runs back to front so
-  --- that offsets stay valid. `keep` limits the hits replaced. nil and why where `source` does not parse.
+  --- Replaces each match of `pattern` in `source` (a file named `name`) with `replacement`, written in the pattern's
+  --- `$NAME` syntax. Each capture stands for the bytes it matched, including comments. Splicing runs back to front so
+  --- offsets stay valid. `keep` limits the hits replaced. Returns nil and an error message if `source` does not
+  --- parse.
   rewrite: function(source: string, name: string, pattern: Match.Pattern, replacement: string,
                     keep?: function(Ast.Node): boolean): Result?, string
 end
 
 function Rewrite.find_all(pattern: Match.Pattern, chunk: Ast.Chunk): {Match.Hit}
   local hits: mut {Match.Hit} = Match.find_all(pattern, chunk, chunk)
-  -- An outer node comes before one it holds that starts at the same token: its id is lower.
+  -- An outer node comes before a nested node that starts at the same token because its id is lower.
   table.sort(hits, function(a: Match.Hit, b: Match.Hit): boolean
     local af, bf = Node.base(a.node).first, Node.base(b.node).first
     if af ~= bf then
@@ -60,8 +61,8 @@ function Rewrite.find_all(pattern: Match.Pattern, chunk: Ast.Chunk): {Match.Hit}
   return hits
 end
 
---- The 1-based byte offset of the start of each line of `source`; a line break is `\n`, `\r`, `\r\n` or `\n\r`, as the
---- lexer reads it.
+--- Returns the 1-based byte offset of the start of each line in `source`. A line break is `\n`, `\r`, `\r\n` or
+--- `\n\r`, as the lexer reads it.
 local function line_starts(source: string): {integer}
   local starts: mut {integer} = { 1 }
   local pos = 1
@@ -84,7 +85,7 @@ end
 --- A byte range, inclusive.
 local type Span = Node.Range
 
---- A capture that took nothing stands for no source.
+--- Returns true if `capture` matched no source.
 local function empty(capture: Match.Capture): boolean
   return capture.last < capture.first
 end
@@ -94,8 +95,8 @@ local function capture_span(chunk: Ast.Chunk, capture: Match.Capture): Span
   return { first = Lexer.offset(tokens, capture.first), last = Lexer.stop(tokens, capture.last) - 1 }
 end
 
---- The bytes of the next whole identifier `name` in `text` at or after `init`: a capture name that prefixes another
---- (`_X` in `_XS`) is not an occurrence of it.
+--- Returns the start and end byte offsets of the next whole identifier `name` in `text` at or after `init`, or nil if
+--- not found. A capture name that prefixes another (`_X` in `_XS`) does not match.
 local function find_name(text: string, name: string, init: integer): integer?, integer?
   local pos = init
   while pos <= #text + 1 do
@@ -113,7 +114,7 @@ local function find_name(text: string, name: string, init: integer): integer?, i
   return nil, nil
 end
 
---- `text` with each whole-identifier `name` replaced by `value`, as literal bytes.
+--- Returns `text` with each whole-identifier `name` replaced by `value`, as literal bytes.
 local function substitute(text: string, name: string, value: string): string
   local out: mut {string} = {}
   local pos = 1
@@ -130,7 +131,7 @@ local function substitute(text: string, name: string, value: string): string
   return table.concat(out)
 end
 
---- The byte ranges of the captures the template reuses: the source a rewrite carries forward.
+--- Returns the byte ranges of the captures that `template` reuses: the source a rewrite carries forward.
 local function kept_ranges(chunk: Ast.Chunk, caps: {string: Match.Capture}, template: string): {Span}
   local kept: mut {Span} = {}
   for name, capture in pairs(caps) do
@@ -141,7 +142,8 @@ local function kept_ranges(chunk: Ast.Chunk, caps: {string: Match.Capture}, temp
   return kept
 end
 
---- The comments in the bytes `a` to `b` that no kept range covers, as written: those a rewrite there would delete.
+--- Returns the comments in bytes `a` to `b` that no range in `kept` covers, as written: the comments a rewrite there
+--- would delete.
 local function dropped_comments(chunk: Ast.Chunk, a: integer, b: integer, kept: {Span}): {string}
   local dropped: mut {string} = {}
   local comments_at = chunk.tokens.comments
@@ -164,8 +166,8 @@ local function dropped_comments(chunk: Ast.Chunk, a: integer, b: integer, kept: 
   return dropped
 end
 
---- The bytes of the lines `node` touches, indentation and the break after the last included (none at the end of the
---- file), so that removing them leaves no blank line.
+--- Returns the byte range of the lines `node` touches, including leading indentation and the trailing line break (if
+--- not at the end of the file), so removing them leaves no blank line.
 local function line_range(chunk: Ast.Chunk, starts: {integer}, length: integer, node: Ast.Node): integer, integer
   local base = Node.base(node)
   local tokens = chunk.tokens

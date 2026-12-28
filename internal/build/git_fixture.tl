@@ -1,6 +1,5 @@
---- Git repositories for tests, made with no git program: a copy of the
---- one in testdata, an empty one, and loose objects and commits written
---- straight into a store, for a tree no worktree made. Test support.
+--- Git repositories for tests, created without a git program: a copy of the testdata repository, an empty repository,
+--- and loose objects and commits written straight into a store for a tree without a worktree. Test support.
 
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
@@ -20,8 +19,7 @@ function git_fixture.loose(root: string, kind: string, data: string): string
   return oid
 end
 
---- Writes a commit of a tree of `entries` (mode, name, oid), over
---- `parent` where given, and returns its oid.
+--- Writes a commit for a tree of `entries` (mode, name, oid), with `parent` if given, and returns its oid.
 function git_fixture.loose_commit(root: string, entries: {{string}}, parent?: string): string
   local parts: mut {string} = {}
   for _, e in ipairs(entries) do
@@ -33,7 +31,7 @@ function git_fixture.loose_commit(root: string, entries: {{string}}, parent?: st
       "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
 end
 
---- A copy of the repository testdata/git/scratch at `tmp`/`name`.
+--- Copies the repository testdata/git/scratch to `tmp`/`name` (default `"repo"`) and returns its path.
 function git_fixture.scratch(tmp: string, name?: string): string
   local root = tmp .. "/" .. (name or "repo")
   assert(Fs.copy_tree("testdata/git/scratch", root))
@@ -41,7 +39,7 @@ function git_fixture.scratch(tmp: string, name?: string): string
   return root
 end
 
---- An empty repository at `root`, as `git init` makes one.
+--- Creates an empty repository at `root`, as `git init` does.
 function git_fixture.empty(root: string)
   assert(Fs.mkdirs(root .. "/.git/objects"))
   assert(Fs.mkdirs(root .. "/.git/refs/heads"))
@@ -56,7 +54,7 @@ function git_fixture.put(root: string, path: string, text: string)
   assert(Fs.write(root .. "/" .. path, text))
 end
 
---- The oid of the blob that holds `text`.
+--- Returns the oid of the blob holding `text`.
 function git_fixture.blob_oid(text: string): string
   return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
 end

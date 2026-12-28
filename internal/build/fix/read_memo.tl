@@ -1,36 +1,38 @@
---- What `cosmic fix` reads off a Teal file it lays out ([`internal.build.fix.read`]), kept by the file's path and text, so
---- that a run over a tree whose files have not changed parses none of them again: what the file's links read
---- ([`SyntaxLinks.Settled`]), the functions the notes compare (`candidates`, for a file they compare) and what the
---- tree checks read of it. A row holds all three as [`internal.build.check_memo`] encodes rows; one that does not decode is a miss.
+--- Caches what `cosmic fix` reads from each Teal file it lays out ([`internal.build.fix.read`]), keyed by the file's
+--- path and text. A run over a tree whose files have not changed does not parse any of them again. Each entry holds
+--- what the file's links read ([`SyntaxLinks.Settled`]), the functions that notes compare (`candidates`, for a file
+--- they compare), and what the tree checks read from the file. A row holds all three, encoded as
+--- [`internal.build.check_memo`] encodes rows. A row that does not decode is a miss.
 ---
---- What each comment line sees declared is held once for each distinct set of names, since many lines share one, and
---- each set holds only its own names: the names every comment sees (`everywhere`) are held once.
+--- The declarations visible to each comment line are stored once per distinct set of names, because many lines share
+--- the same set. Each set holds only its own names. The names visible to every comment (`everywhere`) are stored
+--- once.
 local LinkText = require("internal.cosmic.link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local check_memo = require("internal.build.check_memo")
 local type near = require("internal.build.fix.near")
 
 local record ReadMemo
-  --- What one file's read made.
+  --- The result of reading one file.
   record Read
     settled: SyntaxLinks.Settled
     --- Nil for a file the notes do not compare.
     candidates?: {near.Candidate}
-    --- What the file requires and, for a test file, its early returns, which the checks of the tree read
-    --- ([`internal.build.tree_checks.common`]'s `knows`); nil where a read kept none.
+    --- What the file requires and, for a test file, its early returns, which the tree checks read
+    --- ([`internal.build.tree_checks.common`]'s `knows`). Nil if a read did not keep them.
     mut requires?: {string}
     mut returns?: {{string}}
   end
 
-  --- The rows `read` is kept as.
+  --- Returns `read` encoded as rows.
   encode: function(read: Read): string
 
-  --- The read `text` holds; nil where it does not decode. With `light`, what the
-  --- links read is left out (its `settled` is empty), and only the rows before it are decoded: a run reads every file's
-  --- candidates, requires and returns, but the links ask for a file's own read only when they check its links.
+  --- Decodes and returns the [`Read`] in `text`, or nil if `text` does not decode. With `light`, what the links read is
+  --- left out (`settled` is empty) and only the rows before it are decoded. A run reads every file's candidates,
+  --- requires and returns, but the links request a file's own read only when they check its links.
   decode: function(text: string, light?: boolean): Read?
 
-  --- The salt of a read in the tree at `root`: the sources of the code that reads a file and of this memo.
+  --- Returns the salt for a read in the tree at `root`: the sources of the code that reads a file and of this memo.
   salt: function(root: string): string
 end
 
@@ -87,7 +89,7 @@ function ReadMemo.encode(read: ReadMemo.Read): string
   for name in pairs(settled.everywhere) do
     rows[#rows + 1] = { "every", name }
   end
-  -- Each distinct set once, by the order it is first met on the lines in order.
+  -- Record each distinct set once, in the order it first appears across the sorted lines.
   local ids: mut {LinkText.Declared: integer} = {}
   local made = 0
   local lines: mut {integer} = {}

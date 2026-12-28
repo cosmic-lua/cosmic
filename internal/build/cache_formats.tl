@@ -3,8 +3,7 @@
 --- these definitions without opening a cache through a writer or migrating it.
 --- No compiler, test coordinator, CLI or SQLite connection belongs here.
 
---- A table name's prefix and the version of it that is current. A local type, so the module table gains no
---- field for it.
+--- A table name prefix and its current version. A local type, so the module table gains no field for it.
 local record Version
   prefix: string
   number: integer
@@ -19,19 +18,18 @@ local record cache_formats
   mut compressed: string
   --- Current declared-input verdict table.
   mut declared: string
-  --- Current table of what each test that runs the program read of its modules.
+  --- Current table of what each test that runs the program read of the program: its modules, tables and `meta` rows.
   mut observed: string
   --- Compile/parse prefixes and current versions, for writer migration.
   mut compile_versions: {Version}
-  --- What the name of every table that a shared cache has held begins with, before its version's number.
+  --- Table name prefixes (before the version number) for every table a shared cache has held.
   mut prefixes: {string}
   --- Statements the compile cache initializes with.
   mut compiles: {string}
-  --- Current table of the boot bridge's compiles (core/bridge.lua), which
-  --- only the bridge writes, in plain Lua before any Teal has loaded.
+  --- Current table of the boot bridge's compiles (core/bridge.lua). Only the bridge writes this table, in plain Lua
+  --- before any Teal loads.
   mut bridge: string
-  --- Statements the bridge makes its table with; core/bridge.lua holds
-  --- the same ones.
+  --- Statements that create the bridge table. core/bridge.lua holds the same statements.
   mut bridge_statements: {string}
   --- Statements the verdict cache initializes with.
   mut verdicts: {string}
@@ -63,7 +61,7 @@ cache_formats.compiles = {
                                                   size INTEGER NOT NULL,
                                                   used_ns INTEGER NOT NULL)]],
   "CREATE INDEX IF NOT EXISTS " .. compiled .. "_by_use ON " .. compiled .. " (used_ns)",
-  -- `requires` is the names the parse found, a line each, apart from `rows` and not deflated.
+  -- `requires` holds the names found by parsing, one per line, stored separately from `rows` and not deflated.
   "CREATE TABLE IF NOT EXISTS " .. parsed .. [[ (analyzer TEXT NOT NULL,
                                                 source_hash TEXT NOT NULL,
                                                 mapped INTEGER NOT NULL,
@@ -75,8 +73,9 @@ cache_formats.compiles = {
                                                 PRIMARY KEY (analyzer, source_hash, mapped))]],
   "CREATE INDEX IF NOT EXISTS " .. parsed .. "_by_use ON " .. parsed .. " (used_ns)",
   "CREATE INDEX IF NOT EXISTS " .. parsed .. "_by_source ON " .. parsed .. " (source_hash)",
-  -- A static file's gzip and zstd as [`internal.build.writer`] keeps them in a working database's `compressed`, by the same
-  -- key; NULL where one is not worth keeping. `digest` is of the key and both, so a damaged row is a miss.
+  -- A static file's gzip and zstd output, keyed the same as [`internal.build.writer`]'s `compressed` table in a
+  -- working database. Either column is NULL if that format is not worth keeping. `digest` covers the key and both
+  -- columns, so a damaged row is a miss.
   "CREATE TABLE IF NOT EXISTS " .. compressed .. [[ (path TEXT NOT NULL,
                                                     sha256 TEXT NOT NULL,
                                                     rules TEXT NOT NULL,
@@ -90,8 +89,8 @@ cache_formats.compiles = {
   "CREATE INDEX IF NOT EXISTS " .. compressed .. "_by_use ON " .. compressed .. " (used_ns)",
 }
 
--- Not in `compiles`: [`internal.build.shared_compiles`] makes and drops only its
--- own tables, and the bridge makes this one when it first keeps a row.
+-- Not in `compiles`: [`internal.build.shared_compiles`] creates and drops only its own tables, and the bridge creates
+-- this table when it first stores a row.
 cache_formats.bridge_statements = {
   "CREATE TABLE IF NOT EXISTS " .. bridge .. [[ (key TEXT PRIMARY KEY,
                                                 kind TEXT NOT NULL,
@@ -112,8 +111,8 @@ cache_formats.verdicts = {
                                                   origin TEXT NOT NULL,
                                                   parts TEXT NOT NULL DEFAULT '')]],
   "CREATE INDEX IF NOT EXISTS " .. declared .. "_by_use ON " .. declared .. " (used_ns)",
-  -- `verdict` is the key of the row of `declared` the test passed under, whose coverage and duration a run that
-  -- stands on these reads takes.
+  -- `verdict` is the key of the `declared` row the test passed under. A run that relies on these reads takes that
+  -- row's coverage and duration.
   "CREATE TABLE IF NOT EXISTS " .. observed .. [[ (rest_key TEXT PRIMARY KEY,
                                                   names BLOB NOT NULL,
                                                   digest TEXT NOT NULL,
@@ -123,9 +122,9 @@ cache_formats.verdicts = {
   "CREATE INDEX IF NOT EXISTS " .. observed .. "_by_verdict ON " .. observed .. " (verdict)",
 }
 
---- The tables that preceded these, which a file kept since may hold still: the verdicts by what a test was
---- observed to read, and the digest of each closure store's bytes. Only their
---- historical shape is supported; a number in a name is no schema.
+--- Earlier table formats that an older cache file may still hold: verdicts by what a test was observed to read, and
+--- the digest of each closure store's bytes. Only their historical shape is supported. A number in a name is not a
+--- schema.
 cache_formats.legacy_verdicts = {
   [[CREATE TABLE verdicts_v4 (key TEXT PRIMARY KEY,
   test TEXT NOT NULL, module_key TEXT NOT NULL, reads BLOB NOT NULL,

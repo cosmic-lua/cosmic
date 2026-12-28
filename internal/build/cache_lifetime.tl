@@ -1,67 +1,51 @@
---- How long the build directories under `$XDG_CACHE_HOME/cosmic/trees`
---- (or `COSMIC_BUILD_HOME`) live. `cosmic cache clean`
---- ([`internal.build.cache_places`]) removes them when asked, whatever their age.
+--- Controls how long build directories under `$XDG_CACHE_HOME/cosmic/trees` (or `COSMIC_BUILD_HOME`) live.
+--- `cosmic cache clean` ([`internal.build.cache_places`]) removes them when asked, whatever their age.
 ---
---- The rule is the one [`internal.build.retire`] holds for every cache: what no run
---- has used in thirty days goes, and so does what was built for a
---- checkout that is gone. A build directory's use is the
---- modification time of its `used` file ([`internal.build.paths`]' [`Layout.used`]),
---- which [`internal.build.paths`]' `prepare` sets for every run that builds,
---- tests or opens the working database there. Each worktree, and each
---- project a test builds outside a sandbox's scratch directory, keeps a
---- directory that outlives the tree it was made for; nothing in it but
---- the tree's own projection, tool and stores, all made again by a build.
+--- The rule matches [`internal.build.retire`]: a directory goes if no run has used it in thirty days, or if its
+--- checkout is gone. A build directory's last use is the modification time of its `used` file
+--- ([`internal.build.paths`]' [`Layout.used`]). [`internal.build.paths`]' `prepare` updates it on every run that
+--- builds, tests or opens the working database there. Each worktree, and each project a test builds outside a
+--- sandbox's scratch directory, keeps a build directory that outlives its tree. It holds only the tree's projection,
+--- tool and stores, which a build can recreate.
 ---
---- A pass runs in the `cosmic test` that holds its own checkout's
---- rebuild lock, at most once a day per base, and removes a sibling
---- directory only when every one of these holds:
+--- A pass runs during a `cosmic test` that holds its own checkout's rebuild lock, at most once a day per base. It
+--- removes a sibling directory only if all of these hold:
 ---
---- - its name is a SHA-256 in lower-case hex, and it is a directory (not a
----   link) of this user's, holding a build's files, in the base the
----   caller's own directory is in, which is this user's and writable by no
----   one else;
---- - its `used` file is a regular file last modified over thirty days
----   ago, or it names a checkout that is gone ([`orphaned`]).
----   It is read again once the lock is held;
---- - its rebuild lock ([`internal.build.rebuild_lock`]) is taken, so no run is
----   building, testing or writing there, and stays held to the end;
---- - no live process has it open, or runs or has open a file in it
----   ([`host_holders.all`]): a tool left running for weeks with no other
----   run in its checkout reads its modules from there. Where that cannot be
----   told, every directory stays;
---- - the directory is renamed aside before anything is removed, under
----   the lock that a run records its use under ([`internal.build.paths`]'
----   `gate`). So a run that has prepared its directory keeps it, before
----   it takes the rebuild lock and where it takes none. A tool from before that lock
----   takes none: the directory is read again once aside, and put back if
----   a use was recorded or its checkout came back in the meantime.
+--- - its name is a lower-case hex SHA-256. It is a directory (not a link) owned by this user, holds build files, and
+---   sits in the same base as the caller's own directory (which is also owned by this user and writable by no one
+---   else).
+--- - its `used` file is a regular file last modified over thirty days ago, or names a checkout that is gone
+---   ([`orphaned`]). The pass reads it again once the lock is held.
+--- - its rebuild lock ([`internal.build.rebuild_lock`]) is taken and held to the end, so no run is building, testing
+---   or writing there.
+--- - no live process has the directory open, or runs or has open a file in it ([`host_holders.all`]). A tool left
+---   running for weeks with no other run in its checkout reads its modules from there. If process holders cannot be
+---   determined, every directory stays.
+--- - the directory is renamed aside before anything is removed, under the lock that a run uses to record its use
+---   ([`internal.build.paths`]' `gate`). A run that has prepared its directory therefore keeps it, both before taking
+---   the rebuild lock and if it takes no rebuild lock. Because an older tool does not take `gate`, the pass reads the
+---   directory again once it is aside, and puts it back if a use was recorded or its checkout came back in the
+---   meantime.
 ---
---- A record written before records named their root, one a pass
---- dated, or one written in another view of the file system names none,
---- and its directory waits out its thirty days.
+--- A directory waits out its thirty days if its `used` record names no root: an older record, a record dated by a
+--- pass, or a record written in another view of the file system.
 ---
---- A directory without a `used` file that holds a build's files is not
---- removed, only dated from now, so one made before the rule began lives
---- thirty days from the first pass that sees it. Nothing else in the
---- base is touched, and a removal never follows a link
---- ([`Fs.remove_tree`]).
+--- A directory without a `used` file that holds build files is not removed. Instead, the pass dates it from now, so
+--- it lives thirty days from the first pass that sees it. Nothing else in the base is touched, and a removal never
+--- follows a link ([`Fs.remove_tree`]).
 ---
 --- A pass also removes the checkout `cosmic test --bench --against
 --- <commit>` writes into the caller's own directory ([`internal.build.test_against`]),
---- `against/`, where no compare has used it in thirty days: the
---- modification time of its stamp, `against.commit`, which each compare
---- against a commit sets; or at once where the stamp is gone, a write
---- that did not finish, which the next compare makes again. It takes the compare's lock, `against.lock`,
---- without waiting, and sets the checkout aside before removing it. The
---- checkout's own build directory is then one whose checkout is gone, and
---- goes as such. This removal is not held to the pass's five seconds; it
---- comes at most once a day.
+--- `against/`, if no compare has used it in thirty days. Use is measured by the modification time of
+--- `against.commit`, which each compare against a commit sets. If `against.commit` is missing (from an unfinished
+--- write that the next compare will redo), the pass removes `against/` immediately. It takes the compare's lock,
+--- `against.lock`, without waiting and sets the checkout aside before removing it. The checkout's own build directory
+--- then belongs to a missing checkout and is removed accordingly. This removal is not limited by the pass's
+--- five-second budget, and runs at most once a day.
 ---
---- A pass stops starting removals after five seconds, not counting the time it
---- takes to ask what processes hold, and runs again at
---- the next `cosmic test`, so one run is not held up by a base of many
---- large directories; it spares its base for a day only once it has
---- walked all of it.
+--- A pass stops starting removals after five seconds, excluding the time spent checking which processes hold files,
+--- and runs again at the next `cosmic test` so one run is not held up by many large directories. It spares its base
+--- for a day only after walking all of it.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -78,14 +62,13 @@ local record cache_lifetime
   record Report
     --- The build directories it removed.
     removed: mut {string}
-    --- The commit checkouts of compares it removed ([`prune_against`]).
+    --- Compare commit checkouts removed ([`prune_against`]).
     checkouts: mut {string}
-    --- The directories it left because a run held their lock, or a process a file in them.
+    --- Directories left because a run held their lock or a process held a file in them.
     busy: mut {string}
-    --- What it could not do, one line each; a failure keeps what it
-    --- touched.
+    --- Operations that failed, one line each. A failure keeps what it touched.
     troubles: mut {string}
-    --- Whether it began: not when the base was pruned in the day before.
+    --- True if the pass ran, or false if the base was pruned within the last day.
     mut ran: boolean
   end
 end
@@ -96,14 +79,13 @@ local budget_ns <const> = Clock.seconds(5)
 --- The file whose modification time dates the last pass over a base.
 local pass_name <const> = ".pruned"
 
---- Whether `name` is a build directory's: [`internal.build.paths`]' `in_home`
---- names it by a SHA-256 in lower-case hex.
+--- Returns true if `name` is a valid build directory name (a lower-case hex SHA-256, as produced by
+--- [`internal.build.paths`]' `in_home`).
 local function named(name: string): boolean
   return #name == 64 and name:find("^[0-9a-f]+$") ~= nil
 end
 
---- What `path` is, without following a link; nil where there is nothing,
---- or nothing that can be looked at.
+--- Returns stat info for `path` without following a link, or nil if `path` does not exist or cannot be inspected.
 local function look(path: string): sys.Stat?
   local st, _ = sys.lstat(path)
   return st
@@ -117,10 +99,9 @@ local enum Age
   "odd"
 end
 
---- The age of the record of use at `path`: stale when it is a regular
---- file last modified more than thirty days before `now`, recent when not,
---- missing where there is none, and odd for anything else (a link, a
---- directory), or what cannot be looked at, or is dated after `now`.
+--- Returns the age of the record of use at `path` relative to `now`. Returns "stale" if it is a regular file last
+--- modified more than thirty days before `now`, "recent" if newer, "missing" if absent, and "odd" for anything else
+--- (a link, a directory, an unreadable entry, or a date after `now`).
 local function age(path: string, now: integer): Age
   local st, _, errno = sys.lstat(path)
   if st == nil then
@@ -131,19 +112,17 @@ local function age(path: string, now: integer): Age
   return if now - st.mtime > retire.KEPT_S then "stale" else "recent" end
 end
 
---- Whether the record of use at `path` ([`internal.build.paths`]' `record`), in
---- the build directory `name`, names a checkout that is gone: it was
---- written in this process's view, it names a root whose SHA-256 is
---- `name`, the directory that held the root is there on the device it
---- was on, and nothing is at the root. A volume not mounted, a directory
---- above the root that is gone or cannot be searched, or a root that
---- cannot be looked at for another reason is not gone.
 local record Viewing
   --- The view a pass judges records in ([`internal.build.paths`]' `view`).
   mut current: string
 end
 local viewing: Viewing = { current = "" }
 
+--- Returns true if the record of use at `path` ([`internal.build.paths`]' `record`), in the build directory `name`,
+--- names a checkout that is gone. All of these must hold: the record was written in this process's view, its root has
+--- SHA-256 `name`, the directory that held the root still exists on the same device, and nothing exists at the root.
+--- A checkout is not considered gone if its volume is unmounted, a directory above the root is missing or cannot be
+--- searched, or the root cannot be inspected for another reason.
 local function orphaned(path: string, name: string): boolean
   local text, _ = Fs.read(path)
   if text == nil then return false end
@@ -157,16 +136,15 @@ local function orphaned(path: string, name: string): boolean
   return errno == sys.ENOENT
 end
 
---- Whether the build directory `name`'s record of use at `path` lets a
---- pass remove it at `now`: stale, or recent but naming a checkout that
---- is gone.
+--- Returns true if the record of use at `path` allows removing build directory `name` at `now`: the record is stale,
+--- or recent but names a checkout that is gone.
 local function expired(path: string, name: string, now: integer): boolean
   local dated = age(path, now)
   return dated == "stale" or (dated == "recent" and orphaned(path, name))
 end
 
---- Whether `directory` holds anything a build writes, which only a
---- build directory does ([`internal.build.paths`]' `Layout`).
+--- Returns true if the directory of `layout` ([`internal.build.paths`]' `Layout`) holds anything a build writes,
+--- which only a build directory does.
 local function built(layout: build_paths.Layout): boolean
   for _, path in ipairs({ layout.lock, layout.projection, layout.working, layout.bin }) do
     if look(path) ~= nil then return true end
@@ -201,7 +179,7 @@ local function remove(path: string, name: string, base: string, now: integer,
   if why ~= "" then report.troubles[#report.troubles + 1] = why end
 end
 
---- One entry of the base, a candidate by its name.
+--- Evaluates one candidate entry in `base`, matched by its name.
 local function consider(base: string, name: string, now: integer, asker: host_holders.Asker,
                         report: cache_lifetime.Report)
   local path = base .. "/" .. name
@@ -236,10 +214,9 @@ local function consider(base: string, name: string, now: integer, asker: host_ho
   remove(path, name, base, now, report)
 end
 
---- A directory set aside by a pass that ended before it removed it:
---- removed if its record of use is stale, names a checkout that is gone,
---- or is missing (a removal that began takes it first), and no process
---- holds it, as the pass would have.
+--- Removes a directory set aside by a pass that ended before removing it. Removes the directory if no process holds
+--- it and its record of use is stale, names a checkout that is gone, or is missing (a removal that began deletes the
+--- record first).
 local function sweep(base: string, name: string, now: integer, asker: host_holders.Asker, report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
@@ -257,8 +234,8 @@ local function sweep(base: string, name: string, now: integer, asker: host_holde
   end
 end
 
---- Removes `own`/against, the checkout a compare against a commit wrote, where its stamp is stale, under the
---- compare's lock, and any such checkout a pass set aside and did not finish removing.
+--- Removes `own`/against (the checkout written by a compare against a commit) under the compare's lock if its stamp
+--- is stale. Also removes any such checkout that a pass set aside and did not finish removing.
 local function prune_against(own: string, now: integer, report: cache_lifetime.Report)
   local names, _ = Fs.list(own)
   if names == nil then return end
@@ -280,7 +257,7 @@ local function prune_against(own: string, now: integer, report: cache_lifetime.R
   local st = look(checkout)
   if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return end
   local stamp = own .. "/against.commit"
-  -- A checkout with no stamp is one a compare began to write and did not finish: it is written again.
+  -- A checkout with no stamp is from an unfinished write and will be written again.
   local dated = age(stamp, now)
   if dated ~= "stale" and dated ~= "missing" then return end
   local fd, open_why = sys.open(own .. "/against.lock", sys.O_RDWR | sys.O_CREAT, 0x180)
@@ -308,13 +285,12 @@ local function prune_against(own: string, now: integer, report: cache_lifetime.R
   local _, _ = sys.close(fd)
 end
 
---- Prunes the build directories beside `own`, the one a run of this
---- checkout holds the lock of ([`rebuild_lock.hold`]), as the rules above
---- say, at `now` (default the present), starting no removal after `budget`
---- nanoseconds (default five seconds), judging records of use in `view`
---- (default this process's, [`internal.build.paths`]' `view`), and what processes hold by `procs`
---- ([`host_holders.all`]). Never removes `own`, only the checkout a compare
---- wrote in it.
+--- Prunes the build directories beside `own` (the directory locked by this run with [`rebuild_lock.hold`]) according
+--- to the rules above. `now` defaults to the current time. The pass goes on to no further directory after `budget`
+--- nanoseconds (defaults to five seconds), not counting the time it takes to find which processes hold files. The
+--- budget does not limit the removal of the compare checkout. `view` sets the view for judging records of use
+--- (defaults to this process's [`internal.build.paths`]' `view`), and process holders are judged using `procs`
+--- ([`host_holders.all`]). Never removes `own`, only the compare checkout inside it.
 function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view?: string,
                               procs?: string): cache_lifetime.Report
   local report: cache_lifetime.Report = { removed = {}, checkouts = {}, busy = {}, troubles = {}, ran = false }

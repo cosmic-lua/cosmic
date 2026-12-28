@@ -5,7 +5,7 @@ local H2 = require("cosmic.http.h2")
 local record h2_fixture
 end
 
---- A frame of `kind` on `stream`, as it is sent.
+--- Returns a frame of `kind` on `stream`, as sent on the wire.
 function h2_fixture.frame(kind: integer, flags: integer, stream: integer, payload: string): string
   return H2.frame({ type = kind, flags = flags, stream = stream, payload = payload })
 end

@@ -1,21 +1,21 @@
---- The stub of a standard-library module: what a project's checker reads in place of its source to type a `require` of
---- it.
+--- Builds a stub for a standard-library module, which a project's checker reads instead of the module's source to
+--- type a `require` of it.
 ---
---- A stub is the module's source with every function body left out: each token it keeps stays at the line and column
---- it had, so a place the checker reports in the module means the same in either, and what it keeps of the source's
---- requires, types, records and top-level statements is as the source wrote it. Comments and the space between tokens
---- are dropped, since the checker reads neither; lexing them is a good part of what a module costs it.
+--- A stub is the module's source with every function body omitted. Each kept token stays at its original line and
+--- column, so locations the checker reports match the source. Kept requires, types, records, and top-level statements
+--- stay as written. Comments and the space between tokens are dropped because the checker reads neither, and lexing
+--- them is a large part of what a module costs the checker.
 ---
---- Leaving a body out cannot change the module's type: a function's type is its signature, or, for a function literal,
---- the context it stands in. A literal written with no return list takes what its context expects of it, and nothing in
---- its signature says what that is, so its body is kept. A function declared `: never` must not reach its end, so its
---- stub body is `error()`.
+--- Omitting a body cannot change the module's type. A function's type comes from its signature, or for a function
+--- literal, from its surrounding context. A literal with no return list takes what its context expects, and nothing
+--- in its signature states that type, so its body is kept. A function declared `: never` must not reach its end, so
+--- its stub body is `error()`.
 ---
---- A module that returns a name whose last top-level declaration spells its type (a record or another type it declares,
---- a local function, a local of a written type) keeps, besides, only the statements that type needs: what its
---- declaration and the signatures of its functions name, and so on, with the requires they reach. The rest is code only
---- bodies read, whose requires would make a project's checker load modules no type it sees names ([`unneeded`]). Any
---- other module keeps every statement, which cosmic's own build refuses of a standard-library module
+--- If a module returns a name whose last top-level declaration spells its type (a record or other type it declares, a
+--- local function, or a local with a written type), the stub also keeps only the statements that type needs: what its
+--- declaration and function signatures name, transitively, along with the requires they reach. The rest is code only
+--- bodies read, whose requires would make a project's checker load modules that no visible type names ([`unneeded`]).
+--- Any other module keeps every statement, which cosmic's own build refuses for a standard-library module
 --- ([`Stub.Made`]'s `pruned`).
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
@@ -27,46 +27,47 @@ local record Stub
   --- A stub ([`Stub.made`]).
   record Made
     text: string
-    --- Whether it is declaration-only: whether the module returns a name whose last top-level declaration spells its
-    --- type, so the stub leaves out every statement that type needs none of. Cosmic's own build refuses a
-    --- standard-library module whose stub is not: a project's checker would read every statement it holds, and load
-    --- every module it requires.
+    --- True if the stub is declaration-only. A stub is declaration-only when the module returns a name whose last
+    --- top-level declaration spells its type, so the stub leaves out every statement that type does not need.
+    --- Cosmic's own build refuses a standard-library module whose stub is not declaration-only, because a
+    --- project's checker would read every statement in the stub and load every module it requires.
     pruned: boolean
   end
 
-  --- The stub of the module `chunk` holds. With `every`, every top-level statement is kept, leaving out only bodies,
-  --- as for a module that returns no name whose declaration spells its type: what is kept of a statement is the same
-  --- either way, which `cosmic lsp` reads the top-level calls of ([`internal.build.lsp.check`]). The stub made is never `pruned`
-  --- then.
+  --- Returns the stub for the module in `chunk`. When `every` is true, every top-level statement is kept and only
+  --- bodies are left out, as for a module that returns no name whose declaration spells its type. What is kept of a
+  --- statement is the same either way, and `cosmic lsp` reads its top-level calls ([`internal.build.lsp.check`]).
+  --- With `every`, the returned stub is never `pruned`.
   mut made: function(chunk: Ast.Chunk, every?: boolean): Made
 
-  --- Where the types `module` has in `source`, a program that read its source, and in `stubbed`, a program that read its stub
-  --- instead, differ: nil when the stub types the module as its source does, and otherwise a line that names the first
-  --- declaration that differs and how. The declarations compared are those the module's value reaches (the record it returns,
-  --- or the type of the value it returns, and every declaration of the module those name, through their fields, methods,
-  --- listings and type arguments): a declaration the module keeps to itself and nothing reaches is not part of its type. Two
-  --- declarations are the same when their canonical text ([`Types.encode_declaration`]) is, which names every other module's
-  --- declaration by its path, so a module whose stub differs is told of in its own comparison and not in each that names it.
+  --- Compares the types of `module` in `source` (a program that read its source) and `stubbed` (a program that read
+  --- its stub). Returns nil if the stub types `module` the same as its source, or a line naming the first declaration
+  --- that differs and how. Only declarations reachable from the module's value are compared: the record it returns,
+  --- or the type of the value it returns, and every declaration of `module` that those name through their fields,
+  --- methods, listings and type arguments. A declaration that the module keeps to itself and nothing reaches is not
+  --- part of its type. Two declarations match when their canonical text ([`Types.encode_declaration`]) is equal. That
+  --- text names every other module's declaration by its path, so a module whose stub differs is reported in its own
+  --- comparison and not in each module that names it.
   difference: function(source: Declarations.Program, stubbed: Declarations.Program, module: string): string?
 end
 
---- What stands for a `: never` function's body.
+--- Replacement body for a `: never` function.
 local NEVER_BODY <const> = "error()"
 
---- Where the stub has written to.
+--- Current write position in the stub.
 local record Cursor
   mut y: integer
   mut x: integer
 end
 
---- Tokens left out, from token `first` to `last`, with what stands in their place at the first, if anything.
+--- Range of omitted tokens from `first` to `last`, with optional replacement text at `first`.
 local record Span
   first: integer
   last: integer
   instead: string?
 end
 
---- Whether `rets` is the single type `never`.
+--- Returns true if `rets` is the single type `never`.
 local function is_never(rets: Ast.Rets?): boolean
   if rets == nil or #rets.lists ~= 1 then
     return false
@@ -76,9 +77,9 @@ local function is_never(rets: Ast.Rets?): boolean
   return #list == 1 and only ~= nil and (only.kind == "TypeName") and #only.path == 1 and only.path[1] == "never"
 end
 
---- The span of the body `body` of a function with return list `rets`, or nil where it is kept: an empty body has
---- nothing to leave out, a `: never` one too short on its own line to hold [`NEVER_BODY`] is kept whole, and so is a
---- function literal's with no return list.
+--- Returns the span to omit for `body` in a function with return list `rets`, or nil if the body is kept. A body is
+--- kept if it is empty, if it is a `: never` body on a single line too short to hold [`NEVER_BODY`], or if it is a
+--- function literal with no return list.
 local function body_span(chunk: Ast.Chunk, body: Ast.Block, rets: Ast.Rets?, literal: boolean): Span?
   if #body.stats == 0 or (literal and rets == nil) then
     return nil
@@ -93,7 +94,8 @@ local function body_span(chunk: Ast.Chunk, body: Ast.Block, rets: Ast.Rets?, lit
   return { first = opener, last = closer - 1, instead = if never then NEVER_BODY else nil end }
 end
 
---- The bodies of `stat` left out, in source order. What a body left out holds is not walked.
+--- Collects the omitted function bodies of `stat` into `found`, in source order. Does not walk inside an omitted
+--- body.
 local function bodies_of(chunk: Ast.Chunk, stat: Ast.Stat, found: mut {Span})
   Ast.walk(stat, function(node: Ast.Node): boolean
     local span: Span? = nil
@@ -114,13 +116,16 @@ local function bodies_of(chunk: Ast.Chunk, stat: Ast.Stat, found: mut {Span})
   end)
 end
 
---- Whether a statement may be left out of a declaration-only stub: a declaration, an assignment, a call, a block or a
---- loop. None changes the type of a record declared as such, beside what the names it declares do: an assignment adds
---- no field to one. Three things would. An assignment to a name declared as a value with no type written infers that
---- value's type, but `unneeded` prunes only a module whose returned name's last declaration spells its type. An `if`,
---- an `assert` or an assignment may narrow the union a local is written to be, which a build refuses. A require of a
---- module that declares a global would bring a type in by no name the stub spells, but a build refuses a module that
---- declares one. A statement of any other kind is kept wherever it is.
+--- Returns true if `s` may be left out of a declaration-only stub: a declaration, an assignment, a call, a block or a
+--- loop. None of these changes the type of a declared record apart from what its declared names do; an assignment
+--- adds no field to a record. Three things could change types:
+--- - An assignment to a name declared as a value with no type written infers that value's type, but `unneeded` prunes
+---   only a module whose returned name's last declaration spells its type.
+--- - An `if`, an `assert` or an assignment may narrow a local's written union, which a build refuses.
+--- - A require of a module that declares a global would bring in a type under no name the stub spells, but a build
+---   refuses a module that declares a global.
+---
+--- Any other kind of statement is always kept.
 local function droppable(s: Ast.Stat): boolean
   local declared = Node.declared(s)
   if (s.kind == "Local") then
@@ -134,8 +139,8 @@ local function droppable(s: Ast.Stat): boolean
     (s.kind == "ForIn") or (s.kind == "While") or (s.kind == "Repeat") or (s.kind == "Do")
 end
 
---- The names the top-level statement `s` declares, and, for a `function M.f`, the name it adds a field to ("" for any
---- other statement).
+--- Returns the names declared by the top-level statement `s` and, for `function M.f`, the name it adds a field to (""
+--- for any other statement).
 local function names_of(s: Ast.Stat): {string}, string
   local declared: mut {string} = {}
   local type_declared = Node.declared(s)
@@ -153,7 +158,7 @@ local function names_of(s: Ast.Stat): {string}, string
   return declared, ""
 end
 
---- The names the top-level statement `s`, an assignment, writes as plain names (`feed = function() ... end`).
+--- Returns the plain names written by the top-level assignment `s` (`feed = function() ... end`).
 local function written_names(s: Ast.Stat): {string}
   local written: mut {string} = {}
   if (s.kind == "Assign") then
@@ -166,9 +171,9 @@ local function written_names(s: Ast.Stat): {string}
   return written
 end
 
---- The value of the top-level statement `s`, an assignment `M.f = v` of fields of a name `wanted` holds, with `error()`
---- in its place; nil for any other statement. The checker of a program that requires the module reads that a statement
---- gives the field ([`Declarations.Program.absent`]), and not what the field is given.
+--- Returns the value span of top-level statement `s` with `error()` in its place if `s` assigns fields (`M.f = v`) of
+--- names in `wanted`. Returns nil for any other statement. The checker of a program that requires the module reads
+--- that a statement sets the field ([`Declarations.Program.absent`]), not what value it sets.
 local function given_value(s: Ast.Stat, wanted: {string: boolean}): Span?
   if not (s.kind == "Assign") then return nil end
   local first, last = s.values[1], s.values[#s.values]
@@ -181,9 +186,9 @@ local function given_value(s: Ast.Stat, wanted: {string: boolean}): Span?
   return { first = Node.base(first).first, last = Node.base(last).last, instead = "error()" }
 end
 
---- Whether the top-level statement `s` gives the one name it declares a type no later statement can change: a type
---- declaration, a local function, whose type is its signature, or a local whose type is written. Nothing infers any of
---- these from what follows, though a later statement may narrow a local's union (see [`droppable`]).
+--- Returns true if the top-level statement `s` declares one name with a type that no later statement can change: a
+--- type declaration, a local function (whose type is its signature), or a local with a written type. None of these is
+--- inferred from later statements, though a later statement may narrow a local's union (see [`droppable`]).
 local function spells_its_type(s: Ast.Stat): boolean
   local declared = Node.declared(s)
   if (s.kind == "LocalFunction") then
@@ -194,13 +199,14 @@ local function spells_its_type(s: Ast.Stat): boolean
   return (s.kind == "Local") and s.scope == "local" and #s.bindings == 1 and #s.types == 1
 end
 
---- The top-level statements of `chunk` a declaration of the module needs none of, as spans to leave out, where the
---- module returns a name whose last top-level declaration spells its type ([`spells_its_type`]); nil for any other
---- module, whose stub keeps every statement. Such a module's type is that declaration's, with what each `function M.f`
---- on it adds, so the stub keeps the `return`, then what a kept statement names, to a fixed point: the declaration of
---- each name one of its tokens spells (outside a body `bodies` left out), and each `function M.f` whose `M` is kept. Of an
---- assignment `M.f = v` of such an `M` it keeps all but the value ([`given_value`]). A
---- name is taken for a reference wherever it is spelt, as a field's name too, which keeps a statement at worst.
+--- Returns spans for the top-level statements of `chunk` that the module's declarations do not need, when the module
+--- returns a name whose last top-level declaration spells its type ([`spells_its_type`]). Returns nil for any other
+--- module, whose stub keeps every statement. Such a module's type comes from that declaration plus each
+--- `function M.f` added to it. The stub keeps the `return` and then grows the kept set to a fixed point: the
+--- declaration of each name appearing in a kept statement's tokens (outside any body omitted in `bodies`), and each
+--- `function M.f` whose `M` is kept. For an assignment `M.f = v` on a kept `M`, it keeps everything except the value
+--- ([`given_value`]). Every occurrence of a name counts as a reference, including as a field name, which at worst
+--- keeps a statement.
 local function unneeded(chunk: Ast.Chunk, bodies: {Span}): {Span}?
   local statements = chunk.body.stats
   local tokens = chunk.tokens
@@ -240,7 +246,7 @@ local function unneeded(chunk: Ast.Chunk, bodies: {Span}): {Span}?
       left_out[k] = true
     end
   end
-  -- The names each statement's tokens outside a body spell.
+  -- Names appearing in each statement's tokens outside omitted bodies.
   local spelt: mut {{string: boolean}} = {}
   for i, s in ipairs(statements) do
     local names: mut {string: boolean} = {}
@@ -268,8 +274,8 @@ local function unneeded(chunk: Ast.Chunk, bodies: {Span}): {Span}?
         for _, name in ipairs((assert(declares[i], "every statement has its declarations"))) do
           keep = keep or wanted[name] == true
         end
-        -- The assignment of a name a kept statement spells stays: a local declared with no value is read in the stub
-        -- only if the stub assigns it, as the source does.
+        -- Keep assignments to any name referenced by a kept statement. A local declared with no value is read in the
+        -- stub only if the stub assigns it, as the source does.
         for _, name in ipairs((assert(writes[i], "every statement has its writes"))) do
           keep = keep or wanted[name] == true
         end
@@ -305,7 +311,7 @@ function Stub.made(chunk: Ast.Chunk, every?: boolean): Stub.Made
   for _, span in ipairs(dropped or {}) do
     spans[#spans + 1] = span
   end
-  -- A token is left out when a span holds it; the first token of a span that has something instead gives it.
+  -- Mark every token in a span as omitted, and record any replacement text at the span's first token.
   local out_of: mut {integer: boolean} = {}
   local instead: mut {integer: string} = {}
   for _, span in ipairs(spans) do
@@ -350,21 +356,22 @@ function Stub.made(chunk: Ast.Chunk, every?: boolean): Stub.Made
   return { text = table.concat(out) .. "\n", pruned = dropped ~= nil }
 end
 
---- The declarations of `module` that its value in `program` reaches, by name, and the names in the order they were found;
---- and the canonical text of the type of the value it returns when that is no declaration.
+--- Declarations of `module` reachable from its value in `program`, indexed by name and listed in discovery order.
+--- `value` holds the canonical text of the returned value's type when it is not a declaration.
 local record Reached
   decls: mut {string: Types.Decl}
   order: mut {string}
   mut value: string
-  --- The canonical text of the type of each function written `function M.f(...)`, by declaration and then by name: they are
-  --- members of the declaration used as a value, and the declaration's own text ([`Types.encode_declaration`]) holds none.
+  --- Canonical type text of each function written `function M.f(...)`, indexed by declaration and then by name. These
+  --- functions are members of the declaration used as a value, and the declaration's own text
+  --- ([`Types.encode_declaration`]) does not include them.
   statics: mut {string: {string: string}}
 end
 
 local function reached(program: Declarations.Program, module: string): Reached
   local out: Reached = { decls = {}, order = {}, value = "", statics = {} }
   local seen: mut {integer: boolean} = {}
-  --- Holds `d`, where it is one of `module` not held yet, and returns the types it is made of, in order.
+  --- Records `d` if it belongs to `module` and is not yet recorded, and returns its constituent types in order.
   local function add(d: Types.Decl): {Types.Type}
     local made: mut {Types.Type} = {}
     if d.module ~= module or out.decls[d.name] ~= nil then
@@ -449,7 +456,7 @@ local function reached(program: Declarations.Program, module: string): Reached
   return out
 end
 
---- The first place two texts differ, with a few characters of each around it.
+--- Returns the first difference between `a` and `b`, with a few surrounding characters from each.
 local function first_difference(a: string, b: string): string
   local at = 1
   while at <= #a and at <= #b and a:byte(at) == b:byte(at) do

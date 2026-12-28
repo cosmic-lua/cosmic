@@ -1,6 +1,8 @@
---- The child of cosmic/sqlite_key_test.tl, a main for [`Fake.build`]: `stop PATH MODE` changes every line of the encrypted
---- database at PATH, whose key is 32 `k`, within a transaction of which pages are in the file, and is killed there; `add
---- PATH TIMES` counts up in it, a transaction for each.
+--- Child process for cosmic/sqlite_key_test.tl, built with [`Fake.build`]. Opens the encrypted database at PATH using
+--- a key of 32 `k` characters.
+---
+--- - `stop PATH MODE` changes every line in a transaction whose pages are in the file, and is killed there.
+--- - `add PATH TIMES` counts up TIMES times, one transaction each.
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -16,7 +18,7 @@ local function main(words: {string}): integer
   end
   assert(db:exec("PRAGMA cache_size = 1"))
   if words[3] == "wal" then
-    -- Committed, and so kept, though it is in the log alone.
+    -- This update is committed, so it is kept even though it is only in the log.
     assert(db:exec("PRAGMA wal_autocheckpoint = 0; UPDATE counted SET n = 7"))
   end
   local _, _ = db:transact(function(): (true) | (nil, Failure)

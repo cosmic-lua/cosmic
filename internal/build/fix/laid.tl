@@ -1,18 +1,17 @@
---- What `cosmic fix` keeps of laying out a Teal file it found laid out, so that a run over a tree does not format again
---- the files that have not changed.
+--- Memoizes Teal files that `cosmic fix` finds already formatted, so a tree run does not reformat unchanged files.
 ---
---- A file's layout ([`internal.build.fix.format`]) is a function of its text, its dialect and the code that makes it: the
---- formatter and every module it loads, down to the lexer and the parser, and the core they run on. What is kept
---- is that this text, in this dialect, is laid out as it stands. It is kept in the check memo ([`internal.build.check_memo`])
---- under the SHA-256 of the bytecode of each of those modules and of the core's identity, so a change to any of them
---- misses and the formatter runs. A file the formatter changes or refuses is not kept: it is formatted again each
---- run, and a run that writes it keeps what it wrote as the next run's text.
+--- A file's layout ([`internal.build.fix.format`]) depends on its text, its dialect, and the code that produces it:
+--- the formatter, every module it loads down to the lexer and parser, and the core they run on. The memo
+--- ([`internal.build.check_memo`]) records that a given text in a given dialect is already formatted. Each entry is
+--- keyed by the SHA-256 of the core's identity and the bytecode of each of those modules, so any change causes a miss
+--- and runs the formatter. A file that the formatter changes or rejects is not memoized; it is formatted again on
+--- each run, and a run that writes the file memoizes the written text for the next run.
 ---
---- A C file's layout ([`internal.build.c.layout`]) is kept the same way, under a kind and a salt of its own: the code
---- of [`internal.build.c`], whose `laid_out` lays a C file out, and what it loads ([`laid.begin_c`]).
+--- A C file's layout ([`internal.build.c.layout`]) is memoized the same way under its own kind and salt: the code of
+--- [`internal.build.c`] (whose `laid_out` formats C files) and everything it loads ([`laid.begin_c`]).
 ---
---- A memo is an optimization and never required: where it cannot be opened, or the code that made a result cannot
---- be named, a file is formatted.
+--- The memo is an optimization and never required. If the memo cannot be opened, or the code that produced a result
+--- cannot be identified, the file is formatted.
 local Format = require("internal.build.fix.format")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -24,7 +23,8 @@ local fanout = require("internal.build.compile_fanout")
 local type landed_base = require("internal.build.landed_base")
 
 local record laid
-  --- A run's use of the memo: its database, which is in a transaction until [`laid.finish`], and the salt its keys hold.
+  --- State for a run's memo session: the database handle (in a transaction until [`laid.finish`]) and the salt for
+  --- its keys.
   record Kept
     memo: Sqlite.Handle
     salt: string
@@ -32,56 +32,58 @@ local record laid
     kind: string
   end
 
-  --- Begins a run over the memo in `db`, nil where it cannot or where the code cannot be named. A test gives the `salt`
-  --- it keys by; otherwise it is the salt of the formatter: the core's identity and the bytecode of
-  --- [`internal.build.fix.format`] and of everything it loads, so that a change to the layout, the equivalence, the lexer or the
-  --- parser misses.
+  --- Begins a memo run in `db`. Returns nil if the memo cannot be prepared or the formatter code cannot be
+  --- identified. Tests may pass a custom `salt`; otherwise the salt combines the core's identity and the bytecode of
+  --- [`internal.build.fix.format`] and everything it loads, so any change to the layout, equivalence, lexer, or
+  --- parser causes a miss.
   begin: function(db: Sqlite.Handle, salt?: string): laid.Kept?
-  --- [`internal.build.fix.format`]'s `format` of `source`, the contents of the file `name`, unless `kept` (nil for no memo)
-  --- holds that it is laid out already: then the result is `source`. A result of the formatter itself that is `source` is kept, in
-  --- the dialect of the name. `layout` is [`internal.build.fix.format`]'s seam, for a test: what a faulty layout gives is never kept.
+  --- Formats `source`, the contents of the file `name`, using `format` from [`internal.build.fix.format`], and
+  --- returns the result. If `kept` records that `source` is already laid out, returns `source`. Pass nil for `kept`
+  --- to use no memo. When the formatter itself returns `source`, `source` is kept in the dialect of `name`. `layout`
+  --- is the test seam of [`internal.build.fix.format`]. What a faulty layout returns is never kept.
   format: function(kept: laid.Kept?, source: string, name: string, layout?: Format.Layouter): Format.Result
-  --- Whether `kept` holds that `source`, the contents of the file `name`, is laid out as it stands: a look-up, which
-  --- formats nothing.
+  --- Returns true if `kept` records that `source` (the contents of file `name`) is already formatted. Performs only a
+  --- lookup and formats nothing.
   known: function(kept: laid.Kept, source: string, name: string): boolean
-  --- Begins a run over the memo of C layouts in `db`, as [`laid.begin`] does for Teal: the salt is that of
-  --- [`internal.build.c`] and what it loads, the C layout among it, or the `salt` a test gives.
+  --- Begins a C layout memo run in `db`, like [`laid.begin`] does for Teal. Uses `salt` if provided by a test;
+  --- otherwise computes the salt from [`internal.build.c`] and everything it loads, including the C layout.
   begin_c: function(db: Sqlite.Handle, salt?: string): laid.Kept?
-  --- `layout` of the C `source` (`internal.build.c`'s `laid_out`: the text laid out, or nil and why), unless `kept`, a
-  --- run of [`laid.begin_c`] (nil for no memo), holds that it is laid out already: then the result is `source`. A result
-  --- of `layout` that is `source` is kept.
+  --- Formats C `source` with `layout` (`internal.build.c`'s `laid_out`, which returns the formatted text or nil and
+  --- an error message) and returns its result. If `kept` (from [`laid.begin_c`], or nil to skip the memo) already
+  --- records `source` as formatted, returns `source` without calling `layout`. When `layout` returns `source`
+  --- unchanged, records it in `kept`.
   lay_out_c: function(kept: laid.Kept?, source: string, layout: function(string): (string?, string)): string?, string
-  --- Ends the run: with `whole`, a run over every file, the results it did not use are dropped.
+  --- Ends the memo run. When `whole` is true (a run over every file), drops unused entries from the memo.
   finish: function(kept: laid.Kept, whole: boolean)
-  --- Formats, in copies of this process ([`internal.build.compile_fanout`]), each of `files` whose result `kept` does not
-  --- hold, and keeps those the formatter found laid out, so that the run's own [`laid.format`] of each is a look-up:
-  --- the files of a tree are formatted one after another in one process otherwise, some 1400 of them in over two
-  --- minutes where the formatter changed. `files` are pairs of a file's name and its text. A copy keeps the keys of
-  --- the files it found laid out in a file of its own, and nothing else of a copy reaches the run: a file a copy did
-  --- not settle, or settled as not laid out, the run formats itself. Returns how many files the copies settled.
+  --- Formats uncached entries in `files` across forked worker processes ([`internal.build.compile_fanout`]) and
+  --- records those already formatted in `kept`, so later [`laid.format`] calls hit the memo. Without fanout, a full
+  --- tree (about 1400 files) formats sequentially in over two minutes when the formatter changes. Each element of
+  --- `files` is a pair of a file's name and its text. Each worker writes only the keys of already-formatted files to
+  --- its own file, and passes nothing else back. The main run formats any file a worker did not settle or found
+  --- unformatted. Returns the number of files settled by the workers.
   fan: function(kept: laid.Kept, files: {{string}}): integer
-  --- Keeps, as laid out, each of `files` (pairs of a file's name and its text) that `kept` does not hold and that
-  --- `landed` finds laid out where main's checks ran ([`internal.build.landed`]): the file holds the bytes it held there,
-  --- and so does the code that lays it out. A name is the file's path from the root, and none is a file a run over the
-  --- whole tree leaves unlaid. Asks nothing where fewer than [`fanout.least`] files are due: they are formatted in less
-  --- time than it takes to ask. Returns how many files it settled.
+  --- Records in `kept` each uncached entry in `files` (pairs of a file's name and its text) that `landed` reports as
+  --- already formatted in main's checks ([`internal.build.landed`]), meaning both the file bytes and the formatter
+  --- code match what main checked. Each name is a path relative to the root, and no entry is a file that a whole-tree
+  --- run leaves unformatted. Skips calling `landed` if fewer than [`fanout.least`] files need checking, because
+  --- formatting them directly is faster. Returns the number of files settled.
   settle: function(kept: laid.Kept, files: {{string}}, landed: function(): landed_base.Base?): integer
 end
 
 local KIND <const> = "laid"
 local KIND_C <const> = "laid-c"
 
---- The modules whose closure is the code that lays out a file: a Teal file, and a C file.
+--- Root modules whose dependency closure implements Teal formatting and C formatting.
 local MODULES <const>: {string} = { "internal.build.fix.format" }
 local MODULES_C <const>: {string} = { "internal.build.c" }
 
---- Changes when what is kept would mean something else.
+--- Bump when the meaning of memoized entries changes.
 local VERSION <const> = "laid 4"
 local VERSION_C <const> = "laid-c 1"
 
---- The salt of a layout: its `version`, the core's identity (the lexer and what the modules do run on it: its image on
---- CI, its declarations elsewhere, as [`check_memo.core_name`] names it) and the bytecode of `modules` ([`MODULES`] or
---- [`MODULES_C`]) and of everything they load. Nil where any of it cannot be named.
+--- Returns the layout salt from `version`, the core's identity (the runtime for the lexer and modules: its image on
+--- CI or its declarations elsewhere, as returned by [`check_memo.core_name`]), and the bytecode of `modules`
+--- ([`MODULES`] or [`MODULES_C`]) and everything they load. Returns nil if any part cannot be identified.
 local function salt(version: string, modules: {string}): string?
   local parts: mut {string} = { version }
   local identity = check_memo.core_name(function(): string?
@@ -111,7 +113,8 @@ local function salt(version: string, modules: {string}): string?
   return Hash.hex_sha256(table.concat(parts, "\0"))
 end
 
---- A run over the memo of `kind` in `db`, keyed by `keyed`; nil where there is no salt or the memo cannot be prepared.
+--- Starts a memo run of `kind` in `db` keyed by `keyed`. Returns nil if `keyed` is nil or the memo cannot be
+--- prepared.
 local function begun(db: Sqlite.Handle, keyed: string?, kind: string): laid.Kept?
   if keyed == nil then
     return nil
@@ -163,11 +166,12 @@ function laid.format(kept: laid.Kept?, source: string, name: string, layout?: Fo
   return result
 end
 
---- What one copy of a fan holds beyond the process it was forked from, as [`fanout.copies`] counts it: the syntax of
---- the file it formats, and what the formatter makes of it.
+--- Extra memory each forked worker uses beyond its parent process, for [`fanout.copies`]: the parsed syntax of the
+--- file being formatted and the formatter's working data.
 local copy_bytes <const> = 512 * 1024 * 1024
 
---- Those of `files` (pairs of a name and a text) that `kept` does not hold, each with the key it is kept by.
+--- Returns the entries in `files` (pairs of a file's name and its text) not recorded in `kept`, each with its memo
+--- key appended.
 local function not_held(kept: laid.Kept, files: {{string}}): {{string}}
   local due: mut {{string}} = {}
   for _, pair in ipairs(files) do
@@ -211,7 +215,8 @@ function laid.fan(kept: laid.Kept, files: {{string}}): integer
     for index = copy, #due, copies do
       local one = assert(due[index], "an index within the list is a file")
       local source = one[2] or ""
-      -- A file the formatter raises on is the run's to tell, and costs the copy none of its other files.
+      -- Let the main run report any file the formatter raises on, so one error does not abort the worker's other
+      -- files.
       local done, formatted = pcall(Format.format, source, one[1] or "")
       if done and formatted.text == source then keys[#keys + 1] = one[3] or "" end
     end

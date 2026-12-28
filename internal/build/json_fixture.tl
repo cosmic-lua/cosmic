@@ -5,14 +5,14 @@ local Json = require("cosmic.json")
 local record json_fixture
 end
 
---- The value `text` decodes to, or a failed assertion that says why.
+--- Returns the value `text` decodes to. Fails an assertion with the reason if decoding fails.
 function json_fixture.decoded(text: string, opts?: Json.DecodeOptions): Json.Value?
   local value, err = Json.decode(text, opts)
   assert(err == nil, "decode failed on " .. text .. ": " .. tostring(err))
   return value
 end
 
---- `leaf` inside `levels` arrays.
+--- Returns `leaf` nested inside `levels` arrays.
 function json_fixture.wrapped(leaf: Json.Value, levels: integer): Json.Value
   local out = leaf
   for _ = 1, levels do

@@ -1,36 +1,28 @@
---- A session of `cosmic lsp` ([`internal.build.lsp.session`]) handed to the tool that
---- replaces its process, when the tree outdates the tool while the editor
---- is connected ([`reboot.recheck`]).
+--- Hands off a `cosmic lsp` session ([`internal.build.lsp.session`]) to the tool that replaces its process when the
+--- tree outdates the tool while the editor is connected ([`reboot.recheck`]).
 ---
---- The new process is the process again (`exec` keeps the process id and
---- the standard descriptors), so the editor's stream is the same pipe, and
---- what is read of it already and not yet handled is the handoff's
---- `input`. What the new process needs besides is the session's: its
---- root, the encoding negotiated and the editor's capabilities that the
---- responses read (`watch`, `snippets`, `lazy`), whether the person was
---- told of a root that is none already, and the open documents, each by
---- URI and the text the editor holds. A document has no version here:
---- the session keeps none.
+--- Because `exec` keeps the process id and standard descriptors, the editor's stream stays on the same pipe. Any
+--- bytes already read from it and not yet handled are passed in the handoff's `input`. The handoff also carries the
+--- session state: its root, the negotiated encoding, the editor capabilities that responses read (`watch`,
+--- `snippets`, `lazy`), whether the user was already told there is no root, and the open documents (each by URI and
+--- the text the editor holds). Documents have no version here, because the session keeps none.
 ---
---- The file, of version 1, is `lsp-handoff-<pid>-<nonce>.json` in the
---- build directory of the checkout the tool was built from
---- ([`fresh_tool.checkout`]), which is there whatever project the session is
---- of. It is written only once the rebuild has succeeded, immediately before
---- the exec ([`reboot.recheck`]), under a nonce drawn afresh, and its path is
---- handed to the successor in its environment (`COSMIC_LSP_HANDOFF`). The
---- successor reads that one file and removes it as it reads it, so
---- nothing is entered by it twice, and refuses a file that is not there, one
---- of another version, pid or nonce, or whose `root` is not absolute. A file
---- left by a process that died before its exec holds an editor's unsaved
---- text, so every put, and every take that does not refuse the path, removes those of this pid that are
---- not the one named, those of a process that is gone and those a day
---- old; and the process that was not replaced removes its own again.
+--- The handoff file (version 1) is `lsp-handoff-<pid>-<nonce>.json` in the build directory of the checkout the tool
+--- was built from ([`fresh_tool.checkout`]), which exists regardless of which project the session serves. The file is
+--- written with a fresh nonce only after the rebuild succeeds, immediately before `exec` ([`reboot.recheck`]). Its
+--- path is passed to the successor in `COSMIC_LSP_HANDOFF`.
 ---
---- A process that listens hands no session on: its editors connect again to the tool that replaces it, which is told only
---- that it takes the place of a listener ([`handoff.listener`]).
+--- The successor reads that file and removes it as it reads it, so the session is not entered twice. It refuses a
+--- file that is missing, has a different version, pid, or nonce, or has a `root` that is not absolute. A file left by
+--- a process that died before `exec` holds an editor's unsaved text, so every put, and every take that does not
+--- refuse the path, removes stale files: files for this pid other than the named one, files for a process that is
+--- gone, and files a day old. A process that was not replaced removes its own file.
 ---
---- The command line reads whether a process was handed a session ([`handoff.given`]) or a listener's place before it loads
---- the server.
+--- A listening process does not hand off a session. Its editors reconnect to the replacement tool, which is told only
+--- that it replaces a listener ([`handoff.listener`]).
+---
+--- Before loading the server, the command line checks whether the process was handed a session ([`handoff.given`]) or
+--- a listener's place.
 ---
 --- @public
 
@@ -56,7 +48,7 @@ local record handoff
     version: integer
     --- The process id, which the successor shares.
     pid: integer
-    --- What binds the file to the exec it was written for: "" in a session not yet handed ([`handoff.put`] sets it).
+    --- Binds the file to the exec it was written for; "" in a session not yet handed off ([`handoff.put`] sets it).
     nonce: string
     root: string
     encoding: string
@@ -65,8 +57,7 @@ local record handoff
     lazy: boolean
     told_outside: boolean
     documents: {Document}
-    --- The messages read and not handled, framed, to be read before
-    --- the stream goes on.
+    --- Framed messages already read and not yet handled, to be read before continuing with the stream.
     input: string
   end
 end
@@ -74,26 +65,26 @@ end
 --- The version of the file's layout.
 local VERSION <const> = 1
 
---- The version a session is written as.
+--- Returns the version a session is written as.
 function handoff.version(): integer
   return VERSION
 end
 
 local SESSION <const>: Shape.Typed<handoff.Session> = Shape.record_of("handoff.Session")
 
---- The directory the files of the checkout `home`, which the tool of both
---- processes was built from, are in, or nil and why it can have none.
+--- Returns the directory holding handoff files for checkout `home` (which both processes were built from), or nil and
+--- an error message if none is available.
 local function directory_of(home: string): string?, string
   return build_paths.directory(home)
 end
 
---- The name of the file of the process `pid` that `nonce` names.
+--- Returns the handoff filename for `pid` and `nonce`.
 local function name_of(pid: integer, nonce: string): string
   return "lsp-handoff-" .. tostring(pid) .. "-" .. nonce .. ".json"
 end
 
---- The nonce in `path` where it is one [`handoff.put`] returned to this process or to the one this one replaced, which
---- had its pid.
+--- Returns the nonce from `path` if `path` is a file that [`handoff.put`] returned to this process or the process it
+--- replaced (which shared its pid), or nil otherwise.
 local function nonce_of(path: string): string?
   local name = Fs.basename(path)
   local nonce = name:match("^lsp%-handoff%-%d+%-(%x+)%.json$")
@@ -103,22 +94,22 @@ local function nonce_of(path: string): string?
   return nonce
 end
 
---- The file of the session this process was entered with, as its environment names it (`COSMIC_LSP_HANDOFF`): nil where
---- it names none, or one of another process, which this one was started by.
+--- Returns the session file path from `COSMIC_LSP_HANDOFF` if it belongs to this process. Returns nil if the variable
+--- is unset or names a file from another process that started this one.
 function handoff.given(): string?
   local file = Env.read("COSMIC_LSP_HANDOFF")
   if file == nil or nonce_of(file) == nil then return nil end
   return file
 end
 
---- What tells the tool that replaces this process that it takes the place of a listener, which was replaced for the files
---- of the digest `outdated` ([`reboot.outdated`]): entries of its environment.
+--- Returns environment entries that tell the replacement tool it is taking the place of a listener replaced for the
+--- files of digest `outdated` ([`reboot.outdated`]).
 function handoff.listening(outdated: string): {string:string}
   return { COSMIC_LSP_LISTENER = tostring(sys.getpid()) .. ":" .. outdated }
 end
 
---- The files the listener was replaced for whose place this process took ([`handoff.listening`]): nil where it took none's,
---- though it may have inherited the environment of one that did.
+--- Returns the digest of the files the listener was replaced for if this process took its place
+--- ([`handoff.listening`]), or nil otherwise (even if it inherited the environment of a process that did).
 function handoff.listener(): string?
   local pid, outdated = (Env.read("COSMIC_LSP_LISTENER") or ""):match("^(%d+):(.+)$")
   if pid ~= tostring(sys.getpid()) then return nil end
@@ -128,8 +119,8 @@ end
 --- A day, in seconds: how long a file of a live process may lie before it is taken for one left behind.
 local OLD_SECONDS <const> = 24 * 3600
 
---- A fresh nonce, which binds a file to the one exec it is written for: 16 hex digits of the system's entropy. Nil
---- and why where there is none.
+--- Returns a fresh nonce of 16 hex digits from system entropy to bind a file to the single exec it is written for.
+--- Returns nil and an error message if system entropy is unavailable.
 function handoff.nonce(): string?, string
   local bytes, trouble = Rand.entropy(8)
   if bytes == nil then return nil, tostring(trouble) end
@@ -140,8 +131,8 @@ function handoff.nonce(): string?, string
   return table.concat(out), ""
 end
 
---- Removes the files in `directory` that no process is to read: those of this process but `keep` (a predecessor of
---- this pid left them: the pid is this one's now), those of a process that is gone, and those a day old.
+--- Removes stale handoff files in `directory`: files for this pid except `keep` (left by a predecessor that held this
+--- pid), files for a process that is gone, and files a day old.
 local function sweep(directory: string, keep: string)
   local names, _ = Fs.list(directory)
   if names == nil then return end
@@ -162,9 +153,9 @@ local function sweep(directory: string, keep: string)
   end
 end
 
---- Writes `session` for the successor of this process, whose tool is of the checkout `home`, under `nonce`, which only that
---- successor is told ([`handoff.take`]), and returns the file's path; first it removes the files nothing is to read ([`sweep`]). Nil and why
---- where it cannot be written: the caller does not replace its process then.
+--- Writes `session` for this process's successor (built from checkout `home`) under `nonce`, which only that
+--- successor is told ([`handoff.take`]), and returns the file's path. Removes stale handoff files first ([`sweep`]).
+--- Returns nil and an error message if the file cannot be written; the caller does not replace its process then.
 function handoff.put(home: string, nonce: string, session: handoff.Session): string?, string
   local directory, trouble = directory_of(home)
   if directory == nil then return nil, trouble end
@@ -180,12 +171,11 @@ function handoff.put(home: string, nonce: string, session: handoff.Session): str
   return directory .. "/" .. name, ""
 end
 
---- The session this process was entered with, as the file `file`, the path [`handoff.put`] returned, holds it; nil and
---- "" where `file` is nil: nothing told the process of one. The files of this pid that `file` is not are removed unread,
---- as are the files nothing is to read ([`sweep`]): a process of this pid that died in the middle of a rebuild left one,
---- which a reused pid is not to take for its own. The directory swept is that of `file`, or without one that of the
---- checkout `home`. The file is removed as it is read. Nil and why where one was named and cannot be taken: the stream it
---- holds the start of is then lost, and the process ends.
+--- Reads and returns the session handed to this process from `file` (the path returned by [`handoff.put`]), removing
+--- `file` as it is read. Returns nil and "" if `file` is nil. Removes stale files and any other files for this pid
+--- unread ([`sweep`]), so a reused pid does not claim a file left by a process that died during a rebuild. Sweeps the
+--- directory of `file`, or the directory of checkout `home` if `file` is nil. If `file` is given and cannot be taken,
+--- returns nil and an error message; the start of the stream it holds is lost and the process ends.
 function handoff.take(home: string, file?: string): handoff.Session?, string
   if file == nil then
     local directory, _ = directory_of(home)

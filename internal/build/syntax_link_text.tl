@@ -1,11 +1,9 @@
---- The links of a source's comments, read off the new syntax tree: the part of [`internal.cosmic.link_text`] that reads a Teal
---- source rather than prose. [`internal.cosmic.link_text`] finds the links in a text and keeps the text rules; this module reads
---- the comments of a tree ([`lang.lexer`]'s tokens carry them), what the file declares where each comment stands, and
---- the links the build records of a source ([`SyntaxLinkText.found`]).
+--- Reads links from a Teal source's comments using its syntax tree. [`internal.cosmic.link_text`] finds links in text
+--- and holds the text rules; this module reads the comments from [`lang.lexer`] tokens, finds what the file declares
+--- at each comment's position, and collects the links the build records for a source ([`SyntaxLinkText.found`]).
 ---
---- What a comment sees: the
---- names its top-level block binds, those a nested block binds where Lua has them in scope, and each function by its
---- path and each top-level type's members.
+--- A comment sees the names its top-level block binds, the names a nested block binds when Lua has them in scope,
+--- each function by its path, and each top-level type's members.
 local Ast = require("lang.ast")
 local Lexical = require("internal.build.syntax_scopes")
 local LinkText = require("internal.cosmic.link_text")
@@ -14,16 +12,16 @@ local Node = require("lang.syntax_node")
 local Scopes = require("lang.scopes")
 
 local record SyntaxLinkText
-  --- The line comments `tokens` carry, in the order of their lines, markers taken off. A source that does not parse has
-  --- its comments too ([`lang.lexer`] lexes whatever it is given).
+  --- Returns the line comments carried by `tokens` in line order, with their comment markers removed. A source that
+  --- does not parse still has its comments ([`lang.lexer`] lexes whatever it is given).
   comments_of: function(tokens: Lexer.Tokens): {LinkText.Comment}
 
-  --- What `chunk` declares where each of its comments stands, and what it declares at its top level and nowhere else;
-  --- `scoped` is the resolution of its names ([`Node.scope`]). See [`internal.cosmic.link_text`]'s `declarations`.
+  --- Returns what `chunk` declares at each comment's position, and what it declares only at its top level. `scoped`
+  --- holds the resolved names of `chunk` ([`Node.scope`]). See [`internal.cosmic.link_text`]'s `declarations`.
   declarations: function(chunk: Ast.Chunk, scoped: Scopes.Scoped): LinkText.Declarations
 
-  --- The links of `source`'s comments, `chunk` its tree, as the build records them: every link but a definition,
-  --- whose target a reference link carries.
+  --- Returns the links in `source`'s comments, using `chunk` as its syntax tree, as the build records them. Includes
+  --- every link except definitions, whose targets are carried by reference links.
   found: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string): {LinkText.Found}
 end
 
@@ -44,8 +42,9 @@ function SyntaxLinkText.comments_of(tokens: Lexer.Tokens): {LinkText.Comment}
   return comments
 end
 
---- The names a type declaration's members declare, spelled in full under `prefix` and, for a type or a function, by
---- their own names: `declare(name, top, scoped)` is the declaration of a name that `scoped` says a scope holds.
+--- Declares the names of a type declaration's `members`, spelled in full under `prefix` and, for a type or function,
+--- by their own names. `declare(name, top, scoped)` records each name, with `scoped` indicating whether a scope holds
+--- it.
 local function declare_members(prefix: string, members: {Ast.Member}, depth: integer,
                                declare: function(name: string, top: boolean, scoped: boolean))
   if depth > 16 then
@@ -79,7 +78,8 @@ local function declare_members(prefix: string, members: {Ast.Member}, depth: int
 end
 
 function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): LinkText.Declarations
-  -- `names` holds what no scope does; `top` and `inner` say where each name is declared, for `module_level`.
+  -- `names` holds names that no scope holds; `top` and `inner` record where each name is declared, for
+  -- `module_level`.
   local names: mut {string: boolean} = {}
   local top: mut {string: boolean} = {}
   local inner: mut {string: boolean} = {}
@@ -96,7 +96,7 @@ function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): L
       inner[name] = true
     end
   end
-  -- A statement of the chunk's own block is at the top; one nested in a body is not.
+  -- A statement in the chunk's own block is at the top level; a statement nested in a body is not.
   local at_top: mut {integer: boolean} = {}
   for _, stat in ipairs(chunk.body.stats) do
     at_top[Node.base(stat).id] = true
@@ -136,7 +136,7 @@ function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): L
         declare(var.name, false, true)
       end
     elseif (node.kind == "Param") then
-      -- A parameter is held by its scope; only a typed one is looked for.
+      -- A parameter is held by its scope; only typed parameters are looked for.
       local param = node.name
       if param ~= nil and (node.type ~= nil or node.optional) then
         declare(param.name, false, true)
@@ -153,7 +153,7 @@ function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): L
       end
     end
   end)
-  -- The words a comment is read at: the token each comment's line stands before, and whether it is a doc comment's.
+  -- Records the token each comment line precedes and whether that line is a doc comment.
   local before: mut {integer: integer} = {}
   local doc: mut {integer: boolean} = {}
   for token = 1, #chunk.tokens.kind do
@@ -169,8 +169,8 @@ function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): L
     end
   end
   local bindings: mut {{Lexical.Binding}} = {}
-  -- What every comment sees: `names`, the top-level block's bindings, and its aliases, the first binding of each name
-  -- deciding before a later one is in scope.
+  -- What every comment sees: `names`, the top-level block's bindings, and its aliases. The first binding of each name
+  -- applies until a later binding is in scope.
   local everywhere: mut {string: boolean} = {}
   local top_aliases: mut {string: string} = {}
   local function held(): {Lexical.Binding}
@@ -211,7 +211,7 @@ function SyntaxLinkText.declarations(chunk: Ast.Chunk, scoped: Scopes.Scoped): L
     local in_scope = Lexical.in_scope(held(), y, x, doc_line)
     local here: mut {string: boolean} = {}
     local aliases: mut {string: string} = {}
-    -- A name bound here is no alias of the top level's, whatever it is bound to.
+    -- A name bound in this scope is not a top-level alias, regardless of what it is bound to.
     for name, module in pairs(top_aliases) do
       if in_scope[name] == nil then
         aliases[name] = module

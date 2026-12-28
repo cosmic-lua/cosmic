@@ -11,29 +11,23 @@
 ---     |-FunctionDecl 0x7f.. <core/surface.c:41:1, line:70:1> line:41:12 used print 'int (lua_State *)' static
 ---     | `-CompoundStmt 0x7f.. <col:40, line:70:1>
 ---
---- A node's depth is the width of the tree-drawing prefix before it, two
---- columns a level. Its kind comes next, then its address, then the
---- source range it spans in angle brackets, then (for a declaration) the
---- position of its name, then whatever that kind prints: types in single
---- quotes, a cast's kind in angle brackets, a referenced declaration's
---- kind, address and name.
+--- A node's depth is the width of the tree-drawing prefix before it, two columns a level. Its kind comes next, then
+--- its address, then the source range it spans in angle brackets, then (for a declaration) the position of its name,
+--- then whatever that kind prints: types in single quotes, a cast's kind in angle brackets, a referenced
+--- declaration's kind, address and name.
 ---
---- A position is written only as far as it differs from the one printed
---- just before it, in document order: `col:9` keeps the last line and
---- file, `line:12:3` keeps the last file. So every position on every line
---- is read, including those of declarations `parse` then drops, or the
---- first position after a dropped header declaration would be read
---- against the wrong file. Positions are where a token was SPELLED: a
---- node a macro expanded to sits in the header that defines the macro,
---- and its arguments back in the file that wrote them.
+--- A position is written only as far as it differs from the one printed just before it, in document order: `col:9`
+--- keeps the last line and file, `line:12:3` keeps the last file. So every position on every line is read, including
+--- those of declarations `parse` then drops, or the first position after a dropped header declaration would be read
+--- against the wrong file. Positions are where a token was SPELLED: a node a macro expanded to sits in the header
+--- that defines the macro, and its arguments back in the file that wrote them.
 ---
---- Only declarations whose own position is in this tree's own C are kept
---- (see `own`): a translation unit's system and vendored headers are most
---- of its dump and none of them is checked here.
+--- Only declarations whose own position is in this tree's own C are kept (see `own`): a translation unit's system and
+--- vendored headers are most of its dump and none of them is checked here.
 ---
---- The text dump and not `-ast-dump=json`: the JSON names each field, but gives a position only as far as it differs too,
---- and it is 12 to 18 times the size (core/json.c's is 109 MB against 6 MB, core/vector.c's 245 MB against 20 MB) and
---- takes clang two to three times as long to print, before any of it is read.
+--- This uses the text dump rather than `-ast-dump=json`. The JSON names each field, but it also gives a position only
+--- as far as it differs. It is 12 to 18 times the size (core/json.c's is 109 MB against 6 MB, core/vector.c's 245 MB
+--- against 20 MB) and takes clang two to three times as long to print, before any of it is read.
 
 local String = require("cosmic.string")
 
@@ -43,11 +37,10 @@ local record tree
     --- The node's kind, as clang names it: "CallExpr", "IfStmt".
     --- A child slot the kind leaves empty is a node of kind "<<<NULL>>>".
     kind: string
-    --- Its address, which is how a reference names what it refers to.
-    --- Nil for a node the dump gives none, such as a null slot.
+    --- Its address, which is how a reference names what it refers to. Nil if the dump gives no address, such as for a
+    --- null slot.
     id?: string
-    --- Where it begins, as spelled; nil for a node the dump gives no
-    --- position.
+    --- Where the node begins, as spelled. Nil if the dump gives no position.
     file?: string
     line?: integer
     col?: integer
@@ -78,9 +71,8 @@ local record tree
   end
 end
 
---- Whether `file`, as the dump names it, is C of this tree's own rather
---- than a system header, a vendored library, or a position the compiler
---- made up (`<built-in>`, `<scratch space>`).
+--- Returns true if `file`, as the dump names it, is C of this tree's own rather than a system header, a vendored
+--- library, or a position the compiler made up (`<built-in>`, `<scratch space>`).
 local function own(file: string?): boolean
   if file == nil or file == "" then return false end
   local first = file:sub(1, 1)
@@ -88,7 +80,7 @@ local function own(file: string?): boolean
   return file:sub(1, 7) ~= "vendor/"
 end
 
---- `file` as the tree names it: relative to `root` when it is under it.
+--- Returns `file` as the tree names it, relative to `root` when `file` is under `root`.
 local function normalized(file: string, root: string?): string
   while file:sub(1, 2) == "./" do
     file = file:sub(3)
@@ -136,8 +128,7 @@ local function located(at: Cursor, s: string): string?, integer?, integer?
   return nil, nil, nil
 end
 
---- Whether `word` is a position, the kind a declaration prints for its
---- name after its range.
+--- Returns true if `word` is a position of the kind a declaration prints for its name after its range.
 local function is_position(word: string): boolean
   return word:match("^col:%d+$") ~= nil or word:match("^line:%d+:%d+$") ~= nil or
     word:match("^[^']+:%d+:%d+$") ~= nil
@@ -200,9 +191,8 @@ local function header(at: Cursor, rest: string): Header
   return { id = id, file = file, line = line, col = col, text_at = pos + 1 }
 end
 
---- Reads the positions of the line in `dump` that ends before `stop` and
---- whose kind ends at `kind_end`, as `header` does, for the cursor `at`
---- alone: what a line of a declaration that is dropped has to give.
+--- Moves the cursor `at` past the positions on one line of `dump`, which it reads as `header` does. The line's kind
+--- ends at `kind_end` and the line ends before `stop`. A line of a dropped declaration needs no more than this.
 local function moved(at: Cursor, dump: string, kind_end: integer, stop: integer)
   local _, id_end = dump:find("^ 0x%x+", kind_end)
   local pos = if id_end then id_end + 1 else kind_end end
@@ -228,9 +218,9 @@ local function moved(at: Cursor, dump: string, kind_end: integer, stop: integer)
   end
 end
 
---- Where the text starts, the address and the first column of the line in `dump` whose kind ends at `kind_end`, for a
---- line whose every position is a column alone: most are, and they leave the cursor where it is. 0 for any other line,
---- which `header` reads.
+--- Returns the text start position, address and first column of the line in `dump` whose kind ends at `kind_end`, if
+--- every position on the line is a column alone. Most lines are, and they leave the cursor where it is. Returns 0 for
+--- any other line, which `header` reads.
 local function columns(dump: string, kind_end: integer): integer, string, string
   local id, col, past = dump:match("^ (0x%x+) <col:(%d+), col:%d+> ()", kind_end)
   if id == nil then
@@ -244,19 +234,19 @@ local function columns(dump: string, kind_end: integer): integer, string, string
   return named, id, col
 end
 
---- The declarations of this tree's own C in `dump`, a translation unit's
---- text dump, each with its whole subtree. A file under `root`, when it
---- is given, is named relative to it, as a compile from the root names it.
+--- Returns the declarations of this tree's own C in `dump`, a translation unit's text dump, each with its whole
+--- subtree. When `root` is given, a file under `root` is named relative to `root`, as a compile from the root names
+--- it.
 function tree.parse(dump: string, root?: string): {tree.Node}
   local at: Cursor = { file = "", line = 0, root = root }
   local out: mut {tree.Node} = {}
-  -- The innermost open node at each depth; depth 1 is a top-level
-  -- declaration, and nil while one that is not kept is being skipped.
+  -- The innermost open node at each depth. Depth 1 is a top-level declaration, or nil while a declaration that is not
+  -- kept is skipped.
   local open: mut {integer: tree.Node} = {}
   local keeping = false
   local size = #dump
   local pos = 1
-  -- Where the next position that names a line is, at or after the last place it was asked from.
+  -- Offset of the next position that names a line, at or after the last place it was searched from.
   local moves_at = 0
   while pos <= size do
     local stop = dump:find("\n", pos, true) or (size + 1)
@@ -266,16 +256,17 @@ function tree.parse(dump: string, root?: string): {tree.Node}
       local lead = dump:byte(from)
       local nested = lead == 124 or lead == 32 or lead == 96
       if not keeping and nested and dump:byte(from + 1) ~= 45 then
-        -- A line of a dropped declaration only has to move the cursor. A position that moves it holds a line and a
-        -- column, `:4:12`, and most lines have none: the next one in the dump is found once for all the lines before it.
+        -- A line of a dropped declaration only has to move the cursor. A position that moves the cursor holds a line
+        -- and a column, `:4:12`. Most lines have no such position. The next one in the dump is found once for all the
+        -- lines before it.
         if moves_at < from then moves_at = dump:find(":%d+:%d", from) or (size + 1) end
         if moves_at < stop then
           local dash = dump:find("-", from, true) or stop
           if dash < stop then moved(at, dump, dump:find("%s", dash) or stop, stop) end
         end
       else
-        -- The prefix, the bars, spaces and backticks that nest the line
-        -- and the `-` ending them, is everything up to the line's first `-`.
+        -- The prefix (the bars, spaces and backticks that nest the line, ended by `-`) is everything up to the line's
+        -- first `-`.
         local first = from
         if nested then
           local dash = dump:find("-", from, true)
@@ -313,15 +304,16 @@ function tree.parse(dump: string, root?: string): {tree.Node}
   return out
 end
 
---- The first single-quoted string in a node's text: an expression's type,
---- or a declaration's name's type, as written (`'lua_Integer':'long
---- long'` gives "lua_Integer"); nil for a node whose text quotes none.
+--- Returns the first single-quoted string in `node.text`: an expression's type, or the type of a declaration's name,
+--- as written (`'lua_Integer':'long long'` gives "lua_Integer"). Returns nil if `node.text` contains no single-quoted
+--- string.
 function tree.type_of(node: tree.Node): string?
   return node.text:match("'([^']*)'")
 end
 
---- The type `node` has once every typedef is seen through: the second of
---- a sugared pair (`'lua_Integer':'long long'`), or the only one; nil for a node whose text quotes none.
+--- Returns the type of `node` with all typedefs resolved: the second type of a sugared pair
+--- (`'lua_Integer':'long long'`), or the only quoted type. Returns nil if `node.text` contains no single-quoted
+--- string.
 function tree.canonical_type(node: tree.Node): string?
   if node.canonical_asked == true then return node.canonical_cache end
   local written, canonical = node.text:match("^[^']*'([^']*)':'([^']*)'")
@@ -331,8 +323,8 @@ function tree.canonical_type(node: tree.Node): string?
   return answer
 end
 
---- The operator of a unary or binary operator node: the last quoted word
---- of its text, as `'='` or `'<'`; nil when its text has none.
+--- Returns the operator of a unary or binary operator node: the last quoted word of `node.text`, such as `'='` or
+--- `'<'`. Returns nil if `node.text` does not end with a quoted word.
 function tree.operator(node: tree.Node): string?
   if node.operator_asked == true then return node.operator_cache end
   local op = node.text:match("'([^']*)'$")
@@ -341,7 +333,7 @@ function tree.operator(node: tree.Node): string?
   return op
 end
 
---- What a reference refers to, or nil for a node that is not one.
+--- Returns what a reference node refers to, or nil if `node` is not a reference.
 function tree.referent(node: tree.Node): tree.Referent?
   if node.kind ~= "DeclRefExpr" then return nil end
   if node.referent_asked == true then return node.referent_cache end
@@ -355,8 +347,7 @@ function tree.referent(node: tree.Node): tree.Referent?
   return found
 end
 
---- `node` with every implicit conversion and parenthesis around it seen
---- through.
+--- Returns `node` with all surrounding implicit conversions and parentheses stripped.
 function tree.bare(node: tree.Node): tree.Node
   while (node.kind == "ImplicitCastExpr" or node.kind == "ParenExpr") and
       #node.children == 1 do
@@ -365,8 +356,7 @@ function tree.bare(node: tree.Node): tree.Node
   return node
 end
 
---- The name of the function a call calls directly, or nil for a call
---- through a pointer.
+--- Returns the name of the function `call` calls directly, or nil for a call through a pointer.
 function tree.callee(call: tree.Node): string?
   if call.kind ~= "CallExpr" or #call.children == 0 then return nil end
   if call.callee_asked == true then return call.callee_cache end
@@ -378,8 +368,8 @@ function tree.callee(call: tree.Node): string?
   return name
 end
 
---- The first node under `node`, itself included, that was spelled in
---- this tree's own C.
+--- Returns the first node under `node`, including `node` itself, spelled in this tree's own C, or nil if no such node
+--- exists.
 local function own_within(node: tree.Node): tree.Node?
   if own(node.file) then return node end
   for _, child in ipairs(node.children) do
@@ -389,11 +379,10 @@ local function own_within(node: tree.Node): tree.Node?
   return nil
 end
 
---- The node of this tree's own C whose file and line `node` belongs
---- to: itself when it was spelled there. A node a macro expanded to is
---- placed where the macro was used: at the first of its arguments that
---- was written there, or else at the nearest enclosing node that was.
---- Nil when none was.
+--- Returns the node in this tree's own C whose file and line `node` belongs to. If `node` was spelled in this tree's
+--- own C, returns `node` itself. A node from a macro expansion is placed where the macro was used: at its first
+--- argument written in this tree's own C, or else at the nearest enclosing node written there. Returns nil if no such
+--- node exists.
 function tree.placed(node: tree.Node): tree.Node?
   local within = own_within(node)
   if within ~= nil then return within end

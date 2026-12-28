@@ -1,10 +1,11 @@
---- A line typed on a terminal, shown in color as it is typed, with the keys of a shell: the arrows, Home and End, the lines
---- typed before, Tab, and Ctrl-A, B, C, D, E, F, K, L, N, P, T, U and W.
+--- Terminal line editor, colored as you type, with shell key bindings: arrow keys, Home, End, history, Tab, and
+--- Ctrl-A, B, C, D, E, F, K, L, N, P, T, U and W.
 ---
---- [`LineEditor.State`] is the line and its keys, and asks nothing of the system; [`LineEditor.read`] is the terminal
---- around it. The terminal is raw only while a line is read, so what runs between two lines has it as it was, and what is
---- typed ahead of it. A raw terminal makes no signal of a key: Ctrl-C gives the line up, and Ctrl-Z does nothing. It goes
---- on to do what it did at the ends of lines, for what runs beside the line writes them.
+--- [`LineEditor.State`] handles the line and keys without system calls. [`LineEditor.read`] drives it on a terminal.
+--- The terminal is in raw mode only while reading a line, so code running between lines sees the original terminal
+--- settings and any input typed ahead. A raw terminal generates no signals for keys: Ctrl-C cancels the line, and
+--- Ctrl-Z does nothing. The terminal keeps its existing end-of-line handling because code running alongside the line
+--- writes line endings.
 
 local Defer = require("cosmic.defer")
 local Descriptor = require("internal.shell.descriptor")
@@ -15,17 +16,18 @@ local Proc = require("cosmic.proc")
 local TerminalText = require("cosmic.terminal_text")
 local sys = require("cosmic.sys")
 
---- One character at the start of a text, or at its end.
+--- Patterns for one character at the start or end of a string.
 local FIRST <const> = "^[^\128-\191][\128-\191]*"
 local LAST <const> = "[^\128-\191]?[\128-\191]*$"
 
---- How many lines a history keeps.
+--- Maximum number of lines kept in history.
 local KEPT <const> = 1000
 
---- How many of the words that Tab finds are shown.
+--- Maximum number of Tab completions shown.
 local SHOWN <const> = 100
 
---- The characters between U+231A and U+1F265 that are no letters and take two columns, each run as its first and its last.
+--- Non-letter characters between U+231A and U+1F265 that take two columns, each run given as its first and last code
+--- points.
 local WIDE <const>: {{integer}} = {
   { 0x231A, 0x231B }, { 0x23E9, 0x23EC }, { 0x23F0, 0x23F0 }, { 0x23F3, 0x23F3 }, { 0x25FD, 0x25FE }, { 0x2614, 0x2615 },
   { 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 }, { 0x26A1, 0x26A1 }, { 0x26AA, 0x26AB }, { 0x26BD, 0x26BE },
@@ -36,8 +38,9 @@ local WIDE <const>: {{integer}} = {
   { 0x1F18E, 0x1F18E }, { 0x1F191, 0x1F19A }, { 0x1F200, 0x1F265 },
 }
 
---- How many columns the code point `c` takes: 0 for a mark on the one before it, 2 for one of East Asia or an emoji. An
---- emoji of several joined code points is taken for as wide as they are apart.
+--- Returns the number of columns code point `c` takes: 0 for a combining mark on the preceding character, and 2 for
+--- an East Asian character or an emoji. An emoji made of several joined code points is counted as wide as those code
+--- points are separately.
 local function cells_of(c: integer): integer
   if c < 0x300 then return 1 end
   if c <= 0x36F or (c >= 0x1AB0 and c <= 0x1AFF) or (c >= 0x1DC0 and c <= 0x1DFF) or (c >= 0x200B and c <= 0x200F) or
@@ -59,8 +62,8 @@ local function cells_of(c: integer): integer
   return 1
 end
 
---- Where `text` ends on a terminal of `columns` that it is written on from its first column: the row, from 0, and how
---- many columns of it are taken, which may be all of them.
+--- Returns the ending position of `text` written from column 0 on a terminal of width `columns`: the 0-based row, and
+--- the number of columns taken on that row (which may equal `columns`).
 local function ends_at(text: string, columns: integer): integer, integer
   local row, taken = 0, 0
   for _, c in utf8.codes(text, true) do
@@ -73,8 +76,8 @@ local function ends_at(text: string, columns: integer): integer, integer
   return row, taken
 end
 
---- `text` as it is shown: a tab as two spaces, and what the terminal would act on, or is no character, escaped. The
---- joiners of emoji and of words stay.
+--- Returns `text` for display: each tab becomes two spaces, and terminal controls and invalid characters are escaped.
+--- Emoji and word joiners stay.
 local function visible(text: string): string
   if text:find("[\0-\31\127-\255]") == nil then return text end
   text = text:gsub("\t", "  ")
@@ -89,15 +92,15 @@ local function visible(text: string): string
   end
 end
 
---- `prompt` without what in it moves nothing: its colors, what it tells the terminal of itself, and control characters.
---- One that is no valid text has a mark in place of each byte of its characters.
+--- Returns `prompt` without sequences that do not move the cursor: colors, terminal sequences, and control
+--- characters. If the result is not valid text, each non-ASCII byte becomes a question mark.
 local function bare(prompt: string): string
   local text = prompt:gsub("\27%[[0-?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", "")
     :gsub("\27[ -/]+[0-~]", ""):gsub("%c", "")
   return if utf8.len(text, 1, -1, true) ~= nil then text else text:gsub("[\128-\255]", "?") end
 end
 
---- What all of `words` begin with, whole characters of it.
+--- Returns the longest common prefix of `words`, ending on a whole character boundary.
 local function shared(words: {string}): string
   local out = words[1] or ""
   for _, word in ipairs(words) do
@@ -108,7 +111,7 @@ local function shared(words: {string}): string
   return out
 end
 
---- `words` in columns, for a terminal of `columns`.
+--- Formats `words` in columns for a terminal of width `columns`.
 local function in_columns(words: {string}, columns: integer): string
   local cells: mut {string} = {}
   local widest = 0
@@ -132,44 +135,45 @@ local function in_columns(words: {string}, columns: integer): string
   return table.concat(out)
 end
 
---- What the keys came to.
+--- Result of handling key input.
 local enum Outcome
-  --- More are to come.
+  --- More input is needed.
   "more"
-  --- Enter: the line is whole.
+  --- Enter: the line is complete.
   "line"
-  --- Ctrl-C: the line is given up.
+  --- Ctrl-C: the line is canceled.
   "interrupted"
   --- Ctrl-D in an empty line, or the end of the input.
   "end"
 end
 
---- Whose a line is: that of whoever's prompt it is, or words for the other one ([`Other`]).
+--- Destination of a line: the prompt's own reader, or words for [`Other`].
 local enum Way
   "line"
   "words"
 end
 
---- What outlives a line: those before it, and the keys read past its end.
+--- State that persists across lines: previous lines, and keys already read past the end of the current line.
 local record History
   lines: mut {string}
   mut ahead: string
-  --- Whether `ahead` begins inside a paste, which the terminal puts between two marks.
+  --- True if `ahead` begins inside a paste, which the terminal wraps between two markers.
   mut pasting?: boolean
 end
 
---- Another reader of lines than the one whose prompt it is, as an agent beside a shell. Ctrl-T gives a line to the other one.
+--- A second line reader alongside the prompt's own reader, such as an agent beside a shell. Ctrl-T switches the line
+--- to this reader.
 local record Other
-  --- What stands in the prompt in place of its sign, `$` or the like, while the line is the other's.
+  --- The string that replaces the prompt sign, such as `$`, while the line belongs to the other mode.
   sign: string
-  --- Whether a line is the other's, where the person does not say.
+  --- Returns true if `text` is the other's when the user does not specify.
   takes: function(text: string): boolean
 end
 
---- The colors of a line's text, as escapes that move nothing.
+--- Returns `text` with color escapes that do not move the caret.
 local type Paint = function(text: string): string
 
---- How the text before the caret may go on: how many bytes of it stay, and the words that may follow those.
+--- Returns how many bytes of `left` (the text before the caret) stay and the words that may follow them.
 local type Finish = function(left: string): integer, {string}
 
 --- The line and where its caret is.
@@ -177,26 +181,27 @@ local class Line
   prompt: string
   paint: Paint
   history: History
-  --- What Tab asks; where it is nil, Tab types two spaces.
+  --- Called on Tab; if nil, Tab inserts two spaces.
   finish?: Finish
   other?: Other
-  --- Whose the person said that the line is, until it is empty.
+  --- Who the user said the line belongs to, until the line is empty.
   mut to?: Way
-  --- The text that was drawn last as the other's; nil where it was not, or where another line stands there since.
+  --- The text last drawn as the other's. Nil if it was not, or if another line has replaced it.
   mut words?: string
-  --- The words that Tab found and that are to be shown.
+  --- The words Tab found to show.
   mut found: {string}
   --- The characters before the caret and after it.
   mut left: string
   mut right: string
-  --- Which line of the history shows, one past the last for the new one, whose text `mine` keeps meanwhile.
+  --- The index of the shown history line, or one past the last entry for the new line. Meanwhile, `mine` holds the
+  --- new line's text.
   mut at: integer
   mut mine: string
-  --- The row of the caret, from 0, below the row the prompt begins on, as it was last drawn.
+  --- The caret's 0-based row below the prompt's starting row, as last drawn.
   mut row: integer
-  --- Whether the terminal is to be cleared before the line is drawn.
+  --- Whether to clear the terminal before drawing the line.
   mut clear: boolean
-  --- The keys that `take` left: those after the end of the line, or a part of one that is not whole.
+  --- The keys left by `take`: those after the end of the line, or an incomplete key.
   mut rest: string
 
   --- Shows line `at` of the history, or the new line past its end.
@@ -208,8 +213,8 @@ local class Line
     self.left, self.right = lines[at] or self.mine, ""
   end
 
-  --- Puts what [`Finish`] says in place of the last word: the one word there is, or as much as all have. Where that is no
-  --- more than what is there, the words are shown.
+  --- Replaces the last word using [`Finish`] with the single match or the shared prefix of all matches. If that adds
+  --- nothing to what is already there, shows the matching words.
   function go_on(self, finish: Finish)
     local kept, words = finish(self.left)
     local more = shared(words)
@@ -220,7 +225,7 @@ local class Line
     end
   end
 
-  --- The prompt, with the sign of whoever has the line as it stands.
+  --- Returns the prompt with the sign of whoever currently has the line.
   function signed(self): string
     local other, text = self.other, self.left .. self.right
     if text:find("%S") == nil then self.to = nil end
@@ -229,14 +234,14 @@ local class Line
       return self.prompt
     end
     self.words = text
-    -- The sign may be followed by what puts the colors back.
+    -- The sign may be followed by escape sequences that reset the colors.
     local head, colors = self.prompt:match("^(.-)[$%%#>](\27%[[%d;]*m) ?$")
     if head ~= nil and colors ~= nil then return head .. colors .. other.sign end
     return self.prompt:gsub("[$%%#>] ?$", "") .. other.sign
   end
 
-  --- What takes the place of the line on a terminal of `columns`: the escapes that go back to where it began, its text, and
-  --- those that put the caret in its place.
+  --- Returns the string that redraws the line on a terminal with `columns` columns: escapes to return to its start,
+  --- its text, and escapes to place the caret.
   function drawn(self, columns: integer): string
     if #self.found > 0 then
       -- The line stays above the words, and is drawn again below them.
@@ -269,7 +274,8 @@ local class Line
       (if column > 0 then ("\27[%dC"):format(column) else "" end)
   end
 
-  --- Takes the bytes of `keys`, up to the end of the line: what they came to, with those that are left in `rest`.
+  --- Processes the bytes of `keys` up to the end of the line. Returns the outcome and leaves any remaining bytes in
+  --- `rest`.
   function take(self, keys: string): Outcome
     self.rest = ""
     local at = 1
@@ -311,7 +317,8 @@ local class Line
           at = at + 1
           continue
         end
-        -- Pasted text may hold what a terminal obeys, or shows as nothing. The joiners of emoji and of words are no such ones.
+        -- Pasted text may contain characters that a terminal executes or hides, which are dropped. The zero-width
+        -- non-joiner (U+200C) and joiner (U+200D) are kept, because some scripts and emoji are written with them.
         local code = utf8.codepoint(key)
         if code ~= nil and code ~= 0x200C and code ~= 0x200D and TerminalText.spoofing(code) then
           at = at + #key
@@ -400,25 +407,26 @@ local record LineEditor
     text: string
     --- Whether the end of the line was pasted, not typed.
     pasted: boolean
-    --- Whether it is the other's: its sign was shown before Enter, so nothing that came all at once is.
+    --- True if the line is the other's: its sign was shown before Enter, so input that arrived all at once is not.
     words: boolean
   end
 
   --- The line and where its caret is.
   type State = Line
 
-  --- An empty line after `prompt`.
+  --- Returns an empty line after `prompt`.
   new: function(prompt: string, paint: Paint, history: History, finish?: Finish, other?: Other): State
 
-  --- Reads one line from the terminal `input`, which shows it at `output`; nil and why where either fails. The caller holds
-  --- a [`Signal.guard`], so that no signal ends the program while the terminal is raw.
+  --- Reads one line from the terminal `input` and displays it on `output`. Returns nil and a failure if either fails.
+  --- The caller holds a [`Signal.guard`] so no signal ends the program while the terminal is raw.
   read: function(input: integer, output: integer, prompt: string, paint: Paint, history: History, finish?: Finish, other?: Other): (Answer) | (nil, Failure)
 
-  --- Whether a line can be typed so at `input` and shown at `output`: both are a terminal whose modes can be set.
+  --- Returns true if a line can be edited on `input` and displayed on `output`: both are terminals whose modes can be
+  --- set.
   fits: function(input: integer, output: integer): boolean
 end
 
---- Whether the terminal `fd` is one whose modes can be set.
+--- Returns true if the terminal `fd` has modes that can be set.
 local function has_modes(fd: integer): boolean
   local modes, _ = sys.tcgetattr(fd)
   return modes ~= nil
@@ -432,14 +440,14 @@ function LineEditor.new(prompt: string, paint: LineEditor.Paint, history: LineEd
   return { prompt = prompt, paint = paint, history = history, finish = finish, other = other, to = nil, words = nil, found = {}, left = "", right = "", at = #history.lines + 1, mine = "", row = 0, clear = false, rest = "" }
 end
 
---- How many columns the terminal `fd` has.
+--- Returns the number of columns of the terminal `fd`.
 local function columns_of(fd: integer): integer
   local size, _ = sys.winsize(fd)
   return if size ~= nil and size.columns > 0 then size.columns else 80 end
 end
 
---- The keys that the terminal `input` has, at least one, or "" at its end. They are read one byte at a time, up to one that
---- ends the line: what comes after it stays in the terminal, for what the line runs.
+--- Reads and returns at least one key from the terminal `input`, or "" at end of input. Reads one byte at a time up
+--- to a byte that ends the line, leaving anything after it in the terminal for what the line runs.
 local function pressed(input: integer): (string) | (nil, Failure)
   local out: mut {string} = {}
   while true do
@@ -465,14 +473,13 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
   local raw, _, refused = sys.tcraw(input, "kept")
   if not raw then return nil, Failure.system(refused) end
   local _ <close> = Defer.new(function()
-    -- In this order, so that who sees the mark can type to what comes next.
+    -- In this order, so whoever sees the mark can type to what comes next.
     local _, _ = sys.tcsetattr(input, saved)
     local _, _ = Descriptor.write(output, "\27[?2004l")
   end)
   local state = LineEditor.new(prompt, paint, history, finish, other)
-  -- What was printed before may have left its last line with no end, which the first drawing would clear: these spaces go
-  -- on to the next row then, and fill this one where it is empty.
-  -- The terminal is asked to mark what is pasted.
+  -- Previous output may have left a line without a newline, which the first draw would clear. These spaces wrap to
+  -- the next row if so, or fill the current row if it is empty. Also asks the terminal to mark pasted text.
   local begun, broken = Descriptor.write(output, "\27[?2004h" .. (" "):rep(columns_of(output)) .. "\r")
   if begun == nil then return nil, broken end
   while true do
@@ -483,7 +490,8 @@ function LineEditor.read(input: integer, output: integer, prompt: string, paint:
     local text = state.left .. state.right
     local words = false
     if outcome == "line" and history.pasting ~= true and other ~= nil then
-      -- What came all at once was never shown with the sign. Of a line that was, the end may come with its Enter.
+      -- Input that arrived all at once was never shown with the sign. For a line that was, the end may come with its
+      -- Enter.
       words = seen ~= nil and state:signed() ~= prompt
       if not words and state.to == "words" then
         -- It was turned with its Enter: the sign is shown first, and another Enter sends it.

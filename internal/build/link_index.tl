@@ -1,35 +1,24 @@
---- The links of a projection's modules, each resolved to what it names
---- and written to its `links` table ([the schema](schema.tl)) as the
+--- Resolves each link in a projection's modules and writes it to the `links` table ([the schema](schema.tl)) as the
 --- projection is written ([`internal.build.writer`]).
 ---
---- A parse records each link as written (`link_text.found`), keyed by
---- its source's hash like every other row a parse keeps; so does the
---- stage for each Markdown, C and Zig file `cosmic fix` checks the links
---- of ([`internal.build.work`]'s `linked`), whose rows name no module. What a
---- link names cannot be known then: a symbol of another module is known
---- only once every module is parsed, and a parse sees one source. So
---- the link is resolved here, as the projection is written, by the rule
---- `cosmic fix` checks it by ([`link_resolve.resolve`]), against the
---- projection being written rather than a database the last build left:
---- its `docs` rows, which the plan's keys already sign, and the files
---- the stage found in the tree (`staged_files`), never the disk.
+--- Parsing records each link as written (`link_text.found`), keyed by its source hash like other parsed rows. The
+--- stage does the same for each Markdown, C and Zig file that `cosmic fix` checks ([`internal.build.work`]'s
+--- `linked`), with no module name on those rows. A link's target cannot be resolved during parsing because a parse
+--- sees only one source, while cross-module symbols are known only after all modules are parsed. Links are therefore
+--- resolved here as the projection is written, using the same rule `cosmic fix` uses ([`link_resolve.resolve`]).
+--- Resolution checks the projection being written rather than a previous build's database: its `docs` rows (which the
+--- plan's keys already sign) and the files the stage found in the tree (`staged_files`), never the disk.
 ---
---- So those files are part of the projection's signature
---- ([`Pending.digest`]): the path of each, and each link of one that is no
---- module. Such a file that comes or goes moves the digest, and the next build
---- writes the projection again, rather than keeping a row about a file that
---- is not there. That a link is sound is `cosmic check`'s to say, so an
---- anchor is taken as written, and a link to a file the stage does not
---- find, such as one of a vendored tree, gives no row.
+--- Those files are therefore part of the projection's signature ([`Pending.digest`]): every file's path, and every
+--- link in non-module files. When such a file is added or removed, the digest changes and the next build rewrites the
+--- projection instead of keeping a row for a missing file. Validating links is `cosmic check`'s job, so anchors are
+--- kept as written, and a link to a file the stage does not find (such as a file in a vendored tree) produces no row.
 ---
---- A project's links are resolved against its own projection and the
---- standard library the running binary carries ([`Library`]), as
---- `cosmic fix` resolves them there, so one to [`cosmic.fs.read`] is
---- kept beside one to the project's own symbols. The binary's docs are
---- no part of the working database, so what determines them is signed
---- too, and a binary carrying other docs writes the projection again.
---- cosmic's own tree documents its standard library itself, and
---- resolves against its own projection alone.
+--- A project's links are resolved against its own projection and the standard library the running binary carries
+--- ([`Library`]), matching how `cosmic fix` resolves them. That keeps a link to [`cosmic.fs.read`] beside a link to
+--- the project's own symbols. The binary's docs are not part of the working database, so what determines them is
+--- signed too. A binary carrying other docs writes the projection again. cosmic's own tree documents its standard
+--- library itself and resolves against its own projection alone.
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -46,9 +35,8 @@ local type Database = work_schema.Database
 local _ = require("internal.build.reads.all")
 
 local record link_index
-  --- One link as a parse or the stage recorded it, with the module
-  --- and file it is in: `from_module` is "" for a file that is no
-  --- module.
+  --- One link as a parse or the stage recorded it, with the module and file it is in. `from_module` is "" for a file
+  --- that is not a module.
   record Raw
     from_module: string
     from_file: string
@@ -83,15 +71,14 @@ local record link_index
     text: string
   end
 
-  --- The standard library a project's links may name besides its own
-  --- symbols: the docs of `databases`, each covering the modules
-  --- no earlier one holds, as `cosmic docs` shows them to a project.
+  --- The standard library a project's links may name besides its own symbols. The docs come from `databases`, each
+  --- covering the modules no earlier database holds, as `cosmic docs` shows them to a project.
   record Library
     --- What determines those docs, signed into the projection
     --- ([`Pending.digest`]) in their place.
     identity: string
-    --- The databases, opened only once a link asks for a symbol: nil and why where they cannot be. A library that
-    --- carries none has no such function.
+    --- Opens and returns the databases only when a link asks for a symbol. Returns nil and an error message if they
+    --- cannot be opened. A library that carries no databases leaves this field nil.
     databases?: function(): {Sqlite.Handle}?, string
   end
 
@@ -117,11 +104,12 @@ link_index.none = {
 
 link_index.library_key = "library_docs"
 
---- The digest of what a project's links may read of the library in `db` ([`index_of`]): the modules it covers, which
---- are public, each row of its docs but the text and the line, which no link reads, and the names its modules bind. It
---- holds the names every module binds, since a name may be followed through a module with no docs, so a new `require`
---- in one moves it too. The builder of a tool's database records it there ([`internal.build.writer`]'s `carried`) under
---- [`link_index.library_key`]. Nil and why where `db` cannot be read.
+--- Returns the digest of what a project's links may read from the library in `db` ([`index_of`]). This includes the
+--- modules `db` covers, which modules are public, each row of its docs except the text and line (which no link
+--- reads), and the names its modules bind. Every module's bound names are included because a name may be followed
+--- through a module with no docs. A new `require` in such a module changes the digest too. The builder of a tool's
+--- database records the digest in that database ([`internal.build.writer`]'s `carried`) under
+--- [`link_index.library_key`]. Returns nil and an error message if `db` cannot be read.
 function link_index.library_digest(db: Sqlite.Handle): string?, string
   local row, trouble = db:one("SELECT lower(hex(sha256(" ..
       "coalesce((SELECT group_concat(quote(path), char(10)) FROM (" .. symbols.owned_modules("") .. ")), '') " ..
@@ -135,21 +123,18 @@ function link_index.library_digest(db: Sqlite.Handle): string?, string
   return row:text(1), ""
 end
 
---- The standard library of the binary running this build: its own
---- database, named by the digest of the docs a link reads there
---- ([`link_index.library_digest`]), so a tool rebuilt with the same docs
---- resolves a project's links to the same rows; or by its `boot_hash`,
---- which is over every file of the tree it was built from
---- ([`internal.build.identity.record_fingerprint`]), where it records none.
---- A binary with neither carries no database, and no docs. What
---- the store refuses (a test that does not declare `store`) is said as
---- the library's.
+--- Returns the standard library of the binary running this build, backed by its own database. The library is
+--- identified by the digest of the docs a link reads ([`link_index.library_digest`]), so a tool rebuilt with the same
+--- docs resolves a project's links to the same rows. If the database records no library digest, it falls back to the
+--- binary's `boot_hash`, which hashes every file of the tree it was built from
+--- ([`internal.build.identity.record_fingerprint`]). A binary with neither carries no database and no docs. An error
+--- from the store (such as in a test that does not declare `store`) is reported as a library error.
 function link_index.running(): link_index.Library
   local docs = Store.meta("library_docs")
   return {
     identity = if docs ~= nil then "library " .. docs else "binary " .. (Store.meta("boot_hash") or "") end,
     databases = function(): {Sqlite.Handle}?, string
-      -- The binary's own is last, after any a process attached.
+      -- The binary's own database is last, after any that a process attached.
       local ok, all = pcall(Store.databases)
       if not ok then
         return nil, "the standard library a project's links name: " .. tostring(all)
@@ -165,10 +150,9 @@ end
 
 local text = bind.text
 
---- Every link the parse recorded in a planned module or a declaration,
---- each under the module its docs name. The compiler a boot puts in, which [`internal.build.derivation`] names
---- `lang/`, is the tree's by no link: it is that tree's Lua.
---- Then every link the stage read of a file that is no module (`linked`).
+--- Every link the parse recorded in a planned module or a declaration, each under the module its docs name. The
+--- compiler a boot puts in, which [`internal.build.derivation`] names `lang/`, is the tree's by no link: it is that
+--- tree's Lua. Also includes every link the stage read from a file that is not a module (`linked`).
 local raw_links =
   "SELECT m.path AS from_module, i.file, l.line, l.column, l.form, " ..
   "CASE l.doc WHEN 1 THEN 'doc' ELSE 'comment' END, l.text, l.target, l.own, l.alias " ..
@@ -179,10 +163,11 @@ local raw_links =
   "CASE f.kind WHEN 'markdown' THEN 'text' ELSE 'comment' END, l.text, l.target, l.own, '' " ..
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind"
 
---- The files the stage found that a link is resolved from: what the build consumes, what the tool is made of, and what is
---- read for its links. Of the rest, which it reads for TODOs alone (`scanned`), only one that some link's last name, less
---- its anchor or query, names, or names a directory above: so a log that a program writes into the tree moves no digest.
---- A link that writes such a name with a percent escape gives no row.
+--- The staged files that links resolve against: files the build consumes, files the tool is made of, and files read
+--- for their links. From the remaining files, which are read only for TODOs (`scanned`), this includes only a file
+--- whose name or a directory above it matches the last segment of some link's target (without its anchor or query).
+--- That way, a log a program writes into the tree does not change the digest. A link that writes such a name with a
+--- percent escape produces no row.
 local staged_files <const> = "SELECT path FROM files UNION SELECT path FROM tool UNION SELECT path FROM linked " ..
   "UNION SELECT s.path FROM scanned s, json_each('[' || replace(json_quote(s.path), '/', '\",\"') || ']') part " ..
   "WHERE part.value IN (SELECT substr(target, length(rtrim(target, replace(target, '/', ''))) + 1) FROM (" ..
@@ -190,8 +175,8 @@ local staged_files <const> = "SELECT path FROM files UNION SELECT path FROM tool
   "SELECT l.target FROM inputs i JOIN links l ON l.source_hash = i.source_hash UNION " ..
   "SELECT l.target FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind)))"
 
---- What the rows of `links` are a function of beside the projection's own rows, as one hash: the staged files' paths,
---- and each link of a file that is no module. An edit that moves no link of such a file moves nothing here.
+--- A hash of what the `links` rows depend on besides the projection's own rows: the staged files' paths and each link
+--- in a file that is not a module. An edit that changes no link in such a file does not change this hash.
 local digest_sql <const> = "SELECT lower(hex(sha256(" ..
   Stamp.joined("path", "(" .. staged_files .. ")", "path") .. " || char(10, 10) || " ..
   Stamp.joined("quote(f.path) || ' ' || l.line || ' ' || l.column || ' ' || l.form || ' ' || f.kind || ' ' || " ..
@@ -199,11 +184,11 @@ local digest_sql <const> = "SELECT lower(hex(sha256(" ..
     "linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind", "f.path, l.ordinal") ..
   " || char(10, 10) || ?1)))"
 
---- The root the resolver is given, whose paths it is asked for start with it: a name no link writes, so that `../`
---- and the root's own name do not lead back into it. No link is resolved on the disk.
+--- The root passed to the resolver, used as a prefix for every path queried. It is a name no link can write, so `../`
+--- and the root's own name cannot lead back into it. No link is resolved on disk.
 local ROOT <const> = "/\n"
 
---- A context over the files `kinds` names, whose symbols are `symbols` and `member`'s.
+--- Returns a context over the files `kinds` lists, with `symbols` and `member` backed by the given functions.
 local function staged(kinds: link_index.Kinds,
                       symbols_of: function(string): {link_resolve.Symbol}?, string,
                       member_of: function(string, string): {link_resolve.Symbol}?, string): link_resolve.Context
@@ -211,8 +196,8 @@ local function staged(kinds: link_index.Kinds,
     root = ROOT,
     kind = function(path: string): string? return kinds[path:sub(#ROOT + 2)] end,
     read = function(_: string): string? return nil end,
-    -- The stage holds a file under the path it found it by, through a symbolic link too. Where one leads is
-    -- `cosmic check`'s to judge.
+    -- The stage holds a file under the path where it found it, even through a symbolic link. Where a symbolic link
+    -- leads is for `cosmic check` to judge.
     real = function(path: string): string? return path end,
     unbuilt = function(): string? return nil end,
     symbols = symbols_of,
@@ -221,14 +206,14 @@ local function staged(kinds: link_index.Kinds,
   }
 end
 
---- Nothing, for a name whose declaration in its file the parse did not
---- record: a reference's label.
+--- Returns an empty declaration set, for a name whose declaration in its file the parse did not record (a reference's
+--- label).
 local function nothing_declared(): link_text.Declared
   return { names = {}, aliases = {} }
 end
 
---- What the file a link is in declares, as far as its target goes: the
---- name, when the file declares it, and the alias its first part is.
+--- Returns a function that gives what the link's file declares for its target: the name, if the file declares it, and
+--- the alias for its first part.
 local function declared_for(raw: link_index.Raw): function(): link_text.Declared
   return function(): link_text.Declared
     local out: link_text.Declared = { names = {}, aliases = {} }
@@ -247,9 +232,8 @@ local function declared_for(raw: link_index.Raw): function(): link_text.Declared
   end
 end
 
---- The name a reference's code-span label gives (`` [`x`] `` with a
---- definition of `` `x` ``), which decides what it names as a
---- shortcut's would; nil for any other link.
+--- Returns the name from a reference's code-span label (`` [`x`] `` with a definition of `` `x` ``), which decides
+--- what the link names like a shortcut. Returns nil for any other link.
 local function label_of(raw: link_index.Raw): string?
   if raw.form ~= "reference" or raw.target:match("^%a[%w+.-]*:") ~= nil then
     return nil
@@ -257,7 +241,8 @@ local function label_of(raw: link_index.Raw): string?
   return link_text.shortcut_target(raw.text)
 end
 
---- The rows of [`raw_links`] in `db` whose module `wanted` (an SQL condition on it, `''` for none) holds, or nil and why.
+--- Returns the rows of [`raw_links`] in `db` that match `wanted`, an SQL condition on the module (`''` for no
+--- module). Returns nil and an error message if the query fails.
 local function raw_rows(db: Database, wanted: string): {link_index.Raw}?, string
   local found, trouble = db:rows("SELECT * FROM (" .. raw_links .. ") WHERE " .. wanted .. " ORDER BY 2, 3, 4")
   if found == nil then
@@ -275,8 +260,9 @@ local function raw_rows(db: Database, wanted: string): {link_index.Raw}?, string
   return rows, ""
 end
 
---- The digest of what the links of `db` are a function of beside the projection's own rows ([`link_index.Pending`]'s
---- `digest`), naming `library` beside its own symbols. Nil and why where `db` cannot say.
+--- Returns the digest of what the links of `db` depend on besides the projection's own rows ([`link_index.Pending`]'s
+--- `digest`), including `library` beside `db`'s own symbols. Returns nil and an error message if `db` cannot be
+--- queried.
 function link_index.digest(db: Database, library: link_index.Library?): string?, string
   local row, trouble = db:one(digest_sql, { text(if library ~= nil then library.identity else "" end) })
   if row == nil then
@@ -285,7 +271,8 @@ function link_index.digest(db: Database, library: link_index.Library?): string?,
   return row:text(1), ""
 end
 
---- The files `db`'s stage found and the directories above them.
+--- Returns the files `db`'s stage found and the directories above them, or nil and an error message if the query
+--- fails.
 local function kinds_of(db: Database): link_index.Kinds?, string
   local found, trouble = db:rows(staged_files)
   if found == nil then
@@ -304,8 +291,9 @@ local function kinds_of(db: Database): link_index.Kinds?, string
   return kinds, ""
 end
 
---- What the links of `db` are resolved from beside the projection's own rows; `library` is what they may name beside
---- `db`'s own symbols, nil for none.
+--- Returns what the links of `db` are resolved from besides the projection's own rows. `library` is what links may
+--- name besides `db`'s own symbols, or nil if there is no library. Returns nil and an error message if computing the
+--- digest fails.
 function link_index.pending(db: Database, library: link_index.Library?): link_index.Pending?, string
   local digest, trouble = link_index.digest(db, library)
   if digest == nil then
@@ -314,9 +302,10 @@ function link_index.pending(db: Database, library: link_index.Library?): link_in
   return { library = library, digest = digest }, ""
 end
 
---- An index of the symbols of the databases `qualifiers` name in `db`, which show every row, and then of `library`'s as
---- `cosmic docs` shows them to a project, each module taken from the first that holds it, as [`docs.view`] owns them
---- ([`symbols.owned_modules`]) and [`internal.build.links`] reads them for `cosmic fix`.
+--- Returns a symbol index from the databases listed by `qualifiers` in `db` (showing every row), followed by
+--- `library`'s databases as `cosmic docs` shows them to a project. Each module is taken from the first database that
+--- holds it, matching [`docs.view`] ([`symbols.owned_modules`]) and [`internal.build.links`] for `cosmic fix`.
+--- Returns nil and an error message if opening or reading a database fails.
 local function index_of(db: Database, qualifiers: {string}, library: link_index.Library?): symbol_index.Index?, string
   local held: mut {symbol_index.Held} = {}
   for _, qualifier in ipairs(qualifiers) do
@@ -333,8 +322,8 @@ local function index_of(db: Database, qualifiers: {string}, library: link_index.
   return symbol_index.over(held)
 end
 
---- What one link names, where it names one thing a `links` row can say:
---- a symbol, a file or an anchor.
+--- What one link names when it resolves to a single target that a `links` row can represent: a symbol, a file or an
+--- anchor.
 local record Answer
   kind: string
   module: string
@@ -343,9 +332,10 @@ local record Answer
   anchor: string
 end
 
---- A function that resolves one of `db`'s links against the `docs` of the databases `qualifiers` name in `db`, and of
---- `library`: its [`Answer`], false where it names no one thing, or nil and why. The symbols are read the first time a
---- link asks for one, so a fill that asks for none reads none.
+--- Returns a function that resolves one of `db`'s links against the `docs` of the databases listed by `qualifiers` in
+--- `db` and of `library`, or nil and an error message if setup fails. The returned function returns an [`Answer`],
+--- false if the link does not name a single target, or nil and an error message on failure. Symbols are read the
+--- first time a link asks for a symbol, so a fill that asks for no symbols reads none.
 local function resolving(db: Database, library: link_index.Library?, qualifiers: {string}):
     (function(link_index.Raw): (Answer | boolean) | (nil, string)) | (nil, string)
   local kinds, kinds_trouble = kinds_of(db)
@@ -393,7 +383,7 @@ local function resolving(db: Database, library: link_index.Library?, qualifiers:
   end
 end
 
---- The row of `links` for `raw`, which names `answer`.
+--- Returns the `links` row for `raw`, resolved to `answer`.
 local function row_of(raw: link_index.Raw, answer: Answer): link_index.Row
   return { module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
     from_file = raw.from_file, line = raw.line, column = raw.column, from_module = raw.from_module,
@@ -433,8 +423,8 @@ local function write_rows(db: Database, rows: mut {link_index.Row}, qualifier: s
   return true, ""
 end
 
---- The SQL condition that each module of `temp.links_moved` has the same rows of `table_name` in the projection and in
---- the base, by `columns` and in the order of `order`, where the column `module` names it.
+--- Returns an SQL condition checking that each module in `temp.links_moved` has the same rows in `table_name` in both
+--- the projection and the base, comparing `columns` ordered by `order`, with `module` as the module column.
 local function alike(table_name: string, columns: string, module: string, order: string): string
   local function rows(from: string): string
     return "SELECT " .. columns .. ", row_number() OVER (PARTITION BY " .. module .. " ORDER BY " .. order .. ") FROM " ..
@@ -447,10 +437,11 @@ end
 --- The columns of a row of `docs` a link is resolved by.
 local symbol_columns <const> = "module, symbol, source_symbol, file, kind, signature, exported"
 
---- Fills `temp.links_stand` with what holds the same links as in the base attached as `prev`, where each names what it
---- named there: `''` for the files that are no module, each module of `temp.reused` ([`internal.build.writer`]), whose
---- source is the base's, and each declaration whose source is. It holds none where a symbol of the projection under
---- `out` is another than the base's: any link may name it.
+--- SQL statements that fill `temp.links_stand` with entries whose links match the base attached as `prev` and still
+--- resolve to the same targets: `''` for files that are not modules, each module in `temp.reused`
+--- ([`internal.build.writer`]), whose source matches the base, and each declaration whose source matches the base.
+--- The table stays empty if any symbol in the projection under `out` differs from the base, because any link may name
+--- that symbol.
 local stand <const>: {string} = {
   "DROP TABLE IF EXISTS temp.links_moved",
   "DROP TABLE IF EXISTS temp.links_stand",
@@ -465,10 +456,10 @@ local stand <const>: {string} = {
     alike("docs", symbol_columns, "module", "id") .. " AND " .. alike("bound", "path, name, requires", "path", "name"),
 }
 
---- Writes the links of `db` that name one thing in the projection under `qualifier` (`"out."`) or in `pending`'s
---- library to that projection's `links`. Where `standing`, the projection attached as `prev` is a base whose links were
---- resolved from what `pending` holds, with `temp.reused` the modules that stand in it: the links of what holds the
---- same ones ([`stand`]) are its rows, and only the rest are resolved.
+--- Writes the links of `db` that name a single target in the projection under `qualifier` (`"out."`) or in
+--- `pending`'s library to that projection's `links`. When `standing` is true, the projection attached as `prev` is a
+--- base whose links were resolved from `pending`, with `temp.reused` holding the unchanged modules: links for entries
+--- in [`stand`] are copied from `prev`, and only the rest are resolved.
 function link_index.fill(db: Database, pending: link_index.Pending, standing: boolean): boolean, string
   local wanted = "1"
   if standing then
@@ -496,11 +487,11 @@ function link_index.fill(db: Database, pending: link_index.Pending, standing: bo
   return write_rows(db, rows, "out.")
 end
 
---- Writes to the `links` of the database under `kept` each of `pending`'s links that names a symbol of a module whose
---- rows that database holds, and the projection under `qualifier` lacks ([`internal.build.left_rows`]). Only a link
---- that the projection takes for no symbol can: one it does not resolve, and one to the file of such a module, whose
---- label may name a symbol of it. One that names a symbol of each stays the projection's. A link that such a
---- module makes is among its own rows.
+--- Writes to `links` in the database under `kept` each of `pending`'s links that names a symbol in a module held by
+--- `kept` and absent from the projection under `qualifier` ([`internal.build.left_rows`]). Only a link that the
+--- projection does not resolve to a symbol can match: a link the projection does not resolve, or a link to such a
+--- module's file whose label may name a symbol in that module. A link that names a symbol in both stays in the
+--- projection. A link from such a module is among its own rows.
 function link_index.fill_kept(db: Database, pending: link_index.Pending, qualifier: string,
                               kept: string): boolean, string
   local modules, modules_trouble = db:rows("SELECT path, file FROM " .. kept .. "modules")

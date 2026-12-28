@@ -24,8 +24,8 @@ local puncts: {string} = {
   "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "##",
 }
 
---- The end of the directive that starts at `at`: the line, and every
---- line a trailing backslash joins to it.
+--- Returns the end index of the directive starting at `at`, including every continuation line joined by a trailing
+--- backslash.
 local function directive_end(s: string, at: integer): integer
   local i = at
   while true do
@@ -36,7 +36,7 @@ local function directive_end(s: string, at: integer): integer
   end
 end
 
---- The end of the quoted literal that opens at `at`.
+--- Returns the end index of the quoted literal opening at `at`.
 local function literal_end(s: string, at: integer): integer
   local quote = s:sub(at, at)
   local i = at + 1
@@ -53,7 +53,7 @@ local function literal_end(s: string, at: integer): integer
   return #s
 end
 
---- Every token of `s`, in order.
+--- Returns every token of `s`, in order.
 function c_tokens.lex(s: string): {c_tokens.Token}
   local out: mut {c_tokens.Token} = {}
   local i = 1
@@ -111,8 +111,7 @@ function c_tokens.lex(s: string): {c_tokens.Token}
   return out
 end
 
---- Every comment of `s`, `//` or `/* */`, markers and all, with the
---- line it starts on.
+--- Returns every `//` and `/* */` comment in `s`, including its markers and the line it starts on.
 function c_tokens.comments(s: string): {c_tokens.Comment}
   local out: mut {c_tokens.Comment} = {}
   local line = 1

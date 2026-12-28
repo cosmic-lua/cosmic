@@ -6,7 +6,7 @@ local steps_fixture = require("internal.build.steps_fixture")
 
 --- Each case, handed the words past its name.
 local cases: {string:function({string}): integer} = {
-  -- Ends with status `words[1]`, or 2 where it names none.
+  -- Exits with status `words[1]`, or 2 if none is given.
   exit = function(words: {string}): integer return math.tointeger(tonumber(words[1] or "")) or 2 end,
   ["status-field"] = function(words: {string}): integer
     return steps_fixture.status_field(words[1]!) or 0

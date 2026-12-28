@@ -1,23 +1,23 @@
---- The modules of the standard library that something other than a `require` of a module of it reaches by name, so that
---- a walk of `imports` misses them: what leaves out of a database the modules its own do not require
---- ([`internal.build.embed`], [`internal.build.test_key`]) keeps these.
+--- Standard library modules reached by name outside a module's `require` calls, so walking `imports` misses them.
+--- Builders that prune unrequired modules from a database ([`internal.build.embed`], [`internal.build.test_key`])
+--- keep these modules.
 
 local record LibraryByName
-  --- Those the core requires, of any program: [`cosmic.errors`] for an uncaught error's guidance (core/main.c),
-  --- [`cosmic.removed`] for what a removed name became (core/surface.c), and [`cosmic.volume`] where the program that
-  --- started it has volumes mounted (core/main.c): without that one it would have the system's files. It requires [`cosmic.failure`] by name too
-  --- (core/fail.h), which the first requires.
+  --- Modules that the core requires for any program: [`cosmic.errors`] for uncaught error guidance (core/main.c),
+  --- [`cosmic.removed`] for what a removed name became (core/surface.c), and [`cosmic.volume`] when the program that
+  --- started it has volumes mounted (core/main.c). Without [`cosmic.volume`], the program would have the system's
+  --- files. The core also requires [`cosmic.failure`] by name (core/fail.h), which [`cosmic.errors`] requires.
   ASKED: {string}
 
-  --- The module [`cosmic.child`] runs as a program of its own, for a child that is held to its connections: the relay
-  --- of a policy with a `credential` grant, which requires the relay of any other.
+  --- The module [`cosmic.child`] runs as a separate program for a child restricted to its connections. It is the
+  --- relay for a policy with a `credential` grant, and it requires the relay for any other policy.
   RELAY: string
 
-  --- The modules that check Teal while a program runs, and so require the checker, some megabytes. A checked text may
-  --- require any module of the library, so a program that requires one of these keeps them all.
+  --- Modules that check Teal at runtime and therefore require the checker (several megabytes). Checked code may
+  --- require any module of the library, so a program that requires one of these keeps all library modules.
   CHECKING: {string}
 
-  --- What those are made of beside the checker.
+  --- Additional modules beside the checker used for runtime Teal checking.
   CHECKING_WITH: {string}
 end
 

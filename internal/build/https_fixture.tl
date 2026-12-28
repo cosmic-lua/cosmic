@@ -10,10 +10,9 @@ local TlsFixture = require("internal.build.tls_fixture")
 local record https_fixture
 end
 
---- Serves b.pem on 127.0.0.1, each request answered by `handle`, while
---- `body` runs, in a task of the server's run, with the server's https
---- origin: a URL with no path and no slash at its end. `opts` is how
---- the server takes a handshake, as [`Tls.certs`] does.
+--- Serves b.pem on 127.0.0.1 while `body` runs, calling `handle` for each request. `body` runs in a task of the
+--- server's run and receives the server's https origin (a URL with no path and no trailing slash). `opts` configures
+--- the server handshake, as in [`Tls.certs`].
 function https_fixture.serving(handle: function(Server.Request): Server.Reply, body: function(origin: string),
                                opts?: Tls.CertsOptions)
   local troubles = assert(Server.serving({

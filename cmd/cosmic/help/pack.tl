@@ -50,67 +50,59 @@
 ---   Firefox does.
 --- - `tzdata`: the time zones. A file is PyPI's tzdata sdist, or a zoneinfo directory such as /usr/share/zoneinfo.
 ---
---- Every row is checked before anything is written. A `cacert` or `onecrl`
---- older than the file's own is refused. Where the versions of two CA bundles
---- have no order, or a file names no version, pack takes the new one and says
---- so. The bill of materials records each release (`cosmic bom list <file>`),
---- a CA bundle that names no version by its digest, with the last version
---- known after a `+`.
+--- Every row is checked before anything is written. A `cacert` or `onecrl` older than the file's own is refused. If
+--- the versions of two CA bundles have no order, or a file names no version, pack takes the new one and says so. The
+--- bill of materials records each release (`cosmic bom list <file>`). A CA bundle that names no version is recorded
+--- by its digest, with the last known version after a `+`.
 ---
---- `--page <dir>` writes, in a folder that is made if missing, what a page of
---- the web needs to run the program. The file is a portable program that
---- carries the core for `wasi-wasm32`; `--with launcher` makes one of a host
+--- `--page <dir>` writes what a web page needs to run the program into that folder, creating it if missing. The file
+--- is a portable program that carries the `wasi-wasm32` core. `--with launcher` makes a portable program from a host
 --- program that keeps its launcher. The files are:
 ---
---- - `core.wasm`, the core. Programs of one cosmic have the same, so a page
----   loads it once for all.
---- - `program/`, the database it runs, in parts of 256 KiB: `0.wasm` and on,
----   which are no modules but have the type of file that web hosts compress,
----   and `index.json`, which says how they lie and how many a start waits for.
---- - `host.mjs`, the script that runs them in a web worker. Its
----   `loadProgram(url)` loads the core and those parts from the folder's
----   address, and the others behind them, for its `Host`.
---- - `keys.mjs`, whose `Keys` stores a person's API keys in the browser. The
----   program sends `key:HOST` in an authorization header, and the page puts
----   the key for HOST there. The program cannot read the key.
---- - `passkey.mjs`, whose `makePasskey(title)` and `askPasskey()` answer a
----   page with `{id, key}`: 32 bytes that only that passkey gives, as the key
----   of an encrypted [`cosmic.volume`].
---- - `worker_http.mjs`, whose `fetched` takes the program's https
----   to the browser's `fetch`: `new Host({schemes: {tls: fetched}})`. A site
----   answers it as it lets other pages read it (CORS). Its `Incoming` and
----   `lines` read and write the HTTP/1.1 of a connection.
---- - `launcher.bin`, all that lies before the database in the portable
----   program, for a page that gives its visitor the program as a file.
+--- - `core.wasm`: the core. Programs from the same cosmic share the same core, so a page loads it once for all of
+---   them.
+--- - `program/`: the database the core runs, split into 256 KiB parts. The parts (`0.wasm` and on) are not modules,
+---   but use a file type that web hosts compress. `index.json` describes how the parts are laid out and how many
+---   parts startup waits for.
+--- - `host.mjs`: the script that runs the program in a web worker. Its `loadProgram(url)` loads the core and the
+---   initial parts from the folder's URL, and loads the remaining parts in the background, for its `Host`.
+--- - `keys.mjs`: `Keys` stores a person's API keys in the browser. The program sends `key:HOST` in an authorization
+---   header, and the page replaces it with the key for HOST. The program cannot read the key.
+--- - `passkey.mjs`: `makePasskey(title)` and `askPasskey()` return `{id, key}` to a page: 32 bytes that only that
+---   passkey produces, as the key of an encrypted [`cosmic.volume`].
+--- - `worker_http.mjs`: `fetched` sends the program's HTTPS requests through the browser's `fetch`
+---   (`new Host({schemes: {tls: fetched}})`). A site responds according to its CORS rules. `Incoming` and `lines`
+---   read and write HTTP/1.1 on a connection.
+--- - `launcher.bin`: everything before the database in the portable program, for a page that gives its visitor the
+---   program as a file.
 ---
 --- The first parts hold the main module and what it requires as it loads. `--first <modules>` takes a comma-separated
 --- list of extra modules to include with their dependencies, such as modules required inside a function on most runs.
 --- A module that is not there yet is loaded when it is required, so the list changes how soon a program runs, not
 --- what it does.
 ---
---- `--app` makes the page an app, which a person can install and which starts without a network. The folder is
---- that of the whole site: put the site's own files there first, and run the command again after each change. It
---- writes:
+--- `--app` makes the page an installable app that starts without a network. The folder holds the whole site: put the
+--- site's own files there first, and run the command again after each change. It writes:
 ---
---- - `index.html`, `worker.js`, `app.webmanifest` and `icon.svg`, only where the folder has none
----   (the icon only with the manifest). They are a page
----   that shows what the program writes and gives it the lines that are typed, and they are yours to change. An
----   iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">` names.
---- - `files.json`, the SHA-256 of every file in the folder. It leaves out `launcher.bin`, each name
----   that begins with `.`, and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which are for a web host.
---- - `offline.js`, a service worker that keeps the files of that list. A page takes it with
----   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all are
----   kept. After that, a load asks the network for `files.json` and the page, and loads only files that changed.
----   From then on, a part of the program that does not match its index never reaches the program.
+--- - `index.html`, `worker.js`, `app.webmanifest` and `icon.svg`: each written only if missing from the folder (the
+---   icon only with the manifest). Together they form a page that shows what the program writes and sends typed lines
+---   to the program. You can edit them. An iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">`
+---   names.
+--- - `files.json`: the SHA-256 of every file in the folder. It leaves out `launcher.bin`, names that begin with `.`,
+---   and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which are for a web host.
+--- - `offline.js`: a service worker that caches the files listed in `files.json`. A page registers it with
+---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all files
+---   are cached. On later loads, it requests `files.json` and the page from the network, and downloads only files
+---   that changed. From then on, a part of the program that does not match its index never reaches the program.
 ---
---- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor keeps
+--- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor caches
 --- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the
---- next load, where the answer is 404, lets go of all that was kept.
+--- next load gets a 404 response and clears all cached files.
 ---
---- The server must give each file as it lies in the folder: a page is not kept where one has another digest. A
---- browser takes a service worker only from https or localhost.
+--- The server must serve each file unchanged: the page is not cached if any file has a different digest. A browser
+--- accepts a service worker only from https or localhost.
 ---
---- `--page` cannot be combined with any other option but `--first` and `--app`. Write a changed copy with `-o` first.
+--- `--page` cannot be combined with any option except `--first` and `--app`. Write a changed copy with `-o` first.
 ---
 --- Before doing anything, pack checks every byte of the input file against its embedded digest and refuses a damaged
 --- file, regardless of which part is damaged. With `--rebase`, it checks this cosmic too, because it copies its

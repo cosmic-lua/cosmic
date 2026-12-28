@@ -1,16 +1,16 @@
---- The parse of the staged tree: reads each source no parse has seen and writes its rows.
+--- Parses the staged tree: reads each source not yet parsed and writes its rows.
 ---
---- THIS MODULE IS A ROOT OF THE ANALYZER'S IDENTITY ([`internal.build.code_walk`]'s `analyzer_roots`), which keys every stored
---- parse: a parse stands while the source of every module reached from here stands. So everything that decides the rows
---- of a parse, or whether a source has any, is here or is required from here: which files of `inputs` are sources and
---- under what names ([`ParseDerive.entries`], [`SourceParse.tree`]), the lexer and the parser ([`lang.source_parse`]),
---- the readers of the syntax tree and the statements that write their rows ([`internal.build.syntax_derivation`]), the line a
---- syntax error is told by ([`SourceParse.line`]) and the repair of one. [`internal.build.importer`] chooses when to run it and
---- takes no part in what it writes.
+--- THIS MODULE IS A ROOT OF THE ANALYZER'S IDENTITY ([`internal.build.code_walk`]'s `analyzer_roots`), which keys
+--- every stored parse. A stored parse remains valid while the source of every module reached from here is unchanged.
+--- Everything that decides the rows of a parse, or whether a source has any, therefore lives here or is required from
+--- here: which files of `inputs` are sources and under what names ([`ParseDerive.entries`], [`SourceParse.tree`]),
+--- the lexer and parser ([`lang.source_parse`]), the syntax tree readers and row-writing statements
+--- ([`internal.build.syntax_derivation`]), the line reported for a syntax error ([`SourceParse.line`]), and syntax
+--- error repair. [`internal.build.importer`] chooses when to run this module and takes no part in what it writes.
 ---
---- Nothing here requires the checker ([`lang.check`]) or a module that does, a type import included, so an edit to the
---- checker parses nothing again. [`internal.build.pipeline`], [`lang.tree_program`] and [`lang.error_render`] hold the pieces
---- they share with a compile from here.
+--- Nothing here requires the checker ([`lang.check`]) or any module that does, including type imports, so editing the
+--- checker does not re-parse anything. [`internal.build.pipeline`], [`lang.tree_program`] and [`lang.error_render`]
+--- hold the pieces they share with a compile from here.
 local Analyzer = require("internal.build.syntax_analyzer")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -23,34 +23,36 @@ local Doctest = require("internal.build.doctest")
 local type Derivation = require("internal.build.derivation")
 
 local record ParseDerive
-  --- Whether the tree was refused for what it holds (a declaration beside its source, a source that does not parse, a
-  --- policy the build cannot read), rather than for a trouble reading it.
+  --- Records whether the tree was refused for its contents (a declaration beside its source, a source that does not
+  --- parse, or a policy the build cannot read) rather than for an error reading it.
   record Refusal
     mut refused: boolean
   end
 
-  --- What `inputs` stages for the checker: the files and their text (the tree's own, and what is written from it) as
-  --- [`SourceParse.tree`] takes them, and the kind of each by its file.
+  --- What `inputs` stages for the checker: the files and their text (the tree's own and those written from it) as
+  --- [`SourceParse.tree`] takes them, and the kind of each file.
   record Staged
     entries: {{string}}
     kinds: {string: string}
   end
 
-  --- What `inputs` of `db` stages. nil and why where a row cannot be read or the tree is refused
-  --- ([`SourceParse.declared`]), which sets `refusal.refused` when given. `own` says the tree is cosmic's own.
+  --- Returns the staged entries from `inputs` in `db`. Returns nil and an error message if a row cannot be read or if
+  --- [`SourceParse.declared`] refuses the tree; when the tree is refused and `refusal` is given, sets
+  --- `refusal.refused`. `own` is true if the tree is cosmic's own.
   entries: function(db: Sqlite.Handle, own: boolean, refusal?: Refusal): Staged?, string
 
-  --- Reads the sources `fresh` ([`internal.build.derivation`]'s `fresh`) as written, and writes the rows of each ([`internal.build.syntax_derivation`])
-  --- into `db` beside the others, counting each in `tally` and listing it in `made`. A source that does not parse is listed
-  --- in `broken` when given and stops the derive otherwise, told as [`SourceParse.line`] does, or at the guide's own line for a guide.
+  --- Reads the sources `fresh` ([`internal.build.derivation`]'s `fresh`) as written and writes the rows of each
+  --- ([`internal.build.syntax_derivation`]) into `db` beside the others. Counts each in `tally` and lists it in
+  --- `made`. A source that does not parse is listed in `broken` when `broken` is given, and otherwise stops the
+  --- derive; its message uses [`SourceParse.line`], or the guide's own line for a guide.
   derive: function(db: Sqlite.Handle, own: boolean, fresh: {Derivation.Fresh}, tally: Derivation.Parses,
     made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: Refusal, given?: Staged): boolean, string
 end
 
 local skipped = SourceParse.skipped
 
---- The complaints of [`SourceParse.declared`] for `entries` less the programs of a `testdata/` directory: "" for none. `own`
---- says the tree is cosmic's own.
+--- Returns the errors from [`SourceParse.declared`] for `entries`, excluding programs in a `testdata/` directory, or
+--- "" if there are none. `own` is true if the tree is cosmic's own.
 local function declared(entries: {{string}}, own: boolean): string
   return SourceParse.declared(entries, skipped, own)
 end
@@ -99,9 +101,9 @@ function ParseDerive.entries(db: Sqlite.Handle, own: boolean, refusal?: ParseDer
   return { entries = entries, kinds = kinds }, ""
 end
 
---- [`SourceParse.line`] for `problem` of the text `source`, which is of the file `file`. Where that is the module written
---- from a guide ([`internal.build.doctest`]), the line names the guide's own lines, and says so where the place is in what is
---- written around the examples.
+--- Returns [`SourceParse.line`] for `problem` in `source` of `file`. If `source` is a module written from a guide
+--- ([`internal.build.doctest`]), reports the guide's own line, or notes when the location is in the code written
+--- around the examples.
 local function told(file: string, problem: SourceParse.Problem, source: string): string
   if not Doctest.made(source) then return SourceParse.line(file, problem) end
   local said = Doctest.syntax_words(source, problem.msg) .. " (" .. problem.code .. "): " .. Doctest.syntax_words(source, problem.fix)
@@ -113,7 +115,7 @@ local function told(file: string, problem: SourceParse.Problem, source: string):
   return file .. ":" .. tostring(place.line) .. ":" .. tostring(place.column) .. ": " .. said
 end
 
---- Puts the collector back in the mode `previous` names: what the switch to the generational one returned.
+--- Restores the garbage collector to the `previous` mode returned when switching to generational mode.
 local function restore_collector(previous: string)
   if previous == "incremental" then
     collectgarbage("incremental")
@@ -123,8 +125,9 @@ end
 function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.Fresh}, tally: Derivation.Parses,
                             made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: ParseDerive.Refusal,
                             given?: ParseDerive.Staged): boolean, string
-  -- `given` is the tree as another database stages it, for a parse whose rows land in a database that holds no source: a
-  -- copy of the process that parses some of the tree's sources into one of its own ([`internal.build.importer`]'s `parse_at_once`).
+  -- `given` is the tree staged by another database, used when parsing into a database that holds no source: a copy of
+  -- the process that parses some of the tree's sources into a database of its own ([`internal.build.importer`]'s
+  -- `parse_at_once`).
   local staged, trouble: ParseDerive.Staged?, string = given, ""
   if staged == nil then staged, trouble = ParseDerive.entries(db, own, refusal) end
   if staged == nil then
@@ -182,7 +185,8 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
         restore_collector(previous)
         return false, why
       end
-      -- What a compile of a module that requires this one reads of it ([`internal.build.plans`]), from the parse at hand.
+      -- Records from the current parse what compiling a module that requires this module reads from it
+      -- ([`internal.build.plans`]).
       if source.dialect == "tl" then
         local _, _ = db:run("INSERT OR REPLACE INTO shapes (source_hash, digest, reads) VALUES (?1, ?2, ?3)",
           { { text = one.source_hash }, { text = ShapeKey.parsed(read.chunk) }, { text = ShapeKey.reads(read.chunk) } })

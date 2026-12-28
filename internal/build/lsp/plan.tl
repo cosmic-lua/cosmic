@@ -1,8 +1,8 @@
---- The shapes of what a build refuses of a module that one parse of it tells, before it checks it, as `cosmic lsp`
---- ([`internal.build.lsp.check`]) finds it of a document ([`internal.build.lsp.syntax_read`]): a `global`, an analysis it refuses, a
---- [`Test.policy`] outside a test, a test that returns a value, an example that returns none; the plan ([`internal.build.module`])
---- a build compiles it by, from the import path and kind the working database lists it as. A refusal worded as a build words
---- one is read back into where it is ([`plan.refusal_of`]).
+--- Data types for the compilation plan ([`internal.build.module`]) and pre-check build refusals that `cosmic lsp`
+--- ([`internal.build.lsp.check`]) derives from a single parse of a document ([`internal.build.lsp.syntax_read`]).
+--- These refusals cover a `global`, a refused analysis, a [`Test.policy`] outside a test, a test that returns a
+--- value, and an example that returns no value. The plan uses the import path and kind listed in the working
+--- database. [`plan.refusal_of`] parses a formatted build refusal back into its location.
 
 local analysis_schema = require("lang.analysis_schema")
 local type Ast = require("lang.ast")
@@ -10,41 +10,41 @@ local type Derivation = require("internal.build.syntax_derivation")
 local type build_module = require("internal.build.module")
 
 local record plan
-  --- What a build refuses beyond the checker's errors: where, in the
-  --- checker's lines and columns, and why.
+  --- A build refusal beyond the checker's errors: its location in checker lines and columns, and its reason.
   record Refusal
     line: integer
     column: integer
     message: string
-    --- The code the checker words after the message, `unused_variable` in
-    --- "unused variable b (unused_variable): name it ...", where it does.
+    --- The diagnostic code the checker includes after the message, if any (such as `unused_variable` in "unused
+    --- variable b (unused_variable): name it ...").
     code?: string
-    --- The byte the place at fault starts at in the checked text, from 1, where the checker said so
-    --- ([`internal.build.lsp.syntax_read`]): a refusal read from words alone has none, and is placed at its column.
+    --- The 1-based starting byte offset of the fault in the checked text, if the checker reported one
+    --- ([`internal.build.lsp.syntax_read`]). A refusal parsed from text alone has no offset and is placed at its
+    --- column.
     offset?: integer
-    --- How many bytes from `offset` the place at fault spans, where the checker said so.
+    --- The byte length of the fault starting at `offset`, if the checker reported it.
     length?: integer
-    --- The second place the finding involves, its first byte in the checked text: where a name was first given, where a
-    --- field is declared.
+    --- The starting byte offset of the second location the finding involves in the checked text, such as where a name
+    --- was first given or where a field is declared.
     other?: integer
-    --- How many bytes the second place spans.
+    --- The byte length of the second location.
     other_length?: integer
   end
 
-  --- What [`internal.build.lsp.syntax_read`]'s `plan_of` makes of a document: the plan a build makes of it,
-  --- nil for a text that does not parse, whose errors the checker reports;
-  --- what a build refuses that the parse tells; and whether a build stops
-  --- there, checking nothing.
+  --- The result of `plan_of` in [`internal.build.lsp.syntax_read`]: the build plan for a document (nil if the text
+  --- does not parse, in which case the checker reports the errors), the build refusals found from parsing, and
+  --- whether the build stops there without checking.
   record Planned
     plan: build_module.Plan?
     refusals: {Refusal}
     halted: boolean
     --- Whether the text parses.
     parsed: boolean
-    --- What it requires and where, in order: none for a text that does not parse.
+    --- The modules required by the document and their locations, in order; empty if the text does not parse.
     requires: {Site}
-    --- The syntax tree of the text, where it parses, and what the analysis read of it where it took it
-    --- ([`Derivation.Known`]): the rows of the same text are derived of them ([`internal.build.lsp.source`]'s `requires_of`).
+    --- The syntax tree of the text if it parses, and the analysis result if analysis accepted it
+    --- ([`Derivation.Known`]). Rows for the same text are derived from these ([`internal.build.lsp.source`]'s
+    --- `requires_of`).
     chunk: Ast.Chunk?
     known: Derivation.Known?
   end
@@ -56,7 +56,7 @@ local record plan
     column: integer
   end
 
-  --- What the checker's compile of a text refused it for.
+  --- The refusals reported when the checker compiles a text.
   record Compiled
     refusals: {Refusal}
   end
@@ -71,12 +71,10 @@ end
 local type Refusal = plan.Refusal
 local type Named = plan.Named
 
---- The import path and kind a build gives the file `name` below the root
---- that the working database does not list yet. The kind is
---- [`lang.analysis_schema`]'s `kind_of` of the path and the `text` of the
---- file (a declaration's kind is read from its text), as the `inputs` view
---- says it; a template (internal/build/derivation.tl) is a module, and its path is
---- the file's with the extension dropped.
+--- Returns the import path and kind a build assigns to `name` below the root when the working database does not list
+--- it yet. The kind comes from `kind_of` in [`lang.analysis_schema`] using `name` and `text` (a declaration's kind is
+--- read from its text), matching the `inputs` view. A template (internal/build/derivation.tl) is a module, and its
+--- path is the file path with the extension dropped.
 function plan.named(name: string, text?: string): Named
   if name:match("%.tmpl$") ~= nil then
     local template = name:gsub("%.tmpl$", ""):gsub("/init$", "")
@@ -88,16 +86,15 @@ function plan.named(name: string, text?: string): Named
   return { path = (stem:gsub("/", ".")), kind = analysis_schema.kind_of(name, text) }
 end
 
---- The number `digits` spell.
+--- Returns the integer parsed from `digits`.
 local function number_of(digits: string): integer
   local value = math.tointeger(tonumber(digits))
   if value == nil then return 1 end
   return value
 end
 
---- The refusal `said`, as a build words one (`file:line:column: why`,
---- `file:line: why` or `file: why`), at the place it names: the first
---- line, or its first column, where it names none.
+--- Parses a build refusal `said` (`file:line:column: why`, `file:line: why` or `file: why`). Uses the first line or
+--- first column if `said` omits them.
 function plan.refusal_of(said: string): Refusal
   local y, x, why = said:match("^[^:\n]*:(%d+):(%d+): (.*)$")
   if y ~= nil and x ~= nil and why ~= nil then

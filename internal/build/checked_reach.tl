@@ -1,6 +1,6 @@
---- Which modules of a tree a checked run (`cosmic test --check-types`) compiles with its checks: those the tests it chose
---- may load. Such a run compiles apart from the build, so the first over cosmic's tree compiled two thousand modules
---- again to run the tests of one, which load a few dozen.
+--- Finds the modules in a tree that a checked run (`cosmic test --check-types`) compiles with checks: those that the
+--- chosen tests may load. Because a checked run compiles separately from the build, limiting compilation avoids
+--- recompiling two thousand modules in cosmic's tree to run one module's tests, which load a few dozen.
 
 local AnalysisSchema = require("lang.analysis_schema")
 local type importer = require("internal.build.importer")
@@ -13,11 +13,11 @@ local type Module = importer.Module
 local record checked_reach
 end
 
---- The modules of `modules`, every module of the tree staged in `db`, that a worker of one of `chosen` may load, by
---- path: its import closure ([`test_inputs.modules`]), with what it requires for a type alone, which nothing tells apart
---- before the tree is compiled. What a declaration requires is read from its text as a test's key reads it, so that no
---- closure of a key holds a module this leaves out. Nil, with no trouble, where one of `chosen` reads the projection (it declares `store`):
---- it may load any module, and is keyed by all of them.
+--- Returns the paths of modules in `modules` (every module of the tree staged in `db`) that a worker for `chosen` may
+--- load. This is the import closure ([`test_inputs.modules`]), including type-only requires, which cannot be
+--- separated before the tree is compiled. Requirements of declarations are read from their text the same way a test
+--- key reads them, so no key closure contains a module that this leaves out. Returns nil with no error if any module
+--- in `chosen` reads the projection (declares `store`), because it may load any module and is keyed by all of them.
 function checked_reach.of(db: Sqlite.Handle, modules: {Module}, chosen: {Module}): {string:boolean}?, string
   for _, m in ipairs(chosen) do
     local inputs = m.inputs

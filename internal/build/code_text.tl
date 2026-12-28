@@ -1,8 +1,8 @@
---- The code of a source without its comments or its layout: its tokens ([`lang.lexer`]), and where each begins a line,
---- which the parser reads too. Two sources with the same code text lex to the same tokens on the same breaks of line, so
---- they parse, compile and run alike, but for the lines a message or a traceback names. The identities of the code that
---- compiles ([`internal.build.identity`], [`internal.build.code_identity`]) hash it rather than the source, so that an edit to a comment of
---- the checker or of the build, a doc link fixed, moves none of them.
+--- Extracts the code text of a source without its comments or layout: its tokens ([`lang.lexer`]) and where each
+--- token begins a new line, which the parser also reads. Two sources with the same code text lex to the same tokens
+--- on the same line breaks, so they parse, compile and run alike, except for line numbers in messages or tracebacks.
+--- The compiler code identities ([`internal.build.identity`], [`internal.build.code_identity`]) hash code text rather
+--- than raw source, so editing a comment or fixing a doc link in the checker or build does not change them.
 
 local Lexer = require("lang.lexer")
 
@@ -15,14 +15,15 @@ local record Read
   requires?: {string}
 end
 
---- What this process read of each source it lexed, by the source: a build hashes the same modules' code text for
---- several identities ([`internal.build.identity`], [`internal.build.code_identity`], [`internal.build.importer`]'s analyzer), and lexes each once.
---- It is let go once its sources and code texts come to `MEMO_BYTES`, so a long-lived process keeps no more than that.
+--- Cache of lexed results keyed by source string. A build hashes the same modules' code text for several identities
+--- ([`internal.build.identity`], [`internal.build.code_identity`], [`internal.build.importer`]'s analyzer), and lexes
+--- each once. The cache is cleared once its stored sources and code texts would exceed `MEMO_BYTES`, so a long-lived
+--- process keeps no more than that.
 local memo: mut {string:Read} = {}
 local memo_bytes = 0
 local MEMO_BYTES <const> = 64 * 1024 * 1024
 
---- The modules `tokens` requires ([`code_text.requires`]).
+--- Returns the modules `tokens` requires ([`code_text.requires`]).
 local function required(tokens: Lexer.Tokens): {string}
   local kinds, texts, values = tokens.kind, tokens.text, tokens.value
   local found: mut {string} = {}
@@ -41,7 +42,7 @@ local function required(tokens: Lexer.Tokens): {string}
   return found
 end
 
---- What `source` reads as, lexed again each time.
+--- Lexes `source` each time and returns its code text and required modules.
 local function lexed(source: string, name: string): Read
   local result = Lexer.lex(source, name)
   if #result.errors > 0 then return { code = "source\n" .. source } end
@@ -60,7 +61,7 @@ local function lexed(source: string, name: string): Read
   return { code = table.concat(out), requires = required(tokens) }
 end
 
---- What `source` reads as, lexed once while the memo keeps it.
+--- Returns the lexed result for `source`, reusing the cached entry while the memo holds it.
 local function read(source: string, name: string): Read
   local kept = memo[source]
   if kept ~= nil then return kept end
@@ -75,19 +76,20 @@ local function read(source: string, name: string): Read
   return made
 end
 
---- The code text of `source`, named `name` in the lexer's errors: `code` and each token's bytes, each after a line
---- break where it begins a line below the end of the token before it, and after a space where it does not. A source
---- the lexer finds an error in is `source` and the source whole, so that what the lexer cannot read is never taken for
---- code it read.
+--- Returns the code text of `source`, using `name` in lexer errors. It starts with `code`, followed by each token's
+--- bytes preceded by a line break if the token begins on a later line than the previous token ended, or a space
+--- otherwise. If the lexer finds an error, returns the word `source`, a line break and the whole of `source`, so
+--- unreadable input is never mistaken for lexed code.
 function code_text.of(source: string, name: string): string
   return read(source, name).code
 end
 
---- The modules `source` requires, in the order they stand, as its tokens alone say: each `require("m")`, `require "m"` and
---- `pcall(require, "m")`, the name in parentheses of its own or not, and [`cosmic.sqlite`] for a `local schema`. They are the ones the parser finds
---- ([`lang.parser`]), which refuses a `require` in any other form (`computed_require`, `require_value`), so a source it
---- refuses may name others here. A field or method of that name (`x.require`) is no require. Nil where the lexer finds an
---- error in the source.
+--- Returns the modules `source` requires in order of appearance, based on tokens alone: each `require("m")`,
+--- `require "m"`, and `pcall(require, "m")` (with or without extra parentheses around the name), plus
+--- [`cosmic.sqlite`] for a `local schema`. These match what the parser finds ([`lang.parser`]), which rejects
+--- `require` in any other form (`computed_require`, `require_value`), so a source the parser rejects may list other
+--- names here. A field or method of that name (`x.require`) is ignored. Returns nil if the lexer finds an error in
+--- `source`.
 function code_text.requires(source: string, name: string): {string}?
   return read(source, name).requires
 end

@@ -1,7 +1,6 @@
---- What a test module declares it is held to and reads beyond its default
---- inputs, as the build sees it: the `policy` call of [`cosmic.test`],
---- whose [`Needs`] is the type of what it stands for, and which a
---- sandboxed worker holds each test to (see [`internal.build.test_inputs`]).
+--- Describes the policy and extra inputs that a test module declares beyond its default inputs. A module declares
+--- these with `policy` from [`cosmic.test`], typed as [`Needs`], and a sandboxed worker enforces them on each test
+--- (see [`internal.build.test_inputs`]).
 ---
 ---     local Test = require("cosmic.test")
 ---     Test.policy {
@@ -9,28 +8,23 @@
 ---       env = { "PATH" },
 ---     }
 ---
---- A test's default inputs are its module's import closure, as source
---- files, every fuzz corpus (`testdata/fuzz/`) when that closure holds
---- [`cosmic.fuzz`], and a pinned environment; its module declares the
---- rest. The build reads the call from the source without running the
---- module ([`internal.build.syntax_analyzer`]): a statement at the top level of a test or
---- example module, once, on the name a `local` binds
---- `require("cosmic.test")` to, handed one table literal whose every
---- value is written out. An alias (`local policy = Test.policy`) is
---- refused rather than followed. A call the build cannot read so -- a
---- field it does not know, a value computed, a path that climbs, a second
---- call, one inside a function or in a module no test's -- fails the
---- build, naming its line. A module's declaration holds for each of its
---- tests.
+--- A test's default inputs are its module's import closure as source files, every fuzz corpus (`testdata/fuzz/`) when
+--- that closure includes [`cosmic.fuzz`], and a pinned environment. The module declares the rest.
 ---
---- When the module runs, the worker holds what the call stands for to
---- what the build read ([`internal.build.test_worker`]), so a declaration the
---- build did not see, or saw otherwise, fails the module's load.
+--- The build reads the call from source without running the module ([`internal.build.syntax_analyzer`]). It must be a
+--- single top-level statement in a test or example module, called on the `local` name bound to
+--- `require("cosmic.test")`, with one table literal whose values are all written out. An alias
+--- (`local policy = Test.policy`) is refused instead of followed. Any call the build cannot read this way fails the
+--- build and reports its line: an unknown field, a computed value, a path that climbs, a second call, a call inside a
+--- function, or a call in a non-test module. A module's declaration applies to each of its tests.
 ---
---- A doc guide, whose examples cannot `require` before the doc's first
---- block, declares its examples' in a line of its own outside any
---- fence, which renders as nothing: `<!-- policy: env = { "A" } -->`
---- (doc/writing.md), which [`internal.build.doctest`] turns into the call.
+--- When the module runs, the worker checks the runtime declaration against what the build read
+--- ([`internal.build.test_worker`]). A declaration that the build did not see, or saw differently, fails the module's
+--- load.
+---
+--- A doc guide's examples cannot `require` before the first block. Instead, the doc declares its examples' policy on
+--- a standalone line outside any fence, which renders as nothing: `<!-- policy: env = { "A" } -->` (doc/writing.md).
+--- [`internal.build.doctest`] turns that line into the call.
 
 local type Test = require("cosmic.test")
 

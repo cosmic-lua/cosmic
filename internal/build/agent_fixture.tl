@@ -1,6 +1,5 @@
---- What the tests of [`cosmic.agent`] share (cosmic/agent/*_test.tl): a
---- Messages API that streams set replies and keeps each request, a
---- signer, and a session kept in a database of its own. Test support.
+--- Shared fixtures for the [`cosmic.agent`] tests (cosmic/agent/*_test.tl): a Messages API that streams preset
+--- replies and records each request, a signer, and a session in its own database. Test support.
 
 local Agent = require("cosmic.agent")
 local Auth = require("cosmic.agent.auth")
@@ -23,19 +22,19 @@ local record agent_fixture
     sent: mut {{string: Json.Value}}
     bodies: mut {string}
     headers: mut {{string: string}}
-    --- Sends a request to it, as an agent's `send`.
+    --- Sends a request to the API, for use as an agent's `send`.
     send: Agent.Send
   end
   --- What the model said and the tools it called, in order.
   record Seen
     texts: mut {string}
     tools: mut {string}
-    --- What notes them, to set as an agent's `on`.
+    --- Records text and tool events, for use as an agent's `on`.
     on: function(event: Agent.Event)
   end
-  --- A tool of the tests, for the model: it answers its `text`, the last 10000 bytes of it where it is longer with
-  --- the whole as `raw`, as a tool that cuts its output does; with `wait` true it first waits until the turn is stopped
-  --- or its time runs out, as a call that runs past them is ended.
+  --- A test tool for the model. It returns its `text`, or the last 10000 bytes with the full text as `raw` if `text`
+  --- is longer, like a tool that truncates its output. When `wait` is true, it waits until the turn is stopped or its
+  --- deadline expires.
   SAY: Tools.Tool
   --- A session kept in a database of its own, and the API it sends to.
   record Kept
@@ -50,7 +49,7 @@ local type Seen = agent_fixture.Seen
 
 local NONE <const>: {string: Json.Value} = {}
 
---- Signs with the API key `key`.
+--- Returns a signer that signs requests with the API key `key`.
 function agent_fixture.keyed(key: string): Auth.Sign
   return (assert(Auth.from(function(name: string): string?
     if name == "ANTHROPIC_API_KEY" then return key end
@@ -58,19 +57,18 @@ function agent_fixture.keyed(key: string): Auth.Sign
   end, "https://api.test")))
 end
 
---- The text of the file at `path`, or "" where there is none.
+--- Returns the text of the file at `path`, or "" if it cannot be read.
 function agent_fixture.slurp(path: string): string
   local text, _ = Fs.read(path)
   return text or ""
 end
 
---- A fresh directory of its own.
+--- Creates and returns a fresh temporary directory.
 function agent_fixture.scratch(): string
   return (assert(Fs.mkdtemp("agent-test-")))
 end
 
---- `reply`, a message, as the API streams it: its events, in pieces
---- of 7 bytes, so an event is split across reads.
+--- Returns a reader that streams `reply` as API events in 7-byte chunks, splitting events across reads.
 function agent_fixture.streamed(reply: string): Stream.Reader
   local m = assert(Json.decode_object(reply))
   local events: mut {Json.Value} = {}
@@ -107,7 +105,7 @@ function agent_fixture.streamed(reply: string): Stream.Reader
       end
     elseif kind == "tool_use" then
       first["input"] = NONE
-      -- A block's `raw_input` streams as it is, JSON or not: a call cut off, say.
+      -- Stream a block's `raw_input` as-is, valid JSON or not (for example, a truncated tool call).
       local raw = block["raw_input"]
       first["raw_input"] = nil
       local input = block["input"]
@@ -141,8 +139,8 @@ function agent_fixture.streamed(reply: string): Stream.Reader
   return Stream.from_string(table.concat(wire), 7)
 end
 
---- The API, which replies to each request with the next of `replies`: a
---- message, streamed, or a string not JSON, sent whole with status 500.
+--- Returns a fake API that replies to each request with the next item in `replies`: a streamed message, or a non-JSON
+--- string sent whole with status 500.
 function agent_fixture.api(replies: {Json.Value}): Api
   local texts: mut {string} = {}
   for _, r in ipairs(replies) do
@@ -178,40 +176,40 @@ function agent_fixture.api(replies: {Json.Value}): Api
   return { replies = texts, sent = sent, bodies = bodies, headers = headers, send = send }
 end
 
---- What reads `text` as a provider reads a streamed reply.
+--- Returns a reader that reads `text` as a provider reads a streamed reply.
 function agent_fixture.reading(text: string): Streamed.Read
   local whole = Stream.from_string(text)
   return function(): (string | false) | (nil, Failure) return whole:read() end
 end
 
---- The `i`th request `a` was sent, as the text sent.
+--- Returns the raw body text of the `i`th request sent to `a`.
 function agent_fixture.said_whole(a: Api, i: integer): string
   return (assert(a.bodies[i], "no request " .. tostring(i)))
 end
 
---- The `i`th request `a` was sent.
+--- Returns the `i`th request sent to `a`.
 function agent_fixture.sent(a: Api, i: integer): {string: Json.Value}
   return (assert(a.sent[i], "no request " .. tostring(i)))
 end
 
---- The messages of that request, as JSON text.
+--- Returns the messages of the `i`th request sent to `a`, as JSON text.
 function agent_fixture.said(a: Api, i: integer): string
   local m = agent_fixture.sent(a, i)["messages"]
   assert(m ~= nil)
   return (assert(Json.encode(m)))
 end
 
---- The headers of that request.
+--- Returns the headers of the `i`th request sent to `a`.
 function agent_fixture.header(a: Api, i: integer): {string: string}
   return (assert(a.headers[i]))
 end
 
---- A reply of one text block, stopped for `stop` (end_turn).
+--- Returns a reply with one text block and stop reason `stop` (defaults to "end_turn").
 function agent_fixture.text_reply(text: string, stop?: string): Json.Value
   return { content = { { type = "text", text = text } }, stop_reason = stop or "end_turn" }
 end
 
---- Events that note what the model says and the tools it calls.
+--- Returns a collector that records what the model says and the tools it calls.
 function agent_fixture.events(): Seen
   local texts: mut {string} = {}
   local tools: mut {string} = {}
@@ -224,7 +222,7 @@ function agent_fixture.events(): Seen
   end }
 end
 
--- The most bytes SAY answers.
+-- The maximum number of bytes SAY returns.
 local SAID <const> = 10000
 
 agent_fixture.SAY = {
@@ -249,13 +247,14 @@ agent_fixture.SAY = {
   end,
 }
 
---- A tool call `id` of [`agent_fixture.SAY`], answering `text`, or waiting first where `wait` is true.
+--- Returns a [`agent_fixture.SAY`] tool call with `id` that returns `text`, or that waits to be stopped or to time
+--- out if `wait` is true.
 function agent_fixture.say_call(id: string, text: string, wait?: boolean): Json.Value
   return { type = "tool_use", id = id, name = "say", input = { text = text, wait = wait == true } }
 end
 
---- A long conversation: a prompt, then `rounds` replies that each say a text and call [`agent_fixture.SAY`], each
---- answered by its tool result, so `2 * rounds + 1` messages; each call and result holds `bytes` bytes.
+--- Returns a conversation of `2 * rounds + 1` messages: a prompt, then `rounds` replies that each include text and a
+--- [`agent_fixture.SAY`] call followed by its tool result. Each call and result holds `bytes` bytes.
 function agent_fixture.history(rounds: integer, bytes: integer): {Json.Value}
   local said = string.rep("x", bytes)
   local out: mut {Json.Value} = { { role = "user", content = "go" } }
@@ -269,7 +268,7 @@ function agent_fixture.history(rounds: integer, bytes: integer): {Json.Value}
   return out
 end
 
---- A session kept in a database of its own, sending `replies`.
+--- Creates and returns a session in its own database, backed by an API that sends `replies`.
 function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, model?: string): agent_fixture.Kept
   local db = assert(Sessions.open(agent_fixture.scratch() .. "/sessions.db"))
   local a = agent_fixture.api(replies)
@@ -283,8 +282,8 @@ function agent_fixture.kept(replies: {Json.Value}, messages?: {Json.Value}, mode
   return { session = s, api = a, db = db }
 end
 
---- Whether `p` lets the agent's tools do each of `letters` at `path`, as
---- [`Sandbox.permits`] returns: r reads, w writes, c creates, x runs.
+--- Returns true if `p` lets the agent's tools perform each action in `letters` at `path` via [`Sandbox.permits`] (r
+--- reads, w writes, c creates, x runs), or false and the reason otherwise.
 function agent_fixture.allows(p: Sandbox.Policy, path: string, letters: string): boolean, string
   local actions: {string: string} = { r = "read", w = "write", c = "create", x = "run" }
   for letter in letters:gmatch(".") do

@@ -1,52 +1,39 @@
---- A boot from a core a release already carries, with no zig: what
---- [`bin/zig`] tries first for `bin/zig build boot`, run standalone on the
---- bootstrap cosmic as internal/build/zig.tl runs internal/build/patch.tl.
+--- Boots from a core that a release already carries, without zig. [`bin/zig`] tries this first for
+--- `bin/zig build boot`, running it standalone on the bootstrap cosmic just as internal/build/zig.tl runs
+--- internal/build/patch.tl.
 ---
 ---     cosmic --standalone internal/build/seeded_boot.tl <root> <output> <patched manifest>
 ---
---- A core is a function of the C it is built from and of nothing else of
---- the tree, and a release's core is the bytes zig builds here from the
---- same C. So where the tree's C is the C of the release
---- internal/ci/cosmic-driver.pin names, the boot takes that release's core for the
---- host and runs the bridge on it ([`internal/build/boot.tl`]'s `--stage` and `--assemble`), as
---- build.zig does once zig has built one. The fetch of zig and every
---- compile of C are skipped: 108 s of a cold boot's 237 s on a four-core
---- host.
+--- A core depends only on the C sources it is built from, and a release's core matches the bytes zig builds here from
+--- the same C. When the tree's C matches the release named in internal/ci/cosmic-driver.pin, the boot takes that
+--- release's core for the host and runs the bridge on it ([`internal/build/boot.tl`]'s `--stage` and `--assemble`),
+--- as build.zig does after zig builds a core. This skips fetching zig and compiling C: 108 s of a cold boot's 237 s
+--- on a four-core host.
 ---
---- That release runs this script, so its core is the one this process
---- runs on. The checkout names its commit, the pin's first line, and its
---- digest, which [`bin/cosmic-bootstrap`] holds it to. No other release is
---- tried: nothing but its own SHA256SUMS would vouch for it.
+--- That release runs this script, so its core is the core this process runs on. The checkout names its commit on the
+--- pin's first line, along with its digest, which [`bin/cosmic-bootstrap`] verifies. No other release is tried,
+--- because nothing but its own SHA256SUMS would vouch for it.
 ---
---- Git settles whether the tree's C is the release's: the files the
---- release's commit holds under `c_inputs` are the files the index holds
---- there, by mode and contents; the working tree is the index there; and
---- no file there is untracked. internal/build/zig.tl runs this again where a
---- source moved while it ran, so the C asked of is the C the boot ends
---- with. A commit the checkout lacks is fetched, without its files, into a
---- repository of this run's own: the checkout's is read and never written.
---- A tree that is no git checkout, a commit that cannot be had, or C that
---- differs, is no match, and [`bin/zig`] builds the core.
+--- Git determines whether the tree's C matches the release's C. The files under `c_inputs` in the release's commit
+--- must match the index in mode and contents, the working tree must match the index there, and no file there may be
+--- untracked. internal/build/zig.tl runs this script again if a source changed while it ran, so the checked C is the
+--- C the boot ends with. If the checkout lacks the commit, it is fetched without its files into a separate repository
+--- for this run; the checkout's repository is only read and never written. If the tree is not a git checkout, the
+--- commit cannot be obtained, or the C differs, there is no match and [`bin/zig`] builds the core.
 ---
---- A zig the caller names (COSMIC_ZIG, ZIG_LIB_DIR) or a bootstrap cosmic
---- standing in for the pinned one (COSMIC_BOOTSTRAP) is no match either:
---- the first asks for that zig's core, and the second's core is not the
---- pin's.
+--- A caller-supplied zig (COSMIC_ZIG, ZIG_LIB_DIR) or a replacement bootstrap cosmic (COSMIC_BOOTSTRAP) is also no
+--- match. The first requests that zig's core, and the second's core is not the pinned release's core.
 ---
---- COSMIC_BOOT_SEED=pin keeps to the commits the checkout has, and asks
---- the network nothing; `0` turns the seeded boot off. Any other value is
---- refused, and zig builds the core ([`SeededBoot.plan`]).
+--- COSMIC_BOOT_SEED=pin uses only commits already in the checkout without network access. `0` disables the seeded
+--- boot. Any other value is refused, and zig builds the core ([`SeededBoot.plan`]).
 ---
---- It exits 0 where the tree is booted, 4 where the release's core is
---- not the tree's (the build directory as it was), and 1 where a boot it began
---- failed.
+--- Exits 0 if the tree is booted, 4 if the release's core does not match the tree (leaving the build directory
+--- unchanged), and 1 if a boot it starts fails.
 
--- TODO: run the two checks of the core's C a zig boot runs (build.zig's
--- strnlen-check and environment-check) and install the host's
--- cosmic-unzstd, on a boot that takes a release's core: today it skips
--- them, the core being bytes CI ran them on, and a stub an earlier zig
--- boot installed stays as it was. It waits on the release carrying the
--- stub where a script can take it, as it carries the core.
+-- TODO: run the two C checks that a zig boot runs (build.zig's strnlen-check and environment-check) and install the
+-- host's cosmic-unzstd during a seeded boot. Currently a seeded boot skips them because CI already ran the checks on
+-- the release's core, and any stub installed by an earlier zig boot remains in place. This waits on the release
+-- carrying the stub where a script can take it, as it carries the core.
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
@@ -58,15 +45,13 @@ local sys = require("cosmic.sys")
 local record SeededBoot
   --- What a boot asks of the network.
   record Plan
-    --- The pinned release's commit is not fetched where the checkout
-    --- lacks it.
+    --- If true, the pinned release's commit is not fetched when the checkout lacks it.
     offline: boolean
   end
   listed: function(text: string): string
-  --- The plan COSMIC_BOOT_SEED's value `mode` asks for: unset or empty,
-  --- the pinned release; `pin`, the same with no network. nil and "" for
-  --- `0`, which builds the core with zig, and nil and a complaint for any
-  --- other value.
+  --- Returns the boot plan for COSMIC_BOOT_SEED value `mode`. Unset or empty selects the pinned release, and `pin`
+  --- selects it without network access. Returns nil and "" for `0` (building the core with zig), or nil and an error
+  --- message for any other value.
   plan: function(mode: string): Plan?, string
   mut vendored: {string}
   mut c_inputs: {string}
@@ -75,10 +60,8 @@ local record SeededBoot
   mut records: string
 end
 
---- What a core's bytes are built from, as paths of the tree: the core's
---- own sources (but its Teal, which `listed` leaves out), the build script
---- and the zig it names, the vendored trees, and the patch records and
---- what applies them.
+--- Tree paths that a core's bytes are built from: the core's own sources (except its Teal, which `listed` excludes),
+--- the build script and the zig it names, the vendored trees, and the patch records and what applies them.
 SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "internal/build/wasm.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
   "vendor" }
 
@@ -101,7 +84,7 @@ local function say(text: string)
   Log.new("seeded boot"):complain(text)
 end
 
---- The target of this host among `records`, or nil.
+--- Returns this host's target from `records`, or nil if none matches.
 local function host_target(): string?
   local name, _ = sys.uname()
   if name == nil then return nil end
@@ -112,9 +95,8 @@ local function host_target(): string?
   return nil
 end
 
---- Runs git in the repository at `directory` with `words`, held to a
---- minute and never asking a person: its result, or nil where it cannot
---- start.
+--- Runs git in `directory` with `words`, with a one-minute timeout and no interactive prompts. Returns the result, or
+--- nil if git cannot start.
 local function git(directory: string, words: {string}): Child.Result?
   local program, _ = Proc.find("git")
   if program == nil then return nil end
@@ -132,11 +114,9 @@ local function git(directory: string, words: {string}): Child.Result?
   return result
 end
 
---- The files `text` lists, a line each of its mode, the name of its
---- contents and its path, sorted, whichever of git's two listings it is:
---- `ls-tree -r` (`<mode> blob <name>\t<path>`) or `ls-files -s`
---- (`<mode> <name> <stage>\t<path>`). The core's Teal is left out: no
---- core is built from it.
+--- Returns the files listed in `text` as sorted lines, one per file with its mode, the name of its contents and its
+--- path. Accepts either of git's two listings: `ls-tree -r` (`<mode> blob <name>\t<path>`) or `ls-files -s`
+--- (`<mode> <name> <stage>\t<path>`). Omits the core's Teal files because no core is built from them.
 function SeededBoot.listed(text: string): string
   local lines: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -151,7 +131,7 @@ function SeededBoot.listed(text: string): string
   return table.concat(lines, "\n")
 end
 
---- `words` with each of `c_inputs` after them.
+--- Returns `words` followed by `--` and each path in `c_inputs`.
 local function over_c(words: {string}): {string}
   local out: mut {string} = {}
   for _, word in ipairs(words) do
@@ -164,9 +144,8 @@ local function over_c(words: {string}): {string}
   return out
 end
 
---- Whether the working tree at `root` holds the C of `commit`: "" where it
---- does, else why not. A commit the checkout lacks is fetched into a
---- repository under `work`, unless `offline`.
+--- Checks whether the working tree at `root` has the same C as `commit`. Returns "" if it matches, or a reason if
+--- not. Fetches `commit` into a repository under `work` if the checkout lacks it, unless `offline` is true.
 local function same_c(root: string, commit: string, work: string, offline: boolean): string
   local short = commit:sub(1, 12)
   local have = git(root, { "cat-file", "-e", commit .. "^{commit}" })
@@ -204,8 +183,8 @@ local function same_c(root: string, commit: string, work: string, offline: boole
   return ""
 end
 
---- The core this process runs on, where it was started from a portable
---- artifact ([`Proc.relaunch`]).
+--- Returns the core this process runs on if it was started from a portable artifact ([`Proc.relaunch`]), or nil
+--- otherwise.
 local function own_core(): string?
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil then return nil end
@@ -225,7 +204,7 @@ local record Match
   named: string
 end
 
---- The pinned release's core, where it is the tree's, or nil and why not.
+--- Returns the pinned release's core if it matches the tree, or nil and a reason if not.
 local function matching_core(root: string, work: string, plan: SeededBoot.Plan): Match?, string
   local pin, _ = Fs.read(root .. "/internal/ci/cosmic-driver.pin")
   local pinned = (pin or ""):match("^(%x+)\n")
@@ -237,7 +216,7 @@ local function matching_core(root: string, work: string, plan: SeededBoot.Plan):
   return { core = core, named = "the pinned release " .. pinned:sub(1, 12) }, ""
 end
 
---- Copies the file at `from` to `to`, runnable.
+--- Copies the file at `from` to `to` and marks it executable.
 local function place(from: string, to: string): boolean, string
   local data, trouble = Fs.read(from)
   if data == nil then return false, tostring(trouble) end
@@ -306,21 +285,22 @@ local function compile_seed(root: string, into: string): boolean, string
   return true, ""
 end
 
---- The exit status of a seeded boot whose stage the tree's checker refused (internal/build/boot.tl exits
---- [`exit_status.uncompiled`], 4, for it): a boot with zig runs the same checker on the same C, so it would
---- refuse the tree alike, having said why once already. internal/build/zig.tl takes it as the boot's end.
+--- The exit status of a seeded boot when the tree's checker refuses the stage (internal/build/boot.tl exits
+--- [`exit_status.uncompiled`], 4). A zig boot runs the same checker on the same C and would refuse the tree the same
+--- way, after already reporting why. internal/build/zig.tl treats this status as the end of the boot.
 SeededBoot.refused = 3
 
---- The status of a seeded boot whose bridge step `mode` (`--stage` or `--assemble`) exited `code`, not 0:
---- [`SeededBoot.refused`] for a stage that exited 4, which is the tree's refusal; 1, a failure zig may mend, for any other.
+--- Returns the status of a seeded boot when bridge step `mode` (`--stage` or `--assemble`) exits with a `code` other
+--- than 0. Returns [`SeededBoot.refused`] if a stage exits with 4, which is the tree's refusal. Returns 1 for any
+--- other failure, which zig may mend.
 function SeededBoot.failed_status(mode: string, code?: integer): integer
   if mode == "--stage" and code == 4 then return SeededBoot.refused end
   return 1
 end
 
---- Boots the tree at `root` into `output` on `core`: the exit status of
---- [`SeededBoot.main`] for it, 0 where it booted, [`SeededBoot.refused`] where
---- the tree's checker refused the stage (which said why), else 1 and why.
+--- Boots the tree at `root` into `output` on `core` and returns the exit status for [`SeededBoot.main`]: 0 if it
+--- booted, [`SeededBoot.refused`] if the tree's checker refused the stage (which already reported why), or 1 and an
+--- error message otherwise.
 local function boot(root: string, output: string, manifest: string, core: string, target: string,
                     work: string): integer, string
   local seed = work .. "/seed"

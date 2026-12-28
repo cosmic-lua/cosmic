@@ -1,63 +1,66 @@
---- What is done to the Lua of a module after the code generator has written it: the tail of a test module
---- that hands its tests to the runner, and the bytecode of the chunk, which every target must read alike. Used by
---- [`internal.build.pipeline`], which the code generator feeds.
+--- Post-processes a module's generated Lua: appends the tail that hands a test module's tests to the runner, and
+--- compiles the chunk to bytecode that every target must read alike. Used by [`internal.build.pipeline`], which the
+--- code generator feeds.
 
 local Compiled = require("internal.cosmic.compiled")
 
 local record LuaTail
-  --- `code`, the Lua of a test module, with a generated `return` of the functions `tests` names appended, so a `local
-  --- function test_*` -- otherwise unreachable from outside the file it is declared in -- comes back on the table `require`
-  --- gives the runner. The Teal source the test's author wrote is never touched; only the compiled Lua this module already
-  --- owns is. `code` itself where `tests` is empty.
+  --- Returns the test module Lua `code` with a generated `return` of the functions listed in `tests`. This exposes
+  --- `local function test_*` declarations, which are otherwise unreachable outside their file, on the table `require`
+  --- gives the runner. The author's Teal source is never touched; only the compiled Lua this module already owns is
+  --- changed. Returns `code` unchanged if `tests` is empty.
   with_test_tail: function(code: string, tests: {string}): string
 
-  --- The bytecode of `code` (compiled from the module `name`, whose source is `file`), checked to be the shape every target
-  --- shares; nil and why where Lua refuses the chunk, said at the line of `file` it is on, or the host dumps another shape.
+  --- Compiles `code` (for module `name`, from source `file`) and returns its bytecode, checked to match the shape
+  --- every target shares. Returns nil and an error message if Lua refuses the chunk (reported at its line in `file`)
+  --- or if the host dumps another shape.
   bytecode_of: function(code: string, name: string, file: string): string?, string
 
-  --- `bytecode`, a chunk of the module `name` as [`bytecode_of`] made it, written again without its debug
-  --- information -- line numbers, local and upvalue names -- and with the line each function is defined on and ends
-  --- on as 0, which `string.dump` keeps of a stripped chunk, so that what is left is what the core runs: the same for
-  --- two versions of a module that differ in a comment, a blank line or where a function sits. Nil and why where
-  --- `bytecode` is not a chunk Lua loads.
+  --- Rewrites `bytecode` (a chunk of module `name` from [`bytecode_of`]) without its debug information (line numbers,
+  --- local names, and upvalue names) and with every function's start and end line set to 0. `string.dump` keeps those
+  --- two lines in a stripped chunk, so zeroing them leaves only what the core runs: identical output for two versions
+  --- of a module that differ only in a comment, a blank line, or where a function sits. Returns nil and an error
+  --- message if Lua cannot load `bytecode`.
   stripped: function(bytecode: string, name: string): string?, string
 
-  --- `bytecode`, a chunk of the module `name` as [`bytecode_of`] made it, [`stripped`] and then numbered by
-  --- instruction, which no text decides: each function names `@name` as its source, and each but the chunk's own is
-  --- defined on line `ordinal_base + k`, where `k` is the number of instructions before its first, counting each
-  --- function's before those of the functions it defines. With no line information, the core counts such a
-  --- function's `j`th instruction as it runs on line `ordinal_base + k + j` (the chunk's own as `k` 0: core/coverage.c,
-  --- through patch/lua/'s instruction coverage), which [`instruction_lines`] of the chunk as compiled from this text
-  --- places at a source line. So the chunk is the same for two versions of a module that differ in a comment, a blank
-  --- line or where a function sits, as [`stripped`]'s is. Nil and why where `bytecode` is not a chunk Lua loads.
+  --- Returns `bytecode` (a chunk of module `name` from [`bytecode_of`]), [`stripped`] and numbered by instruction so
+  --- that source text does not affect it. Each function names `@name` as its source. Every function except the
+  --- chunk's own is defined on line `ordinal_base + k`, where `k` is the number of instructions before its first
+  --- instruction, counting each function's instructions before those of the functions it defines. With no line
+  --- information, the core counts that function's `j`th instruction as running on line `ordinal_base + k + j` (with
+  --- `k` = 0 for the chunk's own function; see core/coverage.c and patch/lua/'s instruction coverage), which
+  --- [`instruction_lines`] maps back to a source line. Like [`stripped`], this produces the same chunk for two
+  --- versions of a module that differ only in a comment, a blank line, or where a function sits. Returns nil and an
+  --- error message if Lua cannot load `bytecode`.
   numbered: function(bytecode: string, name: string): string?, string
 
-  --- What a line the core counts of a chunk [`numbered`] made is past: a line from `ordinal_base + 1` up is an
-  --- instruction's ordinal, never a source's line, since no source holds this many. core/coverage.c's `ORDINAL_BASE`
-  --- is the same.
+  --- Offset above real source line numbers for chunks made by [`numbered`]. Any line from `ordinal_base + 1` up is an
+  --- instruction ordinal rather than a source line, because no source file has that many lines. Matches
+  --- `ORDINAL_BASE` in core/coverage.c.
   ordinal_base: integer
 
-  --- The source line of each instruction of `bytecode`, a chunk of the module `name` as [`bytecode_of`] made it,
-  --- in the order [`numbered`] counts them: the line its `k`th instruction is on is the `k`th entry. Nil and why
-  --- where `bytecode` is not a chunk of that shape or carries no line information.
+  --- Returns the source line of each instruction in `bytecode` (a chunk of module `name` from [`bytecode_of`]), in
+  --- the order [`numbered`] counts them: the `k`th entry is the line of the `k`th instruction. Returns nil and an
+  --- error message if `bytecode` is not a chunk of that shape or carries no line information.
   instruction_lines: function(bytecode: string, name: string): {integer}?, string
 
-  --- The source line each function `bytecode` defines is defined on (where a traceback names it, `function
+  --- Returns the source line each function in `bytecode` is defined on (where a traceback names it, `function
   --- <name:line>`), by the number of instructions [`numbered`] counts before the function's first: the line a
-  --- numbered chunk says that function is defined on, less `ordinal_base`. The chunk's own function, defined on no
-  --- line, is not among them. Of a chunk with line information or none, as [`numbered`] makes; nil and why where
-  --- `bytecode` is not a chunk of that shape.
+  --- numbered chunk says that function is defined on, less `ordinal_base`. The chunk's own function has no defining
+  --- line and is omitted. Works on chunks with or without line information, such as those [`numbered`] makes. Returns
+  --- nil and an error message if `bytecode` is not a chunk of that shape.
   defined_lines: function(bytecode: string, name: string): {integer:integer}?, string
 
-  --- Whether `code` compiles with `spare` locals declared in front of it, and where it does not, Lua's words: "too many local
-  --- variables" where the locals are past 200 (a function may hold that many), and another message for anything else, such
-  --- as a chunk that needs too many registers, which the locals in front can cause and are no count of locals. The chunk is
-  --- compiled and dropped, never run ([`internal.build.main_locals`] searches for the greatest `spare` that fits).
+  --- Returns true if `code` compiles with `spare` locals declared before it. If it does not, returns false and Lua's
+  --- error message: "too many local variables" when locals exceed 200 (the limit per function), or another message
+  --- for other failures such as needing too many registers (which the leading locals can cause without being a count
+  --- of locals). The chunk is compiled and dropped, never run ([`internal.build.main_locals`] searches for the
+  --- greatest `spare` that fits).
   fits_with: function(code: string, spare: integer): boolean, string
 end
 
---- `string.dump` of `chunk`, which `load` makes: the one place the vararg return of that type meets the single one
---- `string.dump` declares.
+--- Dumps `chunk` (as returned by `load`) with `string.dump`. This is the single place where `load`'s vararg return
+--- type adapts to the single-return type `string.dump` declares.
 local function dump(chunk: function(...: any): any..., strip: boolean): string
   return string.dump(chunk, strip)
 end
@@ -89,10 +92,9 @@ function LuaTail.with_test_tail(code: string, tests: {string}): string
   return code .. "\nreturn { " .. table.concat(fields, ", ") .. " }\n"
 end
 
---- Lua's refusal of the chunk compiled from `file`, said at `file`'s
---- line rather than at the chunk's name. Both compilers write each
---- statement on its source's line, adding lines only to reach one, so
---- the chunk's line is the line of the Teal.
+--- Rewrites Lua's error message for the chunk compiled from `file` to report the line in `file` rather than the chunk
+--- name. Both compilers write each statement on its source line, adding lines only to reach a source line, so the
+--- chunk's line matches the Teal line.
 local function at_source_line(trouble: string, file: string): string
   local line, said = trouble:match("^.-:(%d+): (.*)$")
   if line == nil then
@@ -117,12 +119,12 @@ function LuaTail.bytecode_of(code: string, name: string, file: string): string?,
   return bytecode, ""
 end
 
---- `stripped`, a dump with its debug information left out, written again with the line each function is defined
---- on and ends on (`linedefined`, `lastlinedefined`) as 0. `string.dump` keeps those two with the debug
---- information stripped, so a function that moved down the file would otherwise differ. They are varints, so the
---- code that follows may need other padding to stay aligned (ldump.c's `dumpAlign`): the whole dump is read as
---- ldump.c writes it (the format 1 of [`bytecode_header`]) and written again. Nil and why where it is not a dump
---- of that shape.
+--- Returns `stripped`, a dump with its debug information left out, rewritten with each function's start and end lines
+--- (`linedefined`, `lastlinedefined`) set to 0. `string.dump` keeps those two fields when debug information is
+--- stripped, so a function moved down the file would otherwise differ. They are varints, so the code that follows may
+--- need different padding to stay aligned (ldump.c's `dumpAlign`). The whole dump is read as ldump.c writes it
+--- (format 1 of [`bytecode_header`]) and written again. Returns nil and an error message if the dump does not have
+--- that shape.
 local function without_lines(dumped: string, name: string): string?, string
   local parts: mut {string} = {}
   local at, emitted = 1, 0
@@ -173,7 +175,7 @@ local function without_lines(dumped: string, name: string): string?, string
     zero()
     copy(3)
     local code = copy_varint()
-    -- The padding is written for where the code now starts.
+    -- Write padding for the code's new start offset.
     at = at + (4 - (at - 1) % 4) % 4
     local pad = (4 - emitted % 4) % 4
     local padding = string.rep("\0", pad)
@@ -217,12 +219,12 @@ function LuaTail.stripped(bytecode: string, name: string): string?, string
   if bytecode:sub(1, 4) ~= "\27Lua" then
     return nil, name .. ": not a binary chunk"
   end
-  -- The loader of bytecode the tree wrote; the chunk is never run.
+  -- Loads bytecode written by the tree. The chunk is never run.
   local chunk, trouble = Compiled.load_binary(bytecode, "=" .. name, {})
   if chunk == nil then return nil, name .. ": " .. tostring(trouble) end
   local plain, why = without_lines(dump(chunk, true), name)
   if plain == nil then return nil, why end
-  -- Read back, or the writing above is not the chunk it was given.
+  -- Load `plain` back to verify the rewritten chunk.
   local again, again_trouble = Compiled.load_binary(plain, "=" .. name, {})
   if again == nil then return nil, name .. ": " .. tostring(again_trouble) end
   if dump(again, true) ~= plain then
@@ -233,14 +235,13 @@ end
 
 LuaTail.ordinal_base = 1 << 24
 
---- The byte of a function's relative line information that says its line is held as an absolute one (ldebug.h's
---- `ABSLINEINFO`).
+--- Byte in a function's relative line information that marks an absolute line (ldebug.h's `ABSLINEINFO`).
 local absolute_mark <const> = 0x80
 
---- A walk of the dump `dumped` of the module `name`, in the shape ldump.c writes it (the format 1 of
---- [`bytecode_header`], as [`without_lines`] reads it): read up to `at`, and what is written of it so far in
---- `parts`, `emitted` bytes in all. For [`numbered_lines`] and [`LuaTail.instruction_lines`]; a shape it does not
---- read raises `said`'s message.
+--- State for walking the bytecode dump `dumped` of module `name`, in the format ldump.c writes (format 1 of
+--- [`bytecode_header`], as [`without_lines`] reads it). `at` is the read position, and `parts` holds the output
+--- written so far (`emitted` bytes in total). Used by [`numbered_lines`] and [`LuaTail.instruction_lines`]. An
+--- unrecognized format raises `said`'s message.
 local record Walk
   dumped: string
   name: string
@@ -276,7 +277,8 @@ local function take_varint(walk: Walk): integer
   end
 end
 
---- ldump.c's `dumpVarint`: seven bits a byte, the most significant first, each byte but the last flagged.
+--- Encodes `value` as ldump.c's `dumpVarint`: seven bits per byte, most significant first, with every byte except the
+--- last flagged.
 local function varint_of(value: integer): string
   local bytes: mut {string} = { string.char(value & 0x7f) }
   value = value >> 7
@@ -287,12 +289,13 @@ local function varint_of(value: integer): string
   return table.concat(bytes)
 end
 
---- Skips the padding ldump.c's `dumpAlign` wrote before a vector of `size`-byte items, by where the input is.
+--- Skips the padding ldump.c's `dumpAlign` wrote before a vector of `size`-byte items, based on the current input
+--- position.
 local function skip_padding(walk: Walk, size: integer)
   walk.at = walk.at + (size - (walk.at - 1) % size) % size
 end
 
---- Writes the padding `dumpAlign` writes before a vector of `size`-byte items, by where the output is.
+--- Writes the padding `dumpAlign` writes before a vector of `size`-byte items, based on the current output position.
 local function pad(walk: Walk, size: integer)
   put(walk, string.rep("\0", (size - walk.emitted % size) % size))
 end
@@ -308,7 +311,7 @@ local function take_string(walk: Walk): string
   return walk.dumped:sub(started, walk.at - 1)
 end
 
---- The constants of a function, as they stand.
+--- Reads and returns a function's constants unchanged.
 local function take_constants(walk: Walk): string
   local started = walk.at
   for _ = 1, take_varint(walk) do
@@ -328,15 +331,16 @@ local function take_constants(walk: Walk): string
   return walk.dumped:sub(started, walk.at - 1)
 end
 
---- `plain`, a chunk [`LuaTail.stripped`] wrote, numbered by instruction (see
+--- Returns `plain` (a chunk written by [`LuaTail.stripped`]) with its instructions numbered (see
 --- [`LuaTail.numbered`]).
 local function numbered_lines(plain: string, name: string): string?, string
   local walk: Walk = { dumped = plain, name = name, at = 1, emitted = 0, parts = {} }
   local counted = 0
-  -- Each function names the module as its source, where a stripped chunk names none, so the hook counts its lines
-  -- as the module's, as it counts a chunk compiled from the text. ldump.c writes a string once and then by its index
-  -- among the strings written so far (`dumpString`), so the name, written where the first function that names it
-  -- ends, takes the index after the strings the chunk wrote before it, and every later index moves one up.
+  -- Each function sets the module as its source name, which a stripped chunk omits. The hook then counts its lines as
+  -- the module's, the same as for a chunk compiled from text. ldump.c writes each string once and later refers to it
+  -- by its index among the strings written so far (`dumpString`). The module name is written at the end of the first
+  -- function that names it, so it takes the index after the strings written before it and shifts every later index up
+  -- by one.
   local saved = 0
   local named_at = 0 -- none yet
   local function copy_string()
@@ -431,7 +435,7 @@ function LuaTail.numbered(bytecode: string, name: string): string?, string
   if plain == nil then return nil, why end
   local numbered, trouble = numbered_lines(plain, name)
   if numbered == nil then return nil, trouble end
-  -- Read back, or the writing above is not a chunk Lua loads.
+  -- Load `numbered` back to verify that Lua accepts the rewritten chunk.
   local again, again_trouble = Compiled.load_binary(numbered, "=" .. name, {})
   if again == nil then return nil, name .. ": " .. tostring(again_trouble) end
   -- Without its lines it is the stripped chunk, and Lua reads the line of each instruction as its ordinal.
@@ -455,8 +459,8 @@ function LuaTail.numbered(bytecode: string, name: string): string?, string
   return numbered, ""
 end
 
---- The source line of each instruction of `bytecode` ([`LuaTail.instruction_lines`]) and the line each function it
---- defines is defined on ([`LuaTail.defined_lines`]).
+--- Returns the source line of each instruction in `bytecode` ([`LuaTail.instruction_lines`]) and the definition line
+--- of each function it defines ([`LuaTail.defined_lines`]).
 local function lines_of(bytecode: string, name: string): {integer}?, {integer:integer}, string
   local walk: Walk = { dumped = bytecode, name = name, at = 1, emitted = 0, parts = {} }
   local placed: mut {integer:integer} = {}
@@ -480,7 +484,8 @@ local function lines_of(bytecode: string, name: string): {integer}?, {integer:in
     end
     take_string(walk)
     local steps = take(walk, take_varint(walk))
-    -- A stripped or numbered function holds none; one holds them all or none.
+    -- A stripped or numbered function has no line entries. Every function has either a line for each instruction or
+    -- none.
     if #steps == 0 and count > 0 then lineless = true end
     if #steps ~= count and #steps ~= 0 then error(said(walk, "no line for each instruction"), 0) end
     local absolute: mut {integer:integer} = {}
@@ -524,7 +529,7 @@ local function lines_of(bytecode: string, name: string): {integer}?, {integer:in
   end)
   if not ok then return nil, {}, tostring(trouble) end
   if lineless then return nil, defines, said(walk, "no line information") end
-  -- Placed out of order, since a function's lines follow those of the functions it defines.
+  -- Entries in `placed` are out of order because a function's lines follow those of the functions it defines.
   local lines: mut {integer} = {}
   for ordinal = 1, counted do
     lines[#lines + 1] = assert(placed[ordinal], "every instruction is placed")

@@ -1,7 +1,7 @@
---- The plans of a derived tree: every module it holds ([`plans.collect`]), in an order where nothing is compiled before what
---- it imports ([`plans.ordered`]), with the key each is compiled and cached under ([`plans.dependency_keys`]), and the
---- refusals that hold before any module is compiled. The importer owns cache lookup, persistence and diagnostic
---- presentation around these operations; [`internal.build.pipeline`] makes the Lua.
+--- Build plans for a derived tree: every module in the tree ([`plans.collect`]), ordered so no module is compiled
+--- before its imports ([`plans.ordered`]), the key each is compiled and cached under ([`plans.dependency_keys`]), and
+--- the refusals that apply before any module is compiled. The importer owns cache lookup, persistence and diagnostic
+--- presentation around these operations. [`internal.build.pipeline`] generates the Lua.
 
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
@@ -33,22 +33,22 @@ local record plans
     file: string
     message: string
   end
-  --- What compiling one module makes.
+  --- The output of compiling one module.
   record Generated
     lua: string
     bytecode: string
-    --- The record-field uses the checker's types resolved.
+    --- Record-field uses resolved by the checker's types.
     references: {SyntaxReceivers.Reference}
-    --- A refusal, its contracts' or its stub's, kept for this unjudged run alone.
+    --- True if the module has a contract or stub refusal, kept only for this unjudged run.
     refused: boolean
-    --- How many reads of a narrowed place and how many typed parameters its Lua checks ([`lang.compile_grammar.emit`]):
-    --- what a checked compile wrote, 0 for an unchecked one.
+    --- Counts of narrowed-place reads and typed parameter checks emitted in the Lua ([`lang.compile_grammar.emit`]).
+    --- Set by a checked compile, or 0 for an unchecked compile.
     fact_wraps: integer
     parameter_checks: integer
     --- The markers of the module that hold more than their line has ([`lang.ceilings`]).
     stale: {Markers.Spot}
   end
-  --- A module's key and the graph digest less its own file and compiler.
+  --- A module's key and its graph digest excluding its own file and compiler.
   record Keys
     key: string
     graph: string
@@ -58,13 +58,13 @@ end
 local type Keys = plans.Keys
 local text = bind.text
 
---- The number `digits` spell, 0 for none.
+--- Returns the integer parsed from `digits`, or 0 if `digits` is nil or not an integer.
 local function whole(digits: string?): integer
   return math.tointeger(tonumber(digits)) or 0
 end
 
---- What `test_inputs` holds, by source hash: each [`Test.policy`]
---- declaration, as the [`Test.Needs`] it stands for.
+--- Returns the contents of `test_inputs` keyed by source hash, mapping each [`Test.policy`] declaration to the
+--- [`Test.Needs`] it represents. Returns nil and an error message if reading `db` fails.
 local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?, string
   local rows, trouble = db:rows(
     "SELECT source_hash, field, value FROM test_inputs ORDER BY source_hash, ordinal")
@@ -129,7 +129,8 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
   return declared, ""
 end
 
---- Every name a table keyed by source hash lists, in order, by hash.
+--- Returns every name in `table_name`, grouped by source hash in order, or nil and an error message if the query
+--- fails.
 local function names_by_hash(db: Database,
                              table_name: string): {string:mut {string}}?, string
   local rows, trouble = db:rows(
@@ -150,11 +151,10 @@ end
 
 local type Dependency = CompileReads.Source
 
---- The names the standard-library module `name` requires, from the
---- `decl_imports` rows of the binary's own database, where
---- [`Store.source`] reads it. Nil and why when that database has no row
---- of it: every database the program runs on carries each module's, a
---- sealed one too (internal/build/test_key.tl's `base_fill` and `closure_fill`, [`Store.seal`]).
+--- Returns the module names that the standard-library module `name` requires, read from the `decl_imports` rows of
+--- the binary's own database (where [`Store.source`] reads `name`). Returns nil and an error message if that database
+--- has no row for `name`. Every database the program runs on carries each module's rows, including a sealed database
+--- (internal/build/test_key.tl's `base_fill` and `closure_fill`, [`Store.seal`]).
 local function embedded_edges(name: string): mut {string}?, string
   local databases = Store.databases()
   local own = databases[#databases]
@@ -184,9 +184,9 @@ local function embedded_edges(name: string): mut {string}?, string
   return out, ""
 end
 
---- What each Teal source of `db` that is not a declaration reads of the modules it requires, by its hash: from `shapes`,
---- where it is kept, or made from its text and kept there. Nil where the database will not say; each module is then read
---- whole.
+--- Returns what each non-declaration Teal source in `db` reads from the modules it requires, keyed by source hash.
+--- Reads cached entries from `shapes`, or computes them from the source text and stores them in `shapes`. Returns nil
+--- if the database cannot be read; each module is then read whole.
 local function reads_of(db: Database): {string: string}?
   local kept, _ = db:rows("SELECT source_hash, reads FROM shapes")
   local rows, _ = db:rows("SELECT DISTINCT source_hash, kind, file FROM inputs WHERE kind <> 'vendor'")
@@ -212,10 +212,11 @@ local function reads_of(db: Database): {string: string}?
   return out
 end
 
---- What a key of the tree is a function of: the sources the checker can load, each by the name a `require` writes, the
---- tree's and then the program's embedded standard library. An embedded module is keyed by what the checker reads of it, a
---- stub or a source, and by which: a project compiled against one is never taken for one compiled against the other. The
---- function returned gives nil and "" for a name nothing has, and nil and why for one that cannot be read.
+--- Returns a resolver for the sources the checker can load, keyed by `require` name: first the tree's sources in
+--- `db`, then the program's embedded standard library. An embedded module is keyed by what the checker reads (a stub
+--- or a source) and by which kind it is. A project compiled against a stub is never treated as compiled against a
+--- source. The returned function returns nil and "" if no module has that name, and nil and an error message if the
+--- module cannot be read.
 local function dependencies_of(db: Database): CompileReads.Resolve?, string
   local requires, requires_trouble = names_by_hash(db, "requires")
   if requires == nil then
@@ -255,8 +256,8 @@ local function dependencies_of(db: Database): CompileReads.Resolve?, string
     if not LibraryNames.has(name) then return nil, "" end
     local served = standard_text.of(name)
     if served == nil then
-      -- A name of cosmic's that the binary has no module of is unknown, as one of the tree's is: the checker refuses
-      -- the `require` at its place (require_unknown), where a trouble here would stop the build with no place.
+      -- A cosmic module name that the binary does not hold is unknown, like an unknown tree module. The checker
+      -- refuses the `require` at its place (require_unknown), while an error here would stop the build with no place.
       local held, held_trouble = Store.holds(name)
       if held == nil then return nil, tostring(held_trouble) end
       if not held then return nil, "" end
@@ -277,9 +278,10 @@ local function dependencies_of(db: Database): CompileReads.Resolve?, string
   end, ""
 end
 
---- What gives the graph key ([`internal.build.module`]'s `graph_key`) of the module of a name: a digest of its line, of
---- which names it requires have a module, and of the graph key of each. So it moves with the name, the kind and the source of any
---- module it reaches and with any edge between two of them; it names no file. Nil and why where a module cannot be read.
+--- Returns a function that computes the graph key ([`internal.build.module`]'s `graph_key`) for a module name. The
+--- key is a digest of the module's line, which required names resolve to a module, and each required module's graph
+--- key. So it changes with the name, kind, and source of any reachable module and with any edge between them; it
+--- includes no file. The returned function returns nil and an error message if a module cannot be read.
 local function graph_keys(resolve: CompileReads.Resolve): function(name: string): string?, string
   local nodes: mut {string: GraphDigest.Node} = {}
   local function node_at(name: string): GraphDigest.Node?, string
@@ -318,14 +320,15 @@ local function graph_keys(resolve: CompileReads.Resolve): function(name: string)
   end
 end
 
---- What makes the compile's key of each module of `known`: a digest of its own source, of what it reads of each module it
---- requires ([`internal.build.compile_reads`]), of its file and of the compiler `tool`. A compile reads of a module it
---- requires only what the names it writes lead to, so an edit to another of its functions, or to a body, compiles that
---- module again and not every module above it. Of modules that require one another it reads the whole of each. A test's
---- verdict runs the bodies, so the graph key stays by the sources.
+--- Returns a function that computes the compile key for each module in `known`. The key is a digest of the module's
+--- own source, what it reads from each module it requires ([`internal.build.compile_reads`]), its file, and the
+--- compiler `tool`. A compile reads from a required module only what the names written in the requiring module lead
+--- to. Because of that, an edit to another function or to a body recompiles that required module and not every module
+--- above it. For modules that require one another, a compile reads the whole of each module. A test's verdict runs
+--- the bodies, so the graph key stays based on the sources.
 ---
---- A module's own compile is keyed by where it stands ([`standing_in`]) as well as its import path. Only this key holds that: a
---- dependency's decides nothing of this compile.
+--- A module's own compile is keyed by where it stands ([`standing_in`]) as well as its import path. Only the module's
+--- own key includes that standing. Where a dependency stands does not affect this compile.
 local function compile_keys(resolve: CompileReads.Resolve, tool: string): function(name: string, standing: string): string?, string
   local digest_of = CompileReads.over(resolve)
   return function(name: string, standing: string): string?, string
@@ -335,11 +338,15 @@ local function compile_keys(resolve: CompileReads.Resolve, tool: string): functi
   end
 end
 
---- What gives where each module of `modules`, those of the tree, stands, as its own compile reads it: its file, since `x.tl`
---- and `x/init.tl` are both `x` and lang.syntax_contracts names its exemptions by file; and whether its directory
---- is closed, which another file (the directory's `init.tl`) decides and which frees its exports of a rule
---- ([`SyntaxContracts.is_private`]); and, of a module that says it only computes, which of those it requires do, which
---- their text decides and the check of it reads ([`lang.computes`]).
+--- Returns a function that computes a tree module's standing in `modules` for its own compile. A module's standing
+--- includes:
+---
+--- - its file, because `x.tl` and `x/init.tl` share the import path `x` and lang.syntax_contracts names its
+---   exemptions by file
+--- - whether its directory is closed, which the directory's `init.tl` decides and which exempts its exports from a
+---   rule ([`SyntaxContracts.is_private`])
+--- - for a module that declares it only computes, which of its required modules also only compute, as determined by
+---   their source text and checked by [`lang.computes`]
 local function standing_in(modules: {Module}): function(m: Module): string
   local files: mut {string} = {}
   for _, m in ipairs(modules) do
@@ -362,8 +369,8 @@ local function standing_in(modules: {Module}): function(m: Module): string
   end
 end
 
---- The [`plans.Keys`] of each of `modules`, by path, under the compiler `tool`. Each source is walked once, whatever
---- requires it.
+--- Returns the [`plans.Keys`] for each module in `modules`, keyed by path, under the compiler `tool`, or nil and an
+--- error message on failure. Each source is walked once regardless of how many modules require it.
 function plans.dependency_keys(db: Database, modules: {Module},
                                tool: string): {string:Keys}?, string
   local resolve, trouble = dependencies_of(db)
@@ -380,11 +387,9 @@ function plans.dependency_keys(db: Database, modules: {Module},
   return out, ""
 end
 
---- Why a build refuses a module of `kind` that declares what
---- its tests read (`inputs`, [`Test.policy`]), or nil when it does not:
---- a declaration holds for the tests of its own module, and a module
---- that is no test's has none. What a module it requires reads, the
---- test declares.
+--- Returns a problem if a module of `kind` is not allowed to declare what its tests read (`inputs`, [`Test.policy`]),
+--- or nil if it is allowed. A declaration applies only to the tests of its own module, and a non-test module has no
+--- tests. Each test module declares what the modules it requires read.
 function plans.policy_refusal(kind: string,
                               inputs: PolicyRules.Declared?): SourceParse.Problem?
   if inputs == nil or kind == "test" or kind == "example" then
@@ -401,13 +406,13 @@ local record Keyed
   row: Sqlite.Row
 end
 
---- Every module the derived tree holds ([`internal.build.importer.derive`]), with what
---- its parse found.
+--- Returns every module in the derived tree ([`internal.build.importer.derive`]) along with its parse results, or nil
+--- and an error message if reading `db` fails.
 function plans.collect(db: Database): {Module}?, string
   local rows, trouble = db:rows(
     "SELECT i.path, i.file, i.kind, i.origin, i.source, i.source_hash, " ..
       "p.has_return, s.source_hash IS NOT NULL, " ..
-      -- Only cosmic's own build reads a stub, of a standard-library module.
+      -- Only cosmic's own build reads a standard-library module's stub.
       "CASE WHEN " .. LibraryNames.where("i.path") .. " THEN s.text ELSE '' END, coalesce(s.pruned, 0) " ..
       "FROM inputs i JOIN parsed p ON p.source_hash = i.source_hash " ..
       "LEFT JOIN stubs s ON s.source_hash = i.source_hash " ..
@@ -470,8 +475,8 @@ function plans.collect(db: Database): {Module}?, string
   return out, ""
 end
 
---- The modules in an order where nothing is compiled before what it
---- imports. A cycle is reported rather than looped on.
+--- Returns `modules` ordered so that no module is compiled before a module it imports. Returns nil and an error
+--- message if the imports form a cycle.
 function plans.ordered(modules: {Module}): {Module}?, string
   local by_path: mut {string:Module} = {}
   for _, m in ipairs(modules) do
@@ -512,41 +517,36 @@ function plans.ordered(modules: {Module}): {Module}?, string
   return out, ""
 end
 
---- Whether `m`'s own source both defines tests of its own and returns
---- its own value at the top level. LuaTail.with_test_tail appends a generated
---- `return` after the module's compiled Lua, and Lua allows only one
---- `return` as a block's last statement, so the two together are always
---- a parse error. Both facts come from `collect`'s one parse of
---- `m.source`; this reads what `m` carries and parses nothing.
+--- Returns true if `m`'s source both defines tests and has a top-level `return`. LuaTail.with_test_tail appends a
+--- generated `return` after the module's compiled Lua, and Lua allows only one `return` as a block's last statement,
+--- so the two together are always a parse error. Both facts come from `collect`'s parse of `m.source`; this function
+--- reads `m` without re-parsing.
 local function collides_with_test_tail(m: Module): boolean
   return #m.tests > 0 and m.has_top_level_return == true
 end
 
---- Whether an example module found `Example.<name>` functions but has
---- no top-level `return` to hand any of them back: unlike a test
---- module, an example module gets no generated tail, since its own
---- `return Example` is what the runner and `cosmic docs` both need
---- reachable from outside the file.
---- Caught here, at compile time, rather than left to fail the moment
---- the runner indexes a table that `require` handed back as `true`.
+--- Returns true if an example module defines `Example.<name>` functions but has no top-level `return`. Unlike a test
+--- module, an example module gets no generated tail, because the runner and `cosmic docs` both need its own
+--- `return Example` reachable from outside the file. Checking this at compile time avoids failing later when the
+--- runner indexes the `true` that `require` returns.
 local function missing_example_return(m: Module): boolean
   return #m.tests > 0 and m.has_top_level_return ~= true
 end
 
---- Why a cosmic build refuses a global declared at `at` (`file:line:column`).
+--- Returns the refusal message for a global declared at `at` (`file:line:column`).
 function plans.global_refusal(at: string): string
   return at .. ": a global is not allowed in a cosmic build: it reaches other modules without " ..
     "`require`, which is all a build's cache and its order see; put the value " ..
     "in a module and `require` it"
 end
 
---- Why the build may not go on: the globals declared by any source the tree holds but tl's own, one refusal each at
---- the declaration, in file order. A module's compile key holds its kind, its source, what it names of what it
---- requires and the compiler, and a global reaches other modules by none of those: a cached compile could stand after the
---- global's type changed, and what a build accepts would depend on the order modules are checked in. The
---- declarations are the rows a parse kept (internal.build.globals) for every source, a `.d.tl` and a compile that stands in a
---- cache included, so the refusal is made before any module is compiled, and does not depend on that order. A
---- caller may refuse the modules that declare them and not the tree, each refusal naming its file.
+--- Returns a refusal for each global declared in any source in the tree except tl's own, in file order, or nil and an
+--- error message if the query fails. A module's compile key holds its kind, its source, what it names of what it
+--- requires, and the compiler. A global reaches other modules through none of those: a cached compile could stand
+--- after the global's type changed, and what a build accepts would depend on module check order. The declarations
+--- come from the parsed rows (internal.build.globals) for every source, including `.d.tl` files and cached compiles,
+--- so refusals are made before any module is compiled and do not depend on compile order. Each refusal names its
+--- file; a caller may refuse only the modules that declare globals rather than the whole tree.
 function plans.global_refusals(db: Database): {plans.GlobalRefusal}?, string
   local rows, trouble = db:rows(
     "SELECT i.file, g.line, g.column FROM inputs i JOIN globals g " ..
@@ -563,11 +563,10 @@ function plans.global_refusals(db: Database): {plans.GlobalRefusal}?, string
   return out, ""
 end
 
---- The record-field uses and the stale markers one compile found, kept
---- under its key beside the compile itself, replacing whatever an earlier
---- compile under the same key left. The key does not hold this code nor
---- [`internal.build.shared_compiles`]'s `packed`: a change to what either
---- keeps needs a new table, or the rows made before it stand.
+--- Stores the record-field uses (`references`) and stale markers (`stale`) found by a compile under `key`, replacing
+--- any earlier rows for `key`. Returns true on success, or false and an error message if a database write fails.
+--- Neither this code nor [`internal.build.shared_compiles`]'s `packed` is part of `key`: changing what either stores
+--- requires a new table, or earlier rows remain.
 function plans.keep_found(db: Database, key: string, references: {SyntaxReceivers.Reference},
                           stale: {Markers.Spot}): boolean, string
   for _, statement in ipairs({ "DELETE FROM typed_refs WHERE key = ?1", "DELETE FROM stale_marks WHERE key = ?1" }) do
@@ -598,8 +597,8 @@ function plans.keep_found(db: Database, key: string, references: {SyntaxReceiver
   return true, ""
 end
 
---- A discovered test or example that cannot hand its functions back.
---- Checked before cache lookup, so a former cached compile cannot hide it.
+--- Returns an error message if `m` is a test or example module that cannot expose its functions, or nil otherwise.
+--- Checked before cache lookup so a cached compile cannot hide the error.
 function plans.refusal(m: Module): string?
   if m.kind == "test" and collides_with_test_tail(m) then
     return m.file .. ": a test file may not both " ..

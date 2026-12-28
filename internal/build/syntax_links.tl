@@ -1,11 +1,10 @@
---- The link checks of `cosmic fix` on the new syntax tree: [`internal.build.links`]' `check` and `rewrite` of a file, with its
---- comments and what it declares read from the tree [`lang.parser`] builds ([`internal.build.syntax_link_text`]) in place of the
---- fork's. The checks themselves are [`internal.build.links`]', which takes the way a file is read as a [`Links.Reader`]; this is
---- the other reader and the entries that use it. A file of another kind (Markdown, C, Zig) is read as it always is
---- ([`internal.build.link_files`]).
+--- Link checks for `cosmic fix` using [`lang.parser`]. This module provides a [`Links.Reader`] that reads a Teal
+--- file's comments and declarations from its syntax tree ([`internal.build.syntax_link_text`]), along with the
+--- `check` and `rewrite` entry points that pass this reader to [`internal.build.links`]. Other file kinds (Markdown,
+--- C, Zig) are read through [`internal.build.link_files`].
 ---
---- A Teal file that does not parse is left as it is, as the fork's: it declares nothing, and a rewrite changes none of
---- it. Its comments are still checked, since they are lexed whatever the file holds.
+--- A Teal file that does not parse declares nothing and is not rewritten. Its comments are still checked, because
+--- they are lexed whatever the file holds.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local LinkText = require("internal.cosmic.link_text")
@@ -17,9 +16,9 @@ local link_files = require("internal.build.link_files")
 local link_resolve = require("internal.build.link_resolve")
 
 local record SyntaxLinks
-  --- What [`facts`] reads of a Teal source, as data: its comment blocks, what each line of a block sees declared
-  --- (`lines`, a line to its [`LinkText.Declared`], which lines may share), what it declares at its top level and
-  --- nowhere else, and what every comment sees (`everywhere`, which each line's names inherit).
+  --- The data [`facts`] extracts from a Teal source. `blocks` holds its comment blocks, `lines` maps each block line
+  --- to its visible [`LinkText.Declared`] (which lines may share), `module_level` holds names declared only at the
+  --- top level, and `everywhere` holds names visible to every comment (which each line's names inherit).
   record Settled
     blocks: {LinkText.Block}
     lines: {integer: LinkText.Declared}
@@ -27,21 +26,23 @@ local record SyntaxLinks
     everywhere: {string: boolean}
   end
 
-  --- The facts of the Teal source `chunk` is the tree of, whose names `scoped` resolved ([`Node.scope`]), for `check`
-  --- and `rewrite`.
+  --- Returns the facts of the Teal `source` for `check` and `rewrite`, given its tree `chunk` and resolved names
+  --- `scoped` ([`Node.scope`]).
   facts: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, source: string): Links.Facts
 
-  --- What [`facts`] reads of `chunk`, as data, which a memo can keep ([`internal.build.fix.read_memo`]).
+  --- Returns the data [`facts`] extracts from `chunk` in a form that a memo can store
+  --- ([`internal.build.fix.read_memo`]).
   settled: function(chunk: Ast.Chunk, scoped: Scopes.Scoped): Settled
 
-  --- The facts of `source` from what [`settled`] read of it.
+  --- Returns the facts of `source` from what [`settled`] read.
   facts_of: function(settled: Settled, source: string): Links.Facts
 
-  --- What is wrong with the links of `source`: [`Links.check`], reading Teal off the new tree.
+  --- Returns the link errors in `source` using [`Links.check`], reading Teal files from their syntax trees.
   check: function(resolver: link_resolve.Resolver, file: string, absolute: string, kind: string, source: string,
                   facts?: Links.Facts): {string}
 
-  --- `source` with its plain code spans linked: [`Links.rewrite`], reading Teal off the new tree.
+  --- Rewrites plain code spans in `source` into links using [`Links.rewrite`], reading Teal files from their syntax
+  --- trees.
   rewrite: function(resolver: link_resolve.Resolver, file: string, absolute: string, kind: string, source: string,
                     facts?: Links.Facts): Links.Rewritten
 end
@@ -73,9 +74,10 @@ local reader: Links.Reader = {
 function SyntaxLinks.settled(chunk: Ast.Chunk, scoped: Scopes.Scoped): SyntaxLinks.Settled
   local found = SyntaxLinkText.declarations(chunk, scoped)
   local blocks = LinkText.blocks_of(SyntaxLinkText.comments_of(chunk.tokens))
-  -- What each line of a comment sees is settled now, for every line a link or a code span of a block can stand on. `found.at`
-  -- would keep the tree and its scopes until the first comment asked, and `cosmic fix` keeps the facts of every file of
-  -- the tree: internal/build/links_memory_test.tl holds a file's facts to a budget the tree is far over.
+  -- Resolves what each comment line sees now, for every line in a block where a link or code span can appear.
+  -- `found.at` would retain the tree and its scopes until the first comment asked, and `cosmic fix` keeps the facts
+  -- of every file in the tree. internal/build/links_memory_test.tl holds a file's facts to a budget that the tree far
+  -- exceeds.
   local lines: mut {integer: LinkText.Declared} = {}
   for _, block in ipairs(blocks) do
     local _, breaks = block.text:gsub("\n", "")

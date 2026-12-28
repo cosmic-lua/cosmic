@@ -1,51 +1,57 @@
---- `cosmic fix`: check a tree's Teal, C, YAML, Markdown and Zig, and write back what it can set right.
+--- `cosmic fix`: check a tree's Teal, C, YAML, Markdown and Zig files, and write back what can be fixed
+--- automatically.
 ---
---- It reads each Teal file with the checker's parser ([`lang.syntax_node`]), as written, and holds it to what the
---- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
---- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
---- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
---- fixed point) is never written, and is told with its reason. A file whose every syntax error has a fix that is a
---- respelling ([`Parser.Repair`]) is written with those fixes.
+--- It reads each Teal file as written with the checker's parser ([`lang.syntax_node`]) and checks three things:
+--- - the file parses
+--- - its links resolve ([`internal.build.syntax_links`])
+--- - no function duplicates one in the standard library ([`internal.build.fix.near`], read from its doc comments by
+---   [`internal.build.syntax_analyzer`])
 ---
---- The verb takes paths to narrow it, defaults to the whole tree in the working directory, and writes what it fixes,
---- which is the layout of Teal, the links it makes of plain code spans, the layout of C and of YAML in flow style.
---- `cosmic check` writes nothing and reports what it would have changed, which is what a gate runs; it fails on a Teal file
---- that is not laid out and on one the formatter refuses.
+--- It formats Teal files with [`internal.build.fix.format`]. If the formatter refuses a file (because of a syntax
+--- error, a layout that does not match the file, or a layout that is not a fixed point), `cosmic fix` leaves the file
+--- untouched and reports the reason. If every syntax error in a file has a respelling fix ([`Parser.Repair`]),
+--- `cosmic fix` writes those fixes.
 ---
---- A second run changes nothing the first did not. CI's format-check step runs `cosmic check .` over the whole
---- tree.
+--- You can pass paths to narrow the run; by default it checks the whole tree in the working directory. It writes back
+--- formatted Teal, links rewritten from plain code spans, formatted C, and formatted flow-style YAML. `cosmic check`
+--- writes nothing and reports what `cosmic fix` would change, which is what a gate runs. It fails on any Teal file
+--- that is not formatted or that the formatter refuses.
 ---
---- A run over the whole of cosmic's own tree (or `--changed`) also checks `internal/ci/`, the CI driver, on the pinned release it
---- runs on, from a copy staged as CI runs it, beside its own checks ([`internal.build.fix.pinned_ci`]).
+--- A second run changes nothing the first did not. CI's format-check step runs `cosmic check .` over the whole tree.
 ---
---- It also lays out YAML in flow style ([`internal.build.flow`]): a file it is named, and, in cosmic's own tree, the files under
---- `.github/` (the workflows and actions) when a directory covering them is named. A file in block style is refused when
---- named and passed over otherwise. A file that cannot be read ends the run.
+--- A run over all of cosmic's own tree (or with `--changed`) also checks `internal/ci/`, the CI driver, on the pinned
+--- release it runs on, from a copy staged as CI runs it, in addition to its own checks
+--- ([`internal.build.fix.pinned_ci`]).
 ---
---- In cosmic's own tree it also covers the tree's C. Every C file is written back in the layout `internal.build.c` holds. Every
---- `.c` file is then compiled to its syntax tree and held to the rules `internal.build.c` holds; a finding refuses the file and is
---- fixed by hand. A header is held to the rules through the files that include it.
+--- It also formats flow-style YAML ([`internal.build.flow`]): any explicitly named YAML file and, in cosmic's own
+--- tree, the workflows and actions under `.github/` when a named directory covers them. A block-style YAML file is
+--- refused if named directly and skipped otherwise. An unreadable file ends the run.
 ---
---- When it covers every Teal source of cosmic's own tree (`cosmic check .`, as CI runs it), it also builds the
---- tree's projection with the checker and holds it to the checks only the whole tree can settle
---- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
---- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
---- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and tells the
---- markers of a file that may hold none ([`internal.build.marked_files`]).
+--- In cosmic's own tree, it also checks C files. Every C file is formatted according to `internal.build.c`. Every
+--- `.c` file is then compiled to its syntax tree and checked against the rules in `internal.build.c`; a finding
+--- refuses the file and must be fixed by hand. Headers are checked through the files that include them.
 ---
---- `--changed` names the paths that changed since the whole tree passed
---- (`cosmic check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
---- tree would, making every check that spans files over all of it ([`fix.narrowed`]). Where a path named is part of what
---- checks each file alone (the C rules, the readers of Teal), it covers the whole tree, and says why. A branch's CI runs it
---- in place of the whole tree's check; main's push still runs that.
+--- When checking every Teal source in cosmic's own tree (`cosmic check .`, as CI runs it), it also builds the tree's
+--- projection with the checker. It then runs the whole-tree checks ([`internal.build.tree_checks`]) and verifies that
+--- every public example and user-guide example compiles as shown, on its own ([`internal.build.example_checks`]). If
+--- the tree does not build, the run fails because these checks need its projection. A note on the standard library
+--- also fails the run instead of remaining a note. When given specific paths in cosmic's own tree, it runs only the
+--- fast subset of these checks (taking only seconds): doc references, public and rendered docs for the named Teal
+--- files, and doc searches. It also reports any markers in a file that may hold none
+--- ([`internal.build.marked_files`]).
 ---
---- In any project it also holds the links in comments and Markdown to resolving ([`internal.build.links`]): each Teal and C file it
---- covers, and each Markdown and Zig file, whose layout it never changes. A plain code span that would link to one thing
---- is made a link ([`internal.build.links`]'s `rewrite`), and a Markdown file's definitions are rewritten to match; `cosmic check` is
---- the dry run, and fails on one it would link. A path the tree's own `.gitignore` files ignore ([`internal.build.fix.ignored`]),
---- and anything under a `node_modules/`, is not covered, and no link names it; where git cannot say (no git, no
---- repository) only `node_modules/` is.
+--- `--changed` lists the paths that changed since the whole tree passed
+--- (`cosmic check --changed $(git diff --name-only main)`). It checks only those paths, yet reports as a whole-tree
+--- run would, running every cross-file check over the whole tree ([`fix.narrowed`]). If a named path is part of what
+--- checks each file alone (the C rules, the readers of Teal), it covers the whole tree and says why. A branch's CI
+--- runs `--changed` in place of the whole-tree check; main's push still runs the whole-tree check.
+---
+--- In any project, it also checks that links in comments and Markdown resolve ([`internal.build.links`]): each Teal
+--- and C file it covers, and each Markdown and Zig file (whose layout it never changes). A plain code span that would
+--- link to one thing is turned into a link ([`internal.build.links`]'s `rewrite`), and a Markdown file's definitions
+--- are rewritten to match. `cosmic check` is the dry run and fails on any span it would link. A path ignored by the
+--- tree's own `.gitignore` files ([`internal.build.fix.ignored`]), and anything under a `node_modules/`, is not
+--- covered, and no link names it. If git cannot say (no git, no repository), only `node_modules/` is ignored.
 
 local build_paths = require("internal.build.paths")
 local check_memo = require("internal.build.check_memo")
@@ -106,11 +112,11 @@ local log = logger.log
 local plural = require("lang.plural")
 local voice = require("internal.build.fix_voice")
 
---- The notices told so far. `line` is [`ignored.of`]'s and names the root, so a repository is told once, whichever layer
---- asked, and another one (a language server holds several) is told in its turn.
+--- The notices reported so far. Each `line` comes from [`ignored.of`] and names the root, so a repository is reported
+--- once no matter which layer asked. Another repository (a language server holds several) is reported separately.
 local told_ignored: mut {string: boolean} = {}
 
---- Tells `line` unless it was told already.
+--- Prints `line` unless it was already printed.
 local function ignored_notice(line: string)
   if told_ignored[line] == true then return end
   told_ignored[line] = true
@@ -118,13 +124,13 @@ local function ignored_notice(line: string)
 end
 
 local record fix
-  --- What a run is asked, as its verb read it of the command line.
+  --- Arguments for a run, as parsed from the command line by its verb.
   record Asked
-    --- The whole line, the verb at slot 1, which a stale tool runs again once it is rebuilt.
+    --- The full command line with the verb at slot 1. A stale tool runs it again once it is rebuilt.
     argv: {string}
     --- The files and directories named, none of them empty.
     paths: {string}
-    --- Whether the files that changed since the whole tree passed are all it lays out (`--changed`).
+    --- True if only files that changed since the whole tree passed are laid out (`--changed`).
     changed: boolean
     --- The `Old=new` of `--rename`.
     rename?: string
@@ -134,18 +140,18 @@ local record fix
   check: function(asked: fix.Asked): integer
   --- Runs `cosmic fix` on what `asked` holds and returns its exit status ([`cmd/cosmic/fix.tl`] registers it).
   run: function(asked: fix.Asked): integer
-  --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
-  --- formatting ([`internal.build.lsp.session`]).
+  --- Exposes [`internal.build.fix.format`]'s `format` as [`format_text`] for callers outside `internal/build/fix/`,
+  --- such as the language server's formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
-  --- Lays out the Teal file `file`, which holds `source`, on its own. A file the formatter refuses, one that cannot be
-  --- written, a link and a static asset stay as they are.
+  --- Lays out the Teal file `file` (holding `source`) on its own. Leaves the file unchanged if the formatter refuses
+  --- it, if it cannot be written, or if it is a link or a static asset.
   format_file: function(file: string, source: string)
-  --- Whether `line`, a note of [`fix.notes`] in the tree at `root`, fails the run: a note on the standard library
-  --- does in cosmic's own tree (`own`), whatever paths the run covers, as the whole tree's check fails on it; any
-  --- other note is told and passes.
+  --- Returns true if `line`, a note from [`fix.notes`] in the tree at `root`, fails the run. In cosmic's own tree
+  --- (`own`), a note on the standard library fails the run regardless of which paths are covered, because the
+  --- whole-tree check fails on it. Any other note is reported and passes.
   note_fails: function(root: string, line: string, own: boolean): boolean
 
-  --- What [`fix.read_teal`] is given: the run's root, its Teal files, the files chosen, whether it only checks, and
+  --- Inputs to [`fix.read_teal`]: the run's root, its Teal files, the chosen files, whether the run only checks, and
   --- whether the tree is cosmic's own.
   record TealGiven
     root: string
@@ -153,16 +159,17 @@ local record fix
     picked: Chosen
     checking: boolean
     own: boolean
-    --- Whether the run failed before the Teal: then its memos drop nothing they did not use, as a run that fails keeps
-    --- what a later run may still ask.
+    --- True if the run failed before the Teal step. When true, memos do not drop unused entries, because a failing
+    --- run keeps what a later run may still ask for.
     failed: boolean
-    --- What main's checks passed ([`Landed.at`]), asked in a run over the whole of cosmic's own tree; nil asks nothing.
+    --- Returns what main's checks passed ([`Landed.at`]), called during a run over all of cosmic's own tree. When
+    --- nil, nothing is queried.
     landed?: function(): Landed?
   end
 
   --- What [`fix.read_teal`] found.
   record TealRead
-    --- Why each file that could not be read, parsed or laid out was not.
+    --- Reasons why files could not be read, parsed or laid out.
     failures: {string}
     --- The files it wrote, or would write.
     changed: {string}
@@ -171,45 +178,39 @@ local record fix
     --- The files not laid out, and what laying each out changes, as a unified diff ([`fix.layout_diff`]).
     unlaid: {string}
     unlaid_diff: {string: string}
-    --- What the links read of a file whose read the read memo does not keep; the links read the others back from the
-    --- memo, by `read_salt`, nil where it keeps none.
+    --- Link facts for files not stored in the read memo. Link checking reads the other files from the memo using
+    --- `read_salt`, which is nil if the memo holds none.
     facts: {string: links.Facts}
     read_salt?: string
     ready: mut {string: {near.Candidate}}
-    --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
+    --- Number of files parsed. Zero when every file in the tree is held by both the read memo and the layout memo.
     parsed: integer
   end
 
-  --- What the tree checks of a run over some paths of cosmic's own tree at `root` find ([`tree_checks.named`]) of the files
-  --- `named`, each to its path under `root`. Where the run `mends`, their stale markers are removed and not told: each
-  --- file written is listed in `edited`, and each that could not be in `failures`.
+  --- Returns the tree-check findings ([`tree_checks.named`]) for `named` (mapping each file to its path under `root`)
+  --- in a partial run over cosmic's own tree. If `mends` is true, stale markers are removed and not reported: each
+  --- written file is listed in `edited`, and each file that could not be written is listed in `failures`.
   named_checks: function(root: string, standing: tree.Standing, named: {string: string}, mends: boolean,
     fresh: boolean, edited: mut {string}, failures: mut {string}): {string}
 
-  --- Reads and lays out the Teal files of a run, writing each not laid out unless it only checks. A run over the whole
-  --- tree keeps what it read off each file laid out as it stands in the read memo, so the next parses only the files
-  --- whose text moved and those that do not parse.
+  --- Reads and lays out the Teal files of a run, writing each file that changes unless checking only. A whole-tree
+  --- run stores what it read from each already-laid-out file in the read memo, so the next run parses only files
+  --- whose text changed and files that fail to parse.
   read_teal: function(given: TealGiven): TealRead
-  --- The files one invocation covers, and the named paths it will not
-  --- take: one that is not there, and one that is not a source the verb
-  --- handles. A refused path is carried here rather than ending the verb,
-  --- so it is reported and counted like any other refused file and the
-  --- run still ends in the verb's summary.
-  --- What `links` found: each link that does not resolve, notes on
-  --- what it could not check, each plain span that would be linked
-  --- ([`internal.build.links`]'s `rewrite`), and each file it linked spans in.
-  --- Where [`fix.links`] keeps each file's verdict, so that a check of a file whose text has not changed, and whose
-  --- links are given the same answers, resolves none of them ([`link_resolve.answer`]): how a verdict is looked up and
-  --- kept in the memo ([`internal.build.check_memo`], kind `links`), and the salt of its keys.
+  --- Storage for per-file verdicts from [`fix.links`]. When a file's text has not changed and its links get the same
+  --- answers, checking resolves none of them ([`link_resolve.answer`]). Holds the lookup and store functions for the
+  --- memo ([`internal.build.check_memo`], kind `links`) and the salt for its keys.
   record LinkMemo
     get: function(key: string): string?
     put: function(key: string, value: string)
     salt: string
   end
 
-  --- The verdicts kept in the check memo `db`, by keys of `salt`.
+  --- Returns a [`LinkMemo`] backed by the check memo `db`, using `salt` for its keys.
   link_memo_in: function(db: Sqlite.Handle, salt: string): LinkMemo
 
+  --- What [`fix.links`] found: each link that does not resolve, notes on what it could not check, each plain span
+  --- that would be linked ([`internal.build.links`]'s `rewrite`), and each file it linked spans in.
   record Linked
     broken: {string}
     notes: {string}
@@ -219,9 +220,13 @@ local record fix
     rewritten: {string}
   end
 
-  --- How laying out a Teal file ended ([`fix.lay_out_source`]): `laid` it was laid out already, `unlaid` it is not and a
-  --- check wrote nothing, `written` it is now, `refused` the formatter or the parse of its layout refused it and nothing
-  --- was written, `unwritten` it could not be written ([`internal.build.fix.put`]).
+  --- Outcome of laying out a Teal file ([`fix.lay_out_source`]):
+  ---
+  --- - `laid`: already laid out.
+  --- - `unlaid`: not laid out, and a check wrote nothing.
+  --- - `written`: laid out and written.
+  --- - `refused`: refused by the formatter or by parsing its layout; nothing was written.
+  --- - `unwritten`: could not be written ([`internal.build.fix.put`]).
   enum LaidState
     "laid"
     "unlaid"
@@ -230,30 +235,34 @@ local record fix
     "unwritten"
   end
 
-  --- What laying out a Teal file left of it.
+  --- Result of laying out a Teal file.
   record Laid
     state: LaidState
     --- What the file holds now, and its parse.
     text: string
     chunk: Ast.Chunk
-    --- For the states that wrote nothing and are no layout (all but `laid`, `unlaid` and `written`), why.
+    --- Reason for failure in states that wrote nothing and produced no layout (all except `laid`, `unlaid` and
+    --- `written`).
     why: string
     --- For `unlaid`, the layout the file would have.
     would?: string
   end
 
-  --- Where links' names are read, and how to close what that opened.
+  --- Context for resolving link names, and a function to close what it opened.
   record LinkSource
     context: link_resolve.Context
     close: function()
-    --- Why the build made to resolve a link failed, once one has: the
-    --- links then resolved against the last build, and the run fails.
+    --- Reason the build triggered to resolve a link failed, once a build fails. Links then resolve against the last
+    --- build, and the run fails.
     mut unbuilt?: string
   end
 
+  --- The files one invocation covers, and the named paths it refuses: paths that do not exist, and paths that are not
+  --- sources the verb handles. A refused path is carried here rather than ending the verb, so it is reported and
+  --- counted like any other refused file and the run still ends with the verb's summary.
   record Chosen
     files: {string}
-    --- The C files, which only cosmic's own tree has checked.
+    --- The C files, checked only in cosmic's own tree.
     c_files: {string}
     --- The YAML files in flow style, laid out by [`internal.build.flow`].
     flow_files: {string}
@@ -261,42 +270,37 @@ local record fix
     --- are never rewritten.
     checked: {string}
     refused: {string}
-    --- Whether a path the line names cannot be read: the run then could not do what was asked, and exits 5.
+    --- True if a path named on the command line cannot be read. The run then cannot do what was asked and exits 5.
     missing?: boolean
     --- The templates (`.tmpl`), which are parsed and never rewritten:
     --- a template has no layout.
     templates: {string}
-    --- Whether `files` are every Teal source of cosmic's own tree, as
-    --- `cosmic check .` covers it: only then does the run hold
-    --- the tree to [`internal.build.tree_checks`]. A run of `--changed` is whole
-    --- too ([`fix.narrowed`]).
+    --- True if `files` covers every Teal source in cosmic's own tree, as `cosmic check .` does. Only then does the
+    --- run apply [`internal.build.tree_checks`]. A `--changed` run is whole too ([`fix.narrowed`]).
     whole: boolean
-    --- The named Teal files, in `files` too, that are no input of the project at the root ([`internal.build.identity`]'s
-    --- `is_input`: under `bin/`, `vendor/`, a hidden directory, outside the root): the build never reads them, so
-    --- [`fix.chosen`] sets them apart for a check of their own, as `cosmic --standalone` makes one. In cosmic's own
-    --- tree only a file outside it is one; nil is none.
+    --- Named Teal files (also in `files`) that are not inputs of the project at the root
+    --- ([`internal.build.identity`]'s `is_input`: under `bin/`, `vendor/`, a hidden directory, or outside the root).
+    --- The build never reads them, so [`fix.chosen`] sets them apart for standalone checking, as
+    --- `cosmic --standalone` does. In cosmic's own tree, only files outside the tree are included. Nil if there are
+    --- none.
     alone?: {string}
-    --- For a run of `--changed`, everything a run over the whole tree
-    --- covers, which the checks spanning files still cover: the asserts
-    --- the build refuses and the links; nil for any other run.
+    --- For a `--changed` run, everything a whole-tree run covers. Cross-file checks (build-refused asserts and links)
+    --- still run over these files. Nil for any other run.
     every?: Chosen
-    --- For a run of `--changed`, the Teal files whose notes it reads
-    --- ([`fix.notes`]), where these are not `files`.
+    --- For a `--changed` run, the Teal files whose notes it reads ([`fix.notes`]), when they differ from `files`.
     noted?: {string}
-    --- For a run of `--changed` that lays out the whole tree after all,
-    --- why: a path named that is part of what checks each file alone.
+    --- For a `--changed` run that widens to lay out the whole tree, the reason: a named path is part of what checks
+    --- each file alone.
     widened?: string
-    --- For a run of `--changed` that lays out every C file and only the
-    --- other files named, why: a path named that is part of what checks
-    --- C files alone ([`fix.narrowed`]).
+    --- For a `--changed` run that lays out every C file and only the other named files, the reason: a named path is
+    --- part of what checks C files alone ([`fix.narrowed`]).
     c_widened?: string
   end
 end
 
---- What is never a file to fix: the build's own output, the upstream
---- sources and the records that patch them, the C core, the one shell
---- script that fetches zig, a project's static assets (and a program's own,
---- under `cmd/<name>/static/`: [`skip`]), and anything hidden.
+--- Paths never fixed: the build output, upstream sources and their patch records, the C core, the shell script that
+--- fetches zig, a project's static assets (and a program's own under `cmd/<name>/static/`: [`skip`]), and anything
+--- hidden.
 local not_source: {string:boolean} = {
   ["o"] = true,
   ["static"] = true,
@@ -306,16 +310,16 @@ local not_source: {string:boolean} = {
   ["core"] = true,
 }
 
---- The Teal file `path` as one name however it is spelled: its directory made absolute, its own name kept, so that a link
---- stays itself and is not what it points at.
+--- Returns a canonical name for the Teal file `path`: its directory is made absolute while its own filename is kept,
+--- so a link stays itself instead of resolving to what it points at.
 local function named_as(path: string): string
   local parent, _ = Fs.absolute(Fs.dirname(path))
   if parent == nil then return path end
   return parent .. "/" .. Fs.basename(path)
 end
 
---- Whether `path` lies in a checkout of cosmic: a directory above it holds `core/` and [`internal/build/importer.tl`], as cosmic's
---- own tree does.
+--- Returns true if `path` lies in a checkout of cosmic, meaning an ancestor directory holds `core/` and
+--- [`internal/build/importer.tl`].
 local function in_a_checkout(path: string): boolean
   local dir = Fs.dirname(path)
   while true do
@@ -328,18 +332,20 @@ local function in_a_checkout(path: string): boolean
   end
 end
 
---- Whether the Teal file `path`, named in a project at `root`, is to be checked alone, as it is no input of that project's
---- build: outside it, under a directory identity never takes ([`identity.is_input`]), or under a hidden one. The path is
---- judged as named ([`named_as`]): a link inside the build to a file under `bin/` is the build's, which reads it.
+--- Returns true if the Teal file `path` in a project at `root` is checked alone because it is not an input of that
+--- project's build: it lies outside `root`, under a directory [`identity.is_input`] rejects, or under a hidden
+--- directory. The path is judged as named ([`named_as`]): a link inside the build pointing to a file under `bin/`
+--- belongs to the build, which reads it.
 local function checked_alone(root: string, own: boolean, path: string): boolean
-  -- TODO: once `fix` can check a file of cosmic's own tree that is no input of it (`eval/`, which is a project of its own, and
-  -- `lang/*.d.tl`) in the project that reads it, ask the rest of this (hidden, `is_input`) of cosmic's own tree too.
+  -- TODO: once `fix` can check a file in cosmic's own tree that is not an input to it (`eval/`, which is a project of
+  -- its own, and `lang/*.d.tl`) in the project that reads it, run the rest of this check (hidden, `is_input`) on
+  -- cosmic's own tree too.
   local top, _ = Fs.absolute(root)
   if top == nil then return false end
   local relative, _ = Fs.relative(named_as(path), top)
-  -- Outside the root, which [`Fs.relative`] says by returning nil and a Failure: in cosmic's own tree too, a file there
-  -- is checked alone, not only laid out, unless it is a file of another checkout of cosmic, whose modules a check alone
-  -- cannot see.
+  -- Outside the root (which [`Fs.relative`] reports by returning nil and a Failure), a file is checked alone rather
+  -- than only laid out, even in cosmic's own tree. The exception is a file in another checkout of cosmic, whose
+  -- modules a check alone cannot see.
   if relative == nil or relative == ".." or relative:sub(1, 3) == "../" then
     return not own or not in_a_checkout(named_as(path))
   end
@@ -350,8 +356,8 @@ local function checked_alone(root: string, own: boolean, path: string): boolean
   return not identity.is_input(relative, false)
 end
 
---- The fixture of forms the grammar refuses on purpose (a project written in them is refused in the checker's words,
---- [`internal.build.project_grammar_tool_test`]): never a file to read.
+--- The fixture of forms that the grammar refuses on purpose (a project written in them is refused in the checker's
+--- words, [`internal.build.project_grammar_tool_test`]). These files are never read.
 local refused_on_purpose <const>: string = "testdata/projects/removed_forms"
 
 local function skip(entry: string): boolean
@@ -365,9 +371,9 @@ local function skip(entry: string): boolean
   return Fs.basename(entry):sub(1, 1) == "."
 end
 
---- Every file under `root` whose name ends in `extension` (`.tl` by default), as paths relative to it. Declaration files
---- are among the `.tl` ones: their links and notes are read like any other source's. Returns nil and what went wrong
---- where the tree cannot be read.
+--- Returns every file under `root` whose name ends in `extension` (`.tl` by default), as paths relative to `root`.
+--- Declaration files are included among the `.tl` files. Their links and notes are read like any other source's.
+--- Returns nil and an error message if the tree cannot be read.
 local function sources(root: string, extension?: string): {string}?, string
   local files, trouble = Fs.walk(root, { skip = skip })
   if files == nil then
@@ -382,9 +388,9 @@ local function sources(root: string, extension?: string): {string}?, string
   return out, ""
 end
 
---- Every template under `root`, as paths relative to it, but those under
---- a `testdata/` directory, which the build never makes a module of
---- ([`internal.build.derivation`]) and a test may keep broken on purpose.
+--- Returns every template under `root`, as paths relative to `root`, except those under a `testdata/` directory. The
+--- build never makes a module of templates under `testdata/` ([`internal.build.derivation`]), and a test may keep
+--- them broken on purpose.
 local function template_sources(root: string): {string}?, string
   local files, trouble = sources(root, ".tmpl")
   if files == nil then return nil, trouble end
@@ -397,16 +403,14 @@ local function template_sources(root: string): {string}?, string
   return out, ""
 end
 
---- Whether `path` is a file whose links are checked and nothing more.
+--- Returns true if `path` is a file whose links are checked and nothing more.
 local function check_only(path: string): boolean
   return String.ends_with(path, ".md") or String.ends_with(path, ".zig")
 end
 
---- Every file under `root` whose links are checked and that is not
---- laid out, as paths relative to it: each Markdown and Zig file the
---- walk for links finds ([`link_files.walk`]), and the core's Teal,
---- which a narrower run names as it names any other. The core's C is
---- checked apart.
+--- Returns every file under `root` whose links are checked and that is not laid out, as paths relative to `root`.
+--- This includes each Markdown and Zig file that [`link_files.walk`] finds, and the core's Teal files, which a
+--- narrower run names like any other file. The core's C is checked separately.
 local function checked_sources(root: string): {string}?, string
   local files, trouble = link_files.walk(root)
   if files == nil then
@@ -422,8 +426,7 @@ local function checked_sources(root: string): {string}?, string
   return out, ""
 end
 
---- Whether `files`, however each was named, hold every Teal source
---- under `root`.
+--- Returns true if `files`, however each was named, contains every Teal source under `root`.
 local function covers(root: string, files: {string}): boolean
   local all, _ = sources(root)
   if all == nil then return false end
@@ -439,17 +442,15 @@ local function covers(root: string, files: {string}): boolean
   return true
 end
 
---- Whether `file` is named as YAML.
+--- Returns true if `file` is named as YAML.
 local function is_yaml(file: string): boolean
   return String.ends_with(file, ".yml") or String.ends_with(file, ".yaml")
 end
 
---- The flow-style YAML files `dir` covers, as paths relative to it. For
---- the tree's root these are the files under its `.github/`. For that
---- `.github/` or a directory under it, they are the files under `dir`.
---- For any other directory there are none, since the walk of the tree
---- passes over a `.github/` anywhere else. A file that cannot be read
---- is a failure, not passed over.
+--- Returns the flow-style YAML files that `dir` covers, as paths relative to `dir`. For the tree's root, these are
+--- the files under its `.github/`. For that `.github/` or a directory under it, they are the files under `dir`. For
+--- any other directory, none are returned, because the tree walk skips `.github/` anywhere else. A file that cannot
+--- be read is a failure, not skipped.
 local function workflow_sources(dir: string, root: string): {string}?, string
   dir = dir:gsub("/+$", "")
   if dir == "" then dir = "/" end
@@ -497,22 +498,17 @@ local function workflow_sources(dir: string, root: string): {string}?, string
   return out, ""
 end
 
---- The files one invocation covers: whatever paths were named, or the
---- whole tree when none were.
+--- Returns the files that one invocation covers: the named `paths`, or the whole tree under `root` when no path is
+--- named.
 ---
---- One stat says what a named path is first: a path with nothing at it
---- is reported missing rather than judged on its suffix, which would
---- report `nosuchdir/` with a remark about Teal. A directory is walked
---- for its Teal sources (and, in cosmic's own tree, C and flow-style
---- YAML). A named file is taken at its word by its suffix, so one that
---- is none of those is refused here, not sent to the parser to come
---- back as a syntax error.
+--- One stat call checks what a named path is first. A path that does not exist is reported missing rather than judged
+--- by its suffix, which would report `nosuchdir/` with a remark about Teal. A directory is walked for its Teal
+--- sources (and, in cosmic's own tree, C and flow-style YAML). A named file is judged by its suffix, so a file that
+--- is none of those types is refused here instead of being sent to the parser to fail with a syntax error.
 ---
---- Only a failure to walk a directory fails outright. Any other path
---- the verb will not take is one refusal among those named. `root` is the
---- tree to cover when no path was named. `paths` are the paths named on
---- the command line. `standing` is what `root` is to the running tool
---- ([`tree.standing`]).
+--- Only a failure to walk a directory fails outright. Any other path that the verb does not accept is recorded as a
+--- refusal among the named paths. `root` is the tree to cover when no path is named. `paths` are the paths named on
+--- the command line. `standing` is what `root` is to the running tool ([`tree.standing`]).
 function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix.Chosen?, string
   local own = standing.own
   if #paths == 0 then
@@ -556,8 +552,8 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
   local alone_out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local real_root, _ = Fs.absolute(root)
-  --- Whether the real path `real` is a static directory of the project or under one: `static/`, or a program's own
-  --- `cmd/<name>/static/` ([`identity.is_static`]).
+  --- Returns true if the real path `real` is a static directory of the project or under one: `static/`, or a
+  --- program's own `cmd/<name>/static/` ([`identity.is_static`]).
   local function under_static(real: string): boolean
     if real_root == nil or real:sub(1, #real_root + 1) ~= real_root .. "/" then return false end
     local relative = real:sub(#real_root + 2)
@@ -645,35 +641,39 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     templates = templates_out, refused = refused, missing = absent, whole = own and covers(root, out), alone = alone_out }, ""
 end
 
---- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
---- reading of Teal ([`lang.syntax_node`], [`internal.build.syntax_links`], [`internal.build.syntax_analyzer`]), the notes on the standard library
---- ([`internal.build.fix.near`]), the layout of YAML ([`internal.build.flow`]), of C and its rules ([`internal.build.c`]), and what
---- says the summary and tells cosmic's own tree ([`internal.build.tree`]), whose files a run over the whole of it covers. A
---- change to one can change what a run says of a file that did not change, so a run of `--changed` naming one covers the
---- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
---- them: such a run makes those checks over the whole tree anyway.
+--- Modules whose code checks each file alone, together with every module they require short of `file_check_runners`.
+--- This covers reading Teal ([`lang.syntax_node`], [`internal.build.syntax_links`],
+--- [`internal.build.syntax_analyzer`]), notes on the standard library ([`internal.build.fix.near`]), YAML layout
+--- ([`internal.build.flow`]), C layout and rules ([`internal.build.c`]), and what prints the summary and identifies
+--- cosmic's own tree ([`internal.build.tree`]), whose files a full run covers. A change to one of these modules can
+--- change what a run reports for an unchanged file, so a `--changed` run naming one covers the whole tree
+--- ([`fix.narrowed`]). Modules that check the tree as a whole (the build, the tree checks, and the links) are not
+--- listed here. A `--changed` run already performs those checks over the whole tree.
 local file_checks: {string} = { "lang.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer", "internal.build.flow", "internal.build.c",
   "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree",
   "internal.build.fix_voice", "cosmic.template" }
 
---- `file_checks` but the C rules ([`internal.build.c`]): what a module must be reached from, beside them, to check a file
---- other than a C file. A change to one only the C rules reach holds every C file to them and lays out no other
---- file that did not change ([`fix.narrowed`]).
+--- `file_checks` except the C rules ([`internal.build.c`]). A module must be reached from one of these to affect
+--- checks on files other than C files. A change to a module reached only from the C rules checks every C file against
+--- those rules and does not lay out any other unchanged file ([`fix.narrowed`]).
 local other_checks: mut {string} = {}
 for _, module in ipairs(file_checks) do
   if module ~= "internal.build.c" then other_checks[#other_checks + 1] = module end
 end
 
---- What the closure of `file_checks` stops at: a module that only runs a program for a check. [`cosmic.child`] runs
---- clang, zig and the bootstrap for [`internal.build.c`] and [`internal/build/zig.tl`], whose binaries bin/ and internal/ci/cosmic-driver.pin pin;
---- through it the closure took the sandbox, the network and the tailnet, so a change to any of them laid out the
---- whole tree. Only the C rules read what it runs, and a run of `--changed` holds every C file to them only where one
---- changed; a change to it that moves what clang says is caught by internal/build/c's tests, by the next run holding the C
---- files, or by the weekly run over the whole tree. What a check also requires another way stays in the closure.
+--- Modules where the closure of `file_checks` stops: each only runs a program for a check. [`cosmic.child`] runs
+--- clang, zig and the bootstrap for [`internal.build.c`] and [`internal/build/zig.tl`], whose binaries are pinned in
+--- bin/ and internal/ci/cosmic-driver.pin. Including [`cosmic.child`] in the closure would pull in the sandbox, the
+--- network and the tailnet, causing a change to any of them to lay out the whole tree. Only the C rules read what
+--- [`cosmic.child`] runs, and a `--changed` run checks every C file against them only when one changes. A change to
+--- [`cosmic.child`] that alters clang's output is caught by internal/build/c's tests, by the next run that checks the
+--- C files, or by the weekly run over the whole tree. Any module that a check also requires through another path
+--- stays in the closure.
 local file_check_runners: {string} = { "cosmic.child" }
 
---- What else a run of `--changed` covers the whole tree for, by a path's first directory, and why: what the program and
---- the clang that reads each C file are built from or run on. A test there (`core/*_test.tl`) is none of these.
+--- Top-level directories that cause a `--changed` run to cover the whole tree, mapped to the reason: files that the
+--- program or the clang reading each C file is built from or runs on. Tests in these directories (`core/*_test.tl`)
+--- are excluded.
 local file_check_dirs: {string: string} = {
   ["vendor"] = "the program is built from vendor/",
   ["patch"] = "the program is built from patch/'s records",
@@ -682,10 +682,10 @@ local file_check_dirs: {string: string} = {
   ["cmd"] = "the program starts in cmd/",
 }
 
---- Of the paths `file_check_dirs` and `file_check_files` cover, what only a C file is checked against: core/'s
---- headers, which each C file reads and the program's own C compiles; the zig whose clang reads each C file, and the
---- script that fetches it; and the cosmic the C rules run clang through. Any other path of core/ or bin/ is part of
---- the program that lays out every file.
+--- Returns true if `path` (among the paths covered by `file_check_dirs` and `file_check_files`) affects only C file
+--- checks: core/'s headers (which each C file reads and the program's own C compiles), the zig whose clang reads each
+--- C file and the script that fetches it, or the cosmic that the C rules run clang through. Any other path in core/
+--- or bin/ is part of the program that lays out every file.
 local function c_check_path(path: string): boolean
   if path == "bin/zig" or path == "bin/zig.pin" or path == "internal/ci/cosmic-driver.pin" then
     return true
@@ -693,10 +693,9 @@ local function c_check_path(path: string): boolean
   return path:match("^core/[^/]+%.h$") ~= nil
 end
 
---- As `file_check_dirs`, by a file's whole path: this verb, what
---- builds and writes the program (the image [`identity.record_fingerprint`]
---- names, less the directories above), and the pin of the cosmic the C
---- rules run clang through ([`internal.build.c`] gives the compiler it to read).
+--- Like `file_check_dirs`, but keyed by a file's full path: this verb, what builds and writes the program (the image
+--- that [`identity.record_fingerprint`] names, minus the directories above), and the pin of the cosmic that the C
+--- rules run clang through ([`internal.build.c`] passes it to the compiler to read).
 local file_check_files: {string: string} = {
   ["internal/build/fix/init.tl"] = "this verb checks each file",
   ["build.zig"] = "the program is built by build.zig",
@@ -711,8 +710,8 @@ local file_check_files: {string: string} = {
   ["internal/ci/cosmic-driver.pin"] = "the C rules run clang through the cosmic it pins",
 }
 
---- `path` as a path under `root` without a leading `./` or trailing
---- `/`, "" for the root itself; nil for one outside it.
+--- Returns `path` relative to `root` without a leading `./` or trailing `/`, or "" for `root` itself. Returns nil if
+--- `path` is outside `root`.
 local function under(root: string, path: string): string?
   local out = path
   if String.starts_with(out, root .. "/") then
@@ -729,15 +728,14 @@ local function under(root: string, path: string): string?
   return out
 end
 
---- Whether `file`, a path under the root, is `named` or under it.
+--- Returns true if `file`, a path under the root, is `named` or under `named`.
 local function inside(file: string, named: string): boolean
   return named == "" or file == named or String.starts_with(file, named .. "/")
 end
 
---- The files, under the root, of the modules `checks` names and
---- every module they require, short of `file_check_runners`, as the running program's `databases`
---- ([`Store.databases()`]) hold them: nil, and why, where they hold
---- none of one.
+--- Returns the files under the root for the modules listed in `checks` and every module they require, short of
+--- `file_check_runners`, as recorded in the running program's `databases` ([`Store.databases()`]). Returns nil and an
+--- error message if `databases` holds no record for any of those modules.
 local function file_check_sources(databases: {Sqlite.Handle}, checks: {string}): {string: boolean}?, string
   local roots: mut {string} = {}
   for _, module in ipairs(checks) do
@@ -768,25 +766,19 @@ local function file_check_sources(databases: {Sqlite.Handle}, checks: {string}):
   return out, ""
 end
 
---- The files a run of `--changed` lays out: of `every`, the whole
---- tree's ([`fix.chosen`] with no path named), those `changed` names
---- (a path of `root`, or a directory holding them), which name what
---- changed since a tree a run over the whole of it passed. Every C
---- file is held to its rules when one of them changed, since a rule
---- reads other files. The run is whole, and makes every check that
---- spans files over `every`: the tree checks, the asserts the build
---- refuses, the links, and a note on the standard library, which reads
---- the docs of all of it. A path named that was removed lays out
+--- Returns the files that a `--changed` run lays out. `every` is the full tree ([`fix.chosen`] with no path named).
+--- `changed` lists the paths (files under `root` or directories holding them) that changed since a full run passed.
+--- Every C file is checked against its rules when any C file changed, because a rule reads other files. The run is
+--- whole and performs every cross-file check over `every`: the tree checks, the asserts the build refuses, the links,
+--- and notes on the standard library, which read the docs of all of it. A named path that was removed lays out
 --- nothing.
 ---
---- Where a path named is part of what checks each file alone
---- (`file_checks`, read from `databases`, and the like), a file that
---- did not change can be judged otherwise, so it returns `every` itself,
---- `widened` saying why; as it does for a path outside `root`. Where
---- every such path is part of what checks C files alone ([`c_check_path`],
---- and what only [`internal.build.c`] requires), it lays out every C file and
---- only the other files named, `c_widened` saying why. `databases` is the
---- program's own ([`Store.databases()`]), which name its modules' requires.
+--- If a named path is part of what checks each file alone (`file_checks`, read from `databases`, and the like), an
+--- unchanged file can be judged differently, so this returns `every` with `widened` set to the reason. It does the
+--- same for a path outside `root`. If every such path is part of what checks C files alone ([`c_check_path`], and
+--- modules required only by [`internal.build.c`]), it lays out every C file and only the other named files, with
+--- `c_widened` set to the reason. `databases` is the program's own ([`Store.databases()`]), which lists its modules'
+--- requires.
 function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
                       databases: {Sqlite.Handle}): fix.Chosen
   local function widened(why: string): fix.Chosen
@@ -806,7 +798,8 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
   if checking == nil then return widened(checking_trouble) end
   local others, others_trouble = file_check_sources(databases, other_checks)
   if others == nil then return widened(others_trouble) end
-  -- Why `path` is part of what checks each file alone, if it is, and whether only of what checks C files.
+  -- Returns why `path` is part of what checks each file alone (or nil if it is not), and whether it affects only C
+  -- file checks.
   local function reason_of(path: string): string?, boolean
     local first = path:match("^([^/]+)") or path
     local why: string? = nil
@@ -856,9 +849,8 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
   local files = picked(every.files)
   local c_files: {string} = {}
   if c_widened ~= nil or #picked(every.c_files) > 0 then c_files = every.c_files end
-  -- A note on the standard library fails the run, and reads the docs
-  -- the program carries of every file of it, which a change to what
-  -- writes them can move as well as a change to one of them.
+  -- A note on the standard library fails the run and reads the docs that the program carries for every standard
+  -- library file. Those docs can change when either a standard library file or the code that writes them changes.
   local noted: mut {string} = {}
   for _, file in ipairs(every.files) do
     if tree_checks.standard(under(root, file) or file) then noted[#noted + 1] = file end
@@ -871,10 +863,9 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
     whole = every.whole, every = every, noted = noted, c_widened = c_widened }
 end
 
---- Lays out each YAML file of `files` ([`internal.build.flow`]), writing it back
---- unless `checking`: each one that changes, or would, is appended to
---- `changed`, and each one refused -- not in flow style, or not one
---- [`flow.format`] takes -- to `failures`, with why.
+--- Lays out each YAML file in `files` ([`internal.build.flow`]), writing it back unless `checking` is true. Each file
+--- that changes (or would change) is appended to `changed`. Each refused file (not in flow style, or not accepted by
+--- [`flow.format`]) is appended to `failures` with the reason.
 function fix.lay_out(files: {string}, checking: boolean, changed: mut {string}, failures: mut {string})
   for _, file in ipairs(files) do
     local source, read_trouble = Fs.read(file)
@@ -899,9 +890,9 @@ function fix.lay_out(files: {string}, checking: boolean, changed: mut {string}, 
   end
 end
 
---- The new text of `file`, a file of `kind` whose spans were linked, as it is written: what the verb makes of it with its
---- links in, or nil and why when linking moved the layout of C. Linking changes the text of comments only, which the layout of
---- Teal never reads, so a Teal file laid out stays so ([`internal/build/fix/grammar_tool_test.tl`] holds it).
+--- Returns the new text of `file`, a file of `kind` with its spans linked, as it is written. Returns nil and an error
+--- message if linking changes the layout of C. Linking changes only comment text, which Teal layout never reads, so a
+--- laid-out Teal file stays laid out ([`internal/build/fix/grammar_tool_test.tl`] checks this).
 local function relaid(kind: string, linked: string): string?, string
   if kind == "c" then
     local out, trouble = c_check.laid_out(linked)
@@ -911,9 +902,10 @@ local function relaid(kind: string, linked: string): string?, string
   return linked, ""
 end
 
---- The files of the tree at `root` by name, as [`Context.named_files`] returns: each a link may name, so none under
---- the root's `o/` or a `.git`, nor what `left_alone` says the tree ignores, whose directories are not walked. Walked
---- once, when first asked: only a path that names no file asks.
+--- Returns a lookup function for the files in `root` by name, matching [`Context.named_files`]. It includes every
+--- file that a link may name, excluding `o/` at the root, any `.git`, and paths that `left_alone` marks as ignored
+--- (their directories are not walked). The tree is walked once, on the first call. Only a path that names no file
+--- queries it.
 local function named_files(root: string, left_alone: function(string): boolean): function(string): {string}
   local by_name: mut {string: mut {string}} = {}
   local walked = false
@@ -933,8 +925,8 @@ local function named_files(root: string, left_alone: function(string): boolean):
   end
 end
 
---- Where a run of [`fix.links`] reads off each list at the start of a file's links, and the resolver's count then, so
---- that what the file adds is its verdict.
+--- The list lengths and the resolver's count at the start of a file's links in [`fix.links`], so that what the file
+--- adds is its verdict.
 local record Said
   out: integer
   would: integer
@@ -942,15 +934,16 @@ local record Said
   unchecked: integer
 end
 
---- Takes the verdict kept under `key` where each answer it was given is the same now, adding its lines to the lists
---- and its count to the resolver's; returns whether it did. It takes none that asked symbols which have moved and cannot
---- be read now.
+--- Recalls the verdict kept under `key` if each answer it was given is still the same, adding its lines to the lists
+--- and its count to `resolver`'s count. Returns true if the verdict was recalled. Does not recall a verdict that
+--- queried symbols which have changed and cannot be read now.
 local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, out: mut {string},
                             would: mut {string}, redefined: mut {string}): boolean
   local text = memo.get(key)
   if text == nil then return false end
   local rows = check_memo.decode(text)
-  -- Symbols read as they did when the verdict was kept answer each query as they did then, unread.
+  -- If the symbols match what they were when the verdict was kept, every query returns the same answer without
+  -- reading them.
   local symbols_same = false
   local said_now = resolver.context.symbols_said
   local symbols_row: integer? = nil
@@ -982,7 +975,8 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
       resolver.unchecked = resolver.unchecked + (math.tointeger(tonumber(field)) or 0)
     end
   end
-  -- Symbols that moved and answer each query as they did: the verdict is kept again under what they are now.
+  -- If the symbols changed but still give the same answer for each query, store the verdict again under their current
+  -- value.
   if symbols_row ~= nil and symbols_now ~= nil and not symbols_same then
     local again: mut {{string}} = {}
     for index, row in ipairs(rows) do
@@ -993,9 +987,9 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
   return true
 end
 
---- Keeps what the file's links added to the lists since `said`, with each question its resolution asked and the answer
---- it was given, under `key`. Once the resolver met trouble reading the symbols, no file is kept, since what it says of
---- a symbol from then on can be that trouble.
+--- Stores under `key` what the file's links added to the lists since `said`, along with each question its resolution
+--- asked and the answer it was given. Once `resolver` has trouble reading the symbols, no file is stored, because
+--- what it returns for a symbol from then on can be that trouble.
 local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, said: Said, out: {string},
                           would: {string}, redefined: {string})
   local heard = resolver.heard
@@ -1033,7 +1027,8 @@ local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolv
   memo.put(key, check_memo.encode(rows))
 end
 
---- The key the verdict of `file` is kept under: its name, the path it is, what kind of file it is and its text.
+--- Returns the key under which the verdict for `file` is stored, built from its name, absolute path, file kind and
+--- text.
 local function link_key(memo: fix.LinkMemo, file: string, absolute: string, kind: string, source: string): string
   return check_memo.key(memo.salt, "links", file .. "\0" .. absolute .. "\0" .. kind .. "\0" .. source)
 end
@@ -1046,15 +1041,16 @@ function fix.link_memo_in(db: Sqlite.Handle, salt: string): fix.LinkMemo
   }
 end
 
---- The least number of files [`fix.fan_links`] looks up to tell a memo that holds few of them from one that holds most.
---- A shorter list is looked up whole.
+--- The minimum number of files [`fix.fan_links`] looks up to tell whether the memo holds few or most of them. A
+--- shorter list is looked up in full.
 local sampled <const> = 32
 
---- Works out, in copies of this process ([`internal.build.memo_fan`]), the verdict of each of `files` that `kept`
---- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
---- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
---- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file
---- twice costs a run with nothing to do more than copies save it. Returns how many verdicts the copies made.
+--- Computes in copies of this process ([`internal.build.memo_fan`]) the verdict for each file in `files` not in
+--- `kept`, and stores it so [`fix.links`] does not have to resolve those files. `opened` runs in each copy, which
+--- cannot use any database this process opened. It returns the context the copy resolves against and the function it
+--- uses to recall reads, as [`fix.links`] takes them. If a sample of `files` shows that most are already in `kept`,
+--- this function computes no verdicts, because reading and looking up each file twice costs a run with nothing to do
+--- more than copies save. Returns the number of verdicts the copies computed.
 function fix.fan_links(files: {string}, kept: fix.LinkMemo,
                        opened: function(): (link_resolve.Context, (function(file: string, source: string): links.Facts?)?)): integer
   local function missing(file: string): boolean
@@ -1089,30 +1085,28 @@ function fix.fan_links(files: {string}, kept: fix.LinkMemo,
   end, kept.put)
 end
 
---- What is wrong with the links of `files` ([`internal.build.links`]), each line
---- `file:line: link: ...`, the file as named; a file that cannot be
---- read is one line of its own. What each link names is looked up in
---- `context`, once for every file. A note says how many links were not
---- checked against symbols the context did not have.
+--- Checks the links in `files` ([`internal.build.links`]) and returns each problem as `file:line: link: ...`, using
+--- the file name as given. A file that cannot be read produces a line of its own. Each link target is looked up in
+--- `context`, once for all the files. A note reports how many links were not checked against symbols missing from
+--- `context`.
 ---
---- A Teal file's links are read off the new syntax tree ([`internal.build.syntax_links`]) and it is written with its spans linked at
---- their own positions, never laid out.
+--- A Teal file's links are read from the new syntax tree ([`internal.build.syntax_links`]), and the file is written
+--- with its spans linked at their own positions, never laid out.
 ---
---- `mode` "write" links each plain span [`internal.build.links`]'s `rewrite`
---- would, writes the file, and checks its links as written; "check"
---- lists each such span in `would` and writes nothing. With no mode,
---- no span is looked at. "write" writes no link and no definition once
---- `context` says its symbols are stale, since the tree does not build: a span
---- the last build reads one way may name two symbols, or another, as the tree
---- stands. A note counts what it left.
+--- When `mode` is "write", this function links each plain span that [`internal.build.links`]'s `rewrite` would link,
+--- writes the file, and checks its links as written. When `mode` is "check", it lists each such span in `would` and
+--- writes nothing. With no `mode`, no plain span is checked. "write" writes no link and no definition once `context`
+--- reports that its symbols are stale, because the tree does not build. A span that the last build read one way may
+--- name two symbols, or a different symbol, in the current tree. A note counts what it left.
 ---
---- What a file's links read of its parse is `facts` of it, else what `recall` gives for its text as read now, else a
---- parse of it again.
+--- For a file's parsed facts, this function uses its entry in `facts`, else what `recall` returns for its current
+--- text, else parses the file again.
 function fix.links(context: link_resolve.Context, files: {string}, mode?: string,
                    facts?: {string: links.Facts}, kept?: fix.LinkMemo,
                    recall?: function(file: string, source: string): links.Facts?): fix.Linked
   local known: {string: links.Facts} = facts or {}
-  -- A path the tree ignores is no link's target. Only this layer asks: `context` is the build's, and a copy is enough.
+  -- A path the tree ignores cannot be a link target. Only this layer checks ignored paths: `context` belongs to the
+  -- build, so a wrapped copy is enough.
   local left_alone = ignored.of(context.root, ignored_notice)
   local guarded: link_resolve.Context = {
     root = context.root,
@@ -1140,7 +1134,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
   local would: mut {string} = {}
   local redefined: mut {string} = {}
   local rewritten: mut {string} = {}
-  -- The spans a "write" left plain, and the files whose definitions it left, the symbols being stale.
+  -- Spans "write" left plain and files whose definitions it left unchanged because the symbols are stale.
   local left = 0
   local undefined = 0
   local stale = context.stale or function(): string? return nil end
@@ -1165,7 +1159,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
       local said = file .. ": " .. tostring(absolute_trouble)
       out[#out + 1] = said
     elseif kind ~= nil then
-      -- What this file adds to each list, kept as its verdict.
+      -- Starting counts so what this file adds to each list can be kept as its verdict.
       local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked }
       if memo ~= nil then resolver.heard = {} end
       local given = known[file]
@@ -1228,25 +1222,23 @@ end
 
 local type LinkSource = fix.LinkSource
 
---- Leaves why the build made to resolve a link failed in `unbuilt` of `target`.
+--- Stores in `target`'s `unbuilt` field why the build run to resolve a link failed.
 local function leave_why(target: LinkSource, why: string)
   target.unbuilt = why
 end
 
---- Where `fix` reads what links name, over the project at `root`: its
---- databases (`databases`, as [`docs.databases`] returns), opened when
---- a link first names a symbol. The project is built first
---- (`rebuild_here`), so an edit is seen; a run whose own checks built the
---- tree answers how that went there, and builds nothing. Outside cosmic's
---- own tree (`own`), a project with no projection once that build
---- has run (one that failed, or a `rebuild_here` that made none) has no
---- symbols of its own yet, which the context says rather than failing
---- links to them. `close` closes what was opened. A build that fails
---- leaves why in `unbuilt`. The files it refused, which `refused`
---- lists once it has run ([`rebuild.refused`]), are the modules the
---- context says did not build ([`Context.refused`]). A build that
---- refused only files apart from the tool built all the same
---- ([`rebuild.apart`]), and lists them too.
+--- Returns the link source `fix` uses to resolve links in the project at `root`. Its databases (`databases`, as
+--- [`docs.databases`] returns) are opened when a link first names a symbol. `rebuild_here` builds the project first
+--- so edits are visible. A run whose own checks already built the tree returns that result and builds nothing.
+---
+--- Outside cosmic's own tree (`own`), a project with no projection after that build runs (because the build failed or
+--- `rebuild_here` made none) has no symbols of its own yet. The context reports that instead of failing links to
+--- them.
+---
+--- `close` closes what was opened. If the build fails, the reason is stored in `unbuilt`. The files the build
+--- refused, listed by `refused` once it has run ([`rebuild.refused`]), are the modules the context reports as not
+--- built ([`Context.refused`]). A build that refused only files apart from the tool still builds ([`rebuild.apart`])
+--- and lists those files too.
 function fix.link_context(root: string, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
@@ -1269,7 +1261,8 @@ function fix.link_context(root: string, own: boolean,
     opened[1] = found
     return docs.view(found.handles, found.public)
   end
-  -- The view once opened, or why it could not be: opened once, whether the symbols or their digest ask first.
+  -- Returns the opened view, or nil and an error message if it could not be opened. Opens the view once, whether the
+  -- symbols or their digest asks first.
   local viewed: mut {Doc.View} = {}
   local view_failure: mut {string} = {}
   local function view(): Doc.View?, string
@@ -1298,9 +1291,10 @@ function fix.link_context(root: string, own: boolean,
     end
   end
   local context = links.context(root, view, unbuilt)
-  -- What the view's databases hold: the signature of each projection it opened, which a write of other docs moves
-  -- ([`internal.build.writer`]'s `signature_sql`), and the binary's identity for its own database. Nil where one has no
-  -- signature, or the store holds a database beside the binary's.
+  -- Returns a string identifying what the view's databases hold: the signature of each opened projection, which
+  -- changes when other docs are written ([`internal.build.writer`]'s `signature_sql`), and the binary's identity for
+  -- its own database. Returns nil if a database has no signature or if the store holds a database beside the
+  -- binary's.
   local said_known = false
   local said_cache: string? = nil
   local function said(): string?
@@ -1355,7 +1349,7 @@ function fix.link_context(root: string, own: boolean,
     return "the build refuses " .. table.concat(files, ", ", 1, math.min(#files, 3)) ..
       (if #files > 3 then " and " .. tostring(#files - 3) .. " more" else "" end)
   end
-  -- What that build read of a module is the file and the hash its database keeps of it.
+  -- The database records the file path and source hash that the build read for each module.
   context.since = function(module: string): string?
     local found = opened[1]
     if found == nil then return nil end
@@ -1380,16 +1374,13 @@ local record Compared
   candidates: {near.Candidate}
 end
 
---- `near`'s notes on the exported functions of `files`, each line
---- prefixed with its file: a test, an example or a declaration file
---- offers nothing to compare, nor does a file outside `root`. The module
---- a file declares is read off its path under `root`, as the build names
---- it (`a/b.tl` and `a/b/init.tl` are both `a.b`). `databases` is where the
---- standard library's docs are read, in search order: fix's `run` hands it
---- [`Store.databases()`]. `ready` is each file's candidates
---- ([`FixRead.candidates_from`]), where a parse made already found them; a file
---- missing here is read and parsed again. Returns one line per note,
---- `file:line: message`.
+--- Returns `near`'s notes on the exported functions of `files`, one line per note as `file:line: message`. A test, an
+--- example, a declaration file, or a file outside `root` offers nothing to compare.
+---
+--- The module a file declares is derived from its path under `root`, as the build names it (`a/b.tl` and
+--- `a/b/init.tl` are both `a.b`). `databases` lists the databases where the standard library's docs are read, in
+--- search order. fix's `run` passes [`Store.databases()`]. `ready` holds pre-parsed candidates for each file
+--- ([`FixRead.candidates_from`]). Any file missing from `ready` is read and parsed again.
 function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
                    ready?: {string: {near.Candidate}}): {string}
   -- Each file's path is resolved, so the root must be too: on macOS a
@@ -1454,7 +1445,7 @@ local record Fix
   mut checking?: boolean
   mut paths?: {string}
   mut changes_only?: boolean
-  --- The `Old=new` of `--rename`, made before the rest of the run ([`rename_first`]).
+  --- The `Old=new` argument of `--rename`, applied before the rest of the run ([`rename_first`]).
   mut rename?: string
   --- The files `--rename` wrote, root-relative ([`rename_first`]).
   mut renamed?: {string}
@@ -1473,7 +1464,7 @@ local record Fix
   mut changed?: mut {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
-  --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named.
+  --- For a run that writes nothing, the number of error rewrites `cosmic fix` would make in the named files.
   mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
@@ -1486,8 +1477,8 @@ local record Fix
   -- The C ([`lay_out_c`]).
   mut c_files?: {string}
 
-  -- The Teal ([`lay_out_teal`]). `facts` holds what the links read only of a file whose read the read memo does not keep;
-  -- the links read the others back from the memo, by `read_salt` ([`recall_reads`]).
+  -- The Teal ([`lay_out_teal`]). `facts` holds link facts only for files not kept in the read memo. Links read the
+  -- other files back from the memo using `read_salt` ([`recall_reads`]).
   mut facts?: {string: links.Facts}
   mut read_salt?: string
   mut ready?: mut {string: {near.Candidate}}
@@ -1500,16 +1491,16 @@ local record Fix
   mut unbuilt?: string
   -- The files that build refused ([`rebuild.refused`]), as it left them.
   mut unbuilt_files?: {string}
-  -- Whether that build left the projection as the tree stands (it built, or its run stamp held), not refused, unchecked
-  -- or of another schema: what reads it after need not build it again.
+  -- True if that build left the projection matching the current tree (it built or its run stamp held), not refused,
+  -- unchecked or of another schema. Later readers do not need to build it again.
   mut fresh?: boolean
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: mut {string}
-  --- Why their build of the whole tree failed, where it did.
+  --- Why their build of the whole tree failed, if it did.
   mut tree_unbuilt?: tree_checks.Unbuilt
-  -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
-  -- names, whose projection is the tree's as it stands.
+  -- True if a narrowed run's build failed. `unbuilt` is also set when the build passed and left out a file apart that
+  -- the run names. In that case, the projection matches the current tree.
   mut build_failed?: boolean
   --- The check of `internal/ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
@@ -1519,8 +1510,8 @@ local record Fix
   mut links_unbuilt?: string
 end
 
---- Makes the `--rename` the command line asks for ([`internal.build.fix.rename`]), before the run lays out and builds
---- the tree. Returns the exit code when the rename is refused, else nil.
+--- Applies the `--rename` requested on the command line ([`internal.build.fix.rename`]) before the run lays out and
+--- builds the tree. Returns the exit code if the rename is refused, or nil otherwise.
 local function rename_first(ctx: Fix): integer?
   local Rename = require("internal.build.fix.rename")
   local old, new = Rename.parse(assert(ctx.rename))
@@ -1542,14 +1533,15 @@ local function rename_first(ctx: Fix): integer?
   return nil
 end
 
---- Hands the rest of a `--rename` line over to a tool built from the renamed tree, as the next line after an edit by hand
---- does, with `paths` for it to check: this tool's own documentation and code hold the old name. It returns the exit code to
---- stop with, or nil to go on: the tool is no part of what was renamed, as in a project.
+--- Hands the rest of a `--rename` command to a tool built from the renamed tree, with `paths` for it to check, as the
+--- next command after a manual edit would. The running tool's own documentation and code still hold the old name.
+--- Returns the exit code to stop with, or nil to continue when the tool is not part of what was renamed, as in a
+--- project.
 local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
   if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
   -- This run may have been entered by a rebuild itself, and the tree has moved since.
   reboot.release_entry()
-  -- From the root, which is the working directory: the line is also told to a person.
+  -- Paths are relative to the root (the working directory), because the command line is also shown to the user.
   local from_root: mut {string} = {}
   for _, path in ipairs(paths) do
     from_root[#from_root + 1] = path:sub(#assert(ctx.root) + 2)
@@ -1578,8 +1570,8 @@ local function choose_files(ctx: Fix): integer?
   local paths = assert(ctx.paths)
   -- A run of `--changed` starts from the whole tree, which it narrows.
   local covered: {string} = paths
-  -- The root named (`cosmic check .`) is the whole tree, its files named as a run that names nothing names them: what is
-  -- kept of a file by its name is one row for both.
+  -- Passing the root (`cosmic check .`) means the whole tree. Its files then get the same names as in a run with no
+  -- paths, so what is stored by file name uses one row for both.
   if ctx.changes_only == true or (#paths == 1 and Fs.absolute(paths[1]) == Fs.absolute(root)) then
     covered = {}
   end
@@ -1631,9 +1623,8 @@ local function start_tally(ctx: Fix)
   local picked = assert(ctx.picked)
   local files = picked.files
   ctx.files = files
-  -- A named path the verb would not take counts among the files the run
-  -- covers, so the summary says how many of everything asked for was
-  -- refused rather than only how many of what survived the naming.
+  -- Refused paths still count toward the files the run covers, so the summary counts failures against all requested
+  -- paths rather than only the accepted paths.
   ctx.counted = #files + #picked.c_files + #picked.flow_files + #picked.checked +
     #picked.templates + #picked.refused
   local failures: mut {string} = {}
@@ -1644,9 +1635,8 @@ local function start_tally(ctx: Fix)
   end
 end
 
---- Parses each template, which has no layout to write back: one the
---- template compiler refuses fails the run with its own reason
---- (`file:line:col: ...`).
+--- Parses each template, which has no layout to write back. A template the compiler refuses fails the run with its
+--- reason (`file:line:col: ...`).
 local function check_templates(ctx: Fix)
   local picked = assert(ctx.picked)
   local failures = assert(ctx.failures)
@@ -1665,7 +1655,7 @@ local function check_templates(ctx: Fix)
   end
 end
 
---- What main's checks passed of the run's tree ([`Landed.at`]), found once.
+--- Returns what main's checks passed for the run's tree ([`Landed.at`]), found once.
 local function landed_of(ctx: Fix): Landed?
   if ctx.landed_asked ~= true then
     ctx.landed_asked = true
@@ -1700,8 +1690,8 @@ local function lay_out_c(ctx: Fix)
   end
   ctx.c_files = c_files
   local compiled: mut {string} = {}
-  -- What the C layout found laid out is kept as the Teal formatter's is ([`internal.build.fix.laid`]), so a file whose text
-  -- and layout have not changed is not laid out again.
+  -- Files the C formatter found already laid out are recorded like Teal formatter results
+  -- ([`internal.build.fix.laid`]), so a file whose text and layout have not changed is not laid out again.
   local layouts: Sqlite.Handle? = nil
   local kept: laid.Kept? = nil
   if #c_files > 0 then
@@ -1737,8 +1727,8 @@ local function lay_out_c(ctx: Fix)
   if layouts ~= nil then
     local _, _ = layouts:close()
   end
-  -- What the checks made of the compile of each file is kept in the build directory, so that a file whose inputs have not
-  -- changed is not compiled again; without the memo every file is.
+  -- Compile check results for each file are kept in the build directory, so a file whose inputs have not changed is
+  -- not compiled again. Without the memo, every file is compiled.
   local memo: Sqlite.Handle? = nil
   if #compiled > 0 then
     local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
@@ -1749,8 +1739,8 @@ local function lay_out_c(ctx: Fix)
   for _, file in ipairs(compiled) do
     if c_check.analyzed(under(root, file) or file) then analyze[file] = true end
   end
-  -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
-  -- fails here and not first in that leg's CI.
+  -- Every variant's dump is made under the core's warnings, so a warning in a macOS or aarch64 branch fails here
+  -- instead of only in that leg's CI.
   local outcomes = c_check.check(root, compiled, nil, nil, memo, analyze, true, function(): Landed?
     return if ctx.standing ~= nil and assert(ctx.standing).own then landed_of(ctx) else nil end
   end)
@@ -1764,8 +1754,7 @@ local function lay_out_c(ctx: Fix)
     else
       for _, f in ipairs(findings) do
         local variants = f.variants
-        -- Named only when the variants it was found in are not all that
-        -- its file was checked under.
+        -- List the variants only when the finding did not appear in every variant checked for the file.
         local seen = if variants ~= nil and #variants < #assert(outcome.variants) then
           " [" .. table.concat(variants, ", ") .. "]" else "" end
         table.insert(failures, f.file .. ":" .. tostring(f.line) .. ": " .. f.rule ..
@@ -1776,11 +1765,11 @@ local function lay_out_c(ctx: Fix)
   fix.lay_out(picked.flow_files, ctx.checking == true, changed, failures)
 end
 
---- How many lines of a layout's diff [`fix.layout_diff`] shows.
+--- Maximum number of diff lines [`fix.layout_diff`] shows.
 local LAYOUT_DIFF_LINES <const> = 40
 
---- The unified diff from `source` to the layout `would` that `file` would have, cut after [`LAYOUT_DIFF_LINES`] lines
---- with a line that says how many more there are.
+--- Returns the unified diff from `source` to `would` for `file`. Truncates after [`LAYOUT_DIFF_LINES`] lines with a
+--- trailing line that gives the remaining count.
 function fix.layout_diff(file: string, source: string, would: string): string
   local text = Diff.unified(Diff.lines(source, would), { old_name = file, new_name = file })
   local lines: mut {string} = {}
@@ -1797,14 +1786,15 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
---- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
+--- Returns the check message for `file` when it is not laid out and also has errors, used in place of
+--- [`fix.layout_diff`].
 function fix.unlaid_and_refused(file: string): string
   return "not laid out  " .. file .. "; `cosmic fix` lays it out"
 end
 
---- Whether `file`, a Teal file a run of `cosmic fix` over `root` covers, is checked and never laid out: the core's Teal
---- in cosmic's own tree (`own`). A run over the whole tree passes it over (`not_source`), so a run that names one leaves
---- its layout as it is too, rather than rewrite lines the whole tree's check accepts.
+--- Returns true if `file`, a Teal file covered by `cosmic fix` over `root`, is checked and never laid out: core Teal
+--- in cosmic's own tree (`own`). A whole-tree run skips it (`not_source`), so a run that names a core Teal file also
+--- leaves its layout unchanged instead of rewriting lines the whole-tree check accepts.
 function fix.left_unlaid(root: string, file: string, own: boolean): boolean
   if not own then return false end
   local real_root, _ = Fs.absolute(root)
@@ -1812,11 +1802,11 @@ function fix.left_unlaid(root: string, file: string, own: boolean): boolean
   return real_root ~= nil and real ~= nil and real:sub(1, #real_root + 6) == real_root .. "/core/"
 end
 
---- Lays out the Teal file `file`, whose text is `source` and whose parse is `chunk`, with [`internal.build.fix.format`] (`layout`
---- makes the layout it checks, as `format`'s does): a layout that passes is written unless `checking`, and a file
---- the formatter refuses, or whose layout the parser refuses, is never written. `kept` is the memo of what was found
---- laid out ([`internal.build.fix.laid`]). `held` is what the file holds where `source` is not it, but the text with its
---- syntax errors fixed.
+--- Lays out the Teal file `file` (text `source`, parsed as `chunk`) with [`internal.build.fix.format`]. Optional
+--- `layout` builds the layout to check, as `format` does. A passing layout is written unless `checking` is true; a
+--- file the formatter refuses, or whose layout the parser refuses, is never written. `kept` is the memo of files
+--- already found laid out ([`internal.build.fix.laid`]). `held` is the file's text on disk when `source` is the text
+--- with its syntax errors fixed.
 function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, checking: boolean, kept: laid.Kept?,
                             layout?: Format.Layouter, held?: string): fix.Laid
   local result = laid.format(kept, source, file, layout)
@@ -1829,7 +1819,7 @@ function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, chec
   if checking then
     return { state = "unlaid", text = source, chunk = chunk, why = "", would = text }
   end
-  -- What the later phases read is the file as it will stand, so a layout they cannot read is refused unwritten.
+  -- Later phases read the written file, so a layout that fails to parse is refused without writing.
   local again, again_refusal = SyntaxNode.parse(text, file)
   if again == nil then
     return { state = "refused", text = source, chunk = chunk, why = file .. ": its layout does not parse: " .. again_refusal }
@@ -1839,7 +1829,7 @@ function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, chec
   return { state = "written", text = text, chunk = again, why = "" }
 end
 
---- `list` as a list of its own, which a phase may add to and hand back: the lists of `ctx` are views.
+--- Returns a mutable copy of `list` that a phase can append to and return, because the lists on `ctx` are views.
 local function copied(list: {string}): mut {string}
   local out: mut {string} = {}
   for _, item in ipairs(list) do
@@ -1851,8 +1841,8 @@ end
 --- The kind of the check memo that keeps what was read off each Teal file ([`internal.build.fix.read_memo`]).
 local READS <const> = "read"
 
---- The text `source` of the Teal file `file`, which does not parse, with the fix of each syntax error written in, and a line
---- that tells each, in the words of [`internal.build.fix.rewrites`]; nil where an error has no fix to write
+--- Returns `source` for the unparseable Teal file `file` with every syntax error fix applied, and a line describing
+--- each fix in the format of [`internal.build.fix.rewrites`]. Returns nil and an empty list if any error has no fix
 --- ([`SourceParse.mended`]).
 local function mended_syntax(file: string, source: string): string?, {string}
   local dialect: Ast.Dialect = if String.ends_with(file, ".d.tl") then "decl" else "tl" end
@@ -1869,7 +1859,8 @@ local function mended_syntax(file: string, source: string): string?, {string}
   return mended.text, told
 end
 
---- Whether `source`, the Teal file `file`, does not parse and `cosmic fix` writes the fixes that make it parse.
+--- Returns true if `source` for the Teal file `file` does not parse and `cosmic fix` writes the fixes that make it
+--- parse.
 function fix.mends_syntax(file: string, source: string): boolean
   local mended, _ = mended_syntax(file, source)
   return mended ~= nil
@@ -1882,12 +1873,12 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   local checking = given.checking
   local picked = given.picked
   local parsed = 0
-  -- What the links read of each Teal file, from the parse it was read by.
+  -- Link facts collected from each Teal file's parse.
   local facts: mut {string: links.Facts} = {}
   -- What the notes compare of each file.
   local ready: mut {string: {near.Candidate}} = {}
-  -- What the formatter found laid out is kept in the build directory, so that a file whose text and formatter have not
-  -- changed is not formatted again; without the memo every file is.
+  -- Files the formatter found already laid out are kept in the build directory, so a file whose text and formatter
+  -- have not changed is not formatted again. Without the memo, every file is formatted.
   local memo: Sqlite.Handle? = nil
   local kept: laid.Kept? = nil
   if #files > 0 then
@@ -1895,7 +1886,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     memo = opened
     if memo ~= nil then kept = laid.begin(memo) end
   end
-  -- Each file's text, read once: formatted first in copies of the process where many are not known laid out.
+  -- Each file's text is read once and formatted first in copies of the process if many files are not known to be laid
+  -- out.
   local read: mut {string: string} = {}
   local unread: mut {string: string} = {}
   local pairs_of: mut {{string}} = {}
@@ -1915,8 +1907,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
     local _ = laid.fan(kept, pairs_of)
   end
-  -- What was read off each file is kept too, by its path and text, so a file laid out as it stands is not parsed again.
-  -- Only a run over the whole tree keeps what the tree checks read of each file, so only its reads are kept.
+  -- What was read from each file is also kept by path and text, so a file already laid out is not parsed again. Only
+  -- a whole-tree run stores what the tree checks read from each file, so only its reads are kept.
   local reads_kept = false
   local read_salt = ""
   if memo ~= nil and kept ~= nil then
@@ -1924,7 +1916,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     reads_kept = prepared
     read_salt = ReadMemo.salt(given.root)
   end
-  -- A run over the whole tree reads, in copies, the files laid out as they stand that the memo holds no read of.
+  -- A whole-tree run reads in copies the files that are already laid out and missing from the memo.
   if reads_kept and picked.whole and kept ~= nil then
     local due: mut {{string}} = {}
     for _, pair in ipairs(pairs_of) do
@@ -1952,7 +1944,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     local held: ReadMemo.Read? = nil
     if reads_kept and source ~= nil then
       local text = check_memo.get(assert(memo), READS, read_key)
-      -- What its links read stays in the memo until the links ask ([`recall_reads`]): only the rest is decoded.
+      -- Link data stays in the memo until link checking asks for it ([`recall_reads`]); only the rest is decoded
+      -- here.
       if text ~= nil then held = ReadMemo.decode(text, true) end
     end
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
@@ -1962,8 +1955,9 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     else
       parsed = parsed + 1
       local whole = SyntaxNode.parsed(source, file)
-      -- A file whose every syntax error has a fix that is a respelling ([`Parser.Repair`]) is read, and written, with them. A
-      -- run over the whole of cosmic's own tree leaves them to a run that names the files, as [`make_rewrites`] does.
+      -- If every syntax error in a file has a respelling fix ([`Parser.Repair`]), the file is read and written with
+      -- those fixes. A run over the whole of cosmic's own tree leaves those fixes to a run that names the files, as
+      -- [`make_rewrites`] does.
       local mended: string? = nil
       local mends: {string} = {}
       if #whole.errors > 0 and not picked.whole and not core_teal(file) then
@@ -2014,8 +2008,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       end
     end
   end
-  -- A run of `--changed` lays out only the files named, but its tree checks read every file's requires and early
-  -- returns: the files not named tell them what the memo kept of their read, or each test file is parsed again.
+  -- A `--changed` run lays out only the named files, but its tree checks read every file's requires and early
+  -- returns. Unnamed files reuse their memoized reads here, otherwise each test file is parsed again.
   local every = picked.every
   if reads_kept and every ~= nil and picked.whole then
     local named: mut {string: boolean} = {}
@@ -2046,8 +2040,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   }
 end
 
---- Tells the rewrites of errors, a line for each of `lines`, that a run made. `cosmic check` makes none and only counts them
---- for its last line: told before the errors, they read as errors.
+--- Reports each error rewrite in `lines` made by a run. `cosmic check` makes no rewrites and only counts them for its
+--- last line, because printing them before the errors makes them read as errors.
 local function tell_rewrites(ctx: Fix, lines: {string})
   if ctx.checking == true then
     ctx.mendable = (ctx.mendable or 0) + #lines
@@ -2058,12 +2052,12 @@ local function tell_rewrites(ctx: Fix, lines: {string})
   end
 end
 
---- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
---- writes the layout of a file that is not laid out and lists it as changed. `cosmic check` writes nothing and fails on the
---- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
---- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
---- A file the parser does not read fails in the parser's words, with its fix.
---- What it read joins the run's failures and changes ([`fix.read_teal`]).
+--- Lays out each Teal file ([`internal.build.fix.format`]) and keeps the parse data needed by later phases. A plain
+--- run writes any file that is not laid out and lists it as changed. `cosmic check` writes nothing and fails on files
+--- that are not laid out, listing them ([`internal.build.fix.laid`] describes what a laid-out file costs a later
+--- run). A file the formatter refuses is never written and is reported with the reason as a failure in both a plain
+--- run and a check. A file the parser rejects fails with the parser's message and its fix. The results join the run's
+--- failures and changes ([`fix.read_teal`]).
 local function lay_out_teal(ctx: Fix)
   local read = fix.read_teal({
     root = assert(ctx.root), files = assert(ctx.files), picked = assert(ctx.picked), checking = ctx.checking == true,
@@ -2090,9 +2084,9 @@ local function lay_out_teal(ctx: Fix)
   ctx.ready = read.ready
 end
 
---- `made`, the check of `source`, the file `file` checked alone, with the rewrites of its errors made: told and written, laid
---- out, and the check of what is left answered. `cosmic check` only counts them, and answers `made`; so does a run that
---- cannot write the file, and why.
+--- Applies the error rewrites from `made` (the standalone check of `source` for `file`), reports and writes them,
+--- lays out the result, and returns the recheck of what remains and an empty string. `cosmic check` only counts the
+--- rewrites and returns `made` and an empty string. If the file cannot be written, returns `made` and the reason.
 local function rewrite_alone(ctx: Fix, file: string, source: string, made: Alone.Made,
                              options: Alone.Options): Alone.Made, string
   if #(made.edits or {}) == 0 then return made, "" end
@@ -2117,10 +2111,11 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Alone
   return if checking then made else fixed.checked end, ""
 end
 
---- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
---- [`find_unbuilt`] cannot vouch for: each is checked on its own as `cosmic check --standalone` checks a file ([`Alone.lone`]),
---- and the checker's refusal fails the run like a finding of the tree. The log says each was checked alone. The checker's
---- rewrites are written into it as [`make_rewrites`] writes them into a file of the tree.
+--- Checks each named file that is not a project input ([`fix.Chosen`]'s `alone`), because the build never reads those
+--- files and [`find_unbuilt`] cannot vouch for them. Each file is checked on its own as in
+--- `cosmic check --standalone` ([`Alone.lone`]), and a checker refusal fails the run like a tree finding. The log
+--- notes that each file was checked alone. Any checker rewrites are written to the file as [`make_rewrites`] writes
+--- them for a tree file.
 local function check_alone(ctx: Fix)
   local named = assert(ctx.picked).alone
   if named == nil or #named == 0 then return end
@@ -2179,9 +2174,9 @@ local function check_alone(ctx: Fix)
   ctx.apart_refused = apart
 end
 
---- A tree the build refuses fails the run, saying why: a PASS would read as a tree that builds, which `cosmic test` then
---- refuses. The checker's build, in its own words: over the whole tree the tree checks' projection says so; a
---- narrower run builds the project here.
+--- Fails the run with the build's own message if the build refuses the tree, because a PASS would imply a tree that
+--- builds and `cosmic test` would then refuse it. Over the whole tree, the tree checks' projection reports the
+--- checker's build; a narrower run builds the project here.
 local function find_unbuilt(ctx: Fix)
   local picked = assert(ctx.picked)
   local unbuilt: string? = nil
@@ -2191,8 +2186,9 @@ local function find_unbuilt(ctx: Fix)
     if not built then unbuilt = why end
     ctx.build_failed = not built
     fresh = built and rebuild.held() == ""
-    -- A build that refused only files apart from the tool (a scratch script at the root, another app) wrote the
-    -- projection without them: the run fails for them only where it names one, and says why they were left out.
+    -- A build that refused only files outside the tool (a scratch script at the root, another app) wrote the
+    -- projection without them. The run fails for those files only if it names one of them, and reports why they were
+    -- left out.
     local apart = rebuild.apart()
     if built and apart ~= "" then
       local root = assert(ctx.root)
@@ -2218,15 +2214,17 @@ local function find_unbuilt(ctx: Fix)
   ctx.fresh = fresh
 end
 
---- Where the build refused a run over some paths, writes the checker's rewrites of its errors into the Teal files named
---- ([`internal.build.fix.rewrites`]), laid out, and builds again: a file whose errors were all mechanical builds now. Each
---- rewrite is told; `cosmic check` writes none, and tells what it would make. A run over the whole tree leaves them to a run
---- that names the files: there the tree checks build it, not this.
+--- When the build refuses a run over specific paths, writes the checker's error rewrites into the named Teal files
+--- ([`internal.build.fix.rewrites`]), lays them out, and builds again. A file whose errors were all mechanical then
+--- builds. Reports each rewrite; `cosmic check` writes nothing and reports what it would make. A whole-tree run
+--- leaves rewrites to a run that names the files, because the tree checks build the whole tree rather than this
+--- function.
 local function make_rewrites(ctx: Fix)
   local picked = assert(ctx.picked)
   if ctx.unbuilt == nil or picked.whole then return end
   local root = assert(ctx.root)
-  -- Only a file the build refused for what it holds has errors to rewrite; a run that names none builds nothing more.
+  -- Only a file the build refused for what it holds has errors to rewrite. A run that names no refused file builds
+  -- nothing more.
   local refused: mut {string: boolean} = {}
   for _, file in ipairs(rebuild.refused()) do
     refused[file] = true
@@ -2251,7 +2249,7 @@ local function make_rewrites(ctx: Fix)
     told[line] = true
   end
   for _, line in ipairs(made.failures) do
-    -- A link that is not laid out was told when its layout was not written.
+    -- A link that is not laid out was reported when its layout was not written.
     if told[line] ~= true then failures[#failures + 1] = line end
   end
   ctx.failures = failures
@@ -2268,8 +2266,8 @@ local function make_rewrites(ctx: Fix)
   find_unbuilt(ctx)
 end
 
---- The text of `file`, the tree at `root`'s, written with `edit` made to it; the file is listed in `changed` where its
---- text changed. A file that cannot be read or written is a failure.
+--- Applies `edit` to `file` in the tree at `root` and writes the result. Lists `file` in `changed` if its text
+--- changed. Records a failure in `failures` if `file` cannot be read or written.
 local function edit_marked(root: string, file: string, edit: function(text: string): string, changed: mut {string},
                            failures: mut {string})
   local path = root .. "/" .. file
@@ -2290,7 +2288,7 @@ local function edit_marked(root: string, file: string, edit: function(text: stri
   end
 end
 
---- The spots of `spots` by file, with the files in order.
+--- Returns `spots` grouped by file and the files in order.
 local function spots_by_file(spots: {Markers.Spot}): {string: {Markers.Spot}}, {string}
   local by: mut {string: mut {Markers.Spot}} = {}
   local files: mut {string} = {}
@@ -2306,7 +2304,8 @@ local function spots_by_file(spots: {Markers.Spot}): {string: {Markers.Spot}}, {
   return by, files
 end
 
---- Removes the stale markers the tree checks of the tree at `root` found in `sink`, listing each file it wrote in `edited`.
+--- Removes the stale markers in `sink` found by tree checks of the tree at `root`, and lists each written file in
+--- `edited`.
 local function mend_markers(root: string, sink: Ceilings.Sink, edited: mut {string}, failures: mut {string})
   local by, files = spots_by_file(sink.stale)
   for _, file in ipairs(files) do
@@ -2325,7 +2324,7 @@ function fix.named_checks(root: string, standing: tree.Standing, named: {string:
   return lines
 end
 
---- Adds to `findings` what is wrong with the markers of `files` in cosmic's own tree, by which files may hold one
+--- Adds marker errors for `files` in cosmic's own tree to `findings`, according to which files may hold a marker
 --- ([`internal.build.marked_files`]).
 local function tell_marked(root: string, files: {string}, findings: mut {string})
   for _, file in ipairs(files) do
@@ -2339,8 +2338,8 @@ local function tell_marked(root: string, files: {string}, findings: mut {string}
   end
 end
 
---- Each of `files` by its path under `root`, the real path with no `..` left, which is the name the whole tree's checks
---- and their exemptions use; a file outside `root` is left out.
+--- Returns a map from each path in `files` to its real path under `root` with no `..` left, which is the name the
+--- whole tree's checks and their exemptions use. Omits any file outside `root`.
 local function named_files_of(root: string, files: {string}): {string: string}
   local out: mut {string: string} = {}
   local resolved, _ = Fs.absolute(root)
@@ -2353,14 +2352,14 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
---- In a project that is not cosmic's own tree, the errors of the declaration files the run names
---- ([`tree_checks.project_declarations`]), after its build: one failure for each file.
+--- Records the errors for the declaration files named by the run ([`tree_checks.project_declarations`]) in a project
+--- that is not cosmic's own tree, after its build. Adds one failure for each file.
 local function hold_project_declarations(ctx: Fix, root: string)
   local named: mut {string: boolean} = {}
   local files = assert(ctx.picked).files
   local real = named_files_of(root, files)
   for _, file in ipairs(files) do
-    -- A link to a file outside the project is an input by the name it has in it.
+    -- A link to a file outside the project is an input under the name it has in the project.
     local path = real[file] or under(root, file)
     if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
   end
@@ -2372,10 +2371,11 @@ local function hold_project_declarations(ctx: Fix, root: string)
   ctx.failures = failures
 end
 
---- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
---- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
---- ([`tree_checks.named`]), and the stale markers of those files removed alike. A finding is the tree's, not a file's, so it
---- is counted apart. In any other project, the errors of its declaration files.
+--- Runs tree-level checks. Over the whole of cosmic's own tree, runs the checks that only the whole tree can settle
+--- ([`tree_checks.whole`]) and removes the stale markers they find if the run mends. Over named paths in cosmic's own
+--- tree, runs the checks that cost a few seconds ([`tree_checks.named`]) and removes the stale markers in those files
+--- if the run mends. A finding belongs to the tree rather than a file, so it is counted separately. In any other
+--- project, records the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
@@ -2399,7 +2399,7 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
-    -- Read once the stale ones are gone.
+    -- Read after the stale markers are removed.
     tell_marked(root, picked.files, findings)
   end
   ctx.failures = failures
@@ -2432,13 +2432,14 @@ local function run_tree_checks(ctx: Fix)
   end
 end
 
---- The memo [`fix.links`] keeps each file's verdict in, in the build directory of the tree at `root`, begun, and the
---- salt of its keys: the import closure of the code that resolves links ([`check_memo.closure_salt`]) in the tree's
---- projection, this module's own text, the declarations of the program's globals (lang/prelude.d.tl and
---- lang/stdlib.d.tl) and the running core ([`tree_checks.core_digest`]), whose globals a link to a standard value
---- resolves against ([`internal.build.link_resolve`]'s `standard`): off CI the core is named by those declarations alone, so a
---- global the core adds or drops behind the same declarations is seen by CI. Nil where any cannot be had; every file's links are then
---- resolved.
+--- Opens and prepares the memo in the build directory of the tree at `root` where [`fix.links`] stores each file's
+--- verdict, and returns the handle and memo with its key salt. The salt combines the import closure of the
+--- link-resolution code ([`check_memo.closure_salt`]) in the tree's projection, this module's own text, the
+--- declarations of the program's globals (lang/prelude.d.tl and lang/stdlib.d.tl), and the running core
+--- ([`tree_checks.core_digest`]). Links to standard values resolve against the running core's globals
+--- ([`internal.build.link_resolve`]'s `standard`). Off CI, the core is named by those declarations alone, so a global
+--- the core adds or drops behind the same declarations is seen by CI. Returns nil, nil if any input cannot be read or
+--- the memo cannot be opened. Every file's links are then resolved.
 local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   local paths = build_paths.resolve(root)
   local projection, _ = Sqlite.open(paths.projection)
@@ -2466,11 +2467,13 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   return memo, fix.link_memo_in(memo, salt)
 end
 
---- What the links read of a Teal file, from the read memo ([`lay_out_teal`]) by `salt`, for the text the links read:
---- the parse of each file of a tree, held from the layout to the links, is some 100 MB, and the checks of the tree
---- fork copies of the process between the two, each of which would carry it. Nil where the memo is not kept or does not
---- open, and for a file it does not hold; the second result closes the memo where this opened it. The read memo is a table of the file
---- [`link_memo`] opens: `open`, when given, is that handle, since a second one would wait on its writes for good.
+--- Returns a lookup function that reads cached link facts for a Teal file from the read memo ([`lay_out_teal`]) by
+--- `salt`, for the text the links read. Holding the parse of every file in a tree from layout to link checking takes
+--- about 100 MB, and tree checks fork copies of the process between those stages, each of which would carry that
+--- memory. Returns nil if the memo is not kept or does not open, and the lookup function returns nil for a file the
+--- memo does not hold. The second result closes the memo if this function opened it. The read memo is a table in the
+--- file [`link_memo`] opens. When `open` is given, it reuses that handle because a second handle would wait on its
+--- writes forever.
 local type Recall = function(file: string, source: string): links.Facts?
 local function recall_reads(root: string, salt?: string, open?: Sqlite.Handle): Recall?, function()
   if salt == nil then return nil, function() end end
@@ -2493,13 +2496,10 @@ local function recall_reads(root: string, salt?: string, open?: Sqlite.Handle): 
   end
 end
 
---- Every link, once the files are as the run leaves them. What a link
---- names is read from the project's databases, rebuilt first so a
---- narrowed run sees the tree as it stands; over the whole tree, the
---- tree checks just wrote them.
---- `root`, [`rebuild.here`] and [`docs.databases`] are the working
---- directory, which a run started below the tree's root has already
---- moved to that root ([`cmd/cosmic/tree_root.tl`]).
+--- Checks or rewrites every link once the files are in the state the run leaves them. Link targets are read from the
+--- project's databases, which are rebuilt first so a narrowed run sees the tree as it stands. Over the whole tree,
+--- the tree checks just wrote those databases. `root`, [`rebuild.here`] and [`docs.databases`] use the working
+--- directory, which a run started below the tree's root has already moved to that root ([`cmd/cosmic/tree_root.tl`]).
 local function check_links(ctx: Fix)
   local c_files = assert(ctx.c_files)
   local ready = assert(ctx.ready)
@@ -2508,7 +2508,7 @@ local function check_links(ctx: Fix)
   local every = assert(ctx.every)
   local files = assert(ctx.files)
   local changed = assert(ctx.changed)
-  -- The files already listed as changed: a link written is listed only for a file that was not.
+  -- Files already listed as changed. A file rewritten for links is added only if it is not already listed.
   local listed: mut {string: boolean} = {}
   for _, file in ipairs(changed) do
     listed[file] = true
@@ -2516,8 +2516,8 @@ local function check_links(ctx: Fix)
   local own = assert(ctx.standing).own
   local linked: mut {string} = {}
   local groups: {{string}} = { files, c_files, picked.checked }
-  -- A run of `--changed` checks every file's links, but takes the verdict of each whose text and answers are the same
-  -- from the memo ([`link_memo`]), as a run over the whole tree does.
+  -- A `--changed` run checks every file's links, but takes the verdict from the memo ([`link_memo`]) for each file
+  -- whose text and answers are unchanged, as a whole-tree run does.
   if picked.every ~= nil then groups = { every.files, every.c_files, every.checked } end
   for _, group in ipairs(groups) do
     for _, file in ipairs(group) do
@@ -2527,8 +2527,8 @@ local function check_links(ctx: Fix)
   local linked_out: fix.Linked
   local links_unbuilt: string? = nil
   do
-    -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
-    -- A whole run's tree checks have built it already, or say why it does not build.
+    -- Rebuilds even if no build exists yet, so a link resolves the same way whether or not `cosmic test` ran first. A
+    -- whole-tree run's tree checks have already built it, or report why it does not build.
     local tree_unbuilt = ctx.tree_unbuilt
     local function context(): fix.LinkSource
       return fix.link_context(root, own,
@@ -2546,16 +2546,18 @@ local function check_links(ctx: Fix)
         end)
     end
     local source = context()
-    -- Known already where the run's own build failed: the links then hold back every write, whichever file is read first.
+    -- Already known if the run's own build failed. Link checking then withholds every write, whichever file is read
+    -- first.
     local why = if tree_unbuilt ~= nil then tree_unbuilt.why elseif ctx.build_failed == true then ctx.unbuilt else nil end
     if why ~= nil then leave_why(source, why) end
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
-    -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
-    -- the tree as it stands says it: a whole run's tree checks have just written it, unless the tree did not
-    -- build, and a narrowed run built it ([`find_unbuilt`]), unless that build failed. A narrowed run keeps the verdicts it did not ask for.
+    -- Only cosmic's own tree holds the link-resolution code that forms the salt, and only a projection built from the
+    -- current tree describes that code. A whole-tree run's tree checks wrote the projection unless the tree did not
+    -- build, and a narrowed run built it ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the
+    -- verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
-    -- A run of `--changed` is whole: its tree checks wrote the projection, and its links are every file's.
+    -- A `--changed` run is whole: its tree checks wrote the projection, and it checks every file's links.
     local fresh = tree_unbuilt == nil and (picked.whole == true or (picked.every == nil and ctx.unbuilt == nil))
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
@@ -2577,17 +2579,17 @@ local function check_links(ctx: Fix)
     end
     source.close()
     local unbuilt = source.unbuilt
-    -- A refusal the build above met, or the tree checks', already fails the run.
+    -- A refusal from the build above or from the tree checks already fails the run.
     if unbuilt ~= nil and ctx.unbuilt == nil and tree_unbuilt == nil then
       links_unbuilt = "links: not rebuilt, resolved from the last build: " .. unbuilt
     end
   end
-  -- Held no longer than the links need them.
+  -- Released once link checking finishes.
   local link_only: mut {string:boolean} = {}
   ctx.facts = {}
   ctx.link_only = link_only
   for _, file in ipairs(linked_out.rewritten) do
-    -- What the notes kept of its parse is of the text before.
+    -- The cached parse for notes is from the text before rewriting.
     ready[file] = nil
     if listed[file] ~= true then
       -- Linking was the file's only change.
@@ -2600,12 +2602,10 @@ local function check_links(ctx: Fix)
   ctx.links_unbuilt = links_unbuilt
 end
 
---- Says the notes the links and the heuristics found. A note is a
---- heuristic's, and names what to look at; only one on the standard
---- library, in a run of cosmic's own tree, is a failure: the library as
---- it stands earns no note against itself, and a run over some paths
---- fails on it as the whole tree's check does. The notes compare with every
---- database the binary sees ([`Store.databases()`]).
+--- Prints the notes found by link checking and heuristics. A heuristic note points out what to look at. Only a note
+--- on the standard library in a run of cosmic's own tree is a failure. The standard library earns no note against
+--- itself, and a run over named paths fails on a standard-library note as the whole-tree check does. The notes
+--- compare against every database the binary sees ([`Store.databases()`]).
 local function say_notes(ctx: Fix)
   local files = assert(ctx.files)
   local ready = assert(ctx.ready)
@@ -2630,9 +2630,8 @@ local function say_notes(ctx: Fix)
   end
 end
 
---- What kinds the files of a run are, as "3 Teal + 2 Markdown files": a Markdown
---- file and a Teal one are checked alike but differently fixed. Files
---- refused before their kind was known are in the count and not here.
+--- Returns the file kinds in a run, such as "3 Teal + 2 Markdown files". A Markdown file and a Teal file are checked
+--- alike but fixed differently. Files refused before their kind was known are included in the count, not here.
 local function kind_list(picked: fix.Chosen): string
   local markdown, zig = 0, 0
   for _, file in ipairs(picked.checked) do
@@ -2654,8 +2653,8 @@ local function kind_list(picked: fix.Chosen): string
   return table.concat(parts, " + ")
 end
 
---- The count of files a summary says: "1 Teal file", "3 Teal + 2 Markdown
---- files", or the bare count where refused paths leave no kind to name.
+--- Returns the file count for a summary: "1 Teal file", "3 Teal + 2 Markdown files", or the bare count if refused
+--- paths leave no kind to name.
 local function files_said(ctx: Fix): string
   local picked = assert(ctx.picked)
   local kinds = kind_list(picked)
@@ -2665,8 +2664,8 @@ local function files_said(ctx: Fix): string
   return kinds .. (if ctx.counted == 1 then " file" else " files" end)
 end
 
---- What the summary of a run the build refused names as its cause: the files the build refused, the first few by name,
---- else the first line of why it failed.
+--- Returns the cause shown in the summary of a run that the build refused: the first few refused files by name, or
+--- else the first line of `why`.
 local function unbuilt_cause(why: string, refused: {string}): string
   local files: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -2701,8 +2700,8 @@ local function report(ctx: Fix): integer
   local broken = linked_out.broken
   local would = linked_out.would
   local redefined = linked_out.redefined
-  -- A file's own failure names it as it was given (`./a.tl`, or by its whole path), the build's as the tree's: compared by
-  -- the tree's.
+  -- A file's own failure names the file as given (`./a.tl` or its full path), while the build names it relative to
+  -- the tree root. Normalize to the tree-relative path for comparison.
   local root = assert(ctx.root)
   local function plain(line: string): string
     local bare = line:gsub("^%./([^:]*): %./", "%1: ")
@@ -2710,7 +2709,7 @@ local function report(ctx: Fix): integer
     local named = if file ~= nil then under(root, file) else nil end
     return if file ~= nil and named ~= nil and named ~= "" then named .. bare:sub(#file + 1) else bare end
   end
-  -- What to say, the lines of one kind in a section: too many of one kind leave the others their room.
+  -- Group lines of each kind into a section so that too many of one kind still leave room for the others.
   local sections: mut {string} = {}
   local section: mut {string} = {}
   local function add(line: string)
@@ -2736,7 +2735,7 @@ local function report(ctx: Fix): integer
     fail(ErrorRender.annotated(line, read))
   end
   ended()
-  -- The files the build refused, by the places its refusal names, and those refused alone.
+  -- Files refused by the build, from the locations named in its refusal and those refused separately.
   local refused: mut {string:boolean} = {}
   for file in pairs(ctx.apart_refused or {}) do
     refused[(file:gsub("^%./", ""))] = true
@@ -2748,7 +2747,7 @@ local function report(ctx: Fix): integer
   local unlaid_diff = ctx.unlaid_diff or {}
   for _, file in ipairs(unlaid) do
     if refused[(file:gsub("^%./", ""))] == true then
-      -- Its errors are what to fix first: the diff would stand beside them, of lines that will change.
+      -- Fix the file's errors first, because a layout diff beside them would show lines that will change.
       fail(fix.unlaid_and_refused(file))
     else
       fail("not laid out  " .. file)
@@ -2757,7 +2756,7 @@ local function report(ctx: Fix): integer
     end
   end
   ended()
-  -- How many files the refusals hold out is said however many of the refusals are not.
+  -- The count of files held out by refusals is always printed, even if some refusals are omitted.
   local closings: mut {string} = {}
   for _, line in ipairs(findings) do
     local parts = refusals.parted(line)
@@ -2769,8 +2768,8 @@ local function report(ctx: Fix): integer
   -- build in the same words: the line is said once. The build's refusal
   -- comes before the links, whose failures it may be the cause of.
   if unbuilt ~= nil and failed[plain(unbuilt)] ~= true then
-    -- The checker's refusal lists every file it refused, one per line, among them a file the parser could not
-    -- read, whose line the file's own check said already.
+    -- The checker's refusal lists every refused file, one per line. That includes any file the parser could not read,
+    -- which the file's own check already reported.
     local rest = ""
     for line in (unbuilt .. "\n"):gmatch("(.-)\n") do
       if failed[plain(line)] ~= true then
@@ -2801,8 +2800,9 @@ local function report(ctx: Fix): integer
   end
   ended()
   local linked = link_only
-  -- A file laid out that the build refused is not fixed: its layout is sound whatever its types (internal.build.fix.equiv), so
-  -- it is written, but saying "fixed" beside its refusal reads as the refusal gone.
+  -- A laid-out file that the build refused is not fixed. Its layout is sound regardless of its types
+  -- (internal.build.fix.equiv), so it is written, but printing "fixed" beside its refusal makes the refusal look
+  -- resolved.
   local laid_refused = 0
   for _, file in ipairs(changed) do
     if refused[(file:gsub("^%./", ""))] == true then
@@ -2872,8 +2872,8 @@ local function report(ctx: Fix): integer
   return 0
 end
 
---- The key of a run of `check` over the whole of cosmic's own tree ([`internal.build.fix.verdict`]), read where the run
---- starts and again where it passes; nil for any other run, or where the key cannot be read.
+--- Returns the verdict key for a `check` run over the whole of cosmic's own tree ([`internal.build.fix.verdict`]),
+--- read when the run starts and again when it passes. Returns nil for any other run, or if the key cannot be read.
 local function whole_key(ctx: Fix): string?
   if ctx.checking ~= true or ctx.rename ~= nil or ctx.changes_only == true then return nil end
   local paths = assert(ctx.paths)
@@ -2890,15 +2890,16 @@ local function whole_key(ctx: Fix): string?
   return key
 end
 
---- Where the keys of the runs that passed are kept: the build directory of the tree at `root`.
+--- Returns the path in the build directory of the tree at `root` where keys of passing runs are stored.
 local function verdicts_path(root: string): string
   return build_paths.resolve(root).directory .. "/fix-verdicts"
 end
 
---- What says on stderr which stage of a run over the whole tree begins, and how long the last took where that was 3 s
---- or more, so that a cold run, whose first stages take minutes, is not silent (the tree checks say their own,
---- [`internal.build.tree_checks`]). Given nil, it ends the stage that runs and begins none. A run of named paths says nothing;
---- one of `--changed` speaks, since it can read and lay out every file and resolves every file's links.
+--- Returns a callback that prints on stderr when each stage of a whole-tree run begins, and how long the previous
+--- stage took if it took 3 s or more. This keeps a cold run, whose first stages take minutes, from going silent (the
+--- tree checks report their own stages, [`internal.build.tree_checks`]). Passing nil ends the running stage and
+--- begins no new one. A run over named paths prints nothing. A `--changed` run prints stages because it can read and
+--- lay out every file and resolves every file's links.
 local function stages(ctx: Fix): function(name: string?)
   local whole = assert(ctx.picked).whole
   local record Running
@@ -2920,10 +2921,10 @@ local function stages(ctx: Fix): function(name: string?)
   end
 end
 
---- `cosmic fix [path...]`, or `cosmic check [path...]` where `checking`. Each phase above does one part, in
---- order, and the first to return an exit code ends the run. `asked` is what the command line asks.
---- `checking` is whether the run writes nothing, and fails on what a fix would write. Returns the exit
---- code: 0 when nothing is left to fix.
+--- Runs `cosmic fix [path...]`, or `cosmic check [path...]` when `checking` is true. Each phase above does one part
+--- in order, and the first to return an exit code ends the run. `asked` is what the command line asks. When
+--- `checking` is true, the run writes nothing and fails on anything a fix would write. Returns the exit code: 0 when
+--- nothing is left to fix.
 local function fix_verb(asked: fix.Asked, checking: boolean): integer
   voice.verb = if checking then "check" else "fix" end
   local root, root_trouble = Fs.absolute(".")
@@ -2933,12 +2934,12 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
   end
   local ctx: Fix = { argv = asked.argv, checking = checking, started = Clock.monotonic_ns(), paths = asked.paths,
     changes_only = asked.changed, rename = asked.rename, root = root }
-  -- In cosmic's own tree the rules are the tree's: a tool
-  -- older than the tree would check with the old ones and say nothing, so
-  -- it rebuilds itself first and re-enters this command line.
+  -- In cosmic's own tree, the rules belong to the tree. A tool older than the tree would check with the old rules and
+  -- say nothing, so it rebuilds itself first and re-enters this command line.
   local code = reboot.stale_exit(asked.argv)
   if code ~= nil then return code end
-  -- A run over the whole tree that reads what one that passed read finds what it found ([`internal.build.fix.verdict`]).
+  -- If a whole-tree run reads the same inputs as a passing run, it produces the same result
+  -- ([`internal.build.fix.verdict`]).
   local key = whole_key(ctx)
   if key ~= nil and Verdict.held(verdicts_path(assert(ctx.root)), key) then
     voice.summary("the whole tree, as a run that passed read it (" .. key:sub(1, 12) ..
@@ -2950,10 +2951,10 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
   if ctx.rename ~= nil then
     code = rename_first(ctx)
     if code ~= nil then return code end
-    -- With no paths named, the rest of the run lays out and checks the files the rename wrote, not the whole tree:
-    -- in cosmic's own tree that is seconds, not minutes of the checks that span it.
-    -- Those are the files it wrote and each Teal file that binds the module by `require`, where a use `cosmic uses`
-    -- missed would hide: the build of them names any place left.
+    -- With no paths given, lay out and check only the files the rename wrote, not the whole tree. In cosmic's own
+    -- tree this takes seconds instead of minutes of tree-wide checks. Include the files the rename wrote and each
+    -- Teal file that loads the module with `require`, where a use `cosmic uses` missed could hide. Building those
+    -- files reports any remaining use.
     local renamed = ctx.renamed
     if renamed ~= nil and #renamed > 0 and #assert(ctx.paths) == 0 and ctx.changes_only ~= true then
       local Rename = require("internal.build.fix.rename")
@@ -2981,17 +2982,17 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
     else
       code = go_on_rebuilt(ctx, {})
       if code ~= nil then return code end
-      -- A run the rename did not narrow covers what it would have without one.
+      -- A run that the rename did not narrow covers the same files as a run without a rename.
       start_projects(ctx)
     end
   end
-  -- Only a run over the whole of cosmic's tree makes the memoed checks worth sharing; one that cannot share makes
-  -- them itself.
+  -- Only a run over all of cosmic's tree makes the memoed checks worth sharing. A run that cannot share runs them
+  -- itself.
   if assert(ctx.picked).whole and assert(ctx.standing).own then
     local _, _ = tree_checks.share_checks()
   end
-  -- A narrowed run holds no write lock of the memo while it checks, so it never waits behind a whole run beside it, nor
-  -- makes one wait: its rows are written at the end of each kind, or dropped where the memo is busy.
+  -- A narrowed run holds no write lock on the memo while checking, so it never waits for or blocks a concurrent
+  -- whole-tree run. Its rows are written at the end of each kind, or dropped if the memo is busy.
   check_memo.buffer_writes(not (assert(ctx.picked).whole and assert(ctx.picked).every == nil))
   start_tally(ctx)
   local stage = stages(ctx)
@@ -3015,18 +3016,16 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
   phase:next("fix: report")
   say_notes(ctx)
   code = report(ctx)
-  -- Kept only where nothing changed while the run read it.
+  -- Keep the verdict only if nothing changed while the run read the tree.
   if code == 0 and key ~= nil and whole_key(ctx) == key then
     local _, _ = Verdict.keep(verdicts_path(assert(ctx.root)), key)
   end
   return code
 end
 
---- [`fix_verb`] under Lua's generational collector, and the incremental
---- one, Lua's default, after it. A run holds what the links read of every file
---- ([`links.Facts`]) from its parse to the end, and rebuilds its tree
---- meanwhile: the incremental collector traverses all of it again at
---- each cycle, which costs a whole run more than the rest of the links.
+--- Runs [`fix_verb`] under Lua's generational collector, then restores Lua's default incremental collector. A run
+--- keeps [`links.Facts`] for every file from parsing to the end while rebuilding the tree. The incremental collector
+--- traverses all of those facts on each cycle, which costs a whole-tree run more than the rest of link checking.
 local function collected(asked: fix.Asked, checking: boolean): integer
   collectgarbage("generational")
   local code = fix_verb(asked, checking)
@@ -3042,7 +3041,7 @@ function fix.check(asked: fix.Asked): integer
   return collected(asked, true)
 end
 
---- [`internal.build.fix.format`]'s `format` of `source`, the contents of the file `name`.
+--- Formats `source` (the contents of file `name`) with [`internal.build.fix.format`]'s `format`.
 function fix.format_text(source: string, name: string): Format.Result
   return Format.format(source, name)
 end

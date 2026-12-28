@@ -622,11 +622,9 @@ local function substitute(text: string, marker: string, replacement: string): st
   return (text:gsub(marker, function(): string return replacement end))
 end
 
---- The template without its comment lines, which explain it here but
---- would only spend the header's fixed 16 KiB in every artifact. The
---- template has no heredoc and no quoted text spanning lines, so a line
---- whose first non-blank is `#` is always a comment; the first line is
---- the `#!` interpreter line and stays.
+--- Returns `text` without its comment lines, which document the template here but would use up the header's fixed 16
+--- KiB in every artifact. The template has no heredoc and no multi-line quoted text, so any line whose first
+--- non-blank character is `#` is a comment. The first line is the `#!` interpreter line and is kept.
 local function without_comments(text: string): string
   local kept: mut {string} = {}
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do

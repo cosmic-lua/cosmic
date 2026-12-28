@@ -1,8 +1,6 @@
---- The fake of the tests of Seatbelt's hold on a child
---- (cosmic/child_seatbelt_test.tl, cosmic/child_seatbelt_terminal_test.tl and
---- cosmic/seatbelt_network_probe_test.tl), run as a [`cosmic.fake`] main, so
---- that they need no compiler, perl or nc of the macOS they run on. Its first
---- argument names the case and the rest are that case's words.
+--- Fake program for the Seatbelt child tests (cosmic/child_seatbelt_test.tl, cosmic/child_seatbelt_terminal_test.tl
+--- and cosmic/seatbelt_network_probe_test.tl). Runs as a [`cosmic.fake`] main so the tests need no compiler, perl or
+--- nc on macOS. The first argument names the case, and the remaining arguments are that case's arguments.
 
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
@@ -13,18 +11,20 @@ local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
 local testing = require("internal.cosmic.testing")
 
---- Says `<name>=ok`, or `<name>=fail errno=<n> (<why>)`, to stdout.
+--- Prints `<name>=ok` or `<name>=fail errno=<n> (<why>)` to stdout.
 local function say(name: string, done: boolean, why: string?, errno: integer?)
   local _ = Steps.print(name .. (if done then "=ok"
     else "=fail errno=" .. tostring(errno) .. " (" .. tostring(why) .. ")" end))
 end
 
---- Reports what this process can do with the terminal its stdin is on, one
---- `name=value` to a line: its name, whether that name opens again and its
---- mode can be changed, whether /dev/tty opens (and the errno where it does
---- not), whether each of the two lets an ioctl of the terminal through, and
---- whether /dev/tty, which is the session's controlling terminal, is this one: a
---- size set on it is then the size stdin has.
+--- Reports what this process can do with the terminal on stdin, one `name=value` per line:
+---
+--- - the terminal's name
+--- - whether that name can be opened again and its mode changed
+--- - whether /dev/tty opens, and the errno if it does not
+--- - whether each of the two allows a terminal ioctl
+--- - whether /dev/tty (the session's controlling terminal) is the same terminal as stdin: a size set on /dev/tty
+---   becomes stdin's size
 local function terminal(_: {string}): integer
   local name, _ = sys.ttyname(0)
   local _ = Steps.print("ttyname=" .. (name or "none"))
@@ -52,10 +52,9 @@ local function terminal(_: {string}): integer
   return 0
 end
 
---- Asks the name server `words[1]`:`words[2]` for the address of `words[3]`
---- through [`Net.lookup`], whose query is one datagram on a socket it binds nowhere, as a
---- program's own lookup is, and does not wait long for an answer: the test
---- reads the query at the port. Says `asked`.
+--- Queries the name server `words[1]`:`words[2]` for the address of `words[3]` using [`Net.lookup`], and prints
+--- `asked`. [`Net.lookup`] sends one datagram on an unbound socket, like a program's own lookup, and does not wait
+--- long for an answer. The test reads the query at the port.
 local function query(words: {string}): integer
   local port = assert(math.tointeger(tonumber(words[2]!)))
   local _, why = Net.lookup(words[3]!, Dns.A,
@@ -63,8 +62,8 @@ local function query(words: {string}): integer
   return Steps.print("asked: " .. tostring(why)) or 0
 end
 
---- Sends one datagram to `words[1]`:`words[2]` from a socket it binds, says
---- `sent` or why the system refused it, which a lookup's failure does not say.
+--- Sends one datagram to `words[1]`:`words[2]` from a bound socket. Prints `sent`, or prints why the system refused
+--- it (which a lookup failure does not report).
 local function datagram(words: {string}): integer
   local socket, trouble = Net.datagram(Net.udp("0.0.0.0", 0))
   if socket == nil then return Steps.print("bind: " .. tostring(trouble)) or 1 end
@@ -73,8 +72,8 @@ local function datagram(words: {string}): integer
   return Steps.print(if sent then "sent" else "send: " .. tostring(why) end) or 0
 end
 
---- Listens at `words[1]`:`words[2]`, says `listening` once it does or why it
---- cannot, then takes one connection and says what it read of it.
+--- Listens at `words[1]`:`words[2]` and prints `listening`, or prints why listening failed. Then accepts one
+--- connection and prints what it read.
 local function listen(words: {string}): integer
   local port = assert(math.tointeger(tonumber(words[2]!)))
   local listener, trouble = Net.listen(Net.tcp(words[1]!, port), { timeout_ns = Clock.seconds(2) })
@@ -87,9 +86,9 @@ local function listen(words: {string}): integer
   return Steps.print("read " .. tostring(data)) or 0
 end
 
---- Asks each name server /etc/resolv.conf names for example.com's address by
---- [`Net.lookup`], which is given the server and so reads no configuration itself, and
---- says `answer from <server>` for the first that answers.
+--- Queries each name server listed in /etc/resolv.conf for example.com's address using [`Net.lookup`], and prints
+--- `answer from <server>` for the first server that responds. [`Net.lookup`] receives the server directly and reads
+--- no configuration itself.
 local function resolve(_: {string}): integer
   local text, trouble = Fs.read("/etc/resolv.conf")
   if text == nil then return Steps.print("read resolv.conf: " .. tostring(trouble)) or 1 end
@@ -105,7 +104,7 @@ local function resolve(_: {string}): integer
   return 1
 end
 
---- Each case, handed the words past its name.
+--- Case handlers, each called with the arguments after the case name.
 local cases: {string:function({string}): integer} = {
   terminal = terminal,
   -- Connects to `words[1]`:`words[2]` over TCP.
@@ -118,8 +117,8 @@ local cases: {string:function({string}): integer} = {
   datagram = datagram,
   listen = listen,
   resolve = resolve,
-  -- Says for each kind of System V object `<kind>=made <id>`, which the test
-  -- removes, or why it could not make one.
+  -- For each kind of System V object, prints `<kind>=made <id>` (which the test removes), or prints why it could not
+  -- create the object.
   sysv = function(_: {string}): integer
     for _, kind in ipairs({ "shm", "sem", "msg" }) do
       local id, why, errno = testing.sysv_make(kind)
@@ -131,17 +130,16 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
-  -- Starts this program, `words[1]`, again as the case "stay" and ends once
-  -- that copy has left this process's session and written its pid file
-  -- `words[2]`: until then the end of the run would end the copy too.
+  -- Starts this program (`words[1]`) again with the "stay" case and exits once that copy has left this process's
+  -- session and written its pid file `words[2]`. Until then, ending this run would end the copy too.
   leave = function(words: {string}): integer
     local program, pidfile = words[1]!, words[2]!
     local pid, why = process.spawn({ path = program, argv = { program, "stay", pidfile } })
     if pid == nil then return Steps.fail("spawn", why) end
     return Steps.wait_for(pidfile) or 0
   end,
-  -- Leads a session of its own, then writes its pid file whole by a rename. It
-  -- ends by itself in time, since a test that fails may leave it.
+  -- Starts a new session, then writes its pid file whole through a rename. Exits on its own in time, because a
+  -- failing test may leave it behind.
   stay = function(words: {string}): integer
     local session, why = sys.setsid()
     if session == nil then return Steps.fail("setsid", why) end

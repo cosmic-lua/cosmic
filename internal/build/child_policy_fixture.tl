@@ -1,7 +1,6 @@
---- What the tests of [`Child.start`]'s `policy` on a live child share
---- (cosmic/child_policy_*_test.tl): when a start's refusal is the host
---- giving no sandbox, a fake run under a policy, and the place the
---- tests of `nest` run one in. Test support.
+--- Shared test helpers for testing [`Child.start`]'s `policy` on a live child (cosmic/child_policy_*_test.tl).
+--- Detects when a start fails because the host does not support sandboxing, runs the fake program under a policy, and
+--- sets up the directories for `nest` tests.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -10,14 +9,14 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
--- Required, so the fake's main is of each test's closure.
+-- Required so the fake's main is included in each test's closure.
 local _ = require("internal.build.child_policy_fake")
 
 local record child_policy_fixture
   --- The fake's main, internal/build/child_policy_fake.tl: each test's fake runs it.
   FAKE: string
 
-  --- What a case left and how its program ended.
+  --- The output and exit status of a fake case.
   record Outcome
     code: integer
     said: string
@@ -29,11 +28,9 @@ local record child_policy_fixture
     work: string
   end
 
-  --- What a test of `nest` starts a fake in ([`nest_placed`]): the
-  --- fake, a working directory holding `ro/a`, a directory `rw` beside
-  --- it and one, `extra`, that only the first sandbox is given, the
-  --- directory a start of the fake's own builds its root in, and the
-  --- grants of the fake and the working directories.
+  --- Fixture for `nest` tests, built by [`nest_placed`]. Holds the fake program (`probe`), a working directory
+  --- (`work`) with `ro/a` and `rw`, an `extra` directory granted only to the first sandbox, a `scratch` directory
+  --- where a start by the fake builds its root, and the grants for the fake and working directories.
   record NestPlace
     probe: string
     work: string
@@ -43,16 +40,14 @@ local record child_policy_fixture
   end
 end
 
---- Whether `why`, a start's failure, is the platform or the host giving no
---- Landlock, seccomp, user namespace, root or idmapped mount (a container's
---- runtime may refuse one on a file system that supports it). A root the
---- host refuses (EPERM, EACCES) is told in those words by
---- core/sandbox_root.c's message; one that fails by another errno names none
---- of them but ENOSYS, a kernel with no such call, so the test fails: it is
---- a path or a mount point of cosmic's own making, or, seldom, a limit such
---- as fs.mount-max. A refusal
---- of the policy itself (`sandbox: policy: `, which may name Landlock or a
---- namespace in its remedy) is never the host's, so the test fails.
+--- Returns true if `why` is a start failure caused by the platform or host lacking Landlock, seccomp, user
+--- namespaces, a root, or an idmapped mount (a container runtime may refuse an idmapped mount even on a file system
+--- that supports it).
+---
+--- A host refusal of a root (EPERM, EACCES) matches the wording in core/sandbox_root.c. Any other errno except ENOSYS
+--- (a kernel without the system call) does not match, so the test fails: that points to a path or mount point cosmic
+--- created, or rarely a limit such as fs.mount-max. A refusal of the policy itself (`sandbox: policy: `, which may
+--- mention Landlock or a namespace in its remedy) returns false, so the test fails.
 function child_policy_fixture.unsandboxable(why: string): boolean
   if why:find("sandbox: policy: ", 1, true) then return false end
   for _, word in ipairs({ "Landlock", "seccomp", "not implemented", "namespace", "own /proc",
@@ -62,25 +57,25 @@ function child_policy_fixture.unsandboxable(why: string): boolean
   return false
 end
 
---- The requirement a skip for `why`, a refusal [`child_policy_fixture.unsandboxable`] says is the host's, stands for
---- ([`Test.skip`]'s `need`), so that a CI leg that promises it fails rather than skip what it no longer checks. A
---- refusal of an idmapped mount, a namespace or a root is of `nest`, which promises a sandbox of a start's own.
+--- Returns the requirement name ([`Test.skip`]'s `need`) for a host refusal `why` identified by
+--- [`child_policy_fixture.unsandboxable`]. A CI leg that promises that requirement fails instead of skipping. A
+--- refusal of an idmapped mount, a namespace, or a root maps to `nest`, which promises a sandbox of a start's own.
 function child_policy_fixture.need(why: string): string
-  -- Before the namespace its remedy names.
+  -- Checked before matching the namespace mentioned in its remedy.
   if why:find("own /proc", 1, true) ~= nil then return "own_proc" end
   if why:find("Landlock is not available", 1, true) ~= nil then return "landlock" end
-  -- A kernel with an older Landlock lacks no more than the version, which a leg that promises `landlock` never did.
+  -- A kernel with an older Landlock only lacks that ABI version, which a leg promising `landlock` does not promise.
   local version = why:match("Landlock ABI (%d+)")
   if version ~= nil then return "landlock:" .. version end
-  -- What a start says of ENOSYS, whichever of the two the kernel lacks.
+  -- Message returned for ENOSYS, whether the kernel lacks Landlock or seccomp.
   if why:find("held by Landlock and seccomp", 1, true) ~= nil then return "sandbox" end
   return "nest"
 end
 
---- Runs the case `args` in `program` under `policy`, starting in `cwd`: its output
---- (stderr beside stdout) and how it ended. Skips the test where the host
---- gives no sandbox; fails it where the start is refused for another
---- reason, which `refused` is told. `fds` are the descriptors it is handed, as [`Child.start`]'s `fds`.
+--- Runs `program` with `args` under `policy` in `cwd` and returns its exit code and combined output (stderr merged
+--- into stdout). Skips the test if the host does not support sandboxing. Fails the test if the start is refused for
+--- another reason (use `refused` to test those). `fds` are extra descriptors passed to the child, as in
+--- [`Child.start`]'s `fds`.
 function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd: string, args: {string},
                                     fds?: {integer:integer | string}): child_policy_fixture.Outcome
   local result, why = Child.run({ program, table.unpack(args) },
@@ -93,29 +88,28 @@ function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd
   return { code = result.code or -1, said = result.stdout or "" }
 end
 
---- Why a start under `policy` is refused, "" for none. Skips the test where
---- the refusal is the host's.
+--- Returns the refusal message when starting `program` under `policy` in `cwd` fails, or "" if it starts. Skips the
+--- test if the host caused the refusal.
 function child_policy_fixture.refused(program: string, policy: Sandbox.Policy, cwd: string): string
   local handle, why = Child.start({ program, "print", "hi" }, { timeout_ns = Child.FOREVER, policy = policy, cwd = cwd })
   if handle ~= nil then
     local _, _ = handle:wait()
     return ""
   end
-  -- A refusal of the policy itself, which no system call gave, is the result; the host's is a skip.
+  -- Return a policy refusal (no system call errno) as the result; skip on a host refusal.
   if why.errno ~= 0 and child_policy_fixture.unsandboxable(tostring(why)) then
     Test.skip(tostring(why), child_policy_fixture.need(tostring(why)))
   end
   return tostring(why)
 end
 
---- A permission mode written in octal.
+--- Returns the integer value of an octal permission mode.
 local function octal(text: string): integer
   return assert(math.tointeger(tonumber(text, 8)))
 end
 
---- Builds the fake and a working directory in `tmp`, opened to
---- everyone as a sandbox's own user needs it of the host's tree, whatever
---- the umask they were made under.
+--- Builds the fake and a working directory in `tmp`, making them accessible to all users regardless of umask because
+--- a sandbox's own user must traverse the host tree.
 function child_policy_fixture.placed(tmp: string): child_policy_fixture.Place
   searchable.open(tmp)
   local probe = assert(Fake.build(tmp .. "/fake", child_policy_fixture.FAKE))
@@ -127,8 +121,8 @@ function child_policy_fixture.placed(tmp: string): child_policy_fixture.Place
   return { probe = probe, work = work }
 end
 
---- Builds a [`NestPlace`] in `tmp`, by the real paths a root binds a grant
---- at and mountinfo names. `tmp` is the test's temporary directory.
+--- Builds a [`NestPlace`] in the test's temporary directory `tmp`, using resolved real paths that match how a sandbox
+--- root binds grants and how mountinfo lists them.
 function child_policy_fixture.nest_placed(tmp: string): child_policy_fixture.NestPlace
   local base = assert(sys.realpath(searchable.open(tmp)))
   local probe = assert(Fake.build(base .. "/fake", child_policy_fixture.FAKE))
@@ -147,7 +141,7 @@ function child_policy_fixture.nest_placed(tmp: string): child_policy_fixture.Nes
       { path = work .. "/rw", letters = "rwc" } } }
 end
 
---- A copy of `grants` with `more` after them.
+--- Returns a copy of `grants` with `more` appended.
 function child_policy_fixture.with(grants: {Sandbox.Grant}, ...: Sandbox.Grant): {Sandbox.Grant}
   local out: mut {Sandbox.Grant} = {}
   for _, grant in ipairs(grants) do
@@ -161,7 +155,7 @@ end
 
 child_policy_fixture.FAKE = "internal.build.child_policy_fake"
 
---- The directories a policy's `tmp` made that are still in the temporary directory.
+--- Returns the names of policy `tmp` directories still present in the temporary directory.
 function child_policy_fixture.sandbox_directories(): {string}
   local found: mut {string} = {}
   for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
@@ -170,8 +164,8 @@ function child_policy_fixture.sandbox_directories(): {string}
   return found
 end
 
---- The user ids a `Uid:` line of /proc/self/status lists, as a fake prints them for `status-field Uid`: real,
---- effective, saved and filesystem.
+--- Returns the user IDs (real, effective, saved, and filesystem) parsed from a /proc/self/status `Uid:` line printed
+--- by `status-field Uid`.
 function child_policy_fixture.uids(said: string): {integer}
   local found: mut {integer} = {}
   for number in said:gmatch("%d+") do

@@ -1,16 +1,12 @@
---- Every C function of the core that a test must enter: each one
---- [`Coverage.native_functions`] names in a `core/*.c` file. Every core
---- cosmic ships and tests with observes its own C, so a whole test run of
---- cosmic's own tree -- locally, on the release core, and in CI, on the
---- sanitized one too -- fails for any function no test enters, in its own
---- process or in one it starts (see [`Coverage.children`]), unless `exempt`
---- names it with the reason no test can, or `exempt_on` does for the
---- host the run is on. A function whose named prerequisite the runner
---- found absent is reported unavailable on that host alone.
+--- Tracks every C function of the core that a test must enter: each function [`Coverage.native_functions`] lists in a
+--- `core/*.c` file. Every core cosmic ships and tests with observes its own C. A whole test run of cosmic's own tree
+--- (locally on the release core, and in CI on the sanitized core too) fails if no test enters a function, either in
+--- its own process or in a child process it starts (see [`Coverage.children`]). A function is exempt if `exempt`
+--- names it with the reason no test can enter it, or if `exempt_on` names it for the current host. A function whose
+--- named prerequisite the runner found absent is reported unavailable on that host alone.
 ---
---- A header's `static inline` helper is left out: every file that uses it
---- compiles its own copy and inlines it where it is small, so whether one
---- remaining copy's first line runs says nothing about the tests.
+--- A header's `static inline` helper is left out. Every file that uses it compiles its own copy and inlines it when
+--- it is small, so whether one remaining copy's first line runs says nothing about the tests.
 
 local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
@@ -19,30 +15,29 @@ local host_names = require("internal.build.host_names")
 local type host_requires = require("internal.build.host_requires")
 
 local record c_functions
-  --- How a run's hits measure up against every C function.
+  --- Result of comparing a run's hits against every C function.
   record Tally
-    --- The functions no test entered and none exempts, by [`key_of`], sorted.
+    --- Functions that no test entered and that are not exempt, each named by [`key_of`], sorted.
     unentered: mut {string}
-    --- How many were entered.
+    --- Number of functions entered.
     mut entered: integer
-    --- How many are exempt and were not entered.
+    --- Number of exempt functions that were not entered.
     mut exempted: integer
-    --- How many functions there are.
+    --- Total number of functions.
     total: integer
-    --- The exempt functions a test entered after all, by [`key_of`], sorted:
-    --- this core no longer needs their exemption, though another may.
+    --- Exempt functions that a test entered, each named by [`key_of`], sorted. This core does not need their
+    --- exemption, though another core may.
     stale: mut {string}
     --- The functions this host cannot enter, each with its missing
     --- requirement and the probe's reason. An entered function stays entered.
     unavailable: mut {string}
   end
-  --- What a share of the whole suite writes for the join of every share
-  --- (COSMIC_TEST_UNENTERED, internal/ci/unentered.tl).
+  --- Returns what one share of the whole suite writes for the join of every share (COSMIC_TEST_UNENTERED,
+  --- internal/ci/unentered.tl).
   share_list: function(index: integer, count: integer, tally: Tally): string
 
-  --- Where one C function's body is: its [`key_of`], its file, the line it
-  --- is defined on (`first`) and the line after its last (`stop`, nil for the
-  --- end of the file).
+  --- Location of a C function's body: its [`key_of`], its file, its definition line (`first`), and the line after its
+  --- last line (`stop`, or nil for the end of the file).
   record Span
     key: string
     path: string
@@ -94,8 +89,8 @@ local exempt: {string: string} = {
     "Seatbelt profile holds on macOS, which no grant lets write its worker's coverage directory once " ..
     "it has; cosmic/child_policy_cosmic_test.tl's no-x test sees what it holds",
   ["core/sandbox_root.c:descriptor_kind"] = init_only,
-  -- mirrored_mode is inlined into it on every core, so has no entry of
-  -- its own; the checked core keeps this one out of line.
+  -- mirrored_mode is inlined into make_mirrored on every core, so it has no entry of its own. The checked core keeps
+  -- make_mirrored out of line.
   ["core/sandbox_root.c:make_mirrored"] = sandbox_only,
   ["core/syscalls.c:cosmic_mountinfo_local_flock"] = "a release core calls it only for a file on NFS, which no " ..
     "test's host has; the checked core's testing table reaches it (`mountinfo_local_flock`), and its run enters it",
@@ -110,14 +105,13 @@ local exempt: {string: string} = {
     "refuses, and core/promises_test.tl runs the program it installs on every host",
 }
 
---- The C functions no test can enter on one kind of host, by its
---- uname(2) sysname and then by [`key_of`], and why: another host's run
---- still holds them to being entered.
+--- The C functions no test can enter on a given host, keyed by uname(2) sysname and then by [`key_of`], with reasons.
+--- Runs on other hosts still require them to be entered.
 local exempt_on: {string: {string: string}} = {
   Linux = {},
   Darwin = {
-    -- Every Linux core, the checked one too, is static musl, whose printf
-    -- measures each `%s` with the core's strnlen, so a Linux run holds it.
+    -- Every Linux core, including the checked core, uses static musl. Its printf measures each `%s` with the core's
+    -- strnlen, so a Linux run enters strnlen.
     ["core/strnlen.c:strnlen"] = "libSystem's printf measures a `%s` with its own strnlen, never the core's, " ..
       "and no test need reach the core's; bin/zig build boot's strnlen " ..
       "check covers it",
@@ -137,17 +131,15 @@ local prerequisites: {string: string} = {
   ["core/sandbox_rules.c:plan_limit"] = "path:/proc/thread-self/children",
   ["core/sandbox_rules.c:thread_count"] = "path:/proc/thread-self/children",
   ["core/sandbox_rules.c:unaccounted_descriptor"] = "path:/proc/thread-self/children",
-  -- What core/vector.c's has_avx512_vnni and has_avx_vnni ask before they
-  -- choose each kernel, which cosmic/vector_storage_test.tl's kernel
-  -- comparison then enters; an aarch64 core builds neither.
+  -- The CPU features core/vector.c's has_avx512_vnni and has_avx_vnni check before choosing each kernel, which
+  -- cosmic/vector_storage_test.tl's kernel comparison then enters. An aarch64 core builds neither kernel.
   ["core/vector.c:dot_i8_avx512_vnni"] = "cpu:avx512_vnni+avx512f+avx512vl+xcr0_zmm",
   ["core/vector.c:dot_i8_avx_vnni"] = "cpu:avx_vnni+xcr0_ymm",
 }
 
---- Each function's required host name, copied so a caller cannot change
---- the obligations [`tally`] holds. The runner probes them before workers
---- start, and the whole-tree check requires a CI leg to promise each but
---- a `cpu:` name, which no leg can promise ([`internal.build.host_names`]).
+--- Returns a copy of each function's required host name so callers cannot change the obligations [`tally`] holds. The
+--- runner probes them before workers start. The whole-tree check requires a CI leg to promise every name except
+--- `cpu:` names, which no leg can promise ([`internal.build.host_names`]).
 function c_functions.prerequisites(): mut {string: string}
   local out: mut {string: string} = {}
   for key, name in pairs(prerequisites) do
@@ -156,9 +148,8 @@ function c_functions.prerequisites(): mut {string: string}
   return out
 end
 
---- Known absent prerequisites, with their reasons. `promises` is the
---- list the run holds its leg to, nil or none for a run that holds it to
---- nothing: no promised absence, refused name or failed probe can remove a
+--- Returns prerequisites known to be absent, mapped to their reasons. `promises` is the list the run holds its leg
+--- to, nil or empty if the run holds it to nothing. No promised absence, refused name or failed probe can remove a
 --- function's obligation.
 function c_functions.unavailable(answers: {host_requires.Answer}, promises?: {string}): {string: string}
   local out: mut {string: string} = {}
@@ -171,13 +162,13 @@ function c_functions.unavailable(answers: {host_requires.Answer}, promises?: {st
   return out
 end
 
---- How `function` is named in `exempt` and in a failure.
+--- Returns the name used for `function` in `exempt` and in a failure.
 local function key_of(fn: Coverage.Function): string
   return fn.path .. ":" .. fn.name
 end
 
---- Whether `here`, one file's hits, holds a line from `first` up to but
---- not including `stop` (nil for the end of the file).
+--- Returns true if `here`, one file's hits, contains a line from `first` up to but not including `stop` (or through
+--- the end of the file if `stop` is nil).
 local function hit_between(here: {integer: boolean}, first: integer, stop: integer?): boolean
   for line in pairs(here) do
     if line >= first and (stop == nil or line < stop) then return true end
@@ -185,10 +176,9 @@ local function hit_between(here: {integer: boolean}, first: integer, stop: integ
   return false
 end
 
---- The line after the one a function beginning on `first` ends on, in
---- `lines`, its file's source: the tree's C layout closes a function
---- with a `}` alone at the start of a line, or on its first line when
---- that line opens and closes it. Nil when no such line follows.
+--- Returns the line after the end of the function beginning on `first` in `lines`, its file's source. The tree's C
+--- layout closes a function with a `}` alone at the start of a line, or on its first line when that line opens and
+--- closes it. Returns nil if no such line follows.
 local function after_end(lines: {string}, first: integer): integer?
   local text = lines[first]
   if text ~= nil and text:match("^%S.*{.*}%s*$") ~= nil then return first + 1 end
@@ -198,9 +188,8 @@ local function after_end(lines: {string}, first: integer): integer?
   return nil
 end
 
---- The line `name` is defined on in `lines`, its file's source, or nil:
---- the tree's C layout starts a definition at the start of a line and
---- writes `name (`, and a declaration that reaches `;` before `{` is only
+--- Returns the line where `name` is defined in `lines`, its file's source, or nil if not found. The tree's C layout
+--- starts a definition at the start of a line and writes `name (`. A declaration that reaches `;` before `{` is only
 --- a prototype.
 local function definition(lines: {string}, name: string): integer?
   local spaced = " " .. name .. " ("
@@ -218,10 +207,9 @@ local function definition(lines: {string}, name: string): integer?
   return nil
 end
 
---- The text of each C file `functions` names, read under `root`, by
---- path; a file that cannot be read is left out. Read them as a run
---- starts: a hit's line is one of the text the core was built from, and
---- a file edited while the tests run has its functions elsewhere.
+--- Returns the text of each C file listed in `functions`, read under `root` and keyed by path. Any file that cannot
+--- be read is omitted. Read these files as a run starts: a hit's line comes from the source the core was built from,
+--- and a file edited while the tests run has its functions at different lines.
 function c_functions.texts(root: string, functions: {Coverage.Function}): {string: string}
   local texts: mut {string: string} = {}
   for _, fn in ipairs(functions) do
@@ -233,7 +221,7 @@ function c_functions.texts(root: string, functions: {Coverage.Function}): {strin
   return texts
 end
 
---- The lines of each of `texts` ([`c_functions.texts`]), by path.
+--- Returns the lines of each file in `texts` ([`c_functions.texts`]), keyed by path.
 function c_functions.sources(texts: {string: string}): {string: {string}}
   local sources: mut {string: {string}} = {}
   for path, text in pairs(texts) do
@@ -246,9 +234,8 @@ function c_functions.sources(texts: {string: string}): {string: {string}}
   return sources
 end
 
---- Where each C function of `functions` is, in `sources` (see [`tally`]
---- for what they hold): a function is entered when a hit lands anywhere in
---- its span.
+--- Returns the span of each C function in `functions` using `sources` (see [`tally`] for what `sources` holds). A
+--- function is entered when a hit lands anywhere in its span.
 function c_functions.spans(functions: {Coverage.Function}, sources?: {string: {string}}): {c_functions.Span}
   local starts: mut {string: mut {integer}} = {}
   for _, fn in ipairs(functions) do
@@ -282,24 +269,19 @@ function c_functions.spans(functions: {Coverage.Function}, sources?: {string: {s
   return out
 end
 
---- Measures `hits`, a run's hits, against `functions`, every C function
---- of the core. A function was entered when a hit lands anywhere in its
---- body: where the compiler inlines a call, the body runs without the
---- function's own first block, so its first line alone would miss it.
+--- Measures `hits`, a run's hits, against `functions`, every C function of the core. A function is entered when a hit
+--- lands anywhere in its body. When the compiler inlines a call, the body runs without the function's own first
+--- block, so checking only its first line would miss it.
 ---
---- `sources` holds each file's lines, by path, which say where a body
---- begins and ends: its definition, found by name, through its closing
---- brace. The line `functions` gives is where the function's first
---- instruction came from, which is a helper's when the helper was
---- inlined at the top of it. Without a file's source, a body is taken to
---- run from that line up to the next function's, which overreaches when
---- the function after it was inlined everywhere and so is not among
---- `functions` at all.
+--- `sources` holds each file's lines by path to locate where a body begins and ends: from its definition, found by
+--- name, through its closing brace. The line `functions` gives is where the function's first instruction came from,
+--- which belongs to a helper when that helper was inlined at the top of the function. Without a file's source, a body
+--- runs from that line up to the next function's line. That overreaches when the following function was inlined
+--- everywhere and is not in `functions` at all.
 ---
---- `sysname`, the host's uname(2) sysname, adds that host's own
---- exemptions (`exempt_on`) to those every host shares.
---- `unavailable` holds only prerequisites actually found absent, with
---- their reasons: never an unknown result or one the run's leg promised.
+--- `sysname`, the host's uname(2) sysname, adds that host's exemptions (`exempt_on`) to those every host shares.
+--- `unavailable` holds only prerequisites actually found absent, with their reasons: never an unknown result or a
+--- prerequisite the run's leg promised.
 function c_functions.tally(functions: {Coverage.Function}, hits: Coverage.Hits,
                            sources?: {string: {string}}, sysname?: string,
                            unavailable?: {string: string}): c_functions.Tally
@@ -339,10 +321,9 @@ function c_functions.tally(functions: {Coverage.Function}, hits: Coverage.Hits,
   return tally
 end
 
---- The list share `index` of `count` writes of `tally`: a line `shard
---- I/N`, then each function its tests did not enter and none exempts, a
---- line each. A function in every share's list is one no test of the
---- whole suite entered, which the join of every share fails for.
+--- Returns the list that share `index` of `count` writes for `tally`: a `shard I/N` header line, followed by each
+--- unentered, non-exempt function on its own line. A function that appears in every share's list was not entered by
+--- any test in the whole suite, and joining the shares fails for it.
 function c_functions.share_list(index: integer, count: integer, tally: c_functions.Tally): string
   local lines: mut {string} = { string.format("shard %d/%d", index, count) }
   for _, key in ipairs(tally.unentered) do

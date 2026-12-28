@@ -1,7 +1,6 @@
---- What core/database_start_test.tl and core/database_start_sandbox_test.tl
---- share: fixture databases built with the tree's own schema, a bare core
---- started against one past its launcher, and the lines a program of
---- theirs prints. Test support.
+--- Shared helpers for core/database_start_test.tl and core/database_start_sandbox_test.tl: fixture databases built
+--- with the tree's own schema, starting a bare core directly against a fixture database past its launcher, and
+--- parsing the lines a fixture program prints. Test support.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -24,9 +23,9 @@ local record database_start_fixture
 
   --- What a fixture database records of itself.
   record Made
-    --- The program the database names as `main`; nil for none.
+    --- The program the database names as `main`, or nil if unset.
     main?: string
-    --- The digest of the core it was written for; nil for none.
+    --- The digest of the core the database was written for, or nil if unset.
     core?: string
     --- Whether it carries the standard library modules its programs load.
     library: boolean
@@ -44,10 +43,9 @@ local function blob(value: string): Sqlite.Value
   return { blob = value }
 end
 
---- The modules `roots` need and the names each requires, from the rows
---- the running binary carries, for a program that loads the same
---- libraries this test does: [`Store.requires`] and [`Store.bytecode`]
---- cover a module this test's closure holds.
+--- Returns the modules `roots` need (with the names each requires) and their bytecode, read from the running binary's
+--- rows for a program that loads the same libraries as this test. [`Store.requires`] and [`Store.bytecode`] cover any
+--- module in this test's closure.
 local function closure(roots: {string}): {Module}, {string:string}
   local found: mut {Module} = {}
   local bytecode: mut {string:string} = {}
@@ -78,8 +76,8 @@ local record Meta
   value: string
 end
 
---- Writes the database at `path` holding `modules`, the library they
---- load when `made.library`, and the meta rows `made` says.
+--- Writes a fixture database to `path` containing `modules`, the library modules they load if `made.library` is true,
+--- and the meta rows specified by `made`.
 function database_start_fixture.write_database(path: string, modules: {Module}, made: Made)
   local _, _ = Fs.remove(path)
   local db = assert(schema.hold(assert(Sqlite.open(path, { writable = true }))))
@@ -122,22 +120,20 @@ function database_start_fixture.write_database(path: string, modules: {Module}, 
   assert(db:close())
 end
 
---- The digest of the core the tests start, which a database it can run
---- against records.
+--- Returns the digest of the core the tests start, as recorded by a database that the core can run against.
 function database_start_fixture.core_digest(): string
   return (assert(Store.meta("host_image"), "this process has no core digest to record"))
 end
 
---- The core to start bare, or nil where this process has none to relaunch
---- (a host program, which a bare core is not).
+--- Returns the path to the core to start bare, or nil if this process has no core to relaunch (a host program, which
+--- a bare core is not).
 local function core_path(): string?
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil then return nil end
   return relaunch.argv[1]
 end
 
---- The core to start bare, skipping the test where this process has none
---- to relaunch.
+--- Returns the path to the core to start bare, or skips the test if this process has no core to relaunch.
 function database_start_fixture.core_or_skip(): string
   local core = core_path()
   if core == nil then Test.skip("this program has no core to start bare: it is a host program") end
@@ -145,8 +141,8 @@ function database_start_fixture.core_or_skip(): string
   return found
 end
 
---- The environment a bare core is started with: this program's own, less
---- the variables of the portable startup's own tests.
+--- Returns the environment for starting a bare core: this program's environment without the portable startup test
+--- variables.
 function database_start_fixture.environment(): {string:string}
   local env = Test.environment()
   env["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
@@ -159,7 +155,7 @@ function database_start_fixture.run(argv: {string}): Child.Result
     stderr = "capture", timeout_ns = Clock.seconds(30) })))
 end
 
---- The program's output as the lines `name<TAB>value` it prints.
+--- Parses `output` lines of the form `name<TAB>value` into a table from name to value.
 function database_start_fixture.fields(output: string): {string:string}
   local out: mut {string:string} = {}
   for line in output:gmatch("([^\n]*)\n") do
@@ -236,7 +232,7 @@ function database_start_fixture.info_module(): Module
   return { name = "probe.main", kind = "main", source = INFO, requires = LIBRARY }
 end
 
---- The path of a database the test makes, running `INFO`.
+--- Writes a fixture database running `INFO` in `tmp` (named `name`, or `program.db` by default) and returns its path.
 function database_start_fixture.info_database(tmp: string, name?: string): string
   local path = tmp .. "/" .. (name or "program.db")
   database_start_fixture.write_database(path, { database_start_fixture.info_module() },

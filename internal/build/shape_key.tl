@@ -1,54 +1,57 @@
---- The part of a source's text that the checks of the files that require it read, as a digest: its tokens, where each
---- begins in its line, and whether it begins one, and the lexical errors; and not its comments, nor the numbers of its
---- lines, nor how many blank lines separate its tokens, nor the tokens of the body of any of its functions; but the
---- modules it requires, in order, a body's too.
+--- Computes a digest of the part of a source file's text that the checks of files requiring it read. The digest
+--- includes the file's tokens, each token's column, whether each token begins a line, its lexical errors, and the
+--- modules it requires in order (including those inside function bodies). It excludes comments, line numbers, the
+--- number of blank lines between tokens, and the tokens inside function bodies.
 ---
---- A compile ([`internal.build.plans`]) is kept under the text of the file itself and this digest of every module it
---- requires. What a check reads of a module it requires is that module's types, which come from its
---- tokens: the parser asks of two tokens only whether they are on one line and, in a recovery from a
---- syntax error, how far each is indented, and no check reads a comment or a line number of another file (an error is
---- always the file's own, at its own place). So an edit to a comment of a module, or to the blank lines between its
---- statements, changes no result for a file that requires it, and its digest is the same. Nor does an edit inside the
---- body of a function: what another module reads of a module is what lowering it declared, which a body never adds to
---- ([`in_bodies`]). So an edit to a body low in the tree checks that file again, and not every file above it.
+--- A compile ([`internal.build.plans`]) is keyed by the file's own text and this digest of every module it requires.
+--- A check reads only a required module's types, which come from its tokens. Of two tokens, the parser asks only
+--- whether they are on the same line and, when recovering from a syntax error, how far each is indented. No check
+--- reads a comment or a line number from another file (an error is always the file's own, at its own place). So
+--- editing a comment or the blank lines between statements changes no result for a requiring file, and leaves the
+--- digest unchanged. The same holds for an edit inside a function body: another module reads only what lowering
+--- declared, and a function body never adds to those declarations ([`in_bodies`]). So editing a function body low in
+--- the tree checks that file again, not every file above it.
 ---
---- A token is held by its kind, its bytes (a string's quotes and a long string's brackets with it), its column and
---- whether it is the first on its line, so that moving a token on its line, joining two lines or breaking one changes the
---- digest; a lexical error by its code, message and fix, so that a long comment, which the grammar refuses and the check
---- of the lexer counts, is held for what it is.
+--- Each token is recorded by its kind, its bytes (including a string's quotes and a long string's brackets), its
+--- column, and whether it is the first token on its line, so moving a token on its line, joining two lines, or
+--- breaking a line changes the digest. Each lexical error is recorded by its code, message, and fix, so a long
+--- comment (which the grammar refuses and the lexer check counts) is recorded for what it is.
 local Ast = require("lang.ast")
 local Digests = require("internal.cosmic.digests")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 
 local record ShapeKey
-  --- The digest of the source `text` of the file `name`.
+  --- Returns the digest of the source `text` for the file `name`.
   digest: function(text: string, name: string): string
-  --- The digest of a source the parser took with no error, from its tree `chunk`: [`digest`]'s of its text.
+  --- Returns the digest of a source that parsed with no errors, from its tree `chunk`, matching [`digest`] on its
+  --- text.
   parsed: function(chunk: Ast.Chunk): string
-  --- What the source of the tree `chunk` reads of the modules it requires, and its *parts*, for the modules that require it
-  --- to be keyed by the ones they read ([`internal.build.compile_reads`], which reads this text). A line each, its fields by
-  --- tabs:
+  --- Returns what the source of `chunk` reads from the modules it requires, along with its *parts*, so modules that
+  --- require it can be keyed by the parts they read ([`internal.build.compile_reads`] reads this text). Each line has
+  --- tab-separated fields:
   ---
-  --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, a
-  ---   stage of a template written in a call too, and `module *` where the module is used in any other way;
-  --- - `r` where the source returns a record it declares at its top, whose members are parts read one by one, and `w`
-  ---   where it returns anything else, which is read whole;
-  --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to, and where and in which
-  ---   scopes it is declared), the names it writes that parts of this source have (`*` for the record returned, used as more
-  ---   than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
+  --- - `u`, followed by each read of the whole source (including function bodies): `module member` when a module's
+  ---   member is read by name (including a template stage written in a call), and `module *` when the module is used
+  ---   in any other way.
+  --- - `r` if the source returns a record declared at its top level (whose members are parts read one by one), or `w`
+  ---   if it returns anything else (which is read whole).
+  --- - a part: `p`, its names, its digest (its tokens, plus for each name it writes the module it is bound to and
+  ---   where and in which scopes it is declared), the names it writes that belong to parts of this source (`*` if the
+  ---   returned record is used as more than a prefix), and its reads in the same form as `u`. The first part has no
+  ---   name and is read with any other part.
   ---
-  --- "" where a module it requires has a name with a space or a control byte, which a line cannot hold.
+  --- Returns "" if a required module has a name containing a space or a control byte, which a line cannot hold.
   reads: function(chunk: Ast.Chunk): string
-  --- [`ShapeKey.reads`] of the source `text` of the file `name`; "" where it does not parse.
+  --- Returns [`ShapeKey.reads`] for the source `text` of the file `name`, or "" if it does not parse.
   reads_of: function(text: string, name: string): string
 end
 
---- The tokens of `chunk` inside a function's body, each by its index, or nil where the source did not parse: what the files
---- that require a module read of it is what lowering it declares ([`lang.declarations`]), its declarations and the
---- annotations outside the bodies of its functions, and never a body; a driver keeps a module's declarations and drops
---- its syntax ([`lang.driver`]), so no check of another module reaches a statement in one. A body's own types (`local
---- record` inside a function) are declared under a name no other module can write.
+--- Returns a set of token indices in `chunk` that lie inside a function body, or nil if the source did not parse.
+--- Files that require a module read only what lowering declares for it ([`lang.declarations`]): its declarations and
+--- the annotations outside function bodies, never a body. A driver keeps a module's declarations and drops its syntax
+--- ([`lang.driver`]), so no check of another module reaches a statement inside a function body. A body's own types
+--- (`local record` inside a function) are declared under a name that no other module can write.
 local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
   local inside: mut {integer: boolean} = {}
   local function visit(node: Ast.Node): boolean
@@ -71,20 +74,20 @@ local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
   return inside
 end
 
---- The token `i` of `tokens` as a digest holds it: its kind, whether it begins its line, its column and its bytes. `ended`
---- is the last line of the token before it.
+--- Returns token `i` of `tokens` formatted for a digest: its kind, whether it begins a line, its column, and its
+--- bytes. `ended` is the last line of the previous token.
 local function spelled(tokens: Lexer.Tokens, i: integer, ended: integer): string
   local bytes = Lexer.text(tokens, i)
   return Lexer.kind(tokens, i) .. (if Lexer.y(tokens, i) > ended then " n " else " s " end) .. tostring(Lexer.x(tokens, i)) ..
     " " .. tostring(#bytes) .. ":" .. bytes
 end
 
---- The digest of the tokens `tokens`, less those `skipped` holds, the modules `requires`, in order, and the lexical
---- errors `errors`.
+--- Returns the digest of `tokens` (excluding indices in `skipped`), the required modules `requires` in order, and the
+--- lexical errors `errors`.
 local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requires: {Ast.Require},
                          errors: {Lexer.Error}): string
   local parts: mut {string} = { "shape 2" }
-  -- The last line the previous token is on: a token on a later one begins a line.
+  -- The last line of the previous token: a token on a later line begins a line.
   local ended = 0
   for i = 1, Lexer.count(tokens) do
     if skipped[i] ~= true then
@@ -92,7 +95,8 @@ local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requ
     end
     ended = Lexer.yend(tokens, i)
   end
-  -- Every module it requires, a body's too: which modules require one another decides what is lowered together.
+  -- Include every required module, including those in function bodies: which modules require one another decides what
+  -- is lowered together.
   for _, r in ipairs(requires) do
     parts[#parts + 1] = "requires " .. r.module
   end
@@ -105,7 +109,7 @@ end
 function ShapeKey.digest(text: string, name: string): string
   local lexed = Lexer.lex(text, name)
   local parsed = Parser.parse(lexed, name, "tl")
-  -- A source that does not parse is held by every token: which of them a body holds is not known.
+  -- If the source does not parse, include every token: which tokens lie in a function body is not known.
   local skipped: {integer: boolean} = if #parsed.errors == 0 then in_bodies(parsed.chunk) else {} end
   return digest_of(lexed.tokens, skipped, parsed.chunk.requires, lexed.errors)
 end
@@ -134,11 +138,11 @@ end
 
 --- What the names of a source are bound to by its requires.
 local record Bound
-  --- The modules each name is bound to, anywhere in the source: two functions may each bind one name.
+  --- The modules each name is bound to anywhere in the source (two functions may each bind the same name).
   modules: mut {string: mut {string}}
-  --- The tokens that are those names where they are bound, each with its module and whether it is bound as a
-  --- `type` (which makes a function that takes a template of it no taker, [`lang.template_lower`]) or a `value`,
-  --- and the name of the record returned where it is declared, with "": none is a use of the name.
+  --- Binding token indices, mapped to their binding kind: each required name maps to its module and whether it is
+  --- bound as a `type` (which makes a function that takes a template of it no taker, [`lang.template_lower`]) or a
+  --- `value`; the returned record's name at its declaration maps to "". None of these tokens is a use of the name.
   at: mut {integer: string}
   --- The module of each `require` that binds no name of its own, by the id of its node.
   unbound: mut {integer: string}
@@ -175,15 +179,16 @@ local function bound_of(chunk: Ast.Chunk): Bound
   return out
 end
 
---- What the tokens `first` to `last` of a source read, but those `skipped` holds: into `inside` the names among `names`, the
---- parts of the source (`*` for `own`, the record it returns, used as more than a prefix), and into `outside` the members of
---- the modules it binds, `module *` where a module is used as more than a prefix.
+--- Records what tokens `first` through `last` read, excluding indices in `skipped`. Adds to `inside` any name in
+--- `names` (the parts of the source) and `*` if `own` (the returned record) is used as more than a prefix. Adds to
+--- `outside` the members of bound modules, or `module *` if a module is used as more than a prefix.
 local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, skipped: {integer: boolean}, bound: Bound,
                            names: {string: boolean}, own: string, inside: Words, outside: Words)
   for i = first, last do
     if skipped[i] ~= true and Lexer.kind(tokens, i) == "identifier" then
       local name = Lexer.text(tokens, i)
-      -- The name after a dot is a member's, never one bound here; before one it is a prefix, and the member is read by name.
+      -- A name after a dot is a member name, never a local binding. A name before a dot is a prefix, and the member
+      -- is read by name.
       local member = i > 1 and Lexer.kind(tokens, i - 1) == "."
       local after: string? = nil
       if Lexer.kind(tokens, i + 1) == "." and Lexer.kind(tokens, i + 2) == "identifier" then
@@ -200,10 +205,10 @@ local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, 
   end
 end
 
---- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`: the
---- build writes a call of it there ([`lang.template_lower`]). Which functions take a template is not known
---- here, so any literal with a slot that is first in a call is taken for one, where the source requires the module: a
---- template's stage of another is refused.
+--- Adds to `uses` the function for each stage (`| module.path.f`) in templates written in calls of `chunk`: the build
+--- writes a call to it there ([`lang.template_lower`]). Which functions take a template is not known here, so any
+--- string literal with a slot that is the first argument of a call is treated as a template, if the source requires
+--- the stage's module (a stage from another module is refused).
 local function read_stages(chunk: Ast.Chunk, uses: Words)
   local required: mut {string: boolean} = {}
   for _, r in ipairs(chunk.requires) do
@@ -223,7 +228,7 @@ local function read_stages(chunk: Ast.Chunk, uses: Words)
   end)
 end
 
---- A part of a source: the tokens of a declaration or a statement of its top level, or of a member of the record it returns.
+--- A part of a source: the tokens of a top-level declaration or statement, or of a member of the returned record.
 local record Part
   names: {string}
   first: integer
@@ -233,11 +238,12 @@ local record Part
   node?: Ast.Node
 end
 
---- A place a name is declared: a part, or a require that binds it, in a scope inside the top level too.
+--- A place where a name is declared: a part, or a require that binds it, including in scopes inside the top level.
 local record Site
   first: integer
-  --- "part", or "bound" and what [`Bound`]'s `at` says, each after the scopes that hold it ([`paths_of`]): a use sees a name of
-  --- its own scope or of one that holds it, so two sites that change scopes change what it means.
+  --- Either "part", or "bound" with what [`Bound`]'s `at` holds, prefixed by the enclosing scopes ([`paths_of`]). A
+  --- use sees a name from its own scope or an enclosing scope, so two sites that change scopes change what a name
+  --- means.
   kind: string
 end
 
@@ -248,8 +254,8 @@ local record Scope
   name: string
 end
 
---- The scopes of `chunk` inside its top level: each record, class, interface, function and block, in source order, those that hold
---- another before it.
+--- Returns the scopes of `chunk` inside its top level: each record, class, interface, function, and block, in source
+--- order with enclosing scopes before the scopes they contain.
 local function scopes_of(chunk: Ast.Chunk): {Scope}
   local out: mut {Scope} = {}
   Ast.walk(chunk, function(node: Ast.Node): boolean
@@ -273,7 +279,8 @@ local function scopes_of(chunk: Ast.Chunk): {Scope}
   return out
 end
 
---- For each token of `places`, the names of the scopes of `scopes` that hold it, outermost first: "" at the top level.
+--- Returns, for each token index in `places`, the names of the scopes in `scopes` that enclose it, outermost first,
+--- or "" at the top level.
 local function paths_of(scopes: {Scope}, places: mut {integer}): {integer: string}
   table.sort(places)
   local out: mut {integer: string} = {}
@@ -299,10 +306,11 @@ local function paths_of(scopes: {Scope}, places: mut {integer}): {integer: strin
   return out
 end
 
---- For each name `part` writes that the source declares at `sites`, which of them come before the part, are it and come
---- after: one name may be declared twice (a type of the record over one of the source, an overload), and which a use
---- means depends on the order, which the tokens of the part do not say. Nor do they say which module a name is bound to: a
---- part that names two would read the same two if they changed places.
+--- Returns, for each name written in `part` that the source declares at `sites`, which sites come before `part`, lie
+--- within it, and come after it. One name may be declared twice (a type in the record over one in the source, or an
+--- overload), and which declaration a use means depends on their order, which the part's tokens do not show. The
+--- tokens also do not show which module a name is bound to: a part that names two would read the same two if they
+--- changed places.
 local function order_of(tokens: Lexer.Tokens, part: Part, skipped: {integer: boolean}, sites: {string: {Site}}): string
   local out: Words = { held = {} }
   for i = part.first, part.last do
@@ -321,7 +329,7 @@ local function order_of(tokens: Lexer.Tokens, part: Part, skipped: {integer: boo
   return listed(out, "\n")
 end
 
---- The name of the first member an assignment to `e` writes under a name, and that name: `M`, `f` for `M.f.g`.
+--- Returns the base name and the first member name that an assignment to `e` writes: `M`, `f` for `M.f.g`.
 local function assigned(e: Ast.Exp): string, string
   local at = e
   local field = ""
@@ -332,9 +340,9 @@ local function assigned(e: Ast.Exp): string, string
   return if at.kind == "Name" then at.text else "" end, field
 end
 
---- The parts of `chunk`, whose module returns the record `own` declared at its top: the members of the record, and every
---- statement of the top level but the record itself, the requires that bind a name and the `return`. Those with no name, and
---- the metamethods, which an operator reads and no name does, are in the first part.
+--- Returns the parts of `chunk` for a module that returns the top-level record `own`. The parts are the record's
+--- members and every top-level statement except the record itself, requires that bind a name, and the `return`. Parts
+--- with no name, and metamethods (which an operator reads, not a name), are in the first part.
 local function parts_of(chunk: Ast.Chunk, own: Ast.Record, bound: Bound): {Part}
   local out: mut {Part} = {}
   local function add(names: {string}, node: Ast.Node, names_read: boolean)
@@ -368,7 +376,7 @@ local function parts_of(chunk: Ast.Chunk, own: Ast.Record, bound: Bound): {Part}
       if name == own.name.name and member ~= nil then name = member.text end
       add(if name:sub(1, 2) == "__" then {} else { name } end, s, true)
     elseif s.kind == "Assign" and #s.targets == 1 then
-      -- That a statement gives the field is all lowering reads of it ([`Declarations.Program.absent`]).
+      -- Lowering reads only that the statement assigns the field ([`Declarations.Program.absent`]).
       local name, field = assigned(assert(s.targets[1]))
       if name == own.name.name then name = field end
       add(if name == "" or name:sub(1, 2) == "__" then {} else { name } end, s, false)
@@ -379,8 +387,8 @@ local function parts_of(chunk: Ast.Chunk, own: Ast.Record, bound: Bound): {Part}
   return out
 end
 
---- The record the module of `chunk` returns, where that is one it declares at its top and nothing else there has its name;
---- nil where it returns anything else.
+--- Returns the record returned by `chunk` if `chunk` declares it at the top level and nothing else at the top level
+--- has its name. Returns nil otherwise.
 local function returned(chunk: Ast.Chunk): Ast.Record?
   local stats = chunk.body.stats
   local last = stats[#stats]
@@ -456,7 +464,8 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
   for i, module in pairs(bound.at) do
     site(Lexer.text(tokens, i), i, "bound " .. module)
   end
-  -- A name declared once means that wherever it is seen; only one declared twice needs its scopes told.
+  -- A name declared once refers to that declaration everywhere. Only a name declared more than once needs its scope
+  -- paths.
   local places: mut {integer} = {}
   for _, list in pairs(sites) do
     if #list > 1 then

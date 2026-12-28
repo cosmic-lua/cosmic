@@ -1,8 +1,6 @@
---- What the tests of the program's artifact from a `tool`'s side share
---- (core/artifact_fd_tool_test.tl, core/artifact_fd_policy_tool_test.tl):
---- the relaunch a test starts the program again by, and a link swapped,
---- in another process, between the check that refuses the artifact's
---- descriptor and the call that acts. Test support.
+--- Test support shared by the `tool`-side artifact descriptor tests (core/artifact_fd_tool_test.tl,
+--- core/artifact_fd_policy_tool_test.tl): helpers for relaunching the program, and a child process that swaps a
+--- symlink between the check that refuses the artifact's descriptor and the call that acts.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -17,31 +15,28 @@ local sys = require("cosmic.sys")
 local record artifact_fd_fixture
 end
 
---- The program a relaunch starts again.
+--- Returns the program path that `relaunch` starts.
 function artifact_fd_fixture.program_of(relaunch: Proc.Relaunch): string
   local program = assert(relaunch.argv[1], "a relaunch names its program")
   return program
 end
 
---- The descriptor a relaunch hands its child in `slot`.
+--- Returns the file descriptor that `relaunch` passes to its child in `slot`.
 function artifact_fd_fixture.fd_of(relaunch: Proc.Relaunch, slot: integer): integer
   local fd = assert(relaunch.fds[slot], "a relaunch hands a descriptor in slot " .. tostring(slot))
   return fd
 end
 
---- The slot a relaunch's environment names in `name`
---- (COSMIC_PORTABLE_ARTIFACT_FD, COSMIC_PORTABLE_CORE_FD). Returns the
---- descriptor's number in the child.
+--- Returns the child file descriptor slot named by `name` in `relaunch`'s environment (COSMIC_PORTABLE_ARTIFACT_FD,
+--- COSMIC_PORTABLE_CORE_FD).
 function artifact_fd_fixture.slot_of(relaunch: Proc.Relaunch, name: string): integer
   local slot = assert(math.tointeger(tonumber(relaunch.env[name])), "a relaunch names a slot in " .. name)
   return slot
 end
 
---- What the flipping child runs: a link at `LINK` swapped, again and
---- again, between a plain file and the artifact's descriptor link, each
---- time by a rename of a fresh link over it, until `STOP` is there,
---- and then left leading to the plain file. It says "flipping" once it
---- has swapped the link both ways.
+--- Script for the flipping child. Repeatedly swaps the symlink at `LINK` between a plain file and the artifact's
+--- descriptor link by renaming a fresh symlink over it, until `STOP` exists. Prints "flipping" once it has swapped
+--- the link both ways, and leaves `LINK` pointing to the plain file when it stops.
 local flipper <const> = [==[
 local sys = require("cosmic.sys")
 local link, plain, through, stop = LINK, PLAIN, THROUGH, STOP
@@ -61,18 +56,15 @@ assert(sys.symlink(plain, spare))
 assert(sys.rename(spare, link))
 ]==]
 
---- What the calling child runs: a chmod, and an open that truncates,
---- of the link as it flips, each many times, counting what each did.
---- It starts once the flipper is flipping, and makes `least` calls, and
---- more until each call has met both ends, for up to `bound_ns` in all:
---- on a busy or single processor the flipper may not run while `least`
---- calls are made, and on a loaded runner `least` calls alone can take
---- longer. The bound stays under the child's 20 s timeout, and that under
---- the module's 30 s, so an end never met fails the assertions below
---- rather than the clock.
---- The chmod keeps the owner's access: a walk that meets a link as a
---- rename replaces it can end at the link's directory (Linux 6.18
---- does, a few times in 100000), which it changes too.
+--- Script for the calling child. Repeatedly calls chmod and a truncating open on the link while it flips, counting
+--- successes and refusals. It starts once the flipper is flipping, makes at least `least` calls, and continues until
+--- each call has hit both targets, up to `bound_ns` in total. On a busy or single processor, the flipper may not run
+--- during `least` calls, and on a loaded runner `least` calls alone can take longer. `bound_ns` stays under the
+--- child's 20 s timeout, which stays under the module's 30 s timeout, so a target never reached fails the assertions
+--- below rather than timing out.
+---
+--- The chmod keeps the owner's access, because a path walk that hits a symlink as a rename replaces it can end at the
+--- link's directory (Linux 6.18 does this a few times in 100000), which chmod changes too.
 local caller <const> = [==[
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
@@ -110,8 +102,7 @@ for _, what in ipairs({ "chmod", "truncate" }) do
 end
 ]==]
 
---- `script` with each `NAME` in `values` put as the string literal of
---- its value.
+--- Returns `script` with each `NAME` in `values` replaced by its value as a string literal.
 local function filled(script: string, values: {string:string}): string
   return (script:gsub("%u+", function(name: string): string
     local value = values[name]
@@ -119,16 +110,12 @@ local function filled(script: string, values: {string:string}): string
   end))
 end
 
---- A link swapped between the check that refuses the artifact's
---- descriptor and the call that acts changes nothing either: a chmod
---- acts on the file the check held (core/syscalls_fs.c's
---- `probe_file`), and an open that truncates truncates only once the
---- file it opened is judged. The link flips, in another process,
---- between a plain file and /proc/self/fd/<the artifact>, while the
---- child calls through it; both ends are met, and the artifact -- a copy
---- the test made -- keeps its bytes and mode. `tmp` is the test's
---- temporary directory. `policy` is the policy the calling child runs
---- under, nil for none.
+--- Verifies that swapping a symlink between the check that refuses the artifact's descriptor and the call that acts
+--- changes nothing. A chmod acts on the file the check held (core/syscalls_fs.c's `probe_file`), and an open that
+--- truncates does so only after the opened file is checked. Another process flips the link between a plain file and
+--- /proc/self/fd/<the artifact> while the child calls through it. Both targets are reached, and the artifact (a copy
+--- the test made) keeps its bytes and mode. `tmp` is the test's temporary directory. `policy` is the policy the
+--- calling child runs under, or nil for no policy.
 function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: Sandbox.Policy)
   local relaunch = Test.relaunch()
   local slot = artifact_fd_fixture.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")

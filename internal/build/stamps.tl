@@ -1,27 +1,20 @@
---- Works out the stamps a tool's database carries and writes them
---- (`fill`): the identities every start of the tool would otherwise work
---- out again from its own rows, which [`internal.build.stamp`] reads instead.
+--- Computes and writes the stamps a tool's database carries (`fill`). Stamps are identities that every tool startup
+--- would otherwise recompute from its own rows; [`internal.build.stamp`] reads them instead.
 ---
---- - `stamp_coded`: the code that compiles
----   ([`code_identity.code_of`]), which a compile is keyed by and a start
----   compares the database's compiler with.
---- - `stamp_analyzer`: the analyzer's identity
----   ([`importer.analyzer_identity`]), which a parse is keyed by.
---- - `stamp_harness`: the test harness's digests ([`test_key.harness`]),
----   which every verdict's key holds.
---- - `stamp_extras`: the rows the digest of the modules and declarations a tree lacks is
----   taken over ([`test_key.extras_rows`]), which every key of a test holds.
+--- - `stamp_coded`: the compiler code identity ([`code_identity.code_of`]), used to key compilations and to compare
+---   against the database's compiler at startup.
+--- - `stamp_analyzer`: the analyzer's identity ([`importer.analyzer_identity`]), used to key parses.
+--- - `stamp_harness`: the test harness digests ([`test_key.harness`]), included in every verdict key.
+--- - `stamp_extras`: the rows used to digest the modules and declarations a tree lacks ([`test_key.extras_rows`]),
+---   included in every test key.
 ---
---- Each is worked out from the database being written by the function
---- that works it out at a start, given that database in place of the
---- running binary's. So a stamp is what the tool carrying the database
---- would work out, provided the code working it out here is the code
---- that database carries. `fill` writes stamps only then ([`same_code`]): a boot
---- runs the tree's own code, and a tool writes the database of a tree
---- whose stamping code is its own. [`fill_own`] compares nothing: it is for
---- a tool known to carry the tree's code. A stale tool whose stamping code the
---- tree has moved writes none, and the tool it wrote, which finds none,
---- writes its database again itself ([`internal.build.reboot`]'s `unsettled`).
+--- Each stamp is computed from the database being written using the same function that computes it at startup,
+--- passing that database instead of the running binary's. A stamp therefore matches what the tool carrying the
+--- database would compute, provided the code computing it here matches the code in that database. `fill` writes
+--- stamps only when that holds ([`same_code`]): a boot runs the tree's own code, and a tool writes the database of a
+--- tree whose stamping code matches its own. [`fill_own`] skips this check and is for a tool known to carry the
+--- tree's code. A stale tool whose stamping code differs from the tree writes no stamps; the tool it wrote finds no
+--- stamps and rewrites its database itself ([`internal.build.reboot`]'s `unsettled`).
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -33,28 +26,26 @@ local importer = require("internal.build.importer")
 local test_key = require("internal.build.test_key")
 
 local record stamps
-  --- Writes into `db`'s `meta` the stamps of its own rows and the row
-  --- that binds them to those rows ([`Stamp.content`]), in place of any
-  --- it holds. It writes none where the code `running` carries (by
-  --- default the running binary's own database) is not the stamping
-  --- code `db` carries, and a stamp that cannot be worked out is left
-  --- out. A process with no database, a boot, runs the code of the tree
-  --- it is writing. False and why where `db` cannot be written.
+  --- Writes the stamps of `db`'s own rows and the binding row ([`Stamp.content`]) into `db`'s `meta` table, replacing
+  --- any existing stamps. Writes no stamps if the stamping code carried by `running` (defaults to the running
+  --- binary's own database) does not match the stamping code in `db`. Any stamp that cannot be computed is omitted. A
+  --- process with no database (a boot) runs the code of the tree it is writing. Returns false and an error message if
+  --- `db` cannot be written.
   fill: function(db: Sqlite.Handle, running?: Sqlite.Handle): boolean, string
 
-  --- [`stamps.fill`] for a caller that knows this process runs the code `db` carries: a tool that writes its own tree's
-  --- database again ([`internal.build.reboot`]). The `stamper` that each records may
-  --- still differ: a stale tool wrote the running binary, and took its `stamper` by an older definition.
+  --- Like [`stamps.fill`], for a caller that knows this process runs the code `db` carries, such as a tool rewriting
+  --- its own tree's database ([`internal.build.reboot`]). The `stamper` recorded by each database may still differ
+  --- when a stale tool wrote the running binary using an older `stamper` definition.
   fill_own: function(db: Sqlite.Handle): boolean, string
 end
 
---- Whether `db` carries this module, the code that works out its stamps.
+--- Returns true if `db` carries this module, the code that computes its stamps.
 local function carries_stamper(db: Sqlite.Handle): boolean
   local rows, _ = db:rows("SELECT 1 FROM modules WHERE path = 'internal.build.stamps'")
   return rows ~= nil and rows[1] ~= nil
 end
 
---- `db`'s `meta` value of `key`, or nil.
+--- Returns the `meta` value for `key` in `db`, or nil if missing.
 local function meta_of(db: Sqlite.Handle, key: string): string?
   local rows, _ = db:rows("SELECT value FROM meta WHERE key = ?1", { { text = key } })
   local row = if rows ~= nil then rows[1] else nil end
@@ -62,9 +53,9 @@ local function meta_of(db: Sqlite.Handle, key: string): string?
   return row:as_text(1)
 end
 
---- Whether the code that works out `db`'s stamps is the one `binary` carries: by the stamping code's identity each
---- records ([`identity.Identities`]'s `stamper`), which is of code text, so an edit to a comment in it leaves them the
---- same. Where either records none, it is not.
+--- Returns true if the stamping code in `db` matches the stamping code in `binary`, comparing the `stamper` identity
+--- recorded by each ([`identity.Identities`]'s `stamper`). That identity is computed from code text, so a comment
+--- edit leaves them equal. Returns false if either database records no `stamper`.
 local function same_code(db: Sqlite.Handle, binary: Sqlite.Handle): boolean
   local wanted, carried = meta_of(db, "stamper"), meta_of(binary, "stamper")
   return wanted ~= nil and wanted == carried
@@ -75,10 +66,9 @@ local record Reading
   mut withheld: boolean
 end
 
---- The source of the module or declaration `name` of `db`, as
---- [`Store.source`] returns it for the binary's own: a declaration's ahead
---- of a module's, nil for a name it holds no row of. A row held without
---- its source is marked in `reading`.
+--- Returns the source of the module or declaration `name` in `db`, matching [`Store.source`] for the running binary:
+--- declarations take precedence over modules, and missing names return nil. Marks `reading` if a row is held without
+--- its source.
 local function source_of(db: Sqlite.Handle, reading: Reading, name: string): string?
   for _, table_name in ipairs({ "decls", "modules" }) do
     local rows, _ = db:rows("SELECT length(source), inflate(source) FROM " .. table_name ..
@@ -95,8 +85,7 @@ local function source_of(db: Sqlite.Handle, reading: Reading, name: string): str
   return nil
 end
 
---- What the module `name` of `db` requires, as [`Store.requires`] returns
---- it for the binary's own.
+--- Returns the modules that `name` requires in `db`, matching [`Store.requires`] for the running binary.
 local function requires_of(db: Sqlite.Handle, name: string): {string}
   local rows, _ = db:rows("SELECT requires FROM imports WHERE path = ?1 ORDER BY requires",
     { { text = name } })
@@ -107,9 +96,8 @@ local function requires_of(db: Sqlite.Handle, name: string): {string}
   return names
 end
 
---- The harness of `db` as its stamp spells it: its digest, the salt of
---- its stores, then each module's name and digest, a line each, in the
---- order `names` holds them.
+--- Returns `db`'s harness formatted for its stamp. The lines are its digest, its store salt, and then each module's
+--- name and digest in the order of `names`.
 local function harness_text(harness: test_key.Harness): string
   local lines: mut {string} = { harness.digest, harness.store_salt }
   for _, name in ipairs(harness.names) do
@@ -118,8 +106,8 @@ local function harness_text(harness: test_key.Harness): string
   return table.concat(lines, "\n")
 end
 
---- The stamps of `db`'s rows, by key, less each that cannot be worked
---- out; none where a source it would read is withheld.
+--- Returns the stamps for `db`'s rows by key, omitting any that cannot be computed. Returns an empty table if any
+--- source it reads is withheld.
 local function worked(db: Sqlite.Handle): mut {string:string}
   local out: mut {string:string} = {}
   local reading: Reading = { withheld = false }
@@ -133,10 +121,10 @@ local function worked(db: Sqlite.Handle): mut {string:string}
   local basis = if basis_row ~= nil then basis_row:as_text(1) or "" else "" end
   local coded, _ = code_identity.code_of(read, basis)
   if coded ~= nil then out["stamp_coded"] = coded end
-  -- Given the code, it raises for nothing: a source held without its text is marked in `reading`.
+  -- With `read` provided, `analyzer_identity` does not raise; a source held without its text is marked in `reading`.
   local analyzer = importer.analyzer_identity({ basis = basis, read = read })
-  -- A binary that carries no source of an analyzer module names its
-  -- analyzer by its whole boot hash, which is no function of these rows.
+  -- A binary that carries no source for an analyzer module identifies its analyzer by its whole boot hash, which does
+  -- not depend on these rows.
   if analyzer:sub(1, 7) ~= "binary " then out["stamp_analyzer"] = analyzer end
   if reading.withheld then return {} end
   local harness, _ = test_key.harness(db)
@@ -152,7 +140,7 @@ local function worked(db: Sqlite.Handle): mut {string:string}
   return out
 end
 
---- Takes every stamp out of `db`; false and why where it cannot.
+--- Deletes all stamps from `db`. Returns false and an error message if deletion fails.
 local function cleared(db: Sqlite.Handle): boolean, string
   local done, trouble = db:run("DELETE FROM meta WHERE key LIKE 'stamp!_%' ESCAPE '!'", {})
   if not done then return false, tostring(trouble) end
