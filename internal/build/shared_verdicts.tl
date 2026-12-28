@@ -36,7 +36,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local raw_text = require("internal.cosmic.text")
 local bind = require("internal.build.bind")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local shared_sqlite = require("internal.build.shared_sqlite")
 local cache_formats = require("internal.build.cache_formats")
 

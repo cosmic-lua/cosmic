@@ -8,7 +8,7 @@
 --- change the analyzer's identity.
 
 local Sqlite = require("cosmic.sqlite")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local doctest = require("internal.build.doctest")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Template = require("cosmic.template")
@@ -191,7 +191,7 @@ end
 --- rather than letting one shadow the other. Two declaration files of
 --- one path (`x.d.tl` and `x/init.d.tl`) are refused as two sources are;
 --- a declaration beside a source is a pair, which the build refuses in
---- its own words ([`internal.build.driver`]'s `pairing`).
+--- its own words ([`lang.driver`]'s `pairing`).
 local function duplicate_import_paths(db: Database, refusal: derivation.Refusal): boolean, string
   local doubled, trouble = db:rows(
     "SELECT path, group_concat(file, ' and ') FROM (SELECT path, file, kind FROM inputs ORDER BY file) " ..

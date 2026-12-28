@@ -1,8 +1,8 @@
---- A small project as the tests of the resolvers build one ([`internal.build.syntax_shape_specs`],
---- [`internal.build.syntax_protobuf_specs`]). Test support.
-local Driver = require("internal.build.driver")
-local ErrorRender = require("internal.build.error_render")
-local type RecordCalls = require("internal.build.syntax_record_calls")
+--- A small project as the tests of the resolvers build one ([`lang.syntax_shape_specs`],
+--- [`lang.syntax_protobuf_specs`]). Test support.
+local Driver = require("lang.driver")
+local ErrorRender = require("lang.error_render")
+local type RecordCalls = require("lang.syntax_record_calls")
 local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
 

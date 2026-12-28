@@ -20,7 +20,7 @@
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
@@ -549,7 +549,7 @@ local record Declaration
 end
 
 --- The raw modules among `declarations`, by the kind `binding` the build
---- gives a declaration ([`internal.build.analysis_schema`]'s `kind_of`, which the
+--- gives a declaration ([`lang.analysis_schema`]'s `kind_of`, which the
 --- `inputs` view of the build's database also yields), and a line for each
 --- declaration that is none. Such a declaration is no raw module for this
 --- test to skip: it is named, with the line that makes it one.

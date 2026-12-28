@@ -6,7 +6,7 @@ local FixRead = require("internal.build.fix.read")
 local MemoFan = require("internal.build.memo_fan")
 local ReadMemo = require("internal.build.fix.read_memo")
 local Sqlite = require("cosmic.sqlite")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local check_memo = require("internal.build.check_memo")
 
 local record ReadFan

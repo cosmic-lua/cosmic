@@ -1,7 +1,7 @@
 --- The checks of the tree over its tests: no test returning early (a skip is [`Test.skip`]) and no test helper
 --- copied from another file.
 
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local identity = require("internal.build.identity")
 local TestClones = require("internal.build.test_clones")
 local TestReturns = require("internal.build.test_returns")

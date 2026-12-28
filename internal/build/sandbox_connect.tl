@@ -41,7 +41,7 @@ local RelayWire = require("internal.cosmic.relay_wire")
 local Url = require("cosmic.url")
 local sys = require("cosmic.sys")
 local bare = require("internal.build.bare")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 --- The pieces of the process the client uses: what a test stands in for.
 local record sandbox_connect

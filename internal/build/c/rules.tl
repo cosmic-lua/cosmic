@@ -76,7 +76,7 @@
 
 local String = require("cosmic.string")
 local tree = require("internal.build.c.tree")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local type Node = tree.Node
 

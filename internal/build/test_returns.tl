@@ -8,8 +8,8 @@
 --- the test's). A `return` deeper in the test, in a branch that also asserts, in a loop, a callback or a helper, is no
 --- skip and is not read.
 local Ast = require("lang.ast")
-local TestNames = require("internal.build.test_names")
-local Node = require("internal.build.syntax_node")
+local TestNames = require("lang.test_names")
+local Node = require("lang.syntax_node")
 
 local record TestReturns
   --- Every early return of a test in the tree `chunk` ([`Node.parse`]), as `{line, test, shape}` in source order: the

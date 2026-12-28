@@ -129,7 +129,7 @@ local function test_a_compile_is_kept_and_a_chunks_apart_from_a_files(tmp: strin
       assert(r.ok and r.stdout == out, what .. tostring(round) .. tostring(r.stdout) .. tostring(r.stderr))
       local loaded = tool_fixture.loaded(dir)
       assert(loaded["internal.build.standalone"] == true, ("run %d of the %s wrote no profile"):format(round, what))
-      local checked = loaded["internal.build.pipeline"] == true
+      local checked = loaded["lang.alone"] == true
       assert(checked == (round == 1), ("run %d of the %s loaded the checker: %s"):format(round, what, tostring(checked)))
     end
   end

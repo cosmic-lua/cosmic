@@ -12,17 +12,17 @@ local Test = require("cosmic.test")
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local importer = require("internal.build.importer")
 local plans = require("internal.build.plans")
-local standard_text = require("internal.build.standard_text")
+local standard_text = require("lang.standard_text")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local schema = require("internal.build.schema")
 -- What a refusal says to write instead is [`cosmic.removed`]'s, which
--- internal.build.error_render loads by no `require` a parse records: required here, it
+-- lang.error_render loads by no `require` a parse records: required here, it
 -- is in this test's closure, which the worker lets it load.
 local _ = require("cosmic.removed")
 local support = require("internal.build.test_support_fixture")

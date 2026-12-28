@@ -3,9 +3,9 @@
 --- that holds more than its line has is told from what the compile of its module kept, or by the pass over the declaration
 --- files or the one over the programs of a `testdata/` directory. A marker in a fixture is written as `KEY .. " ..."` so
 --- that this file holds none.
-local Ceilings = require("internal.build.ceilings")
+local Ceilings = require("lang.ceilings")
 local Fs = require("cosmic.fs")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Tree = require("internal.build.tree")

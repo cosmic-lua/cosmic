@@ -189,7 +189,7 @@ local record Lexer
   end
 
   --- What `lex` returns. A record, not two results: an exported function
-  --- returns one (internal.build.syntax_contracts).
+  --- returns one (lang.syntax_contracts).
   record Lexed
     --- Every token in source order, the last an `$EOF$`.
     tokens: Tokens

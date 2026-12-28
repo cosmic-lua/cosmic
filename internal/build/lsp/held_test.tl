@@ -9,11 +9,11 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local check = require("internal.build.lsp.check")
-local type Driver = require("internal.build.driver")
+local type Driver = require("lang.driver")
 local session = require("internal.build.lsp.session")
 local held = require("internal.build.lsp.held")
 local schema = require("internal.build.schema")
-local type SourceParse = require("internal.build.source_parse")
+local type SourceParse = require("lang.source_parse")
 local session_fixture = require("internal.build.lsp.session_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -90,7 +90,7 @@ local function test_an_edit_lowers_the_document_again_and_not_the_standard_libra
   assert(#check.diagnose(checker, main, "utf-16") == 0)
   local program = assert(checker.program)
   local lowered = program.build.timing.lowerings
-  -- The library is lowered once for the process ([`internal.build.driver`]'s bases), which an earlier build may have done.
+  -- The library is lowered once for the process ([`lang.driver`]'s bases), which an earlier build may have done.
   assert(lowered >= 2, "the first check lowers the helper and the document")
   for n = 1, 3 do
     check.set_text(main, MAIN .. "-- " .. tostring(n) .. "\n")

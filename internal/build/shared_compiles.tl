@@ -12,7 +12,7 @@
 --- A row is keyed by more than the local key (`key`): also by what else
 --- decides whether a compile is accepted, which a checkout's own cache
 --- leaves out. That is whether the tree is cosmic's own
---- (internal.build.syntax_contracts runs only there) and whether the module was
+--- (lang.syntax_contracts runs only there) and whether the module was
 --- extracted from a doc, so a row never stands where a compile of the
 --- module here would refuse it. The file the module is read from is in
 --- the local key already. A compile refused and kept only for the run
@@ -64,9 +64,9 @@ local sys = require("cosmic.sys")
 local type importer = require("internal.build.importer")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local shared_sqlite = require("internal.build.shared_sqlite")
-local type Markers = require("internal.build.markers")
+local type Markers = require("lang.markers")
 local fanout = require("internal.build.compile_fanout")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local Proc = require("cosmic.proc")
 local cache_formats = require("internal.build.cache_formats")
 

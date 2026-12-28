@@ -2,8 +2,8 @@
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
-local Ceilings = require("internal.build.ceilings")
-local SyntaxNode = require("internal.build.syntax_node")
+local Ceilings = require("lang.ceilings")
+local SyntaxNode = require("lang.syntax_node")
 local TestReturns = require("internal.build.test_returns")
 local String = require("cosmic.string")
 local Hash = require("cosmic.hash")
@@ -102,7 +102,7 @@ end
 --- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
 --- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
 --- and `o/` (never read) hold none the tree owns. The declarations of the globals ([`lang/prelude.d.tl`],
---- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`internal.build.tree_program`]), no module of it.
+--- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`lang.tree_program`]), no module of it.
 --- Given `keep`, only the files whose path under `root` it takes are read.
 function tree_common.sources_of(root: string, keep?: function(file: string): boolean): {{string}}?, string
   local listed, trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
