@@ -3,6 +3,7 @@
 --- [`Notes`] is a `local schema`: its handles are of its type.
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local Test = require("cosmic.test")
 
 local schema Notes [[
   CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, made integer);
@@ -137,6 +138,70 @@ local function test_a_file_made_by_other_words_holds_the_schema(tmp: string)
   assert(old:close())
   local db = assert(Sqlite.open(path, { schema = Notes }))
   assert(db:close())
+end
+
+--- Each way to write a statement that makes a table: a file it made holds the schema at the next open.
+local function test_a_file_holds_the_schema_that_made_it(tmp: string)
+  local ddls: {string} = {
+    "CREATE TABLE IF NOT EXISTS t (x INTEGER) STRICT; CREATE INDEX IF NOT EXISTS i ON t (x);",
+    "create  table\n t (x) ; CREATE TABLE u (y PRIMARY KEY) WITHOUT ROWID",
+    "CREATE VIRTUAL TABLE t USING fts5(x); CREATE TABLE IF NOT EXISTS u (y)",
+    "CREATE TABLE \"a table\" (x); -- a table\nCREATE TABLE u (y)",
+    "CREATE TABLE t (x); CREATE TABLE IF NOT EXISTS t (y)",
+    "CREATE TABLE t (x); ALTER TABLE t ADD COLUMN y",
+    "CREATE TABLE t AS SELECT 1 AS x",
+    "CREATE TABLE t (x); CREATE TABLE tt (x)",
+    "CREATE TABLE t (x); CREATE UNIQUE INDEX i ON t (x); CREATE VIEW v AS SELECT x FROM t; " ..
+      "CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM t; SELECT 1; END;",
+  }
+  for i, ddl in ipairs(ddls) do
+    local path = ("%s/%d.db"):format(tmp, i)
+    for _ = 1, 2 do
+      local db = assert(Sqlite.open(path, { writable = true, schema = Sqlite.schema(ddl) }))
+      assert(db:close())
+    end
+  end
+end
+
+--- A statement that the file has word for word stands for that table alone.
+local function test_a_table_the_file_lacks_is_named_beside_those_it_has(tmp: string)
+  local cases: {{string}} = {
+    { "CREATE TABLE t (x)", "CREATE TABLE t (x); CREATE TABLE u (x)", "no table u" },
+    { "CREATE TABLE t (x)", "CREATE TABLE t (x INTEGER)", "table t is (x)" },
+    { "CREATE TABLE t (x)", "/* CREATE TABLE t (x); */ CREATE TABLE u (x)", "no table u" },
+    { "CREATE TABLE t (x)", "CREATE TABLE t (x); ALTER TABLE t ADD COLUMN y", "table t is (x)" },
+    { "CREATE TABLE t (x)", "CREATE TABLE t (x); ALTER TABLE t RENAME TO u", "no table u" },
+    { "CREATE TABLE t (x)", "CREATE TABLE tt (x)", "no table tt" },
+  }
+  for i, case in ipairs(cases) do
+    local path = ("%s/%d.db"):format(tmp, i)
+    local old = assert(Sqlite.open(path, { writable = true }))
+    assert(old:exec(case[1]!))
+    assert(old:close())
+    local db, why = Sqlite.open(path, { schema = Sqlite.schema(case[2]!) })
+    assert(db == nil and has(why, case[3]!), case[2]!)
+  end
+end
+
+--- DDL that SQLite refuses, or that makes no table, raises at a file that holds each table it names too.
+local function test_ddl_that_fails_raises_at_a_file_with_the_table(tmp: string)
+  local path = tmp .. "/there.db"
+  local old = assert(Sqlite.open(path, { writable = true }))
+  assert(old:exec("CREATE TABLE t (x); CREATE VIEW v AS SELECT 1; CREATE TABLE u (y INTEGER PRIMARY KEY AUTOINCREMENT); " ..
+      "CREATE INDEX i ON u (y); CREATE TRIGGER g AFTER INSERT ON u BEGIN SELECT 1; END"))
+  assert(old:close())
+  local ddls: {string} = {
+    "", "garbage", "CREATE VIEW v AS SELECT 1", "-- CREATE TABLE t (x)", "CREATE VIEW w AS SELECT ';\nCREATE TABLE t (x);'",
+    "CREATE TABLE t (x); CREATE INDX i ON t (x)", "CREATE TABLE t (x); CREATE INDEX i ON t (nope)",
+    "CREATE TABLE t (x); CREATE INDEX i ON u (y)", "CREATE TABLE t (x); CREATE TRIGGER g AFTER INSERT ON u BEGIN SELECT 1; END",
+    "CREATE TABLE u (y INTEGER PRIMARY KEY AUTOINCREMENT) CREATE TABLE t (x)", "CREATE TABLE t (x) CREATE VIEW v AS SELECT 1",
+    "CREATE INDEX i ON u (y); CREATE TABLE u (y INTEGER PRIMARY KEY AUTOINCREMENT)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+  }
+  for _, ddl in ipairs(ddls) do
+    local schema: Sqlite.Schema = { ddl = ddl }
+    Test.raises(function() local _, _ = Sqlite.open(path, { schema = schema }) end, "sqlite: schema")
+  end
 end
 
 local function test_a_file_with_only_a_view_is_not_new(tmp: string)
