@@ -1,0 +1,8 @@
+cosmic/markdown.tl
+cosmic/volume.tl
+cmd/cosmic/help/machine.tl
+cmd/cosmic/help/pack.tl
+cmd/cosmic/help/tailscale.tl
+cmd/cosmic/tailnet.tl
+cmd/cosmic/tailnet_run.tl
+cmd/cosmic/tailscale.tl

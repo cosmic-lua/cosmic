@@ -92,6 +92,16 @@ local function commit(name: string)
   if not pushed.ok then say("not pushed: " .. String.trim(pushed.stdout or "")) end
 end
 
+--- The first list of `order` that is not finished. It reads the file each time, so a list that is added is seen.
+local function next_list(): string?
+  for name in assert(Fs.read(DIR .. "order")):gmatch("%S+") do
+    if not there(DIR .. name .. ".done") and not there(DIR .. name .. ".failed") then
+      return name
+    end
+  end
+  return nil
+end
+
 return function(_: {string}): integer
   if there(HALT) then return 0 end
   if there(UNTIL) then
@@ -101,8 +111,10 @@ return function(_: {string}): integer
     assert(Fs.remove(UNTIL))
   end
   local failures = 0
-  for name in assert(Fs.read(DIR .. "order")):gmatch("%S+") do
-    if there(DIR .. name .. ".done") or there(DIR .. name .. ".failed") then continue end
+  while true do
+    if there(HALT) then return 0 end
+    local name = next_list()
+    if name == nil then return 0 end
     for _ = 1, 2 do
       if there(DIR .. name .. ".done") then break end
       if not has_room() then return 0 end
@@ -122,5 +134,4 @@ return function(_: {string}): integer
       return 1
     end
   end
-  return 0
 end
