@@ -28,6 +28,12 @@ Test.policy{
     { path = "internal/ci/cosmic-driver.pin", letters = "r" },
     { path = "internal/ci", letters = "r" },
     { path = "internal/ci/images", letters = "r" },
+    -- native-host.yml's path filter names them.
+    { path = "build.zig", letters = "r" },
+    { path = "core", letters = "r" },
+    { path = "internal/build", letters = "r" },
+    { path = "patch", letters = "r" },
+    { path = "vendor", letters = "r" },
     -- mcp-conformance.yml's path filter names them.
     { path = "test/mcp_conformance", letters = "r" },
     { path = "cosmic/mcp", letters = "r" },
@@ -1945,6 +1951,19 @@ local function test_the_macos_check_is_the_macos_leg()
   for _, phase in ipairs({ "boot", "local-suite", "darwin-suite" }) do
     step_running(job.steps, "cosmic-ci platform " .. phase)
   end
+end
+
+--- The check of native-host.yml is one that a train asks for, and that no other job has the name of. Its end wakes the train.
+local function test_the_check_of_the_native_host_holds_trains()
+  local job = job_of(assert(decoded_workflows()[DIR .. "/native-host.yml"]).jobs, "native-host")
+  assert(job.name == "native-host" and assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "native-host", true)', 1, true) ~= nil,
+    "a train asks for another check than native-host.yml's")
+  for path, other in pairs(decoded_workflows()) do
+    for id, each in pairs(other.jobs) do
+      assert(path == DIR .. "/native-host.yml" or (id ~= "native-host" and each.name ~= "native-host"), path .. " has a job named native-host")
+    end
+  end
+  assert(assert(Fs.read(DIR .. "/train.yml")):find('"native-host"', 1, true) ~= nil, "native-host.yml's end starts no train")
 end
 
 --- The check of js.yml is one that a train asks for, and nothing goes up but after it.

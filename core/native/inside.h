@@ -381,6 +381,7 @@ uint32_t host_chmod (program *p, struct open *open, mode_t mode);
 
 /* locks.c */
 uint32_t host_lock (program *p, struct open *open, char kind, long long start, long long length, bool file);
+uint32_t host_lock_whole (cosmic_host *host, struct open *open, char kind);
 void host_unlock (cosmic_host *host, int pid, dev_t dev, ino_t ino);
 void host_unlock_all (cosmic_host *host, int pid);
 void host_save_locks (cosmic_host *host, struct bytes *to);

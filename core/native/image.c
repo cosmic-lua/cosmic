@@ -552,7 +552,9 @@ static void takes_file (struct resumed *all, size_t i, struct open *open) {
   open->dev = st.st_dev;
   open->ino = st.st_ino;
   if (at > 0) lseek(open->fd, (off_t)at, SEEK_SET);
-  if (open->locked != '\0' && flock(open->fd, (open->locked == 'w' ? LOCK_EX : LOCK_SH) | LOCK_NB) != 0) refuses(all, "another process has a lock that a program had");
+  char locked = open->locked;
+  open->locked = '\0';
+  if (locked != '\0' && host_lock_whole(all->host, open, locked) != 0) refuses(all, "another process has a lock that a program had");
 }
 
 static void takes_folder (struct resumed *all, struct open *open, bool there) {

@@ -2341,6 +2341,8 @@ export class Host {
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = null;
+      // A browser makes a timer set in the task of a timer, after a few of those, wait 4 ms at the least.
+      if (left < 5) await turn();
     }
   }
   changed() { if (this.wake) { this.shared.owed = true; this.wake(); } }

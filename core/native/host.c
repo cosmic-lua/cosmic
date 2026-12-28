@@ -109,6 +109,7 @@ void host_free_open (cosmic_host *host, struct open *open) {
     pthread_mutex_unlock(&host->lock);
     host_forget_list(open->list);
   }
+  if (open->locked != '\0') host_lock_whole(host, open, 'u');
   if (open->fd >= 0) close(open->fd);
   if (open->ear >= 0) close(open->ear);
   free(open->path);
