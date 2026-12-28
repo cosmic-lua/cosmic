@@ -93,12 +93,16 @@
 ---   (the icon only with the manifest). They are a page
 ---   that shows what the program writes and gives it the lines that are typed, and they are yours to change. An
 ---   iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">` names.
---- - `files.json`, the SHA-256 of every file in the folder. It leaves out `launcher.bin` and each name that begins
----   with `.` or `_`.
+--- - `files.json`, the SHA-256 of every file in the folder. It leaves out `launcher.bin`, each name
+---   that begins with `.`, and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which are for a web host.
 --- - `offline.js`, a service worker that keeps the files of that list. A page takes it with
 ---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all are
----   kept. After that, a load asks the network for `files.json` and the headers of the page, and loads only files
----   that changed. All files of a load are of one list, so the parts of the program always match its index.
+---   kept. After that, a load asks the network for `files.json` and the page, and loads only files that changed.
+---   A part of the program that does not match its index never reaches the program.
+---
+--- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor keeps
+--- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the
+--- next load, where the answer is 404, lets go of all that was kept.
 ---
 --- The server must give each file as it lies in the folder: a page is not kept where one has another digest. A
 --- browser takes a service worker only from https or localhost.

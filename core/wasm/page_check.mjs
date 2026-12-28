@@ -138,7 +138,8 @@ try {
     await read(`const script = "const request = new XMLHttpRequest(); try { request.open('GET', '${address}app/program/9.wasm', false); request.send(); postMessage(request.status); } catch (error) { postMessage(String(error)); }";
       new Worker(URL.createObjectURL(new Blob([script]))).onmessage = ({data}) => { window.part = data; }`);
     await until('window.part', `${what}: a part`);
-    console.log(`${what}: ran in ${ran} ms, a part by a request that waits: ${await read('return window.part')}`);
+    console.log(`${what}: ran in ${ran} ms`);
+    assert.equal(await read('return window.part'), 200, `${what}: a part by a request that waits`);
     return read('return {title: document.title, isolated: crossOriginIsolated}');
   };
   const kept = async what => { await read('navigator.serviceWorker.ready.then(() => { window.kept = true; })'); await until('window.kept', what); };
@@ -152,12 +153,22 @@ try {
   assert.deepEqual([...new Set(asked)].filter(name => name !== '/offline.js').sort(), ['/files.json', '/index.html'], 'a load asks for the list and the page alone');
   second.files['/index.html'] = readFileSync(`${dir}/index.html`, 'utf8').replace(/<title>.*<\/title>/, '<title>second</title>');
   const files = JSON.parse(readFileSync(`${dir}/files.json`, 'utf8'));
-  second.files['/files.json'] = JSON.stringify({...files, 'index.html': createHash('sha256').update(second.files['/index.html']).digest('hex')});
+  // The last part, which this start does not read, has other bytes.
+  const index = JSON.parse(readFileSync(`${dir}/program/index.json`, 'utf8')), last = index.digests.length - 1, old = index.digests[last], sum = bytes => createHash('sha256').update(bytes).digest('hex');
+  const part = `/program/${last}.wasm`, changed = readFileSync(dir + part).map(byte => byte ^ 1);
+  second.files[part] = changed;
+  second.files['/program/index.json'] = JSON.stringify({...index, digests: index.digests.with(last, sum(changed))});
+  second.files['/files.json'] = JSON.stringify({...files, ...Object.fromEntries(Object.entries(second.files).map(([name, bytes]) => [name.slice(1), sum(bytes)]))});
   second.on = true;
   assert.deepEqual(await works('the second version'), {title: 'second', isolated: true});
   // Kept once the store has this version as a whole.
   await read(`(async () => { while (!(await (await caches.open((await caches.keys())[0])).match('${address}app/offline.js/whole').then(set => set.text())).includes('require-corp')) await new Promise(done => setTimeout(done, 50)); window.whole = true; })()`);
   await until('window.whole', 'to keep the second version');
+  // A tab with the first version still gets its part, and nobody one that is not what was asked for.
+  await read(`const got = query => fetch('${address}app${part}?' + query).then(answer => answer.arrayBuffer()).then(bytes => crypto.subtle.digest('SHA-256', bytes)).then(sum => new Uint8Array(sum).toHex(), () => 'none');
+    Promise.all([got('${old}'), got('${sum(changed)}'), got('${'0'.repeat(64)}')]).then(all => { window.parts = all; })`);
+  await until('window.parts', 'the parts of two versions');
+  assert.deepEqual(await read('return window.parts'), [old, sum(changed), 'none']);
   await stop();
   assert.deepEqual(await works('the second version without the server'), {title: 'second', isolated: true});
   console.log('page_check: PASS');

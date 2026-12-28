@@ -217,6 +217,12 @@ local function carried(path: string): string?, string
   return row:bytes(1), ""
 end
 
+--- The files of an app's folder that its list leaves out.
+local UNLISTED <const>: {string:boolean} = {
+  ["files.json"] = true, ["offline.js"] = true, ["launcher.bin"] = true,
+  ["_headers"] = true, ["_redirects"] = true, ["_routes.json"] = true, ["_worker.js"] = true,
+}
+
 --- Adds to `dir`, which holds a page, what makes it an app named `name` that starts without a network
 --- (core/wasm/app/offline.js): the files it starts from where it has none, the service worker, and the list of all
 --- files there. Returns how many files the list has, or nil and an error.
@@ -246,9 +252,9 @@ local function make_app(dir: string, name: string): integer?, string
   if offline == nil then return nil, none end
   local wrote, unwritten = Fs.write(dir .. "/offline.js", offline)
   if wrote == nil then return nil, tostring(unwritten) end
-  -- A web host serves none whose name begins with `.` or `_`, or takes it for its own settings.
+  -- Web hosts serve no hidden file, and take the others for their settings.
   local there, unlisted = Fs.walk(dir, { follow = true, skip = function(path: string, base: string): boolean
-    return base:find("^[._]") ~= nil or path == "files.json" or path == "offline.js" or path == "launcher.bin"
+    return base:sub(1, 1) == "." or UNLISTED[path] == true
   end })
   if there == nil then return nil, tostring(unlisted) end
   local digests: mut {string:string} = {}

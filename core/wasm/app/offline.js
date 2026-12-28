@@ -2,27 +2,27 @@
 // without a network. A page takes it with `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all is kept.
 //
 // files.json has the SHA-256 of each file, by its path. A load of the page asks the network for that list, and each file it names then comes from
-// what is kept with that digest, or from the network where that is new. So one load never mixes the files of two versions, such as
-// the parts of a program with the index of another. Where the list does not come, the last one whose files are all here holds.
+// what is kept with that digest, or from the network where that is new. Where the list does not come, the last one whose files are all
+// here holds. A part of a program is asked for with its digest, so it is of the program's index or does not come, whatever another tab has loaded.
 const HERE = registration.scope, STORE = `offline ${HERE}`, LIST = 'files.json', OWN = 'offline.js';
 /** How long a load waits for the list, where it could start without. */
 const WAIT_MS = 3000;
 /** How many files come at once. */
 const AT_ONCE = 6;
-/** The headers that say what a page and its workers may do. A file is kept with those it came with, so it is loaded again where the page's change. */
+/** The headers that say what a page and its workers may do. A page or a script is kept with those it came with, so it is loaded again where the page's change. */
 const POLICY = ['cross-origin-opener-policy', 'cross-origin-embedder-policy', 'content-security-policy'];
 /** What no longer holds for the bytes that are kept; and a `vary` of `*` is refused by the store. */
 const OF_THE_WAY = ['content-encoding', 'content-length', 'vary'];
 
-/** What this load goes by: `files`, the list, and `policy`, the headers of the page. */
+/** What the last load goes by: `files`, the list, and `policy`, the headers of the page. */
 let now;
 /** The files on their way, by their place in the store, so that none is loaded twice at once. */
 const coming = new Map();
 let keeping = Promise.resolve();
 
-const place = ({files, policy}, name) => `${HERE}${OWN}?${files[name]}&${encodeURIComponent(policy)}`;
+const place = ({files, policy}, name) => `${HERE}${OWN}?${files[name]}${/\.(html|m?js)$/.test(name) ? `&${encodeURIComponent(policy)}` : ''}`;
 const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
-const known = async what => (await (await caches.open(STORE)).match(`${HERE}${OWN}/${what}`))?.json();
+const known = async what => (await caches.match(`${HERE}${OWN}/${what}`, {cacheName: STORE}))?.json();
 const note = async (what, set) => (await caches.open(STORE)).put(`${HERE}${OWN}/${what}`, new Response(JSON.stringify(set)));
 
 /** The path of the file that `url` names, or undefined where it is not of this page. */
@@ -47,7 +47,8 @@ async function load(set, name, at) {
     for (const header of OF_THE_WAY) headers.delete(header);
     // A new answer has no address of its own, so a script sees the one it was asked by, with its query.
     const made = new Response(bytes, {headers});
-    await store.put(at, made.clone());
+    // Where there is no room, the page has the file all the same.
+    await store.put(at, made.clone()).catch(() => {});
     return made;
   }
   throw new Error(`${name} is not the file that ${LIST} names: run \`cosmic pack --page DIR --app\` after each change`);
@@ -60,40 +61,48 @@ async function file(set, name) {
 }
 
 /** The list as the network has it now. It is null where the site has none any more. */
-async function asked(signal) {
-  const [list, page] = await Promise.all([HERE + LIST, HERE].map(url => fetch(url, {cache: 'no-cache', signal})));
+async function asked() {
+  const [list, page] = await Promise.all([HERE + LIST, HERE].map(url => fetch(url, {cache: 'no-cache'})));
   if (list.status === 404) return null;
   if (!list.ok) throw new Error(`${LIST}: the answer is ${list.status}`);
   // A nonce is new in each answer.
   return {files: await list.json(), policy: POLICY.map(name => page.headers.get(name) ?? '').join('\n').replace(/'nonce-[^']*'/g, '')};
 }
 
-/** Has every file of `set` here, then lets go of all others. */
+/** Has every file of `set` here, then lets go of all others but those of the last such set, which a tab may still run. */
 async function keep(set) {
-  const left = Object.keys(set.files), wanted = new Set(left.map(name => place(set, name)));
+  const last = await known('whole'), places = one => Object.keys(one.files).map(name => place(one, name)), left = Object.keys(set.files);
+  if (last && same(set, last)) return;
   await Promise.all(Array.from({length: AT_ONCE}, async () => { while (left.length) await file(set, left.shift()); }));
+  const store = await caches.open(STORE), here = (await store.keys()).map(({url}) => url), wanted = new Set([...places(set), ...last ? places(last) : []]);
+  if (!places(set).every(at => here.includes(at))) throw new Error('the browser has no room for it');
   await note('whole', set);
-  const store = await caches.open(STORE);
-  for (const {url} of await store.keys()) if (url.startsWith(`${HERE}${OWN}?`) && !wanted.has(url)) await store.delete(url);
+  for (const url of here) if (url.startsWith(`${HERE}${OWN}?`) && !wanted.has(url)) await store.delete(url);
 }
 /** One after the other, or the end of one would take the files of the next. */
 const keep_next = set => (keeping = keeping.catch(() => {}).then(() => keep(set)));
 
 /** What a load of the page goes by, from here on. */
 async function begin(event) {
-  const whole = await known('whole');
-  let set = whole;
-  try { set = await asked(whole && AbortSignal.timeout(WAIT_MS)); } catch { /* There is no network. */ }
-  if (set === null) {
+  const whole = await known('whole'), fresh = asked();
+  // A list that comes too late for this load is there for the next one.
+  event.waitUntil(fresh.then(async set => {
+    if (set) return keep_next(set);
     await registration.unregister();
     await caches.delete(STORE);
-  } else if (set && !same(set, await known('now'))) await note('now', set);
-  if (set && !same(set, whole)) event.waitUntil(keep_next(set).catch(error => console.warn(`this page is not kept: ${error.message}`)));
-  return now = set;
+  }).catch(error => console.warn(`this page is not kept anew: ${error.message}`)));
+  now = await (whole ? Promise.race([fresh, new Promise(done => setTimeout(done, WAIT_MS, whole))]) : fresh).catch(() => whole);
+  // A worker that starts later in this load reads it, as the browser may end this script at any time.
+  if (now) await note('now', now).catch(() => {});
+  return now;
 }
 
 async function answer(event, name) {
-  const {request} = event, set = request.destination === 'document' ? await begin(event) : now ??= await known('now');
+  const {request} = event, [digest] = /(?<=\?)[0-9a-f]{64}$/.exec(request.url) ?? [];
+  let set = now;
+  if (request.destination === 'document') set = await begin(event);
+  else if (!set) { set = await known('now'); now ??= set; }
+  if (set && digest) try { return await file({...set, files: {[name]: digest}}, name); } catch (error) { console.warn(error.message); return Response.error(); }
   if (set && Object.hasOwn(set.files, name)) try { return await file(set, name); } catch (error) { console.warn(error.message); }
   return fetch(request);
 }

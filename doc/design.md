@@ -263,9 +263,10 @@ so packing never runs the program.
 
 With `--app`, the page also gets a service worker
 ([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
-Each load asks the network for that list alone, and takes each file from
-what the browser keeps under its digest, so one load never mixes two
-versions and works without a network. Over a slow network this is also
+Each load asks the network for that list and the page, and takes each
+file from what the browser keeps under its digest, so it also works
+without a network. The program's index names the digest of each part, and
+a part is asked for with it, so parts of two versions never mix. Over a slow network this is also
 the fastest reload, because no kept file is asked about.
 
 A page can also offer a virtual file whose bytes it generates on demand
