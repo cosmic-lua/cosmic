@@ -72,6 +72,15 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   assert(#left_over() == 0, table.concat(left_over(), " "))
   local again = cosmic(tmp, { "sandbox", "--closure", "--", program, "run.tl" })
   assert(again.code == 3 and again.out:find("main\tnil", 1, true) ~= nil, again.out .. again.err)
+  -- A folder runs its main.tl, under the name of that file.
+  assert(Fs.mkdirs(tmp .. "/tool"))
+  assert(Fs.write(tmp .. "/tool/main.tl", SCRIPT))
+  searchable.share(tmp .. "/tool/main.tl")
+  local folder = cosmic(tmp, { "sandbox", "--closure", "--", program, "tool", "x" })
+  assert(folder.code == 3 and folder.out:find("args\ttool/main.tl\tx\tnil\n", 1, true) ~= nil, folder.out .. folder.err)
+  assert(Fs.mkdirs(tmp .. "/other"))
+  local moved = cosmic(tmp .. "/other", { "sandbox", "--cwd", tmp, "--closure", "--", program, "tool", "x" })
+  assert(moved.code == 3 and moved.out:find("args\ttool/main.tl\tx\tnil\n", 1, true) ~= nil, moved.out .. moved.err)
 end
 
 --- A script that says it runs, and then waits.

@@ -11,6 +11,7 @@ local sys = require("cosmic.sys")
 local type _proc = require("cosmic.proc")
 -- The catalog of withheld globals the entry loads: named by type only, so the store keeps it and nothing here loads it.
 local type _removed = require("cosmic.removed")
+local Fs = require("cosmic.fs")
 
 --- What a verb writes -- `print`'s C included -- and what it exits with
 --- come back as a started binary's would.
@@ -69,6 +70,10 @@ local function test_what_only_a_process_can_do_raises(tmp: string)
   assert(swallowed and why:find("called sys.exit", 1, true) ~= nil, why)
   local file, file_trouble = attempt({ "main.tl" })
   assert(file and file_trouble:find("runs a file", 1, true) ~= nil, file_trouble)
+  assert(Fs.mkdirs(tmp .. "/tool"))
+  assert(Fs.write(tmp .. "/tool/main.tl", "return 0\n"))
+  local folder, folder_trouble = attempt({ "tool" })
+  assert(folder and folder_trouble:find("runs a file", 1, true) ~= nil, folder_trouble)
   assert(sys.exit == exit and sys.execve == execve and Store.attach == attach)
   assert(sys.getcwd() == here)
   local again = invoke.run({ "-e", "print('after')" }, { cwd = tmp })

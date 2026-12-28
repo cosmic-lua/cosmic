@@ -280,7 +280,8 @@ order comes from the program's import graph rather than a profiling run,
 so packing never runs the program.
 
 With `--app`, the page also gets a service worker
-([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file.
+([`core/wasm/app/offline.js`]) and a list of the SHA-256 of every file
+that `--online` does not leave out.
 Each load asks the network for that list and the page, and takes each
 file from what the browser keeps under its digest, so it also works
 without a network. The program's index names the digest of each part, and

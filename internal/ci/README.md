@@ -801,7 +801,7 @@ re-run of either job more than seven days later cannot download them.
 To inspect many runs, `cosmic-ci runs` ([`internal/ci/runs.tl`]) prints
 one CSV line per recent run, which `cosmic sql` reads:
 
-    bin/cosmic cmd/ci/main.tl runs --days 7 --event push > runs.csv
+    bin/cosmic cmd/ci runs --days 7 --event push > runs.csv
     bin/cosmic sql "SELECT conclusion, count(*), avg(seconds) FROM runs GROUP BY 1" runs.csv
 
 A download that can fail its job (the `ci` join's products and

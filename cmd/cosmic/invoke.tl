@@ -54,12 +54,13 @@ local record invoke
   end
 end
 
---- Whether the first word runs a file, as [`cmd.cosmic.dispatch`] decides it.
-local function runs_a_file(first: string?): boolean
+--- Returns true if the first word runs a file in `cwd`, as [`cmd.cosmic.dispatch`] decides it.
+local function runs_a_file(first: string?, cwd: string): boolean
   if first == nil then return false end
   if first == "--standalone" then return true end
   return first:sub(1, 1) ~= "-" and (first:find("/", 1, true) ~= nil or
-    first:match("%.tl$") ~= nil)
+    first:match("%.tl$") ~= nil or (require("internal.build.program_folder").main_of(first, cwd) ~= nil and
+      first ~= "help" and require("cmd.cosmic.verb_list").find(first) == nil))
 end
 
 --- Reads the whole of what a run wrote to `fd`.
@@ -86,7 +87,7 @@ end
 --- what the command exited with and wrote. Raises for a command line that only a separate process can run, or when a
 --- descriptor or the working directory cannot be set up or put back.
 function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
-  if runs_a_file(args[1]) then
+  if runs_a_file(args[1], opts.cwd) then
     error("invoke: `" .. tostring(args[1]) .. "` runs a file, which loads its " ..
         "modules into the process: start the binary instead", 2)
   end

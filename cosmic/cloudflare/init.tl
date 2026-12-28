@@ -14,7 +14,7 @@
 ---
 ---     return function(argv: {string}): integer return Cloudflare.main(app, argv) end
 ---
---- Names match those shown in Cloudflare. `cosmic cmd/deploy/main.tl --plan` shows what differs without making
+--- Names match those shown in Cloudflare. `cosmic cmd/deploy --plan` shows what differs without making
 --- changes. Without `--plan`, it applies those changes: creating missing stores or Workers, updating changed
 --- programs, files or variables, and redeploying any Worker changed by hand or rolled back. Run it again after a
 --- change or an interrupted deploy. It prints each Worker's address,

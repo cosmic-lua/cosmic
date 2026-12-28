@@ -434,7 +434,7 @@ what counts as prose.
    `bin/cosmic uses`, grep).
 3. Fix what fails the standard, and leave what meets it alone. Churn
    costs reviewers. [`cmd/polish/main.tl`] asks a model for the new
-   words (`bin/cosmic cmd/polish/main.tl --help`). It can change the
+   words (`bin/cosmic cmd/polish --help`). It can change the
    meaning of a sentence, so compare each edit with the old text and the
    code.
 4. A comment that is wrong because the code is wrong is a bug report,

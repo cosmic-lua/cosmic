@@ -1,6 +1,6 @@
 --- Builds the driver as a host program of cmd.ci.main from the modules the test run already compiled ([`Fake.build`]
 --- in [`cosmic.fake`]), and places it in its own project ([`Fixture.driver_project`]). Starting
---- `cosmic cmd/ci/main.tl` directly recompiles the whole driver cold for about 4 s of CPU each time, whereas building
+--- `cosmic cmd/ci` directly recompiles the whole driver cold for about 4 s of CPU each time, whereas building
 --- and copying the program takes a fraction of a second (a copy of the core per test) and starts at once. Its keys
 --- match the test's because the test requires cmd.ci.main through this module, so the test closure carries every
 --- module of the program.

@@ -49,9 +49,9 @@
 --- - `--modules a,b,...` seals only the named modules from this program's own store, without following requires. The
 ---   first module is the main: it returns a function that receives the arguments and returns the status. The other
 ---   modules are the ones the main may load.
---- - `--closure` runs a script given as the program's first argument. It compiles the script here, as a file run
----   does, and seals it as the main. The database also includes every `cosmic.*` module that the script requires by
----   literal name, and any modules that those require.
+--- - `--closure` runs a script, or a folder's `main.tl`, given as the program's first argument. It compiles the script
+---   here, as a file run does, and seals it as the main. The database also includes every `cosmic.*` module that the
+---   script requires by literal name, and any modules that those require.
 ---
 ---     cosmic sandbox --closure -- cosmic run.tl IN OUT
 ---
