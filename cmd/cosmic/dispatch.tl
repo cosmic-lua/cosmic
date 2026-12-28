@@ -193,6 +193,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- What [`Assets.default`] reads to serve a program's own `cmd/<name>/static/` from disk, as a built one carries it.
   source_run.main = name
   source_run.projection = database
+  if require("internal.cosmic.wasm").here then require("internal.build.page_tool").started() end
   standalone.measure()
   lend_checker()
   local load_module = require("internal.build.load_module")
@@ -384,6 +385,8 @@ local function run(file: string, argv: {string}): integer
   for _, line in ipairs(result.left_out) do
     log:complain("warning: " .. line)
   end
+  -- Only a build whose run is kept is found again.
+  if made_key ~= nil then require("internal.build.page_tool").anew(argv) end
   return run_projected(file, argv, tree_root, name, database)
 end
 
