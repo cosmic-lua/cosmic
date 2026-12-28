@@ -87,6 +87,8 @@ local compile_roots <const>: {string} = {
 local markers <const>: {string:string} = {
   ["internal.build.reads.pipeline"] = pipeline, ["internal.build.reads.analyzer"] = analyzer, ["internal.build.reads.links"] = links,
   ["internal.build.reads.all"] = "all",
+  -- The modules of the library that check Teal: a program outside cosmic's tree requires these, and none of the markers.
+  ["cosmic.load"] = "all", ["cosmic.teal"] = "all",
 }
 
 local function roots_of(which: string): {string}

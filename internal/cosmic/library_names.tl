@@ -16,4 +16,10 @@ function LibraryNames.where(column: string): string
   return "(" .. column .. " GLOB 'cosmic.*' OR " .. column .. " GLOB 'internal.cosmic.*')"
 end
 
+--- The SQL condition that the module name in `column` is one that the standard library runs on: one that
+--- [`LibraryNames.has`] holds, or of the checker (`lang.*`), which [`cosmic.load`] requires.
+function LibraryNames.carried(column: string): string
+  return "(" .. LibraryNames.where(column) .. " OR " .. column .. " GLOB 'lang.*')"
+end
+
 return LibraryNames

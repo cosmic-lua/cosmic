@@ -394,7 +394,7 @@ end
 --- The names of the modules and declarations [`copy_library`] copies of `binary`, the running program's database, and of
 --- every kind of module, as the edges it copies are. Nil and why where they cannot be listed.
 local function library_names(binary: Sqlite.Handle): {string}?, string
-  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. LibraryNames.where("path") ..
+  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. LibraryNames.carried("path") ..
       " UNION ALL SELECT path FROM decls")
   if listed == nil then return nil, tostring(trouble) end
   local names: mut {string} = {}
@@ -409,7 +409,7 @@ end
 --- program is told it read those, not every module of this one (the build's own among them): the lists of their names
 --- are told apart. False and why where a table cannot be copied.
 local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
-  local library = LibraryNames.where("path")
+  local library = LibraryNames.carried("path")
   -- A binary written before `decl_imports` existed has no such table,
   -- and one written by a tool that lacked the rows has an empty one:
   -- the project's own rows fill in for any module it holds byte for byte.
@@ -440,19 +440,35 @@ end
 --- the modules of the standard library those require, directly or not, and those reached by name
 --- ([`internal.build.library_by_name`]), with their rows of `imports`, `decl_imports` and `catalog`. The parser refuses
 --- a computed name, so what a program loads is among them ([`embed.database`]). A program with a module of its project
---- that requires [`cosmic.store`] may read any module by name, and keeps them all. The declarations, which are small and
---- which `imports` does not name, all stay.
+--- that requires [`cosmic.store`] may read any module by name, and keeps them all but those that check Teal
+--- ([`LibraryByName.CHECKING`]); one that requires one of these keeps all. The declarations, which are small and
+--- which `imports` does not name, all stay. `temp.copied` holds the names of the standard library's modules.
 local function keep_required_library(): {string}
   local asked: mut {string} = {}
   for index, name in ipairs(LibraryByName.ASKED) do
     asked[index] = "(" .. Sqlite.literal(name) .. ")"
   end
+  local function listed(names: {string}): string
+    local out: mut {string} = {}
+    for index, name in ipairs(names) do
+      out[index] = Sqlite.literal(name)
+    end
+    return table.concat(out, ", ")
+  end
+  -- A project's own module may be under `lang/` too, so the names are those that the program copied.
+  local function of_library(column: string): string
+    return "(" .. LibraryNames.carried(column) .. " AND " .. column .. " IN (SELECT path FROM temp.copied))"
+  end
+  local checking, with = listed(LibraryByName.CHECKING), listed(LibraryByName.CHECKING_WITH)
+  local function asked_by_project(names: string): string
+    return "EXISTS (SELECT 1 FROM main.imports WHERE requires IN (" .. names .. ") AND NOT " .. of_library("imports.path") .. ")"
+  end
   return {
     "CREATE TEMP TABLE unrequired (path TEXT PRIMARY KEY) WITHOUT ROWID",
     "WITH RECURSIVE required(path) AS (VALUES " .. table.concat(asked, ", ") ..
-      " UNION SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") ..
-      " OR EXISTS (SELECT 1 FROM main.imports WHERE requires = 'cosmic.store' AND NOT " ..
-      LibraryNames.where("imports.path") .. ")" ..
+      " UNION SELECT path FROM main.modules WHERE NOT " .. of_library("path") ..
+      " OR (" .. LibraryNames.where("path") .. " AND path NOT IN (" .. checking .. ", " .. with .. ") AND " ..
+      asked_by_project("'cosmic.store', " .. checking) .. ")" ..
       " UNION SELECT i.requires FROM main.imports i JOIN required r ON i.path = r.path" ..
       " UNION SELECT " .. Sqlite.literal(LibraryByName.RELAY) .. " FROM required WHERE path = 'cosmic.child') " ..
       "INSERT INTO temp.unrequired SELECT path FROM main.modules WHERE path NOT IN (SELECT path FROM required)",
@@ -874,6 +890,17 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       "SELECT '', path, data, sha256, type, gzip, zstd FROM project.payload p WHERE p.program = " .. program ..
       " OR (p.program = '' AND NOT EXISTS (SELECT 1 FROM project.payload o WHERE o.program = " .. program ..
       " AND o.path = p.path)) ORDER BY path"
+    local names, names_trouble = library_names(binary)
+    if names == nil then
+      return nil, Failure.new(names_trouble)
+    end
+    local listed, listed_trouble = out:exec("CREATE TEMP TABLE copied (path TEXT PRIMARY KEY) WITHOUT ROWID")
+    if listed then
+      listed, listed_trouble = out:run("INSERT OR IGNORE INTO temp.copied SELECT value FROM carray(?1)", { { texts = names } })
+    end
+    if not listed then
+      return nil, Failure.new(tostring(listed_trouble))
+    end
     for _, statement in ipairs(keep_required_library()) do
       project_rows[#project_rows + 1] = statement
     end
@@ -912,6 +939,23 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       local copied, copy_trouble = copy_rows(binary, out, "web_assets",
         { "name", "data", "sha256", "sha384", "version" },
         "SELECT name, data, sha256, sha384, version FROM web_assets ORDER BY name")
+      if not copied then
+        return nil, Failure.new(copy_trouble)
+      end
+    end
+    -- What the checker reads of a module of the library, in place of its source, and which modules a file may require, only
+    -- for a program that carries the checker.
+    local checks, checks_trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'lang.standard_text'")
+    if checks == nil then
+      return nil, checks_trouble
+    end
+    if #checks > 0 then
+      local copied, copy_trouble = copy_rows(binary, out, "stubs", { "path", "source" },
+        "SELECT path, source FROM stubs ORDER BY path")
+      if copied then
+        copied, copy_trouble = copy_rows(binary, out, "public_modules", { "path" },
+          "SELECT path FROM public_modules WHERE " .. LibraryNames.where("path") .. " ORDER BY path")
+      end
       if not copied then
         return nil, Failure.new(copy_trouble)
       end
