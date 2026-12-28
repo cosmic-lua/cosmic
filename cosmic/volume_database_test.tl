@@ -262,8 +262,9 @@ local function fuzz_a_database_answers_as_on_the_disk(tmp: string): Fuzz.Target
     local path = directory .. "/x.db"
     local one <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
     local two <close> = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
-    assert(one:exec("PRAGMA cache_size = 2; CREATE TABLE a (k INTEGER PRIMARY KEY, t TEXT)"))
-    assert(two:exec("PRAGMA cache_size = 2"))
+    -- Wait for no disk: the answers are the same, and a busy one takes longer than the test may.
+    assert(one:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2; CREATE TABLE a (k INTEGER PRIMARY KEY, t TEXT)"))
+    assert(two:exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 2"))
     local said: mut {string} = {}
     for who, sql in input:gmatch("(%d) ([^\n]+)") do
       local db = if who == "1" then one else two end

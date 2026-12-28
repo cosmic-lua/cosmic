@@ -82,6 +82,26 @@ local function test_a_query_parks_at_a_read_lock(tmp: string)
   assert(waiter:close())
 end
 
+--- A step waits again where the schema was read after a wait: SQLite then forgets the schema as the step meets the lock,
+--- and reads it at the next try.
+local function test_a_step_waits_after_a_prepare_that_waited(tmp: string)
+  local holder, waiter = held(tmp .. "/twice.db", "BEGIN EXCLUSIVE")
+  local ok, _ = race(holder, function(): boolean
+    local reading <close> = assert(waiter:prepare("SELECT count(*) FROM t"))
+    assert(holder:exec("BEGIN EXCLUSIVE"))
+    local freeing = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(5)))
+      assert(holder:exec("COMMIT"))
+    end)
+    local row, _ = reading:one()
+    assert(freeing:join())
+    return row ~= nil
+  end)
+  assert(ok)
+  assert(holder:close())
+  assert(waiter:close())
+end
+
 --- A write that has yielded a row does not park at its commit, even where its first step met the lock and went on: here
 --- SQLite tries to spill its small cache to the file, which the reader refuses, and keeps the pages. Parked, the write
 --- would run again from its start.
