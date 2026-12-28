@@ -1790,10 +1790,9 @@ export class Host {
   become({module, program, args, env}) {
     if (!module) refuse(E.NOEXEC);
     Object.assign(this, {program, args, env});
-    // As every descriptor of cosmic's is closed on exec, the standard streams stay, and what `dup2` made.
+    // As every descriptor of cosmic's is closed on exec, the standard streams stay, what the process was given, and what `dup2` made.
     for (const fd of [...this.descriptors.keys()]) if (fd > 2 && !this.passed.has(fd)) this.release(fd);
     this.root = Math.max(2, ...this.passed) + 1;
-    this.passed.clear();
     this.hold(this.root, {kind: 'dir', path: '/'});
     return module;
   }
@@ -1802,7 +1801,7 @@ export class Host {
     this.obey(one => one.calls.includes('fork'), E.PERM);
     if (policy) policy.program = program;
     const pid = this.shared.next++, host = Object.create(Host.prototype), group = grouped ? pid : this.group;
-    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map(), passed: new Set(),
+    Object.assign(host, {module, program, args, env, out: this.out, schemes: this.schemes, shared: this.shared, pid, group, descriptors: new Map(), passed: new Set(fds.map(([fd]) => fd).filter(fd => fd > 2)),
       policies: policy ? [...this.policies, policy] : this.policies});
     const given = new Map([[0, 0], [1, 1], [2, 2], ...fds]);
     for (const [fd, ours] of given) if (!this.descriptors.has(ours)) refuse(E.BADF);
