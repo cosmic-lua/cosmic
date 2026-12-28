@@ -78,6 +78,9 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   searchable.share(tmp .. "/tool/main.tl")
   local folder = cosmic(tmp, { "sandbox", "--closure", "--", program, "tool", "x" })
   assert(folder.code == 3 and folder.out:find("args\ttool/main.tl\tx\tnil\n", 1, true) ~= nil, folder.out .. folder.err)
+  assert(Fs.mkdirs(tmp .. "/other"))
+  local moved = cosmic(tmp .. "/other", { "sandbox", "--cwd", tmp, "--closure", "--", program, "tool", "x" })
+  assert(moved.code == 3 and moved.out:find("args\ttool/main.tl\tx\tnil\n", 1, true) ~= nil, moved.out .. moved.err)
 end
 
 --- A script that says it runs, and then waits.

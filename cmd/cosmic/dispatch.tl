@@ -65,8 +65,11 @@ end
 --- Returns a hint suffix for a refusal of `word` (given where a file to run goes) if `cmd/<word>` here is a program's
 --- folder, or "" otherwise.
 local function program_meant(word: string): string
-  local folder = "cmd/" .. word:gsub("/+$", "")
-  return if word ~= "" and require("internal.build.program_folder").main_of(folder) ~= nil then
+  local name = word:gsub("/+$", "")
+  -- `cmd/..` would name a folder outside cmd/, and an absolute path is not a program's name.
+  if name == "" or name:sub(1, 1) == "/" or name:match("^%.+$") ~= nil then return "" end
+  local folder = "cmd/" .. name
+  return if require("internal.build.program_folder").main_of(folder) ~= nil then
     "; did you mean " .. folder .. "?" else "" end
 end
 

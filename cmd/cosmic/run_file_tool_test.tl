@@ -304,6 +304,8 @@ local function test_a_folder_runs_its_main(tmp: string)
   said({ "./build", "a" }, 1, "./build/main.tl\ta\n")
   said({ "--standalone", "build", "a" }, 1, "build/main.tl\ta\n")
   said({ "./build", "a" }, 1, "./build/main.tl\ta\n", "1")
+  -- A standalone run finds no module of the project.
+  said({ "cmd/hi" }, 4, "", "1")
   local verb = run_in(root, "build")
   assert((verb.stdout or ""):find("/bin/hi", 1, true) ~= nil or
       (verb.stderr or ""):find("build: ", 1, true) ~= nil, tostring(verb.stdout) .. tostring(verb.stderr))
@@ -311,13 +313,15 @@ end
 
 --- A word that names no program is refused with what to run instead.
 local function test_a_folder_without_a_main_says_what_to_run(tmp: string)
-  local root = tree_of(tmp, "none", { ["cmd/hi/main.tl"] = "return 0\n", ["cmd/bye/main.tl"] = "return 0\n",
-    ["lib/a.tl"] = "return 1\n", ["hi/a.tl"] = "return 1\n", ["dir.tl/main.tl"] = "return 0\n", ["empty.tl/a.txt"] = "" })
+  local root = tree_of(tmp, "none", { ["cmd/hi/main.tl"] = "return 0\n", ["sub/one/main.tl"] = "return 0\n",
+    ["sub/two/main.tl"] = "return 0\n",
+    ["lib/a.tl"] = "return 1\n", ["hi/a.tl"] = "return 1\n", ["dir.tl/main.tl"] = "return 0\n",
+    ["cmd/main.tl"] = "return 0\n", ["empty.tl/a.txt"] = "" })
   local cases: {string:string} = {
-    ["cmd"] = "cmd is a folder with no main.tl, so it is not a program; the programs in it: cmd/bye, cmd/hi\n",
+    ["sub"] = "sub is a folder with no main.tl, so it is not a program; the programs in it: sub/one, sub/two\n",
     ["lib"] = "lib is a folder with no main.tl, so it is not a program: name a .tl file in it, or write its main.tl\n",
     ["hi/"] = "hi/ is a folder with no main.tl, so it is not a program; did you mean cmd/hi?\n",
-    ["."] = ". is a folder with no main.tl, so it is not a program; the programs in it: ./dir.tl\n",
+    ["."] = ". is a folder with no main.tl, so it is not a program; the programs in it: ./cmd, ./dir.tl\n",
     ["empty.tl"] = "empty.tl is a folder with no main.tl, so it is not a program: name a .tl file in it, or",
     ["cmd/no"] = "cmd/no: No such file or directory\n",
   }
