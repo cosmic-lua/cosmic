@@ -25,6 +25,8 @@
 #define PAGE WASM_DEFAULT_PAGE_SIZE
 /* How long a program may compute after the last other one came to a wait. */
 #define SAVE_MS 500
+/* How long a memory can be: 4 GB. */
+#define WASM_PAGES_MOST 65536
 
 void host_puts (struct bytes *to, const void *data, size_t size) {
   if (to->room - to->length < size) {
@@ -442,6 +444,8 @@ struct resumed {
   /* The file that each was open of, and its name while it has none. */
   struct was { int64_t dev, ino; char *name; } *was;
   size_t count;
+  /* How many pages of memory the image has. */
+  size_t pages;
   struct ends *ends;
   size_t pairs;
   /* Each policy as the image has it, and the one that programs are held to. */
@@ -583,13 +587,17 @@ static struct open *takes_open (struct resumed *all, size_t i) {
   const char *path = host_takes_text(in), *asks = host_takes_text(in);
   size_t size;
   const char *kept = takes_bytes(in, &size);
-  if (in->cut || stream < 0 || stream > 3) return host_opened(IS_STREAM, -1, true);
+  if (is < IS_FILE || is > IS_ASKS || stream < 0 || stream > 3 || (path == NULL && is == IS_FOLDER)) in->cut = true;
+  if (in->cut) return host_opened(IS_STREAM, -1, true);
   struct open *open = NULL;
   uint32_t trouble = 0;
   if (stream > 0) open = host_stream_of(all->host, stream - 1);
   else if (is == IS_LISTENER) open = takes_listener(all, port);
   else if (is == IS_WATCHER) trouble = host_watch_open(&open);
-  if (trouble != 0) refuses(all, "the system watches no files");
+  if (trouble != 0) {
+    refuses(all, "the system watches no files");
+    return host_opened(IS_STREAM, -1, true);
+  }
   if (open == NULL) open = host_opened(is, -1, true);
   if (path != NULL) open->path = host_copied(path);
   if (asks != NULL) snprintf(open->asks, sizeof open->asks, "%s", asks);
@@ -611,7 +619,7 @@ static struct open *takes_open (struct resumed *all, size_t i) {
   char real[PATH_MOST];
   if (is == IS_FILE) takes_file(all, i, open);
   else if (is == IS_FOLDER) takes_folder(all, open, there);
-  else if (is == IS_WATCHER && trouble == 0) host_watch_resume(all->host, open, in);
+  else if (is == IS_WATCHER) host_watch_resume(all->host, open, in);
   else if (is == IS_PIPE_READER || is == IS_PIPE_WRITER) open->fd = takes_end(all, pair, true, is == IS_PIPE_WRITER);
   else if (is == IS_SIGNALS) open->fd = takes_end(all, pair, true, 0);
   /* One that had ended has an other end that nobody has. */
@@ -621,6 +629,9 @@ static struct open *takes_open (struct resumed *all, size_t i) {
     open->fd = opens_again(real, true, true, 0);
     if (open->fd < 0) open->fd = opens_again(real, true, false, 0);
     if (open->fd < 0) open->fd = opens_again(real, false, true, 0);
+#if defined(F_SETNOSIGPIPE)
+    if (open->fd >= 0) fcntl(open->fd, F_SETNOSIGPIPE, 1);
+#endif
   }
   return open;
 }
@@ -726,9 +737,9 @@ static void takes_program (struct resumed *all, struct process *one) {
   }
   p->image = in->data + in->at;
   host_takes_number(in);
-  size_t length = (size_t)host_takes_number(in);
-  host_takes_number(in);
-  for (size_t left = takes_count(in); left > 0 && !in->cut; left--) {
+  size_t length = (size_t)host_takes_number(in), before = (size_t)host_takes_number(in), own = takes_count(in);
+  if (length % PAGE != 0 || length > (size_t)WASM_PAGES_MOST * PAGE || before > all->pages || own > all->pages - before) in->cut = true;
+  for (size_t left = own; left > 0 && !in->cut; left--) {
     size_t at = (size_t)host_takes_number(in);
     if (at % PAGE != 0 || at >= length) in->cut = true;
   }
@@ -750,6 +761,9 @@ static void takes_processes (struct resumed *all) {
     one->signal = (int)host_takes_number(in);
     if (host_takes_number(in) != 0) takes_program(all, one);
   }
+  bool first = false;
+  for (const struct process *one = host->processes; one != NULL; one = one->next) first = first || one->pid == 1;
+  if (!first) in->cut = true;
   for (size_t i = 0; i < all->count; i++) {
     struct open *open = all->opens[i];
     int ends[2];
@@ -801,18 +815,29 @@ void host_forget_late (cosmic_host *host) {
 /* Writes to the app's streams what programs wrote there as the host was saved,
  * before any of them goes on. */
 void host_writes_late (cosmic_host *host) {
+  /* The thread is the app's, which a pipe that nobody reads must not end. */
+  sigset_t pipe, before, waits;
+  sigemptyset(&pipe);
+  sigaddset(&pipe, SIGPIPE);
+  sigpending(&waits);
+  bool waited = sigismember(&waits, SIGPIPE) == 1;
+  pthread_sigmask(SIG_BLOCK, &pipe, &before);
   for (const struct late *one = host->late; one != NULL; one = one->next) {
     for (size_t at = 0; at < one->bytes.length;) {
       size_t size = one->bytes.length - at;
       struct pollfd to = { .fd = one->open->fd, .events = POLLOUT };
       if (poll(&to, 1, -1) < 0 && errno == EINTR) continue;
-      ssize_t got = write(one->open->fd, one->bytes.data + at, size < PIPE_BUF ? size : PIPE_BUF);
+      ssize_t got = host_write_app(one->open->fd, one->bytes.data + at, size);
       if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
       if (got <= 0) break;
       at += (size_t)got;
     }
   }
   host_forget_late(host);
+  int number;
+  sigpending(&waits);
+  if (!waited && sigismember(&waits, SIGPIPE) == 1) sigwait(&pipe, &number);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
 /* Gives the memory that `p` had to its new instance of the core. */
@@ -853,6 +878,7 @@ static void takes_image (struct resumed *all) {
     return;
   }
   host->image_pages = in->length = in->at + (size_t)length;
+  all->pages = (size_t)pages;
   host->next = (int)host_takes_number(in);
   atomic_store(&host->next_pair, (int)host_takes_number(in));
   host->ahead = host_takes_number(in) - host_now(1);
@@ -876,7 +902,7 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const char **why) 
   struct resumed all = { .host = host };
   struct stat st;
   int fd = open(file, O_RDONLY | O_CLOEXEC);
-  *why = "there is no image";
+  *why = host->processes != NULL ? "the host has its programs" : "there is no image";
   if (fd < 0 || host->processes != NULL || fstat(fd, &st) != 0) {
     if (fd >= 0) close(fd);
     return false;

@@ -91,6 +91,9 @@ struct iovec;
 /* One open file, which several descriptors of several programs may name. */
 struct open {
   _Atomic int holders;
+  /* Held for `text`, `length`, `at`, `asked` and what `watched` leads to, as
+   * two programs may read the same. */
+  pthread_mutex_t turn;
   enum opened is;
   /* The system's, or -1. One that is `ours` never blocks. */
   int fd;
@@ -308,6 +311,9 @@ enum { BREAKS_SIGNAL = 1, BREAKS_SAVE = 2 };
  * program that is stopped. */
 enum waited host_waits (program *p, struct want *wants, size_t count, int64_t until, int breaks, long long stamp);
 uint32_t host_write (program *p, struct open *open, struct iovec *parts, int count, size_t *done);
+/* Writes at most PIPE_BUF bytes to a stream of the app's, or fails with
+ * EAGAIN if it has no room. */
+ssize_t host_write_app (int fd, const void *data, size_t size);
 uint32_t host_read (struct open *open, const struct iovec *parts, int count, size_t *done);
 
 program *host_new_program (cosmic_host *host, int pid, int group);

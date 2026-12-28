@@ -14,12 +14,14 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -139,6 +141,17 @@ static void *signals (void *given) {
   return NULL;
 }
 
+/* Has the system give this process as many descriptors as it may have. */
+static void more_descriptors (void) {
+  struct rlimit files;
+  if (getrlimit(RLIMIT_NOFILE, &files) != 0) return;
+  files.rlim_cur = files.rlim_max;
+#if defined(__APPLE__)
+  if (files.rlim_cur > OPEN_MAX) files.rlim_cur = OPEN_MAX;
+#endif
+  setrlimit(RLIMIT_NOFILE, &files);
+}
+
 int main (int count, char **words) {
   /* As many of each as there are words is always enough. */
   size_t room = (size_t)count + 1, mounts = 0, envs = 0, policies = 0, forward_count = 0;
@@ -178,6 +191,7 @@ int main (int count, char **words) {
     fputs(usage, stderr);
     exit(2);
   }
+  more_descriptors();
   /* Before any thread starts, so that each has them blocked too. */
   sigset_t taken;
   sigemptyset(&taken);

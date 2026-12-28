@@ -5,7 +5,10 @@
  * core/wasm/host.mjs gives it in a page, by the same calls, and passes the
  * same cases (core/native/host_check.tl).
  *
- * All functions here may be called from any thread. */
+ * All functions here may be called from any thread. Each program takes about
+ * ten descriptors, so an app that a system gives few raises RLIMIT_NOFILE.
+ * As fcntl(2) has it, the app loses its own locks of a file (SQLite's too) when
+ * a program closes that file: it keeps out of the disk of a machine that runs. */
 
 #ifndef COSMIC_HOST_H
 #define COSMIC_HOST_H
@@ -32,7 +35,10 @@ extern "C" {
     const char *const *args;
     /* `NAME=value` each, NULL last. PWD names the directory it starts in. */
     const char *const *env;
-    /* The descriptors of its input, output and errors, which stay the app's. */
+    /* The descriptors of its input, output and errors, which stay the app's.
+     * While the host runs, nothing else may read the first or write to the
+     * others. On macOS a write to one that nobody reads gives EPIPE from now
+     * on, and no signal (F_SETNOSIGPIPE). */
     int streams[3];
     /* Without one at `/`, a program sees the system's own files at their own
      * paths. A place that is missing beneath another mount is made, as an

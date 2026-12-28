@@ -90,8 +90,12 @@ CALL(clock_time_get) (program *p, uint32_t clock, uint64_t precision, uint32_t a
 CALL(random_get) (program *p, uint32_t at, uint32_t size) {
   uint8_t *to = guest(p, at, size);
   if (to == NULL) return W_FAULT;
+#if defined(__APPLE__)
+  arc4random_buf(to, size);
+#else
   for (size_t done = 0; done < size; done += 256)
     if (getentropy(to + done, size - done < 256 ? size - done : 256) != 0) return host_errno(errno);
+#endif
   return 0;
 }
 
@@ -203,7 +207,12 @@ CALL(fd_filestat_get) (program *p, uint32_t fd, uint32_t at) {
     if (open->is == IS_FOLDER && stat(host_real(p->host, "/", real), &st) != 0) return host_errno(errno);
   } else if (fstat(system, &st) != 0) return host_errno(errno);
   /* A pipe of a program is a stream, as a socket is. */
-  else if (kind_of(open) == K_STREAM && open->path == NULL) st.st_mode = S_IFSOCK | (st.st_mode & 07777);
+  else if (kind_of(open) == K_STREAM && open->path == NULL) {
+    st.st_mode = S_IFSOCK | (st.st_mode & 07777);
+    /* macOS has each connection of TCP at device 0 and inode 0, which a
+     * program takes for its own core and refuses to open. */
+    if (st.st_dev == 0 && st.st_ino == 0) st.st_dev = (dev_t)-1;
+  }
   return tell_stat(p, at, &st);
 }
 
@@ -289,13 +298,15 @@ CALL(fd_read) (program *p, uint32_t fd, uint32_t list, uint32_t count, uint32_t 
     if (got < 0) return host_errno(errno);
     done = (size_t)got;
   } else if (open->is == IS_SAYS || open->is == IS_ASKS) {
-    if (open->is == IS_ASKS && !open->asked) trouble = host_asked(p, open);
+    if (open->is == IS_ASKS) trouble = host_asked(p, open);
+    pthread_mutex_lock(&open->turn);
     for (uint32_t i = 0; trouble == 0 && i < count; i++) {
       size_t left = open->length - open->at, size = parts[i].iov_len < left ? parts[i].iov_len : left;
       if (size > 0) memcpy(parts[i].iov_base, open->text + open->at, size);
       open->at += size;
       done += size;
     }
+    pthread_mutex_unlock(&open->turn);
   } else if (open->is == IS_LISTENER) {
     char text[16];
     int size = snprintf(text, sizeof text, "%d", open->port);
@@ -327,14 +338,17 @@ CALL(fd_write) (program *p, uint32_t fd, uint32_t list, uint32_t count, uint32_t
     ssize_t got = writev(open->fd, parts, (int)count);
     if (got < 0) return host_errno(errno);
     done = (size_t)got;
-  } else if (open->is == IS_ASKS && !open->asked) {
-    for (uint32_t i = 0; i < count; i++) {
+  } else if (open->is == IS_ASKS) {
+    pthread_mutex_lock(&open->turn);
+    if (open->asked) trouble = W_BADF;
+    for (uint32_t i = 0; trouble == 0 && i < count; i++) {
       open->text = host_checked(realloc(open->text, open->length + parts[i].iov_len + 1));
       memcpy(open->text + open->length, parts[i].iov_base, parts[i].iov_len);
       open->length += parts[i].iov_len;
       done += parts[i].iov_len;
     }
-  } else if (open->is == IS_SAYS || open->is == IS_ASKS) return W_BADF;
+    pthread_mutex_unlock(&open->turn);
+  } else if (open->is == IS_SAYS) return W_BADF;
   else trouble = host_write(p, open, parts, (int)count, &done);
   return trouble != 0 ? trouble : set32(p, at, (uint32_t)done) ? 0 : W_FAULT;
 }
@@ -677,7 +691,10 @@ static uint32_t open_place (program *p, const struct place *found, uint32_t how,
   open->path = host_copied(found->path);
   open->by = p->pid;
   atomic_store(&open->flags, flags);
-  if (is == IS_FILE) open->rights = rights;
+  if (is != IS_FOLDER) open->rights = rights;
+#if defined(F_SETNOSIGPIPE)
+  if (is == IS_STREAM) fcntl(fd, F_SETNOSIGPIPE, 1);
+#endif
   if (is == IS_FOLDER) host_folder(p->host, open);
   return 0;
 }

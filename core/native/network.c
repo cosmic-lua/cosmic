@@ -87,7 +87,7 @@ static int begins (const struct addrinfo *to) {
  * its socket, or -1 and why the last was refused in `*number`. Ends once
  * nobody waits. */
 static int race (struct addrinfo **list, size_t count, int bell, int *number) {
-  struct pollfd all[TRIED_MOST + 1] = { { .fd = bell } };
+  struct pollfd all[TRIED_MOST + 1] = { { .fd = bell, .events = POLLHUP } };
   size_t started = 0, open = 0;
   int won = -1;
   int64_t next = 0;
@@ -355,6 +355,8 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
     memcpy(name, url + 4, (size_t)(colon - url - 4));
     port = atoi(colon + 1);
     if (port < 1 || port > 65535) return W_INVAL;
+    size_t length = strlen(name);
+    if (name[0] == '[' && (length < 3 || name[length - 1] != ']')) return W_INVAL;
   }
   if (tcp && loopback(name) && listens(host, port)) {
     int number = atomic_fetch_add(&host->next_pair, 1), fd = joins(host, port, number);
