@@ -1,19 +1,36 @@
 --- The child of cosmic/volume_child_test.tl, a main for [`Fake.build`]: it says where it is, copies its input to its output
 --- and to the file that its first word names, and writes to its standard error. With the words "starts", a program and a
---- directory it starts that program there, says so, and waits for it.
+--- directory it starts that program there with the words that follow, says so, and waits for it. Its status is the
+--- program's, or 100 where the start left a descriptor open.
 
 local Child = require("cosmic.child")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 -- What a program must hold to have its parent's volumes.
 local _ = require("cosmic.volume")
 
+--- The least number that no descriptor has.
+local function lowest_free(): integer
+  local fd = assert(sys.dup(1))
+  assert(sys.close(fd))
+  return fd
+end
+
 local function main(words: {string}): integer
   if words[1] == "starts" then
-    local started <close> = assert(Child.start({ words[2]! }, { cwd = words[3]!, timeout_ns = Child.FOREVER }))
+    local env = Env.all()
+    -- A start by another name, which this one is not to take for its own.
+    env["COSMIC_PORTABLE_CORE_HASHED"] = "1"
+    env["COSMIC_PORTABLE_ARTIFACT_FD"] = "254"
+    env["COSMIC_PORTABLE_CORE_FD"] = "255"
+    local before = lowest_free()
+    local started = assert(Child.start({ words[2]!, table.unpack(words, 4) }, { env = env, cwd = words[3]!, timeout_ns = Child.FOREVER }))
     assert(Fs.stdout:write("started\n"))
-    return if assert(started:wait()).ok then 0 else 1 end
+    local code = assert(started:wait()).code or 101
+    assert(started:close())
+    return if lowest_free() == before then code else 100 end
   end
   local input = assert(Stream.read_all(Stream.from_fd(0)))
   print("in " .. assert(sys.getcwd()))

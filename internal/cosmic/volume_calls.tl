@@ -9,7 +9,7 @@
 local Codec = require("cosmic.codec")
 local layout = require("internal.cosmic.artifact_layout")
 local Mounts = require("internal.cosmic.mounts")
-local Proc = require("cosmic.proc")
+local process = require("internal.cosmic.process")
 local Raw = require("internal.cosmic.sqlite")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
@@ -1479,31 +1479,35 @@ local function manifest_of(fd: integer): string?
 end
 
 --- How this process's core starts the portable program at `path`, a file outside every volume; nil where the file is
---- another program, or one that another core runs.
+--- another program, or one whose launcher may choose another core. No launcher then looks for a core, so what the
+--- program's environment says of a cache of cores does not matter.
 local function by_core(path: string): Mounts.Start?
-  local own, _ = Proc.relaunch()
-  if own == nil or own.artifact == nil then return nil end
-  local core = own.argv[1]!
-  -- One that was removed since is for the program's launcher to make again.
-  local there, _, _ = real.stat(core)
-  if there == nil then return nil end
   local fd, _, _ = real.open(path, sys.O_RDONLY)
   if fd == nil then return nil end
   local manifest = manifest_of(fd)
   local _, _ = real.close(fd)
   if manifest == nil then return nil end
-  local env = own.env
+  local own, _, _ = process.relaunch(254, 255)
+  if own == nil then return nil end
+  -- The core opens itself: a descriptor that stayed open here would be the caller's to explain.
+  local core_fd = own.core_fd
+  if core_fd ~= nil then
+    local _, _ = real.close(core_fd)
+  end
+  local env = own.environment
+  if env == nil then return nil end
+  local start: Mounts.Start? = nil
   for at = layout.manifest_header_length + 1, #manifest - layout.entry_length + 1, layout.entry_length do
     local target, configuration, kind, _, offset = string.unpack(">I4I4I4I4I8", manifest, at)
     local length, digest = string.unpack(">I8c32", manifest, at + 64)
-    if kind == layout.kind_core and tostring(target) == env["COSMIC_PORTABLE_TARGET_ID"] and
-        tostring(configuration) == env["COSMIC_PORTABLE_CONFIGURATION_ID"] then
-      if tostring(length) ~= env["COSMIC_PORTABLE_CORE_LENGTH"] or
+    if kind == layout.kind_core and tostring(target) == env["COSMIC_PORTABLE_TARGET_ID"] then
+      -- A checked program holds a release core too, and its launcher chooses.
+      if start ~= nil or tostring(configuration) ~= env["COSMIC_PORTABLE_CONFIGURATION_ID"] or
+          tostring(length) ~= env["COSMIC_PORTABLE_CORE_LENGTH"] or
           Codec.hex(digest) ~= env["COSMIC_PORTABLE_CORE_SHA256"] then
         return nil
       end
-      -- With no descriptor named, the core opens the program by its path.
-      return { path = core, words = { "--artifact", path }, env = {
+      start = { path = own.path, words = { "--artifact", path }, env = {
         COSMIC_PORTABLE_TARGET_ID = tostring(target),
         COSMIC_PORTABLE_CONFIGURATION_ID = tostring(configuration),
         COSMIC_PORTABLE_CORE_OFFSET = tostring(offset),
@@ -1512,7 +1516,7 @@ local function by_core(path: string): Mounts.Start?
       } }
     end
   end
-  return nil
+  return start
 end
 
 local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
@@ -1561,7 +1565,9 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
     local _, _ = remove()
     return nil, copy_why, copy_errno
   end
-  return { path = copy, lock = lock, remove = remove, core = by_core(copy) }
+  -- The core only reads the program, so whether its owner may run it is asked here.
+  local core = if (st.mode & 0x40) ~= 0 then by_core(copy) else nil end
+  return { path = copy, lock = lock, remove = remove, core = core }
 end
 
 --- The fields of a text that `packed` made; as many as it holds whole.

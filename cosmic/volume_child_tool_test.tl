@@ -39,8 +39,8 @@ local function core_of(program: string): Core
 end
 
 --- The host program `program` as a portable one that has `launcher` and names `core` as its core, at the start of its
---- ranges. It holds no bytes of a core, which only a launcher reads.
-local function portable(program: string, launcher: string, core: Core): string
+--- ranges, and `more` beside it. It holds no bytes of a core, which only a launcher reads.
+local function portable(program: string, launcher: string, core: Core, more?: Core): string
   local none = Hash.sha256("none")
   local filled = "none" .. string.rep("\0", layout.core_alignment - 4)
   local ranges: mut {string} = {}
@@ -54,6 +54,7 @@ local function portable(program: string, launcher: string, core: Core): string
   end
   add(core, layout.kind_core, layout.codec_zstd)
   add({ ...core, length = 4, digest = none }, layout.kind_stub, layout.codec_raw)
+  if more ~= nil then add(more, layout.kind_core, layout.codec_raw) end
   -- A release core for each system must be named too.
   for target = 1, 4 do
     if core.target ~= target or core.configuration ~= 1 then
@@ -89,16 +90,24 @@ local function test_a_program_of_the_same_core_starts_by_it(tmp: string)
   env["COSMIC_PORTABLE_CORE_OFFSET"] = tostring(layout.shell_length)
   env["COSMIC_PORTABLE_CORE_LENGTH"] = tostring(core.length)
   env["COSMIC_PORTABLE_CORE_SHA256"] = Codec.hex(core.digest)
-  local words = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v" }
-  local function run(): Child.Result
+  local words = { assert(Proc.relaunch()).argv[1]!, "--artifact", parent, "starts", tmp .. "/v/run", tmp .. "/v", "made" }
+  local function run(bytes: string, mode?: integer): Child.Result
+    local _, _ = Fs.remove(tmp .. "/v/run")
+    assert(Fs.write(tmp .. "/v/run", bytes, mode or 0x1ed))
     return assert(Child.run(words, { env = env, input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
   end
-  assert(Fs.write(tmp .. "/v/run", portable(program, fails, core), 0x1ed))
-  local ran = run()
-  assert(ran.ok and ran.stdout == "started\nin " .. assert(Fs.absolute(tmp)) .. "/v\ntext\n", tostring(ran.stdout) .. tostring(ran.stderr))
-  assert(Fs.write(tmp .. "/v/run", portable(program, fails, { ...core, digest = string.rep("x", 32) }), 0x1ed))
-  assert(run().code == 1)
-  assert(Fs.write(tmp .. "/v/run", portable(program, "#!/bin/sh\necho own launcher\nexit\n", { ...core, digest = string.rep("x", 32) }), 0x1ed))
-  local other = run()
-  assert(other.ok and other.stdout!:find("own launcher", 1, true) ~= nil, tostring(other.stdout) .. tostring(other.stderr))
+  local ran = run(portable(program, fails, core))
+  if core.configuration == 1 then
+    assert(ran.stdout == "started\nin " .. assert(Fs.absolute(tmp)) .. "/v\ntext\n", tostring(ran.stdout) .. tostring(ran.stderr))
+    assert(ran.ok and Fs.read(tmp .. "/v/made") == "text", tostring(ran.code))
+  else
+    -- A checked program holds a release core too.
+    assert(ran.code == 7, tostring(ran.code) .. tostring(ran.stderr))
+  end
+  local none = Hash.sha256("none")
+  local checked = if core.configuration == 1 then { ...core, configuration = 2, length = 4, digest = none } else nil end
+  for _, other in ipairs({ portable(program, fails, { ...core, digest = string.rep("x", 32) }), portable(program, fails, core, checked) }) do
+    local launched = run(other)
+    assert(launched.code == 7, tostring(launched.code) .. tostring(launched.stderr))
+  end
 end
