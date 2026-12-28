@@ -393,6 +393,18 @@ local function passed_on(fd: integer): (integer) | (nil, Failure)
   return number
 end
 
+--- A pipe that holds `keys`, those of mounted volumes, passed on so.
+local function keys_passed_on(keys: string): (integer) | (nil, Failure)
+  local reader, trouble = Mounts.pipe_of(keys)
+  if reader == nil then
+    return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
+  end
+  local kept, why = passed_on(reader)
+  local _, _ = sys.close(reader)
+  if kept == nil then return nil, why end
+  return kept
+end
+
 --- Replaces this process with the program `argv[1]` names, run with
 --- `argv` -- its first element the path, and the program's own name --
 --- and `opts.env` as its whole environment, by default this process's
@@ -416,12 +428,7 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     local handed = mounted.handed()
     local told = ""
     if handed.keys ~= nil then
-      local reader, trouble = Mounts.pipe_of(handed.keys)
-      if reader == nil then
-        return Failure.new("the keys of the mounted volumes: " .. trouble)
-      end
-      local kept, why = passed_on(reader)
-      local _, _ = sys.close(reader)
+      local kept, why = keys_passed_on(handed.keys)
       if kept == nil then return why end
       passed[1] = kept
       told = Mounts.told(kept) or ""
