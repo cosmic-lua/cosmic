@@ -378,6 +378,25 @@ function Proc.color(fd: integer): boolean
   return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
 end
 
+--- A pipe that holds `keys`, those of mounted volumes, and is still open once another program has taken the place of this one.
+local function passed_on(keys: string): (integer) | (nil, Failure)
+  local reader, trouble = Mounts.pipe_of(keys)
+  if reader == nil then
+    return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
+  end
+  local kept, why, errno = sys.dup(reader)
+  if kept == nil then
+    local _, _ = sys.close(reader)
+    return nil, Failure.of_errno(errno, why)
+  end
+  -- A descriptor closes as another program starts, but for one that dup2 made.
+  local made, made_why, made_errno = sys.dup2(reader, kept)
+  local _, _ = sys.close(reader)
+  if made then return kept end
+  local _, _ = sys.close(kept)
+  return nil, Failure.of_errno(made_errno, made_why)
+end
+
 --- Replaces this process with the program `argv[1]` names, run with
 --- `argv` -- its first element the path, and the program's own name --
 --- and `opts.env` as its whole environment, by default this process's
@@ -401,20 +420,8 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     local handed = mounted.handed()
     local told = ""
     if handed.keys ~= nil then
-      local reader, trouble = Mounts.pipe_of(handed.keys)
-      if reader == nil then return Failure.new("the keys of the mounted volumes: " .. trouble, path) end
-      -- A descriptor closes as another program starts, but for one that dup2 made.
-      local kept, why, errno = sys.dup(reader)
-      if kept == nil then
-        local _, _ = sys.close(reader)
-        return Failure.of_errno(errno, why, path)
-      end
-      local made, made_why, made_errno = sys.dup2(reader, kept)
-      local _, _ = sys.close(reader)
-      if not made then
-        local _, _ = sys.close(kept)
-        return Failure.of_errno(made_errno, made_why, path)
-      end
+      local kept, why = passed_on(handed.keys)
+      if kept == nil then return why end
       passed = kept
       told = Mounts.told(kept) or ""
     end

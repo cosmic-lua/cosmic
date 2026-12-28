@@ -81,7 +81,7 @@ harness_epoch.library = {
   ["internal.cosmic.interpreter"] = "internal.build.confine names the `#!` or ELF interpreter a start " ..
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
   ["internal.cosmic.mounts"] = "cosmic.hash asks it whether a file it digests is on a mounted cosmic.volume, " ..
-    "which no worker mounts for the harness; it holds one empty field, and requires nothing",
+    "and cosmic.proc what a program that takes this one's place is told of those; no worker mounts one for the harness",
   ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..
     "`relaunch` names; cosmic.web.assets for the module it is (`main`), and cosmic.doc for that and the " ..
     "build it attaches (`projection`); a worker is no source run and sets only `test`, the module it loads, which " ..
