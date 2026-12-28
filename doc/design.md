@@ -311,7 +311,13 @@ thread blocks. Processes then run in parallel, a page can offer files in
 any browser, and a signal can stop a busy process. A call that the host
 answers at once takes about 3 µs, because the host and the program each
 look for the other's word for a moment before their thread sleeps.
-Reading the program's own database needs no host call. When a process
+Reading the program's own database needs no host call. A process keeps
+its shared lock of up to 16 other SQLite databases between two reads,
+as a lease. A read then calls the host only for pages that it does not
+hold: to take the lock and look for a journal is about twenty calls. A
+database whose bytes several pages share has no lease. The host takes a lease back by
+itself when another process asks to write
+([`core/wasm/leases.c`]). When a process
 ends, its worker runs the next one. A signal stops a waiting process or
 wakes one that catches it ([`cosmic/signal.tl`]), except for a process
 running elsewhere, which it always stops.
@@ -2525,6 +2531,7 @@ with the status `proposed`.
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
+[`core/wasm/leases.c`]: ../core/wasm/leases.c
 [`core/wasm/page_check.mjs`]: ../core/wasm/page_check.mjs
 [`core/wasm/passkey.mjs`]: ../core/wasm/passkey.mjs
 [`core/wasm/process.c`]: ../core/wasm/process.c
