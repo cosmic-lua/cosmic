@@ -53,6 +53,8 @@ local interface Files
   mut key: string?
   --- Whether these stand for an encrypted volume that this program was given no key of.
   mut locked: boolean
+  --- Whether these only stand for a directory that leads to a volume.
+  mut placeholder: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
   served: string?
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.

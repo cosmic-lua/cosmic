@@ -276,7 +276,16 @@ local function test_a_child_has_served_files_beside_an_encrypted_volume(tmp: str
       return { read = function(): string return "within " .. path end }
     end))
     assert(not within.closed)
-    for path, text in pairs({ [at .. "/1/body"] = "first\n", [tmp .. "/v/note"] = "sealed", [tmp .. "/v/w/x"] = "within x" }) do
+    -- The child has no volume of this one's memory, but the way to what is served there.
+    local memory <close> = assert(Volume.memory())
+    assert(memory:mount(tmp .. "/m"))
+    assert(Fs.mkdirs(tmp .. "/m/d"))
+    local deep <close> = assert(Directory.serve(tmp .. "/m/d/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return {} end } end
+      return { read = function(): string return "deep " .. path end }
+    end))
+    assert(not deep.closed)
+    for path, text in pairs({ [at .. "/1/body"] = "first\n", [tmp .. "/v/note"] = "sealed", [tmp .. "/v/w/x"] = "within x", [tmp .. "/m/d/w/y"] = "deep y" }) do
       local ran = assert(Child.run({ program, "read", path }, { stdout = "capture", timeout_ns = LONG }))
       assert(ran.stdout == text .. "\n", ran.stdout)
     end

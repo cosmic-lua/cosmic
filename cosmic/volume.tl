@@ -42,7 +42,9 @@
 --- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
 ---   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told: a
 ---   plain one, for as long as it runs, also where the volume is encrypted. A volume in
----   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
+---   memory is the process's own: where another is mounted beneath it, the started program has the directories that lead
+---   there. Those that the disk lacks hold nothing else, and each refuses a change with EROFS until a volume is
+---   mounted at it. A program of the system, such as an editor, does not see the files, though it can have
 ---   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
 ---   policy holds has no volumes, and does not start in a directory of one. A program that is started while an encrypted
 ---   volume is mounted is given its key through a pipe, which the first program that holds this module reads. In another
@@ -256,14 +258,11 @@ local function inherit(text: string)
   local keys = keys_in(pipe or "")
   local at = 1
   local locked = false
-  for i = 2, #fields - 3, 4 do
-    local directory, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3]
-    if directory == nil or path == nil or snapshot == nil then break end
+  for i = 2, #fields - 4, 5 do
+    local directory, resolved, path, snapshot, sealed = fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4]
+    if directory == nil or resolved == nil or path == nil or snapshot == nil then break end
     if sealed == "served" then
-      local mounted, why, errno = volume_calls.mount(served_files.at(path), directory)
-      if not mounted and not (locked and errno == sys.EACCES) then
-        error(tostring(Failure.of_errno(errno, why, directory)))
-      end
+      volume_calls.adopt(served_files.at(path), directory, resolved)
       continue
     end
     local key: string? = nil
@@ -290,10 +289,15 @@ local function inherit(text: string)
       end
       inherited[path .. ":" .. snapshot] = volume
     end
-    local mounted, unmounted = volume:mount(directory)
-    -- Beneath a volume that is locked nothing is found, and so nothing needs to be mounted.
-    if not mounted and not (locked and unmounted.errno == sys.EACCES) then error(unmounted) end
+    volume_calls.adopt(volume.files, directory, resolved)
   end
+  local empty: Volume.Open? = nil
+  volume_calls.lead(function(): volume_files.VolumeFiles
+    local with_nothing = empty or assert(Volume.memory())
+    empty = with_nothing
+    in_memory = in_memory + 1
+    return volume_files.placeholder(with_nothing.files.db, (1 << 61) | in_memory)
+  end)
   local directory = fields[1]
   if directory ~= nil and directory ~= "" then
     local there, why, errno = sys.chdir(directory)
