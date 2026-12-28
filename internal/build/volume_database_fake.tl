@@ -1,10 +1,11 @@
---- The child of cosmic/volume_database_test.tl, a main for [`Fake.build`]: `add PATH TIMES` counts up in the database at
---- PATH, a transaction for each, and `stop PATH` is killed within a transaction whose first pages are in the file.
+--- Child program for cosmic/volume_database_test.tl, built as a main with [`Fake.build`]. `add PATH TIMES` counts up
+--- in the database at PATH, using one transaction per increment. `stop PATH` is killed inside a transaction whose
+--- first pages are in the file.
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
--- What a program must hold to have its parent's volumes.
+-- A program must load this module to receive its parent's volumes.
 local _ = require("cosmic.volume")
 
 local function main(words: {string}): integer

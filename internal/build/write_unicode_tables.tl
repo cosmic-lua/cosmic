@@ -1,10 +1,9 @@
---- Writes core/regex_unicode.c from the Unicode files vendor/ holds, as
---- [`internal.build.unicode_tables`] makes it: run after a version bump of
---- vendor/ucd-case-folding, vendor/ucd-categories or vendor/ucd-scripts.
+--- Writes core/regex_unicode.c from the Unicode files in vendor/ using [`internal.build.unicode_tables`]. Run this
+--- after a version bump of vendor/ucd-case-folding, vendor/ucd-categories or vendor/ucd-scripts.
 ---
 ---     bin/cosmic internal/build/write_unicode_tables.tl
 ---
---- Run it from the tree's root: the paths are the root's.
+--- Run this from the tree's root. The paths are relative to the root.
 
 local Fs = require("cosmic.fs")
 local UnicodeTables = require("internal.build.unicode_tables")

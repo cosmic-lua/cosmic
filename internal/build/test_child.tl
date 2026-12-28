@@ -1,6 +1,6 @@
---- A child of a test that runs the test module's own code. A test that must start this program to run code only a
---- test module may hold -- the C bindings it reaches by a cast, a hand-made table -- registers the code as a child of
---- its module at its top level, and starts this program again to run it:
+--- A child process of a test that runs the test module's own code. When a test must start this program to run code
+--- that only a test module can hold (such as C bindings reached by a cast or a hand-made table), the module registers
+--- the code as a child at top level and starts this program again to run it:
 ---
 ---     local test_child = require("internal.build.test_child")
 ---     test_child.register("sleeper", function(args: {string}): integer
@@ -10,11 +10,11 @@
 ---     ...
 ---     local started = Test.cosmic(test_child.words(tmp, "build.thing_test", "sleeper", { "arg" }))
 ---
---- The child loads the module (so its top level runs again, in the child, registering the same names) and calls the
---- one child by name with the words after the chunk. `cosmic -e` checks the chunk it is handed as Teal, so a child
---- written as a string of Lua cannot reach what the module reaches; this keeps that code in the module the build
---- checks. A test module is no row of the store its child runs on, so the test writes the module's row into a store
---- of its own under `dir`, which the chunk attaches before it loads the module.
+--- The child loads the module, so its top level runs again in the child and registers the same names. It then calls
+--- the named child with the words after the chunk. `cosmic -e` checks its chunk as Teal, so a child written as a Lua
+--- string cannot reach what the module reaches. This keeps that code in the module that the build checks. A test
+--- module is not in the store its child runs on, so the test writes the module's row into a store of its own under
+--- `dir`. The chunk attaches that store before it loads the module.
 
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -24,20 +24,21 @@ local bind = require("internal.build.bind")
 local schema = require("internal.build.schema")
 
 local record test_child
-  --- Registers `body` as the child `name` of the module that requires this one. Raises for a name already given.
+  --- Registers `body` as the child `name` of the module that requires this module. Raises if `name` is already
+  --- registered.
   register: function(name: string, body: function(args: {string}): integer)
 
-  --- The words after `cosmic` that run the child `name` of the test module `module` (its import path), with `args`
-  --- as the words the child is called with: `-e`, the chunk, then the store written for the module, in `dir`, and
-  --- `args`. Raises when the store cannot be written.
+  --- Returns the words after `cosmic` that run the child `name` of the test module `module` (its import path),
+  --- passing `args` to the child. The returned list is `-e`, the chunk, the store written for the module in `dir`,
+  --- and `args`. Raises if the store cannot be written.
   words: function(dir: string, module: string, name: string, args?: {string}): {string}
 
-  --- Calls the child `name`, registered by the module the chunk loaded, with `...` as its `args`, and returns its
-  --- exit status. Raises for a name nothing registered.
+  --- Calls the child `name` registered by the module that the chunk loaded, passing `...` as its `args`, and returns
+  --- its exit status. Raises if `name` is not registered.
   run: function(name: string, ...: string?): integer
 
-  --- The names of the modules this process has loaded, sorted and joined by spaces: what a test's child prints to
-  --- report what it loaded.
+  --- Returns the names of the modules this process has loaded, sorted and joined by spaces. A test's child prints
+  --- this to report what it loaded.
   loaded: function(): string
 end
 
@@ -50,7 +51,7 @@ function test_child.register(name: string, body: function(args: {string}): integ
   bodies[name] = body
 end
 
---- A store of the one module `module`, as the running process has it, written at `path`.
+--- Writes a store containing only `module`, as the running process has it, to `path`.
 local function store_of(module: string, path: string): boolean, string
   local bytecode, bytecode_trouble = Store.bytecode(module)
   if bytecode == nil then return false, module .. ": " .. tostring(bytecode_trouble) end

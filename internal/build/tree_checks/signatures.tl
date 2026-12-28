@@ -1,6 +1,6 @@
---- The rule that the checks of public signatures share ([`internal.build.tree_checks.durations`],
---- [`internal.build.tree_checks.flags`]). It is apart from [`internal.build.tree_checks.common`], since what that module
---- requires is part of the key of the reads that `cosmic fix` keeps.
+--- Shared rule for public signature checks ([`internal.build.tree_checks.durations`],
+--- [`internal.build.tree_checks.flags`]). Kept separate from [`internal.build.tree_checks.common`] because that
+--- module's dependencies are part of the key for the reads that `cosmic fix` keeps.
 
 local _ = require("internal.build.reads.all")
 local symbols = require("internal.cosmic.symbols")
@@ -9,9 +9,10 @@ local type build_schema = require("internal.build.schema")
 local record tree_signatures
 end
 
---- Each public symbol of `db`, the agent's modules apart, whose signature is LIKE `like` and breaks a rule: `names` lists
---- the names in a signature that break it. Returns `<file>:<line>: <module> <symbol>` and what `says` tells of the name,
---- for each symbol that is not of `held` (`<module> <symbol>`), and each of `held` that breaks it no more, with `stale`.
+--- Checks public symbols in `db` (excluding the agent's modules) whose signature matches SQL `LIKE` `like`. `names`
+--- returns the offending names in a signature. Returns `<file>:<line>: <module> <symbol>` with the message `says`
+--- returns for each offending name of a symbol not in `held` (`<module> <symbol>`), plus each entry in `held` that
+--- does not break the rule, formatted with `stale`.
 function tree_signatures.told(db: build_schema.Build, like: string, held: {string}, names: function(string): {string},
                               says: function(string): string, stale: string): {string}
   local rows, trouble = db:rows(

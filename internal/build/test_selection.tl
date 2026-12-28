@@ -1,5 +1,5 @@
---- What `cosmic test`'s words choose: a selector of the command line as the runner reads it, the tests and the
---- compile's refusals it names, what a name that matches nothing is shown beside, and the share `--shard` runs.
+--- Test selection for `cosmic test`: how the runner reads command-line selectors, which tests and compile refusals
+--- they match, what is shown beside a name that matches nothing, and the share `--shard` runs.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -34,8 +34,8 @@ local record TestSelection
     test?: string
   end
 
-  --- Selectors by the module name or path each names ([`TestSelection.index`]), so that a module asks for its own
-  --- names and its directories', and not for every selector: a run may be given thousands.
+  --- Selectors indexed by the module name or path each names ([`TestSelection.index`]). A module looks up only its
+  --- own names and its directories' names instead of scanning every selector, because a run may have thousands.
   record Index
     named: {string:{TestSelection.Named}}
   end
@@ -49,7 +49,7 @@ local record TestSelection
   end
 end
 
---- A selector without its trailing slashes and leading "./".
+--- Returns `selector` without trailing slashes and leading "./".
 local function normalized(selector: string): string
   if selector == "" then return selector end
   selector = selector:gsub("/+$", "")
@@ -57,13 +57,10 @@ local function normalized(selector: string): string
   return selector
 end
 
---- A selector's module part and the one test it names, if any. A
---- selector whose last `:` has something before it and a Lua name
---- after it names that test, as the runner identifies it -- `test_*`,
---- or an example's name, with or without `Example.` -- in the one
---- module the part before names by its module name or source path; any
---- other selector, `C:\dir` or `a:b/c` among them, is a path or module
---- whole.
+--- Splits `selector` into its module part and the test it names, if any. If the last `:` has text before it and a Lua
+--- name after it (with or without `Example.`), the part after `:` names that test as the runner identifies it
+--- (`test_*` or an example's name), and the part before `:` names the module by its module name or source path. Any
+--- other selector, such as `C:\dir` or `a:b/c`, is a whole path or module.
 function TestSelection.split(selector: string): TestSelection.Parts
   local module, name = selector:match("^(.+):Example%.([%a_][%w_]*)$")
   if module == nil then module, name = selector:match("^(.+):([%a_][%w_]*)$") end
@@ -71,8 +68,8 @@ function TestSelection.split(selector: string): TestSelection.Parts
   return { module = module, test = name }
 end
 
---- The command line's `word` as a selector of the tree at `root`: a path relative to the root (`.` for the root
---- itself), without trailing slashes or a leading `./`, and the test it names after a `:`, if any.
+--- Returns the command-line `word` as a selector for the tree at `root`: a path relative to `root` (`.` for `root`
+--- itself), without trailing slashes or a leading `./`, and the test it names after `:`, if any.
 function TestSelection.selector(word: string, root: string): string
   local parts = TestSelection.split(word)
   local selector = normalized(parts.module)
@@ -90,10 +87,9 @@ function TestSelection.selector(word: string, root: string): string
   return selector
 end
 
---- The selectors that name a file or directory nothing is at. They match no test module whatever the build finds, so
---- the run refuses before it compiles the tree (a checked build of it took 97 s). A module name, which only the
---- build resolves, and a path the filesystem cannot be asked about go on to the choice
---- of the tests.
+--- Returns the selectors that name a file or directory that does not exist under `root`. They match no test module
+--- whatever the build finds, so the run rejects them before compiling the tree (a checked build took 97 s). Module
+--- names, which only the build resolves, and paths the filesystem cannot check pass on to test selection.
 function TestSelection.absent(selectors: {string}, root: string): {string}
   local absent: mut {string} = {}
   for _, selector in ipairs(selectors) do
@@ -106,8 +102,8 @@ function TestSelection.absent(selectors: {string}, root: string): {string}
   return absent
 end
 
---- Whether every selector names files of tests, not a directory: a path or module of a file, or a test in one. A
---- selector of the root (`.`) or of a directory under it selects a part of the tree.
+--- Returns true if every selector names a file (a file path, a module, or a test in one) rather than a directory. A
+--- selector for `root` (`.`) or a directory under it selects part of the tree.
 function TestSelection.names_files(selectors: {string}, root: string): boolean
   if #selectors == 0 then return false end
   for _, selector in ipairs(selectors) do
@@ -119,20 +115,20 @@ function TestSelection.names_files(selectors: {string}, root: string): boolean
   return true
 end
 
---- The module name a refused file would have: its path without `.tl`, the slashes dots. A refusal line carries only the
---- file, so a selector that names the module is matched against this.
+--- Returns the module name for a refused `file`: its path without `.tl` and with slashes replaced by dots. A refusal
+--- line carries only the file path, so a selector that names a module is matched against this name.
 local function module_of_file(file: string): string
   return (file:gsub("%.tl$", ""):gsub("/", "."))
 end
 
---- How many test files [`TestSelection.unmatched`] names beside a selector.
+--- The maximum number of test files [`TestSelection.unmatched`] lists beside a selector.
 local shown_near = 5
 
---- The test files beside the file `selector` names, a path of the tree at `root` ending in `.tl`, that most likely
---- test what it meant, from its directory's `*_test.tl` files: first each whose name begins with the file's stem and
---- `_` (`host_names_` of `host_names_test.tl` or `host_names.tl`), then each that requires the module the file is
---- ([`internal.build.host_names`]), each group by name; only where there is none of either, each whose name begins with
---- the stem's first word and `_` (`host_`). None for any other selector.
+--- Returns the `*_test.tl` files in the same directory under `root` that most likely test the `.tl` file `selector`
+--- names. Results are ordered by name within each group: first files whose name starts with the file's stem and `_`
+--- (`host_names_` for `host_names_test.tl` or `host_names.tl`), then files that require the file's module
+--- ([`internal.build.host_names`]). If neither group has any matches, returns files whose name starts with the stem's
+--- first word and `_` (`host_`). Returns an empty list for any other selector.
 function TestSelection.near(selector: string, root: string): {string}
   local path = TestSelection.split(selector).module
   if path:sub(-3) ~= ".tl" then return {} end
@@ -175,9 +171,9 @@ function TestSelection.near(selector: string, root: string): {string}
   return near
 end
 
---- Whether `word` names the test `name`: it is that name, or that name without the prefix of its kind, with spaces for
---- its underscores or not (`test_adds_two`, `adds_two` and `adds two` name `test_adds_two`). `Example.<name>` names
---- only an example (`example`), whose own name has no prefix.
+--- Returns true if `word` names the test `name`. A match is the full name or the name without its kind prefix, with
+--- either underscores or spaces (`test_adds_two`, `adds_two` and `adds two` all match `test_adds_two`).
+--- `Example.<name>` matches only an example (`example` is true), whose own name has no prefix.
 function TestSelection.names(word: string, name: string, example: boolean): boolean
   local called = word:match("^Example%.(.*)$")
   if called ~= nil then return example and called == name end
@@ -189,7 +185,7 @@ function TestSelection.names(word: string, name: string, example: boolean): bool
   return false
 end
 
---- The tests of `modules` that `accepts` takes, each as `<file>:<name>`.
+--- Returns the tests in `modules` for which `accepts` returns true, each as `<file>:<name>`.
 local function tests_where(modules: {Module}, accepts: function(m: Module, name: string): boolean): {string}
   local out: mut {string} = {}
   for _, m in ipairs(modules) do
@@ -200,9 +196,10 @@ local function tests_where(modules: {Module}, accepts: function(m: Module, name:
   return out
 end
 
---- `selectors`, with each that names no module of `modules`, no file the compile `refused` and no path at `root`
---- replaced by the tests of `testy`, the modules that hold tests, that it names ([`TestSelection.names`]), each as
---- `<file>:<name>`. One that names none stays as it is. Nil where none was looked for so.
+--- Returns `selectors` with each selector that matches no module in `modules`, no file in `refused`, and no path
+--- under `root` replaced by the tests in `testy` (the modules that hold tests) that it names
+--- ([`TestSelection.names`]), each as `<file>:<name>`. A selector that matches no test stays as it is. Returns nil if
+--- no selector was looked up by name.
 function TestSelection.by_name(selectors: {string}, modules: {Module}, testy: {Module}, refused: {string},
                                root: string): {string}?
   local out: mut {string} = {}
@@ -231,9 +228,10 @@ function TestSelection.by_name(selectors: {string}, modules: {Module}, testy: {M
   return if looked then out else nil end
 end
 
---- The refusal of a run whose `selectors` match no test module, with the tests each most likely meant (the files
---- [`TestSelection.near`] finds, or the tests of `modules` whose name holds the selector's last word), at most
---- [`shown_near`] of them and how many more. It ends with the forms a selector takes.
+--- Returns the refusal message for a run whose `selectors` match no test module. For each selector, it lists the
+--- tests it most likely meant (the files [`TestSelection.near`] finds, or the tests in `modules` whose name contains
+--- the selector's last word), at most [`shown_near`] of them and how many more exist. Ends with the forms a selector
+--- takes.
 function TestSelection.unmatched(selectors: {string}, root: string, modules?: {Module}): string
   local parts: mut {string} = {}
   for _, selector in ipairs(selectors) do
@@ -257,12 +255,11 @@ function TestSelection.unmatched(selectors: {string}, root: string, modules?: {M
     "; name a file, a directory, a module, a test (test_x), or a test of a file (x_test.tl:test_x)"
 end
 
---- How many of a module's test names a refused name is shown beside.
+--- The maximum number of a module's test names shown beside a refused name.
 local shown_names = 10
 
---- The names of `names` a mistyped `name` most likely meant, at most
---- `shown_names` of them: the longest prefix shared with it first,
---- then in order by name.
+--- Returns at most `shown_names` entries from `names` that a mistyped `name` most likely meant, ordered by longest
+--- shared prefix with `name` first, then by name.
 function TestSelection.nearest(name: string, names: {string}): {string}
   local function shared(other: string): integer
     local length = 0
@@ -289,11 +286,10 @@ function TestSelection.nearest(name: string, names: {string}): {string}
   return out
 end
 
---- Whether one test module is named by a selector. A module name and its
---- source path match exactly; a directory matches only at a `/` boundary.
---- This keeps `test foo` from also selecting `foobar_test.tl`. A selector
---- naming one test (`split`) matches its module only exactly. [`TestSelection.matching`] answers the same for many
---- selectors at once: change both together.
+--- Returns true if `selector` matches one test module. A module name and its source path match exactly; a directory
+--- matches only at a `/` boundary, which keeps `test foo` from also selecting `foobar_test.tl`. A selector naming one
+--- test (`split`) matches its module only exactly. [`TestSelection.matching`] does the same for many selectors at
+--- once; change both together.
 function TestSelection.matches(selector: string, path: string, file: string): boolean
   local parts = TestSelection.split(selector)
   selector = normalized(parts.module)
@@ -303,7 +299,7 @@ function TestSelection.matches(selector: string, path: string, file: string): bo
   return Fs.within(file, selector)
 end
 
---- `selectors` by what each names, for [`TestSelection.matching`].
+--- Indexes `selectors` by what each names, for [`TestSelection.matching`].
 function TestSelection.index(selectors: {string}): TestSelection.Index
   local named: mut {string: mut {TestSelection.Named}} = {}
   for _, selector in ipairs(selectors) do
@@ -316,7 +312,7 @@ function TestSelection.index(selectors: {string}): TestSelection.Index
   return { named = named }
 end
 
---- The selectors of `index` that match one test module ([`TestSelection.matches`]).
+--- Returns the selectors in `index` that match one test module ([`TestSelection.matches`]).
 function TestSelection.matching(index: TestSelection.Index, path: string, file: string): {TestSelection.Named}
   local out: mut {TestSelection.Named} = {}
   for _, one in ipairs(index.named[path] or {}) do
@@ -337,10 +333,10 @@ function TestSelection.matching(index: TestSelection.Index, path: string, file: 
   return out
 end
 
---- The positions in the compile's refusals `lines` ([`importer.Result`]'s `refused`, each beginning with its file) of
---- those a run fails for: all of them for a run that names no test, and for one that does the refusals of the files its
---- selectors choose. A test module that requires a refused module is refused itself, which a selector that names it
---- says, so a refusal elsewhere in the tree is no failure of that run.
+--- Returns the positions in the compile's refusal `lines` ([`importer.Result`]'s `refused`, each beginning with its
+--- file) that fail a run. If `selectors` is empty, all positions fail; otherwise only the refusals for files matched
+--- by `selectors` fail. A test module that requires a refused module is refused itself and matched by a selector that
+--- names it, so a refusal elsewhere in the tree does not fail that run.
 local function failing(lines: {string}, selectors: {string}): {integer:boolean}
   local chosen: mut {integer:boolean} = {}
   for position, line in ipairs(lines) do
@@ -356,7 +352,7 @@ local function failing(lines: {string}, selectors: {string}): {integer:boolean}
   return chosen
 end
 
---- Of the compile's refusals `lines`, those a run fails for ([`failing`]).
+--- Returns the compile refusal `lines` that fail a run for `selectors` ([`failing`]).
 function TestSelection.refusals_of(lines: {string}, selectors: {string}): {string}
   local chosen = failing(lines, selectors)
   local out: mut {string} = {}
@@ -366,18 +362,18 @@ function TestSelection.refusals_of(lines: {string}, selectors: {string}): {strin
   return out
 end
 
---- What a run shows of the compile's refusals `lines` it fails for ([`failing`]): the diagnostics of the files refused
---- for what they hold, those the chosen lines rest on among them, apart from the files left out only for requiring one
---- ([`refusals.cascade`]). `roots` is [`importer.Result`]'s `refusal_roots`.
+--- Returns what a run shows of the compile refusal `lines` it fails for ([`failing`]): the diagnostics of files
+--- refused for their own errors (including those that the chosen lines depend on), separate from files omitted only
+--- because they require a refused file ([`refusals.cascade`]). `roots` is [`importer.Result`]'s `refusal_roots`.
 function TestSelection.cascade(lines: {string}, roots: {string:{integer}}, selectors: {string}): Refusals.Cascade
   return Refusals.cascade(lines, roots, failing(lines, selectors))
 end
 
---- What a run that names files shows of the compile's refusals `lines` ([`importer.Result`]'s `refused`) for the
---- `selectors` that match a refused file, by path or by module name. First the refusals that hold those files out
---- (`roots`, [`importer.Result`]'s `refusal_roots`, gives their positions in `lines`), then the lines of the files
---- themselves, each line once. A file that requires a refused module has one line, so a dependent never buries the
---- diagnostic it rests on. Also the selectors that matched such a file.
+--- Returns the refusal lines and matched selectors for a run that names files when `selectors` match a refused file
+--- in `lines` ([`importer.Result`]'s `refused`) by path or module name. Lists the root refusals blocking those files
+--- first (`roots`, [`importer.Result`]'s `refusal_roots`, gives their positions in `lines`), followed by the lines of
+--- the matched files themselves, each line once. A file that requires a refused module has one line, so a dependent
+--- never buries the diagnostic it depends on.
 function TestSelection.explained(lines: {string}, roots: {string:{integer}}, selectors: {string})
     : TestSelection.Explained
   local explained: mut {string:boolean} = {}
@@ -407,8 +403,8 @@ function TestSelection.explained(lines: {string}, roots: {string:{integer}}, sel
   return { lines = out, matched = explained }
 end
 
---- The share `text`, `--shard`'s value, names: `I/N`, whole numbers with
---- 1 <= I <= N. Nil and why for anything else.
+--- Parses `text`, the value of `--shard`, as `I/N` (whole numbers with 1 <= I <= N). Returns nil and an error message
+--- for any other input.
 function TestSelection.shard(text: string): TestSelection.Shard?, string
   local trouble = "--shard must be I/N, whole numbers with 1 <= I <= N, not " .. text
   local i, n = text:match("^(%d+)/(%d+)$")
@@ -420,21 +416,16 @@ function TestSelection.shard(text: string): TestSelection.Shard?, string
   return { index = index, count = count }, ""
 end
 
---- Of `ids`, the tests a run chose, each `"<module> <name>"`, the ones
---- `shard` runs: each test goes to the share its module's SHA-256 names
---- (its first four bytes, modulo N), so the N shares of one choice run
---- each test exactly once and a module's tests stay together: a share writes
---- a closure store, seals a database and starts a worker for its own modules
---- alone, which the shares of a whole suite would each do for nearly every
---- module were tests dealt one by one.
---- A test's share turns on its module's path alone: a test added or removed
---- moves no other test to another share, so the same share of another
---- tree (a train's base) holds the same tests and its
---- verdicts stand here. The shares hold about as many tests each (two
---- of some 15,700 tests: 7,844 and 7,829), not to within one, and a
---- share of a few modules may hold none. It never
---- turns on what a run recorded of their cost, which another host's run
---- need not have read alike: so every share of one tree deals the same.
+--- Returns the subset of `ids` (each `"<module> <name>"`) that `shard` runs. Each test is assigned to the shard named
+--- by the first four bytes of its module's SHA-256 modulo N. The N shards of one run execute each test exactly once
+--- and keep a module's tests together, so each shard writes a closure store, seals a database, and starts a worker
+--- only for its own modules instead of repeating that work across nearly every module.
+---
+--- Assignment depends only on the module's path, so adding or removing a test moves no other test to another shard;
+--- the same shard of another tree (such as a train's base) holds the same tests and its verdicts still apply. Shards
+--- hold roughly equal numbers of tests (for example, two shards of about 15,700 tests hold 7,844 and 7,829), not
+--- within one, and a shard over a few modules may be empty. Assignment never depends on recorded run costs, which can
+--- differ across hosts, so every shard of a tree assigns the same tests.
 function TestSelection.dealt(ids: {string}, shard: TestSelection.Shard): {string:boolean}
   local out: mut {string:boolean} = {}
   for _, id in ipairs(ids) do

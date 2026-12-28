@@ -1,4 +1,4 @@
---- What the checks of the tree share: the `.tl` sources of a tree, and the lines a check of markers tells.
+--- Helpers shared by the tree checks: reading `.tl` sources from a tree and formatting marker check results.
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
@@ -10,26 +10,27 @@ local Hash = require("cosmic.hash")
 local _ = require("internal.build.reads.all")
 
 local record tree_common
-  --- What [`tree_common.signature_split`] reads of a signature.
+  --- The parsed parts of a signature returned by [`tree_common.signature_split`].
   record Split
-    --- What is between the parameters' brackets.
+    --- The text between the parameter parentheses.
     params: string
-    --- What follows them: ": " and the returns, or "".
+    --- What follows the parameter list: ": " and the return types, or "".
     returns: string
   end
 end
 
---- Element `position` of `list`, a position taken from its bounds or from the rows a producer in this file made.
+--- Returns element `position` of `list`. Expects `position` to be within the bounds of `list` or taken from rows
+--- produced in this file.
 function tree_common.nth<T>(list: {T}, position: integer): T
   return (must(list[position], "a position is within the list"))
 end
 
---- The value kept under `key` in `map`, a key taken from `map` or set before it is read.
+--- Returns the value for `key` in `map`. Expects `key` to exist in `map` or to have been set before reading.
 function tree_common.lookup_in<K is Key, V>(map: {K: V}, key: K): V
   return (must(map[key], "the key is one of the map's"))
 end
 
---- The sink of `marking`, if it has one.
+--- Returns the sink of `marking`, or nil if `marking` is nil or has no sink.
 function tree_common.sink_of(marking: Ceilings.Marking?): Ceilings.Sink?
   if marking == nil then
     return nil
@@ -37,7 +38,7 @@ function tree_common.sink_of(marking: Ceilings.Marking?): Ceilings.Sink?
   return marking.sink
 end
 
---- The parts of `text` between the bytes `at` that no bracket holds, without the spaces around each.
+--- Returns the parts of `text` split on `at` outside any brackets, with surrounding spaces trimmed from each part.
 function tree_common.parts(text: string, at: string): {string}
   local out: mut {string} = {}
   local depth, from = 0, 1
@@ -56,12 +57,12 @@ function tree_common.parts(text: string, at: string): {string}
   return out
 end
 
---- The parameters of the function of `signature` (a function's, a function type's, or a field's of one), as it spells
---- them without their brackets, and what follows them; nil where `signature` is no function.
+--- Returns the parameters (without their enclosing parentheses) and trailing return text of `signature` (a function,
+--- function type, or field holding one), or nil if `signature` is not a function.
 function tree_common.signature_split(signature: string): tree_common.Split?
   local bare = signature:gsub("^mut ", "")
-  -- A field's or an alias's type written in brackets, as an optional one is (`f: (function(): boolean, string)?`),
-  -- is what the brackets hold.
+  -- Unwrap a parenthesized field or alias type, such as an optional function type
+  -- (`f: (function(): boolean, string)?`).
   local name, held = bare:match("^([%w_]+%??: )(%b())%??$")
   if name == nil then
     name, held = bare:match("^(type [^=]*= )(%b())%??$")
@@ -75,14 +76,15 @@ function tree_common.signature_split(signature: string): tree_common.Split?
   return { params = params:sub(2, -2), returns = after:sub(#params + 1) }
 end
 
---- The lines that tell what `judged`, the markers of `file` against its findings, found: the findings no marker holds, then
---- each marker that holds what the line lacks, which `cosmic fix` removes. They go to `sink` as well, where it is given.
+--- Returns the diagnostic lines for `judged` (the markers of `file` checked against its findings): first the unmarked
+--- findings, then each stale marker whose line lacks that finding, which `cosmic fix` removes. Records them in `sink`
+--- as well if `sink` is given.
 function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Ceilings.Sink?): {string}
   local told: mut {string} = {}
   for _, line in ipairs(judged.lines) do
     told[#told + 1] = line.text
   end
-  -- A caller that mends the stale markers does not tell them.
+  -- A caller that mends stale markers does not report them.
   if sink == nil or sink.mend ~= true then
     for _, spot in ipairs(judged.stale) do
       told[#told + 1] = file .. ":" .. tostring(spot.line) .. ": " .. Ceilings.stale_said(spot)
@@ -99,11 +101,12 @@ function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Cei
   return told
 end
 
---- Every `.tl` file under `root` as `{file, source}` pairs, read from disk: the modules and tests, the declaration files
---- of a tree. The projection is not read, as it holds no declaration file. `vendor/`, the hidden directories,
---- and `o/` (never read) hold none the tree owns. The declarations of the globals ([`lang/prelude.d.tl`],
---- [`lang/stdlib.d.tl`]) are left out: they are the globals of every build ([`lang.tree_program`]), no module of it.
---- Given `keep`, only the files whose path under `root` it takes are read.
+--- Reads every `.tl` file under `root` from disk (modules, tests, and declaration files) and returns `{file, source}`
+--- pairs, or nil and an error message on failure. Does not read the projection because it holds no declaration files.
+--- Skips `vendor/`, hidden directories, and `o/` (never read) because they hold no files the tree owns. Excludes the
+--- global declarations ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]) because they are the globals of every build
+--- ([`lang.tree_program`]), not modules of it. If `keep` is given, reads only files whose path under `root` satisfies
+--- `keep`.
 function tree_common.sources_of(root: string, keep?: function(file: string): boolean): {{string}}?, string
   local listed, trouble = Fs.walk(root, { skip = function(relative: string, name: string, kind: Fs.Kind): boolean
     return kind == "dir" and (name:sub(1, 1) == "." or relative == "vendor" or relative == "o")
@@ -125,9 +128,9 @@ function tree_common.sources_of(root: string, keep?: function(file: string): boo
   return out, ""
 end
 
---- The modules a source requires by a literal name, as `require("m")` or `pcall(require, "m")`: the parser's own
---- reading of the file `file`. A file that does not parse is read by its text, a name in a comment or a string counting
---- too, which costs a key that moves for no reason and never a missed edge.
+--- Returns the module names required literally in `source` (such as `require("m")` or `pcall(require, "m")`) by
+--- parsing `file`. If `file` does not parse, scans its raw text instead; names inside comments or strings also match,
+--- which can cause unnecessary key changes but never misses a dependency edge.
 local function parsed_requires(source: string, file: string): {string}
   local chunk, _ = SyntaxNode.parse(source, file)
   if chunk ~= nil then
@@ -144,42 +147,42 @@ local function parsed_requires(source: string, file: string): {string}
   return out
 end
 
---- What [`parsed_requires`] returned for each text, by its digest and its dialect, which a path ending in `.d.tl`
---- says. `fix` tells it what its own parse of each file found ([`tree_common.knows_parse`]).
+--- Cache of [`parsed_requires`] results, keyed by content digest and dialect (determined by whether the path ends in
+--- `.d.tl`). `fix` populates it from its own parse of each file ([`tree_common.knows_parse`]).
 local requires_known: mut {string: {string}} = {}
 
---- The early returns ([`TestReturns`]) of each test file's text, keyed as `requires_known` is, as `fix`'s own parse
---- found them ([`tree_common.knows_parse`]), for [`tree_tests.test_returns`] to read rather than parse it again.
+--- Cache of early returns ([`TestReturns`]) for each test file, keyed like `requires_known` and populated from
+--- `fix`'s parse ([`tree_common.knows_parse`]), so [`tree_tests.test_returns`] does not parse the file again.
 local returns_known: mut {string: {{string}}} = {}
 
 local function requires_key(digest: string, file: string): string
   return digest .. (if file:find("%.d%.tl$") ~= nil then " decl" else " tl" end)
 end
 
---- Keeps what `chunk`, the parse of `source` as the text of `file`, requires, and a test file's early returns, for
---- the checks later in the run to read rather than parse the file again.
+--- Records the requires and (for a test file) early returns from `chunk`, the parsed `source` of `file`, so later
+--- checks in the run do not parse the file again.
 function tree_common.knows_parse(source: string, file: string, chunk: Ast.Chunk)
   local returns = if file:match("_test%.tl$") ~= nil then TestReturns.of_chunk(chunk) else nil end
   tree_common.knows(source, file, SyntaxNode.requires(chunk), returns)
 end
 
---- Keeps what the text `source` of `file` requires, and a test file's early returns, as a parse of it found them
---- ([`knows_parse`]), for the checks later in the run to read rather than parse the file.
+--- Records `requires` and optional early `returns` for `source` of `file` (as found by parsing in [`knows_parse`]) so
+--- later checks in the run do not parse the file again.
 function tree_common.knows(source: string, file: string, requires: {string}, returns?: {{string}})
   local key = requires_key(Hash.hex_sha256(source), file)
   requires_known[key] = requires
   if returns ~= nil then returns_known[key] = returns end
 end
 
---- What [`knows`] keeps of the text `source` of `file`: what it requires and its early returns, each nil where none
---- is kept.
+--- Returns the cached requires and early returns recorded by [`knows`] for `source` of `file`. Either value is nil if
+--- not cached.
 function tree_common.known_of(source: string, file: string): {string}?, {{string}}?
   local key = requires_key(Hash.hex_sha256(source), file)
   return requires_known[key], returns_known[key]
 end
 
---- The modules the text `source` of `file`, whose hex digest is `digest`, requires by a literal name: as
---- [`tree_common.knows`] kept them, or as a parse here finds them.
+--- Returns the module names required literally in `source` of `file` (with hex digest `digest`), using the result
+--- cached by [`tree_common.knows`] or parsing `source` if not cached.
 function tree_common.required_modules(source: string, file: string, digest: string): {string}
   local key = requires_key(digest, file)
   local known = requires_known[key]
@@ -190,7 +193,8 @@ function tree_common.required_modules(source: string, file: string, digest: stri
   return known
 end
 
---- The early returns of the test file `file`, whose text is `text`, as [`tree_common.knows_parse`] kept them, or nil.
+--- Returns the cached early returns for test file `file` with contents `text` (recorded by
+--- [`tree_common.knows_parse`]), or nil if not cached.
 function tree_common.known_returns(text: string, file: string): {{string}}?
   return returns_known[requires_key(Hash.hex_sha256(text), file)]
 end

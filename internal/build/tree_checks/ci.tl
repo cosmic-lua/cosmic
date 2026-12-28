@@ -1,5 +1,5 @@
---- The checks of the tree over `internal/ci/`: every file of `internal/ci/testdata` type-checking standalone, and every module of the
---- CI driver requiring only `cmd.ci.*`, `internal.ci.*` and `cosmic.*`.
+--- Tree checks for `internal/ci/`: every file in `internal/ci/testdata` type-checks standalone, and every module in
+--- the CI driver requires only `cmd.ci.*`, `internal.ci.*`, and `cosmic.*`.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -13,14 +13,15 @@ local _ = require("internal.build.reads.all")
 local record tree_ci
 end
 
---- A Teal file under `internal/ci/testdata`: its path there, and its text or why it could not be read.
+--- A Teal file under `internal/ci/testdata`: its path relative to that directory, and either its text or the error
+--- message if reading failed.
 local record Testdata
   name: string
   text?: string
   trouble: string
 end
 
---- The Teal files under `internal/ci/testdata` of the tree at `root`, in the order of their paths.
+--- Returns the Teal files under `internal/ci/testdata` in the tree at `root`, sorted by path.
 function tree_ci.testdata_of(root: string): {Testdata}
   local listed, _ = Fs.walk(root .. "/internal/ci/testdata")
   local names: mut {string} = {}
@@ -37,8 +38,9 @@ function tree_ci.testdata_of(root: string): {Testdata}
   return out
 end
 
---- The path and the text of each of `files`, as one text: with the code and the declarations they are compiled with, all
---- that decides whether [`tree_ci.ci_testdata`] finds nothing in them. Why a file could not be read is not in it.
+--- Returns a key string combining the path and text of each file in `files`. Together with the code and declarations
+--- they are compiled with, this captures everything that determines whether [`tree_ci.ci_testdata`] reports no
+--- findings. Read errors are excluded.
 function tree_ci.testdata_key(files: {Testdata}): string
   local parts: mut {string} = {}
   for _, file in ipairs(files) do
@@ -48,15 +50,16 @@ function tree_ci.testdata_key(files: {Testdata}): string
   return table.concat(parts, "\0")
 end
 
---- The Teal under `internal/ci/testdata` that fails to type-check in the checker ([`internal.build.pipeline`]), one line per complaint.
---- No leg runs these with `--standalone`: they are copied into fixture directories and run there, `cmd/*/main.tl` as
---- modules of a project the candidate builds, `retained_probe.tl` and `work_db_integrity.tl` as files, and
---- `runtime_test.tl` by `cosmic test`. Each requires `cosmic.*` modules alone and is held to a build's own strictness,
---- which a file alone is checked under ([`Alone.options`]: the declarations the tool carries, and no marker), so a
---- refusal that would otherwise be met only when a leg runs it is met here; `cosmic check` in `internal/ci/` only parses
---- them. Each is read as written, and every finding of the checker is told: no marker or count holds one. A test module's
---- unused functions are no complaint (a test runner calls them); any other file's unused locals are. `files` are those of
---- `root` where the caller has read them ([`tree_ci.testdata_of`]).
+--- Returns one line per finding for each Teal file under `internal/ci/testdata` that fails to type-check
+--- ([`internal.build.pipeline`]). No leg runs these files with `--standalone`. They are copied into fixture
+--- directories and run there: `cmd/*/main.tl` as modules of a project the candidate builds, `retained_probe.tl` and
+--- `work_db_integrity.tl` as files, and `runtime_test.tl` by `cosmic test`. Each file requires only `cosmic.*`
+--- modules and is checked under a build's own strictness ([`Alone.options`]: the declarations the tool carries, with
+--- no markers). Checking them here catches errors that would otherwise appear only when a leg runs them, because
+--- `cosmic check` in `internal/ci/` only parses them. Each file is read as written, and every finding is reported
+--- with no markers or counts suppressing it. Unused functions in a test module are not reported (a test runner calls
+--- them), while unused locals in other files are reported. Pass `files` if you have already read them from `root`
+--- ([`tree_ci.testdata_of`]).
 function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
   local out: mut {string} = {}
   local options, options_trouble = Alone.options()
@@ -68,8 +71,8 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
     if source == nil then
       out[#out + 1] = given.trouble
     else
-      -- Checked under its path below `internal/ci/testdata`, which the build leaves out of a tree as no module of it (any
-      -- `testdata/` directory), and told under its own.
+      -- Checks the file under its path below `internal/ci/testdata` (the build skips any `testdata/` directory) and
+      -- reports findings under its full path.
       local testy = name:match("_test%.tl$") ~= nil
       local made = Alone.checked(name, source, options, testy)
       local findings: mut {Ceilings.Finding} = {}
@@ -78,8 +81,8 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
       for _, line in ipairs(made.told) do
         local problem = line.problem
         if problem == nil then
-          -- The checker's own count of a code is told again, by the markers, below, where the findings are in order of
-          -- place and no heading parts them.
+          -- Skip the checker's own code counts and headings: the markers below report them again with findings
+          -- ordered by location and without headings separating them.
           local text = line.text
           if line.count == nil and text ~= SourceParse.repaired_heading(name) then
             out[#out + 1] = if text:sub(1, #name + 1) == name .. ":" then file .. text:sub(#name + 1) else text end
@@ -104,17 +107,17 @@ function tree_ci.ci_testdata(root: string, files?: {Testdata}): {string}
   return out
 end
 
---- Whether `name`, a module a file of the CI driver requires, is one the pinned release can give it: one of the driver's,
---- which it runs from a staged copy, or of its own stdlib.
+--- Returns true if `name` is a module the pinned release can provide to the CI driver: either one of the driver's own
+--- modules (run from a staged copy) or one from the standard library.
 local function ci_may_require(name: string): boolean
   return String.starts_with(name, "internal.ci.") or String.starts_with(name, "cmd.ci.") or
     String.starts_with(name, "cosmic.")
 end
 
---- The modules of `cmd/ci/` and `internal/ci/` that require a module of the tree outside them, one line each. CI runs the
---- two on the pinned release from a copy staged alone, so a require of `internal.build.*` or `lang.*` resolves in the
---- tree's own run and fails only there. Fixtures (`internal/ci/fixtures/`) and `internal/ci/testdata/` are copied into
---- projects of their own and are left out.
+--- Returns one line for each module in `cmd/ci/` or `internal/ci/` that requires a tree module outside those
+--- directories. CI runs both directories on the pinned release from a standalone staged copy, so requiring
+--- `internal.build.*` or `lang.*` resolves locally in the tree but fails in CI. Fixtures (`internal/ci/fixtures/`)
+--- and `internal/ci/testdata/` are copied into their own projects and are excluded.
 function tree_ci.ci_requires(root: string): {string}
   local out: mut {string} = {}
   local names: mut {string} = {}

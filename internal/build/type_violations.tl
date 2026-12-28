@@ -1,7 +1,7 @@
---- Which of the violations a checked run ([`internal.build.test`]) met fail it. The hook raises at the first violation of a
---- parameter declared under cosmic/, or of a return value, a field written or a local in its code outside a test file
---- ([`internal.build.test_worker`]), which fails the test that met it; a `pcall` in the code under test can swallow that raise,
---- so the run fails for the row the hook kept all the same.
+--- Selects which violations from a checked run ([`internal.build.test`]) fail the run. The hook raises on the first
+--- violation of a parameter declared under cosmic/, or of a return value, a field written, or a local in cosmic/
+--- outside a test file ([`internal.build.test_worker`]), which fails the test that met it. A `pcall` in the code
+--- under test can swallow that raise, so the run still fails on the row the hook recorded.
 local record TypeViolations
   --- One distinct violation, by what it is and where, with the first test that met it.
   record Row
@@ -13,21 +13,22 @@ local record TypeViolations
     test: string
   end
 
-  --- The first row of `rows` that is a parameter declared under cosmic/, or a return value, a field written or a local in a file
-  --- there other than a test, as a line naming it and the test, or "". One of a listed fixture file met by the test that owns it is skipped: the
-  --- hook's own tests violate those on purpose.
+  --- Returns a formatted line naming the violation and test for the first row in `rows` that is a parameter declared
+  --- under cosmic/, or a return value, a field written, or a local in a non-test file under cosmic/. Returns "" if no
+  --- row matches. A violation in a listed fixture file met by the test that owns it is skipped. The hook's own tests
+  --- violate those on purpose.
   library: function(rows: {Row}): string
 end
 
---- The fixture files the hook's tests declare parameters in on purpose, by the module of the one test that owns each. A
---- file not listed here, or a listed one met by another test, is not exempt.
+--- Fixture files where the hook's tests declare parameters on purpose, mapped to the module of the single test that
+--- owns each. A file not listed here, or a listed file met by another test, is not exempt.
 local FIXTURES <const>: {string: string} = {
   ["cosmic/boundary_hook_fake.tl"] = "internal.build.boundary_hook_test",
   ["cosmic/type_violations_fake.tl"] = "internal.build.type_violations_test",
 }
 
---- Whether `met` is a check of a fixture (a parameter declared there, a return or a field written there), met by the
---- test that owns the fixture.
+--- Returns true if `met` is a violation in a fixture file (a parameter declared there, a return, or a field written
+--- there) met by the test that owns the fixture.
 local function fixture(met: TypeViolations.Row): boolean
   for file, owner in pairs(FIXTURES) do
     local of = if met.kind == "parameter" then met.target:find("(" .. file .. ":", 1, true) ~= nil
@@ -41,7 +42,8 @@ end
 
 function TypeViolations.library(rows: {TypeViolations.Row}): string
   for _, met in ipairs(rows) do
-    -- A parameter's target names where it is declared, in parentheses; any other is where it is.
+    -- A parameter's `target` names where it is declared, in parentheses. Other kinds are checked by `at`, where they
+    -- occur.
     local library = if met.kind == "parameter" then
       met.target:find("(cosmic/", 1, true) ~= nil or met.target:find("(internal/cosmic/", 1, true) ~= nil
       else (met.kind == "return" or met.kind == "field" or met.kind == "local") and

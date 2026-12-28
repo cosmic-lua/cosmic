@@ -1,9 +1,7 @@
---- What a root is to the running tool: whether it is cosmic's own source
---- tree. A tool is built from one root, by a boot or a rebuild, and
---- carries that root's canonical path ([`built_from`], in its `meta`); a
---- root is cosmic's own when that path is its own. Nothing a root holds
---- can say so, and no layout does: a directory that looks like cosmic's
---- is a project to any tool not built from it.
+--- Determines whether a root is cosmic's own source tree for the running tool. A tool is built from one root, by a
+--- boot or a rebuild, and carries that root's canonical path ([`built_from`], in its `meta`). A root is cosmic's own
+--- when its canonical path matches that recorded path. Nothing inside a root, and no directory layout, makes it
+--- cosmic's own: a directory that looks like cosmic's is a project to any tool not built from it.
 
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
@@ -12,37 +10,31 @@ local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 
 local record tree
-  --- What a root is to the running tool, decided by [`tree.standing`] where a
-  --- command starts. [`work.stage`] keeps it on the handle for the compile and the
-  --- writer, and [`positions.check`] takes it whole: whether the tree may define
-  --- `cosmic.*` is a part of what it says.
+  --- What a root is to the running tool, decided by [`tree.standing`] when a command starts. [`work.stage`] keeps it
+  --- on the handle for the compile and the writer, and [`positions.check`] takes it whole. Whether the tree may
+  --- define `cosmic.*` is part of what it says.
   type Standing = Positions.Standing
 end
 
---- The canonical path of `root`, which a tool built from it records as
---- its [`built_from`] ([`internal.build.identity.record_fingerprint`]). Nil and why
---- where the root cannot be resolved.
+--- Returns the canonical path of `root`, which a tool built from it records as its [`built_from`]
+--- ([`internal.build.identity.record_fingerprint`]). Returns nil and an error message if `root` cannot be resolved.
 function tree.built_from(root: string): string?, string
   local canonical, trouble = sys.realpath(root)
   if canonical == nil then return nil, root .. ": " .. trouble end
   return canonical, ""
 end
 
---- Whether the running binary is in the build directory of `root`
---- ([`internal.build.paths`]), as the tool and the checked suite's sanitized one
---- are: a tool a boot or a rebuild of `root` wrote. Only such a tool
---- rebuilds itself when stale. A rebuild writes the tree's tool over the
---- path it was started as, so any other cosmic run here (a release, the
---- bootstrap cache's, one on PATH) would be overwritten.
---- The path is judged where it names: its directory is resolved but not
---- its name. A file renamed or removed while it runs is still judged by
---- where it was, and a link into the build directory from elsewhere is
---- elsewhere, since a rebuild would replace the link, not the tool. A root
---- with no build directory yet holds no tool, and a directory this process
---- cannot resolve is in none it can see. `executable` is the path this
---- process was started as, by default. A host-built tool whose file was removed while it runs is refused: with no
---- started-as path, [`Proc.executable`] falls back to /proc/self/exe, which then reads ".../cosmic (deleted)", and a
---- rebuild would write a file of that name.
+--- Returns true if the running binary is in the build directory of `root` ([`internal.build.paths`]), such as the
+--- tool or the checked suite's sanitized binary written by a boot or rebuild of `root`. Only such a tool rebuilds
+--- itself when stale. A rebuild writes the tree's tool over the path it was started as, so any other cosmic binary
+--- run here (a release, one from the bootstrap cache, or one on PATH) would be overwritten. The path is judged by its
+--- location: its directory is resolved, but not its filename. A file renamed or removed while running is still judged
+--- by where it was. A link into the build directory from elsewhere counts as elsewhere, because a rebuild would
+--- replace the link, not the tool. A root with no build directory yet holds no tool, and a directory this process
+--- cannot resolve is not in any build directory it can see. `executable` defaults to the path this process was
+--- started as. A host-built tool whose file was removed while running is refused: with no started-as path,
+--- [`Proc.executable`] falls back to /proc/self/exe, which reads ".../cosmic (deleted)", and a rebuild would write a
+--- file with that name.
 function tree.own_tool(root: string, executable?: string): boolean?, string
   local running = executable
   if running == nil then
@@ -69,9 +61,9 @@ function tree.own_tool(root: string, executable?: string): boolean?, string
     return false, ""
   end
   local inside = Fs.within(directory .. "/" .. Fs.basename(running), outputs)
-  -- A tool of the build directory removed while it runs: refused, since a rebuild would write the name /proc/self/exe
-  -- reads. One elsewhere (a release replaced while it runs) is a tool like any other, and a status that cannot be read
-  -- proves no file gone.
+  -- Refuse a tool in the build directory that was removed while running, because a rebuild would write the name
+  -- /proc/self/exe reads. A tool elsewhere (such as a release replaced while running) is treated like any other tool,
+  -- and an unreadable status does not prove the file is gone.
   local suffix = " (deleted)"
   if inside and running:sub(-#suffix) == suffix then
     local there, _ = Fs.status(running)
@@ -83,7 +75,8 @@ function tree.own_tool(root: string, executable?: string): boolean?, string
   return inside, ""
 end
 
---- [`tree.standing`] once `here`, the canonical path of `root`, and `built`, what the tool records, are known.
+--- Computes [`tree.standing`] once `here` (the canonical path of `root`) and `built` (what the tool records) are
+--- known.
 local function decided(root: string, here: string, built: string?, executable?: string): tree.Standing?, string
   local core_status, core_trouble = Fs.status(root .. "/core")
   if core_status == nil then return nil, tostring(core_trouble) end
@@ -103,39 +96,37 @@ local function decided(root: string, here: string, built: string?, executable?: 
   return nil, here .. ": this tool was built from " .. built .. "; run bin/zig build boot"
 end
 
---- What `root` is to a tool that records `built` as the tree it was built from, nil for one that records none
---- (a release). [`tree.standing`] is this for the running tool; a test asks it of any tool. Nil and why where the
---- root cannot be read or the tool cannot be held to it: a tool in the build directory of `root` that records
---- another root, or none, is cosmic's own tool of a tree it was not built from, and no command goes on as if the
---- tree were a project. So is such a tool built from this root where the root has no `core/`. A tool outside the
---- build directory is a project's tool, a release among them: it is built from no checkout. `executable` is the
---- path the tool was started as, or nil for this process's ([`tree.own_tool`]).
+--- Returns the standing of `root` for a tool that records `built` as the tree it was built from (nil if the tool
+--- records none, such as a release). [`tree.standing`] calls this for the running tool; tests can call it for any
+--- tool. Returns nil and an error message if `root` cannot be read or the tool cannot be held to it. A tool in the
+--- build directory of `root` that records another root, or none, is cosmic's own tool of a tree it was not built
+--- from, and no command continues as if the tree were a project. The same applies to such a tool built from `root` if
+--- `root` has no `core/`. A tool outside the build directory is a project's tool (including a release): it is built
+--- from no checkout. `executable` is the path the tool was started as, and defaults to this process's path
+--- ([`tree.own_tool`]).
 function tree.standing_of(root: string, built: string?, executable?: string): tree.Standing?, string
   local here, trouble = tree.built_from(root)
   if here == nil then return nil, trouble end
   return decided(root, here, built, executable)
 end
 
---- What `root` is to the running tool: [`tree.standing_of`] for the [`built_from`] the binary carries
---- ([`cosmic.store.meta`]), or `carried` where a test gives another. `carried` is the tool's
---- [`built_from`], or nil to read the binary's. `executable` is the path the tool was started as, or
---- nil for this process's.
+--- Returns the standing of `root` for the running tool by calling [`tree.standing_of`] with the [`built_from`]
+--- carried by the binary ([`cosmic.store.meta`]), or `carried` if a test provides another. `carried` is the tool's
+--- [`built_from`], and defaults to the binary's value. `executable` is the path the tool was started as, and defaults
+--- to this process's path.
 function tree.standing(root: string, carried?: string, executable?: string): tree.Standing?, string
   local built = carried
   if built == nil then built = Store.meta("built_from") end
   return tree.standing_of(root, built, executable)
 end
 
---- The standing of `built`, the checkout a tool records, where the tool
---- holds itself to it from a tree that is not cosmic's own: the tool is
---- that checkout's own ([`tree.own_tool`]), and the checkout is still
---- cosmic's own tree. Nil where either cannot be seen, and for any other
---- tool, which runs on in a project as it is: a release, which records no
---- checkout; a copy run from outside the checkout's build directory, which
---- a rebuild would not replace; a process that cannot see that directory,
---- as a sandboxed one. `built` is the tool's [`built_from`], nil for one that
---- records none. `executable` is the path the tool was started as, or nil for
---- this process's.
+--- Returns the standing of `built` (the checkout a tool records) when the tool holds itself to that checkout from a
+--- tree that is not cosmic's own: the tool is that checkout's own ([`tree.own_tool`]), and the checkout is still
+--- cosmic's own tree. Returns nil if either cannot be seen, or for any other tool (which runs on in a project as it
+--- is): a release that records no checkout, a copy run from outside the checkout's build directory (which a rebuild
+--- would not replace), or a process that cannot see that directory (such as a sandboxed process). `built` is the
+--- tool's [`built_from`], or nil if it records none. `executable` is the path the tool was started as, and defaults
+--- to this process's path.
 function tree.checkout(built: string?, executable?: string): tree.Standing?
   if built == nil then return nil end
   local own, _ = tree.own_tool(built, executable)
@@ -145,10 +136,9 @@ function tree.checkout(built: string?, executable?: string): tree.Standing?
   return standing
 end
 
---- What `root` is to the tool a boot of it is writing, which will record
---- `root` as its [`built_from`]: the tool running the boot is the one it
---- replaces, so the row it carries says nothing. Nil and why where the root
---- cannot be read or holds no `core/`.
+--- Returns the standing of `root` for the tool that a boot of `root` is writing, which will record `root` as its
+--- [`built_from`]. The tool running the boot is the one being replaced, so the row it carries does not apply. Returns
+--- nil and an error message if `root` cannot be read or has no `core/`.
 function tree.booted(root: string): tree.Standing?, string
   local here, trouble = tree.built_from(root)
   if here == nil then return nil, trouble end

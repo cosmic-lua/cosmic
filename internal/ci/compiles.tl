@@ -1,18 +1,14 @@
---- The compiles and parses a leg keeps from one run to the next: the file
---- COSMIC_BUILD_CACHE names (internal/build/shared_compiles.tl in the candidate),
---- which ci.yml restores before the leg's builds and saves after them.
+--- Manages the compiles and parses a leg keeps from one run to the next in the file named by COSMIC_BUILD_CACHE
+--- (internal/build/shared_compiles.tl in the candidate). ci.yml restores this file before the leg's builds and saves
+--- it after them.
 ---
---- The file bounds itself only at 256 MB and thirty days, and a change
---- to the build's own modules moves every row's key. A file that each
---- run saved back whole would grow by a tree's worth of compiles (about
---- 3 MB) with most commits to main, up to that bound, and the
---- repository's cache, which holds 10 GB in all, would hold that much
---- again with each save. So a leg keeps only what its own run used or
---- compiled (`trim`): what the next run of the tree it built needs.
+--- The file bounds itself only at 256 MB and thirty days, and a change to the build's own modules moves every row's
+--- key. If each run saved the whole file back, most commits to main would grow it by a tree's worth of compiles
+--- (about 3 MB) up to that bound. Each save would take that much again from the 10 GB repository cache. So a leg
+--- keeps only what its own run used or compiled (`trim`), which is what the next run of the tree it built needs.
 ---
---- Like the builds, which never fail over this cache, a trim that cannot
---- read it never fails the leg (internal/ci/cache_trim.tl, which the
---- verdicts' trim shares).
+--- Like the builds, which never fail over this cache, a trim that cannot read the cache never fails the leg (shared
+--- with the verdicts' trim in internal/ci/cache_trim.tl).
 
 local CacheTrim = require("internal.ci.cache_trim")
 local Descriptor = require("internal.ci.descriptor")
@@ -44,7 +40,7 @@ function Compiles.command(argv: {string}, env: {string:string}): CacheTrim.Comma
   return { code = 0, out = out, err = said.err }
 end
 
---- `cosmic-ci compiles-trim SINCE` in the driver's environment.
+--- Runs `cosmic-ci compiles-trim SINCE` in the driver's environment.
 function Compiles.trim_command(argv: {string}): integer
   local command = Compiles.command(argv, Env.all())
   if command.out ~= "" then local _, _ = Descriptor.put(Descriptor.stdout, command.out) end

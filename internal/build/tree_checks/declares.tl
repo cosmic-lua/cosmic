@@ -1,5 +1,5 @@
---- The checks of the tree over what modules declare: every quieted method one a module declares, every member kept
---- to a few files used by those alone, and every declaration's requires declared.
+--- Tree checks for module declarations: every quieted method is declared by a module, restricted members are used
+--- only by allowed files, and every declaration's requires are declared.
 
 local closure_store = require("internal.build.closure_store")
 local ContractRules = require("lang.contract_rules")
@@ -11,8 +11,8 @@ local type Build = build_schema.Build
 local record tree_declares
 end
 
---- Each of `names` (by default [`lang.contract_rules`]' `quiet_entries`), as
---- `<module> <symbol>`, that no module of `db` declares.
+--- Returns each `<module> <symbol>` entry in `names` (defaulting to `quiet_entries` in [`lang.contract_rules`]) that
+--- no module in `db` declares.
 function tree_declares.quieted(db: Build, names?: {string}): {string}
   local out: mut {string} = {}
   for _, name in ipairs(names or ContractRules.quieted_names()) do
@@ -39,11 +39,9 @@ local record Restriction
   why: string
 end
 
---- The members the tree keeps to a few files, by `<module> <member>`: a
---- test that asks whether this platform has a sandbox, in place of
---- declaring `requires` or ending itself with [`Test.skip`], would branch
---- on what it was written to hold the platform to, and pass having checked
---- nothing where the branch goes the other way.
+--- Members restricted to specific files, keyed by `<module> <member>`. A test that checks whether this platform has a
+--- sandbox instead of declaring `requires` or ending with [`Test.skip`] would branch on what it was written to test,
+--- and pass without checking anything if the branch goes the other way.
 local restricted: {string: Restriction} = {
   ["cosmic.test passed_unchecked"] = {
     files = { "cosmic/fuzz.tl" },
@@ -60,10 +58,9 @@ local restricted: {string: Restriction} = {
   },
 }
 
---- Each use in `db` of a member of `rules` (by default [`restricted`])
---- from a file its rule does not name, as `<file>:<line>: <module> <member>
---- ...`; by default also each module that requires one only a few may
---- ([`tree_declares.requirers`]).
+--- Returns each use in `db` of a member in `rules` (defaulting to [`restricted`]) from a file not listed in its rule,
+--- formatted as `<file>:<line>: <module> <member> ...`. By default, also includes each module that requires a
+--- restricted module ([`tree_declares.requirers`]).
 function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {string}
   local out: mut {string} = {}
   local names: mut {string} = {}
@@ -100,9 +97,9 @@ function tree_declares.restricted(db: Build, rules?: {string: Restriction}): {st
   return out
 end
 
---- The modules only a few may require, by module: the loader of a module by a name got at run time is no edge of the
---- build, so a module that holds it can load what no key, closure or carried program holds. Who may require it, not who
---- calls it, is what is kept, so an alias of it in another module matters nothing.
+--- Modules restricted to specific requirers, keyed by module name. Loading a module by a runtime name creates no
+--- build edge, so a module that holds the loader can load code that no key, closure, or carried program includes. The
+--- restriction is on who may require the module, not who calls it, so an alias of it in another module has no effect.
 local requirers: {string: Restriction} = {
   ["internal.build.load_module"] = {
     files = { "cmd.cosmic.dispatch", "internal.build.test_worker", "internal.build.load_module_test" },
@@ -131,7 +128,8 @@ local requirers: {string: Restriction} = {
   },
 }
 
---- Each module of `db` (by its `decl_imports`, which hold a core module's name too) that requires a module of `rules` (by default [`requirers`]) and is not one that rule names, as
+--- Returns each module in `db` (from `decl_imports`, which also includes core module names) that requires a module in
+--- `rules` (defaulting to [`requirers`]) without being listed in that rule, formatted as
 --- `<module>: requires <name>, which only <modules> may require: <why>`.
 function tree_declares.requirers(db: Build, rules?: {string: Restriction}): {string}
   local out: mut {string} = {}
@@ -156,10 +154,10 @@ function tree_declares.requirers(db: Build, rules?: {string: Restriction}): {str
   return out
 end
 
---- Each module of the standard library a program can load that requires a module of `db` outside it, for its types too, as
---- `<module>: requires <name>: <why>`. The tool holds both, so a test of the module passes, and a program
---- that `cosmic build` writes holds the library and its checker alone ([`LibraryNames.carried`]): it cannot load the module, nor
---- a check of it find the types.
+--- Returns each standard library module that a program can load and that requires a module in `db` outside the
+--- library (including for its types), formatted as `<module>: requires <name>: <why>`. The tool holds both, so a test
+--- of the module passes, but a program that `cosmic build` writes carries only the library and its checker
+--- ([`LibraryNames.carried`]). Such a program cannot load the module, and checking it cannot find the types.
 function tree_declares.library(db: Build): {string}
   local rows, trouble = db:rows(
     "WITH RECURSIVE reached(path) AS (SELECT path FROM public_modules " ..
@@ -178,12 +176,11 @@ function tree_declares.library(db: Build): {string}
   return out
 end
 
---- Each declaration of `db` that requires a name no declaration or module of `db`
---- covers, as `<declaration> requires <name>`: a closure store
---- follows a declaration's requires among declarations ([`internal.build.closure_store`]'s `declared`),
---- and a test closure that holds a declaration holds the modules it requires
---- ([`internal.build.test_inputs`]'s `declared_modules`); a name neither covers would be neither carried nor in
---- the store's address.
+--- Returns each declaration in `db` that requires a name not covered by any declaration or module in `db`, as
+--- `<declaration> requires <name>`. A closure store follows a declaration's requires among declarations
+--- ([`internal.build.closure_store`]'s `declared`). A test closure that holds a declaration holds the modules it
+--- requires ([`internal.build.test_inputs`]'s `declared_modules`). A name covered by neither would be neither carried
+--- nor in the store's address.
 function tree_declares.declarations(db: Build): {string}
   local rows, trouble = db:rows(
     "SELECT path, CAST(inflate(source) AS TEXT) FROM decls ORDER BY path")

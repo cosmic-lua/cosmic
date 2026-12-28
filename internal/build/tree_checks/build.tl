@@ -1,5 +1,5 @@
---- The checks of the tree over its build: every requirement a test module declares promised by a CI leg, zig run
---- only where guarded, sealed programs launched alone, and the projection built afresh.
+--- Tree checks for the build: every requirement declared by a test module is promised by a CI leg, zig runs only
+--- where guarded, sealed programs are launched alone, and the projection is built afresh.
 
 local type tree_standing = require("internal.build.tree")
 local type work_schema = require("internal.build.work_schema")
@@ -26,14 +26,14 @@ local lookup_in = tree_common.lookup_in
 local record tree_build
 end
 
---- Whether `module`, a test module's name, is a fixture of the CI driver ([`identity.is_driver_fixture`]): its policy
---- is read in the fixture project the driver places it in, never in the tree's own run.
+--- Returns true if test module `module` is a fixture of the CI driver ([`identity.is_driver_fixture`]). Its policy is
+--- read in the fixture project where the driver places it, never in the tree's own run.
 local function fixture_module(module: string): boolean
   return identity.is_driver_fixture((module:gsub("%.", "/")))
 end
 
---- The requirements the test modules `keep` takes declare ([`Test.policy`]'s `requires`), by the module's path, as the
---- working database `build` holds them.
+--- Returns the requirements ([`Test.policy`]'s `requires`) declared by test modules accepted by `keep`, keyed by
+--- module path, from the working database `build`. Returns nil and an error message if reading fails.
 local function requirements_of(build: Sqlite.Handle, keep: function(module: string): boolean): {string:{string}}?, string
   local rows, trouble = build:rows(
     "SELECT i.path, t.value FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
@@ -51,30 +51,29 @@ local function requirements_of(build: Sqlite.Handle, keep: function(module: stri
   return out, ""
 end
 
---- The requirements each test module of the tree declares
---- ([`Test.policy`]'s `requires`), by the module's path, as the working
---- database `build` (`build.db`) holds them: the projection has no
---- declarations. A fixture of the CI driver is left out
---- ([`tree_build.fixture_requirements`] has those).
+--- Returns the requirements ([`Test.policy`]'s `requires`) declared by each test module in the tree, keyed by module
+--- path, from the working database `build` (`build.db`). The projection has no declarations. CI driver fixtures are
+--- excluded ([`tree_build.fixture_requirements`] returns those).
 function tree_build.requirements(build: Sqlite.Handle): {string:{string}}?, string
   return requirements_of(build, function(module: string): boolean
     return not fixture_module(module)
   end)
 end
 
---- The requirements each fixture of the CI driver (internal/ci/fixtures/) declares, as [`tree_build.requirements`] reads the
---- tree's: by the module's path, from the working database `build`.
+--- Returns the requirements declared by each CI driver fixture (internal/ci/fixtures/), keyed by module path, from
+--- the working database `build`, just as [`tree_build.requirements`] reads the tree's requirements.
 function tree_build.fixture_requirements(build: Sqlite.Handle): {string:{string}}?, string
   return requirements_of(build, fixture_module)
 end
 
---- The test modules granted the zig cache (`caches = { "zig" }`) that do not require `pinned_zig`, one finding each,
---- as the working database `build` holds their declarations. The cache is granted to start the pinned zig, as a
---- check of the core's C does: where zig is not installed (a seeded boot) such a module fails each test on a start
---- of bin/zig its worker cannot make, where the requirement skips it, naming the fix. A fixture of the CI driver
---- (internal/ci/fixtures/) is left out: its worker runs unsandboxed and starts the candidate's bin/zig, which installs zig, and
---- its project holds no bin/zig.pin, so `pinned_zig` would skip it on every leg and leave the contract without what it
---- writes (the format decoder). Returns the findings, or nil and why the declarations cannot be read.
+--- Returns one finding for each test module in the working database `build` that is granted the zig cache
+--- (`caches = { "zig" }`) without requiring `pinned_zig`. The cache is granted to start the pinned zig, as a check of
+--- the core's C does. If zig is not installed (a seeded boot), such a module fails each test when its worker cannot
+--- start bin/zig, while requiring `pinned_zig` skips the module and names the fix. A fixture of the CI driver
+--- (internal/ci/fixtures/) is excluded: its worker runs unsandboxed and starts the candidate's bin/zig, which
+--- installs zig, and its project holds no bin/zig.pin, so `pinned_zig` would skip it on every leg and leave the
+--- contract without what it writes (the format decoder). Returns nil and an error message if the declarations cannot
+--- be read.
 function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
   local rows, trouble = build:rows(
     "SELECT DISTINCT i.path FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
@@ -91,11 +90,9 @@ function tree_build.unguarded_zig(build: Sqlite.Handle): {string}?, string
   return out, ""
 end
 
---- The test modules that run a program the portable launcher starts, or
---- open the store, or require a portable host, by the module's path:
---- the ones whose key holds the launcher, as the working database `build`
---- (`build.db`) holds their declarations. Every other worker runs
---- sealed ([`internal.build.test_key`]'s `seals`).
+--- Returns the test modules, keyed by module path, that run a program the portable launcher starts, open the store,
+--- or require a portable host, based on their declarations in the working database `build` (`build.db`). These are
+--- the modules whose key holds the launcher; every other worker runs sealed ([`internal.build.test_key`]'s `seals`).
 function tree_build.unsealed(build: Sqlite.Handle): {string:boolean}?, string
   local rows, trouble = build:rows(
     "SELECT DISTINCT i.path FROM test_inputs t JOIN inputs i ON i.source_hash = t.source_hash " ..
@@ -108,10 +105,9 @@ function tree_build.unsealed(build: Sqlite.Handle): {string:boolean}?, string
   return out, ""
 end
 
---- The sealed test modules that name the portable launcher's contract
---- -- `COSMIC_PORTABLE_*` or the `--artifact` argument -- though their
---- worker never sees it, each with the reason it is no reader of it.
---- Every other one is a finding of [`sealed_launch`].
+--- Sealed test modules that name the portable launcher's contract (`COSMIC_PORTABLE_*` or the `--artifact` argument)
+--- even though their worker never sees it, mapped to the reason each does not read the contract. Every other such
+--- module is a finding of [`sealed_launch`].
 local launcher_allowed: mut {string: string} = {}
 launcher_allowed["internal.build.caches_test"] = "names COSMIC_PORTABLE_CACHE as a key of the " ..
   "environment it hands a pure function of the cache variables"
@@ -135,24 +131,18 @@ launcher_allowed["cosmic.test_cosmic_test"] = "replaces Proc.relaunch with a mad
 launcher_allowed["internal.build.tree_checks.tree_checks_test"] = "plants the names in the fixture sources of the check's " ..
   "own test"
 
---- Each module of `db` that is a test of the tree, runs sealed (`unsealed`
---- does not hold it) and names the portable launcher's contract in code
---- -- `COSMIC_PORTABLE_*`, or the `"--artifact"` argument -- and no
---- reason in `excused` (by default the tree's own), then each module
---- `excused` names that does not.
+--- Returns findings for each test module of the tree in `db` that runs sealed (not in `unsealed`), names the portable
+--- launcher's contract in code (`COSMIC_PORTABLE_*` or the `"--artifact"` argument), and has no entry in `excused`
+--- (which defaults to the tree's own list). Then lists each module in `excused` that is not such a test: one that no
+--- longer names the contract, or that does not run sealed.
 ---
---- internal/ci/orchestration.tl's `suite_verdicts` lets the portable
---- suite stand on the native suite's verdicts, which is sound while the
---- key of a worker that can see the artifact holds the launcher
---- ([`internal.build.declared_key`]'s `launcher_identity`) and one that cannot
---- (a sealed worker) holds the core in its place. A test that reads
---- the launcher's contract must therefore be keyed by the launcher: it
---- declares `tool` or `store`, or `requires = { "portable" }`, else it
---- would pass under the native build and stand in the portable suite
---- without the artifact it is about (or, run only on the portable
---- build, skip in both). A call to Proc.relaunch is no finding: a
---- sealed worker's description is the sealed start's, the same
---- under either artifact.
+--- internal/ci/orchestration.tl's `suite_verdicts` lets the portable suite stand on the native suite's verdicts. This
+--- is sound while the key of a worker that can see the artifact holds the launcher ([`internal.build.declared_key`]'s
+--- `launcher_identity`) and the key of a sealed worker holds the core instead. A test that reads the launcher's
+--- contract must therefore be keyed by the launcher by declaring `tool`, `store`, or `requires = { "portable" }`.
+--- Otherwise it would pass under the native build and stand in the portable suite without the artifact it is about
+--- (or, run only on the portable build, skip in both). A call to Proc.relaunch is not a finding: a sealed worker's
+--- description is the sealed start's, the same under either artifact.
 function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
                                   excused?: {string: string}): {string}
   local rows, trouble = db:rows(
@@ -164,7 +154,7 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   for _, row in ipairs(rows) do
     local named = false
     local source = row:text(2)
-    -- The lines are read only of a source that holds either name.
+    -- Scan lines only when the source contains either name.
     local holds = source:find("COSMIC_PORTABLE_", 1, true) ~= nil or source:find('"--artifact', 1, true) ~= nil
     for line in String.lines(if holds then source else "" end) do
       if line:find("^%s*%-%-") == nil and
@@ -203,10 +193,8 @@ end
 
 local CAPABILITIES <const>: Shape.Typed<Capabilities> = Shape.record_of("Capabilities")
 
---- The requirements each CI leg promises, as internal/ci/capabilities.json
---- under `root` lists them. The file is JSON, read alone, so the check
---- needs no module of `internal/ci/`. Returns the names a leg promises, by the
---- leg's name.
+--- Returns the requirements each CI leg promises, keyed by leg name, as listed in internal/ci/capabilities.json under
+--- `root`. Reads the JSON file directly so the check needs no module from `internal/ci/`.
 function tree_build.legs(root: string): {string:{string}}?, string
   local path = root .. "/internal/ci/capabilities.json"
   local text, read_trouble = Fs.read(path)
@@ -216,7 +204,8 @@ function tree_build.legs(root: string): {string:{string}}?, string
   return capabilities.legs, ""
 end
 
---- The requirements of `declared` that no name of `all`, every name a leg promises, meets, one line each, by module.
+--- Returns one line per requirement in `declared` not met by any name in `all` (every name a leg promises), ordered
+--- by module.
 local function unpromised(declared: {string:{string}}, all: {string}): {string}
   local out: mut {string} = {}
   local modules: mut {string} = {}
@@ -226,13 +215,11 @@ local function unpromised(declared: {string:{string}}, all: {string}): {string}
   table.sort(modules)
   for _, module in ipairs(modules) do
     for _, name in ipairs(lookup_in(declared, module)) do
-      -- Every system `os:` takes has a leg, where it is present. No leg
-      -- promises one: the release cosmic some legs run refuses a name it
-      -- does not know in COSMIC_TEST_PROMISES.
-      -- Nor `portable`: the portable suite, which runs a portable
-      -- artifact on every leg, promises it beside the leg's names
-      -- (internal/ci/orchestration.tl's `portable_promise`). The tree's own tool is
-      -- one too, but no leg promises what its other suites run.
+      -- Every system `os:` takes has a leg where it is present. No leg promises an `os:` name: the release cosmic
+      -- that some legs run refuses any name it does not know in COSMIC_TEST_PROMISES. No leg promises `portable`
+      -- either: the portable suite runs a portable artifact on every leg and promises `portable` beside the leg's
+      -- names (internal/ci/orchestration.tl's `portable_promise`). The tree's own tool is a portable artifact too,
+      -- but no leg promises what its other suites run.
       local spec, _ = host_names.parse(name)
       local os_name = spec ~= nil and spec.base == "os"
       if not os_name and name ~= "portable" and not host_names.promised(all, name) then
@@ -245,15 +232,11 @@ local function unpromised(declared: {string:{string}}, all: {string}): {string}
   return out
 end
 
---- What the CI legs' promises ([`legs`]) and the tree's declared
---- requirements ([`requirements`]) say against each other, one line a
---- finding: a name a leg promises that the table of
---- [`internal.build.host_names`] refuses, and a module requiring a name no leg
---- promises, which would be n/a or skipped on every leg and run nowhere
---- in CI, with no held run to fail for it. An `os:` name is no finding,
---- nor `portable`, which the portable suite promises. `declared` is the
---- requirements each test module declares. Returns the findings, none when
---- every declared name is promised.
+--- Checks the CI legs' promises ([`legs`]) against the requirements each test module declares (`declared`, from
+--- [`requirements`]), returning one line per finding. Reports any name a leg promises that the table in
+--- [`internal.build.host_names`] refuses, and any module requiring a name no leg promises (which would be n/a or
+--- skipped on every leg and run nowhere in CI, with no held run to fail for it). An `os:` name is not a finding, nor
+--- is `portable`, which the portable suite promises. Returns an empty list when there are no findings.
 function tree_build.promises(declared: {string:{string}}, legs: {string:{string}}): {string}
   local out: mut {string} = {}
   local leg_names: mut {string} = {}
@@ -278,9 +261,9 @@ function tree_build.promises(declared: {string:{string}}, legs: {string:{string}
   return out
 end
 
---- Whether `text`, a Teal source, names `word` (letters, digits and "_") whole on a line, before any `--` on it. A
---- `--` inside a string hides what follows it, so a name there is missed, never wrongly found; the lines inside a
---- block comment (`--[[`) are read as code, and internal/ci/orchestration.tl has none.
+--- Returns true if the Teal source `text` contains `word` (letters, digits, and "_") as a whole word on any line
+--- before `--`. A `--` inside a string hides the rest of the line, so a name there is missed rather than wrongly
+--- found. Lines inside a block comment (`--[[`) are read as code; internal/ci/orchestration.tl has no block comments.
 local function named_in_code(text: string, word: string): boolean
   local pattern = "%f[%w_]" .. word .. "%f[^%w_]"
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
@@ -290,11 +273,12 @@ local function named_in_code(text: string, word: string): boolean
   return false
 end
 
---- What the requirements the CI driver's fixtures declare (`declared`, [`tree_build.fixture_requirements`]) say
---- against what runs them, one line a finding. An `env:` name is set by the driver, not promised by a leg: one that
---- internal/ci/orchestration.tl (`driver`, its text) names on no line of code is a finding, as the driver never sets it and
---- the fixture would be n/a on every leg. Every other name is held to the legs' promises as
---- [`tree_build.promises`] holds a test module's. Returns the findings, none when every name is set or promised.
+--- Checks the requirements declared by the CI driver's fixtures (`declared`, from
+--- [`tree_build.fixture_requirements`]) against what runs them, returning one line per finding. An `env:` name is set
+--- by the driver, not promised by a leg: an `env:` name that does not appear in code in internal/ci/orchestration.tl
+--- (`driver`) is a finding, because the driver never sets it and the fixture would be n/a on every leg. Every other
+--- name is checked against `legs` as [`tree_build.promises`] checks a test module's requirements. Returns an empty
+--- list when every name is set or promised.
 function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:{string}}, driver: string): {string}
   local out: mut {string} = {}
   local rest: mut {string:mut {string}} = {}
@@ -318,7 +302,7 @@ function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:
       end
     end
   end
-  -- A name a leg promises that the table refuses is told by [`tree_build.promises`], once, and meets nothing here.
+  -- A promised name that the table refuses is already reported once by [`tree_build.promises`] and is skipped here.
   local all: mut {string} = {}
   for _, names in pairs(legs) do
     for _, name in ipairs(names) do
@@ -332,28 +316,25 @@ function tree_build.fixture_promises(declared: {string:{string}}, legs: {string:
   return out
 end
 
---- Whether `path`, relative to the tree's root, is a source of the
---- public standard library: `cosmic/` (its internals are in `internal/cosmic/`). A
---- note [`internal.build.fix.near`] makes on one fails the whole tree's check: the
---- standard library as it stands earns no note against itself, so a
---- note on a file is about what that file adds.
+--- Returns true if `path` (relative to the tree root) is a source file of the public standard library under `cosmic/`
+--- (its internals live in `internal/cosmic/`). Any note [`internal.build.fix.near`] makes on a standard library file
+--- fails the whole tree's check: the standard library as it stands earns no note against itself, so a note on a file
+--- is about what that file adds.
 function tree_build.standard(path: string): boolean
   while path:sub(1, 2) == "./" do path = path:sub(3) end
   return path:sub(1, 7) == "cosmic/"
 end
 
---- Builds the tree at `root`, cosmic's own, into its projection,
---- `cosmic.db`, as `cosmic test` does before any test reads it, and
---- opens it. `cosmic fix` rebuilds the tool it runs as when that is
---- stale, but not the projection, which holds what the tool does not
---- carry (its tests and examples among it). A module the build refuses
---- is a failure: the checks would read a projection without it.
+--- Builds cosmic's own tree at `root` into its projection `cosmic.db` (as `cosmic test` does before any test reads
+--- it) and opens it. `cosmic fix` rebuilds the tool when the tool is stale, but not the projection, which holds what
+--- the tool does not carry (including its tests and examples). A module the build refuses is a failure, because the
+--- checks would otherwise read a projection without it.
 ---
 --- The tree is compiled with the checker, as `cosmic test` compiles it.
 ---
---- `read`, where given, is called with the working database once the tree is built and before another run may write it:
---- what a compile kept beside its module is read there, since a build by another run beside this one replaces the plan.
---- `refused_files`, where given, takes the files that the build refused.
+--- If `read` is given, it is called with the working database once the tree is built and before another run can write
+--- it. Read anything a compile kept beside its module there, because a build by another run replaces the plan. If
+--- `refused_files` is given, it receives the files that the build refused.
 function tree_build.projection(root: string, standing: tree_standing.Standing,
                                read?: function(db: work_schema.Database), refused_files?: mut {string}): Build?, string
   local handle, open_trouble = work.open(root, nil, "fix")
@@ -367,8 +348,8 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   end
   local tool = require("internal.build.code_identity").coded()
   local path = build_paths.resolve(root).projection
-  -- Nothing a build reads has moved since the last build that refused nothing: its projection is the one a build would
-  -- write again ([`internal.build.run_stamp`]).
+  -- Nothing a build reads has changed since the last build that refused nothing, so its projection matches what a new
+  -- build would write ([`internal.build.run_stamp`]).
   local stamp_key = run_stamp.key(handle.db, standing.own, tool, run_stamp.whole)
   if stamp_key ~= nil and run_stamp.holds(handle.dir, stamp_key, run_stamp.whole, path) then
     if read ~= nil then read(handle.db) end

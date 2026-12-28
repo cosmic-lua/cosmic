@@ -1,14 +1,14 @@
---- Checks a branch the way its pull request will be, and hands it to a train, in one command:
+--- Checks a branch as a pull request is checked, and hands it to a train in one command:
 ---
 ---     bin/cosmic cmd/ci/main.tl hand-over
 ---     bin/cosmic cmd/ci/main.tl hand-over --title "area: summary" --body FILE
 ---
---- Both merge `origin/main` into the branch, check the whole tree, run the
---- test modules the branch changed with `--check-types`, then the whole suite. Every one of them runs,
---- so one call says of each what failed, in at most 40 lines, and names the file that holds the rest.
---- With `--title` and `--body` a branch that passed is pushed and its pull request opened,
---- ready for a train ([`internal/ci/train.tl`] takes it once its `gate` is green) unless `--draft` is given, or the open one's text replaced.
---- The review comes between the two: run the first form before it.
+--- Both forms merge `origin/main` into the branch, check the whole tree, run the changed test modules with
+--- `--check-types`, and run the whole suite. Every check runs, so one call reports what failed in each check (in at
+--- most 40 lines) and names the file holding the rest. With `--title` and `--body`, a passing branch is pushed and
+--- its pull request is opened, or the open pull request's text is updated. Unless `--draft` is given, the pull
+--- request is ready for a train ([`internal/ci/train.tl`] takes it once its `gate` is green). Review comes between
+--- the two forms: run the first form before review.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.ci.descriptor")
@@ -21,7 +21,7 @@ local Shape = require("cosmic.shape")
 local Url = require("cosmic.url")
 
 local record HandOver
-  --- What a command came to: whether it exited 0, and what it wrote to standard output and to standard error.
+  --- Result of running a command: whether it exited 0, and its standard output and standard error.
   record Ran
     ok: boolean
     output: string
@@ -30,19 +30,19 @@ local record HandOver
   record Context
     --- Runs a command line in the checkout.
     run: function(argv: {string}): Ran
-    --- The API's client, asked for only where a pull request is to be opened.
+    --- Returns the API client; called only when a pull request is to be opened.
     client: function(): GithubApi.Client
     --- `owner/name`.
     repository: string
     --- Where each check's whole output is kept.
     logs: string
   end
-  --- A check: what its log is named after, and its command line.
+  --- A check step: its log name and command line.
   record Step
     name: string
     argv: {string}
   end
-  --- What is sent of one: `head`, `base` and `draft` only to open it.
+  --- Pull request fields sent to GitHub; `head`, `base` and `draft` are set only when opening a new pull request.
   record Fields
     title: string
     body: string
@@ -50,7 +50,7 @@ local record HandOver
     base?: string
     draft?: boolean
   end
-  --- The pull request to open: nil to check alone.
+  --- Pull request to open; pass nil to run checks only.
   record Request
     title: string
     body: string
@@ -58,7 +58,7 @@ local record HandOver
   end
 end
 
---- What is read of a pull request.
+--- Pull request fields read from GitHub.
 local record PullItem
   number: integer
   html_url: string
@@ -66,16 +66,17 @@ local record PullItem
 end
 local PULL <const> = Shape.record_of("PullItem")
 
---- Test modules changed past this many are left to the train, as a pull request's `check` job leaves them.
+--- Maximum number of changed test modules run locally; any beyond this are left to the train, matching a pull
+--- request's `check` job.
 local MOST <const> = 30
 
---- How long one command may run.
+--- Maximum time in minutes that one command may run.
 local LIMIT_MINUTES <const> = 60
 
---- The last lines said of a check that failed with no line [`Failures.pick`] knows.
+--- Number of trailing lines shown when a check fails with no line recognized by [`Failures.pick`].
 local TAIL <const> = 10
 
---- The last `count` lines of `text`.
+--- Returns the last `count` lines of `text`.
 local function last_lines(text: string, count: integer): {string}
   local lines: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -85,7 +86,8 @@ local function last_lines(text: string, count: integer): {string}
   return lines
 end
 
---- What git printed for `words`, less its last newline. Raises with what it said where it fails.
+--- Runs `git` with `words` and returns its standard output without the trailing newline. Raises with git's output if
+--- the command fails.
 local function git(c: HandOver.Context, words: {string}): string
   local ran = c.run({ "git", table.unpack(words) })
   if not ran.ok then
@@ -94,7 +96,8 @@ local function git(c: HandOver.Context, words: {string}): string
   return (ran.output:gsub("%s+$", ""))
 end
 
---- The branch to hand over, with main merged into it. Raises where the checkout holds what would not be pushed.
+--- Merges main into the branch to hand over and returns its name. Raises if the checkout holds anything that would
+--- not be pushed.
 local function merged_branch(c: HandOver.Context): string
   local branch = git(c, { "branch", "--show-current" })
   if branch == "" or branch == "main" then error("check out the change's own branch first", 0) end
@@ -112,13 +115,14 @@ local function merged_branch(c: HandOver.Context): string
   return branch
 end
 
---- The test modules the branch changed that `cosmic test` runs, and how many more there are past [`MOST`].
+--- Returns the changed test modules that `cosmic test` runs (up to [`MOST`]) and the count of any additional changed
+--- test modules beyond [`MOST`].
 local function changed_tests(c: HandOver.Context): {string}, integer
   local files: mut {string} = {}
   local left_out = 0
   local listed = git(c, { "-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=d", "FETCH_HEAD...HEAD" })
   for path in listed:gmatch("[^\n]+") do
-    -- A file under testdata/ is a test's input, and one of internal/ci/fixtures/ runs under the CI driver alone.
+    -- Files under testdata/ are test inputs, and files under internal/ci/fixtures/ run only under the CI driver.
     if path:find("_test%.tl$") ~= nil and path:find("^internal/ci/fixtures/") == nil and not ("/" .. path):find("/testdata/", 1, true) then
       if #files < MOST then files[#files + 1] = path else left_out = left_out + 1 end
     end
@@ -126,8 +130,8 @@ local function changed_tests(c: HandOver.Context): {string}, integer
   return files, left_out
 end
 
---- Runs every check; the lines that say what failed, none where all passed, and how many changed test modules
---- were not run with `--check-types`.
+--- Runs every check and returns the failure summary lines (empty if all checks pass) and the number of changed test
+--- modules not run with `--check-types`.
 local function check(c: HandOver.Context): {string}, integer
   local steps: mut {HandOver.Step} = { { name = "check", argv = { "bin/cosmic", "check", "." } } }
   local tests, left_out = changed_tests(c)
@@ -154,7 +158,8 @@ local function check(c: HandOver.Context): {string}, integer
   return said, left_out
 end
 
---- Opens the pull request of `branch`, or gives the open one `request`'s text; what to say of it.
+--- Opens a pull request for `branch` or updates the existing open pull request with `request`'s title and body, and
+--- returns a status message.
 local function open(c: HandOver.Context, client: GithubApi.Client, branch: string, request: HandOver.Request): string
   local pulls = "repos/" .. c.repository .. "/pulls"
   local owner = assert(c.repository:match("^[^/]+"))
@@ -176,9 +181,10 @@ local function open(c: HandOver.Context, client: GithubApi.Client, branch: strin
   return said
 end
 
---- Checks the branch and, given a `request`, hands it over; what to say of it. Raises with what failed.
+--- Checks the branch and, if `request` is given, pushes it and opens or updates its pull request. Returns a status
+--- message, or raises with the failure details.
 function HandOver.hand_over(c: HandOver.Context, request?: HandOver.Request): string
-  -- A missing token is said now, not once the checks have run.
+  -- Report a missing token now instead of after the checks run.
   local client = if request == nil then nil else c.client() end
   local branch = merged_branch(c)
   local tested = git(c, { "rev-parse", "HEAD" })
@@ -199,7 +205,7 @@ function HandOver.hand_over(c: HandOver.Context, request?: HandOver.Request): st
   return tostring(said) .. rest
 end
 
---- The options of `cosmic-ci hand-over`.
+--- Returns the command-line options for `cosmic-ci hand-over`.
 function HandOver.spec(): {string:Flags.Option}
   return {
     ["--title"] = { value = "title", about = "the pull request's title, `area: summary`; with --body, push and open it" },
@@ -223,8 +229,8 @@ local function run_here(argv: {string}): HandOver.Ran
   return { ok = result.ok, output = result.stdout or "", errors = (result.stderr or "") .. late }
 end
 
---- `cosmic-ci hand-over`: 0 once the branch passed and, where asked, is handed over; 1 where a check or
---- GitHub refused it; 2 for a line it cannot read. `context` stands in for the live one.
+--- Runs `cosmic-ci hand-over` and returns 0 if the branch passes (and is handed over when requested), 1 if a check or
+--- GitHub fails, or 2 for invalid options. `context` overrides the live context.
 function HandOver.command(got: Flags.Parsed, context?: HandOver.Context): integer
   local title, file = got.values["--title"], got.values["--body"]
   if #got.words > 0 or (title == nil) ~= (file == nil) or (title == nil and got.set["--draft"] == true) then

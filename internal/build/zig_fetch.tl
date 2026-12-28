@@ -1,39 +1,27 @@
---- Downloads, verifies and unpacks the pinned zig release into its
---- install directory: what [`internal/build/zig.tl`] runs when the install is not
---- there yet.
+--- Downloads, verifies and unpacks the pinned zig release into its install directory. [`internal/build/zig.tl`] runs
+--- this script when the install does not exist yet.
 ---
 ---     cosmic --standalone internal/build/zig_fetch.tl <cache> <install> <version> <host> <sha256>
 ---
---- Like internal/build/zig.tl it runs standalone, on the bootstrap binary's own
---- embedded standard library, so it requires `cosmic.*` modules only.
---- It is a file apart so that what fetches and unpacks -- cosmic.http,
---- cosmic.archive and what they load -- is no part of internal/build/zig.tl's
---- import closure, which internal.build.c, and every test that reaches it, holds.
---- internal/build/zig.tl starts it as it starts [`internal/build/patch.tl`], only on a
---- cache miss.
+--- Like internal/build/zig.tl, this script runs standalone on the bootstrap binary's own embedded standard library,
+--- so it requires only `cosmic.*` modules. It is a separate file so that cosmic.http, cosmic.archive, and their
+--- dependencies stay out of internal/build/zig.tl's import closure, which internal.build.c and every test reaching it
+--- depend on. internal/build/zig.tl starts it only on a cache miss, as it starts [`internal/build/patch.tl`].
 ---
---- The tarball `zig-<host>-<version>.tar.xz` is downloaded, checked by
---- [`Http.download`]'s `digests` option, from this project's copy of the
---- release and then
---- `https://ziglang.org/download/<version>/`, retried in rounds
---- ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a uniquely
---- named scratch wrapper under `cache`, is extracted with
---- [`cosmic.archive`], and is renamed to `install`, tolerating a
---- concurrent winner, whose copy is the same bytes. The scratch directory
---- is removed on every path out, and one a dead process left behind is
---- removed by the next install after locking its owner file.
+--- The tarball `zig-<host>-<version>.tar.xz` is downloaded from this project's copy of the release and then
+--- `https://ziglang.org/download/<version>/`, retried in rounds ([`ZigFetch.sources`], [`ZigFetch.fetch`]), and
+--- verified with [`Http.download`]'s `digests` option. It downloads into a uniquely named scratch wrapper under
+--- `cache`, extracts with [`cosmic.archive`], and renames to `install`. A concurrent install that wins the rename is
+--- tolerated because both have the same bytes. The scratch directory is removed on every exit path, and the next
+--- install removes any scratch directory left by a dead process after locking its owner file.
 ---
---- Where COSMIC_CACHE_SEED is an absolute path, it names another cosmic
---- cache directory, read alone, whose install of the same name (`zig/<name>`
---- there) is copied instead, with no download ([`ZigFetch.seeded`]): `cosmic
---- agent` names the person's own cache so, whose commands have a home, and so
---- a cache, of their own ([`cosmic.agent.policy`]).
+--- If COSMIC_CACHE_SEED is an absolute path, it names a read-only cosmic cache directory whose matching install
+--- (`zig/<name>`) is copied instead of downloading ([`ZigFetch.seeded`]). `cosmic agent` sets it to the user's cache,
+--- because agent commands have their own home and cache ([`cosmic.agent.policy`]).
 ---
---- It exits 0 once `<install>/zig` is in place. Otherwise it writes why
---- on stdout, for internal/build/zig.tl to report as its own trouble, and exits 1
---- (2 for words it cannot read). Each download it starts, and how it
---- ended, is a line on stderr, as is the unpacking: a slow link holds a
---- first build for minutes.
+--- Exits 0 once `<install>/zig` is in place. Otherwise writes the error to stdout for internal/build/zig.tl to report
+--- and exits 1, or 2 for invalid arguments. Logs each download start, download outcome, and unpacking step to stderr,
+--- because a slow link can hold a first build for minutes.
 
 local Archive = require("cosmic.archive")
 local Clock = require("cosmic.clock")
@@ -48,15 +36,12 @@ local sys = require("cosmic.sys")
 local SECOND <const> = Clock.seconds(1)
 
 local record ZigFetch
-  --- What [`ZigFetch.fetch`] downloads with, pauses with (for
-  --- nanoseconds), reads the time from (in nanoseconds) and tells of
-  --- each attempt by: [`Http.download`], [`sys.nanosleep`],
-  --- [`Clock.monotonic_ns`] and a line on stderr unless a test says
-  --- otherwise.
+  --- Operations used by [`ZigFetch.fetch`] to download, pause (in nanoseconds), read the clock (in nanoseconds), and
+  --- log each attempt. Defaults to [`Http.download`], [`sys.nanosleep`], [`Clock.monotonic_ns`], and writing a line
+  --- to stderr unless a test overrides them.
   record Fetcher
-    --- nil once the file came, else why not: one result, so the pinned
-    --- release's [`Http.download`] (which fails with `false`) and this
-    --- tree's (which fails with nil) both fit it.
+    --- Returns nil on success, or a failure on error. Uses a single return value so both the pinned release's
+    --- [`Http.download`] (which fails with `false`) and this tree's (which fails with nil) fit this signature.
     download: function(url: string, path: string, opts: Http.DownloadOptions): Failure?
     sleep: function(ns: integer)
     now: function(): integer
@@ -64,37 +49,31 @@ local record ZigFetch
   end
 end
 
---- Where this project keeps its copies of zig's release tarballs: the
---- GitHub release `zig-<version>`, which zig-copy.yml
---- makes once bin/zig.pin on main names the version (internal/ci/zig_copy.tl). It
---- is asked first: a host that reached GitHub for the bootstrap release
---- reaches it too, and ziglang.org may serve a few hundred KB/s. A
---- version with no copy yet costs an attempt a round, so until the copy
---- is made, a change of the pin is fetched from ziglang.org alone.
+--- Base URL for this project's copies of zig's release tarballs: the GitHub release `zig-<version>`, which
+--- zig-copy.yml creates once bin/zig.pin on main names the version (internal/ci/zig_copy.tl). This mirror is tried
+--- first because a host that reached GitHub for the bootstrap release can reach it too, whereas ziglang.org may serve
+--- only a few hundred KB/s. A version with no copy yet costs one attempt per round, so until the copy exists, a pin
+--- update is fetched from ziglang.org alone.
 local COPIES <const> = "https://github.com/cosmic-lua/cosmic/releases/download/zig-"
 
---- How many times over the sources an install goes before it gives up.
+--- Number of rounds to try the sources before giving up.
 local ROUNDS <const> = 3
 --- The pause before round `n` is `(n - 1)` times this.
 local BACKOFF_NS <const> = 2 * SECOND
 
---- What bounds the attempts. A mirror is every source but the last: this
---- project's copy. The limits are there to stop a slow mirror, not a slow
---- link, which slows every source alike:
+--- Timeouts and speed limits for download attempts. A mirror is every source except the last: here, this project's
+--- copy. The last source, ziglang.org, is the fallback. The limits stop a slow mirror, not a slow link, which slows
+--- every source alike:
 ---
---- - A mirror attempt gives up on no connection in 10 s, under 64 KiB/s
----   for 20 s straight, or no whole tarball in 3 minutes (a ~55 MB one
----   needs about 300 KiB/s on average), so a trickling mirror costs at
----   most 3 minutes. Mirror attempts and the pauses between rounds share
----   a 12-minute budget: none starts once it is spent, and each one's
----   limits are cut to what is left of it, so the mirrors together cost
----   at most about 12 minutes.
---- - The fallback, ziglang.org, keeps the 10 s connect limit and a
----   stall guard, under 1 KiB/s for 60 s, which catches a dead stream
----   and nothing slower, and no ceiling; the budget does not cut it, so
----   a slow link still installs. It is tried once a round, and once more, last, when the
----   budget runs out partway through the mirrors -- at most `ROUNDS`
----   times in all.
+--- - A mirror attempt gives up if there is no connection in 10 s, transfer stays under 64 KiB/s for 20 s straight, or
+---   the whole tarball does not finish in 3 minutes (a ~55 MB tarball needs about 300 KiB/s on average), so a
+---   trickling mirror costs at most 3 minutes. Mirror attempts and pauses between rounds share a 12-minute budget: no
+---   mirror attempt starts once the budget is spent, and each attempt's limits are capped to the remaining budget, so
+---   mirrors together cost at most about 12 minutes.
+--- - The fallback, ziglang.org, keeps the 10 s connect limit and a stall guard (under 1 KiB/s for 60 s, which catches
+---   a dead stream and nothing slower), with no total time ceiling. The budget does not cap it, so a slow link still
+---   installs. It is tried once per round, and once more at the end if the budget runs out partway through the
+---   mirrors, at most `ROUNDS` times in total.
 local CONNECT_TIMEOUT_NS <const> = 10 * SECOND
 local MIRROR_LOW_SPEED_BYTES <const> = 64 * 1024
 local MIRROR_LOW_SPEED_NS <const> = 20 * SECOND
@@ -103,13 +82,13 @@ local FALLBACK_LOW_SPEED_BYTES <const> = 1024
 local FALLBACK_LOW_SPEED_NS <const> = 60 * SECOND
 local BUDGET_NS <const> = 12 * 60 * SECOND
 
---- The URLs to fetch `name`, zig `version`'s release tarball, from, in
---- the order to try them: this project's copy, then ziglang.org.
+--- Returns the URLs for `name`, the release tarball for zig `version`, in the order to try them: this project's copy,
+--- then ziglang.org.
 function ZigFetch.sources(version: string, name: string): {string}
   return { COPIES .. version .. "/" .. name, "https://ziglang.org/download/" .. version .. "/" .. name }
 end
 
---- How many downloads [`ZigFetch.fetch`] has tried.
+--- The number of downloads [`ZigFetch.fetch`] has tried.
 local record Tally
   mut attempts: integer
 end
@@ -122,41 +101,33 @@ local function say_on_stderr(line: string)
   Log.new("bin/zig"):complain(line)
 end
 
---- The options of one download, held to native nanosecond limits (no
---- rounding changes the budget) and, when given, to `sha256`.
+--- Returns download options with native nanosecond limits (no rounding changes the budget) and `sha256` if given.
 function ZigFetch.limits(connect_ns: integer, low_speed_bytes: integer, low_speed_ns: integer,
                          timeout_ns: integer, sha256?: string): Http.DownloadOptions
-  -- The download is held to its sha256 whoever serves it, so it trusts
-  -- every root Mozilla does rather than the minimal set a request trusts by
-  -- default, and takes a classical key exchange too: ziglang.org may offer
-  -- no hybrid ML-KEM one.
+  -- The download is verified against its sha256 whoever serves it, so it trusts Mozilla's full root set instead of
+  -- the minimal default set. It also allows classical key exchange: ziglang.org may not offer hybrid ML-KEM.
   return { connect_timeout_ns = connect_ns, low_speed_bytes = low_speed_bytes,
     low_speed_ns = low_speed_ns, timeout_ns = timeout_ns, roots = "mozilla", classical = true,
     digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
 end
 
---- [`Http.download`] as a [`ZigFetch.Fetcher`] downloads, read at each call (a test may replace it).
+--- Wraps [`Http.download`] to match [`ZigFetch.Fetcher`], looking it up on each call (a test may replace it).
 local function http_download(url: string, path: string, opts: Http.DownloadOptions): Failure?
   local done, why = Http.download(url, path, opts)
   if done == true then return nil end
   return why
 end
 
---- Downloads the file whose sha256 is `sha256` to `path` from the first
---- of `urls` that serves it, going over them up to `ROUNDS` times with a
---- growing pause between rounds. Every url but the last is held to the mirror limits and the budget; the
---- last is the fallback (ziglang.org), held only to a stall guard (see the limits above
---- `CONNECT_TIMEOUT_NS`). Once the budget is spent the mirrors are
---- skipped and the fallback is tried one last time.
+--- Downloads the file matching `sha256` to `path` from the first URL in `urls` that serves it. It tries `urls` up to
+--- `ROUNDS` times with a growing pause between rounds. Every URL except the last is held to the mirror limits and the
+--- budget. The last URL is the fallback (ziglang.org), held only to a stall guard (see the limits above
+--- `CONNECT_TIMEOUT_NS`). Once the budget is spent, the mirrors are skipped and the fallback is tried one last time.
 ---
---- Each attempt starts from no file at `path` ([`Http.download`] writes a
---- fresh temporary file and renames it into place only once the digest
---- matches). A mirror that served the wrong bytes is not asked again;
---- one that failed any other way is, in the next round. The fallback is
---- never barred: a transfer cut short without an error reads as a
---- mismatch too, and giving up the one source every list ends with on
---- that would make it fatal. When every attempt fails, the message names
---- each source, its last trouble and how long that attempt ran.
+--- Each attempt starts with no file at `path` ([`Http.download`] writes a fresh temporary file and renames it into
+--- place only once the digest matches). A mirror that served the wrong bytes is not tried again. A mirror that failed
+--- any other way is retried in the next round. The fallback is never barred: a transfer cut short without an error
+--- also reads as a mismatch, and barring the final source in every list would make that fatal. When every attempt
+--- fails, the returned message lists each source, its last error and how long that attempt ran.
 function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
                         via?: ZigFetch.Fetcher): boolean, string
   local fetcher: ZigFetch.Fetcher = { download = http_download, sleep = real_sleep, now = Clock.monotonic_ns }
@@ -168,7 +139,7 @@ function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
   local tally: Tally = { attempts = 0 }
   local out_of_time = false
 
-  --- nil once `url` is downloaded, else why not.
+  --- Downloads `url` and returns nil on success, or the failure.
   local function attempt(url: string, opts: Http.DownloadOptions): Failure?
     tally.attempts = tally.attempts + 1
     local _, _ = Fs.remove(path)
@@ -232,8 +203,7 @@ function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
   return false, why .. " (attempts: " .. tostring(tally.attempts) .. "):" .. table.concat(lines)
 end
 
---- Downloads, verifies and extracts zig `version`'s release for `host`,
---- whose tarball's sha256 is `sha256`, into `work`, returning the
+--- Downloads, verifies against `sha256` and extracts the zig `version` release for `host` into `work`. Returns the
 --- extracted directory.
 local function unpack(work: string, version: string, host: string,
                       sha256: string): string?, string
@@ -264,13 +234,11 @@ local function unpack(work: string, version: string, host: string,
   return extracted, ""
 end
 
---- Copies the install named `name` of the cosmic cache directory `seed` into
---- `work`, returning the copy; nil where it has none, or one that cannot be
---- copied whole, which it says on standard error. The install is trusted as
---- the cache of whoever names the seed is: it is not checked against the pin
---- again. The patched libraries beside it (`lib-<key>`) are left, since zig.tl
---- writes the one the tree asks for, and so are the names that start with a
---- dot, the scratch and stamps of runs that may be going there.
+--- Copies the install named `name` from the cosmic cache directory `seed` into `work` and returns the copy's path.
+--- Returns nil if `seed` has no such install, or if the install cannot be copied whole (reporting the failure on
+--- standard error). The install is trusted along with `seed`'s cache and is not checked against the pin again.
+--- Patched libraries beside it (`lib-<key>`) are skipped because zig.tl writes the library the tree asks for. Names
+--- starting with a dot (scratch files and stamps from runs that may be active there) are also skipped.
 function ZigFetch.seeded(work: string, seed: string, name: string): string?
   local from = seed .. "/zig/" .. name
   local zig, _ = Fs.status(from .. "/zig")
@@ -292,11 +260,9 @@ function ZigFetch.seeded(work: string, seed: string, name: string): string?
   return to
 end
 
---- Fetches zig `version`'s release for `host` into `install`, a
---- directory under `cache`, returning `install/zig`; where `seed` holds
---- the install, it is copied instead ([`ZigFetch.seeded`]). `sha256` is the
---- host's tarball's, from [`bin/zig.pin`]; nil when the pin names none,
---- which fails with no download.
+--- Fetches the zig `version` release for `host` into `install` (a directory under `cache`) and returns `install/zig`.
+--- If `seed` holds the install, it is copied instead ([`ZigFetch.seeded`]). `sha256` is the digest of the host's
+--- tarball from [`bin/zig.pin`], or nil if the pin does not list one (which fails without downloading).
 function ZigFetch.install(cache: string, install: string, version: string, host: string,
                           sha256: string?, seed?: string): string?, string
   local zig = install .. "/zig"
@@ -336,8 +302,8 @@ function ZigFetch.install(cache: string, install: string, version: string, host:
   return zig, ""
 end
 
---- The whole entry point, over `argv` as the entry-point contract
---- hands it: the words internal/build/zig.tl starts it with (see above).
+--- Runs the entry point over `argv` as the entry-point contract passes it: the arguments internal/build/zig.tl starts
+--- it with (see above).
 function ZigFetch.main(argv: {string}): integer
   local cache, install, version, host = argv[1], argv[2], argv[3], argv[4]
   if cache == nil or install == nil or version == nil or host == nil then

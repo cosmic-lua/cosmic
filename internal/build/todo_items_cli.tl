@@ -12,14 +12,15 @@ local Code = require("internal.build.todo_code")
 local Todos = require("internal.build.todo_items")
 local TerminalText = require("cosmic.terminal_text")
 
---- Says `line` on stdout, with what a terminal would act on in it escaped: it quotes a TODO of the tree or an item.
+--- Writes `line` to stdout with characters a terminal would act on escaped, because it quotes a TODO from the tree or
+--- an item.
 local function say(line: string)
   logger.log:say(TerminalText.lines(line))
 end
 
 local raw <const> = Log.new("todos")
 
---- The complaints of `cosmic todos`, escaped as [`say`]'s lines are.
+--- Logger for `cosmic todos` whose `complain` escapes lines the same way [`say`] does.
 local log: Log.Logger = {
   name = raw.name,
   say = raw.say,
@@ -28,16 +29,16 @@ local log: Log.Logger = {
   end,
 }
 
---- How the command reads the tree's TODOs: its rows, or nil and why.
+--- Reads the tree's TODOs. Returns the rows, or nil and an error message if reading fails.
 local type Reader = function(): ({Code.Row}) | (nil, string)
 
---- Set by the entry point for the run; nil where no tree is at hand.
+--- Set by the entry point for the run; nil if no tree is available.
 local held: mut {string: Reader} = {}
 
---- The root of the tree the run is in, under "root"; none where no tree is at hand.
+--- Root of the current tree under "root"; absent if no tree is available.
 local tree: mut {string: string} = {}
 
---- The tree's TODO rows, or nil after saying why.
+--- Returns the tree's TODO rows. Logs the error and returns nil on failure.
 local function code_rows(): {Code.Row}?
   local reader = held["read"]
   if reader == nil then
@@ -52,7 +53,7 @@ local function code_rows(): {Code.Row}?
   return rows
 end
 
---- The title of the item that tracks each code TODO, by key.
+--- Returns a table mapping each code TODO key to the title of the item that tracks it, or nil and a failure.
 local function logged_by_key(db: Sqlite.Handle): ({string: string}) | (nil, Failure)
   local out: mut {string: string} = {}
   local rows, why = db:rows("SELECT code_ref, title FROM todo_state WHERE code_ref IS NOT NULL AND code_ref != '' " ..
@@ -125,20 +126,20 @@ local function on_title(got: Flags.Parsed, name: string, did: string, act: funct
   return 0
 end
 
---- One item a run changes: its title, where the row that names it is (`line 3: `, or ""), why the change is refused
---- (nil when it is not), and the change, which returns how many items it changed.
+--- One item a run changes. Holds its `title`, the location of the row that names it (`line 3: `, or ""), a `refusal`
+--- check returning a reason or nil, and `act`, which returns how many items it changed.
 local record Work
   title: string
   at: string
   refusal: function(Todos.Todo): string?
-  --- What is said when the change finds nothing to change.
+  --- Message printed when the change finds nothing to change.
   none: string
   act: function(Sqlite.Handle): (integer) | (nil, Failure)
 end
 
---- Does each of `work`, `did` naming the change. Every item is checked before any is changed: one that is missing or
---- refused stops the run. One whose change then fails does
---- not stop the rest. Prints each title, or with `counted` only how many were done.
+--- Runs each item in `work`, with `did` naming the change. Checks every item before changing any: a missing or
+--- refused item stops the run. An item whose change fails does not stop the rest. Prints each title, or only the
+--- count if `counted` is true.
 local function do_all(got: Flags.Parsed, work: {Work}, did: string, counted: boolean): integer
   local db = open(got)
   if db == nil then return Flags.UNDONE end
@@ -193,8 +194,8 @@ local record Line
   fields: {string: string}
 end
 
---- The rows of the `--from` file `file` (`-` for standard input), JSON lines that each hold a `title` and some of
---- `names`, blank lines left out; or nil and the exit, after saying every line that is no row.
+--- Reads JSON lines from the `--from` file `file` (`-` for standard input), skipping blank lines. Each line holds a
+--- `title` and some of `names`. Returns the lines, or nil and an exit code after logging every invalid line.
 local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer)
   local text, why = Fs.read(if file == "-" then "/dev/stdin" else file end)
   if text == nil then
@@ -242,7 +243,8 @@ local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer
   return out
 end
 
---- The triage that `fields` asks for, or nil and why it is none: an empty one, or an impact that is no whole number.
+--- Returns the triage change requested by `fields`. Returns nil and an error message if `fields` sets nothing or
+--- `impact` is not a whole number.
 local function change_of(fields: {string: string}): (Todos.Change) | (nil, string)
   local sets = false
   for name in pairs(fields) do
@@ -392,13 +394,12 @@ rewrite it, and deleting it costs only speed.]],
   },
 }
 
---- What a triage sets, as a `--from` line names it; the option is the same with a `-`.
+--- Fields a triage can set, as named in a `--from` line; the CLI options use `-` instead of `_`.
 local TRIAGED: {string} = { "group", "impact", "effort", "note", "part_of", "blocked_by" }
 
 local KINDS = { "idea", "friction", "flake" }
 
---- Says what drifted between the items and the tree; returns the exit code:
---- 0 when nothing did, else [`Flags.FAILED`].
+--- Reports drift between the items and the tree. Returns 0 if there is no drift, or [`Flags.FAILED`] otherwise.
 local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relink: boolean): integer
   local items, why = Todos.list(db, "all", "all", nil)
   if items == nil then
@@ -407,7 +408,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
   end
   local drift = 0
   local tracked: mut {string: boolean} = {}
-  -- Every key an item holds: a TODO another item holds is not the one this item means.
+  -- Every key already claimed by an item, so a TODO claimed by another item is not matched.
   local claimed: mut {string: boolean} = {}
   for _, todo in ipairs(items) do
     local ref = todo.code_ref
@@ -424,7 +425,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
         at = { state = "gone", row = nil }
         at_row = nil
       end
-      -- A repeated TODO whose twins went keeps its item: it is the one the item means.
+      -- A repeated TODO whose duplicates are gone keeps its item: it is the TODO the item tracks.
       tracked[if at.state == "present" and at_row ~= nil then at_row.key else key end] = true
       local followed = at.state == "moved" or at.state == "changed"
       if live and followed and relink and at_row ~= nil and tracked[at_row.key] ~= true and
@@ -434,7 +435,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
           log:complain(tostring(moved_why))
           return Flags.UNDONE
         end
-        -- 0: another run closed the item or gave it another TODO, so none holds this one.
+        -- When moved is 0, another run closed the item or assigned it another TODO, so no item claims this TODO.
         if moved > 0 then
           tracked[at_row.key] = true
           claimed[at_row.key] = true
@@ -466,8 +467,8 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
   return 0
 end
 
---- Runs one command line of these commands, as the entry point does (`line`, set once they are made): what a
---- `promote --file` row asks for.
+--- Holds `line` once the commands are built, to run a command line as the entry point does for a `promote --file`
+--- row.
 local again: mut {string: function(argv: {string}): integer} = {}
 
 local function run_line(argv: {string}): integer
@@ -476,7 +477,7 @@ local function run_line(argv: {string}): integer
   return run(argv)
 end
 
---- One row of a `promote --file` file: a TODO's key, the item's title, and how to triage it, or the item to merge it
+--- One row of a `promote --file` file: a TODO's key, the item's title, and either triage fields or the item to merge
 --- into.
 local record Row
   key: string
@@ -488,7 +489,7 @@ local record Row
   into: string
 end
 
---- Whether `name` is one of the areas.
+--- Returns true if `name` is one of the areas.
 local function an_area(name: string): boolean
   for _, each in ipairs(Todos.AREAS) do
     if each.name == name then return true end
@@ -496,9 +497,9 @@ local function an_area(name: string): boolean
   return false
 end
 
---- What is wrong with a row, or "": a title that starts with no area, a triage of only some of group, impact and
---- effort, an impact or effort out of range, a cluster without a triage, or a merge that also triages or merges into
---- itself.
+--- Returns a description of what is wrong with `row`, or "" if it is valid. Rejects a title that does not start with
+--- an area, a triage with only some of group, impact and effort, or an impact or effort out of range. Also rejects a
+--- cluster without a triage, and a merge that also triages or merges into itself.
 local function row_problem(row: Row): string
   local area = row.title:match("^([^-]+)%-") or ""
   if not an_area(area) then
@@ -530,10 +531,10 @@ local function row_problem(row: Row): string
   return ""
 end
 
---- The rows of a `promote --file` file's text, one a line of tab-separated fields (key, title, group, impact,
---- effort, cluster, into; the last five may be empty), blank lines, `#` lines and a first line starting `key` left
---- out, each checked ([`row_problem`]) and each `into` an item already logged (`exists`) or an earlier row's title;
---- or nil and the first line that is no row.
+--- Parses the tab-separated rows of a `promote --file` file's `text`. Each row has fields key, title, group, impact,
+--- effort, cluster and into (the last five may be empty). Skips blank lines, `#` lines, and a first line starting
+--- with `key`. Validates each row with [`row_problem`] and checks that each `into` names an item already logged
+--- (`exists`) or an earlier row's title. Returns the rows, or nil and an error for the first invalid line.
 local function rows_of(text: string, exists: function(string): boolean): {Row}?, string
   local out: mut {Row} = {}
   local titles: mut {string: boolean} = {}
@@ -568,9 +569,10 @@ local function rows_of(text: string, exists: function(string): boolean): {Row}?,
   return out, ""
 end
 
---- Promotes, then triages or merges, each row of `text` into the overlay of `got`, going on past a row that fails:
---- 0 when every row did, else the first failing row's exit. A row whose title already tracks its TODO (a run that
---- stopped after the promote) goes on to its triage, or to its merge unless that is done. The tree is read once for every row.
+--- Promotes, then triages or merges, each row of `text` into the overlay of `got`, continuing past failing rows.
+--- Returns 0 if every row succeeds, or the first failing row's exit code otherwise. If a row's title already tracks
+--- its TODO (from a run that stopped after promoting), it proceeds to its triage, or to its merge unless that merge
+--- is already done. The tree is read once for every row.
 local function promote_rows(got: Flags.Parsed, text: string): integer
   local overlay = dir_of(got)
   local db = open(got)
@@ -587,7 +589,7 @@ local function promote_rows(got: Flags.Parsed, text: string): integer
     return Flags.UNDONE
   end
   local titled: mut {string: boolean} = {}
-  -- The key each item tracks, and whether it was dropped (merged), by title: what an earlier run did.
+  -- Maps each title to the key it tracks and whether an earlier run dropped (merged) it.
   local tracks: mut {string: string} = {}
   local dropped: mut {string: boolean} = {}
   for _, item in ipairs(items) do
@@ -653,7 +655,7 @@ local function promote_rows(got: Flags.Parsed, text: string): integer
 end
 
 local commands: {string:Flags.Command} = {
-  -- `cosmic todos` runs it itself (cmd/cosmic/todos.tl) and hands no `list` here.
+  -- `cosmic todos` runs `list` itself (cmd/cosmic/todos.tl) and does not pass it here.
   list = {
     about = "list the tree's TODOs, then the overlay's items (what `cosmic todos` alone prints)",
     usage = "[options] [path | words...]",
@@ -802,7 +804,7 @@ local commands: {string:Flags.Command} = {
             gone[todo.title] = missing
           end
         end
-        -- The items asked for may all name files that are gone: every item tells whether this is their tree.
+        -- The requested items may all name deleted files, so check every item to tell whether this is their tree.
         for _, item in ipairs(every) do
           if looked.found == true then break end
           local _, look_why = Checks.gone(looked, item.check_how)
@@ -1118,7 +1120,7 @@ local commands: {string:Flags.Command} = {
         end
         lines = given
       end
-      -- With nothing else to set, an item that names no blocker is said to name none.
+      -- When nothing else is set, an item with no blocker reports that it has no blocker.
       local only_unblock = unblock and next(fields) == nil
       local work: mut {Work} = {}
       for _, line in ipairs(lines) do
@@ -1565,9 +1567,8 @@ end
 
 TodoItems.commands = commands
 
---- Runs `cosmic todos <command>`; `argv` starts at the command. `reader`
---- is how to read the tree's TODOs; nil where there is no tree. `root` is
---- the tree's root; nil where there is no tree.
+--- Runs `cosmic todos <command>`, with `argv` starting at the command. `reader` reads the tree's TODOs, or is nil if
+--- there is no tree. `root` is the tree's root, or nil if there is no tree.
 function TodoItems.run(argv: {string}, reader?: Reader, root?: string): integer
   tree["root"] = nil
   if root ~= nil then tree["root"] = root end

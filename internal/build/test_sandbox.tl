@@ -1,81 +1,58 @@
---- A test worker run sandboxed: `cosmic test` starts each worker under a
---- [`cosmic.sandbox`] policy ([`internal.build.test_policy`]) made of the paths this
---- module plans, held to its test's effective inputs
---- ([`internal.build.test_inputs`]) and what the runtime needs to run it at all,
---- with every process it starts, wherever this host can sandbox one
---- ([`internal.build.test_sandbox_probe`]). `COSMIC_TEST_SANDBOX` chooses (`mode`): unset,
---- each worker is sandboxed where one can be and runs unsandboxed where
---- none can (macOS, a host that refuses user namespaces or Landlock, a
---- root that cannot map the user a policy runs as); "1" requires it, and
---- the run fails where none can be; "0" turns it off.
+--- Sandboxed test workers. When the host supports sandboxing ([`internal.build.test_sandbox_probe`]), `cosmic test`
+--- starts each worker under a [`cosmic.sandbox`] policy ([`internal.build.test_policy`]) built from the paths this
+--- module plans. The policy restricts the worker and every process it starts to the test's effective inputs
+--- ([`internal.build.test_inputs`]) plus what the runtime needs to run.
+---
+--- `COSMIC_TEST_SANDBOX` selects the mode (`mode`):
+---
+--- - unset: sandboxes each worker when the host supports it, and runs unsandboxed otherwise (on macOS, on a host that
+---   refuses user namespaces or Landlock, or as root when it cannot map the user a policy runs as).
+--- - "1": requires sandboxing, and fails the run if the host cannot sandbox.
+--- - "0": disables sandboxing.
 ---
 --- What a sandboxed worker has ([`test_sandbox.plan`]):
 ---
---- - the tree at [`test_sandbox.tree`], /tree, wherever the host keeps
----   it, and its working directory there. Each read-only, it holds only
----   its module's import closure as source files, the fuzz corpora for a
----   module that uses [`cosmic.fuzz`], and what the module declares it
----   `reads`;
---- - the tree's build directory at [`test_sandbox.output`], wherever the
----   host keeps it, read-only, holding only the store at its `cosmic.db`
----   (the store of its module's import closure,
----   [`internal.build.closure_store`]'s `write`, or the whole projection for a
----   module that declares `store`), and its `bin` for one that declares
----   `tool`, each `o/...` as a module declares it, but none that holds
----   the projection (o whole, or a link to it) unless it declares `store`,
----   which the plan refuses; a worker held from
----   running the program whose module does not declare `store` has its
----   closure's store at [`test_sandbox.held_store`] instead;
---- - its scratch directory at [`test_sandbox.scratch`], beneath /tmp at
----   a name padded to `scratch_length`, writable: the test's own
----   directory (`tmp` there, a link to `real` beside it), where
----   the processes it starts write their coverage (`children` there), and
----   its TMPDIR. Where the module
----   declares nothing that binds a directory of the host -- no `system`,
----   `tool`, host cache or `noexec`, and no directory among its
----   `reads` and `host` -- that directory is not the host's: the worker
----   makes it in the sandbox's own /tmp at the same name ([`Plan`]'s
----   `own_scratch`), so its root shows files alone, which holds a unix
----   socket it makes below Landlock ABI 9, and, for a module that declares
----   `nests` (whose worker has no Landlock ruleset), at any ABI;
---- - the files above the project the module declares (`/parent/` grants,
----   [`cosmic.test`]'s `parent`), each read-only at its relative path
----   beneath /tree-up;
---- - the host caches the module declares ([`internal.build.caches`]), writable,
----   each at its own name, made first where missing, and the variables
----   that locate them -- but for the cores a portable cosmic extracts,
----   where the program's own core is: for the `bootstrap` cache, the
----   worker has cores of its own in its scratch directory
----   (`cache_writes`);
---- - /proc and the devices every program takes for granted, the
----   program's core and the stamp that says the core was verified, and
----   the program itself only for a module that declares `tool`
----   ([`confine.worker_unveil`]), the system's own paths (/usr, /bin,
----   /lib, /etc and the like) only where the module declares `system`,
----   and the `host` paths the module declares, each at its own name --
----   refused where that is the tree's, the scratch directory's, or above
----   either ([`test_inputs.resolve`]);
---- - no network but a loopback of its own, which carries the loopback
----   addresses a module may declare ([`cosmic.test`]'s `network`), as the
----   host's would;
---- - the pinned environment and the variables it declares (`environment`),
----   those that name the host or how the run was started (PATH, which
----   only a module that declares it has,
----   COSMIC_AUTO_BOOT, COSMIC_TEST_SANDBOX and, for a module that
----   declares no host cache, HOME and XDG_CACHE_HOME) at one value on
----   every host.
+--- - The tree at [`test_sandbox.tree`], /tree, regardless of where the host keeps it, with the worker's working
+---   directory there. It is read-only and holds only the module's import closure as source files, the fuzz corpora if
+---   the module uses [`cosmic.fuzz`], and what the module declares in `reads`.
+--- - The tree's build directory at [`test_sandbox.output`], regardless of where the host keeps it, read-only. It
+---   holds only `cosmic.db` (the module's import closure store from [`internal.build.closure_store`]'s `write`, or
+---   the whole projection if the module declares `store`), `bin` if the module declares `tool`, and each `o/...` path
+---   the module declares. The plan refuses any `o/...` declaration that holds the projection (o whole, or a link to
+---   it) unless the module declares `store`. A worker prevented from running the program whose module does not
+---   declare `store` has its closure store at [`test_sandbox.held_store`] instead.
+--- - Its writable scratch directory at [`test_sandbox.scratch`], beneath /tmp at a name padded to `scratch_length`.
+---   It holds the test's own directory (`tmp`, a link to `real` beside it), `children` where child processes write
+---   their coverage, and TMPDIR. If the module declares nothing that binds a host directory (no `system`, `tool`,
+---   host cache or `noexec`, and no directory in `reads` or `host`), the worker creates this directory in the
+---   sandbox's own /tmp at the same name instead of using the host's ([`Plan`]'s `own_scratch`). Its root then shows
+---   only files, and such a root confines a unix socket the worker creates: below Landlock ABI 9, and, for a module
+---   that declares `nests` (whose worker has no Landlock ruleset), at any ABI.
+--- - The files above the project declared by the module (`/parent/` grants, [`cosmic.test`]'s `parent`), each
+---   read-only at its relative path beneath /tree-up.
+--- - The host caches declared by the module ([`internal.build.caches`]), writable at their own paths (created first
+---   if missing), along with the variables that locate them. The exception is the cores a portable cosmic extracts,
+---   where the program's own core lives: for the `bootstrap` cache, the worker gets its own cores in its scratch
+---   directory (`cache_writes`).
+--- - /proc, standard devices, the program's core, and the stamp showing the core was verified. The program itself is
+---   exposed only if the module declares `tool` ([`confine.worker_unveil`]), and system paths (/usr, /bin, /lib, /etc
+---   and the like) only if it declares `system`. Declared `host` paths are exposed at their own paths, and refused if
+---   they are in the tree or the scratch directory, or above either ([`test_inputs.resolve`] checks the tree,
+---   [`test_sandbox.plan`] the scratch directory).
+--- - No network except its own loopback interface, which carries any loopback addresses the module declares
+---   ([`cosmic.test`]'s `network`), as the host's loopback would.
+--- - The pinned environment and any variables the module declares (`environment`). Variables that name the host or
+---   how the run started have one fixed value on every host: PATH (included only if the module declares it),
+---   COSMIC_AUTO_BOOT, COSMIC_TEST_SANDBOX, and, if the module declares no host cache, HOME and XDG_CACHE_HOME.
 ---
---- A read of anything else finds nothing, and so does one of every
---- process the worker starts, which has the worker's sandbox and no
---- more: what a test declares for itself it declares for them.
+--- Reading anything else finds nothing, both in the worker and in every process the worker starts. Each started
+--- process has the worker's sandbox and nothing more: what a test declares for itself, it declares for them.
 ---
---- The worker is pid 2 of a pid namespace of its own, whose init ends
---- when it does, ending whatever it left running there: no descendant of
---- a sandboxed worker outlives it. A worker that runs its module's tests in
---- copies of itself ([`internal.build.test_worker`]'s `--fork`) goes on to another test
---- only after one that left nothing running, so the same holds of each test.
---- Its verdict is keyed by what it was
---- given ([`internal.build.declared_key`]), not by what it read.
+--- The worker is pid 2 in its own pid namespace. When the worker exits, the namespace's init exits too and ends any
+--- process the worker left running. No descendant of a sandboxed worker outlives it. A worker that runs its module's
+--- tests in copies of itself ([`internal.build.test_worker`]'s `--fork`) goes on to another test only after a test
+--- that left nothing running, so the same holds for each test. The worker's verdict is keyed by what it was given
+--- ([`internal.build.declared_key`]), not by what it read.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -89,21 +66,18 @@ local caches = require("internal.build.caches")
 local build_layout = build_paths.resolve
 
 local record test_sandbox
-  --- Where a sandboxed worker has the tree, and runs.
+  --- The path where a sandboxed worker has the tree and runs.
   mut tree: string
-  --- Where it has its scratch directory.
+  --- The path of a sandboxed worker's scratch directory.
   mut scratch: string
   mut output: string
-  --- Where a worker held from running this program has its store ([`Plan`]'s `store`).
+  --- The path where a worker held from running this program has its store ([`Plan`]'s `store`).
   mut held_store: string
-  --- How long, at least, the path of every test's scratch directory is,
-  --- on every host. macOS's own is 75 bytes, its temporary directory
-  --- resolved (/private/var/folders/<2>/<30>/T/) and [`internal.build.test_key`]'s
-  --- `scratch` beneath it, and a path a test builds there runs past a
-  --- bound (a socket file's 104 bytes, a tar name's 100) that a shorter
-  --- one elsewhere never meets. Padded to this on every host -- a
-  --- sandbox's by its name, an unsandboxed one's by its prefix -- a test
-  --- meets such a bound on every leg, not on macOS's alone.
+  --- The minimum length, in bytes, of every test's scratch directory path on every host. On macOS, the resolved
+  --- temporary directory (/private/var/folders/<2>/<30>/T/) with [`internal.build.test_key`]'s `scratch` beneath it
+  --- is 75 bytes. A path a test builds there can exceed limits (104 bytes for a socket file, 100 for a tar name) that
+  --- a shorter scratch path elsewhere never hits. Padding the path to this length on every host (by name in a
+  --- sandbox, by prefix when unsandboxed) ensures a test hits those limits on every leg, not only on macOS.
   mut scratch_length: integer
   --- The variable that turns the sandbox on.
   mut switch: Env.Name
@@ -112,47 +86,37 @@ local record test_sandbox
 
   --- How one worker is sandboxed.
   record Plan
-    --- The host paths it is given read-only, and the ones it may change.
+    --- The host paths given to the worker read-only (`reads`), and the host paths it may change (`writes`).
     reads: {string}
     writes: {string}
-    --- The name each of them has in its root where that is not its own.
+    --- Maps each host path to its path in the worker's root if the two differ.
     at: {string:string}
-    --- Its environment, before the runner adds its own (the relaunch
-    --- contract, coverage from the first instruction): what a test's
-    --- read of a variable gives, and so what its key holds.
+    --- The worker's environment before the runner adds its own variables (the relaunch contract and coverage from the
+    --- first instruction). This is what a test gets when it reads a variable, and so what its key holds.
     env: {string:string}
-    --- The paths it was given beyond the most a sandbox holds, or 0.
+    --- The number of paths given to the worker beyond the maximum a sandbox holds, or 0.
     over: integer
-    --- Why it cannot start as planned -- a cache it declares that could
-    --- not be made, a `host` path it declares that cannot be given -- or
-    --- "".
+    --- The reason the worker cannot start as planned (a declared cache that could not be created, or a declared
+    --- `host` path that cannot be given), or "".
     trouble: string
-    --- The name the worker has the program by -- the artifact path its
-    --- relaunch names (`--artifact`), which [`Proc.executable()`] returns
-    --- -- where the program is the tree's own tool: that in the
-    --- worker's build directory ([`test_sandbox.output`]); where it is the
-    --- runner's own beneath /tree, /program/<its name> ([`program_name`]);
-    --- nil where it keeps the runner's, as a worker whose module does
-    --- not declare `tool` does.
+    --- The path the worker uses for the program (the artifact path passed to `--artifact` on relaunch, which
+    --- [`Proc.executable()`] returns):
+    ---
+    --- - if the program is the tree's own tool, its path in the worker's build directory ([`test_sandbox.output`]);
+    --- - if the program is the runner's own beneath /tree, /program/<its name> ([`program_name`]);
+    --- - nil if the worker keeps the runner's path, as a worker whose module does not declare `tool` does.
     program?: string
-    --- The paths among `reads` that are run, which the policy
-    --- grants `x` as well: the program and its core, and what its module
-    --- declares it reads of the tree or the host (`o/bin` for `tool`) that
-    --- the mode of a file lets run.
+    --- The paths in `reads` that are executed and also granted `x` by the policy: the program, its core, and any path
+    --- from the tree or host that the module declares it reads (`o/bin` for `tool`) whose file mode allows execution.
     runs: {string:boolean}
-    --- Where its sandbox gives it the store it attaches: the build
-    --- directory's projection ([`test_sandbox.output`]) for a worker that
-    --- runs the program, whose children find it there, or whose module
-    --- declares `store` and so reads it there by name, and
-    --- [`test_sandbox.held_store`] for any other, which is held from
-    --- running the program and reads its store through a descriptor.
+    --- The path where the sandbox gives the worker the store it attaches. For a worker that runs the program (whose
+    --- children find the store there) or whose module declares `store` (and so reads the store there by name), this
+    --- is the build directory's projection ([`test_sandbox.output`]). For any other worker, which is held from
+    --- running the program and reads its store through a descriptor, this is [`test_sandbox.held_store`].
     store: string
-    --- Whether the worker's scratch
-    --- directory is a directory of its own in the sandbox's tmpfs
-    --- (`own_scratch`) rather than a bind of the host's, and, where it is
-    --- not, what put a directory of the host in the worker's root, which
-    --- keeps it from a unix socket below Landlock ABI 9 ("" for
-    --- nothing).
+    --- `own_scratch` is true if the worker's scratch directory is its own directory in the sandbox's tmpfs rather
+    --- than a bind of the host's directory. `why_shared` names what put a host directory in the worker's root when
+    --- `own_scratch` is false (which prevents using a unix socket below Landlock ABI 9), or "" if nothing did.
     own_scratch: boolean
     why_shared: string
   end
@@ -162,8 +126,8 @@ test_sandbox.tree = "/tree"
 
 test_sandbox.scratch_length = 80
 
---- `prefix` padded with "_" to `length` bytes; a prefix that long
---- already is itself.
+--- Returns `prefix` padded with "_" to `length` bytes, or `prefix` unchanged if it is already at least `length` bytes
+--- long.
 function test_sandbox.padded(prefix: string, length: integer): string
   return prefix .. string.rep("_", length - #prefix)
 end
@@ -173,47 +137,45 @@ test_sandbox.scratch = test_sandbox.padded("/tmp/cosmic-test-padded-to-a-macos-l
 test_sandbox.switch = "COSMIC_TEST_SANDBOX"
 test_sandbox.path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
---- The HOME a sandboxed worker of a module that declares no host cache
---- has, in its scratch directory, and the one its key holds when it runs
---- unsandboxed (its own scratch directory's `home` there). Nothing makes
---- it: a program that keeps a file there makes it, and it goes with the
---- test.
+--- The HOME of a sandboxed worker of a module that declares no host cache, in its scratch directory. The key of such
+--- a module holds this path when it runs unsandboxed too, though its HOME is then `home` in its own scratch directory
+--- on the host. Nothing creates this directory: a program that keeps a file there creates it, and it is removed with
+--- the test.
 local worker_home <const> = test_sandbox.scratch .. "/home"
 
---- The base of the build directories a sandboxed worker has
---- (COSMIC_BUILD_HOME), beneath its scratch directory: its tree's, at
---- [`output`], is given there, and a project the worker builds is built
---- there, never in the host's. A fixed name, as /tree is, so no key
---- holds where the host keeps its build directories.
+--- The base of a sandboxed worker's build directories (COSMIC_BUILD_HOME), beneath its scratch directory. The tree's
+--- build directory is provided there at [`output`], and any project the worker builds is built there, never in the
+--- host's build directory. Like /tree, this is a fixed path so no key holds where the host keeps its build
+--- directories.
 local build_home <const> = test_sandbox.scratch .. "/build"
 
---- Where a sandboxed worker has its tree's build directory: the one
---- [`internal.build.paths`] names for /tree under [`build_home`], so the worker
---- finds it there as the host finds its own. A declaration names it
---- `o` ([`internal.build.declared_key`]).
+--- The path of a sandboxed worker's tree build directory: the path [`internal.build.paths`] gives for /tree under
+--- [`build_home`], so the worker finds it the same way the host finds its own. A declaration names it `o`
+--- ([`internal.build.declared_key`]).
 test_sandbox.output = build_paths.in_home(test_sandbox.tree, build_home)
 
---- Where a sandboxed worker held from running this program
---- ([`internal.build.test_hold`]) whose module does not declare `store` has the
---- store it attaches, its closure's: beside /tree, at a
---- fixed name, and beneath no directory its hold grants -- not its
---- scratch directory, where its build directory is, nor the sandbox's
---- own /tmp -- so that once it is held it reads the store through the
---- descriptor its start opened alone, never by a name.
+--- The path of the attached closure store for a sandboxed worker held from running this program
+--- ([`internal.build.test_hold`]) whose module does not declare `store`. It is placed beside /tree at a fixed path,
+--- outside any directory the hold grants (neither its scratch directory, where its build directory is, nor the
+--- sandbox's own /tmp), so once held the worker reads the store only through the descriptor opened at startup, never
+--- by name.
 test_sandbox.held_store = "/store/cosmic.db"
 
---- Where a sandboxed worker has the program that runs it, when that is
---- neither the tree's own nor to be had at its own name
---- ([`Plan.program`]).
+--- The directory where a sandboxed worker has the program that runs it, when that program is neither the tree's own
+--- nor available at its own path ([`Plan.program`]).
 local program_place <const> = "/program"
 
---- The most paths a sandbox unveils (core/process.h's UNVEIL_MAX).
+--- The maximum number of paths a sandbox unveils (core/process.h's UNVEIL_MAX).
 local UNVEIL_MAX <const> = confine.unveil_max
 
---- How the switch asks for the sandbox: "auto", unset or empty, for
---- each worker sandboxed wherever one can be; "on", "1", for every
---- worker sandboxed or the run failing; "off", "0", for none. Any other
---- value is an error, so a misspelt one never passes for any of them.
+--- Returns the sandbox mode requested by the switch:
+---
+--- - "auto" when unset or empty (sandbox each worker where possible);
+--- - "on" for "1" (sandbox every worker or fail the run);
+--- - "off" for "0" (sandbox no worker).
+---
+--- Returns nil and an error message for any other value, so a misspelled value is never accepted as one of these
+--- modes.
 function test_sandbox.mode(): string?, string
   local value = Env.read(test_sandbox.switch)
   if value == nil or value == "" then return "auto", "" end
@@ -223,28 +185,25 @@ function test_sandbox.mode(): string?, string
       "or leave it unset", test_sandbox.switch, value)
 end
 
---- Where a sandboxed worker that declares the `bootstrap` cache has
---- cores of its own, which COSMIC_PORTABLE_CACHE names to it: beneath
---- its scratch directory, which a portable cosmic it starts makes.
+--- The directory under a sandboxed worker's scratch directory for its own cores when it declares the `bootstrap`
+--- cache. COSMIC_PORTABLE_CACHE points to this directory, and a portable cosmic started by the worker extracts its
+--- core there.
 local own_cores <const> = test_sandbox.scratch .. "/cores"
 
---- Where a sandboxed worker has the files above the project, one at its
---- relative path beneath: beside /tree, at a fixed name like it, so no
---- key holds where the host keeps them.
+--- The directory where a sandboxed worker has files from above the project, each at its relative path beneath it.
+--- Like /tree, it is a fixed path beside /tree so no key holds where the host keeps those files.
 local parent_place <const> = "/tree-up"
 
---- The variables of `environment`, the runner's view of a worker's
---- ([`internal.build.test_key`]'s `worker_environment`), a worker of `effective`
---- may read: the pinned ones and those it declares, as the runner has
---- them, with TMPDIR its scratch directory, the one it can write to, and
---- COSMIC_BUILD_HOME beneath it. TZ is "UTC" for a worker that does not
---- declare it: with TZ unset, [`cosmic.time`] reads the host's zone from
---- /etc/localtime, which an unsandboxed worker can read and its key does
---- not hold, so a test would print another time on another host. One that
---- declares TZ has the runner's, and with it unset may read the host's
---- zone: unsandboxed, or sandboxed where it declares /etc/localtime or the
---- `system` profile, which gives it ([`cosmic.time`]'s example declares
---- both TZ and the file).
+--- Returns the variables from `environment` (the runner's view of a worker's environment,
+--- [`internal.build.test_key`]'s `worker_environment`) that a worker with `effective` may read: the pinned variables
+--- and those it declares, with the runner's values, plus TMPDIR set to its writable scratch directory and
+--- COSMIC_BUILD_HOME beneath it.
+---
+--- TZ is "UTC" for a worker that does not declare it. With TZ unset, [`cosmic.time`] reads the host's time zone from
+--- /etc/localtime, which an unsandboxed worker can read and its key does not hold, so a test would print a different
+--- time on another host. A worker that declares TZ gets the runner's value; if TZ is unset, it may read the host's
+--- time zone when unsandboxed, or when sandboxed if it declares /etc/localtime or the `system` profile, which
+--- includes /etc/localtime ([`cosmic.time`]'s example declares both TZ and the file).
 local function passed(environment: {string:string},
                       effective: test_inputs.Effective): mut {string:string}
   local out: mut {string:string} = {}
@@ -258,46 +217,34 @@ local function passed(environment: {string:string},
   if effective.env["TZ"] ~= true then out["TZ"] = "UTC" end
   out["TMPDIR"] = test_sandbox.scratch
   out["COSMIC_BUILD_HOME"] = build_home
-  -- The cores of its own a worker that declares the `bootstrap` cache
-  -- writes (`cache_writes`).
+  -- The worker's own cores directory, written when it declares the `bootstrap` cache (`cache_writes`).
   for _, name in ipairs(effective.caches or {}) do
     if name == "bootstrap" then out["COSMIC_PORTABLE_CACHE"] = own_cores end
   end
   return out
 end
 
---- A sandboxed worker's environment: of `environment`, the runner's
---- view of a worker's ([`internal.build.test_key`]'s `worker_environment`), the pinned
---- variables and those `effective` declares, and TMPDIR, set to its
---- scratch directory, the one it can write to.
+--- A sandboxed worker's environment contains the pinned variables and the variables `effective` declares from
+--- `environment` (the runner's view of a worker's environment, [`internal.build.test_key`]'s `worker_environment`),
+--- plus TMPDIR set to the worker's writable scratch directory.
 ---
---- A pinned variable that names the host or how its run was started is
---- not the runner's but one value on every host, so no key holds whose
---- home the run was started from, what its PATH was, or how it was told
---- to boot or sandbox:
+--- Any pinned variable that names the host or how the run was started uses a fixed value on every host instead of the
+--- runner's value, so no key holds the caller's home directory, PATH, or boot and sandbox settings:
 ---
---- - PATH is [`test_sandbox.path`], the directories a sandbox's `system`
----   profile gives, for a module that declares PATH among its `env`, and
----   unset for any other ([`test_inputs.effective`] pins it only for a
----   run that is not sandboxed);
---- - COSMIC_AUTO_BOOT is "0": a tool a test starts refuses to boot
----   unless the test says otherwise for it;
---- - COSMIC_TEST_SANDBOX is unset: a `cosmic test` a test starts says for
----   itself whether it must sandbox;
---- - TZ is "UTC" for a module that does not declare it (`passed`), run
----   sandboxed or not;
---- - HOME is `worker_home`, in its scratch directory, and
----   XDG_CACHE_HOME unset, for a module that declares no host cache. This
----   program's core, which a portable cosmic the worker starts looks for
----   in the cache those two would have named, is where the host has it,
----   and COSMIC_PORTABLE_CACHE says so, which a key holds by its kind
----   ([`internal.build.declared_key`]'s `cache_places`). A module that declares
----   a host cache finds it by the runner's HOME and XDG_CACHE_HOME, which
----   its worker keeps and its key holds.
+--- - PATH is [`test_sandbox.path`] (the directories a sandbox's `system` profile provides) for a module that declares
+---   PATH in its `env`, and unset for any other module ([`test_inputs.effective`] pins it only for unsandboxed runs);
+--- - COSMIC_AUTO_BOOT is "0": a tool started by a test refuses to boot unless the test says otherwise;
+--- - COSMIC_TEST_SANDBOX is unset: a `cosmic test` started by a test decides for itself whether it must sandbox;
+--- - TZ is "UTC" for a module that does not declare it (`passed`), whether sandboxed or not;
+--- - HOME is `worker_home` (in the worker's scratch directory) and XDG_CACHE_HOME is unset for a module that declares
+---   no host cache. A portable cosmic started by the worker looks for this program's core in the cache those two
+---   variables would have named; COSMIC_PORTABLE_CACHE points to where the host keeps it, and the key records it by
+---   its kind ([`internal.build.declared_key`]'s `cache_places`). A module that declares a host cache finds it
+---   through the runner's HOME and XDG_CACHE_HOME, which its worker keeps and its key holds.
 
--- Naming the core by COSMIC_PORTABLE_CACHE costs a portable start its
--- warm path (the launcher trusts only its own default leaf), as it does
--- a sandboxed worker's: the price of a home the runner's is not.
+-- Naming the core with COSMIC_PORTABLE_CACHE costs a portable start its warm path (the launcher trusts only its own
+-- default leaf), just as it does for a sandboxed worker. That is the cost of using a HOME different from the
+-- runner's.
 local function own_home(out: mut {string:string}, environment: {string:string},
                         effective: test_inputs.Effective, home: string)
   if #(effective.caches or {}) > 0 then return end
@@ -307,13 +254,11 @@ local function own_home(out: mut {string:string}, environment: {string:string},
   if cores ~= nil then out["COSMIC_PORTABLE_CACHE"] = cores end
 end
 
--- TODO: give a module that declares a host cache the fixed home too,
--- each cache bound beneath it (`at`) wherever the host keeps it and the
--- variables that name another place for one left out, so its key holds
--- neither the host's home nor those. It waits on a pairing of each
--- cache's place on the host with its place under the fixed home, which
--- [`caches.all`] does not give: it drops a place it has listed already
--- and one inside the tree, so two lists it makes do not line up.
+-- TODO: give a module that declares a host cache the fixed home too, binding each cache beneath it (`at`) wherever
+-- the host keeps it and leaving out variables that point a cache elsewhere, so its key holds neither the host's home
+-- nor those variables. This waits on pairing each cache's host path with its path under the fixed home, which
+-- [`caches.all`] does not provide: it drops paths it has already listed and paths inside the tree, so two lists it
+-- makes do not line up.
 function test_sandbox.environment(environment: {string:string},
                                   effective: test_inputs.Effective): mut {string:string}
   local out = passed(environment, effective)
@@ -325,22 +270,18 @@ function test_sandbox.environment(environment: {string:string},
   return out
 end
 
---- The environment a worker keyed as a sandboxed one but run
---- unsandboxed is keyed by, with
---- `environment` the runner's view of a worker's: the variables it may
---- read as the runner has them (`passed`), PATH and how it boots
---- and sandboxes among them, which no sandbox makes one value here.
---- Its home is its own as a sandboxed one's is: for a module that
---- declares no host cache, HOME is [`worker_home`] here and XDG_CACHE_HOME
---- unset, with COSMIC_PORTABLE_CACHE where the host has this program's
---- core, so no test reads or writes the runner's home and no key holds
---- it; one that declares a host cache has the runner's HOME and
---- XDG_CACHE_HOME, and COSMIC_PORTABLE_CACHE as the view has it. The
---- cores of its own a sandbox gives it are at a path only a
---- sandbox has, and a process confined to them (internal/build/c/init.tl's
---- compilers) would find no directory there and not start; nothing
---- here keeps it from writing over this program's core in the host's
---- anyway.
+--- Returns the key environment for a worker that is keyed as sandboxed but run unsandboxed, with `environment` as the
+--- runner's view of a worker's environment. It includes the variables the worker may read as the runner has them
+--- (`passed`), including PATH and how the worker boots and sandboxes, which no sandbox fixes to one value here.
+---
+--- The worker gets its own home, like a sandboxed worker. For a module that declares no host cache, HOME is
+--- [`worker_home`], XDG_CACHE_HOME is unset, and COSMIC_PORTABLE_CACHE points to where the host keeps this program's
+--- core, so no test reads or writes the runner's home and no key holds it. A module that declares a host cache gets
+--- the runner's HOME and XDG_CACHE_HOME, and COSMIC_PORTABLE_CACHE as `environment` has it.
+---
+--- The separate cores directory that a sandbox gives the worker is at a path that exists only in a sandbox. A process
+--- confined to that path (internal/build/c/init.tl's compilers) would find no directory there and not start. Nothing
+--- here keeps the worker from overwriting this program's core on the host anyway.
 function test_sandbox.unenforced_view(environment: {string:string},
                                       effective: test_inputs.Effective): mut {string:string}
   local out = passed(environment, effective)
@@ -355,13 +296,14 @@ function test_sandbox.unenforced_view(environment: {string:string},
   return out
 end
 
---- The environment such a worker is given: its key's
---- ([`unenforced_view`]), but with TMPDIR `scratch`, its own scratch
---- directory on the host, where the key names a sandbox's,
---- COSMIC_BUILD_HOME beneath it, as [`unenforced_home`] makes it, HOME
---- `home` beneath it where the key names [`worker_home`], and, for a
---- module that declares files above the project, COSMIC_TEST_PARENT the
---- directory above the project's `root`.
+--- Returns the environment given to an unsandboxed worker. It starts from the worker's key environment
+--- ([`unenforced_view`]) and sets:
+---
+--- - TMPDIR to `scratch`, the worker's own scratch directory on the host, instead of a sandbox path.
+--- - COSMIC_BUILD_HOME beneath `scratch`, as [`unenforced_home`] makes it.
+--- - HOME to `home` beneath `scratch`, if the key names [`worker_home`].
+--- - COSMIC_TEST_PARENT to the directory above the project's `root`, for a module that declares files above the
+---   project.
 function test_sandbox.unenforced_environment(environment: {string:string},
                                              effective: test_inputs.Effective,
                                              scratch: string, root: string): {string:string}
@@ -373,12 +315,10 @@ function test_sandbox.unenforced_environment(environment: {string:string},
   return out
 end
 
---- Makes the base of the build directories a worker of the tree at `root`
---- run unsandboxed has, beneath its scratch directory `scratch`, as a
---- sandbox gives one at [`build_home`]: a project the worker builds is
---- built there, not in the host's base, and its tree's build directory
---- is a link there to the host's, so the worker finds it as the runner
---- does. False and why where it cannot be made.
+--- Creates the base build directory beneath `scratch` for an unsandboxed worker of the tree at `root`, matching what
+--- a sandbox provides at [`build_home`]. Any project the worker builds goes there instead of into the host's base
+--- directory, and the tree's build directory is linked there to the host's build directory so the worker finds it as
+--- the runner does. Returns true on success, or false and an error message if it cannot be created.
 function test_sandbox.unenforced_home(root: string, scratch: string): boolean, string
   local home = scratch .. "/build"
   local made, trouble, errno = sys.mkdir(home, 0x1c0)
@@ -391,14 +331,12 @@ function test_sandbox.unenforced_home(root: string, scratch: string): boolean, s
   return true, ""
 end
 
---- The host caches a sandboxed worker of `effective` writes, with
---- `environment` the runner's view of a worker's: each it declares
---- (`effective.cache_paths`) but the cores a portable cosmic extracts
---- ([`caches.cores`]), where this program's own core is. A core another
---- cosmic extracted there after the worker was held would be one it
---- could run however it was held, and one it could write over this
---- program's; so it has cores of its own instead (`own_cores`), and is
---- given the host's only to read, where its own core is.
+--- Returns the host cache paths that a sandboxed worker for `effective` may write, with `environment` as the runner's
+--- view of a worker's environment. This is every path in `effective.cache_paths` except the cores directory that a
+--- portable cosmic extracts ([`caches.cores`]), which holds this program's own core. If another cosmic extracted a
+--- core there after the worker was confined, the worker could run it despite being confined and could overwrite this
+--- program's core. Instead, the worker gets its own cores directory (`own_cores`) and receives the host's cores
+--- directory read-only, where its own core lives.
 function test_sandbox.cache_writes(effective: test_inputs.Effective,
                                    environment: {string:string}): {string}
   local cores = caches.cores(environment)
@@ -409,12 +347,14 @@ function test_sandbox.cache_writes(effective: test_inputs.Effective,
   return out
 end
 
---- Why a worker that declares the host caches `names` is given none of them, or "" where it is, or declares none.
---- What a cache holds is run later, outside any sandbox (the pinned zig, the bootstrap cosmic), and is checked when
---- it is fetched or by a stamp beside it, which whoever writes the cache writes too. So a sandboxed worker (`sandboxed`)
---- is given one only in the tree this program was built from (`own_tree`, [`internal.build.tree`]'s `standing`),
---- whose code the host runs unsandboxed already; the tests of any other tree could change what a later run executes.
---- A run with no sandbox holds no worker from the caches, so it refuses none.
+--- Returns the reason a worker that declares the host caches `names` is refused them, or "" if it is allowed them or
+--- declares none.
+---
+--- Later runs execute what a cache holds outside any sandbox (the pinned zig, the bootstrap cosmic), and verify it
+--- only on fetch or by a stamp beside it that any cache writer can also write. Because of that, a sandboxed worker
+--- (`sandboxed`) is given a host cache only in the tree this program was built from (`own_tree`,
+--- [`internal.build.tree`]'s `standing`), whose code the host already runs unsandboxed. Tests in any other tree could
+--- change what a later run executes. An unsandboxed run does not restrict caches, so it refuses none.
 function test_sandbox.foreign_caches(names: {string}, sandboxed: boolean, own_tree: boolean): string
   local name = names[1]
   if name == nil or not sandboxed or own_tree then return "" end
@@ -423,8 +363,8 @@ function test_sandbox.foreign_caches(names: {string}, sandboxed: boolean, own_tr
       "what the test starts a cache directory in the test's own `tmp`", name)
 end
 
---- What of `path` lies beneath `dir` -- "" for `dir` itself, else the
---- rest from its "/" on -- or nil for a path not beneath it.
+--- Returns the suffix of `path` beneath `dir` ("" for `dir` itself, or the rest starting at its "/"), or nil if
+--- `path` is not beneath `dir`.
 local function beneath(path: string, dir: string): string?
   if path == dir then return "" end
   if dir == "/" then return if path:sub(1, 1) == "/" then path else nil end end
@@ -432,15 +372,14 @@ local function beneath(path: string, dir: string): string?
   return nil
 end
 
---- Whether a bind of another path `given` shows `path` already,
---- as its own bind would: each given where `at` places it, or at its
---- own name, with `path` beneath the other on the host, beneath its
---- place in the sandbox by the same rest, and resolving beneath where
---- the other resolves by that rest too -- no link on the way between
---- them, which the bind of the other would leave a link, to be followed
---- in the sandbox, where the bind of `path` resolves it. Only the paths
---- `path` lies beneath are looked up in `given`: "/", and each part of
---- `path` before a "/" (the first of them "" for an absolute path).
+--- Returns true if a bind of another path in `given` already exposes `path` as its own bind would. Each path is
+--- mounted where `at` places it, or at its own path. Another path in `given` exposes `path` if `path` lies beneath it
+--- on the host, lies beneath its sandbox mount by the same suffix, and resolves beneath its resolved path by that
+--- same suffix. Requiring the same resolved suffix ensures there is no symlink between them: binding the ancestor
+--- would leave a symlink to be followed in the sandbox, whereas binding `path` resolves it.
+---
+--- Only the paths `path` lies beneath are looked up in `given`: "/" and each prefix of `path` before a "/" (the first
+--- is "" for an absolute path).
 local function shown_by(path: string, given: {string:boolean}, at: {string:string}): boolean
   local placed = at[path] or path
   local function shows(other: string): boolean
@@ -463,8 +402,8 @@ local function shown_by(path: string, given: {string:boolean}, at: {string:strin
   return false
 end
 
---- Whether `core` is `program`'s own file, as a host program's core is:
---- nil where either is not there to say.
+--- Returns true if `core` is the same file as `program` (as a host program's core is), false if not, or nil if either
+--- is not present.
 local function own_core(core: string, program: string?): boolean?
   if program == nil then return nil end
   local a, _ = sys.stat(core)
@@ -473,19 +412,15 @@ local function own_core(core: string, program: string?): boolean?
   return a.dev == b.dev and a.ino == b.ino
 end
 
---- The name a sandboxed worker of the tree at `root` has this program
---- by, where the program is a portable artifact ([`Proc.relaunch`] names
---- its artifact's path, which the worker's startup takes as it is
---- given: core/startup.c's `cosmic_startup_adopt`), and whether that is
---- the tree's own, by where each resolves. The tree's own tool is in
---- the worker's build directory ([`output`]), where a worker whose
---- module declares `tool` has it, as it has the rest of its bin
---- directory, `o/bin` as the module declares it. Another program keeps its own
---- name -- a release run on the tree -- but for one beneath /tree
---- itself, a run started in a sandboxed worker of another tree, whose
---- worker has a tree of its own there: it is given at
---- /program/<its name> instead (`program_place`). Nil where it
---- keeps its own name.
+--- Returns the path a sandboxed worker of the tree at `root` sees this program at, and whether it is the tree's own
+--- tool (by comparing where each resolves). This applies when the program is a portable artifact: [`Proc.relaunch`]
+--- names its artifact path, which the worker's startup uses as given (core/startup.c's `cosmic_startup_adopt`).
+---
+--- The tree's own tool is in the worker's build directory ([`output`]), where a worker whose module declares `tool`
+--- has it along with the rest of its bin directory (`o/bin` as the module declares it). Another program (such as a
+--- release run on the tree) keeps its own path, except one beneath /tree itself, such as a run started in a sandboxed
+--- worker of another tree whose worker has its own tree there; that program is placed at /program/<its name> instead
+--- (`program_place`). Returns nil if the program keeps its own path.
 local function program_name(root: string): string?, boolean
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil or relaunch.argv[2] ~= "--artifact" then return nil, false end
@@ -501,22 +436,20 @@ local function program_name(root: string): string?, boolean
   return nil, false
 end
 
---- `path` with no "/" after it but for "/" itself.
+--- Returns `path` without trailing "/", except for "/" itself.
 local function trimmed(path: string): string
   local out = path:gsub("/+$", "")
   return if out == "" then "/" else out end
 end
 
---- Why a worker of `effective` is not given a scratch directory of its own
---- in the sandbox's tmpfs ([`Plan.own_scratch`]), or "": what its module
---- declares that puts a directory of the host in its root, whose sockets a
---- program that makes its own cannot be told from below Landlock ABI 9
---- (core/sandbox_rules.c's `root_shows_no_socket`). The declaration decides,
---- with the kind of the paths it names on this host, which the module's key
---- records already ([`internal.build.declared_key`]): `system`, `tool` (o/bin),
---- a host `caches` or a private `noexec` scratch, and a `reads`
---- or `host` path that is a directory (or a socket) here. The paths are
---- those `reads` came to, the worker's.
+--- Returns the reason a worker for `effective` is not given its own scratch directory in the sandbox's tmpfs
+--- ([`Plan.own_scratch`]), or "" if it is. It names what the module declares that puts a host directory in the
+--- worker's root, whose sockets cannot be distinguished from sockets the program creates itself below Landlock ABI 9
+--- (core/sandbox_rules.c's `root_shows_no_socket`).
+---
+--- The decision uses the module's declaration and the kind of each named path on this host, which the module's key
+--- already records ([`internal.build.declared_key`]): `system`, `tool` (o/bin), a host `caches` or private `noexec`
+--- scratch, or a `reads` or `host` path that is a directory (or a socket) here. `reads` holds the worker's paths.
 local function why_shared_scratch(effective: test_inputs.Effective, reads: {string}): string
   if effective.system == true then
     return "it declares `system`, which gives it the system's directories"
@@ -540,9 +473,8 @@ local function why_shared_scratch(effective: test_inputs.Effective, reads: {stri
   return ""
 end
 
---- Makes the cores directory a module that declares the cache "bootstrap"
---- has in `scratch` ([`own_cores`]), if it is not there yet: true, or false
---- and why.
+--- Creates the cores directory in `scratch` ([`own_cores`]) for a module that declares the "bootstrap" cache, if it
+--- does not already exist. Returns true on success, or false and an error message on failure.
 local function make_own_cores(effective: test_inputs.Effective, scratch: string): boolean, string
   for _, name in ipairs(effective.caches or {}) do
     if name == "bootstrap" then
@@ -557,44 +489,37 @@ local function make_own_cores(effective: test_inputs.Effective, scratch: string)
   return true, ""
 end
 
---- The paths of a worker of the tree at `root` that runs a test of the module
---- `effective` holds the inputs of in, its scratch directory `scratch`,
---- with the runner's view of a worker's environment `environment`, and
---- at its build directory's cosmic.db the closure store at `closure_store`
---- ([`internal.build.closure_store`]'s `write`) where the module does not declare
---- `store`, else the whole projection. A caller keys the store as it gives it
---- ([`internal.build.declared_key`]): the whole projection by its contents only
---- where the module declares `store`, so it gives one that does not the
---- store of its closure, keyed by its address. `projection` names the whole
---- projection where it is not at the build directory's cosmic.db.
+--- Returns the path plan for a worker of the tree at `root` that runs a test of the module whose inputs `effective`
+--- holds, using `scratch` as its scratch directory and `environment` as the runner's view of a worker's environment.
+--- At the build directory's cosmic.db, the plan places `closure_store` ([`internal.build.closure_store`]'s `write`)
+--- if the module does not declare `store`, or the whole projection if it does. A caller keys the store as it provides
+--- it ([`internal.build.declared_key`]): the whole projection is keyed by its contents only when the module declares
+--- `store`, so a module that does not gets its closure store, keyed by its address. `projection` names the whole
+--- projection if it is not at the build directory's cosmic.db.
 ---
---- The plan holds the paths of a worker started under a [`cosmic.sandbox`]
---- policy ([`internal.build.test_policy`]) but for what a policy gives of itself --
---- the system's (its profile "system"), a /proc of the sandbox's own -- and
---- the user it runs as, which a policy chooses. `runs` says which reads are run.
+--- The plan holds the paths for a worker started under a [`cosmic.sandbox`] policy ([`internal.build.test_policy`]),
+--- except for what the policy provides itself (the system paths from its "system" profile and the sandbox's own
+--- /proc) and the user it runs as, which the policy chooses. `runs` says which reads are run.
 function test_sandbox.plan(root: string, scratch: string, effective: test_inputs.Effective,
                            environment: {string:string}, closure_store?: string,
                            projection?: string): test_sandbox.Plan
-  -- The program is given at its own name only where the worker does
-  -- not have it as the tree's own, in its build directory. A worker
-  -- whose module does not declare `tool` has no name to read it by, so
-  -- it keeps the runner's, which it cannot open either.
+  -- The program is given at its own path only if the worker does not have it as the tree's own tool in its build
+  -- directory. A worker whose module does not declare `tool` has no path to read it by, so it keeps the runner's
+  -- path, which it cannot open either.
   local program, own_program: string?, boolean = nil, false
   if effective.tool then program, own_program = program_name(root) end
   local executable = confine.executable()
   local layout = build_layout(root)
   local output = layout.directory
-  -- The projection the run was made of, which is the build directory's
-  -- cosmic.db but for a run that writes its own beside it (`projection`).
+  -- The projection the run was made from: the build directory's cosmic.db, except for a run that writes its own
+  -- beside it (`projection`).
   local store = projection or layout.projection
-  -- A worker runs the program again where its module declares `tool`,
-  -- or `lua` or `nests`, whose worker runs its core on a sealed database
-  -- or, where the program is a host program and its own core, the
-  -- program whole ([`internal.build.test_key`]'s `tool_use`); and one that cannot
-  -- be held from running it (`forbiddable`), whose key holds the program
-  -- as one that declares `tool`. Any other is held from running it, and
-  -- given no host program to read: its database is what its key does
-  -- not hold.
+  -- A worker runs the program again if its module declares `tool`, `lua`, or `nests`, or if it cannot be prevented
+  -- from running the program (`forbiddable`). A worker for `lua` or `nests` runs its core on a sealed database, or
+  -- the whole program if the program is a host program and its own core ([`internal.build.test_key`]'s `tool_use`). A
+  -- worker that cannot be prevented from running the program has the program in its key, like one that declares
+  -- `tool`. Any other worker is prevented from running the program and given no host program to read: its key does
+  -- not include the program's database.
   local runs_core = effective.tool or effective.lua == true or effective.nests == true or
     not test_sandbox.forbiddable(test_sandbox.cache_writes(effective, environment), confine.itself())
   local base = confine.worker_unveil(nil, scratch, false, effective.tool and not own_program, store, runs_core)
@@ -602,9 +527,8 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   local at: mut {string:string} = {}
   local seen: mut {string:boolean} = {}
   local runs: mut {string:boolean} = {}
-  -- With `run` where the path is run, as it may be by a worker's test; a
-  -- read of a path of the closure is not.
-  -- A path given again is given once, run where either says it is.
+  -- Pass `run` as true if a worker's test may execute `path`; a read of a closure path is not. A path given more than
+  -- once is added once, and marked executable if any call passes `run`.
   local function give(path: string, inside?: string, run?: boolean)
     if seen[path] == true and run ~= true then return end
     local there, _ = sys.stat(path)
@@ -614,39 +538,38 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       reads[#reads + 1] = path
       if inside ~= nil then at[path] = inside end
     end
-    -- A file no one may run is no file to grant `x` on: the start refuses
-    -- a grant its user could not use by the file's mode.
+    -- Do not grant `x` on a file that no one has permission to execute: startup refuses a grant that the file's mode
+    -- does not allow its user to use.
     if run == true and (there.kind == "dir" or (there.mode & 0x49) ~= 0) then
       runs[path] = true
     end
   end
-  -- The store at its build directory's cosmic.db is the one its worker attaches to load
-  -- every module of the closure ([`internal.build.test_worker`]): `closure_store`
-  -- where the module does not declare `store`, and the whole projection
-  -- where it does.
-  -- A worker can still learn where the host keeps what it is given:
-  -- /proc/self/mountinfo names each bind's source, the tree's location,
-  -- the scratch directory's and the program's among them. That stays:
-  -- only a test that goes looking reads it, which the rule that no test
-  -- depends on where the tree is already forbids (and CI's moved
-  -- checkout catches), no procfs shows a mount's source as its target,
-  -- and refusing mountinfo would take a Landlock rule on /proc files,
-  -- which a program a test starts reads for honest reasons.
+  -- The store at the build directory's cosmic.db is the one the worker attaches to load every module of the closure
+  -- ([`internal.build.test_worker`]): `closure_store` if the module does not declare `store`, and the whole
+  -- projection if it does.
+  --
+  -- A worker can still learn where the host keeps what it is given: /proc/self/mountinfo names each bind's source,
+  -- including the tree, the scratch directory, and the program. That stays:
+  -- - Only a test that goes looking reads it, which the rule that no test depends on where the tree is already
+  --   forbids (and CI's moved checkout catches).
+  -- - No procfs shows a mount's source as its target.
+  -- - Refusing mountinfo would take a Landlock rule on /proc files, which programs started by tests read for
+  --   legitimate reasons.
   local given_store = store
-  -- Where the module declares `store`, the whole projection is what it
-  -- reads, by name as its key holds it: given in the build directory.
+  -- If the module declares `store`, it reads the whole projection by name, as its key holds it, given in the build
+  -- directory.
   local store_at = if runs_core or effective.store then build_paths.under(test_sandbox.output).projection else
     test_sandbox.held_store end
   if closure_store ~= nil and not effective.store then given_store = closure_store end
   do
     local launched, _ = Proc.relaunch()
-    -- The artifact is run only where the module declares `tool`: a worker that
-    -- nests is given it to read alone, where it is given it at all (below).
+    -- The artifact is run only if the module declares `tool`. A worker that nests is given the artifact only to read,
+    -- if it is given the artifact at all (below).
     if executable ~= nil and effective.tool then runs[executable] = true end
     if launched ~= nil then
       local relaunched = assert(launched.argv[1], "Proc.relaunch's argv leads with the program it starts")
-      -- A host program is its own core: one withheld (`runs_core`) is
-      -- not run either, which would keep it in the worker's boot layer.
+      -- A host program is its own core. A core withheld (`runs_core`) is not run either; running it would keep it in
+      -- the worker's boot layer.
       if runs_core or own_core(relaunched, executable) == false then runs[relaunched] = true end
     end
   end
@@ -662,10 +585,11 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       give(path)
     end
   end
-  -- Why a plan cannot be made: the first refusal found, of a tree read (`of_tree`) or a host path (below).
+  -- The first refusal that prevents a plan, from a tree read (`of_tree`) or a host path (below).
   local refused = effective.unresolved or ""
-  -- The build directory's files that hold every module of the tree by name, each by its name and where it
-  -- resolves, and which of them `path` (a host path a read would bind) is or holds: nil for none.
+  -- Build directory files that hold every module of the tree by name, recorded by both their path and resolved path.
+  -- The helper returns the entry that `path` (a host path a read would bind) is or holds, or nil if `path` matches no
+  -- entry.
   local whole_stores: mut {string} = {}
   for _, path in ipairs({ store, layout.projection, layout.carried, layout.stores }) do
     whole_stores[#whole_stores + 1] = path
@@ -686,17 +610,16 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       give(root, test_sandbox.tree, run)
     elseif plain:sub(1, 1) ~= "/" and plain:sub(1, 3) ~= "../" and plain ~= ".." then
       local source, inside = root .. "/" .. plain, test_sandbox.tree .. "/" .. plain
-      -- `o` in a declaration names the build directory: the host's, given
-      -- at the worker's ([`output`]), only each declared entry of it.
+      -- `o` in a declaration names the host's build directory, given at the worker's build directory ([`output`])
+      -- with only each declared entry.
       if plain == "o" then
         source, inside = output, test_sandbox.output
       elseif plain:sub(1, 2) == "o/" then
         source, inside = output .. plain:sub(2), test_sandbox.output .. plain:sub(2)
       end
-      -- A declared read that holds every module by name -- the projection
-      -- (o whole, or a link that reaches it), the carried projection or the
-      -- closure stores -- is refused to a worker whose
-      -- module does not declare `store`, whose key holds its closure alone.
+      -- A declared read that holds every module by name is refused to a worker whose module does not declare `store`
+      -- (its key holds its closure alone). This covers the projection (o whole, or a link that reaches it), the
+      -- carried projection, and the closure stores.
       if declared == true and refused == "" and not effective.store then
         local held = whole_store(source)
         if held ~= nil then
@@ -717,9 +640,8 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   for _, file in ipairs(files) do
     of_tree(file)
   end
-  -- What a module declares it reads of the tree, run only where it
-  -- declares it runs it too (a grant of "rx"): a sandboxed worker runs no
-  -- other path of the tree.
+  -- Paths of the tree the module declares it reads. A path is runnable only if the module also declares it runs that
+  -- path (a grant of "rx"). A sandboxed worker runs no other path of the tree.
   local declared_runs: mut {string:boolean} = {}
   for _, relative in ipairs(effective.runs or {}) do
     declared_runs[relative] = true
@@ -727,39 +649,35 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   for _, relative in ipairs(effective.reads) do
     of_tree(relative, declared_runs[relative], true)
   end
-  -- The tool is in the build directory's bin, `o/bin` as a module
-  -- declares it, given as the directory it is in: where
-  -- it is the program, the worker has it there alone ([`program_name`]),
-  -- and a test that starts [`Proc.executable()`] starts it there; another
-  -- program is given at its own name too (`worker_unveil`'s
+  -- The tool lives in the build directory's bin (`o/bin` as a module declares it), given as its parent directory. If
+  -- the tool is the program, the worker has it there alone ([`program_name`]), and a test that starts
+  -- [`Proc.executable()`] starts it there. Another program is given at its own name too (`worker_unveil`'s
   -- `with_program`).
   if effective.tool then of_tree("o/bin", true) end
-  -- A worker that builds roots of its own has no descriptor of the artifact
-  -- handed it ([`internal.build.test_worker`]'s `invocation`) and opens it by its
-  -- path, which holds every module of the tree. So does one that declares
-  -- `lua`, whose children would read what it holds. One that declares
-  -- `store` is given the real one; any other runs on a sealed database
-  -- ([`internal.build.test_key`]'s `sealed_for`) and is given none.
+  -- A worker that builds its own roots has no descriptor of the artifact handed to it
+  -- ([`internal.build.test_worker`]'s `invocation`) and opens the artifact by path, which holds every module of the
+  -- tree. A worker that declares `lua` does the same; its children would read what the artifact holds. A worker that
+  -- declares `store` is given the real artifact. Any other worker runs on a sealed database
+  -- ([`internal.build.test_key`]'s `sealed_for`) and is given no artifact.
   if (effective.nests == true or effective.lua == true) and effective.store and not effective.tool then
     local launched, _ = Proc.relaunch()
     if launched ~= nil and launched.argv[2] == "--artifact" and launched.argv[3] ~= nil then
-      -- Given by a name a grant may name, which the worker is told it by
-      -- too (`program`) where that differs from the runner's.
+      -- Given by a grantable path; if that path differs from the runner's path, the worker is passed the grantable
+      -- path in `program` too.
       local artifact = confine.grantable(launched.argv[3])
       if artifact ~= launched.argv[3] then program = artifact end
       give(artifact)
     end
   end
-  -- Why a `host` path cannot be given: one [`test_inputs.resolve`] could
-  -- not give, or one that is where the sandbox has its own -- its scratch
-  -- directory, which it gives at [`test_sandbox.scratch`], or /tree or
-  -- that, over which a bind at its own name would go -- or above it, such
-  -- as the host's temporary directory, above every test's scratch directory.
+  -- A `host` path is refused if [`test_inputs.resolve`] could not give it, or if it is where the sandbox has its own:
+  -- in the scratch directory, which the sandbox gives at [`test_sandbox.scratch`], or at /tree,
+  -- [`test_sandbox.scratch`] or the directory of [`test_sandbox.held_store`], over which a bind at its own name would
+  -- go. A path above any of these is refused too, such as the host's temporary directory, which is above every test's
+  -- scratch directory.
   for _, path in ipairs(effective.host) do
     if path:sub(1, 1) == "/" then
       local plain = test_inputs.plain(path)
-      -- By its name and by where it resolves: a link to the host's
-      -- temporary directory would bind all of it.
+      -- Check both the path and where it resolves: a link to the host's temporary directory would bind all of it.
       local real = confine.resolution(plain)
       local own_real = confine.resolution(scratch)
       for _, where in ipairs({ plain, real }) do
@@ -778,14 +696,13 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
         refused = string.format("Test.policy grant of the host path %q: it holds %s, every module by name, " ..
             "which only a module that declares `store` reads", path, held)
       end
-      -- A policy's sandbox has a /proc of its own, which is what a module
-      -- that declares the host's /proc is given there too.
+      -- A policy's sandbox has its own /proc. A module that declares the host's /proc is given the sandbox's /proc
+      -- there too.
       if plain ~= "/proc" then give(trimmed(path), nil, true) end
     end
   end
-  -- Each file above the project, read-only at its relative path beneath
-  -- [`parent_place`]. A file the host lacks is none, as the test
-  -- finds ([`test_inputs.resolve`] fails its tests before it starts).
+  -- Each file above the project is given read-only at its relative path beneath [`parent_place`]. A file the host
+  -- lacks is absent, as the test finds ([`test_inputs.resolve`] fails its tests before it starts).
   local above = if #(effective.parent or {}) > 0 then test_inputs.parent_directory(root) else "" end
   for _, relative in ipairs(effective.parent or {}) do
     local source = above .. "/" .. relative
@@ -805,35 +722,30 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   end
   local writes: mut {string} = { scratch }
   at[scratch] = test_sandbox.scratch
-  -- Each host cache the module declares, writable at its own name, made
-  -- first where it is not there yet, so a fresh host has one to bind.
+  -- Each host cache the module declares is writable at its own path and created first if it does not exist yet, so a
+  -- fresh host has a directory to bind.
   local cache_writes = test_sandbox.cache_writes(effective, environment)
   local made, trouble = caches.make(cache_writes)
-  -- Its own cores, made here, before the worker is held: a ruleset that
-  -- keeps it from running this program walks the directories above the
-  -- program as they are then, and where the program is beneath /tmp's
-  -- name on the host, a directory made there after would run nothing.
+  -- Create the worker's own cores here, before the worker is held. A ruleset that keeps the worker from running this
+  -- program walks the directories above the program as they exist at that time. If the program is beneath /tmp's name
+  -- on the host, a directory created there afterward would run nothing.
   if made then made, trouble = make_own_cores(effective, scratch) end
   for _, path in ipairs(cache_writes) do
     writes[#writes + 1] = path
   end
-  -- A path given to read at its own name that a cache given to write
-  -- holds already is not given again on top of it. Bound there, its
-  -- mount point would be the host's own file, seen through the cache's
-  -- bind, and a mount onto a file the host renames another over as it
-  -- is made fails ENOENT (the kernel's lock_mount finds its dentry
-  -- unlinked). This program's core and the stamp beside it would fail
-  -- so if the cores directory were a cache given to write, since each
-  -- start writes the stamp until one holds. The cache gives it.
-  -- So too a path given to read inside another given to read, where
-  -- the other's bind shows it already, at the same place and the same
-  -- file ([`shown_by`]): a closure's source beneath a declared directory
-  -- of the tree, a `host` path beneath the system's.
-  -- A cache given to write inside a path given to read is still mounted
-  -- onto the host's dentry there, and would meet the same ENOENT were
-  -- the host to rename another over it as a worker starts, which nothing
-  -- in a run does. Binding it first at a name of the sandbox's own and
-  -- moving it into place would not help: the move locks the same dentry.
+  -- A path given to read at its own name that a writable cache already holds is not given again on top of the cache.
+  -- If bound there, its mount point would be the host's file seen through the cache's bind. Mounting onto a file that
+  -- the host replaces with a rename while the mount runs fails with ENOENT (the kernel's lock_mount finds its dentry
+  -- unlinked). This program's core and the stamp beside it would fail that way if the cores directory were a writable
+  -- cache, because each start writes the stamp until one holds. The cache already provides the path.
+  --
+  -- The same applies to a path given to read inside another path given to read if the outer bind already shows the
+  -- same file at the same place ([`shown_by`]), such as a closure's source beneath a declared tree directory or a
+  -- `host` path beneath a system path.
+  --
+  -- A writable cache inside a path given to read is still mounted onto the host's dentry there. It would hit the same
+  -- ENOENT if the host renamed another file over it as a worker starts, which nothing in a run does. Binding the
+  -- cache first at a sandbox-owned path and moving it into place would not help: the move locks the same dentry.
   local given_reads: mut {string} = {}
   for _, path in ipairs(reads) do
     local held_by_cache = false
@@ -861,35 +773,28 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
       reads[#reads + 1] = path
     end
   end
-  -- Where nothing of the host's but files is in its root, its scratch
-  -- directory is the sandbox's own tmpfs's, made by the worker at the same
-  -- name, not a bind of the host's.
+  -- If nothing from the host except files is in the worker's root, its scratch directory lives in the sandbox's own
+  -- tmpfs, created by the worker at the same path instead of bound from the host.
   local why_shared = why_shared_scratch(effective, reads)
   local own_scratch = why_shared == ""
   if own_scratch then
     writes = {}
     at[scratch] = nil
   end
-  -- This counts only the plan's own paths: the start adds the sandbox's /proc, the
-  -- core and the database, which [`internal.build.test_policy`]'s `held` counts on
-  -- the merged policy, where [`internal.build.test_key`] refuses a worker past the most.
+  -- This counts only the plan's own paths. Starting the worker adds the sandbox's /proc, the core, and the database,
+  -- which [`internal.build.test_policy`]'s `held` counts on the merged policy; [`internal.build.test_key`] refuses a
+  -- worker past the maximum.
   local over = math.max(0, #reads + #writes - UNVEIL_MAX)
-  -- The worker has a network of its own, always ([`internal.build.test_policy`]):
-  -- a module declares only loopback addresses, which that network's
-  -- loopback carries as the host's would. Keying it is sound so:
+  -- The worker always has its own network ([`internal.build.test_policy`]). A module declares only loopback
+  -- addresses, which that network's loopback carries as the host's loopback would. Keying it is sound because:
   --
-  -- - a new network namespace reaches only the worker's own processes,
-  --   and an abstract unix socket is its namespace's alone
-  --   (core/process.h's `Sandbox`), so what a test reaches there is
-  --   what it started; and
-  -- - its `lo` carries 127/8, so a connection to a closed port there
-  --   (127.0.0.1:1, 127.0.0.2:1) is refused as on the host's, and a bind
-  --   finds no host listener or socket in its way. A test of a worker that
-  --   runs its module's others too may find a connection of theirs in
-  --   TIME_WAIT ([`internal.build.test_key`]'s `relay_for`).
+  -- - a new network namespace reaches only the worker's own processes, and an abstract unix socket belongs to its
+  --   namespace alone (core/process.h's `Sandbox`), so what a test reaches there is what it started; and
+  -- - its `lo` carries 127/8, so a connection to a closed port there (127.0.0.1:1, 127.0.0.2:1) is refused as on the
+  --   host, and a bind finds no host listener or socket in its way. A test in a worker that also runs other tests of
+  --   its module may find one of their connections in TIME_WAIT ([`internal.build.test_key`]'s `relay_for`).
   --
-  -- A test that needed a service of the host's on its loopback fails,
-  -- rather than standing on a verdict that service gave.
+  -- A test that needs a host service on loopback fails, rather than depending on a verdict that service gave.
   return {
     reads = reads,
     writes = writes,
@@ -905,17 +810,13 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   }
 end
 
---- The plan `plan`, made for a worker whose scratch directory was `from`
---- ([`test_sandbox.plan`]), for the worker of the same module, `effective`,
---- whose scratch directory is `scratch`: the same paths, as no part of a
---- plan but the scratch directory depends on the worker. It is the
---- plan of a module made once a run, for the cost of looking at each path of
---- a module's closure again is most of what a plan costs; the paths it
---- looked at are taken to stay as they were for the run: one that vanishes
---- meanwhile is not dropped from the copy, and its worker's start fails
---- with the mount's error, where a plan made afresh would have left it
---- out. The key has moved by then, so no verdict is kept either way. Only a plan
---- with no `trouble` is rebound; the copy shares nothing with `plan`.
+--- Returns a copy of `plan` (made by [`test_sandbox.plan`] for a worker whose scratch directory was `from`) for
+--- another worker of the same module (`effective`) whose scratch directory is `scratch`. The paths stay the same,
+--- because only the scratch directory depends on the worker. A module's plan is built once per run, because
+--- inspecting every path in its closure again is most of what a plan costs. Those paths are assumed to stay as they
+--- were for the run: a path that vanishes in the meantime is not dropped from the copy, and the worker's start fails
+--- with the mount error, whereas a fresh plan would omit it. The key has moved by then, so no verdict is kept either
+--- way. Only a plan with no `trouble` is rebound, and the copy shares nothing with `plan`.
 function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: string,
                              effective: test_inputs.Effective): test_sandbox.Plan
   local reads: mut {string} = {}
@@ -954,13 +855,11 @@ function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: str
   }
 end
 
---- Whether a worker given `writes` to write -- the host caches its
---- module declares, as `cache_writes` gives them -- can be kept from
---- running `programs`, this very program ([`internal.build.test_hold`]):
---- not where one of them is beneath a path it may write, by its name or
---- where it resolves -- where COSMIC_PORTABLE_CACHE names a directory
---- beneath another cache, say -- since a core another cosmic extracts
---- there after the worker holds itself could not be run.
+--- Returns true if a worker allowed to write to `writes` (the host caches its module declares, as `cache_writes`
+--- returns them) can be kept from running `programs`, this program itself ([`internal.build.test_hold`]). Returns
+--- false if any program is beneath a path in `writes`, by its path or where it resolves (for example, if
+--- COSMIC_PORTABLE_CACHE names a directory beneath another cache), because a core extracted there by another cosmic
+--- after the worker holds itself could not be run.
 function test_sandbox.forbiddable(writes: {string}, programs: {string}): boolean
   for _, path in ipairs(writes) do
     local writable = confine.resolution(path)
@@ -975,15 +874,16 @@ function test_sandbox.forbiddable(writes: {string}, programs: {string}): boolean
   return true
 end
 
---- Why a sandboxed start failed with `trouble`: said plainly where the
---- kernel refuses a user namespace, else `trouble` as it is. The kernel
---- refuses where none may be made (ENOSPC: user.max_user_namespaces is
---- 0), where none is allowed this user (EPERM or EACCES: a container's
---- seccomp profile, AppArmor's
---- kernel.apparmor_restrict_unprivileged_userns), or, for EPERM, where this process is held by a Landlock ruleset, whose
---- domain refuses every mount. That is a run started in a test worker's
---- process whose environment dropped [`confine.held_variable`], which
---- would have named it.
+--- Returns a plain explanation of why a sandboxed start failed with `trouble` if the kernel refuses a user namespace,
+--- or `trouble` unchanged otherwise. The kernel refuses a user namespace when:
+---
+--- - no user namespace may be created (ENOSPC: user.max_user_namespaces is 0),
+--- - no user namespace is allowed for this user (EPERM or EACCES: a container's seccomp profile or AppArmor's
+---   kernel.apparmor_restrict_unprivileged_userns), or
+--- - for EPERM, this process is held by a Landlock ruleset, whose domain refuses every mount.
+---
+--- The Landlock case happens in a run started in a test worker's process whose environment dropped
+--- [`confine.held_variable`], which would have named it.
 function test_sandbox.refusal(trouble: string): string
   local why: string? = nil
   if trouble:find("No space left on device", 1, true) then

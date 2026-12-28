@@ -1,8 +1,7 @@
---- The one row of a tool's database that names the tree it was built from (`built_from`, in `meta`), rewritten in a
---- tool: a run of a task on cosmic's own tree puts the tool in its copy's build directory with this row naming the
---- copy, as CI's fixtures do. A copy of internal/ci/artifact_row.tl below its doc, since neither project can require
---- the other's modules; internal/build/eval_artifact_row_test.tl holds the two to the same code.
-
+--- Reads and rewrites the `built_from` row in `meta` of a tool's database, which names the tree the tool was built
+--- from. A run of a task on cosmic's own tree puts the tool in the build directory of its copy, with this row naming
+--- the copy, as CI's fixtures do. This file is a copy of internal/ci/artifact_row.tl below its doc, because neither
+--- project can require the other's modules. internal/build/eval_artifact_row_test.tl holds both to the same code.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
@@ -24,12 +23,13 @@ end
 
 local trailer_length <const> = 48
 
---- The bytes between the database and the trailer: the SHA-256 of all ahead of it, since version 3.
+--- Returns the byte length of the digest between the database and the trailer. In version 3 and later, this digest is
+--- the SHA-256 of all preceding bytes.
 local function digest_length(version: integer): integer
   return if version < 3 then 0 else 32 end
 end
 
---- `bytes`, an artifact, read apart at its trailer. Raises where it is none.
+--- Splits artifact `bytes` at its trailer and returns its parts. Raises if `bytes` is not a valid artifact.
 function ArtifactRow.apart(bytes: string): Apart
   local at = #bytes - trailer_length + 1
   local magic = bytes:sub(at, at + 7)
@@ -43,7 +43,8 @@ function ArtifactRow.apart(bytes: string): Apart
     database = bytes:sub(database_offset + 1, database_offset + database_length) }
 end
 
---- The `meta` rows of the database `bytes` carries, by key. `scratch` is a path to write it at while it is read.
+--- Returns the `meta` rows of the database in `bytes`, by key. `scratch` is a path to write the database to while
+--- reading it.
 function ArtifactRow.meta(bytes: string, scratch: string): {string:string}
   assert(Fs.write(scratch, ArtifactRow.apart(bytes).database))
   local db = assert(Sqlite.open(scratch))
@@ -57,12 +58,11 @@ function ArtifactRow.meta(bytes: string, scratch: string): {string:string}
   return out
 end
 
---- `bytes`, an artifact, with the database's `built_from` row set to `built_from`, or removed where that is nil,
---- and everything else as it was. The database is vacuumed, as the writer leaves it, so what two tools built from
---- different paths differ in is that row alone: with the row removed they are the same bytes, however many times
---- either was rewritten.
---- `scratch` is a path to write the database at while it is rewritten. `release`, where given, is set as the
---- `released_as` row, which names the release the bytes are.
+--- Returns artifact `bytes` with the database's `built_from` row set to `built_from` (or removed if `built_from` is
+--- nil) and everything else unchanged. The database is vacuumed as the writer leaves it, so two tools built from
+--- different paths differ only in that row. With the row removed they produce the same bytes, no matter how many
+--- times either was rewritten. `scratch` is a path to write the database to while rewriting it. If `release` is
+--- given, it is stored in the `released_as` row to name the release.
 function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, release?: string): string
   local parts = ArtifactRow.apart(bytes)
   -- A digest written over damage would hide it.
@@ -85,9 +85,9 @@ function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, r
   assert(db:close())
   local database = assert(Fs.read(scratch))
   assert(Fs.remove(scratch))
-  -- The header counts the transactions that wrote the file (bytes 24-27, and 92-95 for the version that count is
-  -- valid for) and the schema's changes (40-43, which a vacuum is), so a database rewritten twice would differ
-  -- from one rewritten once in nothing that is a row. They are set to zero, so what comes out depends on the rows
+  -- The header counts file-write transactions (bytes 24-27, and bytes 92-95 for the version that count is valid for)
+  -- and schema changes (bytes 40-43, which a vacuum increments). Without zeroing them, a database rewritten twice
+  -- would differ from one rewritten once even with identical rows. Zeroing them makes the output depend on the rows
   -- alone.
   local zero = "\0\0\0\0"
   database = database:sub(1, 24) .. zero .. database:sub(29, 40) .. zero .. database:sub(45, 92) .. zero ..

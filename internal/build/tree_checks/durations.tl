@@ -1,5 +1,5 @@
---- The check of the tree that a duration of the standard library names its unit: `timeout_ns`, not `timeout`, so
---- a caller need not read the doc to know what to pass.
+--- Checks that every duration in the standard library names its unit (`timeout_ns`, not `timeout`), so a caller does
+--- not need to read the doc to know what to pass.
 
 local _ = require("internal.build.reads.all")
 local tree_common = require("internal.build.tree_checks.common")
@@ -10,7 +10,8 @@ local type Build = build_schema.Build
 local record tree_durations
 end
 
---- The words that name a length of time: a name that is one, or ends in `_` and one, says no unit.
+--- Words that name a length of time. A name that equals one of these words, or ends with `_` followed by one, has no
+--- unit.
 local WORDS: {string} = { "timeout", "interval", "ttl", "max_age", "wait", "grace", "leeway", "keepalive", "expires_in" }
 
 --- The fields and parameters that still name no unit, by `<module> <symbol>`.
@@ -18,7 +19,7 @@ local WORDS: {string} = { "timeout", "interval", "ttl", "max_age", "wait", "grac
 -- since the pinned release checks internal/ci/'s tests, which set it.
 local held_back: {string} = { "cosmic.test Needs.timeout" }
 
---- Whether `name` is a length of time that names no unit.
+--- Returns true if `name` is a length of time that names no unit.
 function tree_durations.unitless(name: string): boolean
   for _, word in ipairs(WORDS) do
     if name == word or name:sub(-#word - 1) == "_" .. word then return true end
@@ -26,8 +27,8 @@ function tree_durations.unitless(name: string): boolean
   return false
 end
 
---- The integer fields or parameters of `signature` (a field's, or a function's) that [`tree_durations.unitless`]
---- takes.
+--- Returns the names of integer fields or parameters in `signature` (for a field or a function) for which
+--- [`tree_durations.unitless`] returns true.
 function tree_durations.named(signature: string): {string}
   local out: mut {string} = {}
   local function look(one: string)
@@ -45,9 +46,9 @@ function tree_durations.named(signature: string): {string}
   return out
 end
 
---- Each public field or parameter of `db`, the agent's modules apart, that names a length of time with no unit and
---- is not of `held` (by default the list above), as `<file>:<line>: <module> <symbol> ...`, and each of `held` that no
---- longer does.
+--- Returns findings as `<file>:<line>: <module> <symbol> ...` for each public field or parameter in `db` (except the
+--- agent's modules) that names a length of time with no unit and is not in `held`. Also reports each entry in `held`
+--- that matches no such field or parameter. `held` defaults to the list above.
 function tree_durations.durations(db: Build, held?: {string}): {string}
   return tree_signatures.told(db, "%integer%", held or held_back, tree_durations.named, function(name: string): string
     return " names `" .. name .. "`, a length of time, with no unit: name it `" .. name ..

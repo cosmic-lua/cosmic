@@ -15,11 +15,9 @@ local record Context
   worker: string
   work: string
   products: string
-  --- The variables [`Context.variable`], [`Context.given`] and
-  --- [`Context.required`] take by name, so that a misspelt one is a checker
-  --- error. They are the driver's, not
-  --- [`Env.Name`]'s: that enum is the library's, and the driver runs on the
-  --- pinned release's, which holds a name added there only once the pin moves.
+  --- Environment variable names accepted by [`Context.variable`], [`Context.given`] and [`Context.required`], so a
+  --- misspelt name is a checker error. These belong to the driver rather than [`Env.Name`], because [`Env.Name`]
+  --- comes from the pinned release's library and only gains new names when the pin moves.
   enum Variable
     --- "skip" leaves the checked suite to another leg.
     "COSMIC_CI_CHECKED_SUITE"
@@ -45,15 +43,16 @@ local record Context
     "COSMIC_CI_SHARD"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
-    --- What `platform named-suite` gives `cosmic test`, with spaces between, where COSMIC_CI_NAMED_TESTS names nothing.
+    --- Arguments `platform named-suite` passes to `cosmic test`, separated by spaces, if COSMIC_CI_NAMED_TESTS names
+    --- nothing.
     "COSMIC_CI_TEST_WORDS"
-    --- The project cache a local run's is copied from.
+    --- The project cache that a local run copies from.
     "COSMIC_ZIG_CACHE_FROM"
     --- The directory CI restored zig's project cache under.
     "COSMIC_ZIG_CACHE_SEED"
     --- zig's global cache.
     "COSMIC_ZIG_GLOBAL_CACHE"
-    --- The name of the leg, or of the job that is no leg.
+    --- The name of the leg, or of the job if it is not a leg.
     "COSMIC_WORKER"
     "GITHUB_SHA"
     "GITHUB_WORKSPACE"
@@ -63,21 +62,21 @@ local record Context
   end
 end
 
---- The environment variable `name`, or nil when it is unset or empty.
+--- Returns the environment variable `name`, or nil if it is unset or empty.
 function Context.variable(name: Context.Variable): string?
   local value = Seams.calls().env_get(name)
   if value == "" then return nil end
   return value
 end
 
---- The variable `name` of `env`, an environment held as a table, or nil when it is unset or empty.
+--- Returns variable `name` from the environment table `env`, or nil if it is unset or empty.
 function Context.given(env: {string:string}, name: Context.Variable): string?
   local value = env[name]
   if value == "" then return nil end
   return value
 end
 
---- The environment variable `name`, which must be set and not empty.
+--- Returns the environment variable `name`. Raises if `name` is unset or empty.
 function Context.required(name: Context.Variable): string
   local value = Context.variable(name)
   assert(value ~= nil, "missing required environment variable: " .. name)
@@ -117,9 +116,8 @@ function Context.target(): string
   return required("TARGET")
 end
 
---- Appends `text` to the run's summary page ([`StepEnv.summary`]), or
---- writes it to stdout when the step has none: true where it went to the
---- page.
+--- Appends `text` to the run's summary page ([`StepEnv.summary`]), or writes `text` to stdout if the step has no
+--- summary page. Returns true if `text` went to the summary page.
 function Context.summarize(text: string): boolean
   local seams = Seams.calls()
   local paged = true

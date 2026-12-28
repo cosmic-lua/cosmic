@@ -1,5 +1,5 @@
---- The `coverage` a run of `cosmic test` writes: each module's executable lines, whether the run hit them, and the
---- snapshot a run that hit the same lines leaves standing.
+--- The `coverage` data that a `cosmic test` run writes: each module's executable lines, whether the run hit them, and
+--- the snapshot left standing when a run hits the same lines.
 
 local type Coverage = require("cosmic.coverage")
 local type Sqlite = require("cosmic.sqlite")
@@ -11,12 +11,13 @@ local type Module = importer.Module
 local text = bind.text
 
 local record TestCoverage
-  --- What [`TestCoverage.write_module_coverage`] wrote: `lines` rows, one for each executable line, `hit` of them hit.
+  --- What [`TestCoverage.write_module_coverage`] wrote: `lines` rows, one for each executable line, `hit` of
+  --- them hit.
   record Written
     hit: integer
     lines: integer
   end
-  --- A snapshot of `coverage`: the run that wrote it, and how many of its lines that run hit, of how many.
+  --- A snapshot of `coverage`: the run that wrote it, how many lines that run hit, and the total number of lines.
   record Snapshot
     ran_at_ns: integer
     hit: integer
@@ -37,7 +38,7 @@ local function by_key<T>(a: Keyed<T>, b: Keyed<T>): boolean
   return a.key < b.key
 end
 
---- The keys of `set`, ascending.
+--- Returns the keys of `set` in ascending order.
 local function sorted_lines<T>(set: {integer: T}): {integer}
   local out: mut {integer} = {}
   for line in pairs(set) do
@@ -47,8 +48,8 @@ local function sorted_lines<T>(set: {integer: T}): {integer}
   return out
 end
 
---- The line count of `lines`, numbers joined by single spaces, and the flag of each as `row_statement`
---- binds them: "1" where `hit` holds the line and else "0".
+--- Returns the hit-flag string for `lines` (line numbers joined by single spaces) as `row_statement` binds it, and
+--- the number of lines hit. Each flag is "1" if `hit` contains the line and "0" otherwise.
 local function flags_of(lines: string, count: integer, hit: {integer:boolean}?): string, integer
   if hit == nil or next(hit) == nil then return string.rep("0", count), 0 end
   local flags: mut {string} = {}
@@ -68,13 +69,13 @@ end
 local row_statement <const> = "INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) " ..
   "VALUES (?1, ?2, ?3, CAST(?4 AS BLOB))"
 
---- Writes a row of `coverage_modules` for every module `each` visits (by path and source
---- hash) for `run_at_ns`, the view `coverage` spreading each to a row a line: the module's executable lines, as
---- [`coverage_report.lines_of`] returns them, and which of them `hits` has. The lines are those the syntax tree
---- gives of each source ([`internal.build.coverage.syntax_lines`]), kept by its hash in the working database's
---- `executable`. A module whose source the cache does not hold yet is read first by `ensure`, which keeps it and
---- returns why it could not, or "". A module with no executable line has no row. Returns the counts of what it
---- wrote, or nil and why it wrote none.
+--- Writes a `coverage_modules` row for each module that `each` visits (by path and source hash) for `run_at_ns`. The
+--- `coverage` view expands each row into one row per line, recording the module's executable lines (as returned by
+--- [`coverage_report.lines_of`]) and which of them appear in `hits`. Those lines come from the syntax tree of each
+--- source ([`internal.build.coverage.syntax_lines`]) and are cached by source hash in the working database's
+--- `executable` table. If a module's source is not yet cached, `ensure` reads and caches it, returning an error
+--- message on failure or "". A module with no executable lines gets no row. Returns the counts of written and hit
+--- lines, or nil and an error message on failure.
 function TestCoverage.write_module_coverage(handle: Sqlite.Handle,
                                             each: function(function(string, string): boolean, string): boolean, string,
                                             ensure: function(string): string,
@@ -113,25 +114,21 @@ function TestCoverage.write_module_coverage(handle: Sqlite.Handle,
   return totals, ""
 end
 
---- Every line [`internal.build.coverage`] found for every non-vendor module
---- `modules` holds, added as a new snapshot for `run_at_ns`. Rows are
---- never replaced, only later pruned by `prune_history` of [`internal.build.test`], so a file's
---- coverage trend over the kept window of runs is a plain query away
---- rather than only the latest run's numbers.
+--- Writes a new coverage snapshot for `run_at_ns` covering every line [`internal.build.coverage`] found in each
+--- non-vendor module in `modules`. Rows are never replaced and are only pruned later by `prune_history` in
+--- [`internal.build.test`], so a file's coverage trend over the kept window of runs can be queried directly rather
+--- than keeping only the latest run.
 ---
---- Also writes, for every test that ran, which of the lines it hit into
---- `hits_by_test`, one row a test, tagged with the test's identity
---- ("path name", as `by_test` is keyed) and its hits as [`internal.build.test_hits`]'s `take`
---- wrote them when it finished, in parts to join. A test whose verdict stood is not in
---- `by_test`, since its row from the run that produced the verdict
---- still stands for it.
+--- Also writes the lines hit by each test that ran into `hits_by_test`, one row per test. Each row is tagged with the
+--- test's identity ("path name", as keyed in `by_test`) and the hit parts produced by `take` in
+--- [`internal.build.test_hits`] to be joined. A test whose verdict stood is omitted from `by_test`, because its row
+--- from the run that produced the verdict still stands.
 ---
---- The lines each module has to hit are those of the text the checker read ([`coverage.lines_of`]).
+--- The lines each module must hit are those from the text the checker read ([`coverage.lines_of`]).
 ---
---- `native_lines` are the core's own C lines ([`Coverage.native_lines`]),
---- or none when the tree is not the one that C belongs to. Returns the
---- snapshot, whose counts are over every module written for this run, for
---- the run's own summary, or nil and why; the caller then drops what was written.
+--- `native_lines` holds the core's own C lines ([`Coverage.native_lines`]), or is empty when the tree is not the one
+--- that C belongs to. Returns the snapshot with totals across every module written for this run, for the run's
+--- summary. Returns nil and an error message on failure, and the caller then drops what was written.
 function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
                                      native_lines: Coverage.Hits,
                                      hits: Coverage.Hits,
@@ -154,9 +151,8 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
     coverage:close()
     return nil, tostring(test_trouble)
   end
-  -- The core's own C sits among the modules by path: a core that
-  -- observes it reports every line a block begins on, and a line is hit
-  -- when some window's hits name it (see [`Coverage.native_lines`]).
+  -- The core's own C sits among the modules by path. A core that observes it reports every line a block begins on,
+  -- and a line is hit when some window's hits include it (see [`Coverage.native_lines`]).
   local by_source: mut {string: Module} = {}
   local sorted_native: mut {Keyed<{integer:boolean}>} = {}
   for _, m in ipairs(modules) do
@@ -221,10 +217,8 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
     end
     return true, ""
   end
-  -- Keep the prepared statements from escaping when reporting a module's
-  -- lines itself throws. Turn that exception into the same infrastructure
-  -- error returned by an unsuccessful insert so the caller aborts the whole
-  -- recording transaction.
+  -- Keep the prepared statements from escaping if reporting a module's lines raises. Turn that error into the same
+  -- infrastructure error returned by an unsuccessful insert so the caller aborts the whole recording transaction.
   local made, trouble = false, ""
   local called, raised = pcall(function() made, trouble = write_rows() end)
   coverage:close()
@@ -242,9 +236,9 @@ end
 --- from.
 local snapshot_memo <const> = "coverage_snapshot"
 
---- The newest snapshot of `coverage`, where it is the one [`TestCoverage.keep_snapshot`] recorded under `key`: what a
---- run of that key would write again, a row for each module. Nil where it is another's, a run that recorded
---- none or an older tool's among them.
+--- Returns the newest snapshot of `coverage` if [`TestCoverage.keep_snapshot`] recorded it under `key` (the snapshot
+--- a run with that key would write again, one row per module). Returns nil if the newest snapshot belongs to a
+--- different key, including a run that recorded no snapshot or one written by an older tool.
 function TestCoverage.standing_snapshot(handle: Sqlite.Handle, key: string): Snapshot?
   local row, _ = handle:one("SELECT value, (SELECT max(ran_at_ns) FROM coverage_modules) FROM meta WHERE key = ?1",
     { text(snapshot_memo) })
@@ -255,8 +249,8 @@ function TestCoverage.standing_snapshot(handle: Sqlite.Handle, key: string): Sna
     lines = assert(math.tointeger(tonumber(lines))) }
 end
 
---- Records that `snapshot` follows from `key`, for [`TestCoverage.standing_snapshot`]. One that cannot be has the next
---- run write its rows again, and costs nothing else.
+--- Records that `snapshot` follows from `key`, for [`TestCoverage.standing_snapshot`]. If recording fails, the next
+--- run writes its rows again at no other cost.
 function TestCoverage.keep_snapshot(handle: Sqlite.Handle, snapshot: Snapshot, key: string)
   local _, _ = handle:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", { text(snapshot_memo),
     text(string.format("%d %d %d %s", snapshot.ran_at_ns, snapshot.hit, snapshot.lines, key)) })

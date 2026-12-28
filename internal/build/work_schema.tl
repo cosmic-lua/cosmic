@@ -1,8 +1,8 @@
 --- The schema of the working database, `build.db` ([`internal.build.work`]), in a module of its own, which requires only
 --- [`lang.analysis_schema`]: a module that [`internal.build.work`] requires may take a handle of it by its type without requiring
---- [`internal.build.work`] back. The modules of the compiler's, the analyzer's and the writer's identities (plans, derivation,
---- identity, link_index, the importer) take it by type too, so the checker reads their SQL: an edit to these tables
---- moves those identities, which is right, since it changes what they read.
+--- [`internal.build.work`] back. The modules of the compiler, analyzer, and writer identities (plans, derivation,
+--- identity, link_index, and the importer) take it by type too, so the checker reads their SQL. An edit to these
+--- tables moves those identities, which is right because it changes what they read.
 
 local analysis_schema = require("lang.analysis_schema")
 
@@ -166,10 +166,10 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                          run_at_ns INTEGER NOT NULL,
                                          seen INTEGER NOT NULL,
                                          elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
-  -- What each passing test that runs the program read of its modules, under its key with the program's
-  -- modules left out ([`internal.build.test_key`]'s `observed_lookup`), when it passed and how long it took: a
-  -- later run stands it where those modules are as they were. `test` and `run_at_ns` name its row of `hits_by_test`,
-  -- kept as long as this one ([`internal.build.test`]'s `prune_history`).
+  -- Records which program modules each passing test read, keyed by the test key without the program's modules
+  -- ([`internal.build.test_key`]'s `observed_lookup`), along with when it passed and how long it took. A later run
+  -- reuses this pass if those modules have not changed. `test` and `run_at_ns` identify its row in `hits_by_test`,
+  -- which is kept as long as this row ([`internal.build.test`]'s `prune_history`).
   [[CREATE TABLE IF NOT EXISTS observed_passes (rest_key TEXT PRIMARY KEY,
                                                 test TEXT NOT NULL,
                                                 names TEXT NOT NULL,
@@ -210,8 +210,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                                      PRIMARY KEY (test, kind, site, target, declared,
                                                                   actual)) WITHOUT ROWID]]
 
---- The view `coverage` over `coverage_modules`, a statement of its own after the table, so an open makes it again
---- where its text moved, as it does the `inputs` view.
+--- The `coverage` view over `coverage_modules`, kept as its own statement after the table so opening the database
+--- recreates it if its text changes, just like the `inputs` view.
 local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
   SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
          CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
@@ -240,273 +240,196 @@ local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
 --- the root. Their metadata witnesses membership changes for read-only
 --- freshness checks; it contributes nothing to a build or verdict identity.
 ---
---- `scanned` is every other file the walk finds -- a script, a README,
---- in cosmic's own tree everything under `internal/ci/` -- fingerprinted like
---- `tool`, without the bytes, and read only to find the TODOs it holds
---- (see `todos`): the build consumes none of it. A file over
---- [`internal.build.work`]'s `scanned_limit` is left out, as data rather than text.
+--- `scanned` holds every other file the walk finds (such as a script, a README, or in cosmic's own tree everything
+--- under `internal/ci/`). It is fingerprinted like `tool`, without the bytes, and read only to find TODOs (see
+--- `todos`); the build does not consume it. A file larger than [`internal.build.work`]'s `scanned_limit` is left out
+--- as data rather than text.
 ---
---- `linked` is every file whose links `cosmic fix` checks that is not
---- Teal ([`internal.build.link_files.checked`]): its Markdown, its Zig and, in cosmic's
---- own tree, its C.
---- Fingerprinted like `tool`, with the kind of file it is, and read to
---- find its links: `linked_found` holds each link as [`internal.build.link_files.found`]
---- reads it, and `linked_texts` each text so read, whether or not it
---- holds a link, both keyed by the text's hash and kind as a parse's
---- rows are by their source's, for the projection's index of links
---- ([`internal.build.link_index`]). They hold what the code `meta`'s `links_by`
---- names found, and go when other code stages.
+--- `linked` holds every non-Teal file whose links `cosmic fix` checks ([`internal.build.link_files.checked`]):
+--- Markdown, Zig, and (in cosmic's own tree) C. Each row is fingerprinted like `tool`, along with its file kind, and
+--- read to find its links. `linked_found` holds each link found by [`internal.build.link_files.found`], and
+--- `linked_texts` holds each text read this way, whether or not it contains a link. Both are keyed by the text's hash
+--- and kind (just as parse rows are keyed by their source hash) for the projection's link index
+--- ([`internal.build.link_index`]). They hold the results of the code named in `meta`'s `links_by`, and are cleared
+--- when other code stages.
 ---
---- `inputs` is every module source the compiler and checker see, as
---- a view: each staged `.tl` or `.d.tl` as it is, with the import path
---- and kind its position gives it, together with every row of
---- `derived` -- the test module a doc guide extracts to, the
---- declaration the syscall header generates to, the compiler a boot
---- puts in. A derived row's `file` names where it came from and
---- `from_hash` what that file hashed to, so it is stale exactly when
---- its file's row no longer matches, and a derivation is redone only
---- then. A tree source is never copied: the view reads it from
---- `files`.
+--- `inputs` is a view of every module source the compiler and checker see. It combines each staged `.tl` or `.d.tl`
+--- file (with the import path and kind given by its position) with every row of `derived` (test modules extracted
+--- from doc guides, declarations generated from the syscall header, and the compiler inserted by a boot). A derived
+--- row's `file` names its source file and `from_hash` holds that file's hash, so the row is stale exactly when its
+--- file's row does not match, and derivation runs again only then. Tree sources are never copied; the view reads them
+--- from `files`.
 ---
---- `parsed`, `requires` and `tests` are one parse of one source, keyed
---- by its content hash rather than its path: what a parse finds is a
---- function of the bytes alone, so a rename costs nothing and a row
---- can never be wrong. A row whose source no longer hashes among the
---- inputs is pruned, and every row goes when the analyzer changes.
---- `test_inputs` is the same parse's reading of a test module's
---- `policy` declaration ([`cosmic.test`]), as the `needs` it stands for:
---- one row per value a field lists (`true` for a flag, and the place of the call that
---- declares it (its line, column, offset and length) under `place`).
---- `links` is each link its comments hold ([`internal.cosmic.link_text`]), as
---- written: what it names is resolved only once every module is
---- known, as a projection is written ([`internal.build.link_index`]).
---- `stubs` is the stub of a source ([`internal.build.syntax_stub`]): the text a
---- project's checker reads in place of a module's, which cosmic's own
---- projection carries for its standard library, and whether it is
---- declaration-only. Every source with a top-level `return` has one,
---- though only those modules' are read: a test has none.
---- `globals` is where each `global` declaration of a source starts
---- (build.globals), a row each by line and column: the rows a build
---- refuses from ([`internal.build.plans`]'s `global_refusals`) without
---- reading a source again. A guide's example is at the line of the
---- module extracted from the guide.
---- `places` is where each type a source declares, and each field, method
---- and `function R.f` of one, and each value of an enum, has its name
---- ([`internal.build.syntax_places`]): a row each by dotted symbol from the top of the module (`R`, `R.Inner`,
---- `R.f`), its kind, and the line, byte column and byte length of the
---- name, and whether that name is `plain`: its line holds only ASCII and the
---- protocol numbers the lines before it as the lexer does, so its protocol
---- character is its column less one. `cosmic lsp` finds a declaration in
---- another module by it ([`internal.build.lsp.source`]) without parsing the module,
---- and without reading its text where the place is plain. A source derived
---- from another file (`mapped`) has the rows its `-- line` map names, at the
---- map's line of that file (column 1, length 0), and none if it has no map.
---- `members` is what each type a source declares has: a row for the type
---- (`name` ""), and one for each field, method, enum value and `function
---- R.f` of it ([`internal.build.syntax_members`]), under the same dotted symbol as
---- `places`, with its kind, where it is offered (`scope`) and its type as
---- written. `cosmic lsp` completes the members of a module by it
---- ([`internal.build.lsp.completion`]) without the checker's declarations of the
---- module. It is a table of its own because neither neighbour can hold
---- it: `places` has a row for where a name is declared and no more, and
---- `docs` is the documentation's view (a symbol is named as the module
---- exports it, a type no export reaches is left out, a member has no
---- scope or kind a read of it needs).
+--- `parsed`, `requires` and `tests` hold one parse of one source, keyed by its content hash rather than its path.
+--- Because a parse depends on the bytes alone, a rename costs nothing and a row can never be wrong. A row whose
+--- source hash is not among the inputs is pruned, and every row is dropped when the analyzer changes. `test_inputs`
+--- holds the `needs` derived from a test module's `policy` declaration ([`cosmic.test`]) during the same parse. It
+--- stores one row per value listed in a field, `true` for a flag, and the declaring call's line, column, offset and
+--- length under `place`. `links` holds each link in a source's comments ([`internal.cosmic.link_text`]) as written.
+--- Targets are resolved only after every module is known, when a projection is written
+--- ([`internal.build.link_index`]). `stubs` holds the stub of a source ([`internal.build.syntax_stub`]) and whether
+--- it is declaration-only. A project's checker reads the stub in place of the module's source, and cosmic's own
+--- projection carries these stubs for its standard library. Every source with a top-level `return` has a stub, though
+--- only the standard library modules' stubs are read. A test has no stub. `globals` records the starting line and
+--- column of each `global` declaration in a source (build.globals). A build refuses globals from these rows
+--- ([`internal.build.plans`]'s `global_refusals`) without reading the source again. A guide's example uses its line
+--- in the module extracted from the guide. `places` records the location of each declared type, field, method,
+--- `function R.f` and enum value in a source ([`internal.build.syntax_places`]). Each row holds the dotted symbol
+--- from the top of the module (`R`, `R.Inner`, `R.f`), its kind, the name's line, byte column and byte length, and
+--- whether the place is `plain`. A place is `plain` when its line holds only ASCII and the protocol numbers earlier
+--- lines the same way the lexer does, so its protocol character is its column minus one. `cosmic lsp` uses `places`
+--- to find a declaration in another module ([`internal.build.lsp.source`]) without parsing the module, and without
+--- reading the source text if the place is `plain`. A source derived from another file (`mapped`) has the rows named
+--- by its `-- line` map at that file's mapped line (column 1, length 0), or no rows if it has no map. `members`
+--- records the members of each type declared in a source ([`internal.build.syntax_members`]). It stores one row for
+--- the type (`name` "") and one for each field, method, enum value and `function R.f`, under the same dotted symbol
+--- as `places`, with its kind, where it is offered (`scope`) and its type as written. `cosmic lsp` uses `members` to
+--- complete a module's members ([`internal.build.lsp.completion`]) without loading the checker's declarations for the
+--- module. It is a separate table because neither neighbor can hold it: `places` records only where a name is
+--- declared, and `docs` holds the documentation view (symbols are named as exported, types unreachable from exports
+--- are omitted, and members lack the scope and kind that readers need).
 ---
---- `executable` is [`internal.build.coverage.syntax_lines.executable`]'s result for one
---- source, keyed by content hash as `parsed` is and written by the same
---- parse ([`internal.build.syntax_derivation`]), so a source parsed here or taken
---- from another checkout's parse is never parsed again for its coverage.
---- Its rule is the analyzer's, so a change to it forgets the row with the
---- rest of the parse. Coverage writes the row of a source that has none.
---- `lines` is every executable line number in ascending order, joined by
---- single spaces (e.g. "1 3 4 9"), rather than one row per line, since a
---- caller always wants the whole set back at once.
+--- `executable` holds the result of [`internal.build.coverage.syntax_lines.executable`] for one source, keyed by
+--- content hash like `parsed` and written by the same parse ([`internal.build.syntax_derivation`]). A source parsed
+--- here or taken from another checkout's parse is never parsed again for coverage. Because it shares the analyzer's
+--- rule, an analyzer change drops the row with the rest of the parse. Coverage writes the row if a source has none.
+--- `lines` stores every executable line number in ascending order, joined by single spaces (for example, "1 3 4 9"),
+--- rather than one row per line, because a caller always wants the whole set at once.
 ---
---- `todos` is every `TODO:` comment [`lang.todo_scan`] finds in one
---- staged file, keyed by the file's content hash like `parsed`: staging
---- scans a file in the same moment it reads it, so an unchanged file
---- costs nothing, and a row is a function of the bytes and the scan's
---- rule alone -- a change to the rule bumps [`internal.build.work`]'s `version`, and so does one
---- to what [`internal.build.patch`]'s [`Patch.parse`] takes as a record, whose
---- TODOs the rule reads apart. A row no
---- staged file hashes to any more is dropped at the end of the stage.
---- `todo_misses` is every comment that opens with a near miss of the
---- spelling ([`lang.todo_scan.misses`]), keyed and dropped as `todos` is, so
---- `cosmic todos` can say what it did not index and how to spell it.
---- `todos_fts` indexes their text for `cosmic todos <words>`, in FTS5's
---- external-content mode over `todos` -- which is why `todos` has a
---- rowid, `id`, where every other table here is WITHOUT ROWID -- and
---- three triggers keep it in step with every insert, delete and update.
---- `blames` is what `git blame` said about one TODO's first line, kept
---- while the file hashes the same and `HEAD` names the same commit
---- (`head`), which is all blame is a function of -- or a later one, when
---- the commits between them leave the file alone, which moves `head`
---- on. `cosmic todos` fills it, since a build has no business running
---- git.
+--- `todos` holds every `TODO:` comment that [`lang.todo_scan`] finds in a staged file, keyed by the file's content
+--- hash like `parsed`. Staging scans a file as it reads it, so an unchanged file costs nothing, and each row depends
+--- only on the bytes and the scan rule. Changing the scan rule bumps [`internal.build.work`]'s `version`, as does
+--- changing what [`internal.build.patch`]'s [`Patch.parse`] treats as a record, whose TODOs the rule reads
+--- separately. Rows that no staged file hashes to are dropped at the end of staging. `todo_misses` holds every
+--- comment that starts with a near miss of the `TODO:` spelling ([`lang.todo_scan.misses`]), keyed and dropped like
+--- `todos`, so `cosmic todos` can report what it did not index and how to spell it. `todos_fts` indexes the text of
+--- `todos` for `cosmic todos <words>` using FTS5 external-content mode. Because FTS5 requires a rowid, `todos` has an
+--- `id` column while the other tables here are WITHOUT ROWID. Three triggers keep `todos_fts` in sync on every
+--- insert, delete and update. `blames` caches what `git blame` reports for a TODO's first line. A row stays valid
+--- while the file's hash and `HEAD` (`head`) are unchanged, or when commits between `head` and a later `HEAD` leave
+--- the file untouched (which advances `head`). `cosmic todos` fills this table because a build does not run git.
 ---
---- Raw cores are build outputs under the build directory's `core`; they are never copied into
---- this working database. The compiler lives in `derived`, the one row
---- there with no file behind it.
+--- Raw cores are build outputs under the build directory's `core`. They are never copied into this working database.
+--- The compiler lives in `derived`, the only row there with no file behind it.
 ---
---- `zoneinfo` is the IANA time zone database the binary carries, one
---- TZif file per zone name (`vendor/tzdata`), for [`cosmic.time`] to fall
---- back on where the host has no zone files. Like the compiler, it has
---- no staged file behind it: a boot reads the vendored tree, and a
---- Teal-only rebuild copies the running binary's rows back in. It
---- keeps a rowid, unlike the tables around it: a WITHOUT ROWID table
---- keeps a row inside an index page, where a zone file past about a
---- kilobyte spills into overflow pages, and rows are only ever written
+--- `zoneinfo` holds the IANA time zone database that the binary carries, one TZif file per zone name
+--- (`vendor/tzdata`). [`cosmic.time`] falls back to it if the host has no zone files. Like the compiler, `zoneinfo`
+--- has no staged file behind it. A boot reads the vendored tree, and a Teal-only rebuild copies the running binary's
+--- rows back in. Unlike the tables around it, `zoneinfo` keeps a rowid. A WITHOUT ROWID table stores a row inside an
+--- index page, where a zone file larger than about a kilobyte spills into overflow pages. Rows are only ever written
 --- in name order, so the rowid never varies.
 ---
---- `web_assets` is the browser-side files [`cosmic.web`] serves under
---- `/_web/` (`vendor/htmx`, `vendor/htmx-ext-sse`), each with its
---- SHA-256, its SHA-384 as base64 (the value of a `integrity` attribute)
---- and its version, which a boot computes from the vendored bytes. Like
---- `zoneinfo` it has no staged file behind it.
+--- `web_assets` holds the browser-side files that [`cosmic.web`] serves under `/_web/` (`vendor/htmx`,
+--- `vendor/htmx-ext-sse`). Each row holds the file's SHA-256, its SHA-384 as base64 (the value of an `integrity`
+--- attribute), and its version, which a boot computes from the vendored bytes. Like `zoneinfo`, it has no staged file
+--- behind it.
 ---
---- `compiled` is one compile of one module, keyed by the module's key
---- -- the hash of its kind, its source, its import closure's keys and
---- the tool -- so a module whose key stands is never compiled again,
---- and `plan` is this run's key and graph key for every module it built, in build
---- order. `tool` is the hash of the tool that made a compile, and
---- `seen` the last run that used it: a compile another tool made is
---- dropped the moment this one runs, and one no run has used in the
---- last hundred (and ten more: [`internal.build.importer`] writes `seen` only
---- once it is ten runs old, since a row holds the Lua and the bytecode)
---- goes too, so an edit undone is still free and the cache stays
---- bounded.
+--- `compiled` holds one compile of one module, keyed by the module's key: the hash of its kind, its source, its
+--- import closure's keys, and the tool. A module whose key has not changed is never compiled again. `plan` holds this
+--- run's key and graph key for every module this run built, in build order. `tool` is the hash of the tool that made
+--- a compile, and `seen` is the last run that used it. A compile made by another tool is dropped as soon as this tool
+--- runs. A compile that no run has used in the last hundred runs (and ten more) is also dropped.
+--- [`internal.build.importer`] writes `seen` only once it is ten runs old, because a row holds the Lua and the
+--- bytecode. That way, an undone edit is still free and the cache stays bounded.
 ---
---- `deflated` is the compressed text of a source, by the source's SHA-256
---- and the core that compressed it, which [`internal.build.writer`] puts in a
---- projection beside it instead of compressing every source on each write.
---- `lexed_code` is the hash of a module's code text and the modules it requires, a line each ([`internal.build.code_text`]), by the source's SHA-256 (a seed
---- file's as `seed <hash>`) and the lexer key ([`internal.build.code_hash`]'s `lexed_by`) of the tool whose lexer read it,
---- which [`internal.build.identity`] hashes into the tool's identities instead of lexing each module on each build; it holds
---- the rows of the running tool's lexer key alone.
---- `kept_bytecode` is a compile's bytecode alone, as `string.dump` wrote it,
---- by the compile's key, which a projection's modules take theirs from.
+--- `deflated` holds the compressed text of a source, keyed by the source's SHA-256 and the core that compressed it.
+--- [`internal.build.writer`] copies it into a projection instead of compressing every source on each write.
+--- `lexed_code` holds the hash of a module's code text and its required modules, one per line
+--- ([`internal.build.code_text`]), keyed by the source's SHA-256 (`seed <hash>` for a seed file) and the lexer key
+--- ([`internal.build.code_hash`]'s `lexed_by`) of the tool that lexed it. [`internal.build.identity`] hashes these
+--- rows into the tool's identities instead of lexing every module on each build. It keeps only rows for the running
+--- tool's lexer key. `kept_bytecode` holds a compile's bytecode alone, as written by `string.dump`, keyed by the
+--- compile's key. A projection's modules take their bytecode from this table.
 ---
---- `compressed` is the gzip and zstd of a static file (NULL where not worth
---- keeping), by its path, SHA-256, the digest of the rules that chose them
---- ([`cosmic.mime`]) and the core that compressed it, which [`internal.build.writer`]
---- puts in a projection's `payload` instead of compressing every file on
---- each write. A file whose encoder failed has no row, so it is tried again.
---- A pair this checkout lacks is taken from the cache every checkout shares
---- ([`internal.build.shared_compiles`]'s cache.db), and one made here is offered to
---- it, so a fresh worktree or clone compresses only what no sibling has.
+--- `compressed` holds the gzip and zstd forms of a static file (NULL if not worth keeping), keyed by path, SHA-256,
+--- the digest of the selection rules ([`cosmic.mime`]) and the core that compressed it. [`internal.build.writer`]
+--- copies these into a projection's `payload` instead of compressing every file on each write. A file whose encoder
+--- failed has no row, so it is retried. A pair missing from this checkout is taken from the shared cache
+--- ([`internal.build.shared_compiles`]'s cache.db), and a pair made here is offered to it, so a fresh worktree or
+--- clone compresses only what no sibling checkout has.
 ---
---- `typed_refs` is what one compile's checker found a record's field
---- used through (build.receivers): keyed by the compile's own key,
---- since a value's type depends on everything its module imports, and
---- dropped with the compile it rode on.
+--- `typed_refs` records what a compile's checker found each record field used through (build.receivers). It is keyed
+--- by the compile's key because a value's type depends on everything its module imports, and it is dropped with that
+--- compile.
 ---
---- `stale_marks` is each marker of a module that holds more findings
---- than its line has, as the compile that held the module to its markers
---- found it ([`lang.ceilings`]): keyed and dropped as
---- `typed_refs` is. The check of the tree tells them, through `plan`.
+--- `stale_marks` records each marker in a module that holds more findings than its line has, as found by the compile
+--- that checked the module against its markers ([`lang.ceilings`]). It is keyed and dropped like `typed_refs`. The
+--- tree check reports them through `plan`.
 ---
---- `builds` is one row per run: what was staged, what was read, what
---- was compiled and what came from the cache, and how the run ended.
---- `ms` is from the run's start to when its row was written, which is
---- not the same point for every verb. `cosmic test` and a boot, which
---- hold the rebuild lock, write the row once the projection is
---- published, so it counts the publication. Every other build (a file
---- run, `cosmic build`, `embed`, a lookup's or `fix`'s) writes it in the
---- transaction its compile commits ([`internal.build.writer`]'s `write_recorded`), so
---- that a run removing the file once the locks are free cannot lose
---- it; its `ms` stops at that commit and leaves the publication out.
+--- `builds` holds one row per run: what was staged, read, compiled and taken from the cache, and how the run ended.
+--- `ms` measures from the run's start to when the row is written, which differs by command. `cosmic test` and a boot
+--- hold the rebuild lock and write the row after publishing the projection, so `ms` includes publication. Every other
+--- build (a file run, `cosmic build`, `embed`, a lookup or `fix`) writes the row in the compile's commit transaction
+--- ([`internal.build.writer`]'s `write_recorded`) so a run that removes the file after the locks are free cannot lose
+--- it. For those builds, `ms` stops at that commit and excludes publication.
 ---
---- `runs` is one row per test, keyed by the module and the test's own
---- name inside it, so a later run of the same test replaces its row.
---- `key` is what the verdict is a function of, the digest of the
---- test's declared inputs ([`internal.build.declared_key`]); `run_at_ns` the `cosmic test`
---- invocation whose coverage rows credit the verdict.
---- `elapsed_ns` is how long the test function itself took to run, by
---- [`cosmic.time`]'s monotonic clock: wall time, not CPU time. For a test
---- settled from a standing verdict it is the elapsed time of the run
---- that produced that verdict, so `runs` always tells "how long does
---- this test take", even when most tests are cached.
+--- `runs` holds one row per test, keyed by the module and the test name, so a later run of the same test replaces its
+--- row. `key` is the digest of the test's declared inputs ([`internal.build.declared_key`]), and the verdict depends
+--- on it. `run_at_ns` is the `cosmic test` invocation whose coverage rows credit the verdict. `elapsed_ns` is how
+--- long the test function itself took to run by [`cosmic.time`]'s monotonic clock (wall time, not CPU time). For a
+--- test settled from a standing verdict, `elapsed_ns` is the elapsed time of the run that produced that verdict, so
+--- `runs` always reports how long the test takes even when most tests are cached.
 ---
---- `failures` is the history `runs` does not keep: a row for each
---- failure a run recorded, with its `runs` `key` and `message`, the
---- newest `kept_failures` of each test ([`internal.build.test`]'s
---- `prune_history`). A failure whose nonempty `key` is that of a later
---- pass is a flake: the same inputs gave both.
+--- `failures` is the history `runs` does not keep: one row for each failure a run recorded, with its `runs` `key` and
+--- `message`, keeping the newest `kept_failures` per test ([`internal.build.test`]'s `prune_history`). A failure
+--- whose nonempty `key` matches a later pass is a flake: the same inputs gave both.
 ---
---- `verdicts` is one row per key ever seen, with its verdict and the
---- invocation that produced it, and `seen` the last run that relied on
---- it: while a key stands and its verdict passed, the test is not run
---- again, and an edit undone finds its old key again. One no run has
---- relied on in the last ten ([`internal.build.test`]'s `kept_runs`) is dropped,
---- and with it the `hits_by_test` rows that neither a verdict nor a row of
---- `observed_passes` names. `elapsed_ns` carries the duration of the run that
---- reached this verdict, which `runs` reports for a test settled from it.
+--- `verdicts` holds one row per key ever seen, with its verdict, the invocation that produced it, and `seen`, the
+--- last run that relied on it. While a key stands and its verdict passed, the test does not run again, and undoing an
+--- edit finds its old key again. A verdict that no run has relied on in the last ten runs ([`internal.build.test`]'s
+--- `kept_runs`) is dropped, along with any `hits_by_test` rows that neither a verdict nor a row of `observed_passes`
+--- names. `elapsed_ns` holds the duration of the run that reached this verdict, which `runs` reports for a test
+--- settled from it.
 ---
---- `digests` is the hash of each file a sandboxed run's keys looked
---- at ([`internal.build.declared_key`]) -- declared inputs beyond what the stage
---- hashes, the tree's tool and vendor/ among them -- by absolute path,
---- with what `lstat` said of it then: a later run whose `lstat` says
---- the same reads none of them again. A sandboxed run that read one
---- writes what it looked at: a run of the whole tree in place of the
---- rest, so a file no test declares any more goes.
+--- `digests` holds the hash of each file that a sandboxed run's keys read ([`internal.build.declared_key`]), keyed by
+--- absolute path along with its `lstat` metadata. These are declared inputs beyond what the stage hashes, including
+--- the tree's tool and vendor/. If a later run gets the same `lstat` metadata, it does not read those files again. A
+--- sandboxed run that reads any of these files writes the ones it checked. A whole-tree run replaces the rest, so a
+--- file no test declares anymore is dropped.
 ---
---- `test_runs`/`coverage_modules`/`hits_by_test` are real history instead:
---- one snapshot per `cosmic test` invocation, but for one whose tests
---- all stood where the newest snapshot holds what it would write, each
---- run identified by its own start time in nanoseconds (`ran_at_ns`),
---- the convention `runs.ran_at_ns` uses. This database never ships, but its growth is
---- still bounded: [`internal.build.test`]'s `prune_history`
---- runs in the same transaction as every write here and keeps
---- `coverage_modules` to the newest `kept_snapshots` runs, `hits_by_test`
---- to what a standing verdict or a row of `observed_passes` still
---- credits, and `test_runs` to what
---- either of those still references.
+--- `test_runs`, `coverage_modules` and `hits_by_test` keep real history instead: one snapshot per `cosmic test`
+--- invocation, except when all tests stood and the newest snapshot already holds what the run would write. Each run
+--- is identified by its start time in nanoseconds (`ran_at_ns`), the same convention `runs.ran_at_ns` uses. This
+--- database never ships, but its growth is still bounded. [`internal.build.test`]'s `prune_history` runs in the same
+--- transaction as every write here. It limits `coverage_modules` to the newest `kept_snapshots` runs, `hits_by_test`
+--- to what a standing verdict or a row of `observed_passes` still credits, and `test_runs` to what either of those
+--- still references.
 ---
---- `test_runs` holds one row per snapshot, so a run's
---- own `ran_at_ns` can be confirmed to exist (or listed, or joined
---- against) without inspecting `coverage` itself.
+--- `test_runs` holds one row per snapshot, so a run's `ran_at_ns` can be confirmed to exist, listed, or joined
+--- against without inspecting `coverage`.
 ---
---- `coverage` is a view with one row per executable line of one module per
---- run, spread from `coverage_modules`, which holds one row per module: its
---- lines, and for each a "1" or "0" for hit. A row a line, written for every
---- run, was most of the cost of a run that ran one test. A run's total is `COUNT(*) GROUP BY path
---- WHERE ran_at_ns = ?` and its hit count is the same query with `AND
---- hit = 1`, and a specific never-hit line in a specific run can be
---- pointed at directly rather than only counted. A new run adds rows
---- rather than replacing the last run's, so a file's coverage trend
---- over the kept window of runs is a plain query away.
+--- `coverage` is a view with one row per executable line of each module per run. It expands `coverage_modules`, which
+--- stores one row per module with its lines and a "1" or "0" hit flag for each. Writing one row per line for every
+--- run would take most of the time of a single-test run. A run's total is
+--- `COUNT(*) GROUP BY path WHERE ran_at_ns = ?`, and its hit count adds `AND hit = 1`. You can query a specific
+--- never-hit line in a specific run directly rather than only counting lines. Each new run adds rows instead of
+--- replacing the previous run's rows, so a file's coverage trend over the kept window of runs is a plain query.
 ---
---- `hits_by_test` records what `coverage` cannot:
---- which lines a given test hit in a given run. It is one row per test
---- per run, its `hits` every line the test hit, as [`internal.build.test_hits`]'s
---- `take` writes them, each module's lines beside the text they are
---- numbered in (a pure store's import's by instruction, which the run that
---- stands on them places), as the shared verdicts hold them too: one row per line hit would be millions a
---- run, and writing them, then deleting the last run's, cost a full run
---- most of its time.
+--- `hits_by_test` records what `coverage` cannot: which lines a given test hit in a given run. It holds one row per
+--- test per run. Its `hits` column stores every line the test hit in the format [`internal.build.test_hits`]'s `take`
+--- writes (the same format shared verdicts use): each module's lines beside the text they are numbered in (for a pure
+--- store's import, by instruction, which the run that stands on them places). Storing one row per line hit would
+--- produce millions of rows per run, and writing them and deleting the previous run's rows would take most of a full
+--- run's time.
 ---
---- `type_violations` holds what the last `cosmic test --check-types` run
---- reported ([`internal.build.test`]'s `keep_violations`): a row for each distinct
---- violation, where it was met and the first test that met it, replacing
---- the run before's. `type_violation_tests` holds a row for every test that
---- met each, with how often, so the tests that meet any are counted.
+--- `type_violations` holds what the last `cosmic test --check-types` run reported ([`internal.build.test`]'s
+--- `keep_violations`), replacing the previous run's rows. It has one row per distinct violation, recording where it
+--- occurred and the first test that hit it. `type_violation_tests` holds one row per test that hit each violation,
+--- along with the count, so the tests that hit any violation can be counted.
 ---
---- The statements of `derived`, `inputs` and the tables a parse fills
---- are [`lang.analysis_schema`]'s, which this places between the
---- stage's and the records': what a parse's rows are shaped by is kept
---- apart from the rest of this module, which the identity of the code that
---- compiles does not hold ([`internal.build.code_identity`]).
+--- The statements for `derived`, `inputs` and the tables a parse fills come from [`lang.analysis_schema`], which this
+--- module places between the stage's statements and the records' statements. This keeps the shape of a parse's rows
+--- separate from the rest of this module, which is not in the identity of the code that compiles
+--- ([`internal.build.code_identity`]).
 local schema Database = STAGE .. ";\n" .. analysis_schema.Analysis.ddl .. ";\n" .. RECORDS .. ";\n" .. COVERAGE_VIEW
 
 local record work_schema
   --- The schema of the working database: [`work_schema.statements`] joined.
   type Database = Database
-  --- What creates the database, in order: the stage's statements as
-  --- one, each of the analysis's (the `inputs` view on its own, which
-  --- an open makes again where its text moved), then the records' as
-  --- one, then the view `coverage`, on its own for the same reason. `IF NOT EXISTS` because the file is opened again and again
-  --- across runs rather than built fresh every time.
+  --- The statements that create the database, in order: the stage statements as one, each analysis statement (the
+  --- `inputs` view is on its own and recreated on open if its text changed), the record statements as one, and the
+  --- `coverage` view on its own for the same reason. They use `IF NOT EXISTS` because the file is reopened across
+  --- runs rather than built fresh every time.
   mut statements: mut {string}
 end
 

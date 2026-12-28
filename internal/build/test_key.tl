@@ -1,26 +1,18 @@
---- The part of `cosmic test` that makes a verdict's key, looks a verdict
---- up under it, and gives a worker what it runs on: the key's inputs
---- gathered once for a run ([`test_key.gather`]), a test's key
---- ([`declared_of`]) and the lookup of its verdict ([`test_key.lookup`]),
---- what a verdict kept for it is ([`test_key.keep`]), the stores and sealed
---- databases a worker is given and a key holds, its sandbox's plan and
---- environment, hold and policy and the command that starts it
---- ([`test_key.prepare`]), and the digests of the harness itself
---- ([`test_key.harness`]). The runner, [`internal.build.test`], schedules the
---- workers, keeps the history and the coverage and says the summary; it
---- calls this for each of those and makes no key.
+--- Builds verdict keys, looks up verdicts, and prepares what a `cosmic test` worker runs on: per-run key inputs
+--- ([`test_key.gather`]), test keys ([`declared_of`]), verdict lookup ([`test_key.lookup`]) and stored verdicts
+--- ([`test_key.keep`]), worker stores, sealed databases, sandbox plans, environments, holds, policies and start
+--- commands ([`test_key.prepare`]), and harness digests ([`test_key.harness`]). The runner ([`internal.build.test`])
+--- schedules workers, keeps history and coverage, and prints the summary; it calls this module for the work above and
+--- builds no keys itself.
 ---
---- This module is the one the harness holds of the runner, alone
---- (`key_own`): every key holds its code, by the harness's digest, so an
---- edit to it that changes its bytecode runs every test again, and an
---- edit to the runner moves nothing. What is the runner's and what is this module's is decided by
---- that rule: code that computes a key, looks a verdict up or keeps one,
---- or decides what a worker is given is here; where a part could be
---- either, it is here. The types they share are [`internal.build.test_state`]'s.
+--- This is the only part of the runner that the harness includes (`key_own`). Every key includes this module's code
+--- via the harness digest, so an edit here that changes its bytecode reruns every test, while an edit to the runner
+--- moves no keys. That rule decides what belongs here: code that computes a key, looks up or stores a verdict, or
+--- decides what a worker receives goes here. If a part could go in either module, it goes here. Shared types live in
+--- [`internal.build.test_state`].
 ---
---- Held alone, its requires are not walked: what it reaches beyond the
---- modules the harness holds is outside internal/build/harness_epoch.tl's `library`
---- rule (`key_own` says why).
+--- Because this module is included alone, its requires are not walked: anything it reaches beyond the harness's
+--- modules is outside internal/build/harness_epoch.tl's `library` rule (`key_own` explains why).
 
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -73,50 +65,46 @@ local type State = require("internal.build.test_state")
 local _ = require("internal.build.reads.all")
 
 local record test_key
-  --- What of the running binary a run holds of the code a worker runs,
-  --- or that writes what it is given ([`binary_harness`]).
+  --- The running binary's test harness as recorded for a run: the code a worker runs and the code that writes what
+  --- the worker receives ([`binary_harness`]).
   record Harness
     --- A digest of each module of the test harness by its name and its
     --- bytecode with the debug information stripped ([`test_key.harness`]):
     --- what a worker runs, and the code that makes and reads its key.
     modules: {string:string}
-    --- One digest of all of `modules`, which every key holds beside the
-    --- epoch ([`test_key.begin`]): an edit to the harness that changes a
-    --- module's stripped bytecode moves every key, and one that changes
-    --- none (a comment, a blank line, a line number) moves none.
+    --- A single digest of all `modules`, held in every key beside the epoch ([`test_key.begin`]). An edit to the
+    --- harness that changes a module's stripped bytecode moves every key. An edit that changes no bytecode (a
+    --- comment, a blank line, a line number) moves no key.
     digest: string
-    --- The modules `modules` holds, and those of them the harness runs
-    --- -- what every worker loads and `harness_own` -- whose requires
-    --- internal/build/harness_epoch_test.tl holds to `names`.
+    --- `names` lists the modules in `modules`. `runs` lists those the harness runs (what every worker loads and
+    --- `harness_own`), whose requires internal/build/harness_epoch_test.tl holds to `names`.
     names: {string}
     runs: {string}
     --- The digest of the code that writes a closure store, which salts
     --- each store's address ([`internal.build.closure_store`]'s `address`).
     store_salt: string
-    --- The set of the names of the modules the binary carries, which
-    --- [`worker.judge`] holds what a worker loaded to.
+    --- The set of module names the binary carries. [`worker.judge`] holds what a worker loaded to this set.
     carried: mut {string:boolean}
   end
 
-  --- What [`test_key.prepare`] made of a job: the command that starts its
-  --- worker, or none and why it cannot be started.
+  --- The result of [`test_key.prepare`] for a job: the command that starts its worker, or no command and the reason
+  --- it cannot be started.
   record Prepared
     command: worker.Command?
     --- Why there is no command: the failure the runner records for the test.
     trouble: string
-    --- Whether the test is refused for it (its `host` paths cannot be
-    --- given, its sandbox's plan is refused) rather than failed.
+    --- True if the test is refused for `trouble` rather than failed (its `host` paths cannot be given, or its sandbox
+    --- plan is refused).
     refused: boolean
-    --- For a worker its module's `noexec` leaves no way to start: why the
-    --- host cannot check the test, which the runner records as a skip.
+    --- Why the host cannot check the test when the module's `noexec` leaves no way to start a worker. The runner
+    --- records this reason as a skip.
     unavailable: string?
     --- For a worker that runs its module's tests in copies of itself ([`worker.run`]'s `--fork`): the pipe its
     --- records come on. Nil for a worker that runs one test.
     relay?: worker.Relay
   end
 
-  --- The compiler identities the running binary names
-  --- ([`test_key.compiler_identity`]).
+  --- The compiler identities the running binary lists ([`test_key.compiler_identity`]).
   record Compiler
     --- The identity a tree is compiled with.
     tool: string
@@ -124,9 +112,8 @@ local record test_key
     compiled_by: string
   end
 
-  --- The runtime the running binary is: its identity as [`Store.meta`] names
-  --- it, and `runtime`, what every key holds of the runtime before the
-  --- run's sandbox adds its own part.
+  --- The running binary's runtime: `identity` as [`Store.meta`] names it, and `runtime`, which every key holds before
+  --- the run's sandbox adds its own part.
   record Runtime
     identity: string
     runtime: string
@@ -139,9 +126,8 @@ local record test_key
     runtime: string
     --- Whether each worker runs sandboxed.
     sandbox: boolean
-    --- The harness's epoch ([`test_key.epoch_of`]) and the timeout each
-    --- worker runs under, which every key holds, and the host's slowdown,
-    --- which multiplies it ([`timeout_ns_of`]).
+    --- The harness's epoch ([`test_key.epoch_of`]) and the worker timeout, which every key holds, and the host's
+    --- slowdown factor that multiplies the timeout ([`timeout_ns_of`]).
     epoch: string
     timeout_ns: integer
     slowdown: integer
@@ -154,7 +140,7 @@ local record test_key
   --- What [`test_key.gather`] reads of the run, which the runner has made
   --- by the time every test is keyed.
   record Gather
-    --- The working database, and its path for what is said of it.
+    --- The working database, and its path for messages about it.
     records: Sqlite.Handle
     records_path: string
     --- Every module of the tree, and those the run selected.
@@ -162,15 +148,16 @@ local record test_key
     selected: {Module}
     --- The tests of the tree the build left out, by path ([`importer.Result`]'s `apart`).
     apart: {string}
-    --- Whether it selected every test of the tree: no selector, no shard, and neither benchmarks nor deep fuzzing alone.
+    --- Whether the run selected every test of the tree: no selector, no shard, and neither benchmarks nor deep
+    --- fuzzing alone.
     whole: boolean
     --- The projection the closure stores are derived from, the tree's root
     --- and whether it is cosmic's own.
     database: string
     root: string
     own_tree: boolean
-    --- The binary's runtime identity, and the compiler's, which the tree is
-    --- compiled with and by ([`test_key.compiler_identity`]), with run-time checks or without.
+    --- The binary's runtime identity, the compiler identities the tree is compiled with and by
+    --- ([`test_key.compiler_identity`]), and whether run-time checks are enabled.
     identity: string
     tool: string
     compiled_by: string
@@ -186,12 +173,11 @@ local record test_key
 
   --- What a lookup of a test's verdict found ([`test_key.lookup`]).
   record Lookup
-    --- The test's key, or nil for one that has none: it reaches a network
-    --- beyond loopback, or reads a link out of the tree, so it runs every
-    --- time.
+    --- The test's key, or nil if the test has no key. A test has no key if it reaches a network beyond loopback or
+    --- reads a link out of the tree, so it runs every time.
     key: string?
-    --- The verdict this checkout holds under it, and the one another
-    --- checkout reached under it ([`internal.build.shared_verdicts`]), if either.
+    --- The verdict this checkout holds under `key`, and the verdict another checkout reached under `key`
+    --- ([`internal.build.shared_verdicts`]), if either exists.
     own: Verdict?
     elsewhere: shared_verdicts.Found?
     --- Whether the shared verdicts were asked.
@@ -201,8 +187,8 @@ local record test_key
     outcome: Outcome
     --- For a test that runs and runs the program, its key with the program's modules left out ([`observed_lookup`]).
     rest_key?: string
-    --- For one that shares a verdict reached under another key, on the modules it read then ([`observed_shared`]):
-    --- that verdict as it is to be shared under this key, and what it read.
+    --- For a test that shares a verdict reached under another key on the modules it read then ([`observed_shared`]):
+    --- that verdict to share under this key, and what it read.
     kept_as?: shared_verdicts.Kept
     read_as?: shared_verdicts.Read
   end
@@ -210,15 +196,14 @@ local record test_key
   --- How a finished job's worker was judged ([`test_key.judge`]), with what
   --- its verdict turns on: whether it passed, and whether it checked.
   record Judged
-    --- What its worker reported, nil where there is no report to go by.
+    --- What the worker reported, or nil if there is no report.
     report: worker.Report?
     --- Whether it passed: a worker's pass that made no call to `assert`
     --- is a failure under a held run.
     passed: boolean
     message: string
-    --- Why it checked nothing, where it passed having said so
-    --- ([`Test.skip`], or a host that cannot check it), else "": the first
-    --- line of what it gave.
+    --- The first line of the skip reason if the test passed without checking ([`Test.skip`], or a host that cannot
+    --- check it), or "" otherwise.
     skipped: string
     --- Whether it passed, and was not skipped, without one call to
     --- `assert` ([`worker.Judgement.unchecked`]).
@@ -228,12 +213,12 @@ local record test_key
     --- Whether it checked something: neither skipped nor unchecked. A
     --- verdict is kept only of a test that did ([`test_key.keep`]).
     checked: boolean
-    --- Whether it met no violation of a checked run's checks: one that met any is kept as a failure is,
-    --- so no verdict of it stands ([`test_key.keep`]).
+    --- Whether the test met no violation of a checked run's checks. A test that met a violation is kept as a failure,
+    --- so its verdict does not stand ([`test_key.keep`]).
     clean: boolean
   end
 
-  --- The least limit, in nanoseconds on the reference host, of a module whose tests start this program
+  --- The minimum limit, in nanoseconds on the reference host, for a module whose tests start this program
   --- ([`timeout_ns_of`]): 30 s.
   starts_program_ns: integer
 end
@@ -257,13 +242,12 @@ local type Judged = test_key.Judged
 
 local text = bind.text
 
--- Key material -- the tool's identity salting a compile, a checkout's
--- id -- is hashed through internal.build.digest, as internal.build.declared_key's is, not
--- cosmic.hash: a key's value turns on no library module outside the
--- harness (`harness`).
+-- Key material (the tool's identity salting a compile, a checkout's id) is hashed through internal.build.digest, as
+-- in internal.build.declared_key, not cosmic.hash. A key's value turns on no library module outside the harness
+-- (`harness`).
 local hex_sha256 = hashing.hex_sha256
 
---- Every verdict ever reached, by key.
+--- Returns every verdict ever reached, by key, or nil and an error message if the query fails.
 function test_key.known_verdicts(handle: Sqlite.Handle): {string:Verdict}?, string
   local rows, trouble = handle:rows(
     "SELECT key, passed, run_at_ns, elapsed_ns FROM verdicts")
@@ -294,20 +278,20 @@ function test_key.record_verdict(handle: Sqlite.Handle, key: string, passed: boo
   return answered, ""
 end
 
---- What a run that has none of them loops over.
+--- Empty tables to loop over when a run has no names or rows.
 local NO_NAMES <const>: {string} = {}
 local NO_ROWS <const>: {{string}} = {}
 
---- What a lookup made inside [`Store.alone`], which hands nothing back,
---- found: the value, or why there is none.
+--- Result of a lookup inside [`Store.alone`], which returns nothing: the value found, or an error message if none was
+--- found.
 local record Looked<T>
   mut value?: T
   mut trouble: string
 end
 
---- The digest of the zones and CA roots the running binary's own
---- database carries ([`schema.tables_digest`]), searched alone so no
---- attached database stands in for it.
+--- Returns the digest of the zones and CA roots in the running binary's own database ([`schema.tables_digest`]), or
+--- nil and an error message on failure. Searches the binary's database alone so no attached database stands in for
+--- it.
 local function binary_tables(): string?, string
   local looked: Looked<Sqlite.Rows> = { trouble = "the running binary has no database" }
   Store.alone(function()
@@ -323,119 +307,93 @@ local function binary_tables(): string?, string
   return rows[1]!:text(1), ""
 end
 
---- The modules of the harness beside what every worker loads
---- ([`internal.build.test_worker`]'s [`worker.loads`]): internal.build.test_sandbox and the
---- tree modules it requires, internal.build.test_policy, internal.build.caches and
---- internal.build.zig_caches. internal.build.test_sandbox makes the plan of a worker's
---- sandbox (`plan`): what it binds, unveils and holds, and the
---- environment it gives. internal.build.test_policy turns that plan into the
---- policy a worker is started under.
---- internal.build.caches says where each declared host cache is bound from and
---- makes it; internal.build.zig_caches does so for zig's.
+--- Harness modules beyond what every worker loads ([`internal.build.test_worker`]'s [`worker.loads`]):
+--- internal.build.test_sandbox and the tree modules it requires, internal.build.test_policy, internal.build.caches
+--- and internal.build.zig_caches. internal.build.test_sandbox builds a worker's sandbox plan (`plan`): what it binds,
+--- unveils and holds, and its environment. internal.build.test_policy turns that plan into the policy a worker starts
+--- under. internal.build.caches says where each declared host cache is bound from and creates it.
+--- internal.build.zig_caches does the same for zig's.
 ---
---- What else of the runner shapes a worker is the worker's own module's,
---- which [`worker.loads`] names: its command line and start options, and
---- how its report is read into a verdict ([`worker.invocation`],
---- [`worker.judge`]). The runner ([`internal.build.test`]) passes it only what a key
---- holds by itself (the test's declaration, its closure's names, which
---- the store's address holds, whether it may run this program
---- ([`Spec.runs_tool`]), and its timeout) or what [`key_code`] holds (the
---- names of the tree's modules, which decide what a worker refuses a
---- `require` of).
+--- Everything else in the runner that shapes a worker lives in the worker's own module, listed in [`worker.loads`]:
+--- its command line, its start options, and how its report becomes a verdict ([`worker.invocation`],
+--- [`worker.judge`]). The runner ([`internal.build.test`]) passes the worker only values already held in a key or in
+--- [`key_code`]. A key holds the test's declaration, its closure's names (through the store's address), whether it
+--- may run this program ([`Spec.runs_tool`]), and its timeout. [`key_code`] holds the names of the tree's modules,
+--- which decide which `require` calls a worker refuses.
 ---
---- Every key holds it by its digest ([`Harness`]'s `digest`), beside the
---- epoch (internal/build/harness_epoch.tl). internal/build/harness_epoch_test.tl fails
---- where a module here or in [`worker.loads`] requires one of the tree
---- the harness does not name.
+--- Every key holds the harness by its digest ([`Harness`]'s `digest`), beside the epoch
+--- (internal/build/harness_epoch.tl). internal/build/harness_epoch_test.tl fails if a module here or in
+--- [`worker.loads`] requires a tree module that the harness does not list.
 local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal.build.test_policy",
   "internal.build.caches", "internal.build.zig_caches" }
 
---- The modules of the harness held alone, by their own source and
---- bytecode, their requires not walked: cosmic.child, whose `start`
---- turns a worker's policy into what spawn holds it to -- the
---- unveils, the binds, offline -- so an edit
---- that weakened it would pass a test that reads what it does not
---- declare, and keep and share the pass. What it requires (cosmic.time,
---- cosmic.stream and the rest) applies no sandbox, and stays out. The
---- exceptions are cosmic.sandbox and cosmic.sandbox.policy, held alone
---- too: the policy layer's `merge` (and the profiles it joins, "system"'s
---- paths among them) and `check`, which cosmic.sandbox exports under its
---- own name, and cosmic.sandbox's `loaders`, `reach` and `user_id`, decide
---- what a worker started under a policy may reach, and
---- the runner merges a worker's policy through them (`police`, for
---- [`test_policy.held_merged`] and [`test_hold.of_merged`]). Their other requires
---- are not walked, and none of those decides a grant: cosmic.sandbox.seatbelt
---- compiles a profile only on macOS, where no worker is sandboxed, so it
---- is not held (internal/build/harness_epoch_test.tl's `unheld_split` says so too).
+--- Harness modules held alone, by their own source and bytecode, without walking their requires. cosmic.child's
+--- `start` turns a worker's policy into what spawn enforces (the unveils, the binds, and offline mode), so an edit
+--- that weakened it would pass a test that reads what it does not declare, and keep and share the pass. Its requires
+--- (cosmic.time, cosmic.stream and the rest) apply no sandbox and stay out.
 ---
---- cosmic.child is held, not a translation of the runner's own in
---- internal.build.confine: that would be a second copy of the code that
---- holds a child, to keep as strict as the first.
+--- The exceptions are cosmic.sandbox and cosmic.sandbox.policy, which are also held alone. Together they decide what
+--- a worker started under a policy may reach: the policy layer's `merge` (including the profiles it joins, such as
+--- "system"'s paths) and `check`, which cosmic.sandbox exports under its own name, plus cosmic.sandbox's `loaders`,
+--- `reach` and `user_id`. The runner merges a worker's policy through them (`police`, for [`test_policy.held_merged`]
+--- and [`test_hold.of_merged`]). Their other requires are not walked, and none of them decides a grant.
+--- cosmic.sandbox.seatbelt compiles a profile only on macOS, where no worker is sandboxed, so it is not held
+--- (internal/build/harness_epoch_test.tl's `unheld_split` says so too).
+---
+--- cosmic.child is held directly instead of a translation of the runner's own in internal.build.confine. A
+--- translation there would be a second copy of the code that holds a child, which would have to be kept as strict as
+--- the first.
 local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "cosmic.sandbox",
   "cosmic.sandbox.policy" }
 
---- The code that makes a key and looks a verdict up under one:
---- internal.build.test_key itself and internal.build.stamp, which gives it the harness's
---- digests and the sealed program's rows from the tool's stamps, each held
---- alone, and the closure of the key's
---- computation ([`internal.build.declared_key`]) and of the shared verdicts'
---- ([`internal.build.shared_verdicts`]), and of what the host reports of a module's
---- requirements ([`internal.build.host_requires`]), which a key holds, as the
---- `imports` table has it.
---- What this module decides of a worker's hold is part of it: which
---- names of the tree a `require` refuses (`tree_names`).
+--- The code that makes a key and looks up a verdict under it. internal.build.test_key and internal.build.stamp (which
+--- provides the harness's digests and the sealed program's rows from the tool's stamps) are each held alone. Also
+--- included are the closures, as the `imports` table has them, of the key computation
+--- ([`internal.build.declared_key`]), shared verdicts ([`internal.build.shared_verdicts`]), and what the host reports
+--- of a module's requirements ([`internal.build.host_requires`]), which a key holds. What this module decides of a
+--- worker's hold is part of this code too: which tree names a `require` refuses (`tree_names`).
 ---
---- A key is looked up by its value, but that is not enough. A version
---- of this code that maps some inputs to the key another version
---- computes for other inputs (a digest that misses a rewrite, say)
---- keeps a verdict under that key, in build.db and in the verdicts
---- every checkout shares, which would stand after a fix. So every key
---- holds the harness's digest ([`Harness`]'s `digest`), and a fix to any
---- of it moves them all. The epoch (internal/build/harness_epoch.tl) stays for
---- what no module's code says, and for a fix to code the digest does not hold (below).
+--- Looking up a key by its value is not enough. A version of this code that maps some inputs to the key another
+--- version computes for other inputs (for example, a digest that misses a rewrite) would keep a verdict under that
+--- key in build.db and in the verdicts every checkout shares. That verdict would stand after a fix. Every key
+--- therefore holds the harness's digest ([`Harness`]'s `digest`), so a fix to any of this code moves all keys. The
+--- epoch (internal/build/harness_epoch.tl) stays for what no module's code says, and for a fix to code the digest
+--- does not hold (below).
 ---
---- internal.build.test_key and internal.build.stamp are held alone, not walked as `key_roots`
---- are: what internal.build.test_key requires reaches the compiler and the checker, through
---- internal.build.importer, and an edit to one of those would run every test again. So a fix to
---- what they call and the harness does not hold ([`Store.meta`], which names the runtime a key
---- holds) moves only the keys of tests whose closure holds it: bump the epoch where the fault could
---- have kept a wrong verdict.
+--- internal.build.test_key and internal.build.stamp are included alone, not walked like `key_roots`. What
+--- internal.build.test_key requires reaches the compiler and the checker through internal.build.importer, so an edit
+--- to either would run every test again. A fix to something they call that the harness does not include
+--- ([`Store.meta`], which names the runtime a key holds) moves only the keys of tests whose closure includes it. Bump
+--- the epoch if the fault could have kept a wrong verdict.
 local key_roots <const>: {string} = { "internal.build.declared_key", "internal.build.shared_verdicts",
   "internal.build.host_requires", "internal.build.library_by_name", "internal.build.lua_tail" }
 local key_own <const>: {string} = { "internal.build.test_key", "internal.build.stamp" }
 
---- The module that holds the epoch, which every key holds beside the
---- digests, and which they leave out.
+--- The module that holds the epoch. Every key includes the epoch beside the digests, and the digests leave this
+--- module out.
 local epoch_module <const> = "internal.build.harness_epoch"
 
---- The code that writes a closure store: internal.build.closure_store's and the
---- schema it writes it by ([`internal.build.schema`]).
+--- The code that writes a closure store: internal.build.closure_store and the schema it uses
+--- ([`internal.build.schema`]).
 ---
---- The store's address holds the rows it carries by their digests
---- ([`closure_store.basis`]), but not which of them, nor which tables,
---- that code copies: a table added to what it copies would move no
---- address. The projection's writer ([`internal.build.writer`]) is none of this
---- code. What it writes reaches a store only through rows and orderings
---- the basis digests: each module's columns, its source's stored bytes
---- among them, and its own docs, catalog and examples in their order,
---- while internal.build.closure_store orders them across modules itself. So an
---- edit to the writer that writes the same rows moves no address, and
---- one that writes others moves only the addresses of the closures that
---- carry them.
+--- The store's address includes the digests of the rows it carries ([`closure_store.basis`]), not which rows or
+--- tables this code copies. Adding a table to what it copies would move no address. The projection's writer
+--- ([`internal.build.writer`]) is not included here. What the writer produces reaches a store only through rows and
+--- orderings that the basis digests: each module's columns (including its stored source bytes) and its docs, catalog
+--- and examples in order. internal.build.closure_store orders those across modules itself. An edit to the writer that
+--- produces the same rows moves no address. One that produces different rows moves only the addresses of the closures
+--- that carry them.
 ---
---- A key holds a store by its address, so the salt holds the code that
---- writes one with all it requires ([`store_code`]), each module by its
---- stripped bytecode, as the harness's digest holds a module: what
---- internal.build.closure_store writes passes through cosmic.sqlite,
---- cosmic.fs and cosmic.hash, and an edit to one of them (how a blob is
---- bound, a pragma set) can change a store's bytes while every row's digest
---- stays. A comment there, as in internal/build/schema.tl, moves nothing.
+--- A key identifies a store by its address, so the salt includes the store-writing code and everything it requires
+--- ([`store_code`]). Each module is hashed by its stripped bytecode, like the harness digest. What
+--- internal.build.closure_store writes passes through cosmic.sqlite, cosmic.fs and cosmic.hash, so an edit to any of
+--- those (such as how a blob is bound or a pragma is set) can change a store's bytes while every row's digest stays
+--- the same. A comment in those modules or in internal/build/schema.tl changes nothing.
 local store_writer <const>: {string} = { "internal.build.closure_store", "internal.build.schema" }
 
---- The names `roots` and `own` hold: each root and every module it
---- requires, directly or not, by `requires_of` (the names a module
---- requires, asked once of each module the walk reaches), and each of
---- `own` alone.
+--- Returns the module names from `own` and the transitive closure of `roots`. `requires_of` returns the names a
+--- module requires and is called once for each module the walk reaches. Modules in `own` are included without walking
+--- their requires.
 local function closure_of(roots: {string}, own: {string},
                           requires_of: function(string): {string}): {string}
   local seen: mut {string:boolean} = {}
@@ -461,8 +419,8 @@ local function closure_of(roots: {string}, own: {string},
   return names
 end
 
---- The bytecode of each module and main of `db` that has any, as it was
---- dumped, by path.
+--- Returns the dumped bytecode of each module and main in `db` that has bytecode, keyed by path. Returns nil and an
+--- error message if the query fails.
 local function module_code(db: Sqlite.Handle): {string:string}?, string
   local modules, trouble = db:rows("SELECT path, chunk(bytecode) FROM modules " ..
       "WHERE kind IN ('module', 'main') AND bytecode IS NOT NULL")
@@ -474,30 +432,27 @@ local function module_code(db: Sqlite.Handle): {string:string}?, string
   return code, ""
 end
 
---- Whether Teal erased the require of `wanted` in the module whose
---- bytecode is `bytes`: the name is nowhere in it. `bytes` is nil for an
---- importer that is no module or main, or has no bytecode, and none of
---- its requires is erased. Every reader of an edge asks here
---- ([`test_key.type_only_imports`], [`test_key.harness`]), so they cannot drift apart.
+--- Returns true if Teal erased the require of `wanted` from `bytes` (the name does not appear in the bytecode).
+--- `bytes` is nil when an importer is not a module or main or has no bytecode; in that case no require is treated as
+--- erased. Every reader of an import edge calls this function ([`test_key.type_only_imports`], [`test_key.harness`])
+--- so they cannot drift apart.
 local function erased(bytes: string?, wanted: string): boolean
   return bytes ~= nil and bytes:find(wanted, 1, true) == nil
 end
 
---- The `imports` rows of `db` a module makes by type alone, as sets by
---- importer: an edge is one unless the importer's bytecode holds the name
---- it requires as a string constant. Teal erases a `local type` require,
---- and what the imported type does at run time -- an `is` against a
---- record's `where`, an enum's test -- is compiled into the importer's
---- bytecode, which the harness's digests hold. Any other spelling of a
---- require (`require"x"`, one split across lines, one inside a
---- function) leaves the name in the bytecode, and so does a name that
---- is only a string there: the test errs toward following an edge.
---- A test's closure leaves these edges out
---- ([`internal.build.test_inputs`]'s `closure`): an importer that requires a
---- module only to name its types runs without loading it, so an edit to
---- it that leaves the importer's bytecode as it was moves no key, and a
---- test importing the importer is not run again for it. The closure of a test
---- that checks Teal ([`cosmic.load`], [`cosmic.teal`]) follows them.
+--- Returns the `imports` rows of `db` that a module makes by type alone, as sets keyed by importer path. Returns nil
+--- and an error message if reading `db` fails.
+---
+--- An edge counts as type-only unless the importer's bytecode holds the required name as a string constant. Teal
+--- erases a `local type` require. What the imported type does at run time (such as an `is` check against a record's
+--- `where` or an enum test) is compiled into the importer's bytecode, which the harness's digests include. Any other
+--- spelling of a require (`require"x"`, one split across lines, or one inside a function) leaves the name in the
+--- bytecode, as does a name that appears only as a string literal, so the check errs toward following an edge.
+---
+--- A test's closure leaves these edges out ([`internal.build.test_inputs`]'s `closure`). An importer that requires a
+--- module only to name its types runs without loading that module. An edit to that module that leaves the importer's
+--- bytecode unchanged moves no key, and a test importing the importer is not run again. The closure of a test that
+--- checks Teal ([`cosmic.load`], [`cosmic.teal`]) still follows these edges.
 function test_key.type_only_imports(db: Sqlite.Handle): {string:{string:boolean}}?, string
   local code, code_trouble = module_code(db)
   if code == nil then return nil, code_trouble end
@@ -515,10 +470,13 @@ function test_key.type_only_imports(db: Sqlite.Handle): {string:{string:boolean}
   return out, ""
 end
 
---- The modules each declaration of `db` requires -- a `local type` require of a module of the tree, as
---- internal/cosmic/hash.d.tl's of cosmic.failure -- directly or through the declarations it requires, sorted, by
---- declaration: what the checker types the declaration by, which a test closure that holds it holds
---- ([`test_inputs.modules`]'s `declared_modules`). A declaration that requires none has no entry.
+--- Returns the sorted list of modules each declaration in `db` requires, keyed by declaration path. Returns nil and
+--- an error message if reading `db` fails.
+---
+--- This includes any `local type` require of a module in the tree (such as internal/cosmic/hash.d.tl requiring
+--- cosmic.failure), either directly or through other declarations it requires. The checker uses these modules to type
+--- the declaration, and a test closure that includes the declaration also includes them ([`test_inputs.modules`]'s
+--- `declared_modules`). A declaration that requires no modules has no entry.
 function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, string
   local rows, trouble = db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM decls")
   if rows == nil then return nil, tostring(trouble) end
@@ -529,7 +487,8 @@ function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, st
   return test_key.modules_of_declarations(sources), ""
 end
 
---- [`test_key.declaration_modules`], of the declarations whose text `sources` holds by import path.
+--- Returns the same result as [`test_key.declaration_modules`] for the declarations in `sources`, keyed by import
+--- path.
 function test_key.modules_of_declarations(sources: {string:string}): {string:{string}}
   local requires: mut {string:{string}} = {}
   for name, source in pairs(sources) do
@@ -571,7 +530,8 @@ local record Edges
   declared_modules: {string:{string}}
 end
 
---- The [`Edges`] of the projection at `path`.
+--- Returns the [`Edges`] of the projection at `path`, or nil and an error message if opening or reading the database
+--- fails.
 local function projection_edges(path: string): Edges?, string
   local opened, trouble = Sqlite.open(path)
   if opened == nil then return nil, tostring(trouble) end
@@ -584,29 +544,26 @@ local function projection_edges(path: string): Edges?, string
   return { type_only = found, declared_modules = declared }, ""
 end
 
---- The names `key_roots` and `key_own` hold ([`closure_of`]), over the
---- requires each module makes by value (`by_value`: every one but those of
---- [`test_key.type_only_imports`]).
+--- Returns the module names from `key_roots` and `key_own` ([`closure_of`]), following the value requires from
+--- `by_value` (every require except those in [`test_key.type_only_imports`]).
 local function key_code(by_value: function(string): {string}): {string}
   return closure_of(key_roots, key_own, by_value)
 end
 
---- The names `store_writer` holds, with what they require by value ([`key_code`]).
+--- Returns the module names in `store_writer` and what they require by value ([`key_code`]).
 local function store_code(by_value: function(string): {string}): {string}
   return closure_of(store_writer, {}, by_value)
 end
 
---- The hash of `bytecode`, the module `name`'s, stripped of its debug
---- information ([`lua_tail.stripped`]), so what is hashed is what the
---- core runs. Nil and why where the chunk does not load.
+--- Returns the hash of `bytecode` for module `name` after stripping debug information ([`lua_tail.stripped`]), so the
+--- hash covers only what the core runs. Returns nil and an error message if the chunk does not load.
 local function stripped_digest(bytecode: string, name: string): string?, string
   local stripped, why = lua_tail.stripped(bytecode, name)
   if stripped == nil then return nil, why end
   return hex_sha256(stripped), ""
 end
 
---- The modules the harness runs ([`Harness`]'s `runs`): what every worker
---- loads and `harness_own`.
+--- Returns the modules the harness runs ([`Harness`]'s `runs`): what every worker loads plus `harness_own`.
 local function harness_runs(): {string}
   local runs: mut {string} = {}
   for _, list in ipairs({ worker.loads, harness_own }) do
@@ -617,32 +574,26 @@ local function harness_runs(): {string}
   return runs
 end
 
---- The digests of the test harness's modules and that of the code that
---- writes a closure store ([`Harness`]), over the modules `db` holds, by
---- their `modules` and `imports` rows. `db` is the running binary's
---- database ([`binary_harness`], which fills in `carried`), or the
---- projection, o/cosmic.db, which internal/build/harness_epoch_test.tl reads.
+--- Returns the [`Harness`] digests for the test harness modules and the closure-store writer, computed from the
+--- `modules` and `imports` rows in `db`. `db` is either the running binary's database ([`binary_harness`], which
+--- fills in `carried`) or the projection at o/cosmic.db, which internal/build/harness_epoch_test.tl reads.
 ---
---- Each module of the harness is held by its name and the hash of its
---- bytecode stripped of debug information -- line numbers, local and
---- upvalue names -- a digest to each (`modules`), and all of them by
---- one (`digest`). That covers what a worker loads, `harness_own`,
---- `harness_alone` and [`key_code`], but not internal.build.harness_epoch, which
---- every key holds beside it. A comment, a blank line or a moved line
---- changes none of it; a constant, an instruction or a function's shape
---- does. Each digest is the same wherever the tree is, and a compiler
---- that makes other bytecode of the same source moves it as an edit
---- does. The salt holds each module of the store's writer
---- ([`store_code`]) alike. Nil and why where a module either names is none
---- `db` carries, or whose bytecode does not load, which the digests or
---- the salt would otherwise leave out unnoticed.
+--- Each harness module is recorded by name and the hash of its bytecode stripped of debug information (line numbers,
+--- local names and upvalue names). `modules` holds each module's digest, and `digest` combines them all. This covers
+--- what a worker loads, `harness_own`, `harness_alone` and [`key_code`], but not internal.build.harness_epoch, which
+--- every key includes separately. Comments, blank lines and moved lines do not change these digests; constants,
+--- instructions and function shapes do. Each digest is independent of the tree's path, and a compiler that emits
+--- different bytecode for the same source moves it like an edit. The salt hashes each module of the store writer
+--- ([`store_code`]) in the same way.
+---
+--- Returns nil and an error message if any module named by the harness or the store writer is missing from `db`, or
+--- if its bytecode does not load; otherwise the digests or salt would omit it unnoticed.
 function test_key.harness(db: Sqlite.Handle): Harness?, string
   local modules, trouble = db:rows(
     "SELECT path FROM modules WHERE kind IN ('module', 'main')")
   if modules == nil then return nil, tostring(trouble) end
-  -- The bytecode of a module, read when first asked for: the digests
-  -- read the harness's modules alone, a fifth of what the binary carries,
-  -- and every run pays for each one read before its first test.
+  -- Load each module's bytecode on first use. The digests read only the harness modules (a fifth of what the binary
+  -- carries), and every run pays for each module read before its first test.
   local code: mut {string:string} = {}
   local asked: mut {string:boolean} = {}
   local code_trouble = ""
@@ -716,11 +667,10 @@ function test_key.harness(db: Sqlite.Handle): Harness?, string
     store_salt = declared_key.harness(salted, stripped), carried = carried }, ""
 end
 
---- The harness the stamp `spelled` spells ([`internal.build.stamps`]: the digest,
---- the stores' salt, then a line of each module's name and digest), which
---- the build that wrote `binary` worked out as [`test_key.harness`] does.
---- Only the names of the modules `binary` carries are read of it. Nil and
---- why for a text of another shape.
+--- Parses the harness encoded in `spelled` ([`internal.build.stamps`]: the digest, the stores' salt, then one line
+--- per module with its name and digest), which the build that wrote `binary` computed as [`test_key.harness`] does.
+--- From `binary`, this reads only the names of the modules it carries. Returns nil and an error message if `spelled`
+--- has another shape.
 local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?, string
   local lines: mut {string} = {}
   for line in spelled:gmatch("[^\n]+") do
@@ -751,16 +701,14 @@ local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?
     carried = carried }, ""
 end
 
---- What of the running binary a run holds of the code a worker runs
---- ([`Harness`]), searched alone so no attached database stands in for
---- it. What a worker runs is what every worker loads ([`worker.loads`]),
---- which [`worker.judge`] holds each worker to, and `harness_own`; no
---- `imports` closure of it is walked, which would follow the requires
---- a worker never runs: Teal erases a `local type` one, and what an
---- imported type does at run time (an `is` against a record's `where`,
---- an enum's test) is compiled into the importer's bytecode. Every key
---- holds all of it by its `digest`, beside the epoch
---- (internal/build/harness_epoch.tl).
+--- Returns the [`Harness`] for the running binary, searched alone so no attached database stands in for it. Returns
+--- nil and an error message if the running binary has no database or its harness cannot be computed.
+---
+--- A worker runs what every worker loads ([`worker.loads`], enforced by [`worker.judge`]) and `harness_own`. No
+--- `imports` closure is walked for it, because walking `imports` would follow requires a worker never runs: Teal
+--- erases `local type` requires, and what an imported type does at run time (an `is` check against a record's `where`
+--- or an enum test) is compiled into the importer's bytecode. Every key includes all of this by its `digest`, beside
+--- the epoch (internal/build/harness_epoch.tl).
 function test_key.binary_harness(): Harness?, string
   local looked: Looked<Harness> = { trouble = "the running binary has no database" }
   Store.alone(function()
@@ -769,7 +717,7 @@ function test_key.binary_harness(): Harness?, string
     if binary == nil then return end
     local stamped = Stamp.read("stamp_harness")
     if stamped ~= nil then looked.value, looked.trouble = stamped_harness(binary, stamped) end
-    -- A stamp of a shape this code does not read is worked out again.
+    -- Recompute the harness if the stamp has an unrecognized shape.
     if looked.value == nil then looked.value, looked.trouble = test_key.harness(binary) end
   end)
   local harness = looked.value
@@ -777,12 +725,11 @@ function test_key.binary_harness(): Harness?, string
   return harness, ""
 end
 
---- The harness's epoch every key holds (internal/build/harness_epoch.tl), or
---- the one COSMIC_TEST_HARNESS_EPOCH names in its place, for a test
---- alone, which stands in for a bump without a binary of its own
---- (internal/build/sandboxed_verdicts_test.tl): letters, digits and dashes, as
---- the file's is, so the census and key-parts lines, which say it
---- as one word, stay parseable. Nil and why for another.
+--- Returns the harness epoch that every key includes (internal/build/harness_epoch.tl), or the override from
+--- COSMIC_TEST_HARNESS_EPOCH. The override is for tests only, to simulate an epoch bump without building a separate
+--- binary (internal/build/sandboxed_verdicts_test.tl). Like the file's epoch, it must contain only letters, digits
+--- and dashes so the census and key-parts lines stay parseable as one word. Returns nil and an error message for any
+--- other value.
 function test_key.epoch_of(): string?, string
   local named = Env.read("COSMIC_TEST_HARNESS_EPOCH") or ""
   if named == "" then return harness_epoch.epoch, "" end
@@ -793,25 +740,22 @@ function test_key.epoch_of(): string?, string
   return named, ""
 end
 
---- The seconds each test of `m` may run: the run's limit (`rec.timeout_ns`,
---- from `--timeout` or COSMIC_TEST_TIMEOUT), or the `timeout` the module's
---- policy declares where that is longer, times the host's slowdown
---- (`rec.slowdown`, COSMIC_TEST_SLOWDOWN). A declared limit only lengthens:
---- a module that names fewer seconds than the run gives is held to the
---- run's. The key holds this limit, not the run's: a pass reached under a
---- longer limit does not stand for a shorter one, and a module that declared
---- a longer limit keeps its verdicts while the run's own stays below it.
---- A module whose tests start this program (`tool` or `lua`) is given
---- [`test_key.starts_program_ns`] at least: each start pays the program's
---- startup, and a run of several of them on a loaded runner passed the
---- run's 10 s while the same test took 2 s alone.
---- The limits are a test's on the reference host, a four-core x86-64
---- one; a slower host (CI's macOS and linux-aarch64 legs, internal.ci.orchestration's
---- `slowdowns`) multiplies them all, a declared limit too, so a test that
---- takes 2 s here is not ended at 10 s there, and every limit
---- still says the test's cost on one host. A `cosmic test` a test starts
---- is not given it ([`Test.environment`] passes no COSMIC_TEST_SLOWDOWN):
---- a test that runs one names the limits it holds that run to.
+--- Returns how long each test of `m` may run, in nanoseconds: the run's limit (`rec.timeout_ns`, from `--timeout` or
+--- COSMIC_TEST_TIMEOUT) or the `timeout` declared by the module's policy if that is longer, multiplied by the host's
+--- slowdown (`rec.slowdown`, COSMIC_TEST_SLOWDOWN). A declared limit only lengthens the timeout; a module that names
+--- fewer seconds than the run limit uses the run limit. The key holds this effective limit, not the run limit. A pass
+--- under a longer limit does not stand for a shorter one, and a module with a longer declared limit keeps its
+--- verdicts while the run limit stays below it.
+---
+--- A module whose tests start this program (`tool` or `lua`) gets at least [`test_key.starts_program_ns`]. Each start
+--- pays the program's startup cost, and several of them on a loaded runner can exceed the 10 s run limit even when
+--- the same test takes 2 s alone.
+---
+--- These limits are for the reference host, a four-core x86-64 machine. A slower host (CI's macOS and linux-aarch64
+--- legs, internal.ci.orchestration's `slowdowns`) multiplies every limit, including a declared limit, so a test that
+--- takes 2 s on the reference host does not time out at 10 s on a slower host, and every limit still expresses the
+--- test's cost on one host. A `cosmic test` started by a test does not inherit the slowdown ([`Test.environment`]
+--- passes no COSMIC_TEST_SLOWDOWN); a test that runs `cosmic test` names the limits it holds that run to.
 local function timeout_ns_of(rec: Recording, m: Module): integer
   local inputs = m.inputs
   local own = if inputs ~= nil then inputs.timeout else nil end
@@ -823,28 +767,23 @@ local function timeout_ns_of(rec: Recording, m: Module): integer
   return base * rec.slowdown
 end
 
---- What every key holds of the harness's code and epoch, as one part: the
---- epoch ([`test_key.epoch_of`]) and the first 16 hex digits of the
---- harness's `digest` ([`Harness`]). It moves with either, and not with
---- an edit to the harness that leaves its stripped bytecode as it was.
+--- Returns the harness part of a test key: `epoch` ([`test_key.epoch_of`]) and the first 16 hex digits of the
+--- harness's `digest` ([`Harness`]). The value changes when either changes, and not when an edit to the harness
+--- leaves its stripped bytecode unchanged.
 function test_key.harness_part(epoch: string, digest: string): string
   return epoch .. "+" .. digest:sub(1, 16)
 end
 
---- The word the census and key-parts lines say a key's harness parts
---- as (`cosmic test --census`): its epoch and the workers' timeout, one
---- word, so a bump says a moved harness.
+--- Returns the single word that census and key-parts lines use for a key's harness parts (`cosmic test --census`). It
+--- combines `epoch` and the workers' timeout (`timeout_ns`), so a change shows the harness changed.
 function test_key.harness_word(epoch: string, timeout_ns: integer): string
   return string.format("e%s-t%d", epoch, timeout_ns)
 end
 
---- The environment the workers of `m`'s tests are given, which a
---- variable they read is keyed by: what a sandbox gives one
---- ([`test_sandbox.environment`]), TMPDIR its scratch directory; one
---- unsandboxed has the runner's PATH, the sandbox's fixed HOME unless it
---- declares a host cache, and the host's cores cache in place of the
---- sandbox's own
---- ([`test_sandbox.unenforced_view`]), as it is given.
+--- Returns the environment given to workers running `m`'s tests, which is used to key any variable they read. A
+--- sandboxed worker gets [`test_sandbox.environment`], with TMPDIR as its scratch directory. An unsandboxed worker
+--- gets [`test_sandbox.unenforced_view`]: the runner's PATH, the sandbox's fixed HOME unless `m` declares a host
+--- cache, and the host's cores cache instead of the sandbox's own.
 local function view_of(rec: Recording, m: Module): {string:string}
   local view = rec.views[m.path]
   if view == nil then
@@ -856,16 +795,14 @@ local function view_of(rec: Recording, m: Module): {string:string}
   return view
 end
 
---- Where the tree is, for a `host` path that must not be it, beneath
---- it or above it ([`test_inputs.resolved`]): its path and where that
---- resolves.
+--- Returns the tree's path and its resolved path, used by [`test_inputs.resolved`] to reject any `host` path that is
+--- the tree, beneath it, or above it.
 local function tree_roots(rec: Recording): {string}
   return { rec.root, confine.resolution(rec.root) }
 end
 
---- Why `m`'s `host` paths cannot all be given to its workers
---- ([`test_inputs.resolved`]): "" where they can. Every test of such a
---- module fails before its worker starts, sandboxed or not.
+--- Returns why `m`'s `host` paths cannot all be given to its workers ([`test_inputs.resolved`]), or "" if they can.
+--- Every test of such a module fails before its worker starts, sandboxed or not.
 local function unresolved(rec: Recording, m: Module): string
   local effective = rec.effective[m.path]
   if effective ~= nil then return effective.unresolved or "" end
@@ -877,9 +814,8 @@ local function unresolved(rec: Recording, m: Module): string
   return ""
 end
 
---- Where the host caches `m` declares are ([`internal.build.caches`]), as every
---- worker's environment locates them: what its test may read and write
---- that no key holds.
+--- Returns the paths of the host caches that `m` declares ([`internal.build.caches`]), located using the worker
+--- environment. A test of `m` may read and write these paths, and no key includes them.
 local function caches_of(rec: Recording, m: Module): {string}
   local found = rec.caches[m.path]
   if found == nil then
@@ -890,9 +826,8 @@ local function caches_of(rec: Recording, m: Module): {string}
   return found
 end
 
---- Stops using the shared verdicts for the rest of the run, saying why
---- once: a cache that cannot be read -- corrupt, or another format's --
---- costs the run nothing but what it would have saved.
+--- Stops using the shared verdicts for the rest of the run and logs `trouble` once. An unreadable cache (corrupt or
+--- in another format) costs the run nothing except what it would have saved.
 local function drop_shared(rec: Recording, trouble: string)
   local shared = rec.shared
   if shared == nil then return end
@@ -903,8 +838,7 @@ local function drop_shared(rec: Recording, trouble: string)
       "; running without them")
 end
 
---- The program running the tests, which `tool` declares, found the first
---- time a key or a hold needs it.
+--- Returns the program running the tests, which `tool` declares, found the first time a key or a hold needs it.
 local function tool_of(rec: Recording): {string}
   local tool = rec.tool
   if tool == nil then
@@ -914,28 +848,26 @@ local function tool_of(rec: Recording): {string}
   return tool
 end
 
---- The digests of the tree's files the run keys by, which
---- the runner's `gather_key_inputs` takes before any test is keyed.
+--- Returns the digests of the tree's files that the run keys by, gathered by the runner's `gather_key_inputs` before
+--- any test is keyed.
 function test_key.digests_of(rec: Recording): declared_key.Digests
   return (assert(rec.digests, "test: no key is made before the inputs of the keys are gathered"))
 end
 local digests_of = test_key.digests_of
 
---- The projection the closure stores are derived from, which the run
---- sets before it keys any test ([`Recording.projection`]).
+--- Returns the projection that the closure stores are derived from, set by the run before it keys any test
+--- ([`Recording.projection`]).
 local function projection_of(rec: Recording): string
   return (assert(rec.projection, "test: no store is made before the run has its projection"))
 end
 
---- Whether a sandboxed worker of `m`'s tests can be kept from running
---- this program where its module does not declare `tool`
---- ([`internal.build.test_hold`]): not where it may write a directory
---- the program is in ([`test_sandbox.forbiddable`]), since a core another
---- cosmic extracts there after the worker holds itself could not be
---- run. The cores a portable cosmic extracts, where the program's own
---- core is, are none of them: a worker that declares the `bootstrap`
---- cache has cores of its own ([`test_sandbox.cache_writes`]). Such a
---- worker is keyed as if it declared `tool` instead.
+--- Returns true if a sandboxed worker running `m`'s tests can be kept from running this program when `m` does not
+--- declare `tool` ([`internal.build.test_hold`]). Returns false if the worker may write to a directory containing the
+--- program ([`test_sandbox.forbiddable`]), because a core that another cosmic extracts there after the worker holds
+--- itself could not be run. The cores a portable cosmic extracts (where the program's own core is) are not among
+--- those writable directories; a worker that declares the `bootstrap` cache has cores of its own
+--- ([`test_sandbox.cache_writes`]). A worker that cannot be kept from running the program is keyed as if it declared
+--- `tool`.
 local function can_forbid(rec: Recording, m: Module): boolean
   local found = rec.forbiddable[m.path]
   if found ~= nil then return found end
@@ -945,21 +877,19 @@ local function can_forbid(rec: Recording, m: Module): boolean
   return found
 end
 
---- Whether a worker of `m`'s tests runs on a sealed database of its
---- closure ([`sealed_for`]): the program's core on that database
---- (`core --database`) with nothing of the program's file, so what the
---- worker and every process it starts reads of the program is what its
---- key holds -- its closure's store and the modules every worker loads. It
---- is so wherever the worker is given a closure's store and runs
---- not this program (`tool`), and this program is a portable artifact
---- whose database and core there are to take; a worker that confines
---- processes in roots of its own (`nests`) is sealed too, its policy
---- carrying `nest` beside the `database`. Its key holds the
---- core in place of the launcher ([`declared_of`]), which no such worker
---- runs. Every other worker runs the program. It is given the closure's
---- store all the same, ahead of the tool's own database, so a row the store
---- withholds (`image_hash` from a closure that reads none) is refused there
---- too: [`Store.meta`] checks the store's marker before it looks the row up.
+--- Returns true if a worker running `m`'s tests runs on a sealed database of its closure ([`sealed_for`]). A sealed
+--- worker runs the program's core on that database (`core --database`) with nothing of the program's file, so what
+--- the worker and every process it starts read of the program is what its key holds: its closure's store and the
+--- modules every worker loads.
+---
+--- This holds when the worker is given a closure's store, does not run this program (`tool`), and this program is a
+--- portable artifact with a database and core to take. A worker that confines processes in roots of its own (`nests`)
+--- is sealed too, with `nest` in its policy beside `database`. A sealed worker's key holds the core in place of the
+--- launcher ([`declared_of`]), which no sealed worker runs.
+---
+--- Every other worker runs the program. It still receives the closure's store ahead of the tool's own database, so a
+--- row the store withholds (`image_hash` from a closure that does not read it) is refused there too: [`Store.meta`]
+--- checks the store's marker before looking the row up.
 function test_key.seals(rec: Recording, m: Module): boolean
   local effective = rec.effective[m.path]
   if rec.launcher == nil or rec.stores[m.path] == nil or
@@ -971,16 +901,17 @@ function test_key.seals(rec: Recording, m: Module): boolean
 end
 local seals = test_key.seals
 
---- How a sandboxed worker of `m`'s tests stands to running this
---- program: "declared" where its module declares `tool`; "sealed" where
---- it declares `lua` or `nests` and runs on a sealed database of its
---- closure ([`sealed_for`]), which it may run the core on but which holds no
---- more of the program than its closure and the library, which its key holds;
---- "forbidden" where it is kept from running it ([`can_forbid`]), and
---- "allowed" where it is not -- its module declares `nests` or `lua` and
---- runs the program whole, or it cannot be -- which its key holds as if
---- its module declared `tool` ([`Spec.runs_tool`]). Its key and its command
---- line ([`hold_of`]) both take it from here.
+--- Describes whether a sandboxed worker running `m`'s tests can run this program, used for both its key and its
+--- command line ([`hold_of`]):
+---
+--- - "declared": `m` declares `tool`.
+--- - "sealed": `m` declares `lua` or `nests` and the worker runs on a sealed database of its closure
+---   ([`sealed_for`]). The worker may run the core on that database, which holds only its closure and the library
+---   (both in its key).
+--- - "forbidden": the worker is kept from running this program ([`can_forbid`]).
+--- - "allowed": the worker is not kept from running this program, either when `m` declares `nests` or `lua` and runs
+---   the program whole, or when it cannot be forbidden. Its key holds it as if `m` declared `tool`
+---   ([`Spec.runs_tool`]).
 local enum ToolUse
   "declared"
   "sealed"
@@ -997,44 +928,40 @@ local function tool_use(rec: Recording, m: Module): ToolUse
   return if can_forbid(rec, m) then "forbidden" else "allowed" end
 end
 
---- How a worker of `m`'s tests is held by a Landlock ruleset
---- ([`worker.Hold`]): not at all unsandboxed, nor where its module declares
---- `nests`, which lets its tests confine a process in a root of its own;
---- to running anything but this program where it may not run it
---- ([`tool_use`]); and otherwise to running anything, which holds it to
---- making no root of its own, since the kernel refuses every mount under
---- a ruleset: its policy's start puts that one up.
+--- Returns the Landlock hold ([`worker.Hold`]) for a worker running `m`'s tests:
+---
+--- - "none" if unsandboxed, or if `m` declares `nests` (which lets its tests confine a process in a root of its own).
+--- - "forbid" if [`tool_use`] forbids running this program, restricting the worker to running anything except this
+---   program.
+--- - "mounts" otherwise, allowing the worker to run anything while preventing it from making a root of its own
+---   because the kernel refuses every mount under a ruleset; its policy's start puts that ruleset up.
 local function hold_of(rec: Recording, m: Module): worker.Hold
   if not rec.sandbox or rec.effective[m.path]!.nests == true then return "none" end
   return if tool_use(rec, m) == "forbidden" then "forbid" else "mounts" end
 end
 
---- Whether a worker of `m`'s tests can read the compiler's identity,
---- which it reads from the running tool ([`declared_key.reads_compiler`]):
---- not one given the whole projection, which carries its own and is
---- keyed by its contents; nor one whose closure holds no reader, which
---- what `lua` adds to it never is.
+--- Returns true if a worker running `m`'s tests can read the compiler's identity from the running tool
+--- ([`declared_key.reads_compiler`]). Returns false if the worker is given the whole projection (which carries its
+--- own identity and is keyed by its contents), or if its closure holds no reader. Modules added by `lua` are never
+--- readers.
 local function reads_compiler(rec: Recording, m: Module): boolean
   if rec.stores[m.path] == nil then return false end
   return declared_key.reads_compiler(rec.closures[m.path] or {})
 end
 
---- Whether a worker of `m`'s tests is given the digest of the core's inputs
---- and the compiler's own seed files (`image_hash`), which its closure store
---- holds exactly where its closure holds a reader of it
---- ([`internal.build.key_parts`]'s `meta_readers`): else it finds no such row, in the
---- store or in its sealed database. Unlike the compiler's identity, the
---- closure is searched whole, what `lua` adds to it included: a child
+--- Returns true if a worker running `m`'s tests receives the digest of the core's inputs and the compiler's own seed
+--- files (`image_hash`). Its closure store holds `image_hash` if and only if its closure holds a reader
+--- ([`internal.build.key_parts`]'s `meta_readers`); otherwise the worker finds no such row in the store or in its
+--- sealed database. Unlike the compiler's identity, the whole closure is searched, including what `lua` adds: a child
 --- can reach [`cosmic.store`] and ask.
 local function reads_image(rec: Recording, m: Module): boolean
   return key_parts.reads_meta(rec.closures[m.path] or {}, "image_hash")
 end
 
---- What a worker loads of each module `db`, a program's database, holds, for the
---- digest of those a tree lacks ([`library_digest`]): its path, source
---- hash, bytecode, the edges the checker follows from it (`decl_imports`)
---- and its stub, in order of path; then each declaration it holds, by its
---- source. Nil and why where `db` cannot be read.
+--- Returns the rows describing what a worker loads from each module in a program's database `db`, used to digest the
+--- modules a tree lacks ([`library_digest`]). Each module row holds its path, source hash, bytecode, the edges the
+--- checker follows from it (`decl_imports`), and its stub, ordered by path; these are followed by each declaration in
+--- `db`, by its source. Returns nil and an error message if `db` cannot be read.
 function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   local rows, rows_trouble = db:rows("SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
       "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
@@ -1055,8 +982,8 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   return out, ""
 end
 
---- The rows the binary's stamp `spelled` spells ([`internal.build.stamps`]): a line
---- of each, its values between tabs.
+--- Returns the rows parsed from the binary's stamp `spelled` ([`internal.build.stamps`]): one row per line, with
+--- tab-separated values.
 local function stamped_extras(spelled: string): {{string}}
   local out: mut {{string}} = {}
   for line in (spelled .. "\n"):gmatch("([^\n]*)\n") do
@@ -1069,14 +996,14 @@ local function stamped_extras(spelled: string): {{string}}
   return out
 end
 
--- TODO: hold the program's own docs, catalog, examples, uses and links too. A worker of a project that is not sealed
--- ([`test_key.seals`]) reads them from the program ([`cosmic.doc`]), and its key holds none of them unless it holds the
--- whole program, as one that declares `tool` or is allowed the program does: a release that edits a guide alone leaves
--- standing the verdict of a test that read it. In cosmic's own tree they move with every edit, so the fix is to hold
--- the parts each worker tells it read ([`declared_key.program_parts`]). It waits on nothing.
+-- TODO: hold the program's own docs, catalog, examples, uses and links too. An unsealed worker in a project
+-- ([`test_key.seals`]) reads them from the program ([`cosmic.doc`]), and its key holds none of them unless it holds
+-- the whole program (as when it declares `tool` or is allowed the program). A release that edits only a guide leaves
+-- the verdict of a test that read that guide standing. In cosmic's own tree they change with every edit, so the fix
+-- is to hold the parts each worker reports reading ([`declared_key.program_parts`]). It waits on nothing.
 
---- Whether the tests of `m` check Teal by a module of the library ([`LibraryByName.CHECKING`]) that the tree lacks, as a
---- project's does: the checker then reads any module of the library, and the declarations beside them.
+--- Returns true if `m`'s tests check Teal using a library module ([`LibraryByName.CHECKING`]) that the tree lacks, as
+--- in a project's tree. In that case the checker reads any module of the library and the declarations beside them.
 local function checks_teal(rec: Recording, m: Module): boolean
   local roots = rec.required_elsewhere or {}
   for _, name in ipairs(rec.closures[m.path] or {}) do
@@ -1089,12 +1016,13 @@ local function checks_teal(rec: Recording, m: Module): boolean
   return false
 end
 
---- The digest of what the program's own database carries that the tree lacks -- the standard library, in a project's
---- tree -- by the rows [`test_key.extras_rows`] returns: its modules, which a worker loads from the program or from its
---- sealed database ([`base_fill`]), and, unless the worker is `sealed`, its declarations, which a sealed database holds
---- none of but the closure's, where its tests check no Teal ([`checks_teal`]). Every key holds it ([`declared_of`]). Worked out once a run needs it, from the program's
---- own database, which sealing nothing reads, or from the rows the build that wrote it kept
---- ([`internal.build.stamps`]). Nil and why where they cannot be read.
+--- Returns the digest of what the program's own database carries that the tree lacks (the standard library, in a
+--- project's tree), from the rows returned by [`test_key.extras_rows`]. This includes its modules, which a worker
+--- loads from the program or from its sealed database ([`base_fill`]). Unless `sealed` is true, it also includes its
+--- declarations; a sealed database holds only the closure's declarations when its tests do not check Teal
+--- ([`checks_teal`]). Every key holds this digest ([`declared_of`]). Computed once when a run needs it, either from
+--- the rows kept by the build that wrote the program ([`internal.build.stamps`]) or from the program's own database
+--- (which sealing nothing reads). Returns nil and an error message if they cannot be read.
 local function library_digest(rec: Recording, sealed: boolean): string?, string
   local known = rec.library
   if known == nil then
@@ -1141,10 +1069,9 @@ local function library_digest(rec: Recording, sealed: boolean): string?, string
   return known.modules .. (if sealed then "" else " " .. known.declarations end), ""
 end
 
---- The program a test that runs this program runs
---- ([`Recording.program`]), worked out the first time a key holds it.
---- Digesting the program reads every row its database carries, some
---- 0.2 s, which a run none of whose tests runs it need not spend.
+--- Returns the identity of the program that tests running this program execute ([`Recording.program`]), computed the
+--- first time a key needs it. Digesting the program reads every row in its database (about 0.2 s), so a run with no
+--- tests that run the program skips that cost.
 function test_key.program_of(rec: Recording): string
   local program = rec.program
   if program == nil then
@@ -1162,26 +1089,21 @@ function test_key.program_of(rec: Recording): string
 end
 local program_of = test_key.program_of
 
---- A sandboxed test's key, over its declared inputs as they are now
---- ([`internal.build.declared_key`]): nil for one that reads a link out of the
---- tree, which no key holds, or where a digest of what it holds cannot be
---- made, said once in `rec.unkeyed`.
+--- Returns a sandboxed test's key over its current declared inputs ([`internal.build.declared_key`]). Returns nil if
+--- the test reads a link outside the tree (which no key holds), or if a digest of its inputs cannot be made,
+--- recording the reason once in `rec.unkeyed`.
 ---
---- A key holds a file of the tree by its contents, and none of what a
---- stat says of it but what its declared inputs' digests do, so a
---- verdict one checkout reached stands in another of the same content.
---- The rule that makes that sound: a test must not depend on the times,
---- inode, device, link count or owner of a file it did not make. One
---- that needs them makes its own files in its temporary directory and
---- sets them -- `utimensat` for the times, a fresh file for a new inode
---- -- so they are the same in every checkout. A sandboxed worker holds
---- its tree to the rule for the times and inodes ([`sys.hold_tree_times`],
---- [`internal.build.test_worker`]): `stat`, `lstat`, `fstat` and `fstatat` of a
---- file of the tree read the same in every checkout, a file reached at
---- two places as one. What else a stat says (device, link count, owner)
---- it does not hold, nor `statfs`, nor what a process the test starts
---- reads. The hold is by place: the tree it holds is read-only to the
---- worker, so no file written there takes an older one's times.
+--- A key holds a tree file by its contents and includes only the stat metadata captured by its declared inputs'
+--- digests, so a verdict from one checkout stands in another with the same content. For this to be sound, a test must
+--- not depend on the times, inode, device, link count, or owner of a file it did not create. A test that needs those
+--- values creates its own files in its temporary directory and sets them (`utimensat` for the times, a fresh file for
+--- a new inode), so they are the same in every checkout.
+---
+--- A sandboxed worker enforces this rule on its tree for times and inodes ([`sys.hold_tree_times`],
+--- [`internal.build.test_worker`]): `stat`, `lstat`, `fstat`, and `fstatat` on a tree file return the same values in
+--- every checkout, and a file reached at two paths reads as the same file. It does not hold the other stat fields
+--- (device, link count, owner), `statfs`, or what a child process started by the test reads. The hold is by path: the
+--- held tree is read-only to the worker, so no file written there takes an older file's times.
 local function declared_of(rec: Recording, m: Module, id: string,
                            program?: string): string?
   local effective = assert(rec.effective[m.path])
@@ -1194,15 +1116,15 @@ local function declared_of(rec: Recording, m: Module, id: string,
   end
   local key, why = declared_key.compute(digests_of(rec), {
     id = id, group = m.path, runtime = rec.runtime,
-    -- The pure store holds all of the closure a test can observe, and its address, `closure_store` below, all its
-    -- bytes follow from; the graph's key is over the closure's sources, which a comment moves.
+    -- The pure store holds all of the closure a test can observe, and all of its bytes follow from its address
+    -- (`closure_store` below). The graph key covers the closure's sources, which a comment changes.
     module_key = if effective.pure == true then "pure" else assert(m.graph_key) end,
     compiler = (if reads_compiler(rec, m) then rec.compiler else nil end) or "",
     host = rec.host!,
     cpu = if effective.cpu_features == true then rec.cpu else nil end,
     system = rec.system,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
-    -- Held only where the key holds the program ([`declared_key.compute`]).
+    -- Held only when the key holds the program ([`declared_key.compute`]).
     program = if effective.tool or runs_tool then (program or program_of(rec)) else nil end,
     launcher = if sealed then assert(rec.core) else rec.launcher end, library = library,
     declaration = test_inputs.canonical(m.inputs), effective = effective,
@@ -1211,34 +1133,39 @@ local function declared_of(rec: Recording, m: Module, id: string,
     closure_store = rec.stores[m.path],
     checks = rec.checks_part,
     projection_file = (if rec.checks_part ~= nil then assert(rec.projection):match("[^/]*$") else nil end),
-    -- Unsandboxed, its worker sees the tree where it is (`launch`).
+    -- Without a sandbox, the worker sees the tree where it is (`launch`).
     tree = if not rec.sandbox then rec.root else nil end,
   })
   if key == nil then rec.unkeyed[m.path] = why end
   return key
 end
 
--- What a run does with its tests that run the program ([`Recording.observed`]). A test that runs the program is
--- keyed by all it carries, so an edit to any module would run every such test again; most read a few of its
--- modules, and few its docs, its index of uses or its catalog, where an edit moves the lines of all after it.
--- Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
--- each test's worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under
--- its key with what a process tells by name left out ([`declared_key.program_parts`]). A later run that would run the
--- test stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
--- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
--- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
--- would have stood.
--- A run that a test started takes no account of reads until some are kept ([`observes`]): it runs a fixture's tests,
--- most of them once, and the program's parts would cost it more than they save.
--- None stands where o/bin holds any other program, which its key would hold by its rest alone.
--- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
--- one killed, one its sandbox keeps from the directory of the reports.
+-- How a run handles tests that run the program ([`Recording.observed`]). A test that runs the program is keyed by
+-- everything the program carries, so editing any module would rerun every such test. Most tests read only a few
+-- modules, and few read the docs, the index of uses, or the catalog, where an edit shifts the lines of everything
+-- after it.
+--
+-- Each program process records which of those parts it read (core/store.c's `cosmic_store_write_observed`), and each
+-- test's worker collects those records ([`worker.Report`]'s `child_loads`). A passing test's reads are stored here
+-- under its key without the parts a process reports by name ([`declared_key.program_parts`]). A later run reuses that
+-- pass if the modules the test read have not changed, and stores the verdict under the full key.
+--
+-- A run that shares verdicts ([`shared_verdicts`]) also shares these reads, so a checkout with no local record (such
+-- as CI) can reuse another checkout's pass. Under COSMIC_TEST_OBSERVED=0, no test reuses a pass; the run only reports
+-- what would have reused one.
+--
+-- A run started by a test ignores observed reads until some are stored ([`observes`]): it runs a fixture's tests,
+-- most of them once, so computing the program's parts would cost more than it saves.
+--
+-- No test reuses a pass if o/bin holds any other program, because the key would hold that program by its rest alone.
+-- A process that cannot report what it read (core/coverage.c) counts as reading every module: another program (`sh`,
+-- `git`), a killed process, or a process whose sandbox blocks access to the report directory.
 
 --- How long a row of `observed_passes` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
---- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
---- of the program's modules holds each of o/bin's programs so, though only `path`'s modules are told by name.
+--- Returns true if o/bin does not exist or holds only the program at `path`. A key that includes only the modules a
+--- test read treats every program in o/bin that way, even though only `path` reports its modules by name.
 local function bin_holds_alone(rec: Recording, path: string): boolean
   local bin = digests_of(rec).output .. "/bin"
   local there, _ = sys.lstat(bin)
@@ -1252,7 +1179,8 @@ local function bin_holds_alone(rec: Recording, path: string): boolean
     held.ino == running.ino
 end
 
---- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
+--- Returns the program's parts ([`declared_key.program_parts`]), computed once per run, or nil if they cannot be
+--- determined.
 local function parts_of(rec: Recording): declared_key.ProgramParts?
   if rec.program_parts_tried ~= true then
     rec.program_parts_tried = true
@@ -1265,15 +1193,15 @@ local function parts_of(rec: Recording): declared_key.ProgramParts?
   return rec.program_parts
 end
 
---- This run's [`State.Observed`], with what earlier runs kept, read once.
+--- Returns this run's [`State.Observed`], loaded once with what earlier runs stored.
 local function observed_of(rec: Recording): State.Observed
   local held = rec.observed
   if held ~= nil then return held end
   local _, _ = rec.records:run("DELETE FROM observed_passes WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
   local known: mut {string:State.ObservedPass} = {}
-  -- One whose row of hits is gone credits none, and would leave what only its test reaches told as unreached: no such
-  -- pass is stood on. An older binary run in this checkout prunes those rows by the verdicts alone.
+  -- Skip any pass whose row of hits is gone: it would credit no hits and leave code reached only by its test reported
+  -- as unreached. An older binary run in this checkout prunes those rows by verdicts alone.
   local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_passes o " ..
       "WHERE EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = o.run_at_ns AND h.test = o.test)")
   for _, row in ipairs(rows or {}) do
@@ -1287,7 +1215,7 @@ local function observed_of(rec: Recording): State.Observed
   return made
 end
 
---- Whether the program's modules `names`, a line each, are as `digest` says they were.
+--- Returns true if the program modules listed in `names` (one per line) still match `digest`.
 local function unmoved(parts: declared_key.ProgramParts, names: string, digest: string): boolean
   local listed: mut {string} = {}
   for name in names:gmatch("[^\n]+") do
@@ -1296,8 +1224,8 @@ local function unmoved(parts: declared_key.ProgramParts, names: string, digest: 
   return declared_key.names_digest(parts, listed) == digest
 end
 
---- The verdict a test of `rest_key` stands on in the shared verdicts, with what it read ([`shared_verdicts.Read`]),
---- where the modules it read when it passed there are as they were; else nil.
+--- Returns the shared verdict and read record ([`shared_verdicts.Read`]) for `rest_key` if the modules the test read
+--- when it passed have not changed, or nil otherwise.
 local function observed_shared(rec: Recording, parts: declared_key.ProgramParts,
                                rest_key: string): shared_verdicts.Found?, shared_verdicts.Read?
   local shared = rec.shared
@@ -1316,8 +1244,8 @@ local function observed_shared(rec: Recording, parts: declared_key.ProgramParts,
   return found, read
 end
 
---- What [`observed_lookup`] found: a test's `rest_key`, and the pass it stands on, this checkout's (`own`) or one
---- the shared verdicts hold (`elsewhere`, with what it read).
+--- Result of [`observed_lookup`]: a test's `rest_key` and the pass it can reuse, either from this checkout (`own`) or
+--- from the shared verdicts (`elsewhere`, with what it read).
 local record Observed
   mut rest_key?: string
   mut own?: Verdict
@@ -1325,10 +1253,11 @@ local record Observed
   mut read?: shared_verdicts.Read
 end
 
---- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
---- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
---- kept a test's reads, in this checkout or the shared verdicts, or it cannot be told: a failure must forget them
---- ([`observed_keep`]), or a later run stands on the pass before it. Worked out once a run.
+--- Returns true if this run tracks what its tests read of the program, computed once per run. Every run does except
+--- one given COSMIC_TEST_LAUNCHER, such as a run started by a test ([`launcher_env`]). Such a run still tracks reads
+--- if COSMIC_TEST_OBSERVED is set, if an earlier run stored reads in this checkout or the shared verdicts, or if
+--- stored reads could not be checked: a failure must forget them ([`observed_keep`]), or a later run would reuse the
+--- earlier pass.
 local function observes(rec: Recording): boolean
   local observing = rec.observing
   if observing == nil then
@@ -1343,22 +1272,23 @@ local function observes(rec: Recording): boolean
   return observing
 end
 
---- The key of a test `m`'s `id` that runs the program, with the program's modules left out: `parts` is the program's.
+--- Returns the key for test `id` of `m` (which runs the program) with the program's modules omitted, using the
+--- program's `parts`.
 local function rest_key_of(rec: Recording, m: Module, id: string, parts: declared_key.ProgramParts): string?
-  -- The program's other paths (a core it relaunches) whole, as its key holds them.
+  -- Include the program's other paths (such as a core it relaunches) in full, as the full key does.
   return declared_of(rec, m, id, declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
 end
 
---- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
---- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
---- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
---- that does not run the program, or where the program has no parts.
+--- Looks up observed reads for test `id` of `m` before it runs. If the test runs the program, returns its `rest_key`
+--- (with the program's modules omitted), counts it, and returns a reusable pass if the modules it read when it last
+--- passed have not changed (counting that too). Checks shared verdicts only if `consult` is true and this checkout
+--- has no matching pass. Leaves `rest_key` nil if the test does not run the program or the program has no parts.
 local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean, consult: boolean): Observed
   local out: Observed = {}
   local effective = assert(rec.effective[m.path])
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
-  -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
-  -- not all their outcome turns on. Every other worker has a HOME of its own.
+  -- A host cache holds what another test's processes made and what they read to make it, so what this test's
+  -- processes report reading is not all their outcome depends on. Every other worker has its own HOME.
   if #(effective.caches or {}) > 0 or not observes(rec) then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
@@ -1379,7 +1309,7 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   return out
 end
 
---- Forgets what the tests of `rest_keys` read when each last passed, in this checkout's `records`.
+--- Forgets the stored reads for each key in `rest_keys` in this checkout's `records`.
 function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boolean, string
   for _, rest_key in ipairs(rest_keys) do
     local ok, trouble = records:run("DELETE FROM observed_passes WHERE rest_key = ?1", { text(rest_key) })
@@ -1388,8 +1318,8 @@ function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boo
   return true, ""
 end
 
---- Keeps what the test `id`, which ran the program, read, under its `rest_key`, where it `passed` as a verdict is kept;
---- and forgets what it read before where it read every module, failed, or told nothing.
+--- Stores what test `id` read of the program under `rest_key` if it `passed` and a verdict is kept. Forgets its
+--- previous reads if it read every module, failed, or reported nothing.
 local function observed_keep(rec: Recording, id: string, rest_key: string, key: string?, passed: boolean,
                              report: worker.Report?, elapsed_ns: integer)
   local observed = observed_of(rec)
@@ -1426,12 +1356,12 @@ local function observed_keep(rec: Recording, id: string, rest_key: string, key: 
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
---- Whether the test `id` of `m` may turn on the module `path`, written in `file`, by more than its own hits tell: it may
---- read the file, or a store that holds its text, or a process it starts may run the module's code. None does where its
---- worker is kept from running the program ([`hold_of`]), nor where the processes of its last pass told what they read
---- of the program and `path` is not among it. Any other test may: one whose reads are not known, and any that runs a
---- program that does not carry `path`, which it can only have been given as a file. A copy a test makes of its own
---- process is not told here.
+--- Returns true if test `id` of `m` may depend on module `path` (in `file`) beyond what its own hits show: it may
+--- read `file`, read a store holding its text, or start a process that runs the module's code. Otherwise, returns
+--- false if its worker is forbidden from running the program ([`hold_of`]), or if the processes from its last pass
+--- reported what they read of the program and did not read `path`. Returns true for any other test: a test whose
+--- reads are unknown, or one that runs a program not carrying `path` (which it could only receive as a file). A copy
+--- a test makes of its own process is not tracked here.
 function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: string, file: string): boolean
   local effective = assert(rec.effective[m.path])
   if effective.files[file] == true or effective.store or effective.store_text == true then
@@ -1450,7 +1380,8 @@ function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: strin
   if parts == nil or parts.rows[path] == nil then return true end
   local rest_key = rest_key_of(rec, m, id, parts)
   if rest_key == nil then return true end
-  -- This run forgot the reads of a test that read every module, or failed; the shared verdicts still hold its older ones.
+  -- This run forgot the reads of a test that read every module or failed, while the shared verdicts still hold its
+  -- older reads.
   for _, forgotten in ipairs(rec.owed.unread or {}) do
     if forgotten == rest_key then return true end
   end
@@ -1468,7 +1399,7 @@ function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: strin
   return ("\n" .. names .. "\n"):find("\n" .. path .. "\n", 1, true) ~= nil
 end
 
---- What this run says of its tests that run the program ([`observed_lookup`]), one line, or nil where none ran.
+--- Returns a one-line summary of this run's tests that ran the program ([`observed_lookup`]), or nil if none ran.
 function test_key.observed_summary(rec: Recording): string?
   local observed = rec.observed
   if observed == nil or observed.ran == 0 then return nil end
@@ -1497,8 +1428,7 @@ function test_key.observed_summary(rec: Recording): string?
   return said
 end
 
---- The set of the names of `m`'s import closure (`closures`), made
---- once a run.
+--- Returns the set of module names in `m`'s import closure (`closures`), built once per run.
 local function closure_set(rec: Recording, m: Module): {string:boolean}
   local held = rec.closure_sets[m.path]
   local set: mut {string: boolean} = held or {}
@@ -1511,37 +1441,35 @@ local function closure_set(rec: Recording, m: Module): {string:boolean}
   return set
 end
 
---- What of this process's environment says how it was started and
---- nothing a test is given: the marker a tool that rebuilt itself sets
---- for the process it re-enters, with the number of that process
---- ([`internal.build.reboot`]), which a run started after a rebuild holds and one
---- started fresh does not, and the
---- directory the invoking shell was in before its last `cd`, and the
---- command it last ran (`_`, which a shell sets to the program it
---- starts: /usr/bin/timeout for `timeout 30 cosmic test`). Kept, each
---- would enter the key of a test that declares it, and such a test would
---- run again after a rebuild, a `cd`, or a run started another way. So too
---- the shell's depth (`SHLVL`): a run from a script, rather than a
---- terminal, would run such a test again.
+--- Environment variables that describe how this process was started and are not passed to tests:
+---
+--- - the marker and process number a rebuilt tool sets for the process it re-enters ([`internal.build.reboot`]),
+---   present after a rebuild but not on a fresh run;
+--- - the invoking shell's directory before its last `cd`;
+--- - the last command the shell ran (`_`, which a shell sets to the program it starts: /usr/bin/timeout for
+---   `timeout 30 cosmic test`);
+--- - the shell's depth (`SHLVL`).
+---
+--- If kept, each would enter the key of a test that declares it, rerunning that test after a rebuild, a `cd`, a
+--- different invocation, or a run from a script instead of a terminal.
 local launch_only: {string:boolean} = {
   COSMIC_REBOOTED = true, COSMIC_REBOOTED_PROCESS = true, OLDPWD = true, SHLVL = true, _ = true,
   -- Set by a tool from before COSMIC_REBOOTED_PROCESS.
   COSMIC_REBOOTED_TOOL = true,
 }
 
---- The environment a worker starts with: this process's, less
+--- Returns the environment a worker starts with: `environment`, without
 ---
---- - the private startup hooks (`COSMIC_PORTABLE_STARTUP_TEST_*`), which
----   pause one startup of a fixture runtime for a handshake and belong to
----   this process's own launch, not to every worker it starts;
---- - what `launch_only` names; and
+--- - the private startup hooks (`COSMIC_PORTABLE_STARTUP_TEST_*`), which pause one startup of a fixture runtime for a
+---   handshake and belong to this process's own launch, not to every worker it starts;
+--- - the variables in `launch_only`;
 --- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_ON_CHECKED and COSMIC_TEST_BAIL;
---- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked
----   run and tell its workers to report one;
+--- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked run and tell its workers to report one;
+---   and
 --- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench;
 ---
---- and with the shared verdict cache off (`COSMIC_VERDICT_CACHE=0`) and
---- the shared compiles too (`COSMIC_BUILD_CACHE=0`).
+--- and with the shared verdict cache (`COSMIC_VERDICT_CACHE=0`) and shared compile cache (`COSMIC_BUILD_CACHE=0`)
+--- turned off.
 function test_key.worker_environment(environment: {string:string}): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(environment) do
@@ -1549,43 +1477,39 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
       out[name] = value
     end
   end
-  -- A run of `cosmic test` a test starts neither reads nor writes the
-  -- verdicts every checkout shares, unless the test names a cache of
-  -- its own.
+  -- A `cosmic test` run started by a test neither reads nor writes the shared verdicts, unless the test names a cache
+  -- of its own.
   shared_sqlite.turn_off(out, "COSMIC_VERDICT_CACHE")
-  -- Nor the compiles and parses every checkout shares: a build a test
-  -- starts compiles and parses what it does, and reaches no file
-  -- outside what the test declares, unless the test names a cache of
-  -- its own.
+  -- Nor the shared compiles and parses: a build started by a test compiles and parses on its own, reaching no file
+  -- outside what the test declares, unless the test names a cache of its own.
   shared_sqlite.turn_off(out, "COSMIC_BUILD_CACHE")
-  -- Nor does it take this run's choice not to stand on them: a test
-  -- that runs `cosmic test` says for itself what that run does.
+  -- Nor does it inherit this run's choice not to reuse shared verdicts: a test that runs `cosmic test` decides for
+  -- itself.
   out["COSMIC_TEST_NO_SHARED"] = nil
   out["COSMIC_TEST_ON_CHECKED"] = nil
   out["COSMIC_TEST_BAIL"] = nil
-  -- Nor whether this run compiles its tree with run-time checks, and its
-  -- workers report them: a `cosmic test` a test starts compiles its tree
-  -- as that run is told.
+  -- Nor whether this run compiles with run-time checks and reports them: a `cosmic test` started by a test compiles
+  -- its tree as instructed.
   out["COSMIC_TEST_CHECK_TYPES"] = nil
   out["COSMIC_TEST_TYPES"] = nil
-  -- Nor what a bench run asks its workers to time: a `cosmic test` a test starts times nothing.
+  -- Nor what a bench run asks its workers to time: a `cosmic test` started by a test times nothing.
   out["COSMIC_TEST_BENCH"] = nil
   out["COSMIC_TEST_NOEXEC"] = nil
   out["COSMIC_TEST_PARENT"] = nil
-  -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this
-  -- host: a worker that may run the program is given this run's (launcher_env), held by no key.
+  -- Nor how this run's starter keyed the program (which identifies a file by its `lstat` fields on this host): a
+  -- worker that may run the program gets this run's value (launcher_env), which no key includes.
   out["COSMIC_TEST_LAUNCHER"] = nil
-  -- Nor a rebuild lock handed to this run (internal.build.rebuild_lock): what a
-  -- test starts holds none of this run's.
+  -- Nor a rebuild lock handed to this run (internal.build.rebuild_lock): a process started by a test holds no lock
+  -- from this run.
   return rebuild_lock.unhanded(out)
 end
 
 -- Read once, since this process never changes its own environment.
 local worker_view_memo: mut {{string:string}} = {}
 
---- Sets variables in what every worker of this run is given ([`test_key.worker_view`]) over this process's own
---- environment: `cosmic test --fuzz-deep`'s FUZZ_ITERS and FUZZ_SECONDS, which its keys hold as they would hold
---- the same variables set by hand. Called before any key is made.
+--- Overrides variables in the environment given to every worker of this run ([`test_key.worker_view`]), such as
+--- FUZZ_ITERS and FUZZ_SECONDS for `cosmic test --fuzz-deep`. Test keys include them just as if they were set by
+--- hand. Call this before making any key.
 function test_key.set_worker_variables(variables: {string:string})
   local view: mut {string:string} = {}
   for name, value in pairs(test_key.worker_environment(Env.all())) do
@@ -1604,24 +1528,21 @@ function test_key.worker_view(): {string:string}
   return worker_view_memo[1]!
 end
 
---- A fresh scratch directory for one test, resolved (so nothing in
---- its own path is a link, even where the system temp directory is
---- one), holding `real`, an empty directory, and `tmp`, a link to it
---- by the relative name `real`: the test is handed `<scratch>/tmp`.
---- The worker makes `children` there for the coverage its test's
---- processes report.
---- Removing the scratch directory with [`Fs.remove_tree`] removes the
---- link without following it, and the real directory beside it.
--- TODO: keep the link, which a sandboxed worker sees in [`test_sandbox.scratch`] as an
--- unsandboxed one sees it under the host's temporary directory: it
--- stands in for macOS's /var on every host, and does not depend on
--- where the checkout is. Drop it only once a case of its own on the
--- macOS leg catches a path resolved on one side of a comparison and not
--- the other, which the link catches on every leg today.
+--- Creates and returns a fresh scratch directory for one test. Its path is resolved so nothing in it is a link, even
+--- if the system temp directory is a link. The directory holds an empty `real` directory and `tmp`, a relative link
+--- to `real`. The test is handed `<scratch>/tmp`. The worker creates `children` there for the coverage that the
+--- test's processes report.
+---
+--- Removing the scratch directory with [`Fs.remove_tree`] removes the link without following it, and removes `real`
+--- beside it.
+-- TODO: keep the link. A sandboxed worker sees it in [`test_sandbox.scratch`] as an unsandboxed worker sees it under
+-- the host's temporary directory. It stands in for macOS's /var on every host and does not depend on where the
+-- checkout is. Drop the link only once its own test case on the macOS leg catches a path resolved on one side of a
+-- comparison and not the other, which the link catches on every leg.
 function test_key.scratch(): string?, string
-  -- Padded so the scratch directory's path is as long on this host as
-  -- a sandbox's is, and as macOS's is ([`test_sandbox.scratch_length`]),
-  -- past the temporary directory's resolved path and mkdtemp's six.
+  -- Pad the prefix so the scratch directory's path is as long on this host as in a sandbox and on macOS
+  -- ([`test_sandbox.scratch_length`]), accounting for the resolved temporary directory path and mkdtemp's six
+  -- characters.
   local base, base_trouble = Fs.absolute(Fs.temp_dir())
   if base == nil then return nil, tostring(base_trouble) end
   local separator = if base:sub(-1) == "/" then 0 else 1 end
@@ -1646,24 +1567,22 @@ function test_key.scratch(): string?, string
   return scratch, ""
 end
 
---- Where the tree at `root` keeps the stores of its test modules'
---- import closures, each named by its address ([`internal.build.closure_store`]'s
---- `address`).
+--- Returns the directory where the tree at `root` keeps the stores of its test modules' import closures. Each store
+--- is named by its address ([`internal.build.closure_store`]'s `address`).
 local function stores_directory(root: string): string
   return build_paths.resolve(root).stores
 end
 
---- What salts the address of every store: the code that writes a store, and the core that runs it -- SQLite
---- and its bindings -- whose bytes it follows from too, so one address
---- names one store's bytes wherever it is written, which a key that
---- holds the store by its address relies on.
+--- Returns the salt for every store address. It combines the code that writes a store and the core that runs it
+--- (SQLite and its bindings), whose bytes also determine the store's bytes. One address then names the same store
+--- bytes wherever it is written, which a key holding the store by its address relies on.
 local function salt_of(rec: Recording): string
   return hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
 end
 
---- The address of the closure store of a test or example module `m` whose closure is `names`, over `basis`: its own
---- where it is `pure`, and otherwise that of every module of the same closure and `kind`
---- ([`test_inputs.store_kind`]).
+--- Returns the closure store address for a test or example module `m` with import closure `names`, computed over
+--- `basis`. If `kind` is `pure`, `m` gets its own address; otherwise it shares the address of every module with the
+--- same closure and `kind` ([`test_inputs.store_kind`]).
 local function address_of(rec: Recording, basis: closure_store.Basis, m: Module, names: {string},
                           kind: test_inputs.StoreKind): string
   if kind == "pure" then return closure_store.address(basis, names, salt_of(rec), m.path) end
@@ -1671,15 +1590,16 @@ local function address_of(rec: Recording, basis: closure_store.Basis, m: Module,
   return closure_store.address(basis, names, salt_of(rec))
 end
 
---- Whether a worker of `m` is given a store of its closure: it is a test or an example, and does not declare `store`.
+--- Returns true if a worker for `m` receives a closure store: `m` is a test or an example and does not declare
+--- `store`.
 local function has_store(m: Module): boolean
   local declared = m.inputs
   return (m.kind == "test" or m.kind == "example") and not (declared ~= nil and declared.store)
 end
 
---- The address of the closure store of each of `modules`, those the run selected, that is given one, by path, over
---- the projection `rec.projection` ([`closure_store.basis`]). A run of one file addresses its store alone: the
---- closure of every module of the tree is most of what such a run would take.
+--- Computes the closure store address by path for each selected module in `modules` that receives a store, over the
+--- projection `rec.projection` ([`closure_store.basis`]). A single-file run addresses only its own store, because
+--- computing the closure of every module in the tree would take most of such a run.
 local function address_stores(rec: Recording, modules: {Module},
                               by_path: {string:Module},
                               declarations: {string:string}): boolean, string
@@ -1711,11 +1631,10 @@ local function address_stores(rec: Recording, modules: {Module},
   return true, ""
 end
 
---- Takes out of the stores directory every entry `stores`, the address of each module's
---- store, does not name ([`address_stores`]): a closure edited since, or a module gone,
---- leaves a store nothing will ask for again, and one cut short (a
---- `.building` file) is written again from the start. A failure to
---- take one out costs only room, and is said once.
+--- Removes every entry from the stores directory that `stores` (each module's store address from [`address_stores`])
+--- does not name. An edited closure or removed module leaves a store that nothing will ask for again, and an
+--- interrupted write (a `.building` file) is written again from the start. A failure to remove an entry costs only
+--- disk space and is reported once.
 local function sweep_stores(rec: Recording, stores: {string:string})
   local directory = stores_directory(rec.root)
   local named: mut {string:boolean} = {}
@@ -1734,13 +1653,11 @@ local function sweep_stores(rec: Recording, stores: {string:string})
   end
 end
 
---- The database the closure stores of this run are extracted with: the
---- projection's `uses` keyed by the module that makes them
---- ([`closure_store.extract`]), made on the first store written, so a
---- run that stands on every store makes none, and removed when the run
---- ends ([`drop_extraction`]). Apart from the stores directory, whose
---- every other entry [`sweep_stores`] takes out. Nil and why where it
---- could not be made.
+--- Returns the path of the extraction database used to build this run's closure stores: the projection's `uses` keyed
+--- by the module that makes them ([`closure_store.extract`]). It is created when the first store is written, so a run
+--- that reuses every store creates none, and it is removed when the run ends ([`drop_extraction`]). It lives outside
+--- the stores directory, where [`sweep_stores`] removes every other entry. Returns nil and an error message if the
+--- database cannot be created.
 local function extraction_for(rec: Recording): string?, string
   local extraction = rec.extraction
   if extraction ~= nil then return extraction, "" end
@@ -1759,10 +1676,9 @@ local function drop_extraction(rec: Recording)
   rec.extraction = nil
 end
 
---- The path of the closure store at `address`, of the import closure
---- `names`, made from the projection where it is not there yet --
---- written aside and moved into place, so a store there is whole; nil
---- and why where it could not be made.
+--- Returns the path of the closure store at `address` for the import closure `names`. If the store does not exist
+--- yet, builds it from the projection by writing to a temporary file and renaming it into place, so any store at that
+--- path is complete. Returns nil and an error message if the store cannot be created.
 local function store_at(rec: Recording, address: string, names: {string}): string?, string
   local path = rec.built[address]
   if path ~= nil then return path, "" end
@@ -1787,22 +1703,19 @@ local function store_at(rec: Recording, address: string, names: {string}): strin
   return path, ""
 end
 
---- The path of the closure store a worker of `m`'s tests is given
---- ([`store_at`]), or nil where `m` declares `store` and is given the
---- whole projection; nil and why where it could not be made.
+--- Returns the path of the closure store given to a worker for `m`'s tests ([`store_at`]). Returns nil if `m`
+--- declares `store` and receives the whole projection, or nil and an error message if the store cannot be created.
 local function given_store(rec: Recording, m: Module): string?, string
   local address = rec.stores[m.path]
   if address == nil then return nil, "" end
   return store_at(rec, address, rec.closures[m.path]!)
 end
 
---- The tables of a sealed database as the core reads them
---- (core/store.c), the columns of internal/build/schema.tl's: [`Store.seal`]'s,
---- which writes the same from the store's search order, restated here
---- since a closure's modules are rows of its store, which the runner's own
---- search order does not carry (the tree's tests are in none of the
---- program's databases). Beside those, `stubs`, which a checker the worker runs reads
---- and a sealed program has no use for.
+--- Schema for a sealed database as the core reads it (core/store.c), with the same columns as
+--- internal/build/schema.tl. [`Store.seal`] writes these tables from the store's search order, but the statements are
+--- restated here because a closure's modules are rows of its store and are not in the runner's search order (the
+--- tree's tests are not in any of the program's databases). Also includes `stubs`, which a checker run by the worker
+--- reads and a sealed program does not need.
 local sealed_schema <const>: {string} = {
   "PRAGMA page_size = 4096",
   "PRAGMA auto_vacuum = 0",
@@ -1828,25 +1741,20 @@ local sealed_schema <const>: {string} = {
   "CREATE TABLE ca_revoked (kind TEXT NOT NULL, name BLOB NOT NULL, value BLOB NOT NULL)",
 }
 
---- The statements [`write_base`] runs to fill the run's base of every
---- sealed database from `program` (the program's own database) and
---- `whole` (the projection the stores were written from), with
---- `temp.extra` the program's modules that go along: what every worker loads
---- and every module the tree lacks ([`library_whole`]: the standard library, in a project's
---- tree), which a worker's key holds by their digest ([`library_digest`]).
---- They are the same for every closure of a run, so they are written once
---- and each sealed database starts as a copy ([`closure_fill`]). The key and
---- the tests of a module are left empty (the compile's, and the tree's own).
---- A module's `imports` rows go along whatever they require; each sealed
---- database keeps those whose module it holds. A standard-library module's
---- stub ([`internal.build.syntax_stub`]), which a checker the worker runs reads in place of its
---- source, and its `places` (what `cosmic lsp` responds to a go to
---- definition of a standard-library symbol from) go along too. The time
---- zones, CA roots and web assets go where the base holds the module that
---- reads them, else where a sealed database's closure does: they are most of a small database's bytes.
+--- Statements that [`write_base`] runs to fill the run's base for every sealed database from `program` (the program's
+--- own database) and `whole` (the projection the stores were written from). `temp.extra` holds the program modules to
+--- include: what every worker loads and every module the tree lacks ([`library_whole`]: the standard library, in a
+--- project's tree), which a worker's key holds by their digest ([`library_digest`]). These rows are the same for
+--- every closure of a run, so they are written once and each sealed database starts as a copy ([`closure_fill`]). A
+--- module's key and tests are left empty (the compile's, and the tree's own). A module's `imports` rows are copied
+--- regardless of what they require; each sealed database keeps those whose required module it holds. A
+--- standard-library module's stub ([`internal.build.syntax_stub`]), which a checker run by the worker reads in place
+--- of its source, and its `places` (which `cosmic lsp` uses for go to definition of standard-library symbols) are
+--- copied too. Time zones, CA roots and web assets are copied if the base holds the module that reads them, and
+--- otherwise if a sealed database's closure does. They are most of a small database's bytes.
 ---
---- The base of a run's narrowed databases ([`library_of`]) holds only what every worker loads: each of them then runs
---- these statements again, with `temp.extra` the modules of the library its closure requires.
+--- The base for a run's narrowed databases ([`library_of`]) holds only what every worker loads. Each narrowed
+--- database then runs these statements again, with `temp.extra` holding the library modules its closure requires.
 local base_fill <const>: {string} = {
   "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', " ..
     "source FROM program.modules WHERE path IN temp.extra ORDER BY path",
@@ -1859,13 +1767,12 @@ local base_fill <const>: {string} = {
     "FROM program.places WHERE module IN temp.extra ORDER BY module, ordinal",
 }
 
---- Names in `temp.extra` every module of the program that the projection lacks.
+--- Inserts into `temp.extra` every module of the program that the projection lacks.
 local library_whole <const> = "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
   "(SELECT path FROM whole.modules)"
 
---- The statements that copy the program's tables of data into a sealed
---- database, or its base, that holds the module reading each and none of
---- its rows yet.
+--- Statements that copy each of the program's data tables into a sealed database (or its base) if the database holds
+--- the module that reads the table and has none of its rows yet.
 local data_fill <const>: {string} = {
   "INSERT INTO main.zoneinfo SELECT name, data FROM program.zoneinfo WHERE NOT EXISTS " ..
     "(SELECT 1 FROM main.zoneinfo) AND EXISTS (SELECT 1 FROM main.modules WHERE path = 'cosmic.time') " ..
@@ -1881,18 +1788,14 @@ local data_fill <const>: {string} = {
     "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY rowid",
 }
 
---- The statements [`write_sealed`] runs on a copy of the run's base
---- ([`base_fill`]) to make the sealed database of `closure` (a worker's
---- closure store). A module of the closure takes the place of the base's
---- row of the same path, with its stub and `places`, and its
---- `decl_imports` where the closure has some: what a worker loads may be a
---- module of the tree, in cosmic's own. Each module's and declaration's
---- `decl_imports` rows, which [`internal.build.plans`] reads of a standard-library
---- module a project's compile resolves, so come from where its own row
---- does: the closure's, which its store's digest holds, else the
---- program's, which the key holds as it holds the module
---- ([`library_digest`], or `epoch` for what every worker loads). Last, the
---- `imports` rows that require no module the database holds are dropped.
+--- Statements that [`write_sealed`] runs on a copy of the run's base ([`base_fill`]) to build the sealed database for
+--- `closure` (a worker's closure store). A module from the closure replaces the base's row at the same path, along
+--- with its stub, its `places`, and its `decl_imports` if the closure has any (in cosmic's own tree, what a worker
+--- loads may be a module of the tree). Each module's and declaration's `decl_imports` rows, which
+--- [`internal.build.plans`] reads for a standard-library module resolved by a project's compile, come from the same
+--- source as its own row: the closure (covered by its store's digest), or else the program (covered by the key as the
+--- module is, via [`library_digest`] or `epoch` for what every worker loads). Finally, `imports` rows that require a
+--- module not in the database are deleted.
 local closure_fill <const>: {string} = {
   "DELETE FROM main.modules WHERE path IN (SELECT path FROM closure.modules)",
   "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', source " ..
@@ -1914,12 +1817,11 @@ local closure_fill <const>: {string} = {
     "closure.places ORDER BY module, ordinal",
 }
 
---- The database the artifact at `file` carries, read by its range of the
---- file ([`artifact.database_in`]): the launcher and the cores ahead of it
---- are most of an artifact that carries every core, and every run that
---- seals would read them to drop them. `asked`, where given, is told each
---- range read of the file, for the test that holds it to those. Nil and
---- why where the file cannot be opened or read, or is no artifact.
+--- Reads and returns the database carried by the artifact at `file`, reading only its byte range in the file
+--- ([`artifact.database_in`]). The launcher and cores ahead of it make up most of an artifact that carries every
+--- core, so reading the whole file would read and discard them on every run that seals. If `asked` is given, it is
+--- called with each range read from the file so tests can verify the ranges read. Returns nil and an error message if
+--- the file cannot be opened or read, or is not an artifact.
 function test_key.program_database(file: string,
                                    asked?: function(offset: integer, length: integer)): artifact.Carried?, string
   local opened, open_trouble = Fs.open_read(file)
@@ -1942,29 +1844,34 @@ function test_key.program_database(file: string,
   return carried, ""
 end
 
---- The base each sealed database of a run starts as ([`base_fill`]), by the path of the program's database it was
---- written from: its bytes; the projection it was written beside, of which it holds what the tree lacks; and the
---- modules of each walk of [`walked_stamps`] it holds as the program does ([`walk_alike`]).
+--- Cached base for each sealed database of a run ([`base_fill`]), keyed by the path of the program's database it was
+--- written from. Each entry holds the base's bytes, the projection it was written beside (a base that is not narrowed
+--- also holds every program module that this projection lacks), and the modules of each walk of [`walked_stamps`]
+--- that match the program ([`walk_alike`]).
 local bases: mut {string:{whole: string, bytes: string, alike: {string:{string}}}} = {}
 
---- The name in [`bases`] of the base written from the program's database at `program`, one for narrowed databases
---- apart.
+--- Returns the key in [`bases`] for the base written from the program's database at `program`, keeping a separate key
+--- when `narrowed` is true.
 local function base_kind(program: string, narrowed: boolean): string
   return program .. (if narrowed then "\0narrowed" else "" end)
 end
 
---- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
---- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
---- name alone ([`internal.build.library_by_name`]).
+--- Returns the sorted list of program modules that the sealed database for `m`'s worker holds in addition to its
+--- closure and what every worker loads. This includes every module that the tree lacks and the closure requires,
+--- directly or indirectly, plus what the library reaches by name alone ([`internal.build.library_by_name`]).
 ---
---- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
---- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
---- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name, and one that
---- checks Teal ([`checks_teal`]) reads those that the checked text requires. Cosmic's own
---- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
+--- Returns nil if the sealed database holds every program module that the tree lacks:
 ---
---- A test that has [`cosmic.fake.build`] seal a module it does not require, which that function's contract refuses,
---- may find it, or part of its closure, missing.
+--- - `m` declares `lua` or `nests`, or its worker is not sandboxed: it may start this program again on that database
+---   to run a chunk that requires any of those modules.
+--- - The closure's own modules require [`cosmic.store`], which may read any of those modules, and the data tables
+---   beside them, by name.
+--- - The closure checks Teal ([`checks_teal`]) and reads the modules that the checked text requires.
+--- - Cosmic's own tree lacks no program modules.
+--- - The program's `imports` cannot be read, so what the library requires is not known.
+---
+--- A test that has [`cosmic.fake.build`] seal a module it does not require (which that function's contract refuses)
+--- may find that module, or part of its closure, missing.
 local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
   local roots, effective = rec.required_elsewhere, rec.effective[m.path]
   if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true or
@@ -2016,14 +1923,12 @@ local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}
   return out
 end
 
---- What sealing the databases of this run's workers is made from
---- ([`Sealing`]), made the first time one is wanted: this program's own
---- database, taken from its artifact and written in a directory of the
---- run's own that the user a worker runs as can read (a root runner's
---- workers run as a user of their own, which the 0700 directory
---- [`Fs.mkdtemp`] makes is shut to; its parents are the temporary
---- directory's, which must be open to that user too: the start says if
---- not). Nil and why where there is none, said once.
+--- Returns the [`Sealing`] state used to seal this run's worker databases, creating it the first time it is needed.
+--- It extracts this program's own database from its artifact and writes it to a per-run directory that the worker's
+--- user can read. A root runner's workers run as their own user, which cannot enter the 0700 directory that
+--- [`Fs.mkdtemp`] creates. The parent directories are those of the temporary directory and must be accessible to that
+--- user too; startup reports if they are not. Returns nil and an error message if sealing is unavailable, recording
+--- the error once.
 local function sealing_for(rec: Recording): Sealing?, string
   local sealing = rec.sealing
   if sealing ~= nil then return sealing, "" end
@@ -2052,14 +1957,12 @@ local function sealing_for(rec: Recording): Sealing?, string
     return refuse(file .. ": a host program has no database to seal from")
   end
   local database = parts.database
-  -- A root runner's workers run as a user of their own, which must be
-  -- able to search every directory above the database: the temporary
-  -- directory's, or /tmp's where that is shut to it (a test's own
-  -- directory, 0700, is where a nested run's temporary directory is); said
-  -- once if neither is, not as an opaque refusal of every worker's start.
+  -- A root runner's workers run as their own user, which must be able to search every directory above the database.
+  -- Use the temporary directory, or /tmp if the temporary directory is not searchable (a nested run's temporary
+  -- directory is inside a test's own 0700 directory). Report this once if neither is searchable, instead of failing
+  -- with an opaque refusal when each worker starts.
   local must_reach = rec.sandbox and sys.getuid() == 0
-  --- The first directory above `path` that other users cannot search, as
-  --- a sentence, or "".
+  --- Returns a sentence describing the first directory above `path` that other users cannot search, or "".
   local function shut_above(path: string): string
     if not must_reach then return "" end
     local above = Fs.dirname(path)
@@ -2088,7 +1991,7 @@ local function sealing_for(rec: Recording): Sealing?, string
   local shut = shut_above(directory)
   if shut ~= "" then
     local _, _ = Fs.remove_tree(directory)
-    -- /tmp's own, under a name no other run has.
+    -- Create a unique directory in /tmp.
     local elsewhere = string.format("/tmp/cosmic-sealed-%d-%d", sys.getpid(), Clock.monotonic_ns())
     local ok, mkdir_trouble = sys.mkdir(elsewhere, tonumber("755", 8))
     if not ok then return refuse(shut .. " (nor /tmp: " .. tostring(mkdir_trouble) .. ")") end
@@ -2112,10 +2015,9 @@ local function sealing_for(rec: Recording): Sealing?, string
   return rec.sealing, ""
 end
 
---- Takes out the directory of this run's sealed databases, once no worker
---- runs on one.
+--- Removes the directory of this run's sealed databases once no worker uses them.
 function test_key.drop_sealing(rec: Recording)
-  -- A store written as its worker started, since it could not be before, made the database again.
+  -- A store written when its worker started, because it could not be written earlier, recreated the database.
   drop_extraction(rec)
   local sealing = rec.sealing
   if sealing == nil then return end
@@ -2126,14 +2028,18 @@ function test_key.drop_sealing(rec: Recording)
   if not gone then log:complain("test: " .. tostring(trouble)) end
 end
 
---- The meta rows a sealed database of a worker holds, as `read` returns
---- them for the running process ([`Store.meta`]): the digest of this core,
---- which a core started on the file checks, the module that runs, the
---- runtime's basis, the digest of the core's inputs where the worker's
---- closure reads it (`with_image`, as its closure store holds it), else the
---- marker that withholds it, as its store does, and the compiler's identity
---- where its key holds it (`with_compiler`). Nil and why where the process
---- has no core digest or basis, or none of the image a worker reads.
+--- Returns the meta rows for a worker's sealed database, read from the running process with `read` ([`Store.meta`]).
+--- The rows include:
+---
+--- - the digest of this core, which a core started on the file checks
+--- - the module that runs
+--- - the runtime's basis
+--- - the digest of the core's inputs if `with_image` is true (when the worker's closure reads it, as its closure
+---   store holds it), or the marker that withholds it otherwise (as its store does)
+--- - the compiler's identity if `with_compiler` is true (when the worker's key holds it)
+---
+--- Returns nil and an error message if the process has no core digest or runtime basis, or has no image digest when a
+--- worker reads it.
 function test_key.sealed_meta(with_compiler: boolean, with_image: boolean,
                               read: function(key: string): string?): {{string}}?, string
   local core = read("host_image")
@@ -2159,13 +2065,13 @@ function test_key.sealed_meta(with_compiler: boolean, with_image: boolean,
   return meta, ""
 end
 
---- The stamps of the code a worker reads that a sealed database carries, by key, with the walk of [`internal.build.code_walk`]
---- each is worked out over: the code that compiles ([`internal.build.code_identity`]) and the analyzer
+--- Stamps that a sealed database carries for code a worker reads, keyed by name with the [`internal.build.code_walk`]
+--- walk each is computed over: the code that compiles ([`internal.build.code_identity`]) and the analyzer
 --- ([`internal.build.importer`]'s `analyzer_identity`).
 local walked_stamps <const>: {{key: string, walk: string}} = { { key = "stamp_coded", walk = CodeWalk.pipeline },
   { key = "stamp_analyzer", walk = CodeWalk.analyzer } }
 
---- The keys of [`walked_stamps`], read of a program's database at once.
+--- The keys of [`walked_stamps`], read from a program's database at once.
 local walked_keys <const>: {string} = (function(): {string}
   local keys: mut {string} = {}
   for _, walked in ipairs(walked_stamps) do
@@ -2174,9 +2080,9 @@ local walked_keys <const>: {string} = (function(): {string}
   return keys
 end)()
 
---- The modules of the walk `which` ([`internal.build.code_walk`]) that `sealed` holds as `program` does, each with its source and
---- by the same hash, as both reach them over their `imports`: nil where they differ, or where `sealed` holds no root of
---- the walk.
+--- Returns the modules of the walk `which` ([`internal.build.code_walk`]) that `sealed` and `program` reach
+--- identically over their `imports`, each with its source and the same hash. Returns nil if they differ or if
+--- `sealed` holds no root of the walk.
 local function walk_alike(sealed: Sqlite.Handle, program: Sqlite.Handle, which: string): {string}?
   local function walk(db: Sqlite.Handle): {string}?
     local names, _ = CodeWalk.reach(which, function(name: string): ({string}) | (nil, Failure)
@@ -2211,15 +2117,16 @@ local function walk_alike(sealed: Sqlite.Handle, program: Sqlite.Handle, which: 
   return held
 end
 
---- The stamps of [`walked_stamps`] that the sealed database `sealed` carries of the program's database `program`: each
---- that `program` holds of its own rows ([`internal.build.stamp`]'s `read`), where `sealed` holds the code of its walk as `program`
---- does. That is each module the walk reaches, which both reach alike over their `imports`, with its source and by the
---- same hash; and the runtime's basis, which the analyzer's holds too, as [`test_key.sealed_meta`] copies it. So the
---- code a worker carries on `sealed` works out the same, and it reads the stamps rather than lexing each walk again for
---- each test that builds a pipeline. A walk's source is a module's, never a declaration's: no path of the tree is both.
---- Read whatever COSMIC_STAMPS says, as a worker does not see it, so the database is the same either way. `stamped`,
---- where given, is what `program` holds of its stamps, by key, read once for the many sealed databases of a run.
---- `known`, where given, names each walk already known to be held alike, which is not walked again.
+--- Returns the [`walked_stamps`] entries from `program` ([`internal.build.stamp`]'s `read`) that apply to `sealed`:
+--- each stamp that `program` holds for its own rows if `sealed` holds that walk's code identically to `program`. Both
+--- databases must reach the same modules over `imports`, each with its source and the same hash; the analyzer stamp
+--- also includes the runtime's basis, which [`test_key.sealed_meta`] copies. The code a worker carries on `sealed`
+--- then works out the same, so the worker reads the stamps instead of lexing each walk again for each test that
+--- builds a pipeline. A walk's source is always a module, never a declaration: no path in the tree is both.
+---
+--- Stamps are read regardless of COSMIC_STAMPS, because a worker does not see COSMIC_STAMPS, so the database is the
+--- same either way. If `stamped` is given, it supplies `program`'s stamps by key, read once for all sealed databases
+--- in a run. If `known` is given, it marks each walk already known to match; those walks are not walked again.
 function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
                                 stamped?: {string:string}, known?: {string:boolean}): {{key: string, value: string}}
   local held: {string:string} = stamped or Stamp.read_all(walked_keys, program)
@@ -2234,13 +2141,14 @@ function test_key.sealed_stamps(sealed: Sqlite.Handle, program: Sqlite.Handle,
   return out
 end
 
---- What each program's database holds of its stamps of [`walked_stamps`], by its path and then by key: binding them
---- to its rows digests every module, so they are read once a run rather than for each of its sealed databases.
+--- Cached [`walked_stamps`] values for each program database, indexed by database path and then by stamp key. Binding
+--- them to the database's rows digests every module, so they are read once per run instead of once per sealed
+--- database.
 local program_stamps: mut {string:{string:string}} = {}
 
---- Opens `path` to write and attaches each of `attached` (a name and a path) to it. Written aside and moved into place
---- whole, or not at all: a journal on disk and a sync per commit would only cost time (MEMORY: a defensive handle
---- refuses OFF). Nil and why where it cannot be opened.
+--- Opens `path` for writing and attaches each entry of `attached` (a name and a path). The file is written aside and
+--- moved into place whole or not at all, so a disk journal and a sync per commit would only cost time (uses MEMORY
+--- because a defensive handle refuses OFF). Returns nil and an error message if it cannot be opened.
 local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?, string
   local opened, open_trouble = Sqlite.open(path, { writable = true })
   if opened == nil then return nil, tostring(open_trouble) end
@@ -2261,7 +2169,8 @@ local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?,
   return db, ""
 end
 
---- Runs each of `statements` on `db`, but for those that read the attached closure's `places` where it is `placeless`.
+--- Runs each statement in `statements` on `db`, except those that read the attached closure's `places` if `placeless`
+--- is true.
 local function run_fill(db: Sqlite.Handle, statements: {string}, placeless?: boolean): (true) | (nil, Failure)
   for _, statement in ipairs(statements) do
     if placeless ~= true or statement:find("closure%.places%f[^%w_]") == nil then
@@ -2272,11 +2181,11 @@ local function run_fill(db: Sqlite.Handle, statements: {string}, placeless?: boo
   return true
 end
 
---- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) from the program's own database
---- (`sealing`) and the projection `whole`, in the run's directory. It holds the modules every worker loads
---- ([`worker.loads`]), and, unless it is for `narrowed` databases ([`library_of`]), every module the tree lacks.
---- Returns its bytes and the modules of each walk it holds as the program does. Nil and why where it cannot be written
---- or read back.
+--- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) in the run's directory from the
+--- program's own database (`sealing`) and the projection `whole`. The base holds the modules every worker loads
+--- ([`worker.loads`]) and, unless `narrowed` is true ([`library_of`]), every module the tree lacks. Returns the
+--- base's bytes and the modules of each walk that it holds identically to the program. Returns nil and an error
+--- message if it cannot be written or read back.
 local function write_base(sealing: Sealing, whole: string, narrowed: boolean): string?, {string:{string}}, string
   local path = sealing.directory .. "/base.db"
   local _, _ = Fs.remove(path)
@@ -2325,15 +2234,17 @@ local function write_base(sealing: Sealing, whole: string, narrowed: boolean): s
   return bytes, alike, ""
 end
 
---- Writes the sealed database of the closure store at `store`, which was
---- written from the projection `whole`, to `out`: a copy of the run's base
---- ([`write_base`]), written once a run, with [`closure_fill`]'s and
---- [`data_fill`]'s statements run over it, the meta
---- rows the core on a database reads ([`test_key.sealed_meta`]), and the
---- stamps of the program it holds the code of ([`test_key.sealed_stamps`]),
---- bound to its rows ([`internal.build.stamp`]'s `of`). `library`, where given, names the modules of the program it
---- holds of those the tree lacks ([`library_of`]), and with `declarations` it holds the program's declarations too. Written aside and moved
---- into place, so one at `out` is whole.
+--- Writes the sealed database to `out` for the closure store at `store` (which was written from the projection
+--- `whole`). It starts from a copy of the run's base ([`write_base`]), written once per run, and adds:
+---
+--- - the statements in [`closure_fill`] and [`data_fill`]
+--- - the meta rows that a core running on a database reads ([`test_key.sealed_meta`])
+--- - the program stamps whose code it holds ([`test_key.sealed_stamps`]), bound to its rows
+---   ([`internal.build.stamp`]'s `of`)
+---
+--- If `library` is given, it lists the modules missing from the tree that the database includes from the program
+--- ([`library_of`]). If `declarations` is true, it includes the program's declarations as well. The file is written
+--- aside and moved into place so any file at `out` is whole.
 local function write_sealed(sealing: Sealing, store: string, whole: string, out: string,
                             with_compiler: boolean, with_image: boolean, library?: {string},
                             declarations?: boolean): boolean, string
@@ -2387,9 +2298,9 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       local data, data_trouble = run_fill(db, data_fill)
       if not data then return nil, data_trouble end
       if left_out then
-        -- A pure worker's database says so and holds none of the tables its closure store withholds: a query of one fails
-        -- and says what to declare, as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s
-        -- `refuse_withheld`).
+        -- Mark a pure worker's database as pure and omit every table its closure store withholds. Querying a withheld
+        -- table fails and says what to declare, matching how readers of a missing text table refuse
+        -- ([`internal.cosmic.symbols`]'s `refuse_withheld`).
         local statements: mut {string} = { "DROP TABLE main.places",
           "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }
         for _, name in ipairs(closure_store.withheld_names) do
@@ -2416,8 +2327,8 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
         stamped = Stamp.read_all(walked_keys, program)
         program_stamps[sealing.program] = stamped
       end
-      -- A walk the base holds alike is held alike still where the closure holds none of its modules: the closure's
-      -- rows take the place of none of the walk's, nor of their `imports`.
+      -- A walk that matches in the base still matches if the closure holds none of its modules: the closure's rows
+      -- replace neither the walk's modules nor their `imports`.
       local known: mut {string:boolean} = {}
       for which, names in pairs(base.alike) do
         local listed = '["' .. table.concat(names, '","') .. '"]'
@@ -2469,23 +2380,23 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
   return true, ""
 end
 
---- The path of the sealed database a worker of `m`'s tests runs on, made
---- where it is not there yet in the run's directory ([`sealing_for`]), once
---- per closure store however many modules share it: the modules of its
---- closure store, as its key holds it by its address, and the program's own
---- rows of what every worker loads, which its key holds by the
---- harness's epoch, and of what the tree lacks (the standard library's, in
---- a project's tree) that it may read ([`library_of`]), which its key holds
---- with the rest of it ([`library_digest`]). Nothing else of the
---- program goes along, so no `Store` read, searcher or `require` of a
---- worker or of a process it starts reaches a module its key does not hold.
---- Nil where `m`'s worker is not sealed ([`seals`]), and nil and why where
---- its database could not be made.
+--- Returns the path to the sealed database that a worker for `m`'s tests runs on, creating it in the run's directory
+--- ([`sealing_for`]) if it does not yet exist. Each closure store is sealed once, however many modules share it. The
+--- database holds:
+---
+--- - the modules of its closure store, which its key holds by address
+--- - the program's own rows for what every worker loads, which its key holds by the harness's epoch
+--- - the program's rows for what the tree lacks (the standard library in a project's tree) that it may read
+---   ([`library_of`]), which its key holds with the rest ([`library_digest`])
+---
+--- Nothing else from the program is included, so no `Store` read, searcher or `require` in a worker or a process it
+--- starts reaches a module its key does not hold. Returns nil if `m`'s worker is not sealed ([`seals`]), or nil and
+--- an error message if the database cannot be created.
 local function sealed_for(rec: Recording, m: Module): string?, string
   if not seals(rec, m) then return nil, "" end
   local with_compiler = reads_compiler(rec, m)
-  -- A worker whose key holds the compiler's identity reads it, so its
-  -- database holds it: another file than a closure's that does not.
+  -- A worker whose key holds the compiler's identity reads it, so its database holds it. That database is a separate
+  -- file from the one for the same closure store without the identity.
   local name = rec.stores[m.path]! .. (if with_compiler then "-compiler" else "" end)
   local kept = rec.sealed[name]
   if kept ~= nil then return kept, "" end
@@ -2511,22 +2422,23 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   return path, ""
 end
 
---- What a copy of the process that writes closure stores holds beyond what it shares with the process, with room to
---- spare ([`fanout.copies`]): a store's rows are copied and indexed in the page cache of its own connection.
+--- Memory held by a forked copy that writes closure stores beyond what it shares with the parent process, with room
+--- to spare ([`fanout.copies`]): a store's rows are copied and indexed in its own connection's page cache.
 local store_copy_bytes <const> = 256 * 1024 * 1024
 
---- The fewest stores a copy is forked for ([`fanout.copies`]): a store costs about 50 ms to write.
+--- The minimum number of stores to fork a copy for ([`fanout.copies`]): a store costs about 50 ms to write.
 local stores_per_copy <const> = 8
 
---- How many copies [`test_key.write_stores`] forks to write `count` stores on this host: 0 where it writes none.
+--- Returns how many copies [`test_key.write_stores`] forks to write `count` stores on this host, or 0 if it writes
+--- none.
 function test_key.store_copies(count: integer): integer
   return fanout.copies(count, Proc.cpu_count(), store_copy_bytes, nil, stores_per_copy)
 end
 
---- Writes the stores the workers of `modules`, those with a test to run, are given and the checkout lacks: in
---- copies of this process ([`internal.build.compile_fanout`]) where there are enough of them, so that a cold run
---- does not write them on one core of several. A copy writes a store aside and moves it into place as
---- [`store_at`] does, which writes one a copy could not. One that cannot be written fails the tests it is for as
+--- Writes the closure stores that are missing from the checkout for `modules` with tests to run. When there are
+--- enough stores, it forks copies of this process ([`internal.build.compile_fanout`]) so a cold run does not write
+--- them on one core of several. Each copy writes a store aside and moves it into place, just as [`store_at`] does;
+--- [`store_at`] writes any store a copy could not. A store that cannot be written fails the tests it is for when
 --- their workers start ([`given_store`]).
 function test_key.write_stores(rec: Recording, modules: {Module})
   local directory = stores_directory(rec.root)
@@ -2578,10 +2490,9 @@ function test_key.write_stores(rec: Recording, modules: {Module})
   end
 end
 
---- The policy `job`'s worker is started under ([`internal.build.test_policy`]), from
---- the plan of its paths (`job.plan`). Its environment is added by
---- [`worker.invocation`], which gives a policy's `set_env` the whole of the
---- worker's. Nil and why where its directory cannot be made.
+--- Returns the policy that `job`'s worker starts under ([`internal.build.test_policy`]), built from its path plan
+--- (`job.plan`). [`worker.invocation`] adds the environment, giving the policy's `set_env` the worker's entire
+--- environment. Returns nil and an error message if its directory cannot be created.
 local function policy_of(rec: Recording, job: Job): Sandbox.Policy?, string
   local effective = rec.effective[job.m.path]!
   local policy = test_policy.worker(assert(job.plan), effective)
@@ -2595,11 +2506,9 @@ end
 --- Which absence a module reports when it has several, the worst first.
 local UNMET_RANK <const>: {string:integer} = { refused = 3, na = 2, skipped = 1 }
 
---- The names a module requires of its host, as its policy declares them
---- ([`host_names.check`]), sorted. A module that declares loopback
---- addresses also requires `loopback`: the addresses already say its
---- tests reach loopback, so the name is derived here rather than written
---- beside them in every module.
+--- Returns the sorted host requirement names declared by `m`'s policy ([`host_names.check`]). A module that declares
+--- loopback addresses also requires `loopback`: the addresses already show its tests reach loopback, so the name is
+--- derived here instead of written beside them in every module.
 function test_key.requirements(m: Module): {string}
   local names: mut {string} = {}
   local declared = m.inputs
@@ -2618,22 +2527,24 @@ function test_key.requirements(m: Module): {string}
   return names
 end
 
---- Asks the host, once, for every requirement the modules declare
---- ([`host_requires`]), before any worker starts, and decides each module:
---- where all are present, it runs, and its key holds each result
---- (`rec.answered`); otherwise none of its tests is started (`rec.unmet`),
---- as one whose name breaks the table's rules fails (`refused`), one a
---- platform never has is not applicable (`na`), and one this host lacks is
---- skipped. An n/a or a skip of a requirement the run's leg promises
---- (`promises`, the leg's name `leg`; none for a run that is neither held nor
---- a leg's) fails its module, naming the requirement and the leg; an absence of
---- one it does not promise fails nothing. `sandbox` returns whether a
---- worker can be sandboxed here, which a requirement of it asks.
---- `sandboxed_workers` is whether this run's workers run sandboxed (the
---- runner's `choose_sandbox` outcome, settled before this is called), which
---- settles `loopback` where workers are sandboxed. `pinned_zig`
---- settles the requirement of that name ([`host_requires.Context`]'s
---- `pinned_zig`). The host asked, or nil where no module requires anything.
+--- Asks the host once for every requirement declared by `modules` ([`host_requires`]) before any worker starts, and
+--- decides each module. If all of a module's requirements are present, the module runs and its key holds each result
+--- (`rec.answered`). Otherwise, none of its tests starts (`rec.unmet`):
+---
+--- - a requirement whose name breaks the table's rules fails (`refused`)
+--- - a requirement a platform never has is not applicable (`na`)
+--- - a requirement this host lacks is skipped
+---
+--- An n/a or a skip of a requirement promised by the run's leg (`promises`, named by `leg`; none for a run that is
+--- neither held nor a leg's) fails its module, naming the requirement and the leg. A missing requirement that the leg
+--- does not promise fails nothing.
+---
+--- `sandbox` returns whether a worker can be sandboxed here, which a requirement for sandboxing asks.
+--- `sandboxed_workers` is whether this run's workers run sandboxed (the runner's `choose_sandbox` outcome, settled
+--- before this is called), which settles `loopback` when workers are sandboxed. `pinned_zig` settles the requirement
+--- of that name ([`host_requires.Context`]'s `pinned_zig`).
+---
+--- Returns the host that was asked, or nil if no module requires anything.
 function test_key.ask_host(rec: Recording, modules: {Module},
                            sandbox: function(): host_requires.Sandbox,
                            promises: {string}, leg: string,
@@ -2644,10 +2555,9 @@ function test_key.ask_host(rec: Recording, modules: {Module},
     local names = test_key.requirements(m)
     if #names > 0 then
       if host == nil then
-        -- COSMIC_TEST_PLATFORM=other, for a test of this runner and for CI's
-        -- run of tests as macOS runs them, stands in for a platform without Linux's requirements or a portable artifact on
-        -- a host that has them: it makes modules not applicable, which keeps
-        -- no verdict and fails no run.
+        -- COSMIC_TEST_PLATFORM=other stands in for a platform without Linux's requirements or a portable artifact on
+        -- a host that has them, for tests of this runner and for CI running tests as macOS runs them. It makes
+        -- modules not applicable, which keeps no verdict and fails no run.
         local linux: boolean? = nil
         local portable = Store.meta("runtime_context") == "portable-v1"
         local checked = testing.configuration == "sanitized"
@@ -2666,11 +2576,11 @@ function test_key.ask_host(rec: Recording, modules: {Module},
           linux = linux,
           sandbox = sandbox,
           sandboxed_workers = sandboxed_workers,
-          -- A sandboxed worker looks a program up on its own PATH, not
-          -- the runner's: the probe finds the file the worker would.
+          -- A sandboxed worker looks up a program on its own PATH, not the runner's. The probe finds the file the
+          -- worker would.
           path = if sandboxed_workers then test_sandbox.path else nil end,
-          -- What a worker is given, not all the runner holds: an `env:`
-          -- of a variable no worker gets would stand on the runner's.
+          -- Uses only the environment a worker receives, not all the runner holds. Otherwise an `env:` for a variable
+          -- no worker gets would use the runner's.
           getenv = function(name: string): string? return test_key.worker_view()[name] end,
         })
       end
@@ -2716,11 +2626,9 @@ function test_key.ask_host(rec: Recording, modules: {Module},
   return host
 end
 
---- What every test's key is made of, read once before any test is
---- keyed: each selected module's closure and declarations, the stores
---- of the closures, and the host, system and launcher identities, then
---- frozen. Nil where it is, or why it cannot be: the runner stops with the
---- reason.
+--- Reads once, before any test is keyed, all shared inputs for test keys and freezes them on `rec`: each selected
+--- module's closure and declarations, the stores of the closures, and the host, system and launcher identities.
+--- Returns nil on success, or an error message if gathering fails. The runner stops with that reason.
 function test_key.gather(rec: Recording, from: Gather): string?
   local records, records_path, selected_modules = from.records, from.records_path, from.selected
   local identity = from.identity
@@ -2754,9 +2662,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
     end
     rec.required_elsewhere = elsewhere
   end
-  -- A module the binary carries that is no module of the tree -- in a
-  -- project's tree, the standard library's -- every key holds
-  -- ([`library_digest`]): a worker may load one of those it is given ([`library_of`]).
+  -- Every key holds any module the binary carries that is not a module of the tree (in a project's tree, the standard
+  -- library) via [`library_digest`]. A worker may load any of those it is given ([`library_of`]).
   for name in pairs(rec.carried) do
     if by_path[name] == nil then rec.carried[name] = nil end
   end
@@ -2765,8 +2672,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
   local type_only, declared_modules = edges.type_only, edges.declared_modules
   rec.type_only = type_only
   rec.declared_modules = declared_modules
-  -- Only a sandboxed worker is held to the store and the files it is given: unsandboxed, it reads the real tree,
-  -- which a key without the imports' sources would not follow.
+  -- Only a sandboxed worker is held to the store and the files it is given. An unsandboxed worker reads the real
+  -- tree, which a key without the imports' sources would not follow.
   for _, m in ipairs(selected_modules) do
     rec.closures[m.path] = test_inputs.modules(m, by_path, declarations, type_only, declared_modules)
   end
@@ -2778,14 +2685,13 @@ function test_key.gather(rec: Recording, from: Gather): string?
     if effective.unresolved == "" then
       effective.unresolved = test_sandbox.foreign_caches(effective.caches or {}, rec.sandbox, from.own_tree)
     end
-    -- A host program the module grants comes with what it needs to start,
-    -- each a host file its key holds by its contents.
+    -- A host program the module grants brings the host files it needs to start. The key holds each of those files by
+    -- its contents.
     effective.host = host_program.complete(effective.host, test_sandbox.path)
     test_sandbox_probe.resolve_noexec(effective, rec.sandbox, noexec_probes)
     rec.effective[m.path] = effective
   end
-  -- What an earlier run hashed, so a key reads none of it again
-  -- ([`internal.build.declared_key`]).
+  -- Loads digests hashed by an earlier run so keying does not read them again ([`internal.build.declared_key`]).
   local remembered, remembered_trouble = records:rows(
     "SELECT path, signature, sha256 FROM digests")
   if remembered == nil then return records_path .. ": " .. tostring(remembered_trouble) end
@@ -2795,14 +2701,13 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   local digests = declared_key.digests(from.root, earlier)
   rec.digests = digests
-  -- What the run that started this one keyed the program as, which a run in a tree of its own would read whole.
+  -- Uses what the run that started this one keyed the program as. Without it, this run, in a tree of its own, would
+  -- read the program whole.
   local seed = Env.read("COSMIC_TEST_LAUNCHER")
   if seed ~= nil then declared_key.seed_launcher(digests, seed) end
-  -- A core that carries debug information, as the checked core does,
-  -- is keyed by its image (internal.build.core_image): its DWARF names the
-  -- directory musl was first built in, which moves between CI runs,
-  -- and no test's verdict turns on it. A release core, stripped, keys
-  -- as the binary names it.
+  -- A core with debug information, such as the checked core, is keyed by its image (internal.build.core_image). Its
+  -- DWARF data names the directory where musl was first built, which moves between CI runs and does not affect any
+  -- test verdict. A stripped release core is keyed as the binary names it.
   local host_image = Store.meta("host_image")
   local store_runtime = identity
   if host_image ~= nil and rec.runtime:sub(1, #identity) == identity then
@@ -2812,8 +2717,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   rec.core = store_runtime
   rec.store_runtime = store_runtime
-  -- The store of each selected module's closure, by its address, salted with
-  -- the core above. A whole run takes out every other here.
+  -- Addresses the store of each selected module's closure, salted with the core above. A whole run removes all other
+  -- stores here.
   rec.projection = from.database
   local addressed, address_trouble = address_stores(rec, selected_modules, by_path, declarations)
   if not addressed then
@@ -2822,7 +2727,7 @@ function test_key.gather(rec: Recording, from: Gather): string?
   if from.whole then
     sweep_stores(rec, rec.stores)
   elseif #from.apart == 0 then
-    -- A run that left tests out cannot address their stores, and takes out none.
+    -- A run that left tests out cannot address their stores and removes none.
     rec.others = { modules = from.modules, by_path = by_path, declarations = declarations }
   end
   -- The compiler a checked run's modules were compiled by
@@ -2834,8 +2739,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
   rec.compiler = compiled_with .. " " .. from.compiled_by
   rec.host = declared_key.host_identity(digests_of(rec))
   local cpu = declared_key.host_cpu()
-  -- A run in a tree of a project stands in for a processor of other features, as COSMIC_TEST_COMPILER_SALT does
-  -- for a compiler (internal/build/sandboxed_verdicts_test.tl).
+  -- In a project tree, COSMIC_TEST_CPU_SALT stands in for a processor with other features, as
+  -- COSMIC_TEST_COMPILER_SALT does for a compiler (internal/build/sandboxed_verdicts_test.tl).
   local cpu_salt = Env.read("COSMIC_TEST_CPU_SALT")
   if not from.own_tree and cpu_salt ~= nil and cpu_salt ~= "" then
     cpu = hex_sha256(cpu .. "\0" .. cpu_salt)
@@ -2843,9 +2748,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
   rec.cpu = cpu
   rec.system = declared_key.system_identity(digests_of(rec))
   tool_of(rec)
-  -- The runtime identity holds the core an artifact selects, not the
-  -- launcher and manifest that selected it, which a test that does
-  -- not run the program is keyed by nowhere else.
+  -- The runtime identity holds the core an artifact selects, not the launcher and manifest that selected it. A test
+  -- that does not run the program is keyed by them nowhere else.
   local executable, _ = Proc.executable()
   if Store.meta("runtime_context") == "portable-v1" and executable ~= nil then
     rec.launcher = declared_key.launcher_identity(digests_of(rec), executable)
@@ -2857,16 +2761,14 @@ function test_key.gather(rec: Recording, from: Gather): string?
   return nil
 end
 
---- The compiler identities the running binary names: the one a tree is
---- compiled with (`tool`) and the one that compiled it (`compiled_by`),
---- which a verdict's key holds where its closure reads them
+--- Returns the compiler identities named by the running binary: the compiler that compiles a tree (`tool`) and the
+--- compiler that compiled the binary (`compiled_by`). A verdict's key includes them when its closure reads them
 --- ([`declared_key.reads_compiler`]).
 ---
---- A compiler a test stands in for, in a tree not cosmic's own (`own_tree`
---- false), so it can see a compiler of another identity that makes the same
---- bytecode move only the keys of a closure that reads it, without a
---- binary of its own (internal/build/sandboxed_verdicts_test.tl): the tree is
---- compiled under it, and the run keys by it.
+--- When `own_tree` is false and COSMIC_TEST_COMPILER_SALT is set, salts both identities to stand in for a compiler
+--- with another identity that produces the same bytecode, without a separate binary
+--- (internal/build/sandboxed_verdicts_test.tl). The tree is compiled under this identity and the run keys by it, so a
+--- test can verify that only closures reading the compiler identity change keys.
 function test_key.compiler_identity(own_tree: boolean): Compiler
   local tool = require("internal.build.code_identity").coded()
   local compiled_by = Store.meta("compiled_by") or ""
@@ -2878,19 +2780,15 @@ function test_key.compiler_identity(own_tree: boolean): Compiler
   return { tool = tool, compiled_by = compiled_by }
 end
 
---- The runtime of the running binary ([`Runtime`]), or nil and why where
---- the binary names none or its data tables cannot be digested.
+--- Returns the runtime of the running binary ([`Runtime`]). Returns nil and an error message if the binary has no
+--- runtime identity or its data tables cannot be digested.
 ---
---- Every verdict is keyed on the data tables the binary carries too
---- ([`schema.tables_digest`]): `cosmic pack --refresh` replaces its zones and
---- roots without moving its runtime identity, and a test that read one
---- could fail on the refreshed binary. Every test, not only one that
---- read a table: that read goes through `Store`'s own connection, which
---- no observation sees, and a refresh is rare enough that running
---- everything once after one costs little. Computed here from the
---- binary's own rows rather than taken from anything it records of
---- them, which a refresh or a writer that did not know to update it
---- would leave stale.
+--- Every verdict is also keyed on the data tables the binary carries ([`schema.tables_digest`]).
+--- `cosmic pack --refresh` replaces zones and roots without changing the runtime identity, and a test that reads a
+--- table could fail on the refreshed binary. Every test is keyed on these tables, not only tests that read one,
+--- because table reads go through `Store`'s own connection and are not observed. A refresh is rare enough that
+--- rerunning all tests costs little. The digest is computed from the binary's own rows rather than a recorded value,
+--- which a refresh or a writer that did not know to update it would leave stale.
 function test_key.runtime_of(): Runtime?, string
   local identity = Store.meta("runtime") or ""
   if identity == "" then
@@ -2903,23 +2801,19 @@ function test_key.runtime_of(): Runtime?, string
   return { identity = identity, runtime = identity .. " tables " .. tables }, ""
 end
 
---- `runtime` with the part a sandboxed run adds: the code that makes a worker's policy. The
---- runtime holds what every worker's policy has alike, the isolation and
---- the promises ([`test_policy.common`]), and that code (`made`, the
---- digests of the harness's modules), so an edit to a grant runs the
---- tests again without a bump of the epoch. A verdict so reached is kept
---- apart from one reached without a sandbox, by a runtime of its own, so
---- neither stands for the other.
+--- Returns `runtime` with the part added for a sandboxed run: the isolation and promises common to every worker's
+--- policy ([`test_policy.common`]) and the policy-building code in `made` (the digests of the harness's modules).
+--- This ensures an edit to a grant reruns the tests without bumping the epoch. Sandboxed verdicts have their own
+--- runtime, keeping them separate from unsandboxed verdicts so neither stands for the other.
 function test_key.sandboxed_runtime(runtime: string, made: {string:string}): string
   return runtime .. " sandboxed policy " ..
     hashing.hex_sha256(test_policy.common() .. "\0" ..
         (made["internal.build.test_policy"] or "") .. "\0" .. (made["internal.build.test_sandbox"] or ""))
 end
 
---- `runtime` for a run whose workers are not sandboxed: the pinned
---- COSMIC_TEST_SANDBOX and the " sandboxed" mark of the other already
---- tell these verdicts from a sandboxed run's; the tag says so in the key
---- itself (internal/build/declared_unenforced_test.tl).
+--- Returns `runtime` tagged for a run whose workers are not sandboxed. The pinned COSMIC_TEST_SANDBOX and
+--- the " sandboxed" mark already distinguish these verdicts from a sandboxed run's, and this tag makes it explicit in
+--- the key itself (internal/build/declared_unenforced_test.tl).
 function test_key.declared_runtime(runtime: string): string
   return runtime .. " declared"
 end
@@ -2932,31 +2826,29 @@ local record Waiting
   elapsed: integer
 end
 
---- The finished tests of the run this process makes whose verdicts are not kept yet, in the order they ended.
---- A run begins with none ([`test_key.begin`]): what a run that an error ended left here is not the next one's.
+--- Finished tests in the current run whose verdicts are not yet kept, in the order they ended. [`test_key.begin`]
+--- clears this list: entries left by a run that ended in an error do not belong to the next run.
 local waiting: mut {Waiting} = {}
 
---- The most finished tests that wait for one look at their inputs: what a run ended with no chance to keep
---- them (a kill no guard catches) loses of its verdicts, and they run again.
+--- The maximum number of finished tests that wait for one check of their inputs. If a run ends with no chance to keep
+--- them (a kill no guard catches), those verdicts are lost and those tests run again.
 local waiting_most <const> = 64
 
---- Sets what every key of the run holds of the harness and the runtime
---- on its recording: the runtime, whether workers are sandboxed, the
---- epoch, the timeout, the salt of the stores' addresses and the modules
---- a worker's loads are held to.
+--- Sets on the recording the harness and runtime values that every key of the run holds: the runtime, whether workers
+--- are sandboxed, the epoch, the timeout, the salt for store addresses, and the modules a worker's loads are limited
+--- to.
 ---
---- An edit to the code that writes a closure store a test stands in
---- for, in a tree not cosmic's own, so it can see one move every key that
---- holds a store without a binary of its own
---- (internal/build/sandboxed_verdicts_test.tl): mixed into the salt, never in
---- its place, so one address still names one store's bytes.
+--- In a tree that is not cosmic's own, a test can stand in for an edit to the code that writes a closure store. This
+--- lets the test see an edit change every key that holds a store without a binary of its own
+--- (internal/build/sandboxed_verdicts_test.tl). The stand-in is mixed into the salt, never used in its place, so one
+--- address still names one store's bytes.
 function test_key.begin(rec: Recording, from: Begin)
   waiting = {}
   rec.runtime = from.runtime
   rec.sandbox = from.sandbox
   local digest = from.harness.digest
-  -- A run in a tree of a project stands in for an edit to the harness, as COSMIC_TEST_STORE_SALT does for the
-  -- store's writer (internal/build/sandboxed_verdicts_test.tl).
+  -- In a project tree, COSMIC_TEST_HARNESS_SALT stands in for an edit to the harness, as COSMIC_TEST_STORE_SALT does
+  -- for the store's writer (internal/build/sandboxed_verdicts_test.tl).
   local harness_salt = Env.read("COSMIC_TEST_HARNESS_SALT")
   if not from.own_tree and harness_salt ~= nil and harness_salt ~= "" then
     digest = hex_sha256(digest .. "\0" .. harness_salt)
@@ -2977,15 +2869,13 @@ function test_key.begin(rec: Recording, from: Begin)
   end
 end
 
---- Keys the test `id` of `m` and looks its verdict up. A test is keyed by
---- what it is given, and runs unless a verdict under that key passed, here
---- (`verdicts`, by key) or in another checkout -- or it is `forced`, by
---- --all or COSMIC_TEST_ALL, or reaches a network beyond loopback, which no
---- key holds. A checked run stands on verdicts of its own kind, held apart by
---- the `checks` part of the key; a test that met a violation keeps none, so
---- it runs again and reports it again ([`test_key.keep`]). None is assumed. The shared
---- verdicts are asked only where the run `consult`s them and nothing here
---- settles the test.
+--- Keys the test `id` of `m` and looks up its verdict. A test is keyed by what it is given and runs unless a passing
+--- verdict exists under that key, either here (`verdicts`, by key) or in another checkout. It always runs if `forced`
+--- (by --all or COSMIC_TEST_ALL) or if it reaches a network beyond loopback, which no key holds.
+---
+--- A checked run uses only checked verdicts, separated by the `checks` part of the key. A test that met a violation
+--- keeps no verdict, so it runs again and reports the violation again ([`test_key.keep`]). No verdict is assumed.
+--- Shared verdicts are consulted only if `consult` is true and nothing here settles the test.
 function test_key.lookup(rec: Recording, m: Module, id: string,
                          verdicts: {string:Verdict}, forced: boolean?,
                          consult: boolean?): Lookup
@@ -3012,8 +2902,9 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
   local kept_as: shared_verdicts.Kept? = nil
   local read_as: shared_verdicts.Read? = nil
   if outcome == "run" and key ~= nil then
-    -- Only where no verdict is held under its key: a failure kept there, or one forced (`--all`) whose record of
-    -- what it read is still to be forgotten, is never stood over. A forced run keeps or forgets that record too.
+    -- Reuses an observed verdict only when no verdict is held under the key. A kept failure or a forced run
+    -- (`--all`), whose record of what it read must still be forgotten, is never bypassed. A forced run keeps or
+    -- forgets that record too.
     local seen = observed_lookup(rec, m, id, not force and own == nil and elsewhere == nil, consult == true)
     rest_key = seen.rest_key
     -- A pass that stands on the modules it read: kept under its whole key as this checkout's own.
@@ -3029,17 +2920,15 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     kept_as = kept_as, read_as = read_as }
 end
 
---- The job of a test whose `found` lookup says to run it. It is keyed by
---- what the lookup keyed it by, and no other key: its verdict is kept
---- under that ([`test_key.keep`]).
+--- Returns the job for a test whose `found` lookup says to run it. The job uses the key from `found` and no other,
+--- and [`test_key.keep`] stores its verdict under that key.
 function test_key.job_of(found: Lookup, m: Module, name: string, id: string): Job
   assert(found.outcome == "run", "a job is made of a lookup that says to run it")
   return { m = m, name = name, id = id, declared = found.key, rest_key = found.rest_key }
 end
 
---- Keeps, as this run's own, the passing verdict this checkout held under
---- the key of a test whose `found` lookup says it stands. True where it
---- did, or false and why.
+--- Records, as this run's own, the passing verdict this checkout already held for a test whose `found` lookup says it
+--- stands. Returns true on success, or false and an error message if recording fails.
 function test_key.stand_verdict(rec: Recording, found: Lookup): boolean, string
   assert(found.outcome == "stand", "a verdict stands only where its lookup says so")
   local key, stood = assert(found.key), assert(found.own)
@@ -3048,10 +2937,9 @@ function test_key.stand_verdict(rec: Recording, found: Lookup): boolean, string
     stood.elapsed_ns)
 end
 
---- Keeps, as this run's own, the passing verdict another checkout reached
---- under the key of a test whose `found` lookup says to share it, so a
---- later run of this checkout stands on it without the shared cache. True
---- where it did, or false and why.
+--- Records, as this run's own, the passing verdict another checkout reached for a test whose `found` lookup says to
+--- share it, so a later run in this checkout can stand on it without the shared cache. Returns true on success, or
+--- false and an error message if recording fails.
 function test_key.share_verdict(rec: Recording, found: Lookup): boolean, string
   assert(found.outcome == "share", "a verdict is shared only where its lookup says so")
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
@@ -3069,28 +2957,23 @@ function test_key.share_verdict(rec: Recording, found: Lookup): boolean, string
     elsewhere.elapsed_ns)
 end
 
---- Whether a checked run's worker met no violation: its report holds no row and no more went unrecorded. No
---- report is a worker that met none.
+--- Returns true if a checked run's worker met no violations: `report` has no recorded violations and none were
+--- dropped. A nil `report` counts as no violations.
 function test_key.met_nothing(report: worker.Report?): boolean
   if report == nil then return true end
   return #(report.violations or {}) == 0 and (report.dropped or 0) == 0
 end
 
---- How a finished job's worker is judged ([`internal.build.test_worker`]'s
---- `judge`): what it reported, or the failure that says why there is no
---- report to go by (`trouble`, the `result` of its process, `refused` where
---- its test was refused before it started); a test whose host cannot check
---- it (`unavailable`, with why) is a pass that checked nothing. A key
---- holds what a worker runs by [`worker.loads`] and the test's closure, so
---- a worker that ran a module of the tree the tool carries beyond both
---- fails its test.
+--- Judges a finished job's worker using [`internal.build.test_worker`]'s `judge`. It uses the worker's report, or the
+--- failure explaining why there is no report (`trouble`, the process `result`, or `refused` if the test was refused
+--- before starting). When `unavailable` is set with a reason, the host cannot check the test and it passes without
+--- checking anything. A key holds what a worker runs via [`worker.loads`] and the test's closure, so a worker that
+--- ran a carried module of the tree outside both fails its test.
 ---
---- A pass the test said it could not check ([`Test.skip`]) is a skip, and
---- one that made no call to `assert` is unchecked, which a held run fails
---- (an example, `*_example.tl`, shows how code is used and is not held to
---- it: it passes by running). Neither is kept as a verdict, pass or fail,
---- so it runs again on the next run -- and on a host that can check it,
---- whose key differs, as its own.
+--- A pass that called [`Test.skip`] is a skip. A pass that made no call to `assert` is unchecked and fails a held
+--- run, except for an example (`*_example.tl`), which shows how code is used and passes by running. Neither a skip
+--- nor an unchecked pass is kept as a verdict, pass or fail, so it runs again on the next run, and runs as its own on
+--- a host that can check it (whose key differs).
 function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
                         trouble: string, refused: boolean?,
                         unavailable: string?): Judged
@@ -3105,8 +2988,8 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       closure = closure_set(rec, job.m),
       checks = rec.checks, waited = job.waited,
     })
-    -- What a worker read is this run's too, where a test started it: the worker, started to tell its reads in its
-    -- report alone (core/coverage.c), told all of them there or is a read of every module.
+    -- A worker's reads count toward this run when a test started it. The worker is started to list its reads only in
+    -- its report (core/coverage.c), so it either reported all of them there or counts as having read every module.
     local report = judgement.report
     local loads = if report ~= nil then report.child_loads else nil end
     if loads ~= nil then
@@ -3133,8 +3016,8 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       " checks through error or pcall calling assert; where this host cannot check it," ..
       " declare `requires` or call Test.skip(reason)"
   end
-  -- A skip that names a requirement the leg promises is a failure, as a module that requires it is: the leg
-  -- promised the host has what the test found missing.
+  -- A skip that names a requirement the leg promises is a failure, like a module that requires it. The leg promised
+  -- the host has what the test found missing.
   if passed and skipped ~= "" then
     for need in (judgement.skip_needs or ""):gmatch("[^,]+") do
       if host_names.promised(rec.promises, need) then
@@ -3146,8 +3029,8 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       end
     end
   end
-  -- A checked run keeps no verdict of a test that met a violation: it runs again every time, so every run
-  -- reports it: the count of violations a standing run prints is then the whole run's.
+  -- A checked run keeps no verdict for a test that met a violation. The test runs again every time so every run
+  -- reports it, and the violation count a standing run prints is the whole run's.
   local report = judgement.report
   local clean = not rec.checks or test_key.met_nothing(report)
   return { report = report, passed = passed, message = message, skipped = skipped,
@@ -3155,29 +3038,26 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
     checked = skipped == "" and not unchecked, clean = clean }
 end
 
---- Whether the test `id` of `m` still reaches `key`, the one it was
---- keyed by before it started: its declared inputs must be as they were,
---- or the verdict describes no one state of them, and is not kept.
+--- Returns true if test `id` of `m` still reaches `key`, the key computed before it started. Its declared inputs must
+--- match what they were; otherwise the verdict describes no single state of them and is not kept.
 local function holds(rec: Recording, m: Module, id: string,
                      key: string?): boolean
   return key ~= nil and declared_of(rec, m, id) == key
 end
 
---- Keeps what one finished `job` reached under its key (`job.declared`,
---- [`test_key.job_of`]; nil for one with none, which is kept under none and
---- runs every time), as it was `judged`: `judged.passed` is what its
---- verdict is, `judged.checked` whether it checked something, and the
---- worker's report, which a pass kept for the shared verdicts needs.
---- `elapsed` is its time. A verdict is kept only for a test that checked,
---- under a key it still reaches: its declared inputs must be as they were
---- before it started ([`holds`]), or the verdict describes no one state of
---- them. One that failed with its inputs moved while it ran describes no
---- one state of them, but may be of the one it started from, and a pass
---- kept under that key would stand for it: gone.
+--- Records the verdict of a finished `job` under its key (`job.declared`, [`test_key.job_of`]). A job with a nil key
+--- is not recorded and runs every time. `judged` gives the outcome: `judged.passed` is the verdict, `judged.checked`
+--- is whether the test checked something, and the worker's report is needed to keep a pass for shared verdicts.
+--- `elapsed` is the job's duration.
+---
+--- A verdict is kept only for a test that checked and still reaches its key: its declared inputs must be as they were
+--- before it started ([`holds`]), or the verdict describes no single state of them. If a test fails after its inputs
+--- changed while it ran, the failure describes no single state of them, but it may be from the state it started with;
+--- any pass kept under that key is deleted.
 local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integer)
   local id, key = job.id, job.declared
-  -- A pass that met a violation is kept as a failure is: no verdict of it stands, and a verdict that stood under
-  -- its key goes.
+  -- A pass that met a violation is kept as a failure is: it does not stand, and a pass that stood under its key is
+  -- gone.
   local passed, checked = judged.passed and judged.clean, judged.checked
   local held = holds(rec, job.m, id, key)
   if key ~= nil and held and checked then
@@ -3187,9 +3067,8 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
       rec.errors[#rec.errors + 1] = id .. ": verdict: " .. save_trouble
     end
   elseif key ~= nil and not passed then
-    -- Its inputs moved while it ran, so the failure is of no one state
-    -- of them -- but it may be of the one it started from, and a pass
-    -- kept under that key would stand for it: gone.
+    -- Its inputs changed while it ran, so the failure describes no single state of them. It may be from the state it
+    -- started with, so any pass kept under that key is deleted.
     local saved, save_trouble = rec.records:run("DELETE FROM verdicts WHERE key = ?1",
       { text(key) })
     if not saved then
@@ -3197,7 +3076,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
       rec.errors[#rec.errors + 1] = said
     end
   end
-  -- A pass another run shared under its key goes too where it failed.
+  -- A pass another run shared under its key is also removed if the test failed.
   if key ~= nil and not passed then
     rec.owed.failed[#rec.owed.failed + 1] = key
   elseif key ~= nil and passed and checked and held and judged.report ~= nil then
@@ -3210,10 +3089,10 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   end
 end
 
---- Keeps the verdict of every test that waits ([`test_key.keep`]), each as [`keep_now`] keeps one, under one look
---- at each declared input: every one of them ended before this look, so what it finds is what each would find
---- of its own, later, and a module's inputs are digested once for all of its tests among them. The runner
---- calls it once no test is left to collect, however the run ended.
+--- Records the verdict of every waiting test ([`test_key.keep`]) using [`keep_now`], checking each declared input
+--- once. Every waiting test finished before this check, so it sees the same inputs each test would see on its own
+--- afterward, and a module's inputs are digested once for all of its waiting tests. The runner calls this once no
+--- test is left to collect, however the run ended.
 function test_key.keep_waiting(rec: Recording)
   if #waiting == 0 then return end
   local taken = waiting
@@ -3226,30 +3105,29 @@ function test_key.keep_waiting(rec: Recording)
   if digests ~= nil then declared_key.thaw(digests) end
 end
 
---- Has the verdict of one finished `job` kept, as it was `judged`, with its time `elapsed` ([`keep_now`]): not
---- at once, but with those of the tests that end after it, up to `waiting_most`, under one look at their inputs
---- ([`test_key.keep_waiting`]). The look comes after the test ended, which is all its verdict asks of it: an
---- input that moved while it ran has moved by then, and one that moves in between costs a verdict that could
---- have been kept. An input moved and put back before the look is not seen, whenever the look comes.
+--- Queues the verdict of a finished `job`, as `judged` with duration `elapsed`, for [`keep_now`]. It is batched with
+--- tests that finish after it, up to `waiting_most`, under one check of their inputs ([`test_key.keep_waiting`]).
+---
+--- The check happens after the test ends, which is all its verdict requires. An input that changed while the test ran
+--- has changed by then, and an input that changes in between costs a verdict that could have been kept. An input
+--- changed and restored before the check is not seen, whenever the check runs.
 function test_key.keep(rec: Recording, job: Job, judged: Judged, elapsed: integer)
   waiting[#waiting + 1] = { rec = rec, job = job, judged = judged, elapsed = elapsed }
   if #waiting >= waiting_most then test_key.keep_waiting(rec) end
 end
 
---- Ends the keying of a run: takes out the
---- database the stores were extracted with, and lets each key look at its
---- inputs again, since a verdict is kept only under a key its inputs still
---- reach once its test has run.
+--- Ends keying for a run. Drops the database used to extract stores and lets each key check its inputs again, because
+--- a verdict is kept only under a key its inputs still reach after its test has run.
 function test_key.close_keying(rec: Recording)
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
 end
 
---- Takes out the stores no module of the tree names, as this run addresses them, after a run of some of its modules
---- ([`sweep_stores`]), which [`test_key.gather`] left: only where the run wrote a store, so that a run which wrote none
---- addresses no module it did not select. What a run cut short wrote waits for the next that writes one, or the next
---- of every module. A run of the other mode, sandboxed or checked, addresses every store apart, so it takes out this
---- one's too, and each is written again.
+--- Removes stores that no module in the tree names, as this run addresses them, after a run of some modules
+--- ([`sweep_stores`]), which [`test_key.gather`] left behind. Does nothing if this run wrote no store, so a run that
+--- wrote none does not address modules it did not select. Stores written by a run cut short wait for the next run
+--- that writes a store or the next run of every module. A run in the other mode (sandboxed or checked) addresses
+--- every store separately, so it removes this mode's stores too, and each is written again.
 function test_key.sweep_others(rec: Recording)
   local others, basis = rec.others, rec.basis
   if others == nil or basis == nil or rec.written == 0 then return end
@@ -3266,10 +3144,9 @@ function test_key.sweep_others(rec: Recording)
   sweep_stores(rec, stores)
 end
 
---- Keeps in the working database `records` what a sandboxed run hashed,
---- for the next to look up by `lstat`: a run of the `whole` tree keeps
---- only what it looked at, and one of some of it adds to what the rest
---- looked at before. True where it did, or false and why.
+--- Saves the digests hashed during a sandboxed run into the working database `records`, so the next run can look them
+--- up by `lstat`. A run of the `whole` tree keeps only what it read; a partial run adds to what earlier runs saved.
+--- Returns true on success, or false and an error message.
 function test_key.persist_digests(records: Sqlite.Handle, rec: Recording,
                                   whole: boolean?): boolean, string
   local digests = rec.digests
@@ -3292,13 +3169,13 @@ function test_key.persist_digests(records: Sqlite.Handle, rec: Recording,
   return true, ""
 end
 
---- A worker that could not be started ([`test_key.prepare`]).
+--- Returns the result for a worker that could not be started ([`test_key.prepare`]).
 local function cannot(trouble: string, refused: boolean, unavailable: string?): Prepared
   return { command = nil, trouble = trouble, refused = refused, unavailable = unavailable }
 end
 
---- One start of a job's worker ([`test_key.prepare`]): what it is given, and what each step sets as it goes, in
---- the shape [`worker.invocation`] takes. A step that fails returns why ([`cannot`]); one that succeeds returns nil.
+--- State for starting one job's worker ([`test_key.prepare`]): its inputs and what each preparation step fills in,
+--- shaped for [`worker.invocation`]. A failing step returns the failure ([`cannot`]); a succeeding step returns nil.
 local record Starting
   rec: Recording
   job: Job
@@ -3314,7 +3191,7 @@ local record Starting
   mut cwd?: string
   --- The store its worker attaches ([`worker.Invocation`]'s `store`).
   mut attached?: string
-  --- The sealed database of its closure its worker runs on ([`sealed_for`]): nil for none.
+  --- The sealed closure database the worker runs on ([`sealed_for`]), or nil if there is none.
   mut sealed?: string
   mut hold: worker.Hold
   mut policy?: Sandbox.Policy
@@ -3325,8 +3202,8 @@ local record Starting
   mut relay?: worker.Relay
 end
 
---- Places a sandboxed worker: the store and sealed database it is given, its sandbox's plan, kept from an earlier
---- job of its module where there is one, and the environment and root the plan gives it.
+--- Places a sandboxed worker: assigns its store, sealed database, sandbox plan (reused from an earlier job of its
+--- module if one exists), and the environment and root from that plan.
 local function place_sandboxed(s: Starting): Prepared?
   local rec, job, scratch, effective = s.rec, s.job, s.scratch, s.effective
   local store, store_trouble = given_store(rec, job.m)
@@ -3367,9 +3244,8 @@ local function place_sandboxed(s: Starting): Prepared?
   -- Where its sandbox gives it the store, whichever that is.
   s.attached = plan.store
   if plan.own_scratch then
-    -- Its worker makes its directory in a tmpfs of its own, where no
-    -- host directory is in its root: the runner keeps none, and nothing
-    -- is left of it once the worker ends.
+    -- The worker creates its scratch directory in its own tmpfs, with no host directory in its root. The runner keeps
+    -- no directory for it, and nothing remains once the worker ends.
     local gone, gone_trouble = Fs.remove_tree(scratch)
     if not gone then
       return cannot("could not remove its unused directory: " ..
@@ -3386,34 +3262,27 @@ end
 
 --- Places an unsandboxed worker.
 ---
---- Unsandboxed, the worker is given the environment its key holds
---- (the pinned variables, its declared ones and the host's cores
---- cache: [`view_of`]) with TMPDIR its scratch directory, as a sandbox gives it at
---- [`test_sandbox.scratch`]. The key names that, not this path, which
---- is new every run. Nothing holds it to the rest of what it declares.
+--- An unsandboxed worker receives the environment its key holds (the pinned variables, its declared variables, and
+--- the host's cores cache: [`view_of`]), with TMPDIR set to its scratch directory, as a sandbox sets it to
+--- [`test_sandbox.scratch`]. The key holds [`test_sandbox.scratch`], not the scratch path that changes every run.
+--- Nothing enforces the rest of what the test declares.
 ---
---- It sees the tree where it is, not at /tree, so its key holds that
---- path ([`declared_of`], [`declared_key.Spec`]'s `tree`): a verdict
---- that turns on it stands only in a checkout at the same path. No
---- host this runs on can give it the tree at a fixed path instead:
---- a bind mount needs the user namespace a sandbox would have had,
---- and a link at a fixed name is resolved by `getcwd` and `realpath`
---- to the tree's own path.
+--- The worker sees the tree at its host path rather than at /tree, so its key includes that path ([`declared_of`],
+--- [`declared_key.Spec`]'s `tree`). A verdict that depends on the tree path stands only in a checkout at the same
+--- path. No unsandboxed host can present the tree at a fixed path: a bind mount needs the user namespace a sandbox
+--- would have, and `getcwd` and `realpath` resolve a link at a fixed name back to the tree's real path.
 ---
---- A test that declares loopback addresses is keyed as offline, as
---- a sandbox runs it, but here runs online, in the host's network
---- namespace: a reach past loopback goes unnoticed here, and a Linux
---- leg's sandbox, which runs it offline, is what fails it.
+--- A test that declares loopback addresses is keyed as offline, as a sandbox runs it, but runs online here in the
+--- host's network namespace. Traffic past loopback goes unnoticed here; a Linux leg's sandbox runs the test offline
+--- and fails it.
 ---
---- It attaches the store of its closure, as a sandbox gives it at its
---- build directory's cosmic.db ([`given_store`]), and runs the core on the sealed
---- database of its closure ([`sealed_for`]); nothing keeps it from the
+--- The worker attaches its closure store, as a sandbox provides it at the build directory's cosmic.db
+--- ([`given_store`]), and runs the core on its sealed closure database ([`sealed_for`]). Nothing blocks it from the
 --- program's own file, which only a sandbox hides.
 ---
---- A process the test starts, which a sandbox would give the closure
---- store in place of the projection, reads the whole projection here,
---- which its key holds only by the closure store's address: a Linux leg's
---- sandbox enforces what macOS trusts.
+--- A process the test starts reads the whole projection here, whereas a sandbox gives it the closure store in place
+--- of the projection. Its key holds only the closure store's address; a Linux leg's sandbox enforces what macOS
+--- trusts.
 local function place_unsandboxed(s: Starting): Prepared?
   local rec, job, scratch = s.rec, s.job, s.scratch
   local store, store_trouble = given_store(rec, job.m)
@@ -3421,9 +3290,8 @@ local function place_unsandboxed(s: Starting): Prepared?
     return cannot(store_trouble, false, nil)
   end
   s.attached = store or rec.projection
-  -- Unsandboxed too it starts the core on the sealed database of its
-  -- closure, so what it and its starts read of the program is what its
-  -- key holds; only a sandbox keeps it from the program's own file.
+  -- Even unsandboxed, the worker starts the core on its sealed closure database, so what it and the processes it
+  -- starts read of the program matches what its key holds. Only a sandbox keeps it from the program's own file.
   local sealed, sealed_trouble = sealed_for(rec, job.m)
   if sealed == nil and sealed_trouble ~= "" then
     return cannot(sealed_trouble, false, nil)
@@ -3437,13 +3305,11 @@ local function place_unsandboxed(s: Starting): Prepared?
   return nil
 end
 
---- How a sandboxed worker is held, and the policy it is started under.
+--- Sets the hold and sandbox policy for a sandboxed worker.
 ---
---- Sandboxed, a worker whose module does not declare `tool` may not
---- run this program ([`internal.build.test_hold`]): what it would run
---- is no input of its test's key; and one whose module does not
---- declare `nests` may not make a root of its own ([`hold_of`]), which
---- every process it starts learns from its environment
+--- A sandboxed worker whose module does not declare `tool` may not run this program ([`internal.build.test_hold`]):
+--- what it would run is not an input of its test's key. A worker whose module does not declare `nests` may not make a
+--- root of its own ([`hold_of`]), and every process it starts learns this from its environment
 --- ([`confine.held_variable`]).
 local function police(s: Starting): Prepared?
   local given: mut {string:string} = {}
@@ -3456,12 +3322,10 @@ local function police(s: Starting): Prepared?
     given[confine.held_variable] = nil
   end
   s.env = given
-  -- The grants hold the worker from its first instruction, but the core it
-  -- is started from must be run to start it, so a worker whose module does
-  -- not declare `tool` still restricts itself from running the program
-  -- again ([`internal.build.test_hold`]).
-  -- A worker that may run the program has nothing more to put up: the
-  -- ruleset the policy puts up already refuses it every mount.
+  -- The grants hold the worker from its first instruction, but the core it is started from must run to start it, so a
+  -- worker whose module does not declare `tool` still restricts itself from running the program again
+  -- ([`internal.build.test_hold`]). A worker that may run the program needs no extra restriction: the policy's
+  -- ruleset already refuses every mount.
   if s.hold == "mounts" then s.hold = "none" end
   local made, made_trouble = policy_of(s.rec, s.job)
   if made == nil then
@@ -3491,13 +3355,11 @@ local function police(s: Starting): Prepared?
   return nil
 end
 
---- The environment `s` starts its worker with, with this run's
---- [`State.Recording`]'s `launcher_seed` as COSMIC_TEST_LAUNCHER where
---- the worker may run this program whole ([`tool_use`]), so a `cosmic
---- test` it starts takes it rather than read and hash the program again.
---- No key holds it ([`test_key.worker_environment`]): it names the
---- program by what `stat` said of its file and a digest its bytes give,
---- which a run that finds the file otherwise reads and digests itself.
+--- Returns the environment for `s`'s worker. If the worker may run this program whole ([`tool_use`]), sets
+--- COSMIC_TEST_LAUNCHER to this run's [`State.Recording`]'s `launcher_seed`, so a `cosmic test` it starts reuses the
+--- seed instead of reading and hashing the program again. No key holds this variable
+--- ([`test_key.worker_environment`]): it identifies the program by its `stat` metadata and a digest of its bytes,
+--- which a run that finds a different file reads and digests itself.
 local function launcher_env(s: Starting): {string:string}
   local seed = s.rec.launcher_seed
   local use = tool_use(s.rec, s.job.m)
@@ -3510,10 +3372,9 @@ local function launcher_env(s: Starting): {string:string}
   return given
 end
 
---- How a worker on a sealed database is started: as the core on it, with no
---- launcher, artifact or descriptor of the program's: a sandboxed one by
---- this program's name, which its policy's `database` makes the core
---- ([`Child.start`]); an unsandboxed one by the core itself.
+--- Sets `s.started` to start a worker on `sealed` as the core, with no launcher, artifact or descriptor of the
+--- program. A sandboxed worker starts by this program's name, which its policy's `database` makes the core
+--- ([`Child.start`]). An unsandboxed worker starts by the core itself.
 local function start_sealed(s: Starting, sealed: string): Prepared?
   if s.rec.sandbox then
     local executable, executable_trouble = Proc.executable()
@@ -3527,23 +3388,26 @@ local function start_sealed(s: Starting, sealed: string): Prepared?
   return nil
 end
 
---- The stream a worker that forks for `forks` reports on, where it can fork.
+--- Opens the report stream for a worker that forks for `forks`, if the worker can fork.
 ---
---- A worker forks for its module's tests only where one after another can be given what each is promised: where
---- a sandbox holds it, so that all it can write is its sandbox's /tmp, or its scratch directory alone where that
---- is the host's (as it is for a module that declares `noexec`, whose /noexec is a bind of a directory in it),
---- which its worker puts back between tests (the host caches a module declares apart, which every worker shares
---- as it is), a Landlock ruleset holds it (its policy's, where it may run this program; one whose module declares
---- `nests` has none), and this host's Landlock scopes signals.
+--- A worker forks for its module's tests only if each test in sequence can be given what it is promised:
 ---
---- The tests of a module that declares `loopback` share its worker's network. A worker goes on to the next test only
---- once the last left no process, and so no socket any process holds: what a test can meet of an earlier one's is a
---- connection the kernel is still closing (TIME_WAIT), as in an unsandboxed run. A listener takes the port of one
---- its server closed first all the same (core/socket.c's SO_REUSEADDR); one its client closed first holds only the
---- port the kernel chose for that client.
+--- - A sandbox holds the worker, so it can write only to the sandbox's /tmp, or only to its scratch directory when
+---   /tmp is the host's. A module that declares `noexec` uses the host's /tmp, with /noexec bound to a directory in
+---   the scratch directory. Between tests, the worker puts back the directory it can write to (/tmp or the scratch
+---   directory). Host caches that a module declares are an exception, and every worker already shares them.
+--- - A Landlock ruleset holds the worker (its policy's ruleset, under which it may run this program; a worker whose
+---   module declares `nests` has no ruleset).
+--- - This host's Landlock scopes signals.
 ---
---- TODO: fork in an unsandboxed run (macOS, COSMIC_TEST_SANDBOX=0), once a worker there can tell that a test left
---- no process running, which a pid namespace of its own tells a sandboxed one.
+--- The tests of a module that declares `loopback` share the worker's network. A worker moves to the next test only
+--- after the previous test leaves no process, and so no socket held by any process. All a test can encounter from an
+--- earlier test is a connection the kernel is still closing (TIME_WAIT), as in an unsandboxed run. A listener still
+--- takes the port of a connection whose server closed first (core/socket.c's SO_REUSEADDR). A connection whose client
+--- closed first holds only the port the kernel chose for that client.
+---
+--- TODO: fork in an unsandboxed run (macOS, COSMIC_TEST_SANDBOX=0) once a worker there can tell that a test left no
+--- process running, which a pid namespace of its own tells a sandboxed worker.
 local function relay_for(s: Starting): Prepared?
   local declares = s.effective
   local scoped, _ = worker.forks_here()
@@ -3557,15 +3421,12 @@ local function relay_for(s: Starting): Prepared?
   return nil
 end
 
---- What a job's worker is given, and the command that starts it: its
---- directory, the sandbox's plan of its paths and environment, how it is
---- held, the policy it is started under and the sealed database it runs
---- on, as [`worker.invocation`] takes them. The program it starts is
---- [`worker.program`]'s and its deadline the module's timeout, which its
---- key holds ([`timeout_ns_of`]). The job's `started_ns` is set before it is
---- called, since a failure is reckoned from it. With `forks`, the names of the module's tests to run, the worker
---- is one that runs each in a copy of itself, where it can ([`Prepared.relay`]); where it cannot, it is the worker
---- of `job`'s one test all the same.
+--- Returns what `job`'s worker is given and the command that starts it, as [`worker.invocation`] takes them: its
+--- directory, the sandbox's plan of its paths and environment, how it is held, the policy it starts under, and the
+--- sealed database it runs on. The program it starts comes from [`worker.program`], and its deadline is the module's
+--- timeout from its key ([`timeout_ns_of`]). Set `job`'s `started_ns` before calling this function, because a failure
+--- is measured from it. If `forks` lists the names of the module's tests to run, the worker runs each test in a copy
+--- of itself when it can ([`Prepared.relay`]). If it cannot, the worker runs only `job`'s single test.
 function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
   local start, start_trouble = worker.program()
   if start == nil then

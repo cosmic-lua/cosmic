@@ -1,37 +1,33 @@
--- Which tests a pull request runs besides the native suite's, so that what else only a train runs, or macOS
--- alone, fails in the pull request at fault (internal/ci/orchestration.tl):
+-- Selects extra tests for a pull request beyond the native suite, so failures that would otherwise appear only on a
+-- train or on macOS are caught in the pull request itself (internal/ci/orchestration.tl):
 --
--- - the test modules it changed ([`ChangedTests.modules`]), which its `check`
---   job runs on a checked run (`cosmic test --check-types`, `changed-types`)
---   and once more unsandboxed, as macOS runs them (`changed-unsandboxed`);
--- - the test modules that require the checked core, where it changed a
---   module they `require` ([`ChangedTests.checked`]), which its `product` job
---   runs on that core (`changed-core`): the native suite finds them n/a. One
---   that reaches what changed only by running the built tool, or as a file
---   it reads, is not found so, and a train runs it first.
+-- - Test modules the pull request changed ([`ChangedTests.modules`]). The `check` job runs them with type checking
+--   (`cosmic test --check-types`, `changed-types`) and again unsandboxed, as macOS runs them (`changed-unsandboxed`).
+-- - Test modules that require the checked core if the pull request changed a module they `require`
+--   ([`ChangedTests.checked`]). The `product` job runs them on the checked core (`changed-core`); the native suite
+--   marks them n/a. A test that reaches a changed file only by running the built tool or reading it as a file is not
+--   found this way, and runs first on a train.
 --
--- Both are read from the projection of the tree the job booted (`cosmic.db`
--- of its build directory) and the paths `changed-paths` listed. They are a
--- share of what a train runs, chosen to be cheap, and pass for none of it.
+-- Both sets come from the tree projection in `cosmic.db` (in the job's build directory) and the paths listed by
+-- `changed-paths`. They are a cheap subset of what a train runs and do not replace it.
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local TrainSuites = require("internal.ci.train_suites")
 
 local record ChangedTests
-  --- The test modules a change is run on.
+  --- The test modules selected to run for a change.
   record Chosen
     files: {string}
-    --- How many more it changed, past the most that are run.
+    --- Number of changed test modules left out past the maximum.
     left_out: integer
   end
 end
 
---- How many changed test modules are run again. More of the slow ones than this
---- would not end within the bound on each run (internal/ci/orchestration.tl), which
---- would fail a change, such as a new name in every test, for its size alone.
+--- Maximum number of changed test modules to rerun. More slow tests than this would exceed the per-run limit
+--- (internal/ci/orchestration.tl) and fail a large change, such as a rename across every test, for its size alone.
 local MOST <const> = 30
 
---- The paths a list names, one a line.
+--- Returns the paths in `listed`, one per line.
 local function lines_of(listed: string): {string}
   local paths: mut {string} = {}
   for path in listed:gmatch("[^\n]+") do
@@ -40,9 +36,8 @@ local function lines_of(listed: string): {string}
   return paths
 end
 
---- The files `listed` names, one a line, that are test modules of the tree
---- projected in `db` by name, at most [`MOST`]. A test under `internal/ci/fixtures/` is
---- none: it runs under the CI driver alone.
+--- Returns up to [`MOST`] test modules in `db` whose paths appear in `listed` (one per line), ordered by file name.
+--- Tests under `internal/ci/fixtures/` are excluded; they run only under the CI driver.
 function ChangedTests.modules(db: Sqlite.Handle, listed: string): ChangedTests.Chosen
   local rows = assert(db:rows("SELECT file FROM modules WHERE kind = 'test' AND file NOT LIKE 'internal/ci/fixtures/%' " ..
       "AND file IN (SELECT value FROM json_each(?1)) ORDER BY file", { { text = Json.encode(lines_of(listed)) } }))
@@ -53,7 +48,8 @@ function ChangedTests.modules(db: Sqlite.Handle, listed: string): ChangedTests.C
   return { files = files, left_out = #rows - #files }
 end
 
---- Whether a test module's text says it requires the checked core, in a [`Test.policy`] that starts a line.
+--- Returns true if `source` declares that it requires the checked core in a [`Test.policy`] call at the start of a
+--- line.
 local function requires_checked(source: string): boolean
   for policy in ("\n" .. source):gmatch("\nTest%.policy%s*%(?%s*(%b{})") do
     for names in policy:gmatch("requires%s*=%s*(%b{})") do
@@ -63,9 +59,9 @@ local function requires_checked(source: string): boolean
   return false
 end
 
---- The files of the test modules in `db` that require the checked core and load, for
---- however long a chain of requires, a module `listed` names; each such
---- test module where it names a file the core is built from.
+--- Returns the files of test modules in `db` that require the checked core and transitively require any module in
+--- `listed`. If `listed` includes a file the core is built from, returns all test modules that require the checked
+--- core.
 function ChangedTests.checked(db: Sqlite.Handle, listed: string): {string}
   local changed = lines_of(listed)
   local core = false

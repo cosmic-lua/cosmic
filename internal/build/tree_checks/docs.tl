@@ -1,7 +1,12 @@
---- The checks of the tree over its docs: every type an API names a member of its module, no two doc anchors sharing
---- a name, every docs query a compile advertises answered, every exported function used somewhere or naming its caller
---- (`@entry`), every verb's spec listed and readable, no public doc citing the build or carrying a TODO, and no
---- module that words a failure absent from the error catalog.
+--- Tree checks for docs:
+---
+--- - every type an API names is a member of its module
+--- - no two doc anchors share a name
+--- - every docs query a compile advertises is answered
+--- - every exported function is used somewhere or names its caller (`@entry`)
+--- - every verb's spec is listed and readable
+--- - no public doc cites the build or carries a TODO
+--- - no module that words a failure is absent from the error catalog
 
 local Sqlite = require("cosmic.sqlite")
 local docs = require("internal.build.docs")
@@ -21,7 +26,8 @@ local nth = tree_common.nth
 local record tree_docs
 end
 
---- The SQL that holds `column` to `files`, "" for every file, and the values it binds.
+--- Returns the SQL clause that restricts `column` to `files`, and the values it binds. Returns "" and an empty list
+--- when `files` is nil.
 local function among(column: string, files?: {string: boolean}): string, {Sqlite.Value}
   local values: mut {Sqlite.Value} = {}
   if files == nil then return "", values end
@@ -33,9 +39,8 @@ local function among(column: string, files?: {string: boolean}): string, {Sqlite
   return " AND " .. column .. " IN (" .. table.concat(marks, ", ") .. ")", values
 end
 
---- `source` without the line comments and blank lines at its end, nor a
---- comment after the code of its last line. (The grammar has no long
---- comments, so none is looked for.)
+--- Returns `source` without the line comments and blank lines at its end, or a comment after the code on its last
+--- line. The grammar has no long comments, so it does not look for them.
 local function code_end(source: string): string
   local text = source
   while true do
@@ -46,10 +51,9 @@ local function code_end(source: string): string
   return text:match("^(.-)[ \t]*%-%-[^\n]*%s*$") or text
 end
 
---- The name of the record `source` returns, or nil for none: the returned
---- name is the record itself (`return Child`), a record declared beside it
---- (`local module: Module`) or its capitalized form (`return module`). A
---- comment after the return is no part of it.
+--- Returns the name of the record that `source` returns, or nil if there is none. The record name is taken from the
+--- returned record itself (`return Child`), a local declaration (`local module: Module`), or the capitalized name
+--- (`return module`). A comment after the return is ignored.
 local function returned_record(source: string): string?
   local returned = code_end(source):match("\nreturn ([%w_]+)%s*$")
   if returned == nil then return nil end
@@ -64,8 +68,7 @@ local function returned_record(source: string): string?
   return record
 end
 
---- The text of the declaration of the record `record` in `source`, or nil
---- where it is not declared there.
+--- Returns the declaration text of `record` in `source`, or nil if `record` is not declared there.
 local function record_body(source: string, record: string): string?
   local from = source:find("\nlocal record " .. record .. "%f[^%w_]")
   if from == nil then return nil end
@@ -73,10 +76,9 @@ local function record_body(source: string, record: string): string?
   return source:sub(from, to or #source)
 end
 
---- Whether the returned record `record` (with `body`, its text) has the
---- type `name` as a member: `type Any = Name` or a nested declaration in
---- its body, or an assignment `record.Name = ...` beside it. Where the body
---- cannot be found the whole of `source` stands in for it.
+--- Returns true if the returned record `record` (with declaration text `body`) has the type `name` as a member. A
+--- member is `type Any = Name` or a nested declaration in `body`, or an assignment `record.Name = ...` in `source`.
+--- If `body` is nil, `source` is searched instead.
 local function member_type(source: string, record: string?, body: string?,
                            name: string): boolean
   for line in (body or source):gmatch("[^\n]+") do
@@ -95,24 +97,19 @@ local function member_type(source: string, record: string?, body: string?,
   return false
 end
 
---- Every type a public `cosmic/` module's API names that the module does
---- not export as `Module.Name`, as `<file>:<line>: <module>: <Name> ...`.
+--- Returns every type named by a public `cosmic/` module's API that the module does not export as `Module.Name`, as
+--- `<file>:<line>: <module>: <Name> ...`.
 ---
---- A caller writes `local stream: integer | Child.Stdout`; a type that
---- the module declares `local` and its record does not re-export is
---- listed by `cosmic docs` and named in a type error, but [`Child.Stdout`]
---- is "unknown type". The types reached are those of the module's own
---- top level (a record, enum, interface or type) that a signature of an
---- exported member names, and then those that a member of such a type
---- names, a method declared outside its record included and a member
---- whose name starts with `_` (private by convention) left out. The returned
---- record itself is no member of itself, and `internal/cosmic/` is not
---- asked.
+--- A caller writes `local stream: integer | Child.Stdout`. A type declared `local` and not re-exported on the
+--- module's record is listed by `cosmic docs` and named in a type error, but [`Child.Stdout`] is "unknown type". The
+--- check reaches top-level types of the module (a record, enum, interface or type) named in an exported member's
+--- signature, and types named by their members. It includes methods declared outside their record and skips members
+--- starting with `_` (private by convention). The returned record is not a member of itself, and `internal/cosmic/`
+--- is not checked.
 ---
---- A member is found by text, not by resolving the name: `type Any = Name`
---- in the returned record's body, a nested declaration there, or
---- `Record.Name = ...`. `files`, where given, is the files (paths from the
---- tree's root) whose modules are checked.
+--- Members are found by text rather than name resolution: `type Any = Name` in the returned record's body, a nested
+--- declaration in that body, or `Record.Name = ...`. When `files` is given, only modules in those files (paths from
+--- the tree root) are checked.
 function tree_docs.unnamed_types(db: Build, files?: {string: boolean}): {string}
   local named, values = among("d.file", files)
   local rows, trouble = db:rows(
@@ -212,37 +209,30 @@ local record Row
   line: string
 end
 
---- Whether `signature` names the type `name` as a whole word.
+--- Returns true if `signature` names the type `name` as a whole word.
 local function mentions(signature: string, name: string): boolean
   return signature:find("%f[%w_]" .. name .. "%f[^%w_]") ~= nil
 end
 
---- The records the tree's doc anchors are known to be, as
---- `<module> <record>`: each must still be taken for one, so a change
---- to what counts as an anchor cannot leave the check vacuous.
+--- Known doc anchor records in the tree, as `<module> <record>`. Each must still be recognized as an anchor, so a
+--- change to what counts as an anchor cannot leave the check vacuous.
 local anchors_expected: {string} = { "cosmic.layout Layout", "cosmic.entrypoint Entrypoint", "cosmic.errno Errno" }
 
---- Every pair of doc anchors in `db` that share a bare name, as
---- `<file>:<line>: <module> <symbol> and <module> <symbol>: ...`,
---- sorted, and then each of `expected` (by default the tree's own
---- anchors) that is no longer taken for one.
+--- Returns every pair of doc anchors in `db` that share a bare name, sorted, as
+--- `<file>:<line>: <module> <symbol> and <module> <symbol>: ...`, followed by each entry in `expected` (defaulting to
+--- the tree's own anchors) that is not recognized as an anchor.
 ---
---- For a name that resolves to a doc anchor, `cosmic docs <name>`
---- shows that one anchor alone (doc/design.md, principle 8). A bare name
---- matches every symbol ending in it -- `cosmic docs read` lists each
---- `X.read`, by design -- so a real member that shares an anchor's name
---- ([`Proc.Relaunch.argv`] beside [`Entrypoint.argv`]) is listed beside it
---- as any two members are. What is refused is two anchors sharing one:
---- a reader asking for `test` would also be shown the layout
---- rule for test files.
+--- For a name that resolves to a doc anchor, `cosmic docs <name>` shows that anchor alone (doc/design.md, principle
+--- 8). By design, a bare name matches every symbol ending in it (`cosmic docs read` lists each `X.read`). A real
+--- member that shares an anchor's name ([`Proc.Relaunch.argv`] beside [`Entrypoint.argv`]) is listed beside it, as
+--- any two members are. Two anchors sharing a bare name are refused. Otherwise a reader asking for `test` would also
+--- be shown the layout rule for test files.
 ---
---- A doc anchor is a record of a public `cosmic/` module that exists to
---- be looked up, not passed around: every field of it is a documented
---- `string` (`tests: string` in [`cosmic.layout`]'s `Layout`), no function
---- or method in the public catalog takes or returns it, and no field holds it
---- (`examples?: {Example}` in [`cosmic.flags`]'s `Command`). [`cosmic.shape`]'s
---- `Failure` has only strings too, but `failures` hands it out, so its
---- fields are an API's, not anchors.
+--- A doc anchor is a record in a public `cosmic/` module that exists to be looked up, not passed around. Every field
+--- is a documented `string` (`tests: string` in [`cosmic.layout`]'s `Layout`), no function or method in the public
+--- catalog takes or returns the record, and no field holds it (`examples?: {Example}` in [`cosmic.flags`]'s
+--- `Command`). [`cosmic.shape`]'s `Failure` also has only strings, but `failures` returns it, so its fields are an
+--- API, not anchors.
 function tree_docs.anchors(db: Build, expected?: {string}): {string}
   local rows, trouble = db:rows(
     "SELECT module, symbol, kind, signature, text, file, line FROM docs WHERE " ..
@@ -258,8 +248,8 @@ function tree_docs.anchors(db: Build, expected?: {string}): {string}
   -- What takes, returns or holds a value: a function, a method, or a field, whose type may be a function or
   -- hold the record (`examples?: {Example}`).
   local callable: mut {string} = {}
-  -- Each whole word of a signature, so that a record whose name is one word is looked up once and not searched for in
-  -- every signature: over the tree's catalog, that search took seconds.
+  -- Index of whole words in signatures, so a one-word record name is looked up once instead of searched across every
+  -- signature (which takes seconds over the tree's catalog).
   local words: mut {string: boolean} = {}
   local of_module: mut {string: mut {Row}} = {}
   for _, r in ipairs(all) do
@@ -325,10 +315,9 @@ function tree_docs.anchors(db: Build, expected?: {string}): {string}
   return out
 end
 
---- The worked examples a reader is pointed to or expected to find by a
---- compile's failure: every one [`lang.error_render`] advertises, and the
---- guide to a type's shape, which no hint names but a malformed type's
---- diagnostic leaves its reader to look up.
+--- Returns the worked examples a reader is pointed to or expected to find after a compile failure. Includes every
+--- query [`lang.error_render`] advertises, plus the guide to a type's shape, which no hint names but a malformed type
+--- diagnostic leaves the reader to look up.
 local function queries_expected(): {string}
   local out: mut {string} = {}
   out[#out + 1] = ErrorRender.queries.arguments
@@ -338,9 +327,9 @@ local function queries_expected(): {string}
   return out
 end
 
---- Each exported function of `db`'s own modules that no code uses, not its own file's and not a test's
---- ([`Doc.unused`]): dead code, or a call from outside the tree's typed code its doc should name with a line
---- `@entry <who calls it>`.
+--- Returns each exported function in `db`'s own modules that no code uses, neither in its own file nor in a test
+--- ([`Doc.unused`]). A hit is either dead code or a function called from outside the tree's typed code, which must
+--- name its caller with `@entry <who calls it>` in its doc.
 function tree_docs.unused_exports(db: Build): {string}
   local view, trouble = docs.view({ db }, { false })
   if view == nil then
@@ -361,8 +350,8 @@ function tree_docs.unused_exports(db: Build): {string}
   return out
 end
 
---- Each of `wanted` (by default what a compile's failure points to) that
---- `cosmic docs` does not resolve from `db`.
+--- Returns each query in `wanted` (defaulting to the queries a compile failure points to) that `cosmic docs` does not
+--- resolve from `db`.
 function tree_docs.queries(db: Build, wanted?: {string}): {string}
   local looked, trouble = docs.view({ db }, { true })
   if looked == nil then
@@ -389,9 +378,9 @@ local doc_exempt: mut {string: string} = {}
 doc_exempt["cmd.cosmic.help.todos (module) todo"] = "`cosmic todos` lists the tree's " ..
   "`TODO:` comments: the marker is the verb's subject"
 
---- The rules a public doc is held to: a name, the Lua pattern that
---- finds a candidate, whether the candidate breaks the rule (given the
---- text around it and the tree's module names; without `breaks`, each does), and what to do instead.
+--- A rule for public docs: its `name`, the Lua `pattern` that finds a candidate, an optional `breaks` predicate
+--- (given the surrounding text and the tree's module names; when omitted, every match breaks the rule), and the `fix`
+--- message saying what to do instead.
 local record DocRule
   name: string
   pattern: string
@@ -399,8 +388,8 @@ local record DocRule
   fix: string
 end
 
---- Whether `hit`, an `internal.build.<name>` found in prose, names a module of the
---- tree (or a package under one): [`internal.build.confine`], not "the build."
+--- Returns true if `hit` (an `internal.build.<name>` found in prose) names a module of the tree or a package under
+--- one, such as [`internal.build.confine`], not "the build."
 local function names_a_module(hit: string, modules: {string: boolean}): boolean
   local name = hit:match("^internal%.build%.([%w_.]*[%w_])")
   while name ~= nil and name ~= "" do
@@ -431,26 +420,22 @@ local doc_rules: {DocRule} = {
     end },
 }
 
---- Every `---` doc text that a public source shows in `db` (see
---- `symbols.shown_docs`: a public module's, [`core/syscalls.h`]'s, which
---- is [`cosmic.sys`], and the shipped user guides'), and every `--` run
---- adjacent to a declaration, which `cosmic docs` folds into its doc
---- text, that carries a `TODO:` or cites an implementation path, one
---- line per hit as `<file>:<line>: <module> <symbol>: ...` with the
---- fix, and then each name in `excused` (by default `doc_exempt`) that
---- nothing matches any more.
+--- Returns every public doc in `db` that carries a `TODO:` or cites an implementation path, one line per hit as
+--- `<file>:<line>: <module> <symbol>: ...` with the fix. Also lists each entry in `excused` (defaulting to
+--- `doc_exempt`) that nothing matches. Checked docs are `---` blocks from public sources (see [`symbols.shown_docs`]:
+--- public modules, [`core/syscalls.h`], which is [`cosmic.sys`], and the shipped user guides) and `--` comment runs
+--- adjacent to a declaration, which `cosmic docs` folds into its doc text.
 ---
---- A doc is what `cosmic docs` shows a caller ([`link_text.unlinked`]:
---- no definition a code span's link reads), in a binary that carries
---- neither the build nor the C. A TODO belongs in a `--` comment set
---- off from the doc by a blank line (doc/writing.md); a path or an `internal.build.`
---- module is a fact about the implementation, which the doc says as
---- what a caller can rely on. The paths refused are `internal/build/`, a
---- `internal.build.<module>` the tree has, `core/`, `internal.cosmic`,
---- `internal/cosmic/`, `vendor/` and a C file's name (`foo.c`, not a
---- header in angle brackets). `build.zig` is a file name, not a module. `files`, where given, is the files (paths
---- from the tree's root) whose docs are checked, as a run of `cosmic fix` over some paths checks them: no word is
---- said of an exemption, since the files not named may match it.
+--- A doc is what `cosmic docs` shows a caller ([`link_text.unlinked`]: without link definitions that a code span's
+--- link reads), in a binary that carries neither the build nor the C. A TODO belongs in a `--` comment set off from
+--- the doc by a blank line (doc/writing.md). A path or an `internal.build.` module is an implementation detail; the
+--- doc instead states what a caller can rely on.
+---
+--- Refused paths are `internal/build/`, an `internal.build.<module>` in the tree, `core/`, `internal.cosmic`,
+--- `internal/cosmic/`, `vendor/`, and a C file name (`foo.c`, not a header in angle brackets). `build.zig` is a file
+--- name, not a module. When `files` is given, only docs in those files (paths from the tree root) are checked, as
+--- when `cosmic fix` runs over selected paths; unused exemptions are not reported because unchecked files may match
+--- them.
 function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {string: boolean}): {string}
   excused = excused or doc_exempt
   local named, values = among("d.file", files)
@@ -522,12 +507,12 @@ local uncataloged <const>: {string: string} = {
   ["internal.cosmic.resolver_question"] = "it keeps the failure of a try on the question, and internal.cosmic.resolver returns the first",
 }
 
---- The argument that holds the message of a function of [`cosmic.failure`]'s `Failure`, where it is not the first: 0 for
---- the one that takes a prefix, which is no message.
+--- The argument position holding the message for each [`cosmic.failure`] `Failure` function when it is not the first;
+--- 0 for a function that takes a prefix instead of a message.
 local message_at <const>: {string: integer} = { within = 2, of_errno = 2, system = 3, refuser = 0 }
 
---- The name `tokens` give the record of [`cosmic.failure`] (`local Failure = require("cosmic.failure")`), or nil where
---- none holds it.
+--- Returns the local name that `tokens` bind to [`cosmic.failure`] (`local Failure = require("cosmic.failure")`), or
+--- nil if none is bound.
 local function failure_name(tokens: Lexer.Tokens): string?
   for i, word in ipairs(tokens.text) do
     if word == "require" then
@@ -541,11 +526,13 @@ local function failure_name(tokens: Lexer.Tokens): string?
   return nil
 end
 
---- The line of the first failure the Teal `source` words itself, or nil for none: a call of a function of
---- [`cosmic.failure`]'s record, under the name the source requires it by, whose message holds string literals of six
---- letters or more together, which is what the catalog takes for a message ([`internal.build.syntax_analyzer`]), or a call
---- of `refuse` with such an argument. It reads tokens and not the shape of the `return`, so a shape the analyzer does
---- not follow is seen here. A string that is an index or is compared with is no word of a message.
+--- Returns the line number of the first failure that the Teal `source` words itself, or nil if there is none. Matches
+--- a call to [`cosmic.failure`]'s record (under the name `source` requires it by) whose message holds string literals
+--- totaling six or more letters, or a `refuse` call with such an argument. Six letters is what the catalog treats as
+--- a message ([`internal.build.syntax_analyzer`]).
+---
+--- Reads tokens rather than `return` shapes, so shapes the analyzer does not follow are still seen here. A string
+--- used as an index or in a comparison does not count toward a message.
 --
 -- TODO: see a failure worded through a helper of another name (`return fail("...")`) or an alias of a constructor, once the
 -- `uses` rows hold the calls a module makes of its own functions.
@@ -583,11 +570,13 @@ local function worded_failure(source: string): integer?
   return nil
 end
 
---- Each module of `db`, tests, fixtures and examples apart, that words a failure ([`worded_failure`]) and has no `error` row in
---- the catalog, where `excused` (by default [`uncataloged`]) does not name it, and then each `excused` names that has
---- rows, or words none. The catalog holds what the analyzer finds by the shape of a `return`, so a module that comes to
---- return its failures by a shape the analyzer does not know loses all its rows, and `cosmic docs` and the guidance on
---- an error lose the module with no other sign.
+--- Returns each module in `db` (excluding tests, fixtures, and examples) that words a failure ([`worded_failure`])
+--- and has no `error` row in the catalog, unless named in `excused` (defaulting to [`uncataloged`]). Also lists each
+--- module in `excused` that has catalog rows or words no failure.
+---
+--- The catalog holds what the analyzer finds from the shape of a `return`. If a module returns its failures in a
+--- shape the analyzer does not recognize, it loses all its rows, and `cosmic docs` and error guidance lose the module
+--- with no other sign.
 function tree_docs.uncataloged(db: Build, excused?: {string: string}): {string}
   local allowed = excused or uncataloged
   local rows, trouble = db:rows(

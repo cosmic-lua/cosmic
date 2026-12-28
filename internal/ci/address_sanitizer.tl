@@ -1,11 +1,12 @@
---- Installs, as root on Ubuntu 24.04 (x86_64), AddressSanitizer's runtime at the path
---- `bin/zig build sanitized -Daddress-sanitizer=PATH` links, which zig ships none of, and the llvm-symbolizer on PATH
---- that names a report's functions:
+--- Installs, as root on Ubuntu 24.04 (x86_64), the AddressSanitizer runtime (which zig does not ship) at the path
+--- linked by `bin/zig build sanitized -Daddress-sanitizer=PATH`, and llvm-symbolizer on PATH to name the functions in
+--- a report:
 ---
 ---     bin/cosmic-bootstrap --standalone internal/ci/address_sanitizer.tl
 ---
 --- fuzz.yml's container takes both from the dated snapshot of the archive its image is made from
---- (internal/ci/images/ubuntu/Dockerfile). The image does not hold them, since every other job would then load them too:
+--- (internal/ci/images/ubuntu/Dockerfile). The image does not hold them, since every other job would then load them
+--- too:
 ---
 ---     /usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a
 local Child = require("cosmic.child")

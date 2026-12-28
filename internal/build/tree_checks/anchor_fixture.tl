@@ -3,7 +3,7 @@
 local record anchor_fixture
 end
 
---- An anchor module `name` of one documented string field, `field`.
+--- Returns the source of an anchor module `name` with one documented string field, `field`.
 function anchor_fixture.source(name: string, field: string): string
   return table.concat({
     "--- Doc anchors.",

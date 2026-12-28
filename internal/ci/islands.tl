@@ -1,33 +1,43 @@
---- `check-islands`, which type-checks the files `bin/cosmic-bootstrap` runs standalone on the release
---- internal/ci/cosmic-driver.pin names, in the checker's grammar, on that release, the one
+--- Implements `check-islands`, which type-checks the files that `bin/cosmic-bootstrap` runs standalone. It checks
+--- them in the checker's grammar using the release named in internal/ci/cosmic-driver.pin, which is the release
 --- running this driver:
 ---
 ---     cosmic-ci check-islands [ROOT]
 ---
---- ROOT is the checkout (default GITHUB_WORKSPACE); the driver runs from a copy of its `internal/ci/`, staged at `internal/ci/` of the
---- working directory (internal/ci/stage.tl). The files are those internal/ci/bootstrap-files.txt
---- lists. The list is enforced where the run happens: bin/cosmic-bootstrap refuses `--standalone` on a file of its
---- checkout that is not listed, and the entry point it hands out (what `$(bin/cosmic-bootstrap)` prints) applies the
---- same check, so a file cannot run on the pinned release unlisted by either; every listed file is checked here. Each is
---- given to the release to check alone ([`Islands.complaint`]), the check of a script as the bootstrap's `--standalone` reads it: the
---- release reads it in cosmic's grammar and holds it to its checker with the standard library it carries and no ceiling,
---- and it type-checks without running the file, so no script needs its `--help` to be safe or its tools (zig) installed.
---- A file that has a finding says so on standard error as `file:line:column: message` and exits 1. `compile
---- --errors` is not used: it reads a project from a root, where the check reads the lone file as the bootstrap runs
---- it, with the globals the standalone run meets.
+--- ROOT is the checkout directory (defaults to GITHUB_WORKSPACE). The driver runs from a copy of the checkout's
+--- `internal/ci/`, staged at `internal/ci/` in the working directory (internal/ci/stage.tl).
 ---
---- All of `internal/ci/` also runs on that release, and the driver's own tests compile only the modules they require, so the
---- release's check is run over the staged `internal/ci/` as well ([`Islands.project`]): a file nothing requires is held
---- to its checker too.
+--- The checked files are those listed in internal/ci/bootstrap-files.txt. The list is enforced at run time:
+--- bin/cosmic-bootstrap refuses `--standalone` on an unlisted file in its checkout, and the entry point it hands out
+--- (what `$(bin/cosmic-bootstrap)` prints) applies the same check. No unlisted file can run on the pinned release
+--- through either path, and every listed file is checked here.
 ---
---- The users of the pinned binary's own path, which bin/cosmic-bootstrap's check does not see (a process running on the
---- release can always run its own binary), as found by reading the [`Proc.executable`], [`Proc.relaunch`] and [`Proc.relaunch_command`] of internal/ci/ (the
---- list is in internal/ci/README.md; a new one is the residual): this command ([`Islands.complaint`]), internal/build/zig.tl (its
---- `standalone(` calls, each counted here and named in the list), [`BuildPaths.directory`] of internal/ci/build_paths.tl,
---- which runs internal/build/paths.tl that way (checked to be listed), and internal/ci/run_local.tl, which runs only internal/build/paths.tl that
---- way and cannot use internal/ci/'s modules: it runs standalone. The driver's program runs the cosmic
---- internal/ci/launch.tl names instead (never under a source run). [`BuildPaths.driver`] refuses a `--standalone` of its own. A new
---- site in internal/ci/ that relaunches the driver on a file is not caught by anything; code review holds it.
+--- Each file is passed to the release to check alone ([`Islands.complaint`]), matching how the bootstrap's
+--- `--standalone` reads a script. The release reads the file in cosmic's grammar and checks it with the standard
+--- library it carries and no ceiling. Type-checking does not run the file, so no script needs its `--help` to be safe
+--- or its tools (zig) installed. For a file with a finding, the check prints `file:line:column: message` on standard
+--- error and exits 1. `compile --errors` is not used because it reads a project from a root, whereas this check reads
+--- the lone file as the bootstrap runs it, with the globals a standalone run sees.
+---
+--- All of `internal/ci/` also runs on that release. Because the driver's own tests compile only the modules they
+--- require, the release's check also runs over the staged `internal/ci/` ([`Islands.project`]), so files nothing
+--- requires are checked too.
+---
+--- A process running on the release can always run its own binary, so bin/cosmic-bootstrap's check does not see
+--- callers that use the pinned binary's own path. Reading [`Proc.executable`], [`Proc.relaunch`] and
+--- [`Proc.relaunch_command`] in internal/ci/ finds these callers (also listed in internal/ci/README.md; a new caller
+--- is the residual):
+---
+--- - this command ([`Islands.complaint`])
+--- - internal/build/zig.tl (its `standalone(` calls, each counted here and named in the list)
+--- - [`BuildPaths.directory`] in internal/ci/build_paths.tl, which runs internal/build/paths.tl that way (checked to
+---   be listed)
+--- - internal/ci/run_local.tl, which runs only internal/build/paths.tl that way and cannot use internal/ci/'s modules
+---   because it runs standalone
+---
+--- The driver's program runs the cosmic named by internal/ci/launch.tl instead (never under a source run).
+--- [`BuildPaths.driver`] refuses a `--standalone` of its own. Nothing automatically catches a new site in
+--- internal/ci/ that relaunches the driver on a file; code review holds it.
 local BuildPaths = require("internal.ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -46,10 +56,11 @@ local record Islands
     complaints: {string}
     checked: integer
   end
-  --- Why the binary at `path` may not be the release `pin` (the text of internal/ci/cosmic-driver.pin) names, for a run that
-  --- found complaints: "" where its sha256 is the pin's third line, or where either cannot be read; else a line that
-  --- says the findings may be that binary's own, and how to fetch the pinned one. A stale local copy of the driver
-  --- once gave a false finding that cost a rerun.
+  --- Returns a warning line if the binary at `path` may not be the release named by `pin` (the text of
+  --- internal/ci/cosmic-driver.pin), for a run that found complaints. Returns "" if the binary's sha256 matches the
+  --- pin's third line or if either cannot be read. Otherwise, returns a line noting that the findings may come from
+  --- that binary and showing how to fetch the pinned release. A stale local copy of the driver can produce false
+  --- findings.
   unpinned: function(path: string, pin: string): string
 end
 
@@ -66,14 +77,15 @@ function Islands.unpinned(path: string, pin: string): string
     "bin/cosmic-bootstrap) and run the check again"
 end
 
---- Whether `line` is a comment of a shell, YAML, Lua or Teal file.
+--- Returns true if `line` is a comment in a shell, YAML, Lua or Teal file.
 local function is_comment(line: string): boolean
   return line:find("^%s*#") ~= nil or line:find("^%s*%-%-") ~= nil
 end
 
---- The `standalone(root, "<file>.tl", ...)` calls of internal/build/zig.tl, which run `<file>` on the pinned release's binary,
---- by path. Nil with why where a call is not one this reads: its file not a string literal on the call's own line,
---- which would leave the file unchecked. Every call site is counted, not only the ones that match.
+--- Returns the file paths from `standalone(root, "<file>.tl", ...)` calls in internal/build/zig.tl, which run
+--- `<file>` on the pinned release's binary. Returns nil and an error message if a call cannot be parsed because its
+--- file argument is not a string literal on the call's own line, which would leave the file unchecked. Every call
+--- site is counted, not only those that match.
 local function zig_runs(zig: string): {string}?, string
   local runs: mut {string} = {}
   local number = 0
@@ -95,9 +107,10 @@ local function zig_runs(zig: string): {string}?, string
   return runs, ""
 end
 
---- The paths `text`, a list such as internal/ci/bootstrap-files.txt, names: one a line, with what a `#` starts dropped, blank
---- lines left out and white space (a CR too) trimmed from both ends of each. bin/cosmic-bootstrap reads the list the
---- same way in shell, and internal/build/ci_tree_test.tl, which cannot require internal/ci/, copies this.
+--- Returns the paths listed in `text` (such as internal/ci/bootstrap-files.txt), one per line. Strips `#` comments,
+--- skips blank lines, and trims whitespace (including CR) from both ends of each line. bin/cosmic-bootstrap reads the
+--- list the same way in shell, and internal/build/ci_tree_test.tl copies this logic because it cannot require
+--- internal/ci/.
 function Islands.paths(text: string): {string}
   local paths: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -107,9 +120,10 @@ function Islands.paths(text: string): {string}
   return paths
 end
 
---- The files internal/ci/bootstrap-files.txt of `root` lists, each checked to be there (internal/build/ci_tree_test.tl holds them to
---- internal/ci/strict-files.txt, since the pinned release runs them with no ceiling), and the files internal/build/zig.tl runs on that release's binary,
---- each checked to be listed. Nil with why where the lists cannot be read or one disagrees.
+--- Returns the files listed in `root`'s internal/ci/bootstrap-files.txt, verifying that each exists and that every
+--- file internal/build/zig.tl runs on the pinned release's binary is listed. internal/build/ci_tree_test.tl holds
+--- these files to internal/ci/strict-files.txt because the pinned release runs them with no ceiling. Returns nil and
+--- an error message if the lists cannot be read or disagree.
 function Islands.files(root: string): {string}?, string
   local text, trouble = Fs.read(root .. "/internal/ci/bootstrap-files.txt")
   if text == nil then return nil, "internal/ci/bootstrap-files.txt: " .. tostring(trouble) end
@@ -140,8 +154,8 @@ function Islands.files(root: string): {string}?, string
   return listed, ""
 end
 
---- What the running driver answers to `cosmic <words>` in `cwd`. The driver is the pinned release in CI, and the
---- tree's own tool in the tests of a checkout.
+--- Runs `cosmic <words>` in `cwd` using the running driver and returns the child result, or nil and a failure. The
+--- driver is the pinned release in CI and the tree's own tool in checkout tests.
 local function asked(words: {string}, cwd: string, env: {string:string}, timeout_ns: integer): (Child.Result) | (nil, Failure)
   -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
   local driver = BuildPaths.driver({}, env)
@@ -156,9 +170,9 @@ local function asked(words: {string}, cwd: string, env: {string:string}, timeout
     stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
 end
 
---- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in cosmic's grammar: nil
---- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
---- it said or why it did not run.
+--- Checks `path`, a script in checkout `root`, alone under the running driver in cosmic's grammar. Returns nil if the
+--- check exits 0 with no `file:line:column:` finding or syntax error. Otherwise, returns the reported errors or the
+--- reason the check did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
   local answer, why = asked({ "check", "--standalone", path }, root, env, Clock.seconds(60))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
@@ -174,7 +188,7 @@ function Islands.complaint(root: string, path: string, env: {string:string}): st
     return table.concat(said, "\n") .. "\nbin/cosmic-bootstrap runs this file on the pinned release, not on the tree: " ..
       "use only APIs of the pinned release, or move the pin (doc/contributing.md, \"moving the driver pin\")"
   end
-  -- A check that stopped for another reason (a file it cannot read) said no finding.
+  -- A check that stopped for another reason (such as an unreadable file) produces no finding lines.
   if answer.code ~= 0 then
     local first = String.trim(output:match("^[^\n]*") or "")
     return "its check exited " .. tostring(answer.code) .. ", not 0" .. (if first ~= "" then ": " .. first else "" end)
@@ -182,7 +196,7 @@ function Islands.complaint(root: string, path: string, env: {string:string}): st
   return nil
 end
 
---- The complaints about the files of `paths` under `root`, each named, and how many were checked.
+--- Checks each file in `paths` under `root` and returns the named complaints along with how many files were checked.
 function Islands.check(root: string, paths: {string}, env: {string:string}): Islands.Report
   local complaints: mut {string} = {}
   local checked = 0
@@ -196,11 +210,12 @@ function Islands.check(root: string, paths: {string}, env: {string:string}): Isl
   return { complaints = complaints, checked = checked }
 end
 
---- What the running release says of the standard library's files among those a boot has it compile
---- (internal/build/seed.txt of `root`), or nil where it compiles each: an edit to one starts no boot
---- (internal/build/identity.tl's `is_library`), so new syntax in one would else be refused first in CI. An edit to any
---- other file of that list boots the tool. This asks only that they compile: that the release writes the same Lua for one
---- as the tree's own generator does (`lang/SEED_DIFFERS`) is asked by a boot, so by CI's.
+--- Compiles the standard library files listed in `root`'s internal/build/seed.txt using the running release, and
+--- returns nil if all compile or an error message if not. Editing a standard library file does not trigger a boot
+--- (`is_library` in internal/build/identity.tl), so new syntax in one would otherwise be refused first in CI; editing
+--- any other file in that list boots the tool. This check verifies only that the files compile: checking that the
+--- release generates the same Lua as the tree's own generator (`lang/SEED_DIFFERS`) is done by a boot, and therefore
+--- by CI.
 function Islands.library(root: string, env: {string:string}): string?
   local text, trouble = Fs.read(root .. "/internal/build/seed.txt")
   if text == nil then return "internal/build/seed.txt: " .. tostring(trouble) end
@@ -225,10 +240,10 @@ function Islands.library(root: string, env: {string:string}): string?
     String.trim((answer.stdout or "") .. (answer.stderr or ""))
 end
 
---- What the running release's check says about `internal/ci/` of `project` (the stage the driver runs in: a directory
---- that holds a copy of `cmd/ci/` and `internal/ci/` and nothing of cosmic's own tree, which the release refuses), as that release lays out and
---- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
---- is reached only here.
+--- Runs the running release's check on `internal/ci/` in `project`, and returns nil if it finds no errors or an error
+--- message otherwise. `project` is the staged directory the driver runs in: a copy of `cmd/ci/` and `internal/ci/`
+--- with nothing from cosmic's own tree, which the release refuses. Because the driver's tests compile only what they
+--- require, a file nothing requires is reached only here.
 function Islands.project(project: string, env: {string:string}): string?
   local answer, why = asked({ "check" }, project, env, Clock.seconds(120))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
@@ -240,9 +255,9 @@ function Islands.project(project: string, env: {string:string}): string?
   return nil
 end
 
---- `cosmic-ci check-islands [ROOT]`: the files internal/ci/bootstrap-files.txt lists under ROOT (default GITHUB_WORKSPACE), the
---- standard library's files a boot starts from ([`Islands.library`]), and
---- the staged internal/ci/ of the working directory as a whole.
+--- Runs `cosmic-ci check-islands [ROOT]` (ROOT defaults to GITHUB_WORKSPACE). Checks the files
+--- internal/ci/bootstrap-files.txt lists under ROOT, the standard library files a boot starts from
+--- ([`Islands.library`]), and the staged internal/ci/ of the working directory as a whole.
 function Islands.command(argv: {string}): integer
   local root = argv[1] or Env.all()["GITHUB_WORKSPACE"]
   if root == nil or root == "" then
@@ -259,7 +274,8 @@ function Islands.command(argv: {string}): integer
   return 0
 end
 
---- What [`Islands.command`] returns for the listed files of the checkout `root`, before the check of `internal/ci/` as a whole.
+--- Returns the status [`Islands.command`] uses for the listed files in the checkout `root`, before checking
+--- `internal/ci/` as a whole.
 function Islands.verdict(root: string): integer
   local files, why = Islands.files(root)
   if files == nil then

@@ -18,7 +18,7 @@ local record known
   --- Keeps `known`, as a parse of the text `source` of `file` found it, or a memo of that parse.
   keep: function(source: string, file: string, known: Parse)
 
-  --- What [`parse`] or [`keep`] kept of the text `source` of `file`, nil where they kept none.
+  --- Returns what [`parse`] or [`keep`] kept for the text `source` of `file`, or nil if nothing was kept.
   of: function(source: string, file: string): Parse?
 end
 

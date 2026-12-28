@@ -1,7 +1,6 @@
---- What the failed jobs of a run of ci.yml say failed: the error
---- annotations `cosmic-ci failures` writes ([`internal.ci.failures`]), one per
---- failing test or finding, read through GitHub's API. The commands that
---- re-run, bisect or report a failed run share it.
+--- Reads what the failed jobs of a ci.yml run reported through GitHub's API: the error annotations that
+--- `cosmic-ci failures` writes ([`internal.ci.failures`]), one per failing test or finding. The commands that re-run,
+--- bisect, or report a failed run share this module.
 local Failures = require("internal.ci.failures")
 local GithubApi = require("internal.ci.github_api")
 local Shape = require("cosmic.shape")
@@ -12,25 +11,24 @@ local record FailedJobs
   record Job
     name: string
     said: {string}
-    --- Whether it said that the compiler refuses a file of the tree ([`Failures.UNBUILT`]).
+    --- True if the job reported that the compiler refuses a file in the tree ([`Failures.UNBUILT`]).
     unbuilt: boolean
   end
-  --- What the failed jobs of a run said failed, as a set; `bare` where a
-  --- job failed and said nothing.
+  --- What the failed jobs of a run reported, as a set. `bare` is true if a job failed and reported nothing.
   record Run
     messages: {string:boolean}
     bare: boolean
-    --- Whether one said that the tree holds a file the compiler refuses, as
-    --- each job that boots it does ([`Failures.UNBUILT`]).
+    --- True if any job reported that the tree holds a file the compiler refuses, as each job that boots the tree does
+    --- ([`Failures.UNBUILT`]).
     unbuilt: boolean
-    --- The jobs that failed, or ended otherwise than passed.
+    --- The jobs that failed or ended without passing.
     jobs: {FailedJobs.Job}
     --- The names of the jobs that passed.
     passed: {string:boolean}
   end
 end
 
---- What is read of a job of a run, and of an annotation of a job.
+--- The fields read from a run's job and from a job's annotation.
 local record JobItem
   id: integer
   name?: string
@@ -47,9 +45,8 @@ local record AnnotationItem
 end
 local ANNOTATION <const> = Shape.record_of("AnnotationItem")
 
---- The error annotations (the lines `cosmic-ci failures` writes) of the
---- failed jobs of the last attempt of the run `run_id`; `bare` where a job failed with none (a runner lost, a time
---- limit, a cancel).
+--- Returns the error annotations (the lines `cosmic-ci failures` writes) from the failed jobs of the latest attempt
+--- of run `run_id`. Sets `bare` if a job failed with no annotations (a lost runner, a time limit, or a cancel).
 function FailedJobs.of(client: GithubApi.Client, repository: string,
                        run_id: integer): FailedJobs.Run
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..

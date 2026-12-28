@@ -1,14 +1,12 @@
--- The images internal/ci/images/ holds, built and published for ci-images.yml:
--- `image-build` builds one image for one architecture and pushes it when
--- PUBLISH is true, and `image-publish` joins one image's architectures
--- under one tag and reports the index's digest on the run's summary.
--- A fresh build (FRESH_FROM set, ci-images.yml's weekly run) builds from
--- the newest image that tag names and, for ubuntu, the archive's snapshot
--- of the day, in place of the Dockerfile's pins, under a tag of its own.
--- Each reads its context from the environment the job sets, and runs
--- `docker`, found on PATH, from the checkout's root (GITHUB_WORKSPACE).
--- The login takes TOKEN on its stdin, and in no argument, message or docker
--- environment.
+-- Builds and publishes the images in internal/ci/images/ for ci-images.yml. `image-build` builds one image for one
+-- architecture and pushes it when PUBLISH is true. `image-publish` joins an image's architectures under one tag and
+-- reports the index digest on the run summary.
+--
+-- A fresh build (when FRESH_FROM is set, in ci-images.yml's weekly run) replaces the Dockerfile's pins with the
+-- newest image named by that tag and, for ubuntu, the day's archive snapshot, using its own tag.
+--
+-- Each command reads its context from the job environment and runs `docker` (found on PATH) from the checkout root
+-- (GITHUB_WORKSPACE). Login passes TOKEN on stdin, never in an argument, message or docker environment.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Descriptor = require("internal.ci.descriptor")
@@ -19,14 +17,14 @@ local StepEnv = require("internal.ci.step_env")
 local Time = require("cosmic.time")
 
 local record Images
-  --- How a command came out: 0 and "", or docker's failing status and why.
+  --- Command result: 0 and "", or docker's failing exit status and an error message.
   record Outcome
     mut code: integer
     mut trouble: string
   end
 
-  --- What a fresh build builds from in place of the Dockerfile's pins:
-  --- the base image by digest (`tag@sha256:...`) and the archive snapshot.
+  --- Inputs for a fresh build that replace the Dockerfile's pins: the base image by digest (`tag@sha256:...`) and the
+  --- archive snapshot.
   record Fresh
     base: string
     snapshot: string
@@ -38,7 +36,7 @@ local record Images
     sleep: function(integer)
   end
 
-  --- The words after `docker` for each of publish's three commands.
+  --- Arguments passed to `docker` for each of publish's three commands.
   record PublishArgvs
     login: {string}
     create: {string}
@@ -51,25 +49,23 @@ end
 -- docker's.
 local required <const> = StepEnv.required
 
---- The image's name on GHCR: `ghcr.io/<repository>-ci-<image>`, lowercase,
---- since GHCR's names are and the repository's may not be.
+--- Returns the image name on GHCR (`ghcr.io/<repository>-ci-<image>`) in lowercase, because GHCR names are lowercase
+--- and the repository name may not be.
 function Images.name(repository: string, image: string): string
   return (("ghcr.io/" .. repository .. "-ci-" .. image):lower())
 end
 
---- The tag a build's images go under: the commit `sha`, then `-VARIANT`
---- where `env` names one (a fresh build's `fresh-<run id>`, so it never
---- takes the pinned build's tag of the same commit).
+--- Returns the tag for a build's images: the commit `sha`, followed by `-VARIANT` if `env` sets VARIANT (such as a
+--- fresh build's `fresh-<run id>`, so it never takes the pinned build's tag for the same commit).
 function Images.tag(env: {string:string}, sha: string): string
   local variant = env["VARIANT"] or ""
   if variant == "" then return sha end
   return sha .. "-" .. variant
 end
 
---- The words after `docker` that build the IMAGE for the ARCH `env` names,
---- from the checkout's root. --provenance=false keeps it a plain image, so the
---- index publish joins holds the platforms and nothing else. A `fresh` build
---- passes its base (the Dockerfile's BASE) and snapshot in place of the pins.
+--- Returns the `docker` arguments to build IMAGE for ARCH from `env`, run from the checkout root. --provenance=false
+--- keeps the output a plain image so the index that publish joins holds only the platforms. A `fresh` build passes
+--- its base (the Dockerfile's BASE) and snapshot in place of the pins.
 function Images.build_argv(env: {string:string}, fresh?: Images.Fresh): {string}
   local repository = required(env, "GITHUB_REPOSITORY")
   local image = required(env, "IMAGE")
@@ -96,10 +92,9 @@ function Images.build_argv(env: {string:string}, fresh?: Images.Fresh): {string}
   return argv
 end
 
---- The words after `docker` for each of publish's three commands: the
---- login (the token goes on its stdin, never here), the join of each
---- architecture in the blank-separated `arches` under `name:sha`, and
---- the inspection of the index that join made.
+--- Returns the arguments after `docker` for publish's three commands: logging in (the token goes on stdin, never in
+--- the arguments), joining each architecture in the blank-separated `arches` under `name:sha`, and inspecting the
+--- resulting index.
 function Images.publish_argvs(name: string, actor: string, sha: string,
                               arches: string): Images.PublishArgvs
   local login: {string} = { "login", "ghcr.io", "-u", actor, "--password-stdin" }
@@ -112,9 +107,9 @@ function Images.publish_argvs(name: string, actor: string, sha: string,
   return { login = login, create = create, inspect = inspect }
 end
 
---- The digest `imagetools inspect` reports: the second field of the first
---- line whose first is `Digest:`, as `awk '$1 == "Digest:"'` reads it,
---- and nil unless it is a sha256 one.
+--- Returns the digest reported by `imagetools inspect`: the second field of the first line whose first field is
+--- `Digest:`, as `awk '$1 == "Digest:"'` reads it. Returns nil if no such line is present or if the digest is not a
+--- sha256 digest.
 function Images.digest(output: string): string?
   for line in output:gmatch("[^\n]*") do
     local first, second = line:match("^[ \t]*([^ \t]+)[ \t]*([^ \t]*)")
@@ -126,8 +121,7 @@ function Images.digest(output: string): string?
   return nil
 end
 
---- The environment docker runs in: the job's, less the token, which only
---- the login's stdin carries.
+--- Returns the environment for docker: a copy of `env` without the token, which only login's stdin carries.
 local function docker_environment(env: {string:string}): {string:string}
   local out: mut {string:string} = {}
   for name, value in pairs(env) do
@@ -136,10 +130,9 @@ local function docker_environment(env: {string:string}): {string:string}
   return out
 end
 
---- Runs `docker words...` from the checkout's root, and returns 0, or a
---- failing status and why; `input` goes to its stdin, and `capture`
---- makes it return its stdout as well. It is ended after `limit_ns`,
---- where given.
+--- Runs `docker words...` from the checkout's root, passing `input` to stdin. Returns 0 on success, or a failing
+--- status and an error message on failure. If `capture` is true, returns stdout as well. Stops the command after
+--- `limit_ns` if given.
 local function docker(env: {string:string}, words: {string},
                       input?: string, capture?: boolean, limit_ns?: integer): integer, string, string
   local found, missing = Proc.find("docker", env["PATH"])
@@ -158,7 +151,7 @@ local function docker(env: {string:string}, words: {string},
   else
     options = { timeout_ns = limit_ns or Child.FOREVER, cwd = cwd, env = docker_environment(env), input = input }
   end
-  -- Named by the words before its first option, which hold no secret.
+  -- Build the label from the words before the first option, which hold no secret.
   local label = "docker"
   for i = 1, 3 do
     local word = words[i]
@@ -176,17 +169,15 @@ local function docker(env: {string:string}, words: {string},
   return code, label .. ": exit " .. tostring(code), ""
 end
 
---- How long a failed build waits before it is made again, each time it is.
+--- Wait durations before each retry of a failed build.
 local RETRY_NS <const>: {integer} = { Clock.seconds(30), Clock.seconds(120) }
 
---- The last moment of a build's work, from its start, that a docker run
---- may be made again: ci-images.yml's jobs end at 20 minutes, and a build
---- with nothing wrong takes under one.
+--- Maximum elapsed time from a build's start for retrying a docker run. The jobs in ci-images.yml end at 20 minutes,
+--- and a build with nothing wrong takes under one minute.
 local RETRY_UNTIL_NS <const> = Clock.seconds(15 * 60)
 
---- The moment of a build's work, from its start, that a docker run is
---- ended at, so that the job says why it failed before its own limit ends
---- it.
+--- Elapsed time from a build's start at which a docker run is stopped, so the job reports why it failed before the
+--- job's own limit ends it.
 local END_NS <const> = Clock.seconds(18 * 60)
 
 local REAL_TIME <const>: Images.Pace = {
@@ -194,36 +185,33 @@ local REAL_TIME <const>: Images.Pace = {
   sleep = function(ns: integer) assert(Clock.sleep(ns)) end,
 }
 
---- How long to wait before a failed run is made again, where `made` runs
---- have failed and `spent_ns` has passed since the first began, or nil
---- where it is not made again.
+--- Returns how long to wait before retrying a failed run after `made` attempts have failed and `spent_ns` has elapsed
+--- since the first attempt began. Returns nil if the run is not retried.
 function Images.wait_ns(made: integer, spent_ns: integer): integer?
   local wait = RETRY_NS[made]
   if wait == nil or spent_ns + wait > RETRY_UNTIL_NS then return nil end
   return wait
 end
 
---- The snapshot of the Ubuntu archive a fresh build installs from: the
---- start of the UTC day `now` (seconds) falls in, which the archive holds.
+--- Returns the Ubuntu archive snapshot a fresh build installs from: the start of the UTC day containing `now` (in
+--- seconds), which the archive holds.
 function Images.snapshot_of(now: integer): string
   return (Time.format_date(now * 1000000000):gsub("-", "")) .. "T000000Z"
 end
 
---- Builds one image for one architecture, pushing it when PUBLISH is
---- true: 0, or docker's failing status and why. Where FRESH_FROM names a
---- tag (`alpine:3.24`), it builds fresh: from the image that tag names now,
---- by its digest, and today's snapshot, under VARIANT's tag, which it
---- requires, and says on the step summary what it built from, for the edit
---- that moves the pins to it. Each architecture's job resolves the tag
---- itself, so a tag that moves between them gives the joined index two
---- bases; each job's summary line names its own, so the edit can see it.
+--- Builds one image for one architecture, pushing it when PUBLISH is true. Returns 0 on success, or docker's failing
+--- status and an error message on failure.
 ---
---- A docker run that fails, the look at FRESH_FROM's tag too, is made
---- again, twice at most, as [`Images.wait_ns`] says, on the clock `pace`
---- (the real one where nil): the archive's snapshot service and the
---- registries fail for minutes at times. Docker's status does not tell
---- that from a mistake in a Dockerfile, which is so built up to three
---- times before it is refused.
+--- If FRESH_FROM names a tag (`alpine:3.24`), the build runs fresh from the digest that tag currently resolves to and
+--- today's snapshot. A fresh build requires VARIANT, tags the image with VARIANT's tag, and writes what it built from
+--- to the step summary for the edit that moves the pins. Each architecture's job resolves the tag itself, so a tag
+--- that moves between jobs gives the joined index two bases; each job's summary line names its own base so the edit
+--- can see it.
+---
+--- Failed docker runs, including resolving FRESH_FROM's tag, are retried at most twice according to
+--- [`Images.wait_ns`], using `pace` (which defaults to the real clock). The archive's snapshot service and the
+--- registries sometimes fail for minutes at a time. Docker's exit status does not distinguish those failures from a
+--- mistake in a Dockerfile, so a broken Dockerfile is built up to three times before it fails.
 function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
   local clock = pace or REAL_TIME
   local began = clock.now_ns()
@@ -265,10 +253,9 @@ function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
   return { code = 0, trouble = "" }
 end
 
---- Joins one image's architectures, which the run's `publish` jobs pushed,
---- under the tag they share ([`Images.tag`] of GITHUB_SHA), writes its
---- `name@digest` to `out`, and appends it to the step summary: 0, or a
---- failing status and why.
+--- Joins one image's architectures, pushed by the run's `publish` jobs, under their shared tag ([`Images.tag`] of
+--- GITHUB_SHA). Writes its `name@digest` to `out` and appends it to the step summary. Returns 0 on success, or a
+--- failing status and an error message on failure.
 function Images.publish(env: {string:string}, out: integer): Images.Outcome
   local image = required(env, "IMAGE")
   local name = Images.name(required(env, "GITHUB_REPOSITORY"), image)

@@ -1,5 +1,6 @@
---- A test's row of hits, as `hits_by_test` and the shared verdicts hold it: how a finished worker's hits are placed at
---- this run's lines, folded into the run's and spelled as a row, and how a row a standing verdict credits is read back.
+--- Encodes and decodes a test's hit row as stored in `hits_by_test` and shared verdicts. Places a finished worker's
+--- hits onto this run's lines, folds them into the run's hits, formats them as a row, and reads back a row credited
+--- by a standing verdict.
 
 local type Coverage = require("cosmic.coverage")
 local type Sqlite = require("cosmic.sqlite")
@@ -18,22 +19,19 @@ local hex_sha256 = hashing.hex_sha256
 local text = bind.text
 
 local record TestHits
-  --- Every test id (`"path name"`) whose standing verdict credits a
-  --- given run, by that run's `run_at_ns`: what this run still owes
-  --- `hits`, gathered while replaying verdicts and resolved against
-  --- `hits_by_test` in one query per run credited, after the loop.
+  --- Maps a credited run's `run_at_ns` to every test id (`"path name"`) whose standing verdict credits that run.
+  --- Gathered while replaying verdicts for what this run still owes `hits`, then resolved against `hits_by_test` in
+  --- one query per credited run after the loop.
   type Credited = mut {integer: mut {string}}
 end
 
---- How many hexadecimal digits of a module's source hash a row of hits
---- names its text by: two texts of one module that share a prefix this long
---- are not met by chance, and a row names one for every module it holds.
+--- The number of hexadecimal digits of a module's source hash that a row of hits uses to identify its text. Two texts
+--- of one module do not share a prefix this long by chance, and a row includes a prefix for every module it holds.
 local identity_digits <const> = 16
 
---- The text each module of `modules` is, by path, as a row of hits names
---- it ([`row_line`]): a prefix of its source hash. A path no module
---- has (the core's C) is not among them: its lines are those of the core
---- the runtime every key holds is.
+--- Returns a map from each module's path in `modules` to the prefix of its source hash used to identify its text in a
+--- row of hits ([`row_line`]). A path that belongs to no module (the core's C) is omitted. Its lines are those of the
+--- core in the runtime that every key holds.
 function TestHits.identities(modules: {Module}): {string:string}
   local out: mut {string:string} = {}
   for _, m in ipairs(modules) do
@@ -42,11 +40,11 @@ function TestHits.identities(modules: {Module}): {string:string}
   return out
 end
 
---- The bytecode each module's instructions are numbered in, by path, as a row of a pure store's import names it
---- ([`row_line`]): a prefix of the digest of its bytecode stripped (`stripped`, [`closure_store.Basis`]'s), which
---- [`lua_tail.numbered`] is a function of. Never a prefix of a source hash but by a chance of one in 2^64, so a tool
---- that reads a row's numbers as lines alone, older than rows of instructions, finds it names another text and
---- drops it as such, rather than crediting an instruction's number as a line.
+--- Returns a map from each module's path to the prefix of its stripped bytecode digest (`stripped`, from
+--- [`closure_store.Basis`]). A row for a pure store's import uses this prefix to identify the bytecode that numbers
+--- its instructions ([`row_line`]), which [`lua_tail.numbered`] depends on. This prefix matches a source hash prefix
+--- only with a chance of one in 2^64. An older tool that reads a row's numbers only as lines therefore sees a
+--- different text and drops it, rather than crediting an instruction number as a line.
 function TestHits.code_identities(stripped: {string:string}): {string:string}
   local out: mut {string:string} = {}
   for path, digest in pairs(stripped) do
@@ -55,41 +53,37 @@ function TestHits.code_identities(stripped: {string:string}): {string:string}
   return out
 end
 
---- The lines of a set as a row writes them, spelled in C.
+--- Encodes a set of line numbers into the run format a row uses, implemented in C.
 local line_runs = raw_text.runs
 
---- [`TestHits.row_line`] of lines already spelled.
+--- Returns a row line like [`TestHits.row_line`] from lines already encoded as `runs`.
 local function runs_line(named: string, path: string, runs: string): string
   return shared_verdicts.packed_line(path .. " " .. named .. "\t" .. runs .. "\n")
 end
 
---- One module's line of a test's row of hits, as `hits_by_test` and the shared verdicts hold it:
---- the path, a space, what its lines are
---- numbered in (`named`: [`TestHits.identities`]' entry, "-" for a path that is
---- no module, or [`code_identities`]' for a pure store's import), a
---- tab, then the lines it hit, ascending, comma-separated, each run of adjacent lines as its first, a `+` and how
---- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`), where each line or run's
---- first is its distance from the last line before it ([`shared_verdicts.packed_line`]): `5+3,2` is lines 5 to 8 and 10.
+--- Returns one module's line in a test's row of hits, as stored in `hits_by_test` and shared verdicts. The format is
+--- `path`, a space, `named`, a tab, and the hit lines. `named` identifies what the lines are numbered in: an entry
+--- from [`TestHits.identities`], "-" for a path that is not a module, or an entry from [`code_identities`] for a pure
+--- store's import. The hit lines are ascending and comma-separated (the core's `runs`): a run of adjacent lines is
+--- its first line, `+`, and the count of following lines (`5+3` is lines 5 to 8), and a single line is written as
+--- itself. Each line or run's first number is its distance from the previous line ([`shared_verdicts.packed_line`]):
+--- `5+3,2` is lines 5 to 8 and 10.
 ---
---- A path holds no tab or newline but may hold a space, so the text is read as the
---- last word alone, and only as `identity_digits` hex digits or "-"
---- ([`text_of`]). A line numbers what a text held: a
---- comment that moves a harness module's lines moves no key
---- ([`test_key.harness`] is of stripped bytecode), so a standing row can
---- name lines the text has since moved, and [`TestHits.decode_hits`] credits a
---- line only where its text is still this run's. A pure store's import
---- names its stripped bytecode instead, and its lines are instructions'
---- ordinals, each past [`lua_tail.ordinal_base`] once its distances are added up, as its worker reported
---- them, which no text moves: the decoding run places them.
+--- A path holds no tab or newline but may hold a space, so the text identifier is read as the last word only, and
+--- only as `identity_digits` hex digits or "-" ([`text_of`]). Line numbers belong to a specific text. A comment that
+--- moves a harness module's lines changes no key ([`test_key.harness`] uses stripped bytecode), so a standing row can
+--- name lines that have since moved. [`TestHits.decode_hits`] credits a line only if its text still matches this
+--- run's text. A pure store's import names its stripped bytecode instead, and its entries are instruction ordinals,
+--- each past [`lua_tail.ordinal_base`] once its distances are added up, as its worker reported them. No text edit
+--- moves these ordinals; the decoding run places them.
 function TestHits.row_line(named: string, path: string, lines: {integer:boolean}): string
   return runs_line(named, path, line_runs(lines))
 end
 
---- The text a lines' head names (as [`row_line`] writes it): a module's
---- `identity_digits` hex digits, or "-" for a path that is no module, after
---- the path and a space. A head that ends in neither is a row from before
---- rows named their text, the whole of it the path, which names no text
---- (nil), so an old row's path that holds a space is never misread.
+--- Matches the path and text identifier in a line's head (as [`row_line`] writes it): a module's `identity_digits`
+--- hex digits, or "-" for a path that is not a module, after the path and a space. A head that ends in neither is
+--- from an old row, written before rows named their text: [`text_of`] returns the whole head as the path and nil as
+--- the text, so an old row's path that holds a space is never misread.
 local hex_text <const> = "^(.+) (" .. string.rep("%x", identity_digits) .. ")$"
 local function text_of(head: string): string, string?
   local path, named = head:match(hex_text)
@@ -99,11 +93,11 @@ local function text_of(head: string): string, string?
   return head, nil
 end
 
---- The number each run of digits [`TestHits.decode_hits`] has met spells: the rows of a run name millions of lines in a
---- few thousand different numbers, each of which `tonumber` then reads once.
+--- Caches the integer value of each digit string that [`TestHits.decode_hits`] encounters. A run's rows name millions
+--- of lines using a few thousand distinct numbers, and `tonumber` parses each one once.
 local numbers_met: mut {string:integer} = {}
 
---- The number `digits` spells, read once a process ([`numbers_met`]).
+--- Returns the integer value of `digits`, parsed once per process ([`numbers_met`]).
 local function number_of(digits: string): integer
   local number = numbers_met[digits]
   if number == nil then
@@ -113,8 +107,8 @@ local function number_of(digits: string): integer
   return number
 end
 
---- `runs` ([`line_runs`]' text, ascending) cut before its first instruction's ordinal: the lines at or under
---- [`lua_tail.ordinal_base`], then the ordinals past it, each "" where there are none.
+--- Splits `runs` (ascending text from [`line_runs`]) before the first instruction ordinal. Returns the lines at or
+--- below [`lua_tail.ordinal_base`] and the ordinals above it, using "" for either part if there are none.
 local function split_runs(runs: string): string, string
   local at = 1
   for first, ends in runs:gmatch("(%d+)%+?%d*()") do
@@ -126,9 +120,9 @@ local function split_runs(runs: string): string, string
   return runs, ""
 end
 
---- One line of a row of hits ([`TestHits.row_line`]) folded into `hits`, as [`TestHits.decode_hits`] says. Returns the
---- path it names and why its lines, or some of them, were dropped, "" where none was. A line that is none of a row's
---- names no path and folds nothing.
+--- Folds one line of a row of hits ([`TestHits.row_line`]) into `hits`, as described in [`TestHits.decode_hits`].
+--- Returns the path the line names and the reason its lines, or some of them, were dropped, or "" if none were
+--- dropped. A line that is not a row line folds nothing and returns "" and "".
 local function fold_line(line: string, hits: Coverage.Tally, identities: {string:string},
                          lines_of?: function(string): {integer}?, string, codes?: {string:string}): string, string
   local head, lines = line:match("^([^\t\n]+)\t([^\n]*)\n$")
@@ -145,7 +139,7 @@ local function fold_line(line: string, hits: Coverage.Tally, identities: {string
     placing = found
     if found == nil then unplaced = why end
   end
-  -- What a line of this module's is, settled once for them all.
+  -- Decide how to interpret this module's lines once for all of them.
   local as_written = known == nil
   local own_text = not numbered and named == known
   local per_line = hits[path]
@@ -185,24 +179,19 @@ local function fold_line(line: string, hits: Coverage.Tally, identities: {string
   return path, left
 end
 
---- Folds every line `row` (as [`TestHits.take`] wrote it, for this checkout or for the shared verdicts) names into
---- `hits`, but for a module of `identities` whose line names another text,
---- or none: its lines would
---- land on the wrong ones of this run's text. A module's line that names the
---- bytecode `codes` says it is ([`code_identities`]) holds
---- instructions' ordinals (a pure store's import), whatever its text: the key
---- the row stands under holds that bytecode, so the ordinals number the
---- instructions of this run's text alike, and `lines_of` places each at the
---- line this run's text has it on, as [`TestHits.take`] does. Each module
---- whose lines are dropped goes in `stale`, with why
---- ([`test_report.other_text`], or why an ordinal was not placed), which
---- makes the run's figure partial. A path that is no module is folded as it
---- stands: the key holds its text. Returns the lines of `row` but those
---- of a path `unowned` names, as written.
+--- Folds every line named in `row` (written by [`TestHits.take`] for this checkout or for shared verdicts) into
+--- `hits`, except for a module in `identities` whose line names a different text or no text; those lines would land
+--- on the wrong lines of this run's text. A module's line that names the bytecode in `codes` ([`code_identities`])
+--- holds instruction ordinals (a pure store's import), regardless of its text. The key the row stands under holds
+--- that bytecode, so the ordinals match the instructions of this run's text, and `lines_of` places each on its line
+--- in this run's text, as [`TestHits.take`] does. Each module whose lines are dropped is recorded in `stale` with the
+--- reason ([`test_report.other_text`], or why an ordinal was not placed), which makes the run's figure partial. A
+--- path that is not a module is folded as written; the key holds its text. Returns the lines of `row` as written,
+--- except those for paths in `unowned`.
 ---
---- `met` holds the lines earlier calls folded: one it holds costs a lookup, and only one it does not is read. Pass one
---- table only to calls that share every argument after it. A run stands on thousands of rows that repeat most of
---- their lines, those every test hits of the modules every test loads.
+--- `met` caches lines folded by earlier calls: a cached line costs a lookup, and only an uncached line is read. Pass
+--- the same `met` table only to calls that share every argument after it. A run stands on thousands of rows that
+--- repeat most of their lines: the lines every test hits in the modules every test loads.
 function TestHits.decode_hits(row: string, met: mut {string: State.SharedLine}, hits: Coverage.Tally,
                               identities: {string:string}, stale: mut {string:string}, unowned?: Coverage.Hits,
                               lines_of?: function(string): {integer}?, string, codes?: {string:string}): string
@@ -219,16 +208,17 @@ function TestHits.decode_hits(row: string, met: mut {string: State.SharedLine}, 
       end
       met[line] = known
     end
-    -- What it left in `stale` the first time, said again: another line of the path may have said otherwise since.
+    -- Replay what this line recorded in `stale` the first time; another line for the same path may have overwritten
+    -- it since.
     if known.left ~= "" then stale[known.path] = known.left end
     out[#out + 1] = known.text
   end
   return table.concat(out)
 end
 
---- The lines of the module `path` that a test's `row` names, placed as [`TestHits.decode_hits`] places them, none where
---- it names none; nil where some are numbered in a text or bytecode that is not this run's, so the test's lines of it
---- are not known.
+--- Returns the lines of module `path` named in a test's `row`, placed as [`TestHits.decode_hits`] places them, or an
+--- empty set if `row` names none. Returns nil if any lines are numbered in a text or bytecode other than this run's,
+--- so the test's lines for `path` are not known.
 function TestHits.lines_in(row: string, path: string, identities: {string:string},
                            lines_of: function(string): {integer}?, string,
                            codes: {string:string}): {integer:boolean}?
@@ -245,8 +235,8 @@ function TestHits.lines_in(row: string, path: string, identities: {string:string
   return hits[path] or {}
 end
 
---- The key of what `credited` makes of the rows it names: the tests each run credits, and the texts and bytecode
---- (`identities`, `codes`) their lines are numbered against, which are all [`fold_credits`] reads besides the rows.
+--- Returns the key for `credited`: the tests each run credits, and the texts and bytecode (`identities`, `codes`)
+--- their lines are numbered against. These are all the inputs [`fold_credits`] reads besides the rows.
 local function credit_key(credited: TestHits.Credited, identities: {string:string}, codes: {string:string}): string
   local runs: mut {integer} = {}
   for run_at_ns in pairs(credited) do
@@ -277,14 +267,12 @@ local function credit_key(credited: TestHits.Credited, identities: {string:strin
   return hex_sha256(table.concat(parts, "\n"))
 end
 
---- Resolves every run `credited` names against `hits_by_test`,
---- folding the lines its named tests hit into `hits`: only the run-wide
---- union of hit lines per module matters to `write_coverage` of [`internal.build.test_coverage`], never
---- which test hit which line. One query per run credited, each naming
---- only the tests this run actually still owes it, rather than one per
---- standing verdict. A module whose lines a row numbers in a text other
---- than `identities` names is dropped and named in `stale`, and an instruction's ordinal of the bytecode `codes`
---- names placed at its line by `lines_of` ([`TestHits.decode_hits`]).
+--- Resolves every run in `credited` against `hits_by_test` and folds the lines hit by its named tests into `hits`.
+--- Only the run-wide union of hit lines per module matters to `write_coverage` in [`internal.build.test_coverage`],
+--- never which test hit which line. Issues one query per credited run, naming only the tests this run still owes it,
+--- rather than one query per standing verdict. A module whose lines are numbered in a text other than the one
+--- `identities` names is dropped and recorded in `stale`. An instruction ordinal for the bytecode `codes` names is
+--- placed at its line by `lines_of` ([`TestHits.decode_hits`]).
 local function fold_credits(handle: Sqlite.Handle, credited: TestHits.Credited,
                             hits: Coverage.Tally, identities: {string:string},
                             stale: mut {string:string}, lines_of: function(string): {integer}?, string,
@@ -313,13 +301,13 @@ end
 --- The meta row that keeps the union [`TestHits.credit_hits`] last made.
 local credit_memo <const> = "credit_union"
 
---- Folds the lines the runs `credited` names into `hits` as [`fold_credits`] does, from the union an earlier run kept
---- where the credits, texts and bytecode are the same ([`credit_key`]): a warm suite credits some ten thousand rows
---- of lines that repeat, which took a quarter of its time to read again. The union is kept as one row of lines, as
---- [`TestHits.decode_hits`] reads them, under a first line that is its key, then each module it names `stale` and why,
---- then an empty line. A run that finds no union of its key makes it, folding what it credits into an empty table
---- first, and keeps it for the next; one that cannot keep it has lost the next run some time, and nothing else.
---- Returns the key, "" where nothing is credited, or nil and why the credits could not be folded.
+--- Folds the lines for the runs in `credited` into `hits` as [`fold_credits`] does, reusing the union kept by an
+--- earlier run if the credits, texts and bytecode match ([`credit_key`]). A warm suite credits some ten thousand rows
+--- of repeating lines, which takes a quarter of its time to read again. The union is stored as a first line holding
+--- its key, each `stale` module and its reason, an empty line, and one row of lines as [`TestHits.decode_hits`] reads
+--- them. If no stored union matches its key, the run builds one by folding its credits into an empty table first and
+--- saves it for the next run. Failing to save only costs the next run time. Returns the key, "" if nothing is
+--- credited, or nil and an error message if the credits could not be folded.
 function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited,
                               hits: Coverage.Tally, identities: {string:string},
                               stale: mut {string:string}, lines_of: function(string): {integer}?, string,
@@ -367,18 +355,17 @@ function TestHits.credit_hits(handle: Sqlite.Handle, credited: TestHits.Credited
   return key, ""
 end
 
---- `lines`, those a worker reported of the module `path`, folded into the run's hits.
+--- Folds `lines` reported by a worker for module `path` into the run's hits.
 ---
---- A worker of a pure store reports an imported module's lines as its instructions' ordinals ([`lua_tail.numbered`]),
---- each past [`lua_tail.ordinal_base`]. They are folded at the source lines `lines_of` says those instructions are
---- on: those of this run's text, whose bytecode the store was numbered from. Its row keeps the ordinals, named by the
---- bytecode `code` says the module is: the test's key holds that bytecode, so [`TestHits.decode_hits`] places each at
---- the line of the text of the run that stands on it, where a line placed here could have moved. Source lines the
---- worker reported beside the ordinals, the module having run from its text too, are a line of the row of their own,
---- named by the text. With no `code` the
---- row names the lines placed. An ordinal that has no line is dropped, never put on a wrong one: the module is named
---- in the run's `unplaced`, with why, and the lines are not `whole`. Only a module of the run is placed: a chunk a
---- test numbers itself names none, and its lines are kept as no module's are.
+--- A pure store worker reports an imported module's lines as instruction ordinals ([`lua_tail.numbered`]), each past
+--- [`lua_tail.ordinal_base`]. They are folded at the source lines `lines_of` maps them to in this run's text, whose
+--- bytecode the store was numbered from. The row keeps the ordinals under the bytecode identifier `code`: the test's
+--- key holds that bytecode, so [`TestHits.decode_hits`] places each ordinal on its line in the decoding run's text,
+--- while a line placed here could have moved. Source lines reported beside the ordinals, when the module also ran
+--- from its text, form a separate line in the row under the text identifier. With no `code`, the row records the
+--- placed lines instead. An ordinal with no line is dropped and never put on a wrong line: the module is recorded in
+--- the run's `unplaced` with the reason, and the result is not `whole`. Only a module of the run is placed; a chunk
+--- that a test numbers itself names no module, and its lines are kept like any non-module's.
 local function fold(run: State.Taking, path: string, lines: worker.Lines,
                     lines_of: function(string): {integer}?, string, code?: string): State.FoldedLines
   local into = run.hits[path] or {}
@@ -402,8 +389,9 @@ local function fold(run: State.Taking, path: string, lines: worker.Lines,
       end
     end
     if code ~= nil then
-      -- The same module run from its text reports source lines beside the store's ordinals: they are numbered in
-      -- that text, so their line of the row names it, and only the ordinals the bytecode.
+      -- When the same module also runs from its text, it reports source lines beside the store's ordinals. Those
+      -- source lines are numbered in that text, so their row line uses the text identifier and only the ordinals use
+      -- the bytecode identifier.
       local plain, ordinals = split_runs(lines.runs)
       row = if plain == "" then runs_line(code, path, ordinals)
         else runs_line(named, path, plain) .. runs_line(code, path, ordinals) end
@@ -416,17 +404,18 @@ local function fold(run: State.Taking, path: string, lines: worker.Lines,
   return { row = row, whole = whole }
 end
 
---- Takes one half of a finished worker's hits, those its load made or those its test did (`reported`, as
---- [`worker.decode`] read them, never changed here), into `run`'s, but for the modules its `unowned` names (the
---- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module (two for one
---- with source lines beside ordinals) in the order of their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
---- module the load and the test both hit has a line in each.
+--- Records one half of a finished worker's hits (its load hits or its test hits) from `reported` into `run`, except
+--- the modules listed in `run`'s `unowned` (the core's). `reported` is as [`worker.decode`] read it and is not
+--- modified. Returns that half of the test's `hits_by_test` row, sorted by module path. Each module gets one
+--- [`row_line`] (two if it has source lines beside ordinals), and each [`row_line`] names the text its lines are
+--- numbered in. A test's row is its load half followed by its test half. A module hit by both the load and the test
+--- has a line in each half.
 ---
---- The workers of a module report the same lines of most modules, which [`worker.decode`] returns as one table, so
---- each is folded and spelled once a run ([`fold`]): the work of one test is its own few lines. Where the
---- half is not `whole` the test's row lacks lines it reached, so the runner keeps no verdict of it.
+--- Workers of a module report the same lines for most modules, and [`worker.decode`] returns them as one table. Each
+--- table is folded and formatted once per run ([`fold`]), leaving one test with only its own few lines of work. If
+--- the half is not `whole`, the test's row is missing lines the test reached, so the runner keeps no verdict for it.
 ---
---- `lines_of` gives the source line of each instruction of a module, and `codes` the bytecode of each
+--- `lines_of` returns the source line of each instruction in a module, and `codes` holds the bytecode of each module
 --- ([`TestHits.code_identities`]).
 function TestHits.take(run: State.Taking, reported: {string:worker.Lines},
                        lines_of: function(string): {integer}?, string, codes: {string:string}): State.Taken
@@ -450,8 +439,8 @@ function TestHits.take(run: State.Taking, reported: {string:worker.Lines},
   return { rows = rows, whole = whole }
 end
 
---- The errors of a run whose workers reported hits of the modules `unplaced` names that [`TestHits.take`] could
---- not place, each with why, by path.
+--- Returns the error messages, sorted by path, for the modules in `unplaced` whose reported hits [`TestHits.take`]
+--- could not place, each with the reason.
 function TestHits.unplaced_errors(unplaced: {string:string}): {string}
   local paths: mut {string} = {}
   for path in pairs(unplaced) do

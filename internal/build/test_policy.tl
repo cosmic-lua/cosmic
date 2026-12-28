@@ -1,44 +1,33 @@
---- The policy of each of `cosmic test`'s workers wherever they are
---- sandboxed: each starts by [`Child.start`] under a [`cosmic.sandbox`]
---- policy of its own that names the tree at /tree, the scratch directory
---- with `rwxc`, the store (at o/cosmic.db, or at [`test_sandbox.held_store`]
---- for a worker held from running the program), the core, and what the module
---- declares, with `isolate` "file" and a /proc of the sandbox's own.
---- Where nothing the module declares puts a directory of the host in the root
---- ([`test_sandbox.Plan`]'s `own_scratch`), the scratch directory is not a
---- bind of the host's either but a directory the worker makes in the
---- sandbox's own /tmp (`tmp`, with "/tmp" granted `rwxc`): a root of files
---- alone and a tmpfs of its own, which holds a unix socket the worker makes
---- below Landlock ABI 9, and, for a worker that declares `nests` and so has
---- no ruleset, at any ABI (core/sandbox_rules.c's `root_shows_no_socket`). The paths are
---- [`test_sandbox.plan`]'s; this module turns them into grants and the rest of the
---- declaration into the policy's other fields. A module never runs less
---- confined than it declares: what a policy has no word for (`isolate`,
---- `limits`, ...) fails the build ([`Test.policy`]) rather than reaching here.
+--- Builds the [`cosmic.sandbox`] policy for each sandboxed `cosmic test` worker. Each worker starts via
+--- [`Child.start`] under its own policy with `isolate` set to "file" and its own /proc. The policy grants the tree at
+--- /tree, the scratch directory with `rwxc`, the store (at o/cosmic.db, or at [`test_sandbox.held_store`] for a
+--- worker held from running the program), the core, and what the module declares.
 ---
---- What the declaration a policy stands for becomes:
+--- If nothing the module declares puts a host directory in the root ([`test_sandbox.Plan`]'s `own_scratch`), the
+--- scratch directory is not a bind of the host's directory either. Instead, the worker creates it in the sandbox's
+--- own /tmp (`tmp`, with "/tmp" granted `rwxc`). That gives a root of files alone and a private tmpfs, which holds a
+--- unix socket the worker makes below Landlock ABI 9, or at any ABI for a worker that declares `nests` and has no
+--- ruleset (core/sandbox_rules.c's `root_shows_no_socket`).
 ---
---- - `reads` and the closure's files are `r` grants at /tree, the core and
----   the program `rx`, o/bin `rx` for `tool`, the store at o/cosmic.db a
----   grant by `from`, and a `host` path a grant at its own name;
---- - `system` is the profile "system", whose paths are the policy's, not
----   `/etc` whole;
---- - a host cache and the scratch directory (where that is the host's) are
----   `rwxc` grants, and the
----   private noexec scratch `noexec` asks for is a writable grant without
----   `x`, at /noexec;
---- - `nests` is the promise "nest", `network` is `loopback`, and the
----   variables a worker is given are its `set_env`, the policy being the
----   whole of its environment ([`worker.invocation`] sets it);
---- - `lua` and `standalone` say what the worker holds the processes of
----   its test to (a hold of the store, not of the sandbox) and need no
----   field.
+--- [`test_sandbox.plan`] computes the paths. This module turns those paths into grants and the rest of the
+--- declaration into the policy's other fields. A module never runs less confined than it declares: options that a
+--- policy cannot express (`isolate`, `limits`, ...) fail the build ([`Test.policy`]) instead of reaching here.
 ---
---- A worker whose module does not declare `tool` then holds itself to
---- this policy but for the runner's own read of the store, which only
---- its start needed, and, where its scratch directory is in the
---- sandbox's own /tmp, to that directory in /tmp's place
---- ([`internal.build.test_hold`]).
+--- How a module's declaration maps to policy fields:
+---
+--- - `reads` and the closure's files become `r` grants at /tree. The core and the program become `rx`, o/bin becomes
+---   `rx` for `tool`, the store at o/cosmic.db is granted via `from`, and a `host` path is granted at its own path.
+--- - `system` becomes the "system" profile, using the policy's own paths instead of all of `/etc`.
+--- - A host cache and the scratch directory (when it is on the host) become `rwxc` grants. The private noexec scratch
+---   for `noexec` becomes a writable grant without `x` at /noexec.
+--- - `nests` becomes the "nest" promise, and `network` becomes `loopback`. The worker's environment variables become
+---   `set_env`, which is its whole environment ([`worker.invocation`] sets it).
+--- - `lua` and `standalone` control how the worker restricts its test's processes (a hold on the store, not the
+---   sandbox) and need no policy field.
+---
+--- A worker whose module does not declare `tool` then holds itself to this policy except for the runner's own read of
+--- the store, which only startup needed. If its scratch directory is in the sandbox's own /tmp, it also holds itself
+--- to that directory in place of /tmp ([`internal.build.test_hold`]).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -50,8 +39,7 @@ local test_sandbox = require("internal.build.test_sandbox")
 local record test_policy
 end
 
---- The promises every worker is started with: all that a test may make
---- but `nest` ([`worker_promises`]).
+--- The promises every worker starts with: all promises a test may make except `nest` ([`worker_promises`]).
 -- TODO: hold a worker by the promises its module declares
 -- ([`Test.policy`]'s `{ calls = ... }` grants) rather than all but `nest`, once the
 -- tests declare them (see the TODO on [`Test.needs_of`]): until then no
@@ -59,28 +47,25 @@ end
 -- meant to.
 local base_promises <const>: {Sandbox.Promise} = { "fattr", "fork", "jit" }
 
---- The devices a worker is given, as the policy's letters have them: the
---- bit bucket, zeros and `/dev/full` (a write there fails with ENOSPC) are
---- written as well as read; entropy only read.
+--- The device grants given to a worker, as policy permission letters: `/dev/null`, `/dev/zero` and `/dev/full`
+--- (writes fail with ENOSPC) are read-write; `/dev/urandom` is read-only.
 local devices <const>: {string:string} = {
   ["/dev/null"] = "rw", ["/dev/zero"] = "rw", ["/dev/full"] = "rw", ["/dev/urandom"] = "r",
 }
 
---- Why this process cannot start a worker under a policy, or "": a program
---- of a policy never runs as root, so a process that is root -- the
---- host's, or a sandbox's own, which maps root alone -- must map a user of
---- its own for it, which takes CAP_SETUID, CAP_SETGID and CAP_SETFCAP in
---- effect ([`confine.may_map_ids`]). Where it lacks them every start would
---- fail, so a run there runs its workers unsandboxed ([`internal.build.test_sandbox_probe`]).
+--- Returns why this process cannot start a worker under a policy, or "" if it can. A program under a policy never
+--- runs as root, so a root process (on the host, or in a sandbox that maps only root) must map a user of its own for
+--- the worker. That requires effective CAP_SETUID, CAP_SETGID and CAP_SETFCAP ([`confine.may_map_ids`]). If those
+--- capabilities are missing, every start would fail, so the runner runs workers unsandboxed
+--- ([`internal.build.test_sandbox_probe`]).
 function test_policy.unmet(): string
   if sys.getuid() ~= 0 or confine.may_map_ids() then return "" end
   return "this process is root without CAP_SETUID, CAP_SETGID and CAP_SETFCAP in effect, " ..
     "so it cannot map the user a worker under a policy runs as (never root)"
 end
 
---- The promises of a worker: `base_promises`, `nest` where its module
---- declares `nests`, whose tests build roots of their own, and `setid`
---- where it declares `setid`, whose tests make setuid or setgid files.
+--- Returns the promises for a worker: `base_promises`, plus `nest` if `nests` is true (for a module whose tests build
+--- their own roots), and `setid` if `setid` is true (for a module whose tests create setuid or setgid files).
 local function worker_promises(nests: boolean, setid: boolean): {Sandbox.Promise}
   local out: mut {Sandbox.Promise} = {}
   for _, promise in ipairs(base_promises) do
@@ -91,7 +76,7 @@ local function worker_promises(nests: boolean, setid: boolean): {Sandbox.Promise
   return out
 end
 
---- `promises` as the grants that give them.
+--- Returns `promises` as policy grants.
 local function calls_of(promises: {Sandbox.Promise}): {Sandbox.Grant}
   local out: mut {Sandbox.Grant} = {}
   for _, promise in ipairs(promises) do
@@ -100,25 +85,21 @@ local function calls_of(promises: {Sandbox.Promise}): {Sandbox.Grant}
   return out
 end
 
---- The most descriptors a worker's policy lets it hold open, where the
---- runner's own hard limit is higher.
+--- The maximum number of open file descriptors a worker's policy allows when the runner's own hard limit is higher.
 local MOST_OPEN_FILES <const> = 1048576
 
---- The fields of the policy of a worker of `effective` that name no path:
---- what is the same wherever the tree is and whatever is declared beside it
---- ([`test_policy.worker`] adds the paths).
+--- Returns the path-independent policy fields for a worker of `effective`. These stay the same regardless of the tree
+--- location or other declarations; [`test_policy.worker`] adds the paths.
 local function shape(effective: test_inputs.Effective): Sandbox.Policy
   local loopback: mut {string} = {}
   for address in pairs(effective.network) do
     loopback[#loopback + 1] = address
   end
   table.sort(loopback)
-  -- A policy's descriptors default to 1024, soft and hard, where a default
-  -- sandbox's worker has the runner's limits: a test that holds more open
-  -- is given the runner's hard limit, as both, since the core sets the two
-  -- alike and a worker cannot raise its soft one past it. The limit is no
-  -- part of a key, as the runner's own, which a default worker inherits,
-  -- is none.
+  -- A policy defaults to 1024 open file descriptors (soft and hard), whereas a default sandbox worker inherits the
+  -- runner's limits. Give the worker the runner's hard limit for both soft and hard, because the core sets both alike
+  -- and a worker cannot raise its soft limit past its hard limit. This limit is not part of a key, because the
+  -- runner's own limit, which a default worker inherits, is not in the key either.
   local limits: Sandbox.Limits = {}
   local held, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
   if held ~= nil then limits.open_files = math.min(held.hard, MOST_OPEN_FILES) end
@@ -136,17 +117,16 @@ local function shape(effective: test_inputs.Effective): Sandbox.Policy
   return { isolate = { "file" }, grants = grants, limits = limits }
 end
 
---- The part of every worker's policy that is the same for all of them and
---- that a verdict's key holds: the isolation, the promises every worker
---- has, as text, whatever its module declares. A change to either is a
---- change to what every worker is held to, so it names the runtime the key holds ([`internal.build.test_key`]'s `runtime_of`); what
---- a module declares is in its key already, by `effective`.
+--- Returns the fixed part of every worker's policy as text for a verdict's key: the isolation mode and the base
+--- promises every worker gets regardless of what its module declares. Changing either changes what every worker is
+--- held to, so it is part of the runtime in the key ([`internal.build.test_key`]'s `runtime_of`). What a module
+--- declares is already in its key through `effective`.
 function test_policy.common(): string
   return "isolate file\npromises " .. table.concat(worker_promises(false, false), " ")
 end
 
---- The letters a read of the plan at host path `path` is granted: `rx` for
---- what the plan says is run (`runs`), what a device allows, else `r`.
+--- Returns the permission letters for a read of host path `path` mapped to `inside`: the device's letters if `inside`
+--- is a device, `rx` if `path` is in `runs`, or `r` otherwise.
 local function letters_of(path: string, inside: string, runs: {string:boolean}): string
   local device = devices[inside]
   if device ~= nil then return device end
@@ -154,10 +134,9 @@ local function letters_of(path: string, inside: string, runs: {string:boolean}):
   return "r"
 end
 
---- The policy a worker of `effective` is started under, from the paths of
---- `plan` ([`test_sandbox.plan`]). It has no `set_env`: the worker's
---- environment is whole only once what starts it is added
---- ([`worker.invocation`]).
+--- Returns the policy a worker for `effective` starts under, using the paths from `plan` ([`test_sandbox.plan`]). The
+--- policy has no `set_env`, because the worker's environment is complete only once [`worker.invocation`] adds what
+--- starts it.
 function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effective): Sandbox.Policy
   local policy = shape(effective)
   local at = plan.at
@@ -183,9 +162,8 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   if effective.noexec_ready == true and scratch ~= nil then
     grants[#grants + 1] = { path = "/noexec", from = scratch .. "/noexec", letters = "rwc" }
   end
-  -- A worker whose root shows no directory of the host has its scratch
-  -- directory in the sandbox's own /tmp, which `tmp` makes, granted
-  -- `rwxc` as the host's directory is: its test may run what it writes.
+  -- A worker whose root shows no host directory keeps its scratch directory in the sandbox's own /tmp (created by
+  -- `tmp`). Like a host scratch directory, /tmp is granted `rwxc` so the test can run what it writes.
   local setup = policy.setup
   if plan.own_scratch then
     setup = { tmp = true }
@@ -194,22 +172,22 @@ function test_policy.worker(plan: test_sandbox.Plan, effective: test_inputs.Effe
   return { ...policy, setup = setup, grants = grants }
 end
 
---- Why a worker started on `policy` would hold more paths than a start
---- takes, or "". It counts as [`cosmic.child`]'s `unmet` does, the merged
---- grants, tmp's directory where `isolate` is not "file", and the sandbox's
---- /proc as one more under "file", and adds the two grants a sealed start
---- makes, the core and the database. It does not count the binds of live
---- caps, which a start adds after. Returns why, "" for nothing; the policy's merge
---- trouble where it does not merge.
+--- Returns why a worker started under `policy` would hold more paths than a start takes, or "" if it does not. If
+--- `policy` fails to merge, returns the merge error.
+---
+--- Counts paths the same way [`cosmic.child`]'s `unmet` does: the merged grants, tmp's directory if `isolate` is not
+--- "file", the sandbox's /proc as one more under "file", and the two grants a sealed start adds (the core and the
+--- database). Does not count the binds of live caps, which a start adds afterward.
 function test_policy.held(policy: Sandbox.Policy): string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return tostring(why) end
   return test_policy.held_merged(merged)
 end
 
---- [`test_policy.held`] of a policy [`Sandbox.union`] has merged already: the runner merges a worker's policy once
---- for this and [`internal.build.test_hold`]'s `of_merged` both. `merged` is the policy of a worker as
---- [`Sandbox.union`] returned it: an unmerged one's profiles are not counted. Returns why, "" for nothing.
+--- Returns the same result as [`test_policy.held`] for a policy already merged by [`Sandbox.union`]: why a worker
+--- started under it would hold more paths than a start takes, or "" if it would not. The runner merges a worker's
+--- policy once for both this function and [`internal.build.test_hold`]'s `of_merged`. `merged` is a worker's policy
+--- as [`Sandbox.union`] returned it; an unmerged policy's profiles are not counted.
 function test_policy.held_merged(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local file = false

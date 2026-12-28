@@ -1,6 +1,5 @@
---- What internal/build/test_sandbox_tool_test.tl and internal/build/test_sandbox_run_tool_test.tl
---- share: a `cosmic test` run on a suite of their own, and a suite of one
---- module that grants a `host` path. Test support.
+--- Test support shared by internal/build/test_sandbox_tool_test.tl and internal/build/test_sandbox_run_tool_test.tl:
+--- running `cosmic test` on their own suite, and a one-module suite that grants a `host` path.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -8,7 +7,7 @@ local Fs = require("cosmic.fs")
 local Fake = require("cosmic.fake")
 local Test = require("cosmic.test")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
--- Required, so the fake's main is of each test's closure.
+-- Required so the fake's main is in each test's closure.
 local _ = require("internal.build.test_sandbox_fake")
 
 local record test_sandbox_fixture
@@ -41,19 +40,18 @@ function test_sandbox_fixture.run(root: string, output: string, env: {string:str
   return { text = ran.text, ok = ran.result.ok }
 end
 
---- Runs `cosmic test` on `root` with the sandbox off (`COSMIC_TEST_SANDBOX=0`) and the environment this program has
---- besides what `extra` sets, returning what it printed and its exit status. `root` is the suite's tree, which the
---- run starts in. `args` are the arguments after `test`, none by default.
+--- Runs `cosmic test` on `root` with the sandbox off (`COSMIC_TEST_SANDBOX=0`), returning what it printed and its
+--- exit status. It uses this program's environment with `extra` set. `root` is the suite's tree, which the run starts
+--- in. `args` are the arguments after `test`, defaulting to none.
 function test_sandbox_fixture.unsandboxed(root: string, extra: {string:string}, args?: {string}): test_sandbox_fixture.Unsandboxed
   local ran = nested_test_fixture.run(args or {}, { cwd = root, unset = { "COSMIC_CI_REQUIRE_SANDBOX" },
     set = extra, timeout_ns = Clock.seconds(60) })
   return { text = ran.text, code = ran.result.code }
 end
 
---- Writes `root`/suite/host_test.tl, whose one test grants the host path
---- `path` to read and fails with what it read of `product`/given.txt and
---- `product`/sibling.txt, `read|<given>|<sibling>|end`. `product` is the
---- host directory the test reads two files of.
+--- Writes `root`/suite/host_test.tl with one test that grants read access to the host path `path`. The test fails
+--- with what it read from `product`/given.txt and `product`/sibling.txt as `read|<given>|<sibling>|end`. `product` is
+--- the host directory the test reads those two files from.
 function test_sandbox_fixture.host_test(root: string, product: string, path: string)
   assert(Fs.write(root .. "/suite/host_test.tl", [[
 local Fs = require("cosmic.fs")
@@ -69,20 +67,18 @@ end
 ]]))
 end
 
---- Makes `root`, a tree for a suite, with a fake program built from
---- internal/build/test_sandbox_fake.tl at bin/probe for its tests to start, which
---- declare it -- not this program, which would take `tool` -- in the
---- tree, since a sandboxed worker has a /tmp of its own over this
---- test's. `tmp` is the test's directory, where the fake is built.
+--- Creates a suite tree at `root` with a fake program built from internal/build/test_sandbox_fake.tl at bin/probe for
+--- its tests to start. The tests declare bin/probe rather than this program, which would require `tool`. It lives in
+--- the tree because a sandboxed worker has its own /tmp over this test's. `tmp` is the test's directory, where the
+--- fake is built.
 function test_sandbox_fixture.suite_tree(tmp: string, root: string)
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(root .. "/bin"))
   assert(Fake.place(assert(Fake.build(tmp .. "/fake", "internal.build.test_sandbox_fake")), root .. "/bin/probe"))
 end
 
---- Makes `root` as [`suite_tree`] does, with `hidden`, a directory outside it,
---- and a suite of one test that declares a file of the tree and the fake
---- and fails with what it and a process it starts see, `seen|<cwd>|<tmp>|
+--- Creates `root` as [`suite_tree`] does, along with a directory `hidden` outside it and a one-test suite. The test
+--- declares a tree file and the fake, and fails with what it and a child process see: `seen|<cwd>|<tmp>|
 --- <data>|<secret>|<hidden exists>|<declared var>|<undeclared var>|<child>|<TMPDIR>|
 --- <HOME>|<XDG_DATA_HOME>|<XDG_CACHE_HOME>|<Fs.data_dir("x")>|end`. `tmp` is the
 --- test's directory.
@@ -121,10 +117,8 @@ end
 ]], hidden)))
 end
 
---- The descriptors [`Test.cosmic`] hands its child, as
---- [`process.spawn`] takes them: each a descriptor of this process, as
---- the relaunch's are, and none "capture", which only [`cosmic.child`]
---- reads.
+--- Returns the descriptors [`Test.cosmic`] passes to its child in the form [`process.spawn`] takes. Each is a
+--- descriptor of this process, as the relaunch's are, and not "capture", which only [`cosmic.child`] reads.
 function test_sandbox_fixture.spawn_fds(started: Test.Start): {integer:integer}
   local fds: mut {integer:integer} = {}
   for number, fd in pairs(started.options.fds or {}) do
