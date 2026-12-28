@@ -268,10 +268,6 @@ A fault in any of these breaks a promise above.
   [`internal/ci/cosmic-driver.pin`]. A digest shows that the bytes are
   the ones pinned, not that they are good.
 - **GitHub**: runs CI and signs the attestation of a release.
-- **Cloudflare**, if you use use.cosmic.as: it serves the page, and a
-  Worker there, `cosmic-sign-in`, passes the sign-in on to GitHub. The
-  sign-in token goes through it because github.com answers no request from a
-  web page. The Worker does not keep or log the token.
 
 ## how it is tested
 

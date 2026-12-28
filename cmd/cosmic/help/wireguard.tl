@@ -79,44 +79,19 @@
 --- The relay serves at most 64 clients at once. Additional clients get 503. Its lines on standard error report who
 --- connected, who disconnected, and why a client was refused. They never show the token. It uses the same exit codes
 --- as `proxy`, and also exits 5 if the authority refuses a certificate.
----
---- `cosmic wireguard <up|down|status>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]), whose
---- sites then go through the tunnel. A browser sends no UDP, so it needs a relay:
----
---- - `up <file> --relay wss://relay.example.com/` starts the tunnel from `<file>` and asks for the relay's token. The
----   config and token are stored with the desktop's keys, where no program can read them, so a later `up` needs no
----   arguments. The file still holds the private key, so remove it. When AllowedIPs covers every address, every site
----   goes through the tunnel, and no site uses another path while the tunnel is down. Traffic to the companies of
----   agents' models, what an agent's programs fetch, and `git` with a GitHub token still use the browser's own
----   connection.
---- - `down` ends the tunnel, and with `--forget` erases the config and the token.
---- - `status` prints the tunnel and its peers. It exits 1 when the tunnel is not up.
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "proxy into a WireGuard tunnel, or relay",
-  usage = "<down|proxy|relay|status|up> ...",
+  usage = "<proxy|relay> ...",
   examples = {
     { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
     { line = "relay --token-file relay.token 192.0.2.1:51820", about = "carry WireGuard over a WebSocket at 127.0.0.1:1081 to that endpoint" },
     { line = "relay --domain relay.example.com --agree-tos --token-file relay.token --origin https://app.example.com 192.0.2.1:51820", about = "serve wss://relay.example.com/ to that site's pages, with a certificate from Let's Encrypt" },
   },
   subcommands = {
-    up = {
-      about = "in the desktop: bring a tunnel up",
-      usage = "[--relay url] [file]",
-      spec = {
-        ["--relay"] = { value = "url", about = "the relay's address, wss://...; it is needed with a new config" },
-      },
-    },
-    down = {
-      about = "in the desktop: end the tunnel",
-      usage = "[--forget]",
-      spec = { ["--forget"] = { about = "erase the config and the token too" } },
-    },
-    status = { about = "in the desktop: show the tunnel and its peers", usage = "" },
     proxy = {
       about = "bring up a tunnel in this process, with no root, and serve an HTTP CONNECT and SOCKS5 proxy into it",
       usage = "[options] <file>",

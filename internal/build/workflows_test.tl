@@ -327,7 +327,6 @@ end
 --- the sites and buckets of Will's account there.
 local KEY_ENVIRONMENTS <const>: {string:string} = {
   [DIR .. "/train.yml train"] = "train",
-  [DIR .. "/desktop.yml deploy"] = "cloudflare",
   [DIR .. "/js.yml publish"] = "cloudflare",
 }
 
@@ -901,8 +900,8 @@ local function test_each_path_filter_names_what_exists()
           count = count + 1
           -- A `!` excludes what it names, which must exist all the same.
           local fixed = entry:gsub("^!", ""):gsub("/%*%*$", "")
-          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these three to it.
-          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/desktop.yml" and path ~= DIR .. "/js.yml" then
+          -- internal/build/ci_tree_test.tl, which reads the whole tree, holds those of these two to it.
+          if path ~= DIR .. "/macos.yml" and path ~= DIR .. "/js.yml" then
             assert(not fixed:find("*", 1, true), where .. ": " .. entry .. ": only a trailing /** is checked")
             assert(assert(Fs.status(fixed)).exists, entry .. " is in " .. where .. ", and does not exist")
           end
@@ -1945,27 +1944,6 @@ local function test_the_macos_check_is_the_macos_leg()
   end
 end
 
---- The check of desktop.yml is the one a train asks for, no other workflow has a job of that name, and main runs its tests for the
---- paths a pull request does. No job of it goes up but after the browser tests.
-local function test_the_desktops_check_holds_trains_and_the_deploy()
-  local workflow = assert(decoded_workflows()[DIR .. "/desktop.yml"])
-  assert(job_of(workflow.jobs, "desktop").name == "desktop" and
-      assert(Fs.read("internal/ci/train.tl")):find('pull.head.sha, "desktop", true)', 1, true) ~= nil,
-    "a train asks for another check than desktop.yml's")
-  for path, other in pairs(decoded_workflows()) do
-    for id, each in pairs(other.jobs) do
-      assert(path == DIR .. "/desktop.yml" or (id ~= "desktop" and each.name ~= "desktop"), path .. " has a job named desktop")
-    end
-  end
-  assert(assert(Fs.read(DIR .. "/train.yml")):find('"desktop"', 1, true) ~= nil, "desktop.yml's end starts no train")
-  local filters = filters_of(workflow["on"])
-  assert(table.concat(assert(assert(filters["push"]).paths), " ") == table.concat(assert(assert(filters["pull_request"]).paths), " "),
-    "main tests the desktop for other paths than a pull request")
-  local text = assert(Fs.read(DIR .. "/desktop.yml"))
-  assert(text:find('needs: ["desktop", "site"]', 1, true) ~= nil and text:find('needs: "lay"', 1, true) ~= nil,
-    "the desktop goes up with no wait for its tests")
-end
-
 --- The check of js.yml is one that a train asks for, and nothing goes up but after it.
 local function test_the_check_of_the_javascript_modules_holds_trains_and_the_publish()
   assert(job_of(assert(decoded_workflows()[DIR .. "/js.yml"]).jobs, "js").name == "js" and
@@ -2958,8 +2936,8 @@ local function test_a_secret_is_found_however_it_is_written()
   assert(not names_a_secret("${{ github.token }}"))
 end
 
---- Only train.yml's `train` job reads the App's key, and desktop.yml's
---- `deploy` and js.yml's `publish` read only Cloudflare's token. The one token the train
+--- Only train.yml's `train` job reads the App's key, and js.yml's
+--- `publish` reads only Cloudflare's token. The one token the train
 --- mints writes this repository's contents and nothing else, and goes to
 --- the step that lands. Main moves to any commit whose `ci` check passed,
 --- and the App's push to a train/ branch starts the run that reports it:
@@ -2982,10 +2960,10 @@ local function test_only_the_train_holds_the_apps_key()
     end
   end
   table.sort(held)
-  assert(table.concat(held, ", ") == DIR .. "/desktop.yml deploy, " .. DIR .. "/js.yml publish, " .. DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
+  assert(table.concat(held, ", ") == DIR .. "/js.yml publish, " .. DIR .. "/train.yml train", "jobs that read a secret or mint an App token: " ..
       table.concat(held, ", "))
   local TOKEN <const> = "%${{ secrets%.CLOUDFLARE_API_TOKEN }}"
-  for _, one in ipairs({ { "/desktop.yml", "deploy", "put it at Cloudflare" }, { "/js.yml", "publish", "put them at Cloudflare" } }) do
+  for _, one in ipairs({ { "/js.yml", "publish", "put them at Cloudflare" } }) do
     local job = job_of(assert(decoded_workflows()[DIR .. one[1]!]).jobs, one[2]!)
     local rest, times = assert(Json.encode_any(job)):gsub(TOKEN, "")
     assert(times == 1 and not names_a_secret(rest), one[1]! .. "'s " .. one[2]! .. " reads more than Cloudflare's token, once")

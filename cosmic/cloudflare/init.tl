@@ -1,5 +1,5 @@
 --- An application on Cloudflare: its Workers, and the D1 databases and KV namespaces they use. A project defines it
---- in a program such as [`cmd/deploy/main.tl`], and [`Cloudflare.main`] syncs Cloudflare to match.
+--- in a program such as `cmd/deploy/main.tl`, and [`Cloudflare.main`] syncs Cloudflare to match.
 ---
 ---     local Cloudflare = require("cosmic.cloudflare")
 ---

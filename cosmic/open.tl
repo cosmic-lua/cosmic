@@ -1,4 +1,4 @@
---- Custom open rules for the desktop served by `cosmic desktop`. The desktop's `open.tl` file is a program that
+--- Custom open rules for the desktop of use.cosmic.as. The desktop's `open.tl` file is a program that
 --- defines rules. These rules run before the desktop's built-in handling for a file, a site, or an app. They apply to
 --- a Cmd-click or Ctrl-click, a tap on a phone, and `open`.
 ---
