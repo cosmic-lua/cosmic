@@ -15,7 +15,11 @@
 ---
 --- Writers do not wait for each other. A change says the [`Text.Buffer.version`] that its writer saw, and is moved over
 --- what others changed since. Where two change the same words, those of both stay. An undo takes back what its own writer
---- did, and leaves what others wrote since, also in the middle of it.
+--- did, and leaves what others wrote since, also in the middle of it. For one undo of all changes, whoever made them, give
+--- all writers one name.
+---
+--- Text that somebody takes away and puts back by hand is new text. Marks and undo steps that were about it do not come back.
+--- An undo puts back the steps of the others with the text, if nothing else changed since.
 
 local Clock = require("cosmic.clock")
 local Diff = require("cosmic.diff")
@@ -23,7 +27,7 @@ local Failure = require("cosmic.failure")
 local Shape = require("cosmic.shape")
 
 local record Text
-  --- A part of a [`Text.Buffer`] that moves along with the text. Text put in at either end stays outside. A mark covers all that takes the place of a part of it.
+  --- A part of a [`Text.Buffer`] that moves along with the text. Text put in at either end stays outside. Where a change replaces a part of its text, the mark covers what stands there now.
   --- When its text goes, it is empty at that place, also after an undo brings the text back.
   record Mark
     --- Its first byte.
@@ -32,8 +36,8 @@ local record Text
     mut stop: integer
   end
 
-  --- One place that a [`Text.Change`] changed. Made in order, each takes `was` away at the byte `start` and puts `now` there: `start` is a byte of the new text, and also of the
-  --- old text with the parts before this one made.
+  --- One place that a [`Text.Change`] changed. To make the change on the old text, go through the parts in order: at the byte `start`, `now` takes the place of `was`. Each `start`
+  --- is right at that moment, and also in the new text.
   record Part
     --- Where `now` begins.
     start: integer
@@ -57,7 +61,9 @@ local record Text
   record Options
     --- Who makes it, so that [`Text.Buffer.undo`] can take it back for them. A change by nobody, such as the output of a program, is not taken back.
     by?: string
-    --- The version of the text that the writer saw. The change means places of that text. The text as it is unless given.
+    --- The version of the text that the writer saw, the text as it is unless given. The change means that text with what `by` changed since, so an editor need not wait for the answer to one
+    --- change before it sends the next. For that, each editor that is open has its own name. Text goes before what others put at the same place meanwhile, as a person at the end of
+    --- the text goes on with their line. The last 1,000 changes are known, fewer where they are large: a change from before them is refused.
     version?: integer
     --- Whether a person typed it. What a writer types at one place without a pause of a second, up to the end of a line, is one step of undo.
     typed?: boolean
@@ -81,7 +87,7 @@ local record Text
     redo: {{Piece}}
   end
 
-  --- A text and its undo as plain data, which JSON can hold ([`Text.Buffer.save`]).
+  --- A text and its undo as plain data ([`Text.Buffer.save`]).
   record Saved
     --- The text.
     body: string
@@ -95,11 +101,11 @@ local record Text
     body: function(self: Buffer): string
     --- Counts the changes, from 0. A writer that changes the text later names the version that it saw.
     version: function(self: Buffer): integer
-    --- Puts `now` in the place of the bytes `start` to `stop`: `stop` is `start - 1` to put text in before `start`, and `#text:body()` is the last byte. Returns the change. Nil and why where the text has no such part, or `opts.version` is too old.
+    --- Puts `now` in the place of the bytes `start` to `stop`: `stop` is `start - 1` to put text in before `start`, and `#text:body()` is the last byte. Returns the change. A part that ends in the middle of a letter cuts it. Nil and why where the text has no such part, or `opts.version` is too old.
     ---
     ---     text:replace(#text:body() + 1, #text:body(), "one more line\n")!
     replace: function(self: Buffer, start: integer, stop: integer, now: string, opts?: Options): (Change) | (nil, Failure)
-    --- Makes the text `body`, by changing only what differs: a line that stays keeps its marks. With `opts.version` it is that version, changed by its writer to `body`, and what others changed
+    --- Makes the text `body`, by changing only the words that differ: what stays keeps its marks. With `opts.version` it is that version, changed by its writer to `body`, and what others changed
     --- since stays. That is how an editor that has only its whole text gives it back. Returns the change. Nil and why where `opts.version` is too old.
     set: function(self: Buffer, body: string, opts?: Options): (Change) | (nil, Failure)
     --- Takes the last step of the writer `by` back. What others wrote since stays. Nil where nothing is left to take back.
@@ -120,7 +126,7 @@ local record Text
     utf16_of: function(self: Buffer, at: integer): integer
     --- The byte that has `units` UTF-16 units before it, [`utf16_of`] the other way. It is the first byte of a letter, also where `units` is in the middle of one.
     utf16_start: function(self: Buffer, units: integer): integer
-    --- The text and what each writer can take back, as plain data for [`Text.restore`]. Marks and versions are not in it.
+    --- The text and what each writer can take back, as plain data for [`Text.restore`]. Marks and versions are not in it. JSON holds it if the text and all that was taken away are UTF-8.
     save: function(self: Buffer): Saved
   end
 end
@@ -133,21 +139,34 @@ local type Piece = Text.Piece
 
 --- The most changes that one writer can take back, and the most that a writer may be behind.
 local UNDO_MOST <const>, LOG_MOST <const> = 200, 1000
---- The most bytes of text that the changes of one writer hold, and that the log holds. The last change stays whatever its size.
+--- The most bytes, taken away and put in, of the steps in one list of a writer. The log may hold as many, and four times the text. The last change stays whatever its size.
 local BYTES_MOST <const> = 256 << 10
 --- A pause of a person, after which what is typed is another change.
 local PAUSE <const> = Clock.seconds(1)
+--- The most bytes, old and new, in which changed words are looked for.
+local WORDS_MOST <const> = 16 << 10
 --- The index knows the lines and units before each piece of this many bytes.
 local PIECE <const> = 4096
 
 --- What changes a text. The pieces are in order, all in bytes of the text before it, and at least one byte that stays is between two of them.
 local type Operation = {Piece}
 
+--- The steps of all other writers at one state of the text. Text that is taken away takes with it what a step says about that text, so an undo that brings the text back takes the
+--- steps from here.
+local record Before
+  --- The states before and after the change ([`State.state`]).
+  from: integer
+  mut to: integer
+  operations: {Step: Operation}
+end
+
 --- What takes one step back, or makes it again. The last of a list fits the text as it is, and each other one the text that the one after it leaves.
 local record Step
   mut operation: Operation
   --- When a person typed the last of it, or nil where the next change does not join it.
   mut typed?: integer
+  --- The state before it, nil where that is not known.
+  mut before?: Before
 end
 
 --- What one writer can take back, and what they took back.
@@ -163,6 +182,21 @@ local record Logged
   bytes: integer
 end
 
+--- A change of somebody else that a writer has not seen, as it is to be made to the text that the writer has.
+local record Unseen
+  version: integer
+  mut operation: Operation
+end
+
+--- The text that a writer who names versions has: that of the version, with what they changed since.
+local record View
+  mut version: integer
+  mut body: string
+  --- What makes the text as it is of `body`, up to the version `upto`.
+  mut unseen: mut {Unseen}
+  mut upto: integer
+end
+
 --- Puts a piece at the end of `out`, into the last one where they touch.
 local function add(out: mut {Piece}, from: integer, past: integer, now: string)
   if from == past and now == "" then return end
@@ -174,13 +208,30 @@ local function add(out: mut {Piece}, from: integer, past: integer, now: string)
   out[#out + 1] = { from = from, past = past, now = now }
 end
 
---- `x` as it is to be made after `c`, where both mean the same text. What `c` took away is not taken away again, and what each puts in stays. Where both put text in
---- before the same byte, that of `x` comes first if `first` is set, but text in the place of other text stays behind text that was put before that. So `c` then `over(x, c, true)` gives the text of `x` then `over(c, x, false)`.
+--- How many bytes `operation` adds.
+local function grown(operation: Operation): integer
+  local bytes = 0
+  for _, piece in ipairs(operation) do
+    bytes = bytes + #piece.now - (piece.past - piece.from)
+  end
+  return bytes
+end
+
+--- `x` as it is to be made after `c`, where both mean the same text: `c` and then `over(x, c, true)` give the text of `x` and then `over(c, x, false)`.
+--- What `c` took away is not taken away again, and what each puts in stays. Before the same byte, the text of `x` goes first if `first` is set. But text in the
+--- place of other text goes behind text that was put before that.
 local function over(x: Operation, c: Operation, first: boolean): Operation
   -- All of `x` before `c` is the common case: a program that writes at the end.
   local last, other_first = x[#x], c[1]
   if last == nil or other_first == nil or last.past < other_first.from then return x end
   local out: mut {Piece} = {}
+  if assert(x[1]).from > assert(c[#c]).past then
+    local shift = grown(c)
+    for _, piece in ipairs(x) do
+      out[#out + 1] = { from = piece.from + shift, past = piece.past + shift, now = piece.now }
+    end
+    return out
+  end
   -- `c[i]` is the first piece that is not wholly before the place at hand, and `shift` is what those before it add.
   local i, shift = 1, 0
   local function pass(piece: Piece)
@@ -287,13 +338,73 @@ local function line_starts(text: string): {integer}
   return out
 end
 
---- The operation that makes `now` of `was`: one piece, or one for each run of changed lines where several lines changed, so that what stays between them stays.
+--- The first byte of each word and of each other byte of `text`, and at the end the byte after the text; and these as lines, a line end as an empty one.
+local function word_starts(text: string): ({integer}, string)
+  local out: mut {integer} = {}
+  local lines: mut {string} = {}
+  local at = 1
+  while at <= #text do
+    local _, stop = text:find("^[%w_\128-\255]+", at)
+    local past = (stop or at) + 1
+    local word = text:sub(at, past - 1)
+    out[#out + 1] = at
+    lines[#lines + 1] = if word == "\n" then "" else word end
+    at = past
+  end
+  out[#out + 1] = #text + 1
+  return out, table.concat(lines, "\n") .. "\n"
+end
+
+--- A run that differs: the bytes `from` to before `past` of the old text, and what is there in the new one.
+local type Runs = {Piece}
+
+--- What `hunks` change of `old` to make `new`, where `olds` and `news` are the first bytes of what the hunks count.
+local function runs_of(hunks: {Diff.Hunk}, new: string, olds: {integer}, news: {integer}): Runs
+  local out: mut {Piece} = {}
+  for _, hunk in ipairs(hunks) do
+    -- A run of none is said by the one before it.
+    local from = if hunk.old_count == 0 then hunk.old_start + 1 else hunk.old_start end
+    local new_from = if hunk.new_count == 0 then hunk.new_start + 1 else hunk.new_start end
+    out[#out + 1] = {
+      from = assert(olds[from]), past = assert(olds[from + hunk.old_count]),
+      now = new:sub(assert(news[new_from]), assert(news[new_from + hunk.new_count]) - 1),
+    }
+  end
+  return out
+end
+
+--- Adds what makes `new` of `old`, which begins after the byte `before`: the words that differ, or one piece where most of them do.
+local function add_words(out: mut {Piece}, before: integer, old: string, new: string)
+  local head, tail = shared(old, new)
+  old, new = old:sub(head + 1, #old - tail), new:sub(head + 1, #new - tail)
+  before = before + head
+  local whole: Runs = { { from = 1, past = #old + 1, now = new } }
+  local runs = whole
+  if old ~= "" and new ~= "" and #old + #new <= WORDS_MOST then
+    local olds, old_lines = word_starts(old)
+    local news, new_lines = word_starts(new)
+    runs = runs_of(Diff.lines(old_lines, new_lines, { context = 0 }), new, olds, news)
+    local gone = 0
+    for _, run in ipairs(runs) do
+      gone = gone + run.past - run.from
+    end
+    -- Words such as "the" stand in any two texts, and say nothing alone.
+    if (#old - gone) * 2 < math.max(#old, #new) then runs = whole end
+  end
+  for _, run in ipairs(runs) do
+    local was = old:sub(run.from, run.past - 1)
+    local same, rest = shared(was, run.now)
+    add(out, before + run.from + same, before + run.past - rest, run.now:sub(same + 1, #run.now - rest))
+  end
+end
+
+--- The operation that makes `now` of `was`: a piece for each run of words that differs, so that what stays between them stays.
 local function between(was: string, now: string): Operation
   local out: mut {Piece} = {}
   local head, tail = shared(was, now)
   local old, new = was:sub(head + 1, #was - tail), now:sub(head + 1, #now - tail)
   if old:find("\n", 1, true) == nil or new:find("\n", 1, true) == nil then
-    add(out, head + 1, head + 1 + #old, new)
+    add_words(out, head, old, new)
     return out
   end
   -- Whole lines, from the one where the texts part to the one where they meet.
@@ -301,18 +412,8 @@ local function between(was: string, now: string): Operation
   while first > 0 and was:byte(first) ~= 10 do first = first - 1 end
   local last = was:find("\n", #was - tail + 1, true) or #was
   old, new = was:sub(first + 1, last), now:sub(first + 1, last + #now - #was)
-  local olds, news = line_starts(old), line_starts(new)
-  -- The bytes from `start` to before `past` of some lines. A run of no lines is said by the line before it.
-  local function bytes(starts: {integer}, line: integer, count: integer): (integer, integer)
-    if count == 0 then line = line + 1 end
-    return assert(starts[line]), assert(starts[line + count])
-  end
-  for _, hunk in ipairs(Diff.lines(old, new, { context = 0 })) do
-    local from, past = bytes(olds, hunk.old_start, hunk.old_count)
-    local new_from, new_past = bytes(news, hunk.new_start, hunk.new_count)
-    local gone, come = old:sub(from, past - 1), new:sub(new_from, new_past - 1)
-    local same, rest = shared(gone, come)
-    add(out, first + from + same, first + past - rest, come:sub(same + 1, #come - rest))
+  for _, run in ipairs(runs_of(Diff.lines(old, new, { context = 0 }), new, line_starts(old), line_starts(new))) do
+    add_words(out, first + run.from - 1, old:sub(run.from, run.past - 1), run.now)
   end
   return out
 end
@@ -342,10 +443,11 @@ local function carry(stack: {Step}, operation: Operation)
   end
 end
 
+--- How many bytes `operation` takes away and puts in.
 local function bytes_of(operation: Operation): integer
   local bytes = 0
   for _, piece in ipairs(operation) do
-    bytes = bytes + #piece.now
+    bytes = bytes + #piece.now + piece.past - piece.from
   end
   return bytes
 end
@@ -396,6 +498,14 @@ local function last_fit(counted: {integer}, fits: function(n: integer): boolean)
   return low
 end
 
+--- Whether a step in `stack` still changes something. One does not where others took away all that it was about.
+local function has_some(stack?: {Step}): boolean
+  for _, step in ipairs(stack or {}) do
+    if #step.operation > 0 then return true end
+  end
+  return false
+end
+
 --- What [`Text.new`] returns.
 local class State is Text.Buffer
   --- The text.
@@ -407,8 +517,11 @@ local class State is Text.Buffer
   --- The last changes, the newest at the end, and the bytes in them.
   log: mut {Logged}
   mut logged: integer
-  --- The steps of each writer.
+  --- The steps of each writer, and what each one who names versions has.
   histories: mut {string: History}
+  views: mut {string: View}
+  --- Names the text with the steps that fit it: the version that made it, also when an undo comes back to it.
+  mut state: integer
   --- How many line ends and units are before each piece of the text, as far as somebody asked.
   lines: mut {integer}
   units: mut {integer}
@@ -437,22 +550,82 @@ local class State is Text.Buffer
         carry(history.redo, operation)
       end
     end
-    local bytes = bytes_of(operation) + bytes_of(inverse)
+    self.state = self.count
+    local bytes = bytes_of(operation)
     self.log[#self.log + 1] = { operation = operation, inverse = inverse, bytes = bytes }
     self.logged = self.logged + bytes
-    while #self.log > 1 and (#self.log > LOG_MOST or self.logged > BYTES_MOST) do
+    while #self.log > 1 and (#self.log > LOG_MOST or self.logged > BYTES_MOST + 4 * #body) do
       self.logged = self.logged - assert(table.remove(self.log, 1)).bytes
     end
     return { version = self.count, by = by, parts = parts }, inverse
   end
 
-  --- Makes `operation`, which means the text at the version `opts` names.
-  function change(self, operation: Operation, opts?: Options): Change
-    local by, version = if opts ~= nil then opts.by else nil end, if opts ~= nil then opts.version else nil end
-    if version ~= nil then
-      for i = #self.log - (self.count - version) + 1, #self.log do
-        operation = over(operation, assert(self.log[i]).operation, true)
+  --- The state before `operation`, which `by` makes. Only one that takes text away changes what the steps of the others say.
+  function state_before(self, operation: Operation, by: string): Before
+    local takes = false
+    for _, piece in ipairs(operation) do
+      takes = takes or piece.past > piece.from
+    end
+    local operations: mut {Step: Operation} = {}
+    for name, history in pairs(self.histories) do
+      if takes and name ~= by then
+        for _, step in ipairs(history.undo) do
+          operations[step] = step.operation
+        end
+        for _, step in ipairs(history.redo) do
+          operations[step] = step.operation
+        end
       end
+    end
+    return { from = self.state, to = self.count + 1, operations = operations }
+  end
+
+  --- What the writer `by` has, who names `version`. Nil and why where the log does not reach that.
+  function view(self, version: integer, by?: string): (View) | (nil, Failure)
+    local oldest = self.count - #self.log
+    if version > self.count then
+      return nil, Failure.new(("text: version %d is not there yet: the text is at %d"):format(version, self.count))
+    end
+    if version < oldest then
+      return nil, Failure.new(("text: version %d is too old: the changes since %d are known. Read the text again and make the change there"):format(version, oldest))
+    end
+    local view = if by ~= nil then self.views[by] else nil end
+    if view == nil or view.version > version or view.upto < oldest then
+      local body = self.whole
+      for i = #self.log, version - oldest + 1, -1 do
+        body = made(body, assert(self.log[i]).inverse)
+      end
+      view = { version = version, body = body, unseen = {}, upto = version }
+    end
+    for i = view.upto - oldest + 1, #self.log do
+      view.unseen[#view.unseen + 1] = { version = oldest + i, operation = assert(self.log[i]).operation }
+    end
+    local rest: mut {Unseen} = {}
+    for _, change in ipairs(view.unseen) do
+      if change.version <= version then
+        view.body = made(view.body, change.operation)
+      else
+        rest[#rest + 1] = change
+      end
+    end
+    view.version, view.unseen, view.upto = version, rest, self.count
+    if by ~= nil then self.views[by] = view end
+    return view
+  end
+
+  --- Makes `operation`, which means the text of `view`, or the text as it is.
+  function change(self, operation: Operation, opts?: Options, view?: View): Change
+    local by = if opts ~= nil then opts.by else nil end
+    if view ~= nil then
+      view.body = made(view.body, operation)
+      for _, change in ipairs(view.unseen) do
+        local its = change.operation
+        change.operation = over(its, operation, false)
+        operation = over(operation, its, true)
+      end
+      if #operation > 0 then view.upto = self.count + 1 end
+    elseif by ~= nil then
+      self.views[by] = nil
     end
     if #operation == 0 then return { version = self.count, by = by, parts = {} } end
     if by == nil then
@@ -468,6 +641,7 @@ local class State is Text.Buffer
     local last = history.undo[#history.undo]
     local joins = time ~= nil and last ~= nil and last.typed ~= nil and time - last.typed! < PAUSE
     if joins and last ~= nil then operation = beside(self.whole, operation, last) end
+    local state, before = self.state, self:state_before(operation, by)
     local change, inverse = self:make(operation, by)
     local new, old = inverse[1], if joins and last ~= nil and #last.operation == 1 then last.operation[1] else nil end
     local typed = if #operation == 1 and assert(operation[1]).now:sub(-1) ~= "\n" then time else nil end
@@ -478,62 +652,41 @@ local class State is Text.Buffer
       local left, right = new.now:sub(1, math.max(old.from - new.from, 0)), new.now:sub(math.max(old.past - new.from, 0) + 1)
       local both: mut {Piece} = {}
       add(both, math.min(old.from, new.from), math.max(old.past, past) + (new.past - new.from) - #new.now, left .. old.now .. right)
-      -- Nothing is left to take back where a person took away again what they typed.
-      if #both == 0 then table.remove(history.undo) end
       last.operation = both
       last.typed = typed
+      -- The steps of the others before both changes are those before the first one, if nothing came between.
+      local first = last.before
+      if first == nil or first.to ~= state then last.before = nil else first.to = self.state end
     else
-      history.undo[#history.undo + 1] = { operation = inverse, typed = typed }
+      history.undo[#history.undo + 1] = { operation = inverse, typed = typed, before = before }
     end
     trim(history.undo)
     return change
   end
 
-  --- Why no change can mean the text at `version`, or nil.
-  function behind(self, version?: integer): Failure?
-    if version == nil or (version <= self.count and version >= self.count - #self.log) then
-      return nil
-    end
-    if version > self.count then
-      return Failure.new(("text: version %d is not there yet: the text is at %d"):format(version, self.count))
-    end
-    return Failure.new(("text: version %d is too old: the changes since %d are known. Read the text again and make the change there"):format(version, self.count - #self.log))
-  end
-
-  --- The text at `version`, which the log reaches.
-  function body_at(self, version: integer): string
-    local body = self.whole
-    for i = #self.log, #self.log - (self.count - version) + 1, -1 do
-      body = made(body, assert(self.log[i]).inverse)
-    end
-    return body
-  end
-
   function replace(self, start: integer, stop: integer, now: string, opts?: Options): (Change) | (nil, Failure)
-    local version = if opts ~= nil then opts.version else nil end
-    local why = self:behind(version)
-    if why ~= nil then return nil, why end
-    local size = #self.whole
-    if version ~= nil then
-      for i = #self.log - (self.count - version) + 1, #self.log do
-        local logged = assert(self.log[i])
-        size = size + bytes_of(logged.inverse) - bytes_of(logged.operation)
-      end
+    local view: View? = nil
+    if opts ~= nil and opts.version ~= nil then
+      local its, why = self:view(opts.version!, opts.by)
+      if its == nil then return nil, why end
+      view = its
     end
-    if start < 1 or stop < start - 1 or stop > size then
-      return nil, Failure.new(("text: no bytes %d to %d in a text of %d"):format(start, stop, size))
+    local body = if view ~= nil then view.body else self.whole end
+    if start < 1 or stop < start - 1 or stop > #body then
+      return nil, Failure.new(("text: no bytes %d to %d in a text of %d"):format(start, stop, #body))
     end
     local operation: mut {Piece} = {}
-    local same = (version == nil or version == self.count) and self.whole:sub(start, stop) == now
-    if not same then add(operation, start, stop + 1, now) end
-    return self:change(operation, opts)
+    if body:sub(start, stop) ~= now then add(operation, start, stop + 1, now) end
+    return self:change(operation, opts, view)
   end
 
   function set(self, body: string, opts?: Options): (Change) | (nil, Failure)
-    local version = if opts ~= nil then opts.version else nil end
-    local why = self:behind(version)
-    if why ~= nil then return nil, why end
-    return self:change(between(if version ~= nil then self:body_at(version) else self.whole end, body), opts)
+    if opts == nil or opts.version == nil then
+      return self:change(between(self.whole, body), opts)
+    end
+    local view, why = self:view(opts.version!, opts.by)
+    if view == nil then return nil, why end
+    return self:change(between(view.body, body), opts, view)
   end
 
   --- Makes the last step of one list of a writer, and puts what takes it back on the other.
@@ -547,8 +700,18 @@ local class State is Text.Buffer
       if step == nil then return nil end
       -- A step is empty where others took away all that it was about.
       if #step.operation > 0 then
+        local state, before = self.state, self:state_before(step.operation, by)
         local change, inverse = self:make(step.operation, by)
-        to[#to + 1] = { operation = inverse }
+        local old = step.before
+        if old ~= nil and old.to == state then
+          for its, operation in pairs(old.operations) do
+            its.operation = operation
+          end
+          self.state = old.from
+          before.to = old.from
+        end
+        to[#to + 1] = { operation = inverse, before = before }
+        trim(to)
         local last = history.undo[#history.undo]
         if last ~= nil then last.typed = nil end
         return change
@@ -566,20 +729,12 @@ local class State is Text.Buffer
 
   function can_undo(self, by: string): boolean
     local history = self.histories[by]
-    if history == nil then return false end
-    for _, step in ipairs(history.undo) do
-      if #step.operation > 0 then return true end
-    end
-    return false
+    return history ~= nil and has_some(history.undo)
   end
 
   function can_redo(self, by: string): boolean
     local history = self.histories[by]
-    if history == nil then return false end
-    for _, step in ipairs(history.redo) do
-      if #step.operation > 0 then return true end
-    end
-    return false
+    return history ~= nil and has_some(history.redo)
   end
 
   function mark(self, start: integer, stop: integer): Mark
@@ -668,7 +823,7 @@ end
 local function holding(body: string, histories: mut {string: History}): Text.Buffer
   local marks: mut {Mark: boolean} = setmetatable({}, { __mode = "k" })
   local text: State = {
-    whole = body, count = 0, marks = marks, log = {}, logged = 0, histories = histories, lines = { 0 }, units = { 0 },
+    whole = body, count = 0, marks = marks, log = {}, logged = 0, histories = histories, views = {}, state = 0, lines = { 0 }, units = { 0 },
   }
   return text
 end
@@ -681,18 +836,18 @@ local SAVED <const> = Shape.record_of("Text.Saved")
 --- The steps of a list that was kept, or nil where they do not fit a text of `size` bytes.
 local function steps_of(kept: {Operation}, size: integer): (mut {Step})?
   local out: mut {Step} = {}
-  for i = #kept, 1, -1 do
+  for i = #kept, math.max(#kept - UNDO_MOST + 1, 1), -1 do
     local operation: mut {Piece} = {}
-    local at, grown = 0, 0
+    local at = 0
     for _, piece in ipairs(assert(kept[i])) do
       if piece.from <= at or piece.past < piece.from or piece.past > size + 1 then return nil end
       add(operation, piece.from, piece.past, piece.now)
       at = piece.past
-      grown = grown + #piece.now - (piece.past - piece.from)
     end
-    size = size + grown
+    size = size + grown(operation)
     table.insert(out, 1, { operation = operation })
   end
+  trim(out)
   return out
 end
 

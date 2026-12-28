@@ -46,11 +46,16 @@ local function act(text: Text.Buffer, how: integer, one: integer, two: integer, 
   local writer = Array.at(WRITERS, how % 2 + 1)
   if how < 4 then
     local start = one % (size + 1) + 1
-    return text:replace(start, math.min(start + two - 1, size), now, { by = writer, version = version, typed = two < 2 })!
+    local stop = math.min(start + two - 1, size)
+    -- A writer without a name has just the text of the version.
+    if version < text:version() then
+      return text:replace(start, stop, now, { version = version })!
+    end
+    return text:replace(start, stop, now, { by = writer, typed = two < 2 })!
   elseif how < 6 then
     return text:replace(1, 0, now)!
   elseif how < 8 then
-    return text:set(now, { by = writer })!
+    return text:set(now, { by = writer, version = if two < 3 then version else nil end })!
   end
   return if how < 10 then text:undo(writer) else text:redo(writer) end
 end
@@ -84,7 +89,7 @@ local function fuzz_changes_hold_together(): Fuzz.Target
           if copy:body() ~= text:body() then
             return false, "a saved text does not go on as the first"
           end
-        elseif how >= 6 and text:body() ~= Array.at(fields, i + 3) then
+        elseif how >= 6 and two >= 3 and text:body() ~= Array.at(fields, i + 3) then
           return false, "set does not make the text"
         end
         if mark.start < 1 or mark.stop < mark.start - 1 or mark.stop > #text:body() then
@@ -129,6 +134,49 @@ local function fuzz_an_undo_leaves_only_the_work_of_the_other(): Fuzz.Target
       end
       text:redo("agent")
       if text:body() ~= both then return false, "the change made again is another one" end
+      text:undo("agent")
+      text:undo("will")
+      if text:body() ~= base then return false, "the person cannot take their work back" end
+      return true, ""
+    end,
+  })
+end
+
+--- A text, and what an editor makes of it in steps while an agent changes the same text.
+local function fuzz_an_editor_that_does_not_wait_loses_nothing(): Fuzz.Target
+  return Fuzz.target({
+    name = "text editor that does not wait",
+    gen = function(src: Fuzz.Source): string
+      local out: mut {string} = { gen_text(src, 8) }
+      while Fuzz.more(src, #out, 12) do
+        out[#out + 1] = tostring(src:int(0, 3)) .. gen_text(src, 8)
+      end
+      return Fuzz.pack(out)
+    end,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local base = Array.at(fields, 1)
+      -- The other text gets what the editor does alone. The agent takes back each thing it does, so both end as the same text.
+      local text, alone = Text.new(base), Text.new(base)
+      local version = 0
+      for i = 2, #fields do
+        local how, body = Array.at(fields, i):sub(1, 1), Array.at(fields, i):sub(2)
+        if how == "0" then
+          -- Now and then it hears what there is.
+          version = text:version()
+          if text:body() ~= alone:body() then return false, "the texts differ" end
+        elseif how == "1" then
+          text:replace(1, 0, body, { by = "agent" })!
+          text:undo("agent")
+        end
+        text:set(body, { by = "will", version = version })!
+        alone:set(body, { by = "will" })!
+        if text:body() ~= alone:body() then return false, "the texts differ" end
+      end
+      while alone:undo("will") ~= nil do text:undo("will") end
+      if text:body() ~= base or alone:body() ~= base then
+        return false, "the undo does not give the first text"
+      end
       return true, ""
     end,
   })

@@ -65,9 +65,40 @@ local function test_the_parts_of_a_change_make_it_in_order()
 end
 
 local function test_set_cuts_no_letter()
-  local text = Text.new("é")
-  local change = text:set("è")!
-  assert(assert(change.parts[1]).now == "è")
+  -- The first two share their first byte, and the others their last one.
+  for _, pair in ipairs({ { "é", "è" }, { "é", "©" } }) do
+    local text = Text.new(pair[1]!)
+    local change = text:set(pair[2]!)!
+    assert(assert(change.parts[1]).now == pair[2])
+  end
+end
+
+local function test_set_changes_only_the_words_that_differ()
+  local base = "alpha beta gamma delta\n"
+  local text = Text.new(base)
+  local beta = text:mark(7, 10)
+  text:set("alpha beta GAMMA delta\n", { by = "agent" })!
+  text:set("ALPHA beta gamma DELTA\n", { by = "will", version = 0 })!
+  assert(text:body() == "ALPHA beta GAMMA DELTA\n" and under(text, beta) == "beta")
+  -- Lines that share only a small word have nothing in common.
+  local other = Text.new("take the first road\n")
+  assert(#other:set("bring the second one now\n")!.parts == 1)
+end
+
+local function test_an_editor_does_not_wait_for_answers()
+  local text = Text.new("")
+  text:set("a", { by = "will", version = 0 })!
+  text:replace(1, 0, "agent ", { by = "agent" })!
+  local seen = text:set("ab", { by = "will", version = 0 })!.version
+  assert(text:body() == "agent ab", text:body())
+  text:replace(1, 0, "the ", { by = "agent" })!
+  -- The places are those of the text that the editor has.
+  text:replace(3, 2, "c", { by = "will", version = 0 })!
+  text:replace(#text:body() + 1, #text:body(), "!", { by = "agent" })!
+  text:set("agent abcd", { by = "will", version = seen })!
+  assert(text:body() == "the agent abcd!", text:body())
+  local change, why = text:replace(12, 12, "", { by = "will", version = seen })
+  assert(change == nil and tostring(why):find("in a text of 10", 1, true) ~= nil)
 end
 
 local function test_a_writer_that_is_behind_keeps_what_others_did()
@@ -94,6 +125,59 @@ local function test_a_version_out_of_reach_is_refused()
   local old, too_old = text:set("y", { version = 0 })
   assert(old == nil and tostring(too_old):find("since 1 are known", 1, true) ~= nil, too_old)
   text:set("y", { version = 1 })!
+end
+
+local function test_the_log_holds_a_large_change()
+  local text = Text.new(("x"):rep(150 << 10))
+  text:set(("y"):rep(150 << 10))!
+  text:replace(1, 0, "z")!
+  assert(text:replace(1, 0, "a", { version = 0 }))
+  -- What is large beside the text is dropped.
+  text:set("")!
+  text:replace(1, 0, "b")!
+  local change, why = text:replace(1, 0, "a", { version = 0 })
+  assert(change == nil and tostring(why):find("too old", 1, true) ~= nil)
+end
+
+local function test_an_undo_gives_the_others_their_steps_back()
+  local text = Text.new("base ")
+  text:set("base will", { by = "will" })!
+  text:set("other", { by = "agent" })!
+  text:set("other thing", { by = "agent" })!
+  text:set("all new", { by = "agent" })!
+  for _ = 1, 2 do
+    for _ = 1, 3 do
+      assert(text:undo("agent"))
+    end
+    assert(text:body() == "base will" and text:can_undo("will"))
+    for _ = 1, 3 do
+      assert(text:redo("agent"))
+    end
+    assert(text:body() == "all new")
+  end
+  for _ = 1, 3 do
+    assert(text:undo("agent"))
+  end
+  assert(text:undo("will") and text:body() == "base ")
+  assert(text:redo("will") and text:body() == "base will")
+end
+
+local function test_typing_that_an_undo_takes_back_as_one_gives_steps_back()
+  local _time <close> = Testing.hold()
+  local text = Text.new("")
+  text:replace(1, 0, "agent", { by = "agent" })!
+  text:replace(1, 5, "w", { by = "will", typed = true })!
+  types(text, 2, "x")
+  assert(text:undo("will") and text:body() == "agent")
+  assert(text:undo("agent") and text:body() == "")
+  -- With a change of the agent between them, the steps are those of no one state.
+  text:replace(1, 0, "agent", { by = "agent" })!
+  text:replace(1, 5, "w", { by = "will", typed = true })!
+  text:replace(2, 1, "!", { by = "agent" })!
+  types(text, 2, "x")
+  assert(text:body() == "wx!")
+  assert(text:undo("will") and text:body() == "agent!")
+  assert(text:undo("agent") and text:body() == "agent")
 end
 
 local function test_each_writer_takes_back_their_own_changes()
@@ -128,6 +212,11 @@ local function test_a_step_whose_text_is_gone_is_passed_over()
   text:replace(1, 0, "c", { by = "will" })!
   text:replace(1, 1, "", { by = "agent" })!
   assert(not text:can_undo("will") and not text:undo("will"))
+  local again = Text.new("ab")
+  again:replace(1, 1, "", { by = "will" })!
+  assert(again:undo("will"))
+  again:replace(1, 1, "", { by = "agent" })!
+  assert(not again:can_redo("will") and not again:redo("will"))
 end
 
 local function test_a_new_change_forgets_what_was_taken_back()
@@ -171,6 +260,16 @@ local function test_typing_taken_away_again_leaves_no_step()
   types(text, 2, "x")
   text:replace(2, 2, "", { by = "will", typed = true })!
   assert(not text:can_undo("will") and text:undo("will") == nil)
+end
+
+local function test_typing_around_what_another_wrote_in_it()
+  local _time <close> = Testing.hold()
+  local text = Text.new("")
+  types(text, 1, "abcd")
+  text:replace(3, 2, "XY", { by = "agent" })!
+  types(text, 7, "e")
+  assert(text:body() == "abXYcde")
+  assert(text:undo("will") and text:undo("will") and text:body() == "XY")
 end
 
 local function test_typing_elsewhere_is_another_step()
@@ -219,6 +318,23 @@ local function test_only_so_many_steps_are_kept()
   text:set("", { by = "will" })!
   assert(text:undo("will") and not text:can_undo("will"))
   assert(#text:body() == (300 << 10))
+  -- That holds for what is taken back too.
+  local large = Text.new("")
+  for _ = 1, 5 do
+    large:replace(1, 0, ("z"):rep(100 << 10), { by = "will" })!
+  end
+  local count = 0
+  while large:undo("will") ~= nil do count = count + 1 end
+  assert(count == 2 and #large:save().writers["will"]!.redo == 2)
+end
+
+local function test_a_mark_that_nobody_holds_is_forgotten()
+  local text = Text.new("abc")
+  local weak: mut {integer: Text.Mark} = setmetatable({}, { __mode = "v" })
+  local kept = text:mark(1, 1)
+  weak[1], weak[2] = kept, text:mark(2, 2)
+  collectgarbage()
+  assert(weak[1] == kept and weak[2] == nil)
 end
 
 local function test_a_mark_moves_with_its_text()
@@ -323,6 +439,16 @@ local function test_a_saved_text_has_its_undo()
   assert(again:undo("will") and again:undo("will") and again:body() == "xa\nb\nc\n")
   assert(again:undo("agent") and again:body() == "a\nb\nc\n")
   assert(Text.restore(Json.decode(Json.encode_any(Text.new(""):save())!)!)!:body() == "")
+end
+
+local function test_only_so_many_saved_steps_come_back()
+  local steps: mut {string} = {}
+  for i = 1, 50000 do
+    steps[i] = '[{"from":1,"past":1,"now":"x"}]'
+  end
+  local kept = '{"body":"","writers":{"will":{"undo":[' .. table.concat(steps, ",") .. '],"redo":[]}}}'
+  local text = Text.restore(Json.decode(kept)!)!
+  assert(#text:save().writers["will"]!.undo == 200)
 end
 
 local function test_what_is_no_saved_text_is_refused()
