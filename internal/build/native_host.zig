@@ -22,7 +22,20 @@ const translator_templates = [_][]const u8{
 };
 
 /// The host itself, without the program around it (main.c).
-const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image" };
+const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image", "seal" };
+
+/// The two primitives that seal an image, of AWS-LC, in C on every target.
+const seal_sources = [_][]const u8{ "crypto/chacha/chacha.c", "crypto/poly1305/poly1305.c", "crypto/poly1305/poly1305_vec.c" };
+
+/// Their functions have names of our own, for an app that also links AWS-LC or
+/// BoringSSL.
+const seal_names = [_][]const u8{
+    "-DCRYPTO_chacha_20=cosmic_host_chacha_20",
+    "-DCRYPTO_hchacha20=cosmic_host_hchacha20",
+    "-DCRYPTO_poly1305_init=cosmic_host_poly1305_init",
+    "-DCRYPTO_poly1305_update=cosmic_host_poly1305_update",
+    "-DCRYPTO_poly1305_finish=cosmic_host_poly1305_finish",
+};
 
 /// How many files the core's C comes in, which compile beside one another.
 const PARTS = 8;
@@ -114,12 +127,13 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
             if (target.result.os.tag == .ios)
                 mod.addSystemIncludePath(std.Build.LazyPath.zig_lib.path(own_b, "libc/include/any-darwin-any"));
             mod.addIncludePath(its.translated);
-            for ([_][]const u8{ "vendor/wabt/wasm2c", "vendor/simde", "core/native" }) |dir| mod.addIncludePath(own_b.path(dir));
+            for ([_][]const u8{ "vendor/wabt/wasm2c", "vendor/simde", "vendor/aws-lc/include", "core/native" }) |dir| mod.addIncludePath(own_b.path(dir));
             for (0..PARTS) |i| mod.addCSourceFile(.{ .file = its.translated.path(own_b, own_b.fmt("core_{d}.c", .{i})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
             for ([_][]const u8{ "impl", "exceptions-impl" }) |name|
                 mod.addCSourceFile(.{ .file = own_b.path(own_b.fmt("vendor/wabt/wasm2c/wasm-rt-{s}.c", .{name})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
             mod.addCSourceFile(.{ .file = its.id, .flags = &runtime_flags });
-            for (host_sources) |name| mod.addCSourceFile(.{ .file = own_b.path(own_b.fmt("core/native/{s}.c", .{name})), .flags = runtime_flags ++ own_c });
+            for (host_sources) |name| mod.addCSourceFile(.{ .file = own_b.path(own_b.fmt("core/native/{s}.c", .{name})), .flags = runtime_flags ++ seal_names ++ own_c });
+            for (seal_sources) |name| mod.addCSourceFile(.{ .file = own_b.path(own_b.fmt("vendor/aws-lc/{s}", .{name})), .flags = &([_][]const u8{ "-std=gnu11", "-DOPENSSL_NO_ASM", "-DBORINGSSL_IMPLEMENTATION", "-DNDEBUG", "-w" } ++ seal_names) });
             return own_b.addLibrary(.{ .name = "cosmic-host", .linkage = .static, .root_module = mod });
         }
     };

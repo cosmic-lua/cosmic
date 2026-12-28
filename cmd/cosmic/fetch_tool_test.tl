@@ -98,9 +98,9 @@ local function test_a_fetch_interrupted_mid_body_leaves_no_file(tmp: string)
     request = request .. Test.chunk(conn)
   end
   assert(request:find("GET /big HTTP/1.1\r\n", 1, true) == 1, request)
-  local part = string.rep("z", 200000)
-  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" .. part))
-  -- Some of the part is on disk once a file in the directory holds anything: the last of it is held back.
+  -- More than a download writes at once, so some of it is on disk once a file in the directory holds anything.
+  local part = string.rep("z", 2000000)
+  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\n\r\n" .. part))
   local written = false
   for _ = 1, 2000 do
     for _, name in ipairs((assert(Fs.list(tmp)))) do

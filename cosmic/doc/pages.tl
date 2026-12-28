@@ -186,11 +186,19 @@ end
 local type_source = Pages.type_source
 
 --- Formats a call for a list line as its name and signature (`Fs.read(path: string): string`). A field whose type is
---- a named function type is formatted as declared (`Top.handle: Handler`).
+--- a named function type is formatted as declared (`Top.handle: Handler`). A method is named with its type
+--- (`Handle:exec(self, sql: string)`), which its signature leaves out.
 function Pages.call_line(item: Entry): string
   local line = shape(item):gsub("^function ", "")
+  local name, rest = line:match("^([%w_]+)([<(].*)$")
+  if name ~= nil and rest ~= nil and item.source_symbol:match("[.:]([%w_]+)$") == name then
+    return item.source_symbol .. rest
+  end
   if item.kind ~= "field" or line ~= "field " .. item.source_symbol then return line end
   local parent = parent_of(item.source_symbol)
+  if item.signature:match("^type ") ~= nil then
+    return "type " .. (if parent ~= "" then parent .. "." else "" end) .. item.signature:sub(6)
+  end
   return (if parent ~= "" then parent .. "." else "" end) .. item.signature:gsub("^mut ", "")
 end
 local call_line = Pages.call_line
@@ -318,8 +326,9 @@ end
 --- Note length limits for a compact page, longest first. Each page uses the longest limit that fits within its size.
 local COMPACT_NOTES <const>: {integer} = { NOTE_LIMIT, 70, 45, 0 }
 
--- [`Doc.compact`] of a module's entry: false for a module that lists no call.
-function Pages.compact(view: View, entry: Entry, most: integer): (string | false) | (nil, Failure)
+--- Returns what the module of `entry` offers: its calls, then the full names of its types. Returns nil and a failure
+--- if a database cannot be read.
+function Pages.offered(view: View, entry: Entry): ({Entry}, {string}) | (nil, Failure)
   local declared, trouble = across(view, function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
     return declared_in(db, public, entry.module)
   end, entry_module)
@@ -358,6 +367,14 @@ function Pages.compact(view: View, entry: Entry, most: integer): (string | false
       end
     end
   end
+  return calls, kinds
+end
+local offered = Pages.offered
+
+-- [`Doc.compact`] of a module's entry: false for a module that lists no call.
+function Pages.compact(view: View, entry: Entry, most: integer): (string | false) | (nil, Failure)
+  local calls, kinds = offered(view, entry)
+  if calls == nil then return nil, kinds end
   local first = calls[1]
   if first == nil then return false end
   local head = heading(entry)

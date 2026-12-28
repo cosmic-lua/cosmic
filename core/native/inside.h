@@ -248,7 +248,12 @@ struct cosmic_host {
   struct bytes fits;
   /* The image that the programs go on from. */
   char *image;
-  size_t image_size, image_pages;
+  size_t image_size;
+  /* The file of it, whose pages of memory stay sealed until a program takes
+   * them, and the key of this one image. */
+  uint8_t *sealed;
+  size_t sealed_size, sealed_pages;
+  uint8_t image_key[32];
   pthread_cond_t less;
   struct open *folders;
   struct policy *policies;
@@ -280,6 +285,8 @@ struct place {
 /* Takes one byte out of a pipe, if one is there. */
 void host_take_byte (int fd);
 uint32_t host_errno (int number);
+/* Fills `to` with random bytes of the system's. */
+void host_random (uint8_t *to, size_t size);
 /* How a thread leaves the C of its program: the instance ends there, and
  * nothing that a call holds is given back, so none may hold anything. */
 enum leaves { ENDS = 1, STOPS, CRASHES, BECOMES };
@@ -329,6 +336,21 @@ void host_forget_process (cosmic_host *host, struct process *gone);
 struct open *host_stream_of (cosmic_host *host, int i);
 void host_folder (cosmic_host *host, struct open *open);
 
+/* seal.c */
+#define SEAL_KEY 32
+#define SEAL_SALT 16
+#define SEAL_TAG 16
+/* Makes the key of the one image that has this salt. */
+void host_seal_key (uint8_t own[SEAL_KEY], const uint8_t key[SEAL_KEY], const uint8_t salt[SEAL_SALT]);
+/* Seals `size` bytes as the piece `number`. `to` takes SEAL_TAG more. */
+void host_seal (const uint8_t own[SEAL_KEY], uint64_t number, uint8_t *to, const void *from, size_t size);
+/* Returns whether the `size` bytes at `from`, and the tag after them, are the
+ * piece `number` as it was sealed. */
+bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *from, size_t size);
+/* Opens the piece `number`, or returns false, with no
+ * more than sealed bytes at `to`, if it is not as it was sealed. */
+bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size);
+
 /* image.c */
 void host_puts (struct bytes *to, const void *data, size_t size);
 void host_puts_number (struct bytes *to, int64_t number);
@@ -337,6 +359,7 @@ int64_t host_takes_number (struct bytes *from);
 const char *host_takes_text (struct bytes *from);
 void host_goes_on (program *p);
 void host_writes_late (cosmic_host *host);
+void host_forget_image (cosmic_host *host);
 void host_forget_late (cosmic_host *host);
 
 /* The linker's name of the core that this is, of core_id.h. */

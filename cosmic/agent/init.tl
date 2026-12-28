@@ -1943,8 +1943,11 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       end
       -- A 200 reply that fails before emitting any piece (text, tool call, or Messages API thinking) showed and ran
       -- nothing, so retrying the same request often succeeds.
-      if request.status == 200 and request.first_ms == nil and not sent_again and spent_why(s, spent) == nil then
+      -- One whose connection was reset is asked again even after its first words.
+      local reset = Streamed.was_reset(why)
+      if (reset or (request.status == 200 and request.first_ms == nil)) and not sent_again and spent_why(s, spent) == nil then
         sent_again = true
+        if #words > 0 then tell(s, { kind = "delta", text = "\n\n", index = 0 }) end
         continue
       end
       return nil, why

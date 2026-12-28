@@ -26,10 +26,12 @@ Read these once in a session, before the first program:
 
 Never guess the name of a function, a field or an option. Look it up:
 
-- `cosmic docs --brief cosmic.fs Fs.read` gives a line for each.
-- `cosmic docs cosmic.fs` shows a module, and `cosmic docs Fs.read` one
-  function with its examples.
-- `cosmic docs read a file` searches by words.
+- `cosmic docs --brief cosmic.fs` lists what a module offers, a line for
+  each function.
+- `cosmic docs Fs.read` shows one function with its examples, and
+  `cosmic docs cosmic.fs` a whole module.
+- `cosmic docs read a file` searches by words, and `cosmic docs read` by
+  a name. Each lists its matches, a line for each.
 - `cosmic help <verb>` lists the options of a command.
 
 An error often gives the name that is there ("did you mean"). Copy it

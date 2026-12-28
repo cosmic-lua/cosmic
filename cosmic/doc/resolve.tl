@@ -33,6 +33,7 @@ local named_all = Search.named_all
 local query_words = Search.query_words
 local scoped = Search.scoped
 local searched = Search.searched
+local section = Search.section
 local stand_ins = Search.stand_ins
 local text = Examples.text
 
@@ -163,7 +164,8 @@ local function by_help(view: View, query: string,
   return first
 end
 
---- Whether some database of `view` documents `word`, in any form the index stems alike ("reads" for "reading").
+--- Whether some database of `view` documents `word`, in any form the index stems alike ("reads" for "reading"). A name
+--- with dots or colons is documented only where it is written whole ([`Search.written_whole`]).
 local function documented_word(view: View, word: string): (boolean) | (nil, Failure)
   for _, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
@@ -171,8 +173,10 @@ local function documented_word(view: View, word: string): (boolean) | (nil, Fail
       return nil, documented_trouble
     end
     if documented then
-      local rows, trouble = db:rows("SELECT 1 FROM docs_fts WHERE docs_fts MATCH ?1 LIMIT 1",
-        { text('"' .. word .. '"') })
+      local binds: mut {Sqlite.Value} = { text('"' .. word .. '"') }
+      local whole = Search.written_whole({ word }, Search.DOC_WRITTEN, binds)
+      local from = if whole == "" then "docs_fts" else "docs_fts JOIN docs d ON d.id = docs_fts.rowid" end
+      local rows, trouble = db:rows("SELECT 1 FROM " .. from .. " WHERE docs_fts MATCH ?1" .. whole .. " LIMIT 1", binds)
       if rows == nil then
         return nil, trouble
       end
@@ -232,19 +236,31 @@ end
 
 --- Returns `query` with each undocumented word replaced by its nearest documented word ([`nearest_word`]), or "" if
 --- no word changes. Only words made of letters are respelled; a name with a digit or an underscore is code and is
---- looked up as written.
+--- looked up as written. An undocumented name with dots or colons (`Fs.raed`) is replaced by its last part first,
+--- because the member's name is likelier to be right than what it is said to belong to.
 local function respelled(view: View, query: string): (string) | (nil, Failure)
   local words: mut {string} = {}
   local changed = false
   for _, word in ipairs(query_words(query)) do
     local kept = word
-    if word:match("^%a+$") ~= nil then
+    local last = word:match("[.:]([%w_]+)$")
+    if last ~= nil then
       local known, known_trouble = documented_word(view, word)
       if known == nil then
         return nil, known_trouble
       end
       if not known then
-        local near, near_trouble = nearest_word(view, word)
+        kept = last
+        changed = true
+      end
+    end
+    if kept:match("^%a+$") ~= nil then
+      local known, known_trouble = documented_word(view, kept)
+      if known == nil then
+        return nil, known_trouble
+      end
+      if not known then
+        local near, near_trouble = nearest_word(view, kept)
         if near == nil then
           return nil, near_trouble
         end
@@ -264,13 +280,28 @@ end
 ---   verb (`test`) as a see-also line if it is also a verb;
 --- - exact matches for a symbol, a module, a member of a type an alias stands for, or a module's member written in
 ---   full ([`cosmic.fs.read`]) or from its last name (`Cli.order`);
+--- - a section of a guide, by the guide's name and the section's anchor (`sql#joins`);
 --- - a global field listed as withheld by [`cosmic.removed`] with no live row (`os.getenv`), showing what to write
 ---   instead as the compiler reports it (see [`Members.removed_by`]);
 --- - for a qualified name that matches nothing, what its qualifier offers (see `scoped`);
 --- - documentation carrying all words of `query`, plus verbs whose help does (see [`by_help`]);
+--- - for a qualified name that nothing has or mentions, what has its last part as a name;
 --- - if nothing carries all words, matches for the respelled words (see [`respelled`]), then rows carrying some of
 ---   the words.
 function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean): (Lookup) | (nil, Failure)
+  local guide, anchor = query:match("^([%w_.%-]+)#([%w_%-]+)$")
+  if guide ~= nil and anchor ~= nil then
+    local sections, sections_trouble = across(view,
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+        return section(db, public, guide, anchor)
+      end, entry_module)
+    if sections == nil then
+      return nil, sections_trouble
+    end
+    if #sections > 0 then
+      return lookup(sections, true, #sections)
+    end
+  end
   -- A bare lowercase name (`command-line` for a guide) that ends a public module's name resolves to that module
   -- (`json` is `cosmic.json`, not the internal record `json`). Exact symbol matches follow the module (`string` gives
   -- [`cosmic.string`], then [`Shape.string`]).
@@ -375,7 +406,17 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     -- After an environment variable's declaration ([`Env.Name.COSMIC_TEST_TIMEOUT`]), list the verbs whose options
     -- use it, as in a search.
     local answers: mut {Entry} = {}
+    local others: mut {Entry} = {}
+    -- The command of the name leads, because its page tells how to run it.
     for _, entry in ipairs(exact) do
+      local command = command_of(view, entry)
+      if command ~= nil and command.name == query then
+        answers[#answers + 1] = entry
+      else
+        others[#others + 1] = entry
+      end
+    end
+    for _, entry in ipairs(others) do
       answers[#answers + 1] = entry
     end
     if query:match("^%u[%u%d_]*$") ~= nil then
@@ -434,7 +475,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     return lookup(through, true, #through)
   end
   local found: mut {Entry} = {}
-  local qualifier, name = query:match("^([%w_]+)[.:]([%w_]+)$")
+  local qualifier, name = query:match("^([%w_][%w_.]*)[.:]([%w_]+)$")
   if qualifier ~= nil and name ~= nil then
     local near, near_trouble = across(view,
       function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
@@ -484,11 +525,29 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
         if meant == nil then
           return nil, meant_trouble
         end
-        if #meant > 0 then
-          meant.respelled = again
-          return meant
+        if query:find("^[%w_.:]+$") == nil or query:find("[.:]") == nil then
+          if #meant > 0 then
+            meant.respelled = again
+            return meant
+          end
+        elseif meant.exact and #meant > 0 then
+          -- The last part of a name with dots or colons names these, but the query does not. What only relates to the
+          -- last part is left out, because a reader who typed a name wants that name or to hear that there is none.
+          local others = lookup(meant, false, 0)
+          others.respelled = again
+          return others
         end
       end
+    end
+    if #found == 0 and qualifier ~= nil and name ~= nil then
+      local offered, offered_trouble = across(view,
+        function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
+          return scoped(db, public, qualifier, name, true)
+        end, entry_module)
+      if offered == nil then
+        return nil, offered_trouble
+      end
+      found = offered
     end
     if #found == 0 then
       local near, near_trouble = across(view,

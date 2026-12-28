@@ -8,7 +8,7 @@ local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Compaction = require("cosmic.agent.compaction")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
@@ -18,6 +18,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 local Codec = require("cosmic.codec")
+local sys = require("cosmic.sys")
 
 Test.policy{ env = { "TMPDIR" }, grants = { { path = "/bin/sh", letters = "r" } } }
 
@@ -764,4 +765,47 @@ local function test_an_http_response_is_read_as_a_replys_body()
   script = refused
   local again, failed = s:prompt("again")
   assert(not again and tostring(failed):find("HTTP 401: {\"error\":{\"type\":\"authentication_error\"", 1, true) ~= nil, failed)
+end
+
+--- A reply whose connection is reset once the first words, two letters, came.
+local class Reset is Stream.Reader
+  source: Stream.Reader
+  mut said: string
+  skip?: function(Reset, n: integer): (true) | (nil, Failure)
+
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    if self.said:find('"text":"[a-z][a-z]".-\n\n') ~= nil then
+      return nil, Failure.of_errno(sys.ECONNRESET, "gone")
+    end
+    local chunk, why = self.source:read()
+    if chunk == nil then return nil, why end
+    if chunk ~= false then self.said = self.said .. chunk end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure) return self.source:close() end
+end
+
+--- A model whose connection is reset, after its first words too, is asked the same again, once. Only what it says then is kept.
+local function test_a_reply_that_was_reset_is_asked_for_again()
+  local s, a = kept({ text_reply("one"), text_reply("two"), text_reply("three"), text_reply("four") })
+  local whole = a.send
+  local cuts = 1
+  s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    local got = assert(whole(url, opts))
+    if #a.sent > cuts then return got end
+    local body: Reset = { source = got.body, said = "", skip = nil }
+    return { status = got.status, headers = got.headers, body = body }
+  end
+  local heard = ""
+  s.on = function(e: Agent.Event)
+    if e.kind == "delta" then heard = heard .. e.text end
+  end
+  local _ = assert(s:prompt("hi"))
+  assert(#a.sent == 2 and a.bodies[1] == a.bodies[2], tostring(#a.sent))
+  assert(heard == "on\n\ntwo", heard)
+  assert(#s.messages == 2, tostring(#s.messages))
+  cuts = 4
+  local done, why = s:prompt("and now")
+  assert(done == nil and why.errno == sys.ECONNRESET and #a.sent == 4, tostring(why))
 end
