@@ -118,6 +118,12 @@ local function family(): integer
   local file = assert(sys.open("/tmp/held", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.flock(file, "exclusive", 0))
   assert(sys.chmod("/tmp/held", 0x1e8))
+  -- The lock of the file and those of SQLite in it are of two kinds, and one program may have both (internal/build/rebuild_lock.tl).
+  do
+    local both <close> = assert(Sqlite.open("/tmp/held", { busy_timeout_ns = 0 }))
+    local begun, why = both:exec("BEGIN IMMEDIATE; ROLLBACK")
+    print("with a database's lock " .. tostring(begun ~= nil) .. " " .. tostring(why))
+  end
   local _ = child("lock", { timeout_ns = Clock.seconds(20) })
   assert(sys.close(file))
   local _ = child("lock", { timeout_ns = Clock.seconds(20) })
