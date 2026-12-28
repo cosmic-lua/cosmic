@@ -213,6 +213,8 @@ local class VolumeFiles
   log: string?
   --- The database's own file, absolute and with no link on the way; nil for one in memory.
   source: string?
+  --- Whether it only stands for a directory that leads to a volume ([`VolumeCalls.lead`]).
+  mut placeholder: boolean
   --- The snapshot this is the volume of, which nothing changes; nil for the volume of today.
   snapshot: integer?
   --- The key that its database is encrypted with, for a program or a volume that opens it again.
@@ -712,7 +714,7 @@ Module.EBUSY = EBUSY
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.
@@ -720,6 +722,13 @@ function Module.locked(source: string, snapshot?: integer): VolumeFiles
   local db = assert(Sqlite.memory({ schema = Files }))
   local files = Module.new(db, 1 << 61, source, nil, snapshot)
   files.locked = true
+  return files
+end
+
+--- A directory that nothing is in, of `db`, which has no files: it refuses a change, as what is written there would be lost.
+function Module.placeholder(db: Files, device: integer): VolumeFiles
+  local files = Module.new(db, device, nil, nil, 0)
+  files.placeholder = true
   return files
 end
 
