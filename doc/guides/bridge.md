@@ -24,14 +24,15 @@ run `Install Certificates.command` from its folder in Applications.
 
 ## what the bridge does
 
-The bridge has three jobs, and none of them depends on what an agent says.
+The bridge has three jobs.
 
 - **It gives the page.** It fetches each file from use.cosmic.as and
   passes it on, so that the page and the bridge have one address. The
   parts of cosmic that the page needs are among these files.
 - **It starts a process of Claude Code for each turn of an agent.** The
   process reads and writes one JSON object on each line. The bridge
-  passes these lines on and does not read them.
+  passes these lines on, and checks only the kind of those that the page
+  sends.
 - **It checks who asks.** Any page in your browser can send a request to
   a port of your computer, so the bridge answers only its own page,
   after a sign-in.
@@ -48,7 +49,8 @@ lines. So the bridge needs no second connection.
 - `POST /agents` starts a process and answers with `{"id": "1"}`. The
   body can name `model`, `effort`, `resume` (the conversation to
   continue) and `system` (the system prompt).
-- `POST /agents/1` writes its body, one line, to the process.
+- `POST /agents/1` writes its body, one line, to the process. The answer
+  is 400 for a line that the bridge does not pass on.
 - `GET /agents?1=12&2=0` returns the lines of agent 1 after line 12, and
   all lines of agent 2, as
   `{"1": {"lines": [...], "ended": false}, ...}`. If there are none, the
@@ -67,11 +69,18 @@ answer without them is 401. Every other GET is for a file of the page.
 the web, and `--strict-mcp-config` leaves out the MCP servers of your
 settings. A message can still name a file of your computer as `@/path`,
 and the denied `Read` keeps Claude Code from reading it. The page can set
-only the four options in `OPTIONS`, so it cannot turn the tools on again. `--setting-sources=user` keeps your own
-settings, because they can hold how Claude Code signs in. The hooks in
-them run too, and Claude Code reads your `~/.claude/CLAUDE.md`. It also
-handles a line that starts with one of its own commands, such as
-`/clear`, and does not send it to the model.
+only the four options in `OPTIONS`, so it cannot turn the tools on again.
+
+Claude Code also accepts lines that add an MCP server, and such a server
+is a program that starts on your computer. So the bridge passes on only
+three kinds of line: the words of a person (`user`), the answers of the
+tools (`control_response`) and the interrupt.
+
+`--setting-sources=user` keeps your own settings, because they can hold
+how Claude Code signs in. The hooks in them run too, and Claude Code
+reads your `~/.claude/CLAUDE.md`. It also handles a line that starts with
+one of its own commands, such as `/clear`, and does not send it to the
+model.
 
 ## the sign-in
 
@@ -113,6 +122,7 @@ class Agent:
         self.lines, self.before, self.ended, self.asked = [], 0, False, time.monotonic()
         self.process = subprocess.Popen(CLAUDE + words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=WORK)
         threading.Thread(target=self.read, daemon=True).start()
+        self.control("start", {"subtype": "initialize", "sdkMcpServers": ["machine"]})
 
     def read(self):
         for line in self.process.stdout:
@@ -125,8 +135,22 @@ class Agent:
             news.notify_all()
 
     def write(self, line):
-        self.process.stdin.write(line + b"\n")
+        self.process.stdin.write(json.dumps(line).encode() + b"\n")
         self.process.stdin.flush()
+
+    def control(self, id, request):
+        self.write({"type": "control_request", "request_id": id, "request": request})
+
+    def pass_on(self, line):
+        """Writes a line of the page. Other lines than these can start a program on this computer."""
+        if line["type"] == "user":
+            self.write({"type": "user", "message": line["message"]})
+        elif line["type"] == "control_response":
+            self.write({"type": "control_response", "response": line["response"]})
+        elif line["type"] == "control_request" and line["request"]["subtype"] == "interrupt":
+            self.control("stop", {"subtype": "interrupt"})
+        else:
+            raise ValueError
 
 
 def lines_after(seen):
@@ -202,10 +226,15 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError as error:
                     return self.answer(500, f"Claude Code did not start: {error}".encode())
                 return self.json({"id": id})
-            agents[self.path.removeprefix("/agents/")].write(body)
-            self.answer(204)
-        except (KeyError, OSError):
-            self.answer(404, b"Claude Code ended. The terminal of the bridge shows why")
+            agent = agents.get(self.path.removeprefix("/agents/"))
+            if agent:
+                agent.pass_on(json.loads(body))
+                return self.answer(204)
+        except OSError:
+            pass
+        except (ValueError, KeyError, TypeError):
+            return self.answer(400, b"the bridge does not pass on such a line")
+        self.answer(404, b"Claude Code ended. The terminal of the bridge shows why")
 
     def do_DELETE(self):
         if self.signed_in():
