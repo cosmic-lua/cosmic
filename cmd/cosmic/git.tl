@@ -84,7 +84,7 @@ local function undone(run: Run, why: Failure): integer
   -- What a sign-in in the browser may lack.
   if run.to.api and run.to.token ~= "" then
     if why.code == 401 then
-      run.complain("the sign-in to GitHub has ended: run `cosmic agent key github` to sign in again")
+      run.complain("you are not signed in to GitHub, or the sign-in has ended: at use.cosmic.as, run `win run GitHub` to sign in")
     elseif why.code == 403 or why.code == 404 then
       run.complain("the App you signed in with may not be on this repository: choose it at " .. require("cosmic.agent.github_sign_in").INSTALL)
     end
@@ -154,7 +154,7 @@ local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   local remote = remote_at(run.to, url)
   if pushes and remote.github ~= nil and run.to.token == "" then
     run.complain("GitHub requires a token to push: " .. (if run.to.api then
-      "run `cosmic agent key github` to sign in"
+      "at use.cosmic.as, run `win run GitHub` to sign in"
       else "set GITHUB_TOKEN (`cosmic help git` says which token)" end))
     return nil
   end
