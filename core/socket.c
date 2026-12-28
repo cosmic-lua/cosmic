@@ -462,6 +462,57 @@ static int moded (const struct owned *owned, mode_t mode) {
 #endif
 }
 
+/* Lets the bind of `fd` to `target` take a port that only connections
+ * hold, as those an earlier listener accepted do for a while (SO_REUSEADDR):
+ * 0, or an errno.
+ *
+ * On macOS the option also lets a bind to one address take a port that
+ * another socket holds on every address, and its traffic with it. So a
+ * socket is first bound there on every address, and left in `*guard` for
+ * the caller to close after its own bind. Where that fails, as it does
+ * while another holds the port so, the bind goes without the option: it
+ * takes and refuses what it would without this. So does a bind to every
+ * address, which would pass over a socket that holds one. */
+static int taken_again (int fd, const struct cosmic_address *target, int *guard) {
+  int on = 1;
+#if defined(__APPLE__)
+  struct sockaddr_storage every = target->address;
+  in_port_t port;
+  bool one;
+  if (every.ss_family == AF_INET) {
+    struct sockaddr_in *address = (struct sockaddr_in *)&every;
+    port = address->sin_port;
+    one = address->sin_addr.s_addr != htonl(INADDR_ANY);
+    address->sin_addr.s_addr = htonl(INADDR_ANY);
+  } else {
+    struct sockaddr_in6 *address = (struct sockaddr_in6 *)&every;
+    port = address->sin6_port;
+    /* A mapped address is one of IPv4, which this guard would not hold. */
+    one = !IN6_IS_ADDR_UNSPECIFIED(&address->sin6_addr) && !IN6_IS_ADDR_V4MAPPED(&address->sin6_addr);
+    address->sin6_addr = in6addr_any;
+    address->sin6_scope_id = 0;
+  }
+  if (port == 0 || !one) return 0;
+  int held = new_socket(every.ss_family, SOCK_STREAM);
+  if (held < 0) return 0;
+  if (setsockopt(held, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0 ||
+      (every.ss_family == AF_INET6 && setsockopt(held, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on) != 0) ||
+      bind(held, (struct sockaddr *)&every, target->length) != 0) {
+    close(held);
+    return 0;
+  }
+  *guard = held;
+#else
+  (void)target;
+  (void)guard;
+#endif
+  if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) == 0) return 0;
+  int failure = errno;
+  if (*guard >= 0) close(*guard);
+  *guard = -1;
+  return failure;
+}
+
 COSMIC_SYSCALL(listen, 4) {
   struct cosmic_address target;
   int failure = cosmic_address_of(L, 1, &target);
@@ -485,18 +536,14 @@ COSMIC_SYSCALL(listen, 4) {
     released(owned);
     return cosmic_fail(L, failure);
   }
-#if defined(__linux__)
-  /* A port left in TIME_WAIT by a listener before this one is taken
-   * again, as every server does. Linux alone: on macOS the same option
-   * also lets a bind to one address take a port another socket holds
-   * on every address, and its traffic with it. */
-  int on = 1;
-  if (!unix_socket && setsockopt(owned->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0) {
-    failure = errno;
+  /* A port that connections of an earlier listener still hold is taken
+   * again, as every server does. */
+  int guard = -1;
+  if (!unix_socket) failure = taken_again(owned->fd, &target, &guard);
+  if (failure != 0) {
     released(owned);
     return cosmic_fail(L, failure);
   }
-#endif
   /* A long path is bound from the directory the socket holds, the one
    * its file is then read back and removed from. A short one is bound
    * whole, so the kernel keeps its whole name for `ss`, `lsof` and a
@@ -504,6 +551,7 @@ COSMIC_SYSCALL(listen, 4) {
    * directory, would not give them. */
   int stranded = 0;
   failure = reached(owned->fd, owned, &target, true, &stranded);
+  if (guard >= 0) close(guard);
   /* A stale socket file is removed, where asked, and the name bound
    * once more: a failed bind leaves the socket unbound. */
   if (failure == EADDRINUSE && unix_socket && replace && stranded == 0) {
