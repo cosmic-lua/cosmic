@@ -130,7 +130,7 @@ BuildCodes.catalog = {
   },
   {
     code = "call_not_completed", rule = "a call the build completes from a declaration (`Shape.record_of`, `Schema.message_of`, " ..
-      "`Schema.enum_of`) names it with a literal, and the build can read that declaration",
+      "`Schema.enum_of`, `Load.file_of`) names it with a literal, and the build can read that declaration",
     why = "the build writes the check or the codec where the call stands, and a call left without it raises when it runs",
     fix = "write the call as `Shape.record_of(\"Name\")`, `Schema.message_of(\"Name\", { field = 1 })` or " ..
       "`Schema.enum_of(\"Name\", { value = 1 })`, with a declaration that the module can name",
