@@ -10,7 +10,7 @@
 --- own run ([`Fake.build`] in [`cosmic.fake`]), places it in a copy of the driver's directories, and uses
 --- [`Fake.place`] to write `<program>.do`.
 ---
---- A person runs the driver from source (`bin/cosmic cmd/ci/main.tl`), as does the check of the driver on the pinned
+--- A person runs the driver from source (`bin/cosmic cmd/ci`), as does the check of the driver on the pinned
 --- release. In a source run, the driver's path is the script in Lua's `arg[0]`, and its verbs run the cosmic that
 --- runs it, which [`Proc.relaunch`] and [`Proc.executable`] name.
 local Fs = require("cosmic.fs")

@@ -29,7 +29,7 @@ leading `automerge` selects the default. Drop it from what to change.
    findings remain. Review again after a large fix.
 4. Take the TODO list from `bin/cosmic todos`, write the PR's
    description to a file, and run
-   `bin/cosmic cmd/ci/main.tl hand-over --title ... --body FILE` in the
+   `bin/cosmic cmd/ci hand-over --title ... --body FILE` in the
    background. It merges main, checks and tests the branch, pushes it,
    and opens the PR ready, so a train takes it once its checks are green
    ([`doc/contributing.md`], "merge"). With `no-automerge`, add
@@ -63,7 +63,7 @@ stays in it, so fewer calls and shorter outputs cut cost most.
   (`grep -E '^(test|fix|check): (FAIL|ERROR)'`), never the whole file.
   Pipe a check through `tail` only under `set -o pipefail`, or you lose
   its exit status.
-- For a failed CI run, run `bin/cosmic cmd/ci/main.tl failed RUN` first
+- For a failed CI run, run `bin/cosmic cmd/ci failed RUN` first
   (it needs GH_TOKEN). It lists each failed line once with its jobs, and
   shows which tests main's newest full run failed too
   ([`internal/ci/failed.tl`]). Fetch a job log only when that is not

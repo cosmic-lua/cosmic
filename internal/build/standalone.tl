@@ -465,12 +465,13 @@ function standalone.measure()
   if begun == nil then log:complain("COSMIC_MEASURE: " .. tostring(why)) end
 end
 
---- Runs `argv[2]` standalone. `argv` is the whole command line with `--standalone` at slot 1, so the file sees the
---- arguments after its own path, and its path at `argv[0]`. `by_environment` says that COSMIC_STANDALONE=1, and not
---- the command line, made this run standalone. The message for a file refused for a module that is not `cosmic.*`
---- then names that variable. If the module belongs to the file's project, the message says so and how to run the
---- file. It leaves out the checker's own finding, that the project has no such module, because that is wrong there. A
---- file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
+--- Runs `argv[2]`, a file or a folder that holds a main.tl, standalone. `argv` is the whole command line with
+--- `--standalone` at slot 1, so the file sees the arguments after its own path, and its path at `argv[0]`.
+--- `by_environment` says that COSMIC_STANDALONE=1, and not the command line, made this run standalone. The message for
+--- a file refused for a module that is not `cosmic.*` then names that variable. If the module belongs to the file's
+--- project, the message says so and how to run the file. It leaves out the checker's own finding, that the project has
+--- no such module, because that is wrong there. A file the checker refuses or that does not parse exits
+--- [`exit_status.uncompiled`].
 ---
 --- When given, `name` is the file's module name, as passed by a file run that runs it
 --- alone. Its chunk is loaded as that module, as its tree loads it (a traceback and coverage name the module).
@@ -481,13 +482,14 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
     return 2
   end
   if file == nil then
-    log:complain("usage: cosmic --standalone <file.tl> [args...]")
+    log:complain("usage: cosmic --standalone <file.tl|folder> [args...]")
     return 2
   end
   if file == "" then
     log:complain("--standalone: an empty file name")
     return 2
   end
+  file = require("internal.build.program_folder").file_of(file)
   local source, read_trouble = Fs.read(file)
   if source == nil then
     log:complain(tostring(read_trouble))

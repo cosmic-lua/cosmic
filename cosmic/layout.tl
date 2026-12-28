@@ -58,7 +58,7 @@ local record Layout
   --- these files verbatim, and [`cosmic.web.static`] serves them. `static/css/app.css` is the asset `css/app.css`. A
   --- file under a program's own `cmd/<name>/static/` belongs to that program alone: `cmd/spam/static/css/app.css` is
   --- the asset `css/app.css` of `spam`, replacing `static/css/app.css`, and no other program carries it. When run
-  --- from source (`cosmic cmd/spam/main.tl`), a program serves the same files from disk, with its own laid over the
+  --- from source (`cosmic cmd/spam`), a program serves the same files from disk, with its own laid over the
   --- shared ones. Neither of these `static/` directories is a module namespace: a `.tl` or `.tmpl` under it is an
   --- asset, not a module, so it is not compiled, tested or required. There is no configuration; you set a mount's URL
   --- in the router, not in the file layout. The build refuses a file past 16 MiB, a name holding a control byte or

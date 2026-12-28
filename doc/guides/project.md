@@ -396,7 +396,7 @@ documentation. The program carries the guides under `doc/guides/`. A
 guide under `cmd/<name>/doc/guides/` replaces the guide of the same
 name.
 
-When run from source (`cosmic cmd/tally/main.tl docs`), the program
+When run from source (`cosmic cmd/tally docs`), the program
 takes its documentation from the project's last build, for what it would
 carry built and no other program. A test that asks for a command's help
 or for `docs` reads the documentation of the modules it requires, and
@@ -408,7 +408,7 @@ declares this with `Test.policy { store_text = true }`.
 cosmic fix                                format every file, and check it parses
 cosmic check                              fail on what fix would change, and write nothing
 cosmic test                               run every test and example
-cosmic cmd/tally/main.tl words words.txt  run the program
+cosmic cmd/tally words words.txt          run the program
 cosmic build                              write the tally program
 cosmic docs tally                         what your own module offers
 ```
@@ -418,7 +418,7 @@ cosmic docs tally                         what your own module offers
 - `cosmic check` fails on what `cosmic fix` would change, for a CI job.
 - `cosmic test` builds the tree, runs each test, and skips any test
   whose code and inputs have not changed since it last passed.
-- `cosmic cmd/tally/main.tl words words.txt` runs the program from
+- `cosmic cmd/tally words words.txt` runs the program from
   source.
 - `cosmic build` writes `tally` in the project's build directory,
   outside the project (`$XDG_CACHE_HOME/cosmic/trees/<key>/bin/tally`,
@@ -499,11 +499,11 @@ end
 
 outcome(cosmic("fix"), "fix")
 outcome(cosmic("test"), "test")
-print(((cosmic("cmd/tally/main.tl", "words", "words.txt").stdout or ""):gsub("\n$", "")))
-print(((cosmic("cmd/tally/main.tl", "top", "words.txt", "--limit", "2").stdout or ""):gsub("\n$", "")))
-local missing = cosmic("cmd/tally/main.tl", "words", "--nope")
+print(((cosmic("cmd/tally", "words", "words.txt").stdout or ""):gsub("\n$", "")))
+print(((cosmic("cmd/tally", "top", "words.txt", "--limit", "2").stdout or ""):gsub("\n$", "")))
+local missing = cosmic("cmd/tally", "words", "--nope")
 print(missing.code, ((missing.stderr or ""):gsub("\n$", "")))
-print(((cosmic("cmd/tally/main.tl", "--help").stdout or ""):gsub("\n$", "")))
+print(((cosmic("cmd/tally", "--help").stdout or ""):gsub("\n$", "")))
 local wrote = cosmic("build", "--host")
 outcome(wrote, "build")
 local program = assert(("\n" .. (wrote.stdout or "")):match("\n(/[^\n]+)"))

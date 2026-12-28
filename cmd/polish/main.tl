@@ -1,9 +1,9 @@
 --- Cleans up the writing of a source tree with a Gemini model. It finds the prose of the files, asks the model for
 --- clearer words, and puts them in the place of the old ones:
 ---
----     bin/cosmic cmd/polish/main.tl list                         # how many words each file has, by kind
----     bin/cosmic cmd/polish/main.tl ask -o edits.jsonl doc       # the model's edits, one JSON object a line
----     bin/cosmic cmd/polish/main.tl apply edits.jsonl            # writes them
+---     bin/cosmic cmd/polish list                         # how many words each file has, by kind
+---     bin/cosmic cmd/polish ask -o edits.jsonl doc       # the model's edits, one JSON object a line
+---     bin/cosmic cmd/polish apply edits.jsonl            # writes them
 ---
 --- Read the edits, or the diff, before you commit: the tool keeps code spans, links and numbers, but it cannot tell
 --- whether a sentence still means the same. To drop an edit, delete its line. `ask` needs GEMINI_API_KEY. With

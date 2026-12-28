@@ -1,4 +1,4 @@
---- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]`:
+--- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app [--online files]]]`:
 --- shows what a cosmic binary carries, or writes a copy that carries other parts. The file is this cosmic by default,
 --- or any program `cosmic build` wrote. `-` reads the file from standard input, and `-o -` writes the copy to
 --- standard output.
@@ -88,21 +88,24 @@
 ---   icon only with the manifest). Together they form a page that shows what the program writes and sends typed lines
 ---   to the program. You can edit them. An iPhone takes its icon from a PNG that `<link rel="apple-touch-icon">`
 ---   names.
---- - `files.json`: the SHA-256 of every file in the folder. It leaves out `launcher.bin`, names that begin with `.`,
----   and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which are for a web host.
+--- - `files.json`: the SHA-256 of every file in the folder. It leaves out what `--online` names,
+---   `launcher.bin`, names that begin with `.`, and `_headers`, `_redirects`, `_routes.json` and `_worker.js`, which
+---   are for a web host.
 --- - `offline.js`: a service worker that caches the files listed in `files.json`. A page registers it with
 ---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all files
 ---   are cached. On later loads, it requests `files.json` and the page from the network, and downloads only files
 ---   that changed. From then on, a part of the program that does not match its index never reaches the program.
 ---
 --- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor caches
---- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the
---- next load gets a 404 response and clears all cached files.
+--- all files in `files.json`. `--online <files>` takes a comma-separated list of the site's own files and folders to
+--- leave out of it, such as large files that few visitors need: `--online docs,help.html`. The browser loads those
+--- from the network by the server's cache rules. To end an app, remove `files.json` from the server: the next load
+--- gets a 404 response and clears all cached files.
 ---
 --- The server must serve each file unchanged: the page is not cached if any file has a different digest. A browser
 --- accepts a service worker only from https or localhost.
 ---
---- `--page` cannot be combined with any option except `--first` and `--app`. Write a changed copy with `-o` first.
+--- `--page` cannot be combined with any option except `--first`, `--app` and `--online`. Write a changed copy with `-o` first.
 ---
 --- Before doing anything, pack checks every byte of the input file against its embedded digest and refuses a damaged
 --- file, regardless of which part is damaged. With `--rebase`, it checks this cosmic too, because it copies its
@@ -120,7 +123,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app]]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] [--page dir [--first modules] [--app [--online files]]]",
   examples = {
     { line = "", about = "show the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "write a host program that keeps the rest" },
@@ -139,6 +142,7 @@ local command: Flags.Command = {
     ["--page"] = { value = "dir", about = "write here what a web page needs to run the program" },
     ["--first"] = { value = "modules", about = "with --page, also load these modules before start" },
     ["--app"] = { about = "with --page, make the page an app that starts without a network" },
+    ["--online"] = { value = "files", about = "with --app, leave these files and folders out of what the app keeps" },
     ["--rebase"] = { about = "use this cosmic's launcher and cores with the file's program" },
     ["--bom"] = { value = "kind", moved = "`cosmic bom <list|licenses|cyclonedx> <file>` shows a file's components" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },

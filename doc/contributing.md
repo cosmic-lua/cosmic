@@ -136,7 +136,7 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 ## open the PR
 
 Once the review is done and its findings are fixed, run
-`bin/cosmic cmd/ci/main.tl hand-over --title "area: summary" --body FILE`
+`bin/cosmic cmd/ci hand-over --title "area: summary" --body FILE`
 ([`internal/ci/hand_over.tl`]). It merges main, checks the tree, runs
 the changed tests with `--check-types` and the whole suite, pushes the
 branch, and opens a PR ready for a train. Add `--draft` to open a draft
@@ -165,7 +165,7 @@ to get green.
 [`doc/landing.md`] says what each job and train runs, and how to test on
 macOS or another platform before landing. No train takes a change under
 `.github/workflows/`. [`doc/landing.md`] also says how to land one by
-hand (`bin/cosmic cmd/ci/main.tl train-by-hand NUMBER...`).
+hand (`bin/cosmic cmd/ci train-by-hand NUMBER...`).
 
 Once the PR merges, run `git worktree remove <path>` and
 `git branch -d <branch>`, and delete the worktree's build directory
