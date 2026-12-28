@@ -1,4 +1,4 @@
-// Checks a page that has only what `cosmic pack --page DIR` writes, in a browser:
+// Checks a page that has only what `cosmic pack --page DIR --app` writes, in a browser:
 //
 //   node core/wasm/page_check.mjs DIR BROWSER DRIVER
 //
@@ -6,9 +6,12 @@
 // It loads the page twice. Each time a web worker starts cosmic, checks a program, runs it, and reads what the page answers late; the second
 // time the files of the first are still there, with an encrypted volume that only its key opens. In Chrome, which can stand in for the device
 // that keeps passkeys, that key is from a passkey: made by the first load and asked for by the second. A browser that cannot pause a program (JSPI) fails. It prints how long each took.
+//
+// Then it opens the app of that folder, and again with the server stopped; then a second version of it, which the next load is to show whole, and without the server too.
 
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readFileSync, statSync} from 'node:fs';
 import {createServer} from 'node:http';
 import path from 'node:path';
@@ -70,18 +73,25 @@ const work = async (program, key) => {
 };
 const script = `onmessage = ({data}) => (${work})(${JSON.stringify(readFileSync(new URL('../../internal/ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
-const types = {'.mjs': 'text/javascript', '.wasm': 'application/wasm'};
+const types = {'.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json'};
+// The app of the folder, at `/app/`. Its second version has another title and the headers that shared memory takes.
+const second = {on: false, files: {}, headers: {'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp'}};
+let asked = [];
 const server = createServer((request, answer) => {
   if (request.url === '/' || request.url === '/?passkey') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
   if (request.url === '/worker.js') return answer.writeHead(200, {'content-type': 'text/javascript'}).end(script);
-  const file = path.join(dir, path.normalize(request.url));
+  const app = request.url.startsWith('/app/'), name = path.normalize(request.url.replace(/\?.*/, '').replace(/^\/app\//, '/').replace(/\/$/, '/index.html'));
+  if (app) asked.push(name);
+  if (app && second.on) for (const [header, value] of Object.entries(second.headers)) answer.setHeader(header, value);
+  if (app && second.on && second.files[name]) return answer.writeHead(200, {'content-type': types[path.extname(name)]}).end(second.files[name]);
+  const file = path.join(dir, name);
   if (!statSync(file, {throwIfNoEntry: false})?.isFile()) return answer.writeHead(404).end();
   answer.writeHead(200, {'content-type': types[path.extname(file)] ?? 'application/octet-stream'}).end(readFileSync(file));
 });
 const free = () => new Promise(done => { const one = createServer().listen(0, '127.0.0.1', () => { const {port} = one.address(); one.close(() => done(port)); }); });
 const pause = ms => new Promise(done => setTimeout(done, ms));
 await new Promise(done => server.listen(0, done));
-const address = `http://localhost:${server.address().port}/`, port = await free(), child = spawn(driver, [`--port=${port}`], {stdio: 'ignore'});
+const at = server.address().port, address = `http://localhost:${at}/`, port = await free(), child = spawn(driver, [`--port=${port}`], {stdio: 'ignore'});
 let failed, session;
 child.on('error', error => { failed = error; });
 const ask = async (method, path, body) => {
@@ -115,6 +125,41 @@ try {
     assert.match(other.text, /encrypted with another key/);
     assert.match(unkeyed.text, /encrypted, and no key was given/);
   }
+  const until = async (script, what) => {
+    for (const end = Date.now() + MOST_MS; !await read(`return ${script}`); await pause(50)) assert.ok(Date.now() < end, `${what} took over ${MOST_MS} ms: ${await read('return document.body?.innerText')}`);
+  };
+  const stop = () => new Promise(done => { server.close(done); server.closeAllConnections(); }), start = () => new Promise(done => server.listen(at, done));
+  // The program of the page runs, and a worker reads a part of it by a request that waits, as a program that needs one does.
+  const works = async what => {
+    const began = Date.now();
+    await ask('POST', `/session/${session}/url`, {url: `${address}app/?${encodeURIComponent(what)}`});
+    await until(`document.querySelector('#said')?.textContent.includes('the program ended with 0')`, what);
+    const ran = Date.now() - began;
+    await read(`const script = "const request = new XMLHttpRequest(); try { request.open('GET', '${address}app/program/9.wasm', false); request.send(); postMessage(request.status); } catch (error) { postMessage(String(error)); }";
+      new Worker(URL.createObjectURL(new Blob([script]))).onmessage = ({data}) => { window.part = data; }`);
+    await until('window.part', `${what}: a part`);
+    console.log(`${what}: ran in ${ran} ms, a part by a request that waits: ${await read('return window.part')}`);
+    return read('return {title: document.title, isolated: crossOriginIsolated}');
+  };
+  const kept = async what => { await read('navigator.serviceWorker.ready.then(() => { window.kept = true; })'); await until('window.kept', what); };
+  const {title} = await works('the app');
+  await kept('to keep the app');
+  await stop();
+  assert.deepEqual(await works('the app without the server'), {title, isolated: false});
+  await start();
+  asked = [];
+  await works('the app with the server again');
+  assert.deepEqual([...new Set(asked)].filter(name => name !== '/offline.js').sort(), ['/files.json', '/index.html'], 'a load asks for the list and the page alone');
+  second.files['/index.html'] = readFileSync(`${dir}/index.html`, 'utf8').replace(/<title>.*<\/title>/, '<title>second</title>');
+  const files = JSON.parse(readFileSync(`${dir}/files.json`, 'utf8'));
+  second.files['/files.json'] = JSON.stringify({...files, 'index.html': createHash('sha256').update(second.files['/index.html']).digest('hex')});
+  second.on = true;
+  assert.deepEqual(await works('the second version'), {title: 'second', isolated: true});
+  // Kept once the store has this version as a whole.
+  await read(`(async () => { while (!(await (await caches.open((await caches.keys())[0])).match('${address}app/offline.js/whole').then(set => set.text())).includes('require-corp')) await new Promise(done => setTimeout(done, 50)); window.whole = true; })()`);
+  await until('window.whole', 'to keep the second version');
+  await stop();
+  assert.deepEqual(await works('the second version without the server'), {title: 'second', isolated: true});
   console.log('page_check: PASS');
 } catch (error) {
   console.error(error);

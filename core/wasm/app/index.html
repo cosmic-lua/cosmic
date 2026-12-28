@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>@NAME@</title>
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" href="icon.svg">
+<style>
+:root { color-scheme: light dark; font: 1rem/1.5 ui-monospace, monospace; }
+body { max-width: 80ch; margin: 1rem auto; padding: 0 1rem; }
+pre { font: inherit; white-space: pre-wrap; }
+input { font: inherit; width: 100%; box-sizing: border-box; }
+</style>
+<pre id="said"></pre>
+<form id="line"><input id="typed" aria-label="a line for the program" autocomplete="off" autofocus></form>
+<script type="module">
+// Shows what the program writes, and gives it each line that is entered. `cosmic pack --page DIR --app` wrote this file once: it is yours to change.
+const worker = new Worker('worker.js', {type: 'module'});
+worker.onmessage = ({data}) => {
+  if (data.text) said.append(data.text);
+  // From here on the page starts without a network too, once `navigator.serviceWorker.ready` resolves.
+  if (data.loaded) navigator.serviceWorker?.register('offline.js');
+};
+line.onsubmit = event => { event.preventDefault(); worker.postMessage(`${typed.value}\n`); typed.value = ''; };
+</script>
+</html>
