@@ -253,6 +253,13 @@ https hosts through its proxy on the loopback. The program sends
 request again with the key, as a sandbox's relay does for a `credential`
 grant.
 
+[`cosmic.watch`] waits for files to change, with one queue of the system
+([`core/watch.c`]): inotify on Linux, a kqueue on macOS, and in a page a
+stream that the host fills. A mounted volume adds its files to the same
+queue. The system tells of a write to the volume's log, whoever makes
+it, and [`internal/cosmic/volume_calls.tl`] then compares each watched
+file's time of change, which moves on with every change.
+
 A database that [`cosmic.sqlite`] opens with a key has another VFS under
 SQLite ([`core/sealed_vfs.c`]). It seals each page, and each frame of
 the log and the journal, as it goes to disk, bound to its place. A
@@ -446,8 +453,8 @@ build. Because it is unstripped, every runner builds it at one fixed
 path so no runner's path appears in its bytes.
 
 The C layer is POSIX plus a declared platform seam. There is no
-signalfd, inotify, epoll, or procfs outside modules guarded as
-Linux-only.
+signalfd, epoll, or procfs outside modules guarded as Linux-only, and
+inotify has a kqueue beside it in one file ([`core/watch.c`]).
 
 ### the line between C and Teal
 
@@ -2492,6 +2499,7 @@ with the status `proposed`.
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
+[`core/watch.c`]: ../core/watch.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2535,6 +2543,7 @@ with the status `proposed`.
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.volume`]: ../cosmic/volume.tl
+[`cosmic.watch`]: ../cosmic/watch.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl

@@ -17,7 +17,7 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {Worker} from 'node:worker_threads';
 import {deflateSync} from 'node:zlib';
-import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
+import {BlobBytes, Host, PartedBytes, Policy, PrivateFiles, SharedBytes, SharedFiles, loadProgram, locked, partPlaces} from './host.mjs';
 import {fetching} from './worker_http.mjs';
 
 const [core, runs = '200', program] = process.argv.slice(2);
@@ -596,6 +596,14 @@ made in the directory that moved true
 in one that is gone ENOENT
 run without its mode EACCES
 `]);
+    // A program is told of the files that change, whoever writes them: at last the page, as another host's worker does.
+    const files = new SharedFiles(await PrivateFiles.open('watched', sealed), {databases: ['/shared.db']});
+    files.create('/shared.db', 'file');
+    const writes = (host, said) => Buffer.concat(said).includes('the page writes') ? SharedBytes.from(host.shared.nodes.get('/shared/shared.db').bytes.message, () => true).write(Buffer.from('x'), 0) : setTimeout(writes, 50, host, said);
+    const told = "an append: file\nanother file in its place: file\na child's: file\na child's in the directory: dir\nan append there: dir\na new file: none\na mode: file\na move: dir\nbeside them timed out\n";
+    assert.deepEqual(await run({PWD: '/tmp'}, undefined, ['watches'], (host, said) => { host.mount('/shared', files); writes(host, said); }), [0, `${told}${told}the page writes\ntold of /shared/shared.db\n`]);
+    files.remove(files.list()[0].bytes, '/shared.db');
+    files.close();
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['pipes']), [0, 'pipes of 3\n']);
     // A program serves files, which another uses.
     assert.deepEqual(await run({PWD: '/data'}, undefined, ['directories']), [0, 'has body ctl event, first\n/windows/ctl: no such command\nfollows\ntold an event\nevent 0\n' +
