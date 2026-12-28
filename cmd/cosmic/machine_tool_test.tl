@@ -115,8 +115,9 @@ local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: str
   local key = string.rep("\n\0k{", 8)
   for _, line in ipairs({ "echo secret > note", "cat note" }) do
     local client <close> = machine(tmp, "--encrypted", "disk.db")
-    -- In two pieces, the second with a request.
+    -- In two pieces, the second with a request, and a pause in which the machine reads the first.
     assert(assert(client.child.stdin_stream):write(key:sub(1, 7)))
+    assert(Clock.sleep(Clock.ms(500)))
     local request: Machine.Request = { id = "sh", start = { words = { "sh", "-c", line } } }
     assert(assert(client.child.stdin_stream):write(key:sub(8) .. assert(Json.encode_any(request)) .. "\n"))
     assert(client:status("sh") == 0, client.said["sh:2"])
@@ -137,7 +138,7 @@ local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: str
   refused({ "machine", "--encrypted", "disk.db" }, string.rep("x", 32), "encrypted with another key")
   refused({ "machine", "--encrypted", "disk.db" }, "short", "no key of the disk")
   refused({ "machine", "disk.db" }, "", "no key was given")
-  refused({ "machine", "--encrypted", "plain.db" }, key, "not encrypted")
+  refused({ "machine", "--encrypted", "plain.db" }, key, "not an encrypted database")
   refused({ "machine", "--encrypted" }, key, "--encrypted needs the file")
 end
 
