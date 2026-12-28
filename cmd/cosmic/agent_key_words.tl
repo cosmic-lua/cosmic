@@ -1,5 +1,4 @@
---- Prompts and messages for `cosmic agent key`, shared whether a file keeps the keys ([`cmd.cosmic.agent`]) or the
---- desktop does ([`cmd.cosmic.tabos.commands`]).
+--- Prompts and messages for `cosmic agent key` ([`cmd.cosmic.agent`]).
 
 local Keys = require("cosmic.agent.keys")
 

@@ -60,7 +60,6 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
-local PageOnly = require("cmd.cosmic.page_only")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Time = require("cosmic.time")
@@ -875,8 +874,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   -- A complaint can name a peer or a file it sent.
   local function complain(line: string) said(safe(line)) end
   local line = line_of(read)
-  local elsewhere = PageOnly.refused("tailscale", line.command, complain)
-  if elsewhere ~= nil then return elsewhere end
   local parsed = line.flags
   local socket = parsed.values["--socket"]
   if socket == "" then
@@ -921,7 +918,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its up, down, logout and serve run only in a terminal of the desktop, and exit 5 elsewhere. Its proxy, browse, forward and machine run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), its exec with the status of the program of the other machine, 5 where that machine could not be reached or was lost, and connect 0 once the connection ended, 5 where it failed or no node runs.",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy, browse, forward and machine run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), its exec with the status of the program of the other machine, 5 where that machine could not be reached or was lost, and connect 0 once the connection ended, 5 where it failed or no node runs.",
   passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 

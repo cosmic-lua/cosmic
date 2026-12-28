@@ -41,8 +41,8 @@
 --- - `key [provider]` keeps the API key of `anthropic`, `openai`, `gemini` or `openrouter`, used when the environment
 ---   sets none. It prompts for the key without echoing it, or reads a line from standard input. At a terminal,
 ---   `key openrouter` also prints a sign-in page and accepts the code from that page instead of a key. The key goes
----   to `~/.config/cosmic/agent-keys.json`, which you alone can read and the sandboxed tools cannot. In a
----   `cosmic desktop` terminal, the browser keeps the key and `--app` is refused. `--clear` forgets it. With no
+---   to `~/.config/cosmic/agent-keys.json`, which you alone can read and the sandboxed tools cannot.
+---   `--clear` forgets it. With no
 ---   provider, it says which keys are set. `key github` signs in to GitHub using cosmic's GitHub App: enter the shown
 ---   code on GitHub's page and choose the App's repositories at the address it prints. `--app ID` signs in with your
 ---   own App using that client id, and later sign-ins reuse it until `--clear`. A run keeps its starting token.

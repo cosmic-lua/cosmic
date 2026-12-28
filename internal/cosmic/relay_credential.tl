@@ -16,8 +16,8 @@
 ---   reads, which refuses a request with two readings, and
 ---   [`cosmic.http`] writes a new one: no byte of the program's framing is
 ---   passed on. One request is read from a connection.
---- - The placeholder is looked for in `Authorization` and `X-Api-Key`
----   alone, as the whole credential. Anywhere else (a path, a body, a
+--- - The placeholder is looked for in `Authorization`, `X-Api-Key` and
+---   `X-Goog-Api-Key` alone, as the whole credential. Anywhere else (a path, a body, a
 ---   User-Agent) a server may keep it and show it.
 --- - No redirect is followed: the program gets it.
 --- - TRACE, which has a server send the request back, is refused, and a
@@ -44,6 +44,7 @@ local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local type Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local type Config = require("internal.cosmic.relay_config")
@@ -63,8 +64,9 @@ local record Credential
     --- `pair`, loaded by the first exchange that needs it.
     mut certs?: Tls.Certs
     --- Connects to the host's port 443. The same function for each request
-    --- to one host, so that [`cosmic.http`] keeps its connections.
-    dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    --- to one host, so that [`cosmic.http`] keeps its connections. Nil to
+    --- connect as this process does, through the proxy its environment names.
+    dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     --- How long the request's head may take.
     head_ns: integer
     --- How long either side may send nothing.
@@ -73,7 +75,7 @@ local record Credential
 end
 
 --- The headers a placeholder is looked for in.
-local CARRIERS <const>: {string} = { "authorization", "x-api-key" }
+local CARRIERS <const>: {string} = { "authorization", "x-api-key", "x-goog-api-key" }
 
 --- Whether the request header `name` asks for a reply in another form than
 --- the server would give. `Content-Range` says what the request's own body is.
@@ -281,11 +283,27 @@ local function filled(value: string, held: {Config.Credential}): Filled?
   if scheme ~= nil and SCHEMES[scheme:lower():sub(1, -2)] ~= true then return nil end
   if scheme == nil or given == nil then scheme, given = "", value end
   for _, one in ipairs(held) do
-    if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
+    if given == one.placeholder or given:lower() == one.given then
+      return { value = scheme .. one.value, names = one.name }
+    end
   end
   if scheme:lower():find("^basic ") == nil then return nil end
-  local decoded, _ = Codec.unbase64(given)
-  local user, password = (decoded or ""):match("^([^:]*):(.*)$")
+  local unbased, _ = Codec.unbase64(given)
+  local decoded = unbased or ""
+  for _, one in ipairs(held) do
+    -- Such a name may hold a colon itself.
+    local named = one.given
+    if named ~= nil then
+      local lower = decoded:lower()
+      if String.starts_with(lower, named .. ":") then
+        decoded = one.placeholder .. decoded:sub(#named + 1)
+      end
+      if String.ends_with(lower, ":" .. named) then
+        decoded = decoded:sub(1, -#named - 1) .. one.placeholder
+      end
+    end
+  end
+  local user, password = decoded:match("^([^:]*):(.*)$")
   if user == nil or password == nil then return nil end
   local real_user, real_password = user, password
   local names: mut {string} = {}

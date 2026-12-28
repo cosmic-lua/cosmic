@@ -115,7 +115,7 @@ local record rules
   --- placeholder, new for each start. The program sends its requests to `https://api.github.com`, or `http://`,
   --- through the sandbox's relay as its proxy variables direct. The relay reads each request and sends it again over
   --- TLS to that host's port 443, replacing the placeholder with the secret value. It does so only in an
-  --- `Authorization` or `X-Api-Key` header: as the whole value, after a scheme (`Bearer`), or as the user or password
+  --- `Authorization`, `X-Api-Key` or `X-Goog-Api-Key` header: as the whole value, after a scheme (`Bearer`), or as the user or password
   --- of a `Basic` header (for a password, the user is at most 16 bytes). No other host receives the value. A redirect
   --- goes back to the program, and the value in a reply is replaced with the placeholder again, including in base64.
   --- A compressed reply is refused, and the program gets no part of a body (a range), so no download resumes. The
