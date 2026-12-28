@@ -30,6 +30,27 @@ local function test_a_program_without_volumes_is_in_no_other_directory(tmp: stri
   assert(held == nil and tostring(why):find("cwd is in a mounted volume", 1, true) ~= nil, tostring(why))
 end
 
+--- What a program writes to a file of a volume is held for larger writes, but not until the program ends.
+local function test_an_output_is_in_the_volume_while_the_program_runs(tmp: string)
+  local volume <close> = assert(Volume.memory())
+  assert(volume:mount(tmp .. "/v"))
+  local path = tmp .. "/v/out"
+  local output, input = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT)), assert(sys.pipe())
+  local running <close> = assert(Child.start({ "/bin/sh", "-c", "echo one; read line; echo two" },
+    { stdin = input.reader, stdout = output, timeout_ns = LONG }))
+  assert(sys.close(input.reader))
+  assert(sys.close(output))
+  while Fs.read(path) == "" do
+    assert(not assert(running:try_wait()).finished)
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+  assert(Fs.read(path) == "one\n")
+  assert(sys.write(input.writer, "go\n"))
+  assert(sys.close(input.writer))
+  assert(assert(running:wait()).ok)
+  assert(Fs.read(path) == "one\ntwo\n")
+end
+
 --- A parent that is killed leaves the copy. It stays while the program runs, and the next start from a volume then
 --- removes it.
 local function test_the_copy_of_a_killed_parent_goes_after_the_program(tmp: string)

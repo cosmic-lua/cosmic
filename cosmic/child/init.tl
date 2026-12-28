@@ -57,6 +57,7 @@
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Mounts = require("internal.cosmic.mounts")
+local Sinks = require("cosmic.child.sink")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type RelayConfig = require("internal.cosmic.relay_config")
@@ -647,7 +648,7 @@ local record Pipe
   mut reader_closed: boolean
   mut consuming: boolean
   --- The mounted-volume file that this process writes the output to.
-  sink?: integer
+  sink?: Sinks.Sink
 end
 
 --- Bounds and borrowed destinations for [`Handle.drain`].
@@ -888,8 +889,7 @@ end
 local function keep(self: Handle, stream: Pipe, data: string)
   local sink = stream.sink
   if sink ~= nil then
-    local put, _, _ = sys.write(sink, data)
-    if put ~= #data then stream.truncated = true end
+    if not sink:add(data) then stream.truncated = true end
     return
   end
   if stream.streamed then
@@ -925,7 +925,7 @@ local function end_stream(stream: Pipe)
     close_fd(fd)
     stream.fd = nil
     local sink = stream.sink
-    if sink ~= nil then local _, _ = sys.close(sink) end
+    if sink ~= nil and not sink:close() then stream.truncated = true end
   end
 end
 
@@ -1099,6 +1099,7 @@ end
 --- available data and writes what fits. Returns whether anything moved, and any [`Failure`] that ended the wait early
 --- (such as a cancel). A "feed" entry only ends the wait; its writer does the writing. With `signalled`, a signal
 --- caught by an open guard also ends the wait and drains the guards' wake pipe so the caller can read the guard.
+--- Writes what is held for a file of a volume once that is due, and waits no longer than until then.
 ---
 --- In a [`Poll.run`] task, the wait yields to the run so other tasks can execute. Once the task is cancelled, a
 --- `cancellable` pump returns false and a Failure of kind "cancelled" at once. Any other pump waits shielded from
@@ -1106,6 +1107,19 @@ end
 --- finish.
 local function pump(entries: mut {Entry}, timeout_ns: integer,
                     cancellable?: boolean, signalled?: boolean): boolean, Failure?
+  for _, e in ipairs(entries) do
+    local stream = e.output
+    local sink = if stream ~= nil then stream.sink else nil end
+    local due = if sink ~= nil then sink.due else nil end
+    if stream ~= nil and sink ~= nil and due ~= nil then
+      local left = due - now()
+      if left <= 0 then
+        if not sink:flush() then stream.truncated = true end
+      elseif timeout_ns < 0 or left < timeout_ns then
+        timeout_ns = left
+      end
+    end
+  end
   -- Clock.sleep and Poll.ready yield through the run inside a task, and block the thread everywhere else (outside a
   -- run, or in a killed task's `<close>` handler). One call serves both; only a wait through the run needs shielding
   -- from cancellation.
@@ -2088,7 +2102,6 @@ local STDOUT_WORDS <const> = { inherit = true, null = true, capture = true, stre
 local STDERR_WORDS <const> = {
   inherit = true, null = true, capture = true, stdout = true, stream = true,
 }
-local FD_WORDS <const> = { capture = true }
 
 local function without_nul(value: string, name: string)
   if value:find("\0", 1, true) then error("child: " .. name .. " contains a NUL byte", 4) end
@@ -2159,7 +2172,7 @@ local function validate(argv: {string}, opts: Options)
       if number < 3 or number > 255 then
         error("child: fds keys are child descriptors from 3 to 255", 3)
       end
-      descriptor(value, "fds[" .. tostring(number) .. "]", FD_WORDS)
+      descriptor(value, "fds[" .. tostring(number) .. "]", { capture = true })
     end
   end
   local capture_limit = opts.capture_limit
@@ -2242,9 +2255,10 @@ local function capture(wiring: Wiring, child_fd: integer, streamed?: boolean, si
   wiring.ours[#wiring.ours + 1] = ends.reader
   local nonblocking, nonblocking_trouble = sys.set_nonblocking(ends.reader, true)
   if not nonblocking then return nil, nonblocking_trouble end
+  local to_file = if sink ~= nil then Sinks.new(sink) else nil end
   wiring.streams[#wiring.streams + 1] = {
     fd = ends.reader, child_fd = child_fd, chunks = {}, queue = {}, size = 0, truncated = false,
-    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false, sink = sink,
+    streamed = streamed == true, head = 1, tail = 0, reader_closed = false, consuming = false, sink = to_file,
   }
   return ends.writer, ""
 end
