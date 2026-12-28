@@ -1052,12 +1052,11 @@ export class PrivateFiles {
     try {
       // The file `pool` first: who has it has the pool, and what is listed after it stays so.
       const mark = await files.handle('pool'), numbers = [];
-      for await (const [at] of files.directory.entries()) if (/^\d+$/.test(at)) numbers.push(Number(at));
+      for await (const [at] of files.directory.entries()) if (/^\d+$/.test(at)) numbers.push(Number(at)); else if (at === 'image') files.image = await files.handle(at);
       files.count = numbers.reduce((most, at) => Math.max(most, at + 1), 0);
       files.check(mark, numbers.length > 0);
       files.log = await files.handle('log');
-      files.image = await files.handle('image');
-      files.imaged = files.image.getSize() > 0;
+      files.imaged = files.image?.getSize() > 0;
       // Where the storage is full, the first write that needs more of it asks again.
       try { files.logs(); } catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
       const found = [];
@@ -1289,6 +1288,7 @@ export class PrivateFiles {
       }
     };
     try {
+      this.image ??= await this.handle('image');
       this.image.truncate(0);
       this.imaged = true;
       put(new Uint8Array(new Uint32Array([words.length]).buffer)); put(words); parts.forEach(put);
