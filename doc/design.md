@@ -266,7 +266,8 @@ With `--app`, the page also gets a service worker
 Each load asks the network for that list and the page, and takes each
 file from what the browser keeps under its digest, so it also works
 without a network. The program's index names the digest of each part, and
-a part is asked for with it, so parts of two versions never mix. Over a slow network this is also
+a part is asked for with it, so the service worker never mixes parts of
+two versions. Over a slow network this is also
 the fastest reload, because no kept file is asked about.
 
 A page can also offer a virtual file whose bytes it generates on demand

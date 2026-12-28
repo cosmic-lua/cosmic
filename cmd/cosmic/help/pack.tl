@@ -98,7 +98,7 @@
 --- - `offline.js`, a service worker that keeps the files of that list. A page takes it with
 ---   `navigator.serviceWorker.register('offline.js')`, and `navigator.serviceWorker.ready` resolves once all are
 ---   kept. After that, a load asks the network for `files.json` and the page, and loads only files that changed.
----   A part of the program that does not match its index never reaches the program.
+---   From then on, a part of the program that does not match its index never reaches the program.
 ---
 --- A page of your own also needs `<link rel="manifest" href="app.webmanifest">` to be installed. Each visitor keeps
 --- the whole folder, so leave out large files that few need. To end an app, remove `files.json` from the server: the

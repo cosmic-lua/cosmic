@@ -20,7 +20,8 @@ let now;
 const coming = new Map();
 let keeping = Promise.resolve();
 
-const place = ({files, policy}, name) => `${HERE}${OWN}?${files[name]}${/\.(html|m?js)$/.test(name) ? `&${encodeURIComponent(policy)}` : ''}`;
+// As the store writes an address, which has a quote as `%27`.
+const place = ({files, policy}, name) => new URL(`${HERE}${OWN}?${files[name]}${/\.(html|m?js)$/.test(name) ? `&${encodeURIComponent(policy)}` : ''}`).href;
 const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 const known = async what => (await caches.match(`${HERE}${OWN}/${what}`, {cacheName: STORE}))?.json();
 const note = async (what, set) => (await caches.open(STORE)).put(`${HERE}${OWN}/${what}`, new Response(JSON.stringify(set)));
@@ -69,15 +70,16 @@ async function asked() {
   return {files: await list.json(), policy: POLICY.map(name => page.headers.get(name) ?? '').join('\n').replace(/'nonce-[^']*'/g, '')};
 }
 
-/** Has every file of `set` here, then lets go of all others but those of the last such set, which a tab may still run. */
+/** Has every file of `set` here, beside those of the last such set, which a tab may still run. All others go first, to make room. */
 async function keep(set) {
   const last = await known('whole'), places = one => Object.keys(one.files).map(name => place(one, name)), left = Object.keys(set.files);
   if (last && same(set, last)) return;
+  const store = await caches.open(STORE), held = async () => (await store.keys()).map(({url}) => url), wanted = new Set([...places(set), ...last ? places(last) : []]);
+  for (const url of await held()) if (url.startsWith(`${HERE}${OWN}?`) && !wanted.has(url)) await store.delete(url);
   await Promise.all(Array.from({length: AT_ONCE}, async () => { while (left.length) await file(set, left.shift()); }));
-  const store = await caches.open(STORE), here = (await store.keys()).map(({url}) => url), wanted = new Set([...places(set), ...last ? places(last) : []]);
+  const here = await held();
   if (!places(set).every(at => here.includes(at))) throw new Error('the browser has no room for it');
   await note('whole', set);
-  for (const url of here) if (url.startsWith(`${HERE}${OWN}?`) && !wanted.has(url)) await store.delete(url);
 }
 /** One after the other, or the end of one would take the files of the next. */
 const keep_next = set => (keeping = keeping.catch(() => {}).then(() => keep(set)));
@@ -93,12 +95,12 @@ async function begin(event) {
   }).catch(error => console.warn(`this page is not kept anew: ${error.message}`)));
   now = await (whole ? Promise.race([fresh, new Promise(done => setTimeout(done, WAIT_MS, whole))]) : fresh).catch(() => whole);
   // A worker that starts later in this load reads it, as the browser may end this script at any time.
-  if (now) await note('now', now).catch(() => {});
+  if (now) await note('now', now).catch(async () => (await caches.open(STORE)).delete(`${HERE}${OWN}/now`));
   return now;
 }
 
 async function answer(event, name) {
-  const {request} = event, [digest] = /(?<=\?)[0-9a-f]{64}$/.exec(request.url) ?? [];
+  const {request} = event, [, digest] = /\/program\/\d+\.wasm\?([0-9a-f]{64})$/.exec(request.url) ?? [];
   let set = now;
   if (request.destination === 'document') set = await begin(event);
   else if (!set) { set = await known('now'); now ??= set; }

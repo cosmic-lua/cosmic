@@ -74,8 +74,9 @@ const work = async (program, key) => {
 const script = `onmessage = ({data}) => (${work})(${JSON.stringify(readFileSync(new URL('../../internal/ci/testdata/wasm/cmd/kept/main.tl', import.meta.url), 'utf8'))}, data).then(said => postMessage(said), error => postMessage({error: String(error?.stack ?? error)}));`;
 
 const types = {'.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json'};
+const sum = bytes => createHash('sha256').update(bytes).digest('hex');
 // The app of the folder, at `/app/`. Its second version has another title and the headers that shared memory takes.
-const second = {on: false, files: {}, headers: {'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp'}};
+const second = {on: false, files: {}, headers: {'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'content-security-policy': `default-src 'self' blob: 'unsafe-inline' 'unsafe-eval'`}};
 let asked = [];
 const server = createServer((request, answer) => {
   if (request.url === '/' || request.url === '/?passkey') return answer.writeHead(200, {'content-type': 'text/html'}).end(page);
@@ -132,7 +133,7 @@ try {
   // The program of the page runs, and a worker reads a part of it by a request that waits, as a program that needs one does.
   const works = async what => {
     const began = Date.now();
-    await ask('POST', `/session/${session}/url`, {url: `${address}app/?${encodeURIComponent(what)}`});
+    await ask('POST', `/session/${session}/url`, {url: `${address}app/?${sum(what)}`});
     await until(`document.querySelector('#said')?.textContent.includes('the program ended with 0')`, what);
     const ran = Date.now() - began;
     await read(`const script = "const request = new XMLHttpRequest(); try { request.open('GET', '${address}app/program/9.wasm', false); request.send(); postMessage(request.status); } catch (error) { postMessage(String(error)); }";
@@ -154,7 +155,7 @@ try {
   second.files['/index.html'] = readFileSync(`${dir}/index.html`, 'utf8').replace(/<title>.*<\/title>/, '<title>second</title>');
   const files = JSON.parse(readFileSync(`${dir}/files.json`, 'utf8'));
   // The last part, which this start does not read, has other bytes.
-  const index = JSON.parse(readFileSync(`${dir}/program/index.json`, 'utf8')), last = index.digests.length - 1, old = index.digests[last], sum = bytes => createHash('sha256').update(bytes).digest('hex');
+  const index = JSON.parse(readFileSync(`${dir}/program/index.json`, 'utf8')), last = index.digests.length - 1, old = index.digests[last];
   const part = `/program/${last}.wasm`, changed = readFileSync(dir + part).map(byte => byte ^ 1);
   second.files[part] = changed;
   second.files['/program/index.json'] = JSON.stringify({...index, digests: index.digests.with(last, sum(changed))});
