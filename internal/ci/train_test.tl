@@ -143,6 +143,7 @@ local function open(w: World, numbers: {integer}, ...: string)
     w.get["commits/" .. head .. "/check-runs?check_name=macos&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=js&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=safari&filter=latest&per_page=100"] = '{"check_runs":[]}'
+    w.get["commits/" .. head .. "/check-runs?check_name=native-host&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["pulls/" .. tostring(number)] = pull(number)
     w.git["rev-parse refs/train/" .. tostring(number)] = head .. "\n"
     w.git["rev-list --count --no-merges HEAD.." .. head] = "1\n"
@@ -524,7 +525,12 @@ local function test_a_check_of_some_paths_must_have_passed()
     { passed .. "," .. one:format("completed", '"skipped"', 2), true },
     { failed:gsub("github%-actions", "another-app"), true },
   }
-  for name, waits in pairs({ macos = "its macOS check has not passed", js = "the check of its JavaScript modules has not passed", safari = "its page in Safari has not passed" }) do
+  for name, waits in pairs({
+      ["macos"] = "its macOS check has not passed",
+      ["js"] = "the check of its JavaScript modules has not passed",
+      ["safari"] = "its page in Safari has not passed",
+      ["native-host"] = "the check of its native host has not passed",
+  }) do
     for i, case in ipairs(cases) do
       local w = world()
       w.get["git/matching-refs/heads/train/run-"] = "[]"
