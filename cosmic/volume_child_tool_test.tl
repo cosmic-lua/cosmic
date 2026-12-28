@@ -81,7 +81,7 @@ local function test_a_program_of_the_same_core_starts_by_it(tmp: string)
   local fails = "#!/bin/sh\nexit 7\n"
   local parent = tmp .. "/bin/parent"
   assert(Fs.write(parent, portable(program, fails, core), 0x1ed))
-  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local volume <close> = assert(Volume.open(tmp .. "/v.db", { key = ("k"):rep(32) }))
   assert(volume:mount(tmp .. "/v"))
   local env = Env.all()
   env["COSMIC_PORTABLE_TARGET_ID"] = tostring(core.target)

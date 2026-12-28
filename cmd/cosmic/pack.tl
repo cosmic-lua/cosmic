@@ -203,7 +203,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
 end
 
 --- The scripts that run a wasm program in a page, which this cosmic carries.
-local SCRIPTS <const>: {string} = { "host.mjs", "worker_http.mjs" }
+local SCRIPTS <const>: {string} = { "host.mjs", "passkey.mjs", "worker_http.mjs" }
 
 --- Writes in the folder `dir` what a page of the web needs to run the program `bytes`, whose start loads the modules
 --- `first` beside its main one ([`internal.build.page_parts`]): a line for a person, or nil and why not.

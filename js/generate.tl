@@ -85,7 +85,7 @@ local function main(args: {string}): integer
     end
   end
   write(dir .. "/cosmic.wasm", wasm)
-  for _, name in ipairs({ "host.mjs", "worker_http.mjs" }) do
+  for _, name in ipairs({ "host.mjs", "passkey.mjs", "worker_http.mjs" }) do
     write(dir .. "/" .. name, read("core/wasm/" .. name))
   end
   local core, count = read("js/core.js"):gsub("'@INTEGRITY@'", "'sha256-" .. Codec.base64(Hash.sha256(wasm)) .. "'")
