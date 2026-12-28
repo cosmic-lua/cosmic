@@ -87,3 +87,6 @@ internal/cosmic/resolver_test.tl
 # The processor's features through sysctlbyname (core/syscalls.c's
 # `cpu_features`).
 core/cpu_features_test.tl
+# a watch of files by a kqueue, with a descriptor for each file of a
+# watched directory (core/watch.c).
+cosmic/watch_test.tl
