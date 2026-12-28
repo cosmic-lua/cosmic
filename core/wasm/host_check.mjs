@@ -351,7 +351,7 @@ async function fills() {
     storage.room = Infinity;
   }
   // A full storage takes a journal of 200,000 bytes where the disk ever had a short one, after a stop or a new opening too. An empty one
-  // keeps no more than its room.
+  // keeps no more than its room over an opening.
   for (const how of ['open', 'close', 'stop', 'power']) for (const size of [1000, 3 * 2 ** 20]) for (const committed of [false, true]) {
     storage.exact = true;
     let pool = await PrivateFiles.open('full', sealed), file = pool.create('/a.db-journal', 'file');
@@ -370,6 +370,7 @@ async function fills() {
     for (let round = 0; round < 3; round++) {
       await again();
       assert.equal(file.size, 0);
+      if (how !== 'open') assert.equal(file.length, 8192 + 2 ** 18);
       const bytes = new Uint8Array(200_000).fill(2 + round);
       file.write(bytes, 0);
       if (round < 2) pool.commit();
@@ -382,11 +383,38 @@ async function fills() {
       pool.commit();
       assert.equal(file.length, file.handle.getSize());
     }
-    await again();
-    if (how !== 'open') assert(file.length < 300_000, `it keeps ${file.length} bytes`);
     pool.close();
     pools.delete('full');
     storage.room = Infinity;
+    // A commit in the middle of a write leaves the place of what is not written yet; one that cut the bytes gives it back.
+    pool = await PrivateFiles.open('full', sealed);
+    file = pool.create('/a.db-journal', 'file');
+    const long = new Uint8Array(3 * 2 ** 20).fill(1), other = pool.create('/b', 'file');
+    file.write(long, 0);
+    other.write(new Uint8Array(1000 * 4096), 0);
+    pool.commit();
+    file.resize(0);
+    storage.room = 0;
+    other.write(new Uint8Array(1000 * 4096).fill(2), 0);
+    file.write(long.fill(3), 0);
+    storage.room = 0;
+    pool.commit();
+    assert.deepEqual(contents(file), long);
+    file.resize(0);
+    pool.commit();
+    assert.equal(file.length, 8192 + 2 ** 18);
+    assert.equal(file.length, file.handle.getSize());
+    // What no commit wrote goes at the next opening, where the log is of another file by then.
+    storage.room = Infinity;
+    file.write(long, 0);
+    file.resize(0);
+    pool.commit();
+    other.write(new Uint8Array(1), 0);
+    pool.close();
+    pool = await PrivateFiles.open('full', sealed);
+    assert.equal(pool.named.get('/a.db-journal').length, 8192 + 2 ** 18);
+    pool.close();
+    pools.delete('full');
   }
   // A shared database that has no place is not kept in part, whatever else is.
   const shared = new SharedFiles(await PrivateFiles.open('full', sealed), {databases: ['/s.db'], most: 2 ** 26}), db = shared.create('/s.db', 'file');

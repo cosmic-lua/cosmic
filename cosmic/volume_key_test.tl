@@ -95,7 +95,7 @@ local function test_a_child_has_the_encrypted_volumes_of_its_parent(tmp: string)
   assert(handed.text:find("kkkk", 1, true) == nil and handed.text:find("oooo", 1, true) == nil)
 end
 
---- As in a page, where a volume has a journal: to open a file in it opens that journal.
+--- Where a volume has a journal that keeps its bytes, to open a file in it opens that journal.
 local function test_an_encrypted_database_in_an_encrypted_volume_with_a_journal(tmp: string)
   local volume <close> = assert(Volume.open(tmp .. "/home.db", { key = KEY }))
   assert(volume.files.db:exec("PRAGMA journal_mode = PERSIST"))

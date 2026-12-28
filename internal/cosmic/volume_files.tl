@@ -116,6 +116,10 @@ local PIECE_BITS <const> = 24
 --- How long a file with no name is kept for other programs that may read it still, in nanoseconds.
 local UNNAMED_FOR <const> = 10000000000
 
+--- How many pieces of files with no name one transaction deletes at most. Its journal is then about 110 KB, which a full disk of a
+--- page has room for (`ROOM` in core/wasm/host.mjs).
+local SWEPT_MOST <const> = 256
+
 --- Errnos that Linux, macOS and WASI's libc agree on, or that [`cosmic.sys`] does not name.
 local EIO <const> = 5
 local EBUSY <const> = 16
@@ -215,6 +219,8 @@ local class VolumeFiles is MountedFiles.Files
   held_locks: mut {integer: mut {Holder: boolean}}
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.
   database_locks: mut {integer: mut {integer: integer}}
+  --- Whether the last [`sweep`] left files with no name that it could have deleted.
+  mut unswept: boolean
   --- How many descriptors of this process each file has.
   opens: mut {integer: integer}
   --- The locks that tell other programs of open files with no name ([`VolumeFiles.claim`]).
@@ -231,10 +237,21 @@ local class VolumeFiles is MountedFiles.Files
       return nil, Failure.new(said)
     end)
     if done then
+      while self.unswept do
+        self.unswept = false
+        local swept, _ = self.db:transact(function(): (true) | (nil, Failure)
+          local said, _ = self:sweep(now())
+          if said ~= nil then return nil, Failure.new(said) end
+          return true
+        end)
+        -- What is left goes with a later change.
+        if not swept then self.unswept = false end
+      end
       local told = self.told
       if told ~= nil then told() end
       return true
     end
+    self.unswept = false
     if refusal.errno ~= 0 then return false, refusal.why, refusal.errno end
     return false, broken(why)
   end
@@ -429,15 +446,27 @@ local class VolumeFiles is MountedFiles.Files
     return not alone
   end
 
-  --- Deletes the files that lost their name long enough ago, but for those that a program has open.
+  --- Deletes the files that lost their name long enough ago, but for those that a program has open. It deletes [`SWEPT_MOST`]
+  --- pieces, and sets `unswept` where more are left: [`change`] deletes those in transactions of their own.
   function sweep(self, at: integer): (string, integer) | (nil)
     local db = self.db
     local before = if self.locks == nil then math.maxinteger else at - UNNAMED_FOR end
     local rows, why = db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
     if rows == nil then return broken(why) end
+    local left = SWEPT_MOST
     for _, row in ipairs(rows) do
       local id = row:integer(1)
       if self.opens[id] == nil and not self:claimed(id) then
+        local base = id << PIECE_BITS
+        local cut, cut_why = db:run("DELETE FROM piece WHERE id IN (SELECT id FROM piece WHERE id >= ?1 AND id < ?2 ORDER BY id LIMIT ?3)",
+          { base, base + (1 << PIECE_BITS), left })
+        if not cut then return broken(cut_why) end
+        -- A file with no pieces counts too.
+        left = left - math.max(db:changes(), 1)
+        if left <= 0 then
+          self.unswept = true
+          return nil
+        end
         local done, delete_why = db:run("DELETE FROM file WHERE id = ?1", { id })
         if not done then return broken(delete_why) end
         if self.locks ~= nil then
@@ -753,7 +782,7 @@ Module.EIO = EIO
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles
-  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
+  return { db = db, key = key, device = device, source = source, snapshot = snapshot, locked = false, placeholder = false, locks = if source ~= nil then source .. "-lock-" else nil end, log = log, served = nil, told = nil, unswept = false, held_locks = {}, database_locks = {}, opens = {}, claims = {} }
 end
 
 --- What stands for the encrypted volume in the file `source`, or its `snapshot`, where this program has no key of it.

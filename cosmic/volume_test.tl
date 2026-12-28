@@ -62,6 +62,34 @@ local function test_a_volume_is_kept_in_one_file(tmp: string)
   assert(names(tmp .. "/w") == "kept synced")
 end
 
+--- A journal of a disk in a page has 256 KiB of room (core/wasm/host.mjs), so no removal may need more: not of a large file, nor
+--- of many at a time. A journal that keeps its bytes shows the longest there was.
+local function test_a_removal_needs_a_short_journal(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local db = volume.files.db
+  assert(db:exec("PRAGMA journal_mode = PERSIST"))
+  assert(volume:mount(tmp .. "/v"))
+  local function pieces(): integer
+    return assert(db:one("SELECT count(*) FROM piece"))!:integer(1)
+  end
+  assert(Fs.write(tmp .. "/v/large", ("x"):rep(24 << 20)))
+  for i = 1, 40 do
+    assert(Fs.write(tmp .. "/v/small" .. tostring(i), ("x"):rep(200000)))
+  end
+  assert(Fs.write(tmp .. "/v/last", "x"))
+  assert(Fs.remove(tmp .. "/v/large"))
+  for i = 1, 40 do
+    assert(Fs.remove(tmp .. "/v/small" .. tostring(i)))
+  end
+  assert(pieces() > 1500, "the files with no name went at once")
+  -- As if they had lost their names long ago.
+  assert(db:run("UPDATE file SET changed = 0 WHERE path IS NULL"))
+  assert(Fs.remove(tmp .. "/v/last"))
+  assert(pieces() == 1, tostring(pieces()) .. " pieces are left")
+  local longest = assert(sys.stat(tmp .. "/v.db-journal")).size
+  assert(longest < 200000, "a journal had " .. tostring(longest) .. " bytes")
+end
+
 local function test_a_database_of_something_else_is_refused(tmp: string)
   do
     local db <close> = assert(Sqlite.open(tmp .. "/other.db", { writable = true }))
