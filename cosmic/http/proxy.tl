@@ -4,6 +4,7 @@
 --- `https_proxy`, else `all_proxy`, and `no_proxy` for the hosts that go
 --- direct. An http or https proxy tunnels by CONNECT, and a SOCKS5 one
 --- by its own request.
+--- @tree
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
