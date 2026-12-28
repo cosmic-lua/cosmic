@@ -134,8 +134,9 @@ local function family(): integer
   local _ = child("safe", { timeout_ns = Clock.seconds(20) })
   local _ = child("becomes safe", { timeout_ns = Clock.seconds(20) })
   -- What a child is given stays open in each program that it becomes.
-  local word = assert(sys.open("/safe/word", sys.O_RDONLY, 0))
-  local _ = Child.run({ assert(Proc.executable()), "becomes given twice" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })
+  assert(Fs.write("/tmp/word", "of its parent"))
+  local word = assert(sys.open("/tmp/word", sys.O_RDONLY, 0))
+  local _ = Child.run({ assert(Proc.executable()), "becomes given twice" }, { fds = { [9] = word }, timeout_ns = Clock.seconds(20) })!
   assert(sys.close(word))
   return 0
 end
