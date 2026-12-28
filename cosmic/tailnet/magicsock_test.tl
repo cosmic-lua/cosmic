@@ -551,6 +551,31 @@ local function test_a_window_burst_over_derp_is_held_whole()
   end)
 end
 
+--- The DERP writer takes 12 datagrams of data at a time, or 3 ACKs, in
+--- order, so that the relay's queue of 32 holds what they bring.
+local function test_derp_writer_takes_small_bursts()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local key = keys().node.public.bytes
+    local data, ack = ("d"):rep(1240), ("a"):rep(92)
+    local c = sock:conn(900)
+    local queue: mut {{string}} = {}
+    for _ = 1, 5 do
+      queue[#queue + 1] = { key, ack }
+    end
+    for _ = 1, 14 do
+      queue[#queue + 1] = { key, data }
+    end
+    c.queue = queue
+    assert(#sock:take_burst(c) == 3)
+    local mixed = sock:take_burst(c)
+    assert(#mixed == 6 and mixed[2]![2] == ack and mixed[3]![2] == data, tostring(#mixed))
+    assert(#sock:take_burst(c) == 10 and #c.queue == 0)
+    assert(#sock:take_burst(c) == 0)
+    sock:close()
+  end)
+end
+
 --- The DERP writer sends a whole burst, and a write that failed leaves
 --- its datagrams queued before newer ones, the oldest dropped past the
 --- queue's size.

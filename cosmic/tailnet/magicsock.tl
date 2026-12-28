@@ -109,12 +109,21 @@ local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
 local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
 --- Maximum datagrams queued for a DERP connection; older ones are dropped when full. Go's write channel holds 32
 --- because its writer drains while the stack sends. Here the writer runs only after the stack sends its whole window
---- at once, and a netstack connection's 256 KiB send buffer is about 212 datagrams. A smaller queue would drop
---- datagrams on every round trip.
+--- at once, and a peer's 256 KiB receive window is about 212 datagrams. A smaller queue would drop datagrams on every
+--- round trip.
 local DERP_QUEUE <const> = 256
 --- Queue slots [`Socket.room`] offers. Past this limit, a netstack holds its data unsent, leaving the rest of the
 --- queue for ACKs, disco, and other traffic that sends regardless.
 local DERP_ROOM <const> = 192
+--- What a DERP connection sends in one burst, in datagrams of data. The relay queues 32 datagrams for a peer and drops
+--- the rest, so a longer burst loses some, and TCP slows down for each loss. Go's client sends with no such limit.
+local DERP_BURST <const> = 12
+--- How much of [`DERP_BURST`] a datagram of at most [`DERP_SMALL`] bytes counts for. Most of those are ACKs, and each
+--- one lets the peer send two to four datagrams of data at once.
+local DERP_SMALL_COST <const> = 4
+local DERP_SMALL <const> = 200
+--- The time from one burst of a DERP connection to the next, in which the relay passes the first one on.
+local DERP_PAUSE_NS <const> = Clock.ms(1)
 --- Path limit per peer for pings from new addresses. At this limit, a ping from a new address replaces the oldest
 --- ping-learned path with no pong, or is ignored if none exists. Go prunes at 100 too (addCandidateEndpoint). Paths
 --- from the netmap and call-me-maybe (at most [`MAX_ENDPOINTS`] each) are always added regardless of the count.
@@ -1399,10 +1408,30 @@ local class Socket
     local _, _ = client:close()
   end
 
+  --- Internal: takes the first datagrams of `c`'s queue, at least one and at most a burst ([`DERP_BURST`]), and
+  --- returns them.
+  function take_burst(self, c: Conn): {{string}}
+    local _ = self
+    local burst, rest: mut {{string}}, mut {{string}} = {}, {}
+    local cost = 0
+    for _, item in ipairs(c.queue) do
+      cost = cost + if #item[2]! <= DERP_SMALL then DERP_SMALL_COST else 1 end
+      if #burst == 0 or cost <= DERP_BURST then
+        burst[#burst + 1] = item
+      else
+        rest[#rest + 1] = item
+      end
+    end
+    c.queue = rest
+    return burst
+  end
+
   --- Internal: writes what is queued for `c`, while it is up: Go's
   --- runDerpWriter.
   function write(self, c: Conn)
     local n = c.notifier!
+    -- By how much the last wait between two bursts was too long.
+    local late = 0
     while not c.closed and not self.closed do
       local client = c.client
       local check = c.check
@@ -1425,8 +1454,7 @@ local class Socket
           self:drop_client(c, client)
         end
       else
-        local items = c.queue
-        c.queue = {}
+        local items = self:take_burst(c)
         local on_room = self.opts.on_room
         if on_room ~= nil then on_room() end
         local before = client:drops()
@@ -1439,6 +1467,15 @@ local class Socket
           self:requeue(c, items)
           if why.kind == "cancelled" then return end
           self:drop_client(c, client)
+        elseif #c.queue > 0 then
+          -- A wait ends late, by a timer's grain: the next one is that much shorter.
+          local pause = math.max(DERP_PAUSE_NS - late, 0)
+          local due = Clock.monotonic_ns() + pause
+          local slept, _ = Clock.sleep(pause)
+          if not slept then return end
+          late = Clock.monotonic_ns() - due
+        else
+          late = 0
         end
       end
     end
