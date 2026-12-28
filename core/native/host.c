@@ -311,6 +311,13 @@ enum waited host_waits (program *p, struct want *wants, size_t count, int64_t un
   }
 }
 
+/* Has `p` need its image no more. Until then a save waits for it. */
+static void lets_go (program *p) {
+  pthread_mutex_lock(&p->host->lock);
+  p->image = NULL;
+  pthread_mutex_unlock(&p->host->lock);
+}
+
 /* Waits as the record says that the core leaves where it parks. */
 static void parks (program *p) {
   uint32_t record = p->core.w2c_cosmic_wasm_waiting, fds, count;
@@ -332,7 +339,10 @@ static void parks (program *p) {
   int64_t until = timeout < 0 ? -1 : timeout == 0 ? 0 : host_now(1) + timeout;
   /* A signal that a guard holds ends a wait for descriptors, as poll(2)'s,
    * and no sleep, which has none. */
-  if (host_waits(p, wants, count, until, (fds != 0 ? BREAKS_SIGNAL : 0) | BREAKS_SAVE, stamp) != WAITED_SAVES) return;
+  if (host_waits(p, wants, count, until, (fds != 0 ? BREAKS_SIGNAL : 0) | BREAKS_SAVE, stamp) != WAITED_SAVES) {
+    if (p->image != NULL) lets_go(p);
+    return;
+  }
   /* Nothing of the program is on the stack here, so its memory is all of it.
    * It waits for what is left of the time as it goes on from the image. */
   timeout = until <= 0 ? until : until - host_now(1);
@@ -340,6 +350,7 @@ static void parks (program *p) {
   memcpy(p->core.w2c_memory.data + record + 8, &timeout, 8);
   pthread_mutex_lock(&p->host->lock);
   p->still = true;
+  p->image = NULL;
   pthread_cond_broadcast(&p->host->less);
   while (!atomic_load(&p->stopped)) pthread_cond_wait(&p->host->less, &p->host->lock);
   p->still = false;

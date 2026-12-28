@@ -45,18 +45,26 @@ void host_seal (const uint8_t own[SEAL_KEY], uint64_t number, uint8_t *to, const
   tags(to + size, own, nonce, to, size);
 }
 
-bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *from, size_t size) {
-  uint8_t nonce[12], tag[SEAL_TAG], differs = 0;
-  nonce_of(nonce, number);
+static bool whole (const uint8_t own[SEAL_KEY], const uint8_t nonce[12], const uint8_t *from, size_t size, const uint8_t was[SEAL_TAG]) {
+  uint8_t tag[SEAL_TAG], differs = 0;
   tags(tag, own, nonce, from, size);
-  for (size_t i = 0; i < SEAL_TAG; i++) differs |= tag[i] ^ from[size + i];
+  for (size_t i = 0; i < SEAL_TAG; i++) differs |= tag[i] ^ was[i];
   return differs == 0;
 }
 
-bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size) {
+bool host_sealed (const uint8_t own[SEAL_KEY], uint64_t number, const uint8_t *from, size_t size) {
   uint8_t nonce[12];
-  if (!host_sealed(own, number, from, size)) return false;
   nonce_of(nonce, number);
-  CRYPTO_chacha_20(to, from, size, own, nonce, 1);
+  return whole(own, nonce, from, size, from + size);
+}
+
+bool host_unseal (const uint8_t own[SEAL_KEY], uint64_t number, void *to, const uint8_t *from, size_t size) {
+  uint8_t nonce[12], tag[SEAL_TAG];
+  nonce_of(nonce, number);
+  /* `from` is the file, which may change between two reads. */
+  memcpy(to, from, size);
+  memcpy(tag, from + size, sizeof tag);
+  if (!whole(own, nonce, to, size, tag)) return false;
+  CRYPTO_chacha_20(to, to, size, own, nonce, 1);
   return true;
 }

@@ -871,7 +871,7 @@ void host_forget_image (cosmic_host *host) {
 
 /* Gives the memory that `p` had to its new instance of the core. */
 void host_goes_on (program *p) {
-  cosmic_host *host = p->host;
+  const cosmic_host *host = p->host;
   struct bytes in = { .data = host->image, .length = host->image_size, .at = (size_t)(p->image - host->image) };
   uint32_t global = (uint32_t)host_takes_number(&in);
   size_t length = (size_t)host_takes_number(&in);
@@ -887,10 +887,6 @@ void host_goes_on (program *p) {
     if (!host_unseal(host->image_key, page + 1, to, host->sealed + host->sealed_pages + page * SEALED_PAGE, PAGE)) wasm_rt_trap(WASM_RT_TRAP_OOB);
   }
   p->core.w2c_g0 = global;
-  /* From here on a save may end it if it comes to no wait. */
-  pthread_mutex_lock(&host->lock);
-  p->image = NULL;
-  pthread_mutex_unlock(&host->lock);
 }
 
 /* Opens the first piece of the image in `host->sealed`, and finds each page
@@ -981,9 +977,10 @@ bool cosmic_host_resume (cosmic_host *host, const char *file, const unsigned cha
   host->sealed_size = (size_t)st.st_size;
   if (opens_image(&all, key)) {
     /* A machine that went on twice would do again what it did, and repeat its
-     * random numbers. One that another key sealed stays for that key. */
-    unlink(file);
-    takes_image(&all);
+     * random numbers: of two hosts, the one that removes the file goes on.
+     * One that another key sealed stays for that key. */
+    if (unlink(file) == 0) takes_image(&all);
+    else refuses(&all, "the image could not be removed, or another host took it");
   }
 
   for (size_t i = 0; i < all.pairs; i++) for (int side = 0; side < 2; side++) if (all.ends[i].fds[side] >= 0) close(all.ends[i].fds[side]);
