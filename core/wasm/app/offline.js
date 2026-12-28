@@ -95,7 +95,7 @@ async function begin(event) {
   }).catch(error => console.warn(`this page is not kept anew: ${error.message}`)));
   now = await (whole ? Promise.race([fresh, new Promise(done => setTimeout(done, WAIT_MS, whole))]) : fresh).catch(() => whole);
   // A worker that starts later in this load reads it, as the browser may end this script at any time.
-  if (now) await note('now', now).catch(async () => (await caches.open(STORE)).delete(`${HERE}${OWN}/now`));
+  if (now && !same(now, await known('now'))) await note('now', now).catch(async () => (await caches.open(STORE)).delete(`${HERE}${OWN}/now`));
   return now;
 }
 
