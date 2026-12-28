@@ -300,6 +300,13 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
   --- What is left of the limit `name` of the Gemini models, from 0 to 1.
   local function left(name: string): number
     local ran = assert(run({ agy, "usage", "--json" }, ""))
+    -- Google's quota service often fails with an internal error, and then `agy` prints no result.
+    for _ = 1, 10 do
+      if ran.ok then break end
+      local _, _ = Clock.sleep(Clock.seconds(5))
+      ran = assert(run({ agy, "usage", "--json" }, ""))
+    end
+    if not ran.ok then error("agy usage: " .. (ran.stderr or ""):sub(1, 400)) end
     local data = Json.object_of((Json.object_of(result_of(ran.stdout or "")["command"]) or {})["data"]) or {}
     for _, group in ipairs(Json.array_of(data["groups"]) or {}) do
       for _, one in ipairs(Json.array_of((Json.object_of(group) or {})["buckets"]) or {}) do
