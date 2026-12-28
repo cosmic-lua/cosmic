@@ -511,10 +511,10 @@ function Doc.uses(view: Doc.View, query: string): ({Doc.Use}) | (nil, Failure)
   return uses(view, query)
 end
 
---- Returns exported functions in the tree's own modules that no code outside their own file uses. Omits tests, `main`
---- (the launcher's entry point), and functions whose doc includes `@entry <who calls it>` (called from outside the
---- tree's typed code). Each result marks whether its own file or a test uses it, showing what can become local or be
---- removed. A doc link does not count as a use.
+--- Returns exported functions in the tree's own modules that no code outside their own file uses. A use by a test
+--- does not count, and neither does a doc link. Omits the functions of tests, any `main` (which the launcher calls),
+--- and functions whose doc includes a line `@entry <who calls it>` (called from outside the tree's typed code). Each
+--- result marks whether its own file or a test uses it, showing what can become local or be removed.
 function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
   local found, trouble = Usage.unused_across(view)
   if found == nil then return nil, trouble end
@@ -749,8 +749,9 @@ end
 --- - several words, each a qualified name ([`Fs.read`] [`Fs.write`]): each is looked up in turn, as it would be
 ---   alone.
 --- - otherwise: the words together as one query to [`Doc.lookup`] (a symbol, a module or words to search for). A
----   search lists at most [`SHOWN_WHOLE`] entries whole. Returns nil and a [`Failure`] when a database cannot be
----   read.
+---   search lists at most [`SHOWN_WHOLE`] entries whole.
+---
+--- Returns nil and a [`Failure`] when a database cannot be read.
 function Doc.answer(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   local query = table.concat(words, " ")
   local asked = asked_of(view, words)
@@ -955,16 +956,18 @@ end
 --- Returns the entries for `cosmic docs --json <words...>`, which prints one JSON object per line. Unlike
 --- [`Doc.answer`], it returns every entry in order rather than only the first few:
 --- - For each query [`Doc.asked`] returns, each entry from [`Doc.lookup`] has `query`, `exact` (whether the query
----   names the entry itself rather than standing in for one), `module`, `symbol` (as the page displays it, such as
----   [`Fs.read`] or `doc.guides.x#heading`, or "" for a module), `kind`, `signature` and `text`. It includes `file`
----   and `line` when present (a guide section or a code entry has no line, so the key is absent). It includes `verb`
----   (the `cosmic <query>` command the page points to) on the last module entry of a query that names one. It
----   includes `respelled` (the searched query) when a misspelled word was replaced with the nearest documented word.
+---   names the entry, and the entry does not stand in for a name the query gave), `module`, `symbol` (as the page
+---   displays it, such as [`Fs.read`] or `doc.guides.x#heading`, or "" for a module), `kind`, `signature` and `text`.
+---   It includes `file` and `line` when present (a guide section or a code entry has no line, so the key is absent).
+---   It includes `verb` (the `cosmic <query>` command the page points to) on the last module entry of a query that
+---   names one. It includes `respelled` (the query as it was searched for) when a misspelled word was replaced with
+---   the nearest documented word.
 --- - When there are no words or only `cosmic` (no query): each module the page lists, with `kind` "module", `text`
----   set to its first sentence, and `closed` ([`Doc.Summary`]) when not every module may require it. A query that
----   finds nothing produces no entry. Each object has `stale` set to true when `opts.stale` is set, meaning the
----   lookup reads the last build because the tree does not currently build. Returns nil and a [`Failure`] when a
----   database cannot be read. `found` is false when a query finds nothing.
+---   set to its first sentence, and `closed` ([`Doc.Summary`]) when not every module may require it.
+---
+--- A query that finds nothing produces no entry. Each object has `stale` set to true when `opts.stale` is set,
+--- meaning the lookup reads the last build because the tree does not currently build. Returns nil and a [`Failure`]
+--- when a database cannot be read. `found` is false when a query finds nothing.
 function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions): (Doc.Records) | (nil, Failure)
   local stale = opts ~= nil and opts.stale == true
   local entries: mut {Types.Record} = {}

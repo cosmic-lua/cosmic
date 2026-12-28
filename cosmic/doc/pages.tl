@@ -626,8 +626,8 @@ function Pages.render(view: View, entry: Entry): ({string}) | (nil, Failure)
   if entry.symbol ~= "" then
     local said = referred(entry)
     if said ~= "" then
-      -- A member of the record returned by the module is queried with the module's name, which no other module
-      -- shares.
+      -- A member of the record that the module's value is typed as is queried with the module's name, which no other
+      -- module shares.
       local used, used_trouble = used_as(view, entry)
       if used == nil then
         return nil, used_trouble

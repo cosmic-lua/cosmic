@@ -202,11 +202,11 @@ function Html.url_part(s: string | number): Html.SafeUrlPart
 end
 
 --- Returns `list` encoded as a query string. Each [`Url.Pair`] is written `name=value` in order and joined by `&`,
---- with both halves escaped as in [`Html.url_part`] without the dot rule. Names may repeat. It takes the same pairs
---- as [`Url.encode_query`] and [`Url.decode_query`] (a [`Url.Query`]'s `pairs`). Unlike that encoding, it writes a
---- space as `%20` instead of `+`, as a URL in a page does. It reads `list` up to its first hole, like `ipairs`. It
---- raises, blaming its caller, if a [`Url.Pair`] has a non-string name or value (possible only past the type
---- checker).
+--- with both halves escaped as in [`Html.url_part`] without the dot rule. Names may repeat. It takes the pairs that
+--- [`Url.encode_query`] takes and [`Url.decode_query`] returns (a [`Url.Query`]'s `pairs`). It differs from
+--- [`Url.encode_query`] only in a space, which it writes as `%20` and not `+`, as a URL in a page does. It reads
+--- `list` up to its first hole, like `ipairs`. It raises, blaming its caller, if a [`Url.Pair`] has a non-string name
+--- or value (possible only past the type checker).
 ---
 ---     Html.raw_url_part(Html.url_query({ { name = "q", value = "a b" }, { name = "t", value = "x&y" } })) -- "q=a%20b&t=x%26y"
 function Html.url_query(list: {Url.Pair}): Html.SafeUrlPart

@@ -8,7 +8,8 @@
 --- - [`Pattern.replace`], [`Pattern.replace_with`] and [`Pattern.split`] change or cut a text at its matches.
 --- - [`Regex.escape`] makes a pattern that matches a text as it is.
 ---
----     local date = Regex.compile([[(?<year>\d{4})-(?<month>\d\d)]])! local m = date:find("due 2026-11")!
+---     local date = Regex.compile([[(?<year>\d{4})-(?<month>\d\d)]])!
+---     local m = date:find("due 2026-11")!
 ---     assert(m:group("year") == "2026" and m.start == 5)
 ---
 --- The syntax is RE2's, which is Perl's without the parts that need backtracking: there are no backreferences (`\1`),
@@ -45,8 +46,8 @@
 --- does, so `|a` finds "" twice in "a" and never "a".
 ---
 --- The text is UTF-8: `.` and a class match a character, never part of one. A byte that does not begin a valid
---- character is U+FFFD, one byte wide. `\xHH` is the character U+00HH, never a byte, so no pattern matches an invalid
---- byte apart from U+FFFD.
+--- character is U+FFFD, one byte wide. `\xHH` is the character U+00HH, never a byte, so no pattern can tell an
+--- invalid byte from U+FFFD.
 ---
 --- `i` folds the letters of every script using Unicode's simple case folding, grouping each character with every
 --- character that folds with it (`k`, `K` and U+212A KELVIN SIGN). It folds classes and properties too (`\p{Lu}`

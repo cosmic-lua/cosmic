@@ -112,8 +112,8 @@ function Codec.base64url(s: Codec.Bytes): string
   return raw.base64(s, true, false)
 end
 
---- Decodes unpadded base64url text `s`. Like [`Codec.unbase64`], it is strict and refuses `=` padding. Returns nil
---- and a Failure on any of:
+--- Decodes unpadded base64url text `s`. It is as strict as [`Codec.unbase64`], but it refuses `=` padding. Returns
+--- nil and a Failure on any of:
 ---
 --- - a length that leaves one character over
 --- - a character outside the alphabet

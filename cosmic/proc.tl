@@ -162,17 +162,17 @@ local function started(): (Proc.Relaunch) | (nil, Failure)
   }
 end
 
---- Returns how to start this same program again directly: the same native core, artifact, and database this process
---- runs. The child gets the private startup contract its launcher would give it, so it skips the launcher and cannot
---- land on another core. A checked build relaunches as a checked build. A host program runs again as it is: `argv`
---- holds only its path, and `env` and `fds` are empty. A core run against a database (`core --database <path>`)
---- starts again on that database. Its `argv` holds the core, `--database`, and the database's absolute path. Its
---- `fds` hands the child the descriptor this process reads that database through, and `env` names it, so the child
---- stays on the file this process checked and never opens the path again. Append the child's own arguments to `argv`,
---- add `env` to its environment, and pass `fds` to [`Child.start`]. [`Proc.relaunch_command`] does all of that.
---- Returns nil and a [`Failure`] when this process cannot start again. Errno `ENOSYS` with message
---- [`Proc.NO_ARTIFACT`] marks a native start (a core run with no artifact), which a caller may treat as absent. Any
---- other errno means the executable or core cannot be reopened, which is a defect.
+--- Returns how to start exactly this program again: the same native core, artifact, and database this process runs,
+--- executed directly. The child gets the private startup contract its launcher would give it, so it skips the
+--- launcher and cannot land on another core. A checked build relaunches as a checked build. A host program runs again
+--- as it is: `argv` holds only its path, and `env` and `fds` are empty. A core run against a database
+--- (`core --database <path>`) starts again on that database. Its `argv` holds the core, `--database`, and the
+--- database's absolute path. Its `fds` hands the child the descriptor this process reads that database through, and
+--- `env` names it, so the child stays on the file this process checked and never opens the path again. Append the
+--- child's own arguments to `argv`, add `env` to its environment, and pass `fds` to [`Child.start`].
+--- [`Proc.relaunch_command`] does all of that. Returns nil and a [`Failure`] when this process cannot start again.
+--- Errno `ENOSYS` with message [`Proc.NO_ARTIFACT`] marks a native start (a core run with no artifact), which a
+--- caller may treat as absent. Any other errno means the executable or core cannot be reopened, which is a defect.
 ---
 --- Under a source run (`cosmic <file.tl>`), the program is cosmic: `argv` starts cosmic, as a script that drives
 --- cosmic's verbs needs, and `script` names the file. To run the script again, put `script` after `argv` and before

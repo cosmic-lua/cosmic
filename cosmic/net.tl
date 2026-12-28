@@ -834,12 +834,12 @@ end
 --- unless [`ResolveOptions.complete`] requires all families or none. A caller that checks addresses connects only to
 --- those returned and never looks the name up again. A numeric IPv4 or IPv6 address (as [`Net.tcp`] takes) resolves
 --- to itself without a query. `HOSTALIASES` is ignored. A name with fewer dots than resolv.conf's ndots may be tried
---- under `search` domains first, so a single-label name can resolve under one. `LOCALDOMAIN` adds other search
---- domains. With neither set, there are no search domains, and the host's own name supplies none. Each server is
---- queried twice regardless of resolv.conf's `attempts`. On macOS, resolv.conf holds only the default resolver's
---- servers. Domain-specific servers from a VPN or /etc/resolver (listed by `scutil --dns`) are not queried. `servers`
---- and `hosts_file` are for tests and trusted callers, never for values chosen by a sandboxed program. When `servers`
---- is given, system resolver configuration (resolv.conf, nsswitch.conf, `LOCALDOMAIN`, and `RES_OPTIONS`) is ignored.
+--- under `search` domains first, so a single-label name can resolve under one. `LOCALDOMAIN` names others. With
+--- neither set, there are no search domains, and the host's own name supplies none. Each server is queried twice
+--- regardless of resolv.conf's `attempts`. On macOS, resolv.conf holds only the default resolver's servers.
+--- Domain-specific servers from a VPN or /etc/resolver (listed by `scutil --dns`) are not queried. `servers` and
+--- `hosts_file` are for tests and trusted callers, never for values chosen by a sandboxed program. When `servers` is
+--- given, system resolver configuration (resolv.conf, nsswitch.conf, `LOCALDOMAIN`, and `RES_OPTIONS`) is ignored.
 --- The name is queried as written with no `search` domain, though the hosts file is still read.
 ---
 ---     local found = assert(Net.resolve("localhost", { timeout_ns = Clock.seconds(5) }))

@@ -92,8 +92,9 @@ local record Archive
     --- `resolve_in` would refuse it:
     --- - its path runs through a symlink or file in `resolve_in`
     --- - it is a file or link where `resolve_in` holds a directory
-    --- - it is a file where `resolve_in` holds a device, FIFO, socket or a link to one Nothing is written to
-    ---   `resolve_in`.
+    --- - it is a file where `resolve_in` holds a device, FIFO, socket or a link to one
+    ---
+    --- Nothing is written to `resolve_in`.
     resolve_in?: string
   end
 end

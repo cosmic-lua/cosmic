@@ -1,7 +1,7 @@
 --- Where a project's files go so cosmic finds them. Tests live in `<name>_test.tl`, examples in `<name>_example.tl`,
 --- and modules are named by their path from the project root. Each field below describes one convention. Fields are
---- named for the files they shape (`tests`), not for verbs. The verb `cosmic help test` lives in
---- [`cmd/cosmic/help/test.tl`].
+--- named for the files they shape (`tests`), not for verbs. The help of the verb, which `cosmic help test` shows, is
+--- in [`cmd/cosmic/help/test.tl`].
 local record Layout
   --- A worked example. A `<name>_example.tl` file must return a record literally named `Example`, with one field per
   --- example (`function Example.<name>(): ... end`). Both `<module>_example.tl` and `<module>_<topic>_example.tl`
@@ -27,8 +27,8 @@ local record Layout
   --- own `init.tl` may be required: `store/sql/init.tl` is `require("store.sql")`, while `store/sql/query.tl` is for
   --- files inside `store/sql/` alone. A top-level directory that has an `init.tl` is closed the same way. A nested
   --- directory with no `init.tl` has no entry at all. In a closed directory, `--- @public` in a module's opening
-  --- comment opens that module to every module; the docs leave the line out. A module under an `internal/` directory
-  --- (`app/internal/db.tl`) replaces the closed rule with Go's rule: only files under that directory's parent
+  --- comment opens that module to every module; the docs leave the line out. For a module under an `internal/`
+  --- directory (`app/internal/db.tl`), Go's rule replaces the closed rule: only files under that directory's parent
   --- (`app/`) may require it, and `--- @public` does not open it. `--- @tree` opens a module of a closed directory to
   --- the project's own modules alone, so a program built from the project does not show it to its users. In a
   --- directory that is not closed, neither line has an effect. The build refuses a require that breaks these rules.
@@ -59,10 +59,10 @@ local record Layout
   --- file under a program's own `cmd/<name>/static/` belongs to that program alone: `cmd/spam/static/css/app.css` is
   --- the asset `css/app.css` of `spam`, replacing `static/css/app.css`, and no other program carries it. When run
   --- from source (`cosmic cmd/spam/main.tl`), a program serves the same files from disk, with its own laid over the
-  --- shared ones. A `static/` directory is never a module namespace: a `.tl` or `.tmpl` under it is an asset, not a
-  --- module, so it is not compiled, tested or required. There is no configuration; you set a mount's URL in the
-  --- router, not in the file layout. The build refuses a file past 16 MiB, a name holding a control byte or any of
-  --- `\ % ? #`, a path past 255 bytes, two names that differ only in case, and a link that leaves the project.
+  --- shared ones. Neither of these `static/` directories is a module namespace: a `.tl` or `.tmpl` under it is an
+  --- asset, not a module, so it is not compiled, tested or required. There is no configuration; you set a mount's URL
+  --- in the router, not in the file layout. The build refuses a file past 16 MiB, a name holding a control byte or
+  --- any of `\ % ? #`, a path past 255 bytes, two names that differ only in case, and a link that leaves the project.
   static: string
 end
 

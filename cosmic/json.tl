@@ -56,7 +56,7 @@
 --- uses the same rules and returns the same error at run time for values that are not JSON.
 ---
 --- [`Json.decode`] and [`Json.get`] return a [`Json.Value`]. Unless you pass `null_value = Json.null`, `null` decodes
---- to nothing. In an array, nothing leaves a hole, which [`Json.encode`] refuses. To get a value that [`Json.encode`]
+--- to nil. In an array, that nil is a hole, which [`Json.encode`] refuses. To get a value that [`Json.encode`]
 --- accepts, decode with `null_value = Json.null`.
 ---
 --- To explore a document whose shape is not known, `Json.encode_any(v, { layout = "fractured" })` formats a value.

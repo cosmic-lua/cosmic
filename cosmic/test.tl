@@ -528,7 +528,7 @@ function Test.mode(): Test.Mode
 end
 
 --- Ends the running test as skipped with `reason`, which the run prints beside the test's name. Use this when the
---- host cannot check what the test is about, such as a kernel that refuses the sandbox. Under a runner, `Test.skip`
+--- host cannot check what the test is about, such as a kernel that refuses the sandbox. Under a runner, [`Test.skip`]
 --- raises a value that the runner treats as a skip rather than a failure, so nothing after the call runs. The type
 --- checker does not know that, so follow it with `return` when later code needs a value that the skip guards:
 ---

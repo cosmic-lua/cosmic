@@ -34,8 +34,8 @@
 ---   emphasis only ASCII characters count as spaces or punctuation. Leading tabs among spaces and `>` are expanded to
 ---   spaces, including in code.
 ---
---- Work is linear in the input length. An unclosed link, code span or emphasis costs a bounded scan. Blocks and
---- images inside link text nest at most 16 deep; deeper ones stay plain text. A table row with fewer cells than its
+--- Work is linear in the input length. An unclosed link, code span or emphasis costs a bounded scan. Blocks nest at
+--- most 16 deep, and so do images in link text; deeper ones stay plain text. A table row with fewer cells than its
 --- header gets empty cells, up to 20,000 per document. Past that limit, short rows stay short.
 --- @computes
 

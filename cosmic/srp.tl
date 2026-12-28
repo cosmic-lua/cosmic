@@ -10,10 +10,12 @@
 --- - [`Srp.Parameters`] holds the group, the hash and the hashing [`Srp.Rules`]. Both sides must use the same three.
 ---   Nothing in the protocol negotiates them.
 ---
----     local parameters: Srp.Parameters = { group = Srp.group_3072, hash = "sha512", rules = "rfc5054" } local client =
----     Srp.client(parameters, "alice", "password123") local server = Srp.server(parameters, "alice", salt, verifier)
----     local login = assert(client:prove(salt, server.public)) local accepted = assert(server:verify(client.public,
----     login.proof)) assert(client:verify(accepted.proof) and login.key == accepted.key)
+---     local parameters: Srp.Parameters = { group = Srp.group_3072, hash = "sha512", rules = "rfc5054" }
+---     local client = Srp.client(parameters, "alice", "password123")
+---     local server = Srp.server(parameters, "alice", salt, verifier)
+---     local login = assert(client:prove(salt, server.public))
+---     local accepted = assert(server:verify(client.public, login.proof))
+---     assert(client:verify(accepted.proof) and login.key == accepted.key)
 ---
 --- A login is four messages. The client sends its identity and `client.public`. The server sends the identity's salt
 --- and `server.public`. The client sends its proof. After checking it, the server sends its own proof.

@@ -63,7 +63,7 @@ local record Oauth
   record PostOptions
     --- How long the request may take.
     timeout_ns: integer
-    --- The client's ID, sent in the form or in Basic credentials when `client_secret` is set. Nil sends neither.
+    --- The client's ID, sent in the form, or in the Basic credentials if `client_secret` is set. Nil sends neither.
     client_id?: string
     --- The client's secret, sent with `client_id` as HTTP Basic
     --- credentials (RFC 6749 section 2.3.1). Nil for a public client.

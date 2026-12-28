@@ -217,7 +217,7 @@ function GithubDevice.login(token: string, opts: GithubDevice.Options): (string)
 end
 
 --- Returns all objects from the `field` array across every page of `path` (100 per page). Fails past 10 pages,
---- because a truncated list would look like missing items.
+--- because a list cut short would read as if the items past the cut did not exist.
 local function pages(path: string, field: string, token: string, opts: GithubDevice.Options):
     ({{string: Json.Value}}) | (nil, Failure)
   local out: mut {{string: Json.Value}} = {}

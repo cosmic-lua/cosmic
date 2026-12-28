@@ -1515,7 +1515,7 @@ end
 --- Raises on invalid definitions regardless of the input, so caller mistakes fail on the first run:
 ---
 --- - `commands` is empty
---- - a command, topic, or option is named ""
+--- - a topic is named "", has a command's name or the word one is typed as, or starts with "-" like an option
 --- - a command's `see` names itself, or names neither a command in `commands` ("help" counts whether defined or not)
 ---   nor a topic in `documented`
 --- - a topic's `see` names itself, or names neither a command nor a topic
@@ -1553,7 +1553,7 @@ end
 ---
 --- A command with `subcommands` runs the subcommand named by the word after it, in the same way `commands` are
 --- dispatched. The subcommand's spec parses the rest of the line. A refusal names both the command and the
---- subcommand, with the subcommand's usage ("time: add: --days needs a value; usage: prog time add [options] <time>").
+--- subcommand, with the subcommand's usage: "time: add: --days needs a value; usage: prog time add [options] <time>".
 --- `prog help time add`, `prog time help add` and `prog time add --help` return the subcommand's help.
 --- `prog time --help` returns the command's help, which lists its subcommands. Dispatch raises if a command has
 --- `subcommands` along with `spec` or `rest`, or if `subcommands` is empty. A subcommand's own record is checked when
@@ -1569,9 +1569,9 @@ end
 ---   options and examples, shown on the command's page), correcting a misspelled word
 ---
 --- Words that match and find nothing are refused, as an unknown command is. The program's help mentions `docs`. It
---- orders its sections by `groups` and its commands by `order`, lists each command as it is typed when `usages` is
---- set, and adds `before` and `after` within `width` when given. A test of `help` or `docs` reads the documentation,
---- so it declares `Test.policy { store_text = true }`.
+--- orders its sections by `groups` and its commands by `order`, and lists each command as it is typed when `usages`
+--- is set. It opens with `before` and ends with `after` when they are given, and lays out its lines within `width`.
+--- A test of `help` or `docs` reads the documentation, so it declares `Test.policy { store_text = true }`.
 ---
 ---     local ran, why = Flags.dispatch(argv, 1, commands, "prog")
 ---     if ran == nil then local _, _ = Fs.stderr:write("prog: " .. tostring(why) .. "\n") return 2 end

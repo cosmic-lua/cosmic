@@ -21,9 +21,9 @@ local record Project
     --- The absolute path of the build directory; "" where `none` says
     --- why there is none.
     directory: string
-    --- Why this root has no build directory when no configuration is wrong: either no cache directory exists and
-    --- COSMIC_BUILD_HOME is not set, or the build directory would be inside the root. "" when a build directory
-    --- exists.
+    --- Why this root has no build directory when no configuration is wrong: either there is no cache directory to put
+    --- it in and COSMIC_BUILD_HOME is not set, or the build directory would be inside the root. "" when a build
+    --- directory exists.
     none: string
   end
 end
@@ -62,9 +62,10 @@ end
 
 --- Returns the build directory location for the project at `root` without creating it or its parent directories; the
 --- directory may not exist yet. `environment` supplies the variables to read (`COSMIC_BUILD_HOME`, `XDG_CACHE_HOME`,
---- `HOME`), defaulting to the process environment. If no cache directory exists or the build directory would be
---- inside `root`, `none` explains why. Returns nil and a Failure when there is a problem to fix: `root` is not a
---- directory, COSMIC_BUILD_HOME is set but not absolute, or the base or build directory is not this user's alone.
+--- `HOME`), defaulting to the process environment. If there is no cache directory to put it in, or the build
+--- directory would be inside `root`, `none` explains why. Returns nil and a Failure when there is a problem to fix:
+--- `root` is not a directory, COSMIC_BUILD_HOME is set but not absolute, or the base or build directory is not this
+--- user's alone.
 function Project.directory(root: string, environment?: {string:string}):
     (Project.Location) | (nil, Failure)
   if root == "" then return nil, Failure.new("project root is empty") end

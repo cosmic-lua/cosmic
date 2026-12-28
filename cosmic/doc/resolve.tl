@@ -393,7 +393,8 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     end
     return lookup(answers, true, named_count)
   end
-  -- A field of a withheld global resolves to what replaces it, before a search offers another module's member of the same name.
+  -- A field of a withheld global resolves to what replaces it, before a search offers another module's member of the
+  -- same name.
   local gone = Members.removed_by(query)
   if gone ~= nil then
     return lookup({ gone }, true, 1)

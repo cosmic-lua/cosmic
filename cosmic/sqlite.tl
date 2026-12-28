@@ -932,8 +932,8 @@ local class Handle
   --- An open query holds SQLite's read lock on a file database between reads, so a writer on another connection waits
   --- for it (in rollback mode, up to the busy timeout, then fails). Read the query out promptly. Writing on the same
   --- connection to a table the query is reading may cause the query to read the new rows back, and an insert into a
-  --- full-table scan can loop without end; collect what to write first. The statement runs at the first read, not
-  --- here. Use [`Handle.run`] for a statement that yields no rows.
+  --- table that the query scans whole can loop without end; collect what to write first. The statement runs at the
+  --- first read, not here. Use [`Handle.run`] for a statement that yields no rows.
   ---
   ---     local q <close> = assert(db:query("SELECT id, body FROM t"))
   ---     for row in q:each() do print(row:integer(1), row:text(2)) end
@@ -1287,12 +1287,13 @@ local class Handle
   --- It runs `VACUUM INTO` a new file beside `path` and then moves it into place, so `path` is never partial. The
   --- copy is compact, includes commits made before it began and none after, and has no `-wal` file.
   ---
-  --- The new file is created empty with an exclusive create. Its descriptor is set to `opts.mode` (0x180, 0600, by
-  --- default, because the copy holds the database's data) before any byte is written, and synced before the move. The
-  --- directory is not synced. If `path` already exists, the copy fails with EEXIST (`why.errno == sys.EEXIST`) unless
-  --- `opts.replace` is true, which renames onto it. Without `replace`, the move uses [`sys.rename_new`], so a file
-  --- created at `path` in the meantime is never replaced. Returns true, or nil and a failure naming `path`, with the
-  --- new file removed. A crash partway through can leave the temporary file beside `path` as `<path>.snapshot.*`.
+  --- The new file is created empty with an exclusive create. It is given `opts.mode` (0x180, 0600, by default,
+  --- because the copy holds the database's data) through its descriptor before any byte is written, and is synced
+  --- before the move. The directory is not synced. If `path` already exists, the copy fails with EEXIST
+  --- (`why.errno == sys.EEXIST`) unless `opts.replace` is true, which renames onto it. Without `replace`, the move
+  --- uses [`sys.rename_new`], so a file created at `path` in the meantime is never replaced. Returns true, or nil and
+  --- a failure naming `path`, with the new file removed. A crash partway through can leave the temporary file beside
+  --- `path` as `<path>.snapshot.*`.
   ---
   --- Works on a read-only or writable handle. A handle restricted to queries ([`Handle.reads_only`]) or inside a
   --- transaction refuses it. Raises if `opts.mode` is not an integer from 0 to 0x1ff with the owner's read and write
@@ -2105,16 +2106,16 @@ end
 --- - A row read that raises on every value its column can hold. In a `STRICT` table, that is any read other than the
 ---   declared type (`row:text(1)` on an `INTEGER` column). In any other table, which can store unconverted text in
 ---   any column, that is `integer` or `number` on a text column and `integer` on a `REAL` column.
---- - A row read of a column declared neither `NOT NULL` nor a key, when the SQL is one plain `SELECT` naming it with
----   no `WHERE`, `ON`, `USING` or `HAVING`, and the module never calls `null`, `kind`, [`as_text`] or `value` on that
----   column number. Each such read raises on a NULL.
+--- - A row read of a column declared neither `NOT NULL` nor a key, when the SQL is one plain `SELECT` that does not
+---   name it after a `WHERE`, `ON`, `USING` or `HAVING`, and the module never calls `null`, `kind`, [`as_text`] or
+---   `value` on that column number. Each such read raises on a NULL.
 ---
 --- The checker does not track NULLs from outer joins, views, virtual tables or generated columns. It does not check
---- compound selects (`UNION`) or expressions. It checks SQL only where it is a literal or joins literals. Checking
---- stops for the rest of the module once a handle of that schema runs SQL that may create a table or attach a
---- database, or is migrated. SQL sent in another module is not seen. A row is checked when it is a local from
---- `db:one`, an element of a local from `db:rows`, the variable of `for _, row in ipairs(rows)`, or the parameter of
---- the function passed to `db:map`.
+--- compound selects (`UNION`) or expressions. It checks SQL only where it is a literal or joins literals. Checking of
+--- that schema's SQL stops for the rest of the module once a handle of that schema runs SQL that may create a table
+--- or attach a database, or is migrated. SQL sent in another module is not seen. A row is checked when it is a local
+--- from `db:one`, an element of a local from `db:rows`, the variable of `for _, row in ipairs(rows)`, or the
+--- parameter of the function passed to `db:map`.
 function Sqlite.schema(ddl: string): Sqlite.Schema
   if ddl:find("\0", 1, true) ~= nil then error("sqlite: a schema's DDL cannot hold a NUL", 2) end
   local schema: Sqlite.Schema = { ddl = ddl }

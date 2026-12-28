@@ -153,13 +153,13 @@ local record Candidate
   unused: Unused
 end
 
---- Returns the exported functions in `db`'s own modules that no code outside their file uses. A link does not count
---- as a use. Excludes:
---- - test modules (names ending in `_test`)
+--- Returns the exported functions in `db`'s own modules that no code outside their file uses. A use by a test module
+--- (its name ends in `_test`) does not count, and neither does a link. Excludes:
+--- - functions of test modules
 --- - public sources, whose callers live elsewhere
 --- - `main`, which the launcher calls
 --- - functions whose doc has an `@entry <who calls it>` line (called from outside the tree's typed code, such as by
----   name from an agent's snippet, from generated build code or from Lua that loads it)
+---   name from an agent's snippet, from code the build emits or from Lua that loads it)
 local function unused_of(db: Sqlite.Handle, public: boolean): ({Candidate}) | (nil, Failure)
   if public then return {} end
   local rows, trouble = db:rows(
@@ -360,9 +360,9 @@ local function use_key(module: string, symbol: string): string
 end
 
 --- Counts how many places refer to `module`/`symbol` across `view.databases`. A use counts only when that database
---- owns the calling module (see `across`). It skips `cosmic` verb help pages, as [`symbols.public_callers`] does. For
---- a public source, both ends must be public modules. Each pair is computed once and cached on `view`, because both a
---- module listing and symbol rendering can request it in one command.
+--- owns the calling module (see `across`). In a public source, both ends must also be public modules, and the caller
+--- must not be a `cosmic` verb's help page (as [`symbols.public_callers`] leaves them out). Each pair is computed
+--- once and cached on `view`, because both a module listing and symbol rendering can request it in one command.
 local function count_uses(view: View, module: string,
                           symbol: string): (integer) | (nil, Failure)
   local key = use_key(module, symbol)

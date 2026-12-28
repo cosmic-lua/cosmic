@@ -1211,8 +1211,8 @@ function Fs.temp_dir(): string
   return given
 end
 
---- Creates and returns a fresh, empty directory under [`Fs.temp_dir`], named with `prefix` and a random suffix, like
---- `mktemp -d`.
+--- Creates and returns a fresh, empty temporary directory under the system temp directory ([`Fs.temp_dir`]), named
+--- with `prefix` and a random suffix, like `mktemp -d`.
 function Fs.mkdtemp(prefix: string): (string) | (nil, Failure)
   local base = Fs.temp_dir()
   local template = base .. "/" .. prefix .. "XXXXXX"

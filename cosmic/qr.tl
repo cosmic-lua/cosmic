@@ -29,7 +29,8 @@
 --- four modules wide, though many readers accept less.
 ---
 --- This module follows Project Nayuki's QR Code generator algorithm. It produces the same code, module for module,
---- given the text as one byte segment at the same level without raising the level, and with the same mask or none.
+--- given the text as one byte segment at the same level without raising the level, and with the same mask, or with no
+--- mask given to either.
 --- @computes
 
 local raw_xml = require("internal.cosmic.xml")

@@ -216,7 +216,7 @@ local record Mdns
     --- The host's IPv6 addresses in arrival order. A link-local address (`fe80::`) omits its zone, which is the
     --- interface the response arrived on.
     ipv6: {string}
-    --- The strings of the instance's TXT record in arrival order; empty if no response gave a TXT record the search
+    --- The strings of the instance's TXT record, as received; empty if no response gave a TXT record the search
     --- keeps.
     txt: {string}
     --- The strings of `txt` read as keys and values by [`Dns.attributes`].
@@ -864,8 +864,9 @@ local function follow_ups(hunt: Hunt, now: integer, due: mut {Dns.Question}, wak
   return wake
 end
 
---- Sends questions and listens until the search times out or `done`, called after each datagram, returns how much
---- longer to wait. Returns true, or nil and a Failure if the first questions cannot be sent or a wait fails.
+--- Sends questions and listens until the search times out. `done` is called after each datagram; when it returns a
+--- number of nanoseconds, the search ends that long from then at the latest. Returns true, or nil and a Failure if
+--- the first questions cannot be sent or a wait fails.
 local function run(hunt: Hunt, done: function(): integer?): (true) | (nil, Failure)
   local now = Clock.monotonic_ns()
   local deadline = now + hunt.timeout_ns
@@ -1024,7 +1025,7 @@ end
 --- `opts.timeout_ns`: IPv4 addresses first, then IPv6 addresses, each in arrival order, or an empty list if nothing
 --- responds. The search ends a tenth of a second after the first address arrives, giving time for other addresses to
 --- arrive. The question is sent at most three times: immediately, after `opts.retry_ns`, and after twice
---- `opts.retry_ns`. `opts.found` is ignored, and `opts.limit` is only checked for range.
+--- `opts.retry_ns` more. `opts.found` is ignored, and `opts.limit` is only checked for range.
 ---
 --- Returns nil and a Failure if `name` is not in the `local` domain or if the search cannot run, as [`Mdns.browse`]
 --- describes. Raises if an option is out of range.

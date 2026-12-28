@@ -429,9 +429,10 @@ local record Git
     --- Returns the value of the ref `name` (loose or packed): an oid, `ref: <name>` for a symbolic ref
     --- (`refs/remotes/origin/HEAD`), or false when it does not exist. Symbolic refs are not followed.
     ref_value: function(Repo, name: string): (string | false) | (nil, Failure)
-    --- Returns the push URL of the remote `name` (`origin`): its last `pushurl`, its first `url`, or nil when the
-    --- config has neither. Rewrites the URL as git does: for a `url`, replaces the longest `url.<base>.pushInsteadOf`
-    --- prefix with `<base>`, or else the longest `url.<base>.insteadOf`. A `pushurl` uses `insteadOf` alone.
+    --- Returns the push URL of the remote `name` (`origin`): its last `pushurl`, else its first `url`, or nil when
+    --- the config has neither. Rewrites the URL as git does: for a `url`, replaces the longest
+    --- `url.<base>.pushInsteadOf` prefix with `<base>`, or else the longest `url.<base>.insteadOf`. A `pushurl` uses
+    --- `insteadOf` alone.
     remote_url: function(Repo, name: string): string?
     --- Returns the fetch URL of the remote `name`: its first `url`, rewritten by the longest `url.<base>.insteadOf`
     --- prefix, or nil when the config has none.
@@ -4629,7 +4630,7 @@ local class Repository is Git.Repo
 
   --- Performs `add` with the index lock held. Writes the new index to `lock`, which the caller commits or drops. For
   --- a checkout, `written` holds the new entry for each path in `paths` that the checkout wrote and nothing touched
-  --- since. Those files are not read again. If `deadline` passes, returns with nothing written.
+  --- since. Those files are not read again. Fails with nothing written once `deadline` passes.
   function add_held(self, lock: Lock, paths: {string}, written?: {string:Entry},
                     deadline?: integer): (true) | (nil, Failure)
     local index_file = self:index_path()
@@ -5746,8 +5747,8 @@ local class Repository is Git.Repo
     return out
   end
 
-  --- Removes `ref` (loose and packed) and its reflog when it points to `old`. Holds both the ref lock and the
-  --- packed-refs lock, as `git update-ref -d` does.
+  --- Removes `ref` (loose and packed) and its reflog, as `git update-ref -d` does. Fails if `ref` is not at `old`.
+  --- Holds both the ref lock and the packed-refs lock.
   function delete_ref(self, ref: string, old: string): (true) | (nil, Failure)
     local taken, ltrouble = self:lock_ref(ref, old, old)
     if taken == nil then return nil, ltrouble end

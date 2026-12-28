@@ -20,9 +20,9 @@
 --- `anyOf`, `oneOf`, `not`, `if`, `then`, `else`; and `$ref`.
 ---
 --- `$ref` may target the schema root (`#`), a `$defs` entry (`#/$defs/name`), a `definitions` entry
---- (`#/definitions/name`), or an `$anchor` on the root or one of those definitions (`#name`). `$defs` and
---- `definitions` are kept separate, and `~` or `/` in a name is escaped as in [`Json.pointer_token`]. A `$ref` to any
---- other target or anchor is refused.
+--- (`#/definitions/name`, the older name for `$defs`), or an `$anchor` on the root or one of those definitions
+--- (`#name`). `$defs` and `definitions` are kept separate, and `~` or `/` in a name is escaped as in
+--- [`Json.pointer_token`]. A `$ref` to any other target or anchor is refused.
 ---
 --- `true` and `false` are also schemas. Annotation keywords are accepted and assert nothing: `$schema`, `$id` (at the
 --- root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,

@@ -235,8 +235,8 @@ function Settings.kept(text: string, whose: string, name: string): string?
   return found
 end
 
---- Returns `text` with the line for target `whose` and setting `name` set to `value`, or removed when `value` is nil.
---- Other lines and any trailing comment on the updated line stay unchanged.
+--- Returns `text` with the line for target `whose` and setting `name` set to `value`, added when there is none, or
+--- removed when `value` is nil. Other lines and any trailing comment on the updated line stay unchanged.
 function Settings.keep(text: string, whose: string, name: string, value?: string): string
   local lines: mut {string} = {}
   local wanted = if value ~= nil then whose .. ": " .. name .. " " .. plain(value) else nil end

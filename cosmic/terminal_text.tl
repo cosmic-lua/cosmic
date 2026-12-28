@@ -12,8 +12,8 @@ local record TerminalText
     --- Writes a backslash as `\\`, and tab, newline and return as `\t`, `\n` and `\r`, so the escaped text can be
     --- read back. Any other control byte is `\xHH` either way. Overrides `keep_tab_newline`.
     named?: boolean
-    --- Leaves tabs and newlines as they are and escapes every other control byte. A header line joined with newlines
-    --- keeps its tabs. `fetch` uses this option so carriage returns are escaped.
+    --- Leaves tabs and newlines as they are and escapes every other control byte. Use it for header lines that the
+    --- caller joins with newlines, so they keep their tabs. `fetch` uses this option, so it escapes carriage returns.
     keep_tab_newline?: boolean
     --- Also escapes each byte outside valid UTF-8, each C1 control (U+0080 to U+009F, which a UTF-8 terminal obeys)
     --- and each invisible format character that reorders or hides text ([`TerminalText.spoofing`]). Text another
@@ -73,8 +73,8 @@ end
 
 --- Returns `text` with each byte a terminal would act on (0x00 through 0x1f and 0x7f) escaped as `\xHH`, so a name,
 --- cell or header never moves the terminal or starts a line of its own. Bytes from 0x80 on, valid UTF-8 or not, pass
---- through unchanged unless `options.strict_utf8` is set. `options` selects `named`, `keep_tab_newline` and
---- `strict_utf8` (all off when nil) to control how backslash, tab, newline and return are spelled.
+--- through unchanged unless `options.strict_utf8` is set. `options.named` and `options.keep_tab_newline` choose how
+--- backslash, tab, newline and return are written. Every option is off when `options` is nil.
 function TerminalText.escape(text: string, options?: TerminalText.Options): string
   local named = options ~= nil and options.named == true
   local keep_tab_newline = options ~= nil and options.keep_tab_newline == true

@@ -1,14 +1,16 @@
---- Holds SIGHUP, SIGINT and SIGTERM while this process supervises children or serves connections, so it can finish
---- that work before exiting. [`Signal.guard`] opens a guard that catches these signals instead of acting on them
---- until it closes, then delivers the signal again.
+--- Holds SIGHUP, SIGINT and SIGTERM while this process supervises children or serves connections, so it can end that
+--- work before a signal ends the process. [`Signal.guard`] opens a guard that catches these signals instead of acting
+--- on them until it closes, then delivers the signal again.
 ---
 --- [`Child.run`] and [`Net.serve`] each hold a guard of their own. The waits in [`cosmic.child`], [`cosmic.net`] and
 --- [`cosmic.http`] end once the innermost open guard catches a signal.
 ---
 --- A signal the process ignores stays ignored and is never caught. A non-interactive shell starts a background job
---- (`cmd &`) with SIGINT ignored, so `kill -INT` does nothing; send SIGTERM or start the job with SIGINT restored.
+--- (`cmd &`) with SIGINT ignored, so `kill -INT` of that job does nothing; send SIGTERM or start the job with SIGINT
+--- restored.
 ---
---- [`Signal.watch`] counts non-terminating signals (SIGWINCH, SIGUSR1, SIGUSR2) and wakes a wait when one arrives.
+--- [`Signal.watch`] counts a signal (SIGWINCH, SIGUSR1 or SIGUSR2) without ending anything, and wakes a wait when one
+--- arrives.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Innermost = require("internal.cosmic.innermost_guard")
@@ -44,6 +46,7 @@ end
 
 --- Closes the guard in the core once; closing the last open guard restores the caller's dispositions. Returns three
 --- values:
+---
 --- - "" or the reason dispositions could not be restored (saved for every later close or release)
 --- - whether this was the last open guard
 --- - the signal owed to it, if this was the last
@@ -267,12 +270,12 @@ local record Signal
   type Watch = Watch
 end
 
---- Holds SIGHUP, SIGINT and SIGTERM for this process while it supervises children, so it can end them before ending
---- itself. A closed terminal (SIGHUP) ends the work as Ctrl-C (SIGINT) or `kill` (SIGTERM) does. Until the guard
---- closes, each signal is caught rather than acted on. `g:cancelled()` returns the last signal delivered, or 0 until
---- one is. A signal the process ignores stays ignored and is never caught (a non-interactive shell starts `cmd &`
---- with SIGINT ignored, and `nohup` ignores SIGHUP), while a child this process starts still has SIGINT and SIGTERM
---- at their default.
+--- Holds SIGHUP, SIGINT and SIGTERM for this process while it supervises children, so it can end them before a signal
+--- ends the process. A closed terminal (SIGHUP) ends the work as Ctrl-C (SIGINT) or `kill` (SIGTERM) does. Until the
+--- guard closes, each signal is caught rather than acted on. `g:cancelled()` returns the last signal delivered, or 0
+--- until one is. A signal the process ignores stays ignored and is never caught (a non-interactive shell starts
+--- `cmd &` with SIGINT ignored, and `nohup` ignores SIGHUP), while a child this process starts still has SIGINT and
+--- SIGTERM at their default.
 ---
 --- Three calls in [`cosmic.child`] read the guard. `h:wait` ends its child and fails with "child: cancelled by signal
 --- N" once a signal is caught. A stream's read or write fails with the same message and leaves the child running.
@@ -299,7 +302,7 @@ end
 --- never closed holds the signals for the rest of the process's life, so hold it in a `<close>` variable.
 ---
 --- `g:release()` restores the dispositions as `close` does, keeps the last caught signal instead of delivering it,
---- and returns that signal or 0. A caller that forwarded signals to its child can deliver a signal again only if the
+--- and returns that signal or 0. A caller that forwarded signals to its child delivers a signal again only if the
 --- child died of it or never received it. `release` returns nil and a Failure if the dispositions cannot be restored,
 --- and again on every later release. A released guard is closed: closing or releasing it again does nothing, and
 --- calling `release` after `close` returns the signal that `close` delivered.

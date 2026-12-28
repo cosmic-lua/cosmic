@@ -1341,7 +1341,7 @@ function Plist.dict(entries: {Plist.Entry}): Plist.Value
   return { kind = "dict", entries = entries }
 end
 
---- Returns a UID value for `number`, starting from 0.
+--- Returns a UID value for `number`, which is 0 or more.
 function Plist.uid(number: integer): Plist.Value
   return { kind = "uid", uid = number }
 end

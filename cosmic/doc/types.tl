@@ -223,8 +223,8 @@ local record Types
     text: string
   end
 
-  --- An exported function used by no other file, excluding tests and `main` ([`cosmic.doc.unused`]), and where it is
-  --- used.
+  --- An exported function that no other file uses, except tests ([`cosmic.doc.unused`]), with where it is used. A
+  --- `main` is never one.
   record Unused
     --- The module that declares it.
     module: string

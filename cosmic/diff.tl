@@ -807,9 +807,10 @@ local record Spot
 end
 
 --- Applies `hunks` to `old` and returns the result or the rejected hunks. Searches for each hunk at its header
---- position, then at growing distances after the last placed hunk. If `opts.fuzz` allows, retries with up to that
---- many context lines ignored at each end. A file changes whole or not at all: any reject leaves `text` nil. Matching
---- is exact, so a line without a final newline differs from one with it. `opts` is [`Diff.ApplyOptions`].
+--- position, then at growing distances from there, but only after the last placed hunk. If `opts.fuzz` allows,
+--- retries with up to that many context lines ignored at each end. A file changes whole or not at all: any reject
+--- leaves `text` nil. Matching is exact, so a line without a final newline differs from one with it. `opts` is
+--- [`Diff.ApplyOptions`].
 ---
 --- One call tries and compares at most 2,000,000 lines across all hunks and fuzz levels, so unplaceable hunks take
 --- bounded time. After that limit, searches stay within 100 lines of the expected position, and any reject message

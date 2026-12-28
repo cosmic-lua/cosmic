@@ -254,8 +254,9 @@ function Svg.render(node: Svg.Node): string
   return table.concat(out)
 end
 
---- Returns `node` rendered as safe HTML. An `<svg>` element in HTML is SVG, and every text node and attribute value
---- is escaped; element and attribute names remain the caller's responsibility.
+--- Returns `node` rendered as HTML that a page can hold. An `<svg>` element in HTML is SVG, and every text and
+--- attribute value is escaped. What element and attribute names do is not checked: that is the caller's
+--- responsibility.
 function Svg.html(node: Svg.Node): Html.SafeHtml
   return Html.trust(Svg.render(node))
 end

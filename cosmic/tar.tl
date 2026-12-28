@@ -69,8 +69,9 @@ local record Tar
   interface Writer is Stream.ArchiveWriter
     --- Adds a regular file at `path` with `data` as its body. Refuses a path ending in `/`, which tar reads as a
     --- directory. A [`Stream.Reader`] body requires `opts.size` because a tar header states the size before the body.
-    --- The reader must yield exactly that many bytes. A string body must match `opts.size` when given. Raises if
-    --- `size` is negative or not an integer. Does not close the reader. Returns `true`, or nil and a Failure.
+    --- That many bytes are read from the reader and no more, and a reader that ends sooner is a failure. A string
+    --- body must match `opts.size` when given. Raises if `size` is negative or not an integer. Does not close the
+    --- reader. Returns `true`, or nil and a Failure.
     add_file: function(self: Writer, path: string, data: Codec.Bytes | Stream.Reader, opts?: Stream.EntryOptions): (true) | (nil, Failure)
     --- Adds a directory entry at `path`, to which a trailing `/` is
     --- added if missing. Returns `true`, or nil and a Failure.

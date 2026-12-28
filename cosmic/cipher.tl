@@ -64,9 +64,10 @@ local record Cipher
   --- `counter_length` and `byte_order`; each field is its default when
   --- absent.
   record ChannelOptions
-    --- How many bytes of the nonce the counter fills: 8 (the default, after 4 zero bytes) or 12. A counter is below
-    --- 2^63, so its 4 highest bytes are zero. In `little` order those 4 bytes are the nonce's last 4, so 12-byte and
-    --- 8-byte counters produce different nonces. In `big` order both lengths write the same nonce.
+    --- How many bytes of the nonce the counter fills: 8 (the default, after 4 zero bytes) or all 12. A counter is
+    --- below 2^63, so the 4 highest bytes of a 12-byte counter are zero. In `little` order those 4 bytes are the
+    --- nonce's last 4, so 12-byte and 8-byte counters produce different nonces. In `big` order both lengths write the
+    --- same nonce.
     counter_length?: integer
     --- `little` by default.
     byte_order?: ByteOrder

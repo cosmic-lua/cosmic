@@ -552,10 +552,10 @@ end
 --- Returns a Reader over an already-open descriptor. The descriptor is not closed at end of file or by `close`; use
 --- [`Stream.open`] for a Reader that owns the file it reads. Over a regular file, the Reader can `skip`.
 ---
---- On a non-blocking descriptor (`opts.nonblocking`), a read that finds no data waits for data as
---- [`Stream.FdOptions`] describes, bounded by `opts.timeout_ns`. If the wait times out, the read fails with a
---- [`Failure`] of kind "timeout" and may be called again. A deadline or a cancelled task is the only failure that is
---- not sticky.
+--- On a descriptor in non-blocking mode, a read that finds no data waits for it, as [`Stream.FdOptions`] describes.
+--- Only with `opts.nonblocking` set may `opts.timeout_ns` bound that wait. If the wait times out, the read fails with
+--- a [`Failure`] of kind "timeout" and may be called again. A deadline or a cancelled task is the only failure that
+--- is not sticky.
 ---
 ---     local r = Stream.from_fd(fd, { nonblocking = true, timeout_ns = Clock.ms(50) })
 ---     local chunk, why = r:read()

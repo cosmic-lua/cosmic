@@ -227,8 +227,8 @@ local record Endpoint
   --- check. [`Tailscale.connect`] checks an app's proof port and sockets under /tmp, because another local user could
   --- listen there first. On macOS 27, which reports no owner for the standalone app's port, `app` is checked instead.
   owners?: {integer}
-  --- True for macOS's standalone app port, whose running system extension is responsible for it when the kernel
-  --- reports no owner.
+  --- True for the port of macOS's standalone app. When the kernel names no owner for that port, the port is accepted
+  --- only if the app's system extension still runs.
   app?: boolean
 end
 
@@ -1683,7 +1683,7 @@ local function app_store_proof(): Proof?
     sorted[#sorted + 1] = name
   end
   table.sort(sorted)
-  -- A proof whose port another user holds, kept if no held proof is found.
+  -- A proof whose port another user holds, returned if no proof's port is held by this user.
   local refused: Proof? = nil
   for _, name in ipairs(sorted) do
     if name:sub(-#"io.tailscale.ipn.macos") == "io.tailscale.ipn.macos" then

@@ -64,8 +64,8 @@ function Example.json()
   assert(Html.raw_json((assert(Html.json_text('[1, 2]')))) == "[1, 2]")
 end
 
---- `concat` joins pieces in one pass. `trust` is the only function that does not escape, for markup the program
---- wrote.
+--- `concat` joins pieces in one pass. `trust` is the only way to make markup of a string without escaping it. Use it
+--- for markup the program wrote.
 function Example.concat()
   local items: mut {Html.SafeHtml} = {}
   for _, name in ipairs({ "Fish & Chips", "Bread <3" }) do

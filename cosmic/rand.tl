@@ -14,8 +14,10 @@
 --- - [`Rand.uuid`] draws a UUID as text from that entropy. Use it for an identifier. [`Rand.uuid_of`] formats sixteen
 ---   caller-supplied bytes as a UUID, and [`Rand.uuid_maker`] draws from a caller-supplied entropy source and clock.
 ---
----     local dice = Rand.new(2026) local roll = dice:int(1, 6) local token = assert(Rand.entropy(16)) local id =
----     assert(Rand.uuid())
+---     local dice = Rand.new(2026)
+---     local roll = dice:int(1, 6)
+---     local token = assert(Rand.entropy(16))
+---     local id = assert(Rand.uuid())
 
 local Clock = require("cosmic.clock")
 local type Codec = require("cosmic.codec")

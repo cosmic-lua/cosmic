@@ -270,7 +270,7 @@ local record Image
     ---
     --- - PNG: 4 to 12 bytes per pixel (8 for 8-bit RGBA).
     --- - Progressive JPEG: up to 16 bytes per pixel (1 GiB at the default).
-    --- - Rotated JPEG: at least 8 bytes per pixel.
+    --- - JPEG that its EXIF orientation turns or mirrors: at least 8 bytes per pixel.
     --- - GIF: 4 bytes per pixel.
     --- - WebP: 6 to 9 bytes per pixel plus 3 MiB (up to 14 if the first frame is smaller than the whole), plus up to
     ---   three copies of the file.
@@ -519,8 +519,8 @@ function Image.decode(bytes: Codec.Bytes, opts?: Image.DecodeOptions): (Image.Pi
   return { width = width, height = height, rgba = turned }
 end
 
---- Returns an iterator over the frames of an animated PNG, GIF or WebP in `bytes`, decoding each frame on demand. For
---- a still image, it yields one frame. The background is transparent, as in browsers, regardless of any colour named
+--- Returns the frames of an animated PNG, GIF or WebP in `bytes`. Each call of `next` on the result decodes one
+--- frame. A still image has one frame. The background is transparent, as in browsers, regardless of any colour named
 --- in the file. A PNG's default image for non-animated viewers is skipped if it is not part of the animation. Returns
 --- nil and a Failure for the same errors as [`Image.decode`], except per-frame errors, which `next` returns after any
 --- valid earlier frames.

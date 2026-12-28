@@ -47,9 +47,9 @@ local enum Align
 end
 
 --- Draws on a surface using coordinates from its top-left corner. A color is a CSS color such as `"#ff8800"`, or a
---- desktop theme name: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad" or "star". Any
---- mark with a non-finite number or missing color is skipped. Drawings persist until the next `clear` or until the
---- surface resizes.
+--- desktop theme name: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad" or "star". A
+--- mark with a number that is not finite, or with an invalid color, draws nothing. Drawings persist until the next
+--- `clear` or until the surface resizes.
 local class Pen
   --- Surface width in pixels.
   width: number
@@ -494,7 +494,7 @@ function Ui.editor(name: string, text: string, opts: Ui.EditorOptions): Ui.Node
   }
 end
 
---- Returns an image from the desktop file `path` (PNG, JPEG, GIF, WebP or SVG), scaled to fit the window, with
+--- Returns an image from the desktop file `path` (PNG, JPEG, GIF, WebP or SVG), shown no larger than the window, with
 --- `about` as its fallback text.
 function Ui.image(path: string, about: string): Ui.Node
   return { kind = "image", text = about, value = path }
@@ -524,8 +524,8 @@ end
 --- Returns a canvas `height` tall that fills its container's width (reported by `pen`). `about` identifies the
 --- surface and serves as its accessible label; no two surfaces in a window may share the same `about`. `draw` runs
 --- after each view, on each resize, and on every frame when `moves` is set, receiving elapsed seconds from an
---- arbitrary origin. A window can have at most 8 surfaces, each at most 2048 high. The program draws on it directly
---- so it stays responsive when the page is busy.
+--- arbitrary origin. A window can have at most 8 surfaces, each at most 2048 high. Drawing does not go through the
+--- page, so it stays quick while the page is busy.
 function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, seconds: number), opts?: Ui.SurfaceOptions): Ui.Node
   local options: Ui.SurfaceOptions = opts or {}
   local pointer = options.pointer

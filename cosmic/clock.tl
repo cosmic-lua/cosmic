@@ -200,17 +200,18 @@ function Clock.ms(n: number): integer
   return span(n, 1000000, "Clock.ms")
 end
 
---- Returns `n` seconds in nanoseconds: `Clock.seconds(5)` is 5000000000. Enforces the same rules on `n` as [`ms`].
+--- The length of a timeout or a deadline: `Clock.seconds(5)` is 5000000000 nanoseconds. Takes and refuses the same
+--- counts as [`ms`].
 function Clock.seconds(n: number): integer
   return span(n, NS, "Clock.seconds")
 end
 
---- Returns `n` minutes in nanoseconds: `Clock.minutes(1.5)` is 90000000000. Enforces the same rules on `n` as [`ms`].
+--- `n` minutes as nanoseconds, by the rules of [`ms`]: `Clock.minutes(1.5)` is 90000000000.
 function Clock.minutes(n: number): integer
   return span(n, 60 * NS, "Clock.minutes")
 end
 
---- Returns `n` hours in nanoseconds: `Clock.hours(1)` is 3600000000000. Enforces the same rules on `n` as [`ms`].
+--- `Clock.hours(1)` is 3600000000000, an hour's nanoseconds. [`ms`] says which `n` raise.
 function Clock.hours(n: number): integer
   return span(n, 3600 * NS, "Clock.hours")
 end

@@ -167,9 +167,9 @@ function Example.scratch()
   assert(Fs.remove_tree(parent))
 end
 
---- Returns a program's data directory under `XDG_DATA_HOME` (`~/.local/share`) and cache directory under
---- `XDG_CACHE_HOME` (`~/.cache`). Each directory is created with mode 0700 and refused if another user could have
---- placed its contents. `environment` overrides the process environment.
+--- Where a program keeps its data and its cache: a directory named for it under `XDG_DATA_HOME` (`~/.local/share`)
+--- and one under `XDG_CACHE_HOME` (`~/.cache`). Each directory is created with mode 0700 and
+--- refused if another user could have placed its contents. `environment` overrides the process environment.
 function Example.data_dir()
   local home = assert(Fs.mkdtemp("cosmic-fs-example-"))
   local data = assert(Fs.data_dir("ledger", { environment = { HOME = home } }))

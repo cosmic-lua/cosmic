@@ -1593,7 +1593,7 @@ local function poll_once(loop: Loop, timeout: integer)
   if loop.waited == 0 and timeout < 0 then
     error("poll: every task waits on another: none can go on", 0)
   end
-  -- No task waits on a descriptor and one is ready, so there is nothing to poll or wait for.
+  -- No task waits on a descriptor and a task is ready to run, so there is nothing to poll or wait for.
   if loop.waited == 0 and #loop.ready > 0 then return end
   -- A signal caught by Signal.guard only cuts this poll short, and the loop keeps waiting. The run decides what a
   -- signal means (end every wait, or stop taking work and drain it as Net.serve does) through a task waiting on the
