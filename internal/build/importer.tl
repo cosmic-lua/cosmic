@@ -701,7 +701,7 @@ end
 --- must finish it. `broken` is where a source that does not parse is listed, rather than stopping the derive, or nil
 --- to stop. `outcome`: set to `refused` where the derive stops on what the tree holds, not on the host: a template
 --- that does not compile, two files of one import path, a source that does not parse (where `broken` is nil), a
---- directory reserved to cosmic's own tree. Returns what it parsed and took, or nil and why it could not.
+--- directory reserved to cosmic's own tree, a module by the name of one of the checker's. Returns what it parsed and took, or nil and why it could not.
 function importer.derive(handle: work.Handle, shared?: importer.Shared,
                          broken?: mut {derivation.Broken}, outcome?: importer.Outcome): importer.Parses?, string
   local db = handle.db
@@ -730,6 +730,24 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
       if outcome ~= nil then outcome.refused = true end
       return nil, first:text(1) .. ": the '" .. dir .. "' directory is reserved for " ..
         "cosmic's own tree, and only the tool built from it reads it; run bin/cosmic, which runs that tool"
+    end
+    -- The checker's modules are `lang.*`, and a program that this one runs shares its loaded modules: a module of the
+    -- project by the name of one of those would be given the checker's instead.
+    local near, near_trouble = db:rows(
+      "SELECT path FROM files WHERE path GLOB 'lang/*.tl' OR path GLOB 'lang/*.tmpl' ORDER BY path")
+    if near == nil then
+      return nil, tostring(near_trouble)
+    end
+    for _, row in ipairs(near) do
+      local file = row:text(1)
+      local name = file:gsub("%.%w+$", ""):gsub("/init$", ""):gsub("/", ".")
+      local held, unheld = Store.holds(name)
+      if held == nil then return nil, tostring(unheld) end
+      if held then
+        if outcome ~= nil then outcome.refused = true end
+        return nil, file .. ": cosmic has a module `" .. name .. "` of its own, and would run it in place of this one: " ..
+          "give the file another name"
+      end
     end
   end
 
