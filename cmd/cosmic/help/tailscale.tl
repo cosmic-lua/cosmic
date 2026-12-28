@@ -37,133 +37,107 @@
 ---
 --- Other options:
 ---
---- - `--json` prints the daemon's reply as JSON, for `status`, `whois` and
----   `ping`, and as a JSON object a line for `file targets` and `file list`.
---- - `--socket <path>`, after the command, names the daemon's socket, for
----   every command that asks the daemon.
+--- - `--json` prints the daemon's reply as JSON for `status`, `whois` and `ping`, and as one JSON object per line for
+---   `file targets` and `file list`.
+--- - `--socket <path>`, after the command, names the daemon's socket for every command that asks the daemon.
 ---
---- `cosmic tailscale <up|down|logout|serve>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]), which is a node of
---- its own:
+--- `cosmic tailscale <up|down|logout|serve>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]),
+--- which is a node of its own:
 ---
---- - `up` joins a tailnet, with a page to sign in at, or with `--auth-key`. `--login-server` names another control server than
----   Tailscale's, and `--control-key` its key, where the page cannot read it there. With `--exit-node`, sites are reached through
----   that node, which sees each one; an agent's programs, and `git` with a GitHub token, still use the browser's own
----   connection. `--exit-node=` ends that.
---- - `down` leaves the tailnet, and `up` brings the same machine back. `logout` erases the machine's key here; the machine
----   stays in the tailnet's own list.
---- - `serve on` lets the tailnet read the files of the desktop over http, `serve off` ends that, and `serve` prints which it is.
+--- - `up` joins a tailnet through a sign-in page, or with `--auth-key`. `--login-server` names a control server other
+---   than Tailscale's, and `--control-key` gives its key when the page cannot read it there. With `--exit-node`,
+---   sites are reached through that node, which sees each one. An agent's programs, and `git` with a GitHub token,
+---   still use the browser's own connection. `--exit-node=` clears the exit node.
+--- - `down` leaves the tailnet, and `up` brings the same machine back. `logout` erases the machine's key here. The
+---   machine stays in the tailnet's own list.
+--- - `serve on` lets the tailnet read the desktop's files over http. `serve off` stops serving, and `serve` prints
+---   whether it is on or off.
 ---
---- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its
---- own, in this process, and serves a proxy into it on the loopback. A
---- machine with no Tailscale installed (no root, no TUN device, no
---- route or DNS change) reaches the tailnet's nodes and services through
---- it. A program does the same with [`cosmic.net.router`].
+--- `cosmic tailscale proxy [options]`: joins a tailnet as a node of its own, in this process, and serves a proxy into
+--- it on the loopback. A machine with no Tailscale installed (no root, no TUN device, no route or DNS change) reaches
+--- the tailnet's nodes and services through it. A program does the same with [`cosmic.net.router`].
 ---
---- The first run prints a URL to sign the node in. Open it and sign in
---- as the user the tailnet should see. The node keeps its keys in
---- `--state`, so a later run needs no sign-in. `TS_AUTHKEY` signs it in
---- with an auth key instead.
+--- The first run prints a URL to sign the node in. Open it and sign in as the user the tailnet should see. The node
+--- keeps its keys in `--state`, so a later run needs no sign-in. `TS_AUTHKEY` signs it in with an auth key instead.
 ---
 --- One port takes three protocols:
 ---
---- - HTTP CONNECT, for a browser or `curl -x http://127.0.0.1:1080`
----   (`https://` URLs, and anything else over a tunnel).
+--- - HTTP CONNECT, for a browser or `curl -x http://127.0.0.1:1080` (`https://` URLs, and anything else over a
+---   tunnel).
 --- - Plain HTTP to an `http://` URL, one request on each connection.
---- - SOCKS5, for `curl --socks5-hostname 127.0.0.1:1080`,
----   `ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'`, and
----   `ALL_PROXY=socks5h://127.0.0.1:1080`.
+--- - SOCKS5, for `curl --socks5-hostname 127.0.0.1:1080`, `ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'`,
+---   and `ALL_PROXY=socks5h://127.0.0.1:1080`.
 ---
---- A target is a MagicDNS name (`wiki.example.ts.net`, or `wiki`), a
---- Tailscale Service's name, or an address of the tailnet. The proxy
---- reaches nothing else, so it carries no internet traffic, unless
---- `--exit-node` names a node of the tailnet that may carry it (one that
---- ran `tailscale set --advertise-exit-node` and was approved). Public
---- hosts are then reached through that node, which looks their names up
---- and sees which they are; while it is away they are not reached. The
---- PAC file then sends everything to the proxy but this machine and
---- private addresses. A program under a `run` that shares the node reaches
---- public hosts the same way, and none once that proxy has ended. A `run`
---- that starts its own node has no exit node.
+--- A target is a MagicDNS name (`wiki.example.ts.net`, or `wiki`), a Tailscale Service's name, or an address of the
+--- tailnet. The proxy reaches nothing else and carries no internet traffic. To carry internet traffic, pass
+--- `--exit-node` with a tailnet node that ran `tailscale set --advertise-exit-node` and was approved. Public hosts
+--- are then reached through that node, which looks up their names and sees which they are. While that node is away,
+--- public hosts are not reached. The PAC file then sends everything to the proxy except this machine and private
+--- addresses. A program under a `run` that shares the node reaches public hosts the same way, and cannot reach them
+--- once that proxy ends. A `run` that starts its own node has no exit node.
 ---
---- `--wireguard home.conf` brings up the WireGuard tunnel of that config
---- too (`cosmic wireguard proxy` serves one alone), and the one proxy
---- reaches both. The tailnet keeps its own names and addresses. The tunnel
---- takes the names under the domains of the config's `DNS` line, the
---- addresses of its `AllowedIPs`, and each other name that its `DNS`
---- servers have such an address for: they are asked for every name that
---- the tailnet lacks. One whose `AllowedIPs` take most addresses
---- (`0.0.0.0/0`) carries public hosts, so it goes with no `--exit-node`.
---- A `run`, `connect` or `forward` that shares the node reaches the tailnet
---- alone, not the tunnel. The PAC file knows the domains and the IPv4 addresses: name a
---- domain in the `DNS` line for a browser to send its names here.
+--- `--wireguard home.conf` brings up the WireGuard tunnel of that config too (`cosmic wireguard proxy` serves one
+--- alone), and the single proxy reaches both. The tailnet keeps its own names and addresses. The tunnel takes the
+--- names under the domains of the config's `DNS` line, the addresses in its `AllowedIPs`, and any other name that its
+--- `DNS` servers resolve to one of those addresses. Those `DNS` servers are asked for every name that the tailnet
+--- lacks. A tunnel whose `AllowedIPs` cover most addresses (`0.0.0.0/0`) carries public hosts, so it cannot be used
+--- with `--exit-node`. A `run`, `connect` or `forward` that shares the node reaches only the tailnet, not the tunnel.
+--- The PAC file knows the domains and IPv4 addresses. Name a domain in the `DNS` line so a browser sends that
+--- domain's names to the proxy.
 ---
---- `http://127.0.0.1:1080/proxy.pac` is a PAC file. Give it to a browser
---- or to the system's automatic proxy setting: it sends full names under
---- the tailnet's suffix (`wiki.example.ts.net`), every short name
---- (`wiki`), the tailnet's addresses and what is the tunnel's to the
---- proxy, and the rest direct. The proxy refuses a short name the tailnet lacks, a local
---- network's among them. Write a short name as `wiki/` in Chrome's
---- location bar, or it searches.
+--- `http://127.0.0.1:1080/proxy.pac` is a PAC file for a browser or the system's automatic proxy setting. It sends
+--- these to the proxy and the rest direct: full names under the tailnet's suffix (`wiki.example.ts.net`), every short
+--- name (`wiki`), the tailnet's addresses, and the tunnel's domains and IPv4 addresses. The proxy refuses any short
+--- name the tailnet lacks, including local network names. Write a short name as `wiki/` in Chrome's location bar, or
+--- Chrome searches instead.
 ---
---- Whoever reaches the port acts as the node's user on the tailnet, so
---- the proxy listens on the loopback. `--password-file` makes every
---- client give that password (any user name), so other programs on the
---- machine cannot use it: Chrome asks for it once a session, over HTTP
---- (it sends none to a SOCKS5 proxy). `--listen` at another address
---- needs one, which crosses that network unencrypted on every connection,
---- as does what the proxy carries that is not itself encrypted: use such
---- an address on a network you trust. The PAC file is served without a
---- password, to a request by a number or `localhost` and not to another
---- site's page: it names the tailnet.
+--- Whoever reaches the port acts as the node's user on the tailnet, so the proxy listens on the loopback.
+--- `--password-file` requires every client to give that password (any user name), so other programs on the machine
+--- cannot use the proxy. Chrome asks for the password once a session over HTTP, and sends none to a SOCKS5 proxy.
+--- `--listen` at another address requires `--password-file`. The password crosses that network unencrypted on every
+--- connection, and so does any traffic the proxy carries that is not itself encrypted. Use such an address on a
+--- network you trust. The proxy serves the PAC file without a password, but only to a request by a number or
+--- `localhost`. It does not serve it to another site's page, because the file names the tailnet.
 ---
---- `http://127.0.0.1:1080/status` shows how the tailnet is reached: the
---- node, its home DERP region and health, the tunnels open and the bytes
---- moved, and each peer with the path it takes (`direct ip:port`, or
---- `derp <region>`, relayed), a round trip measured as the page loads,
---- and the bytes received and sent. It asks for the password where there
---- is one.
+--- `http://127.0.0.1:1080/status` shows how the proxy reaches the tailnet. It lists the node, its home DERP region
+--- and health, the open tunnels, and the bytes moved. For each peer, it shows the path (`direct ip:port`, or
+--- `derp <region>` when relayed), a round trip measured as the page loads, and the bytes received and sent. The page
+--- asks for the password when one is set.
 ---
---- It serves at most 128 clients at once; one more waits until one ends.
---- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
---- command line it refuses, 5 a node that could not join, a tunnel that did
---- not come up, a port that could not be listened at, or a password file or
---- a WireGuard config that could not be read, that holds none, or that its
---- group or others may read; for `browse`, also no browser
---- found, or a managed policy that sets its proxy. `run` exits with the
---- program's status, 126 where it cannot be run and 127 where it is not
---- there; `connect` exits 5 where the connection failed.
+--- The proxy serves at most 128 clients at once. Another client waits until one ends. It runs until stopped (Ctrl-C,
+--- SIGTERM). Exit statuses:
 ---
---- `cosmic tailscale browse [options]`: the same proxy, and a browser of
---- its own that reaches the tailnet through it. The browser opens at the
---- tailnet's home page, served at the proxy node's own name
---- (`http://cosmic-proxy/`): a link to each node and Service under its
---- MagicDNS suffix, then the status page. Write a node's short name as
---- `hub/` in the location bar. The browser keeps a profile of its own in
---- the state (`browser/`, or `firefox/`), apart from your usual one, and
---- is given the PAC file by flag, or in that profile for Firefox: neither
---- your usual profile nor the system's proxy settings change. A first
---- sign-in prints its URL, as `proxy` does: open it in any browser.
+--- - 0: stopped.
+--- - 2: command line refused.
+--- - 5: the node could not join, a tunnel did not come up, a port could not be listened at, or a password file or
+---   WireGuard config could not be read, holds no password or config, or is readable by its group or others. For
+---   `browse`, 5 also means no browser was found or a managed policy sets its proxy. For `connect`, 5 means the
+---   connection failed.
+--- - `run` exits with the program's status, 126 if it cannot be run, or 127 if it is not found.
 ---
---- `browse` always asks for a password: `--password-file`, or one it
---- makes at random and keeps at `<state>/proxy-password` (mode 600). The
---- browser asks for it once a session; any user name. It opens Google
---- Chrome on macOS, and on Linux the first it finds of Chrome, Chromium,
---- Brave, Edge, Vivaldi and Firefox; `--browser` names another of these:
---- `"Brave Browser"`, `firefox`, an app's path, or a program's. It opens
---- none whose managed policy sets a proxy, which `browse` cannot override
---- (a policy from Google's cloud console it cannot see). A browser that
---- is a snap, as Ubuntu's Chromium and Firefox are, keeps the profile in
---- the snap's own directory (`~/snap/<name>/common/cosmic-tailnet/`), as
---- it may read no hidden one. A browser it runs itself, on Linux, is
---- ended when it stops. macOS's stays open: quit it before a `browse`
---- with another `--listen`, as a running browser keeps the PAC file it
---- was started with.
+--- `cosmic tailscale browse [options]`: the same proxy, and a browser of its own that reaches the tailnet through it.
+--- The browser opens at the tailnet's home page, served at the proxy node's own name (`http://cosmic-proxy/`). That
+--- page lists a link to each node and Service under its MagicDNS suffix, followed by the status page. Write a node's
+--- short name as `hub/` in the location bar. The browser keeps its own profile in the state (`browser/` or
+--- `firefox/`), separate from your usual profile. `browse` gives it the PAC file by flag, or in that profile for
+--- Firefox. Neither your usual profile nor the system's proxy settings change. A first sign-in prints its URL, as
+--- `proxy` does. Open that URL in any browser.
 ---
---- `browse` where a proxy already serves the address opens the browser to
---- that one, and exits; with `--exit-node` it exits 5 instead.
+--- `browse` always requires a password, from `--password-file` or a random one kept at `<state>/proxy-password` (mode
+--- 600). The browser asks for the password once a session, with any user name. On macOS it opens Google Chrome. On
+--- Linux it opens the first it finds of Chrome, Chromium, Brave, Edge, Vivaldi and Firefox. Use `--browser` to pick
+--- another: `"Brave Browser"`, `firefox`, an app's path, or a program's path. `browse` refuses to open a browser
+--- whose managed policy sets a proxy, because `browse` cannot override it. It cannot see a policy from Google's cloud
+--- console. A snap browser, such as Ubuntu's Chromium or Firefox, cannot read hidden directories, so it keeps the
+--- profile in `~/snap/<name>/common/cosmic-tailnet/`. On Linux, `browse` stops the browser it started when `browse`
+--- exits. On macOS, the browser stays open. Quit it before running `browse` with another `--listen`, because a
+--- running browser keeps the PAC file it started with.
 ---
---- `cosmic tailscale run [options] [--] program [args...]`: runs a
---- program with the tailnet in reach, and exits with its status:
+--- If a proxy already serves the address, `browse` opens the browser to that proxy and exits. With `--exit-node`, it
+--- exits 5 instead.
+---
+--- `cosmic tailscale run [options] [--] program [args...]`: runs a program with the tailnet in reach, and exits with
+--- its status:
 ---
 ---     cosmic tailscale run ssh hub
 ---     cosmic tailscale run git clone https://code.example.ts.net/will/app
@@ -189,23 +163,19 @@
 --- and SIGHUP are passed to it, and a terminal's Ctrl-C reaches it
 --- itself.
 ---
---- `cosmic tailscale connect host port`: joins standard input and output
---- to a port of the tailnet, for a program that takes a command to
---- connect with. In `~/.ssh/config`, it has `ssh` reach the tailnet
---- without `run`, and `scp`, `rsync` and `git` over ssh with it:
+--- `cosmic tailscale connect host port`: joins standard input and output to a port of the tailnet, for a program that
+--- takes a command to connect with. In `~/.ssh/config`, it lets `ssh`, `scp`, `rsync` and `git` over ssh reach the
+--- tailnet without `run`:
 ---
 ---     Host *.example.ts.net
 ---       ProxyCommand cosmic tailscale connect %h %p
 ---
---- It goes through the node of a `proxy`, `browse`, `run` or `forward`
---- that runs already, and exits 5 where none does: each `ssh` would start
---- and stop a node otherwise. In a program that `run` runs, it goes
---- through that run's proxy unless you name a node.
+--- `connect` uses the node of a running `proxy`, `browse`, `run` or `forward`. If none is running, it exits 5, so
+--- each `ssh` does not start and stop a node. Inside a program started by `run`, `connect` uses that run's proxy
+--- unless you name a node.
 ---
---- `cosmic tailscale forward [options] [port:]host:port...`: listens at a
---- port of 127.0.0.1 and joins each connection to a port of the tailnet,
---- for a program that takes neither a proxy nor a command (a database's
---- app, a game):
+--- `cosmic tailscale forward [options] [port:]host:port...`: listens at a port of 127.0.0.1 and joins each connection
+--- to a port of the tailnet, for a program that takes neither a proxy nor a command (a database's app, a game):
 ---
 ---     cosmic tailscale forward db:5432 18080:wiki:80
 ---

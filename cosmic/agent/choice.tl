@@ -1,7 +1,8 @@
 --- @public
---- The model that `cosmic agent model` keeps, for the runs that name none with `--model`. It is the line
---- `agent: model NAME` in the file `settings`, beside the keys ([`cosmic.agent.keys`]), where the defaults of a desktop's windows are
---- too ([`cosmic.settings`]): a name as `--model` takes it. So `opus` stays the latest Opus.
+--- Stores the default model set by `cosmic agent model` for runs without `--model`. It is saved as
+--- `agent: model NAME` in the `settings` file beside the keys ([`cosmic.agent.keys`]), alongside desktop window
+--- defaults ([`cosmic.settings`]). The name uses the same form as `--model`, so `opus` continues to track the latest
+--- Opus.
 ---
 ---     local path = assert(Choice.path(Env.get))
 ---     assert(Choice.keep(path, "haiku"))
@@ -19,8 +20,8 @@ local Settings = require("cosmic.settings")
 local record Choice
 end
 
---- The provider that a model named `name` is of, by its form: maker/model is one of OpenRouter's. Nil for a name that
---- says none.
+--- Returns the provider implied by the form of `name` (for example, maker/model is OpenRouter), or nil if `name` does
+--- not identify one.
 function Choice.provider(name: string): string?
   if name:find("/", 1, true) ~= nil then return "openrouter" end
   if name == "opus" or name == "sonnet" or name == "haiku" or name:sub(1, 7) == "claude-" then
@@ -30,8 +31,8 @@ function Choice.provider(name: string): string?
   return if OpenAI.MODELS[name] ~= nil or name:sub(1, 4) == "gpt-" then "openai" else nil end
 end
 
---- Whether the choice `name` is for the provider that COSMIC_AGENT_PROVIDER names as `env` reads it, where it names one.
---- Behind another root of OpenAI's API a model may have any name.
+--- Returns whether `name` matches the provider in COSMIC_AGENT_PROVIDER (read via `env`, or overridden by
+--- `provider`), if one is set. When using a custom OpenAI API root, any model name is accepted.
 function Choice.fits(name: string, env: function(string): string?, provider?: string): boolean
   local named = provider or env("COSMIC_AGENT_PROVIDER") or ""
   if named == "" then return true end
@@ -39,18 +40,19 @@ function Choice.fits(name: string, env: function(string): string?, provider?: st
   return (Choice.provider(name) or "openai") == named
 end
 
---- The file of the choice, beside that of [`Keys.path`]; nil where that is.
+--- Returns the path to the settings file beside [`Keys.path`], or nil if [`Keys.path`] returns nil.
 function Choice.path(env: function(string): string?): string?
   local keys = Keys.path(env)
   return if keys == nil then nil else Fs.dirname(keys) .. "/settings" end
 end
 
---- What a model may be named: no option of a command line, and nothing that a terminal would take for more than text.
+--- Returns whether `name` is a valid model name: not a command-line option and containing no terminal control
+--- characters.
 local function is_name(name: string): boolean
   return #name <= 200 and name:find("^%w[%w%-._~:/]*$") ~= nil
 end
 
---- The text of the file `path`, "" where there is none.
+--- Returns the contents of `path`, or "" if the file does not exist.
 local function text_of(path: string): (string) | (nil, Failure)
   local status, why = Fs.status(path)
   if status == nil then return nil, why end
@@ -58,7 +60,8 @@ local function text_of(path: string): (string) | (nil, Failure)
   return Fs.read(path)
 end
 
---- The model in the file `path`, or false where none is chosen. Nil and why where the file cannot be read, or names none.
+--- Returns the model name from `path`, or false if none is set. Returns nil and a failure if the file cannot be read
+--- or holds an invalid model name.
 function Choice.read(path: string): (string | false) | (nil, Failure)
   local text, why = text_of(path)
   if text == nil then return nil, why end
@@ -70,7 +73,8 @@ function Choice.read(path: string): (string | false) | (nil, Failure)
   return name
 end
 
---- Keeps the model `name` in the file `path`, or with none forgets the one there. Its other lines stay.
+--- Saves `name` as the default model in `path`, or removes the setting if `name` is nil. Other lines in the file are
+--- preserved.
 function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
   if name ~= nil and not is_name(name) then return nil, Failure.new("not the name of a model") end
   local text, why = text_of(path)
@@ -79,7 +83,7 @@ function Choice.keep(path: string, name?: string): (true) | (nil, Failure)
   if now == text then return true end
   local made, made_why = Fs.mkdirs(Fs.dirname(path), 0x1c0)
   if made == nil then return nil, made_why end
-  -- The person may keep it elsewhere, behind a link, and lets others read it or not.
+  -- The user may store the file behind a symlink or with custom permissions.
   local status, status_why = Fs.status(path)
   if status == nil then return nil, status_why end
   if status.stat == nil then

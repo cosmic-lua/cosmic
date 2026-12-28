@@ -1,9 +1,7 @@
---- Internal: the proxy that the environment names for a request, and a
---- way through it. curl's rules choose one: `http_proxy` (lower case
---- alone, as a CGI server sets HTTP_PROXY from a request's header) or
---- `https_proxy`, else `all_proxy`, and `no_proxy` for the hosts that go
---- direct. An http or https proxy tunnels by CONNECT, and a SOCKS5 one
---- by its own request.
+--- Internal: chooses the proxy named by the environment for a request and tunnels through it. Selection follows
+--- curl's rules: `http_proxy` (lower case only, because a CGI server sets HTTP_PROXY from a request header) or
+--- `https_proxy`, then `all_proxy`. `no_proxy` lists hosts that connect directly. An http or https proxy tunnels with
+--- CONNECT, and a SOCKS5 proxy uses its own request.
 --- @tree
 
 local Clock = require("cosmic.clock")
@@ -15,16 +13,16 @@ local Url = require("cosmic.url")
 local wire = require("cosmic.http.wire")
 local Net = require("cosmic.net")
 
---- The ports of a proxy that names none, as curl's.
+--- Default proxy ports when none is given, matching curl.
 local PORT <const>, TLS_PORT <const> = 1080, 443
 
---- The most answers of 1xx that a proxy gives before its own.
+--- Maximum number of 1xx responses a proxy may send before its final response.
 local INTERIM_MOST <const> = 100
 
---- The most bytes of the head of a proxy's answer, and of one line.
+--- Maximum bytes in a proxy response head, and in a single line.
 local HEAD_BYTES <const> = 64 * 1024
 
---- What a proxy's answer to CONNECT may be: a head, and no body.
+--- Grammar for a proxy's response to CONNECT: a head with no body.
 local ANSWER <const>: wire.Grammar = {
   accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES,
   max_headers = 1000, body_bytes = 0, head_only = true, lengthless = nil, kind = "response",
@@ -37,8 +35,7 @@ local REFUSALS <const>: {integer: string} = {
 }
 
 local record Proxy
-  --- How a proxy is spoken to; "socks5" is given an address, and
-  --- "socks5h" the name to look up itself.
+  --- Proxy protocol: "socks5" receives an address, and "socks5h" receives a name to resolve itself.
   enum Scheme
     "http"
     "https"
@@ -46,17 +43,17 @@ local record Proxy
     "socks5h"
   end
 
-  --- A proxy of the environment's.
+  --- A proxy selected from the environment.
   record Chosen
     scheme: Scheme
     host: string
     port: integer
-    --- The variable that names it, for a failure.
+    --- The environment variable that named the proxy, used in failures.
     variable: string
     --- Its user info, unescaped.
     user?: string
     password: string
-    --- All of it as one text, which no other proxy has.
+    --- Unique string identifying this proxy.
     key: string
   end
 end
@@ -64,13 +61,12 @@ end
 local OF_HTTPS <const>: {string} = { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
 local OF_HTTP <const>: {string} = { "http_proxy", "all_proxy", "ALL_PROXY" }
 
---- The names of the variables that hold a proxy for `scheme`, the first
---- set first.
+--- Returns the proxy environment variable names for `scheme`, in priority order.
 local function names_for(scheme: string): {string}
   return if scheme == "https" then OF_HTTPS else OF_HTTP end
 end
 
---- The first of `names` that is set, not empty, and its value.
+--- Returns the first non-empty environment variable in `names` and its value, or nil.
 local function first_set(names: {string}): (string, string) | (nil)
   for _, name in ipairs(names) do
     local value = Env.get(name)
@@ -79,15 +75,14 @@ local function first_set(names: {string}): (string, string) | (nil)
   return nil
 end
 
---- The variable that names a proxy for `scheme`, whatever `no_proxy` says; nil for none.
+--- Returns the environment variable that names a proxy for `scheme`, ignoring `no_proxy`, or nil if none is set.
 function Proxy.variable(scheme: string): string?
   local name = first_set(names_for(scheme))
   return name
 end
 
---- Whether `no_proxy` sends `host` direct: a list, with commas or
---- blanks between, of names, each with every name under it, and of
---- addresses and networks (`10.0.0.0/8`); or `*` for every host.
+--- Returns whether `no_proxy` sends `host` direct. `no_proxy` is `*` for every host, or a comma- or space-separated
+--- list of names (each matching every name under it), addresses, and networks (`10.0.0.0/8`).
 local function direct(host: string): boolean
   local _, list = first_set({ "no_proxy", "NO_PROXY" })
   if list == nil then return false end
@@ -109,22 +104,21 @@ local function direct(host: string): boolean
   return false
 end
 
---- Whether `host` is this machine: a proxy elsewhere is not given a
---- request to it. The unspecified addresses reach it too, however spelled.
+--- Returns whether `host` is this machine. Requests to this machine do not go through a proxy elsewhere. Unspecified
+--- addresses reach it too, however spelled.
 local function here(host: string): boolean
   return Url.loopback(host, { browser = true }) or Ip.unspecified(host)
 end
 
---- The proxy that a request to `host` with `scheme` goes through, nil for
---- none; false and why where the environment names one that is none. The
---- value, which may hold a password, is in no failure.
+--- Returns the proxy for a request to `host` with `scheme`, or nil and "" when none applies. When the environment
+--- names an invalid proxy, returns nil and a reason. The environment value, which may hold a password, never appears
+--- in an error.
 function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
   local variable, value = first_set(names_for(scheme))
   if variable == nil or direct(host) then return nil, "" end
   local text = if value:find("://", 1, true) == nil then "http://" .. value else value end
   local parts, _ = Url.parse(text)
-  -- A path, a query or a fragment may be a password that holds the /, ?
-  -- or # which starts it, and what is before it no host.
+  -- A path, query, or fragment may be a password containing /, ?, or #, which means the part before it is not a host.
   if parts == nil or (parts.path ~= "" and parts.path ~= "/") or parts.query ~= nil or parts.fragment ~= nil then
     -- Where the proxy cannot be read, nothing says it is on this machine.
     if here(host) then return nil, "" end
@@ -161,20 +155,20 @@ function Proxy.of(scheme: string, host: string): Proxy.Chosen?, string
   return { scheme = kind, host = parts.host, port = port, variable = variable, user = user, password = password, key = key }, ""
 end
 
---- The Proxy-Authorization of `proxy`; nil where it names no user.
+--- Returns the Proxy-Authorization header value for `proxy`, or nil if it names no user.
 function Proxy.authorization(proxy: Proxy.Chosen): string?
   local user = proxy.user
   if user == nil then return nil end
   return "Basic " .. Codec.base64(user .. ":" .. proxy.password)
 end
 
---- Has each wait of `conn` end by `deadline`.
+--- Sets `conn`'s timeout so each wait ends by `deadline`.
 local function hold(conn: Net.Conn, deadline: integer?)
   local left = Clock.left(deadline)
   conn:set_timeout(if left ~= nil then math.max(1, left) else nil end)
 end
 
---- Has the http or https `proxy` at the end of `conn` tunnel to `host` and `port`.
+--- Tunnels `conn` through the http or https `proxy` to `host` and `port`.
 local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   local target = Ip.authority(host, port)
   local lines: mut {wire.Line} = { { name = "Host", value = target }, { name = "User-Agent", value = "cosmic" } }
@@ -221,7 +215,7 @@ local function connected(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port
   end
 end
 
---- The next `n` bytes of `conn`, and none after.
+--- Reads the next `n` bytes from `conn`, and no more.
 local function exactly(conn: Net.Conn, n: integer, deadline: integer?): (string) | (nil, Failure)
   local got = ""
   while #got < n do
@@ -234,7 +228,7 @@ local function exactly(conn: Net.Conn, n: integer, deadline: integer?): (string)
   return got
 end
 
---- The first address of `host`, looked up here, as "socks5" has it.
+--- Returns the first locally resolved address of `host`, as "socks5" requires.
 local function looked_up(host: string, deadline: integer?): (string) | (nil, Failure)
   if Url.loopback(host, { browser = true }) then return "127.0.0.1" end
   local left = Clock.left(deadline)
@@ -245,8 +239,7 @@ local function looked_up(host: string, deadline: integer?): (string) | (nil, Fai
   return first.address
 end
 
---- Has the SOCKS5 `proxy` at the end of `conn` connect to `host` and
---- `port` (RFC 1928, with RFC 1929's user and password).
+--- Connects `conn` to `host` and `port` through the SOCKS5 `proxy` (RFC 1928, with RFC 1929 user and password).
 local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   local user, password = proxy.user, proxy.password
   if user ~= nil and (#user == 0 or #user > 255 or #password > 255) then
@@ -293,7 +286,7 @@ local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: in
   if code ~= 0 then
     return nil, Failure.new(REFUSALS[code or 0] or ("it refused with code " .. tostring(code)))
   end
-  -- The address it connects from, of which one byte is read, and its port.
+  -- The address the proxy connects from (one byte is already read) and its port.
   local rest = if kind == 1 then 3 elseif kind == 4 then 15 elseif kind == 3 then first or 0 else -1 end
   if rest < 0 then return nil, Failure.new("it does not speak SOCKS5") end
   local bound, cut = exactly(conn, rest + 2, deadline)
@@ -301,14 +294,13 @@ local function socks(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: in
   return true
 end
 
---- Whether a request in the clear goes to `proxy` itself, with the whole
---- URL as its target, and not through a tunnel.
+--- Returns whether a request in the clear goes to `proxy` with the full URL as its target, instead of through a
+--- tunnel.
 function Proxy.forwards(proxy: Proxy.Chosen): boolean
   return proxy.scheme == "http" or proxy.scheme == "https"
 end
 
---- Makes `conn`, a connection to `proxy`, one to `host` and `port`, by
---- `deadline`.
+--- Tunnels `conn`, a connection to `proxy`, to `host` and `port` by `deadline`.
 function Proxy.tunnel(conn: Net.Conn, proxy: Proxy.Chosen, host: string, port: integer, deadline: integer?): (true) | (nil, Failure)
   if Proxy.forwards(proxy) then return connected(conn, proxy, host, port, deadline) end
   return socks(conn, proxy, host, port, deadline)

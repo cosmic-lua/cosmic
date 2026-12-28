@@ -1,10 +1,10 @@
---- macOS policy enforcement's profile: a [`Sandbox.Policy`] as
---- default-deny SBPL and a separate table of path parameters. Compiling
---- does not restrict a process, nor read the host: [`Seatbelt.resolve`]
---- reads the paths and their kinds, and the caller applies the profile and
---- its rlimits: [`Child.start`] before exec, through a process of this
---- program that executes the child's program last, and
---- [`Sandbox.restrict`] to the running process.
+--- Compiles a [`Sandbox.Policy`] into a macOS Seatbelt profile: default-deny SBPL and a separate table of path
+--- parameters.
+---
+--- Compiling neither restricts a process nor reads the host. [`Seatbelt.resolve`] reads the paths and their kinds.
+--- The caller applies the profile and its rlimits: [`Child.start`] applies them before exec (through a process of
+--- this program that executes the child's program last), and [`Sandbox.restrict`] applies them to the running
+--- process.
 --- @tree
 
 local Failure = require("cosmic.failure")
@@ -19,8 +19,8 @@ local record Seatbelt
   record Path
     --- An absolute, canonical path obtained from the host filesystem.
     path: string
-    --- Whether the resolved object is a directory: only one receives a
-    --- recursive subpath rule; every other kind receives a literal rule.
+    --- Whether the resolved object is a directory. Only a directory receives a recursive subpath rule. Every other
+    --- kind receives a literal rule.
     directory: boolean
   end
 
@@ -30,44 +30,35 @@ local record Seatbelt
   record Options
     --- Each requested path's resolved host path and directory kind.
     paths: {string:Path}
-    --- The name of the core a start of this program runs (past the
-    --- launcher, which unpacks a core into a cache no profile grants), in
-    --- `paths` like an explicit grant: granted `rx`. Required with the
-    --- policy's `database`.
+    --- The name of the core that this program runs, past the launcher (which unpacks a core into a cache no profile
+    --- grants). Must appear in `paths` like an explicit grant, and is granted `rx`. Required with the policy's
+    --- `database`.
     core?: string
-    --- The name of the database that core runs on (`core --database <path>`),
-    --- in `paths` like an explicit grant: granted `r`, and no more, since
-    --- the core opens it read-only and immutable, which takes no lock, no
-    --- `-wal` and no `-shm`. Required with the policy's `database`, which it
-    --- names (resolved).
+    --- The resolved name of the database that core runs on (`core --database <path>`). Must appear in `paths` like an
+    --- explicit grant, and is granted only `r`: the core opens it read-only and immutable, which needs no lock,
+    --- `-wal` or `-shm`. Required with the policy's `database`.
     database?: string
     --- The resolved path of the pty slave that is the child's controlling
     --- terminal, or nil for none. With it the profile grants the slave and
     --- `/dev/tty`, and `/dev` to list, which no other profile does.
     terminal?: string
-    --- The port the network relay that serves the policy's `connect`
-    --- listens at on the host's loopback ([`Child.start`]), which the
-    --- profile lets the program connect to over TCP and nothing else of the
-    --- network: Seatbelt names a host only as `localhost` or `*`, so the rule
-    --- is `localhost:PORT`, which holds 127.0.0.1 and ::1 alike (the relay
-    --- holds the port on both) and lets it bind and listen nowhere. Required with `connect`; a policy without
-    --- `connect` is refused one.
+    --- The loopback port where the network relay for the policy's `connect` listens ([`Child.start`]). The profile
+    --- allows TCP connections only to this port and denies all other network access, including bind and listen.
+    --- Seatbelt names a host only as `localhost` or `*`, so the rule is `localhost:PORT`, which covers both 127.0.0.1
+    --- and ::1 (the relay holds the port on both). Required with `connect`, and refused without it.
     mut relay_port?: integer
-    --- The port of the host's loopback the network relay accepts at, for
-    --- the relay's own profile; nil for any other. The relay may connect to
-    --- any address and port (Seatbelt cannot name one by number, so the
-    --- relay's own checks of the grants decide where it connects),
-    --- accept at that port of the loopback and bind
-    --- nothing (its starter binds its listeners and hands them over),
-    --- reach no Mach service (it asks the name servers its starter read,
-    --- not the system's DNS configuration), and run no program but `core`: the rest of what it is granted
-    --- `x` it may map as a library and not run. Only the start of the relay
-    --- sets it.
+    --- The loopback port where the network relay accepts connections, for the relay's own profile (nil for any
+    --- other). Only the relay starter sets it. Under this profile, the relay:
+    ---
+    --- - May connect to any address and port (Seatbelt cannot name an address by number, so the relay checks the
+    ---   grants itself).
+    --- - May accept on this loopback port, but cannot bind (its starter binds the listeners and hands them over).
+    --- - Reaches no Mach service (it queries the name servers its starter read, not the system DNS configuration).
+    --- - Runs no program other than `core` (other paths granted `x` can be mapped as libraries, not executed).
     mut serves_relay?: integer
-    --- Whether the core applies the profile itself at boot (a cosmic
-    --- child, past the start): `core` is then granted `r`, not `rx`, since
-    --- the core runs already, and so the program cannot run its core, or
-    --- this program, again unless a grant of the policy gives it `x`.
+    --- Whether the core applies the profile itself at boot (a cosmic child, past the start). When true, `core` is
+    --- granted `r` instead of `rx` because it is already running. The program then cannot run its core or this
+    --- program again unless a policy grant gives it `x`.
     mut booted?: boolean
   end
 
@@ -76,21 +67,19 @@ local record Seatbelt
   record Profile
     --- SBPL containing generated parameter names and no path values.
     text: string
-    --- Path values, and patterns of many, passed separately to the
-    --- Seatbelt API.
+    --- Path values and multi-path patterns, passed separately to the Seatbelt API.
     parameters: {string:string}
     --- rlimit names and values to apply before exec or restriction.
     rlimits: {string:integer}
-    --- The name of the parameter of the policy's `tmp` directory, `rwc`,
-    --- which the caller sets, to the directory's real path, once it has made
-    --- it and before it applies the profile; nil without `tmp`. Not in
+    --- The parameter name for the policy's `tmp` directory (`rwc`), or nil when the policy has no `tmp`. The caller
+    --- creates the directory and sets this parameter to its real path before applying the profile. Not in
     --- `parameters`.
     tmp?: string
   end
 end
 
---- The parameter a policy's `tmp` directory is granted through: the start
---- makes the directory, so its path is known only after the profile.
+--- The parameter for a policy's `tmp` directory. The directory is created at start, after the profile is compiled, so
+--- its path is not known here.
 local TMP_PARAMETER <const> = "TMP"
 
 local refuse <const> = Failure.refuser("seatbelt")
@@ -113,17 +102,14 @@ local function absolute(path: string): boolean
   return true
 end
 
---- Unsupported policy fields are refused, rather than being silently
---- lost in a profile. Environment and credentials are a child's setup,
---- not Seatbelt operations; their handling remains the caller's.
+--- Refuses unsupported policy fields rather than silently dropping them. Environment and credentials are child setup,
+--- not Seatbelt operations, so the caller handles them.
 local function unsupported(policy: rules.Policy): string
   local setup = policy.setup or {}
   if #(policy.isolate or {}) > 0 then return "isolate needs namespaces, which macOS has none of" end
   if #rules.loopback(policy) > 0 then return "loopback needs a network namespace of its own" end
-  -- A promise the profile has no rule for would be dropped from it, not
-  -- held: each is named here or refused. `setid` needs no rule: Seatbelt
-  -- has no operation that tells a mode's setuid or setgid bit apart, so
-  -- `fattr`'s file-write-mode allows them already.
+  -- Each promise is listed here or refused so none is silently dropped. `setid` needs no rule because Seatbelt has no
+  -- operation that separates a mode's setuid or setgid bit, so `fattr`'s file-write-mode already allows them.
   for _, promise in ipairs(rules.calls(policy)) do
     if promise ~= "fork" and promise ~= "jit" and promise ~= "fattr" and promise ~= "setid" then
       return "calls " .. tostring(promise) .. " cannot be held by Seatbelt"
@@ -152,20 +138,17 @@ local function unsupported(policy: rules.Policy): string
   return ""
 end
 
---- The write operations [`allow`] names, each by itself: a cap denies
---- each by name, since a rule naming an operation was seen to win over a
---- later one of a wildcard that covers it (on macOS 27, `(deny file-write* P)`
---- after `(allow file-write-data P)` let P be written).
+--- The write operations [`allow`] grants, listed individually. A cap denies each by name because an explicit
+--- operation rule beats a later wildcard rule (on macOS 27, `(deny file-write* P)` after `(allow file-write-data P)`
+--- still allowed writes to P).
 local WRITES <const> = "file-write-data file-write-create file-write-unlink " ..
   "file-write-mode file-write-owner file-write-times file-write-flags file-write-xattr"
 
---- Appends to `text` the rules `letters` give at `at`, an SBPL path filter;
---- `fattr` adds the attribute writes a `w` or `c` then allows, and `map_only`
---- makes an `x` a library's mapping alone, never a program's run.
+--- Appends to `text` the rules for `letters` at the SBPL path filter `at`. When `fattr` is true, `w` or `c` also
+--- allows attribute writes. When `map_only` is true, `x` allows mapping a library but not executing a program.
 local function allow(text: mut {string}, fattr: boolean, letters: string, at: string, map_only?: boolean)
-  -- A file read may be mapped executable, as Landlock, which holds no
-  -- mapping, lets it be on Linux: so a library is loaded from a grant of
-  -- `r`, and only `x` runs a program.
+  -- A readable file may be mapped executable, matching Landlock on Linux (which does not restrict mapping). A grant
+  -- of `r` loads a library, and only `x` runs a program.
   if letters:find("r", 1, true) then
     text[#text + 1] = "(allow file-read* file-map-executable " .. at .. ")"
   end
@@ -188,36 +171,32 @@ local function allow(text: mut {string}, fattr: boolean, letters: string, at: st
   end
 end
 
---- Appends to `text` a deny that holds the path of parameter `name` where it
---- is: `subpath` matches the directory itself and not only what is in it, so
---- without this a grant of `c` lets the directory be removed, moved or
---- replaced. A rename is a file-write-unlink of its source and a
---- file-write-create of its target. Each is named, since an allow that names
---- an operation beats a deny that does not.
+--- Appends to `text` a deny rule that pins the path of parameter `name` in place. Because `subpath` matches the
+--- directory itself and not only its contents, a grant of `c` would otherwise let the directory be removed, moved or
+--- replaced. A rename performs file-write-unlink on its source and file-write-create on its target. Both operations
+--- are named explicitly because a named allow beats a wildcard deny.
 local function pin(text: mut {string}, name: string)
   text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
 end
 
---- How many files must share their letters before [`patterns`] names them
---- together: below it a rule each costs a few milliseconds in all.
+--- Minimum number of files sharing the same letters before [`patterns`] combines them. Below this threshold,
+--- individual rules cost only a few milliseconds total.
 local PATTERN_LEAST <const> = 32
 
---- How many bytes of paths one pattern of [`patterns`] stops growing at:
---- the system's compiler takes longer than in proportion to its length.
+--- Maximum path bytes in one pattern from [`patterns`]. The system's compiler takes more than linear time in the
+--- pattern's length.
 local PATTERN_BYTES <const> = 4096
 
---- The numbers of every System V IPC call (sys/syscall.h), which are
---- the same in every version of macOS so far: semsys, msgsys, shmsys, semctl, semget, semop; msgctl,
---- msgget, msgsnd, msgrcv; shmat, shmctl, shmdt, shmget; msgsnd_nocancel and
---- msgrcv_nocancel. By number, since a name one macOS does not know would fail
---- every start there.
+--- Syscall numbers for all System V IPC calls (from sys/syscall.h), stable across macOS versions: semsys, msgsys,
+--- shmsys, semctl, semget, semop, msgctl, msgget, msgsnd, msgrcv, shmat, shmctl, shmdt, shmget, msgsnd_nocancel and
+--- msgrcv_nocancel. Numbers are used instead of names because an unknown syscall name would fail every start on that
+--- macOS version.
 local SYSV_CALLS <const> = "251 252 253 254 255 256 258 259 260 261 262 263 264 265 418 419"
 
---- `files`, absolute paths, as anchored regular expressions that match them
---- and nothing else, each of many files: the system compiles a profile in
---- time that grows with the square of its filters (on a macos-15 runner,
---- 2026-12-23, 40 s for 4000 literals of a parameter each, 0.3 s for the
---- same files in patterns of 100). Every path must be [`plain`].
+--- Returns anchored regular expressions that match only the absolute paths in `files`, grouping many files per
+--- pattern. Profile compilation time grows with the square of the number of filters (on a macos-15 runner,
+--- 2026-12-23: 40 s for 4000 literal parameters, 0.3 s for the same files in patterns of 100). Every path must be
+--- [`plain`].
 local function patterns(files: {string}): {string}
   local out: mut {string} = {}
   local names: mut {string} = {}
@@ -236,33 +215,28 @@ local function patterns(files: {string}): {string}
   return out
 end
 
---- Whether `path` holds only bytes a regular expression takes as they are,
---- and "." and "+", which [`patterns`] escapes. Any other path keeps a
---- literal rule, so thousands of those still start slowly.
+--- Returns whether `path` contains only literal regular expression bytes plus "." and "+", which [`patterns`]
+--- escapes. Any other path keeps a literal rule, so thousands of such paths still start slowly.
 local function plain(path: string): boolean
   return path:find("[^A-Za-z0-9/_.+@~ -]") == nil
 end
 
---- Produces a default-deny profile without reading the host. `opts`
---- carries canonical host paths and directory kinds obtained by the
---- enforcement caller. A file uses `literal`, a directory `subpath`, and
---- files past a few of the same letters one anchored `regex` for many.
---- Every path value is a parameter, including profile and socket paths;
---- none is interpolated into SBPL. The "system" profile is macOS's even
---- when compiling on another host. A start of this program names
---- `opts.core` (`rx`, or `r` where `opts.booted`), and with the policy's `database` that core and
---- `opts.database` (`r`) are the program alone, which the policy's own `database` must be. A policy's `tmp` is granted `rwc` through
---- the parameter [`Seatbelt.Profile`]'s `tmp` names, which the caller sets.
---- A policy's `connect` is reached through the network relay alone, at
---- [`Seatbelt.Options.relay_port`] of the host's loopback.
---- Nil and a Failure for an invalid policy, missing path or unsupported field,
---- or for more parameters than a start takes (`SEATBELT_PARAMETER_MAX`).
+--- Compiles a default-deny profile without reading the host. `opts` carries canonical host paths and directory kinds
+--- obtained by the enforcement caller. Files use `literal`, directories use `subpath`, and large groups of files with
+--- the same letters share anchored `regex` rules. Every path value is passed as a parameter, including profile and
+--- socket paths; none is interpolated into SBPL. The "system" profile uses macOS paths even when compiling on another
+--- host.
 ---
---- The returned rlimits must be applied separately. This is preparation
---- only: on macOS [`Child.start`] applies the profile and the limits in a
---- process of this program that executes the child's program last (a
---- cosmic child's core applies its profile itself at boot), and
---- [`Sandbox.restrict`] in the process that calls it.
+--- Starting this program grants `opts.core` (`rx`, or `r` when `opts.booted` is true). When the policy has
+--- `database`, `opts.core` and `opts.database` (`r`) are the program itself, and the policy's `database` must be that
+--- same file. A policy's `tmp` directory is granted `rwc` through the parameter named by [`Seatbelt.Profile`]'s `tmp`
+--- field, which the caller sets. A policy's `connect` uses only the network relay at [`Seatbelt.Options.relay_port`]
+--- on the host's loopback. Returns nil and a Failure for an invalid policy, a missing path, an unsupported field, or
+--- more parameters than `SEATBELT_PARAMETER_MAX`.
+---
+--- Apply the returned rlimits separately. This function only prepares the profile. On macOS, [`Child.start`] applies
+--- the profile and limits in a process of this program that then executes the child (a cosmic child's core applies
+--- its own profile at boot), and [`Sandbox.restrict`] applies them in the calling process.
 function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatbelt.Profile) | (nil, Failure)
   local setup = policy.setup or {}
   local verdict = rules.check(policy)
@@ -293,9 +267,8 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
       return "one host path has two directory kinds"
     end
     directories[held.path] = held.directory
-    -- `c` is of the names in a directory, so on a file it gives nothing, as
-    -- on Linux: a rule for it would let the program put a link at the file's
-    -- name, which the next start of the policy would resolve and grant.
+    -- `c` controls entries in a directory, so it does nothing on a file, matching Linux. Allowing it on a file would
+    -- let the program place a link at that path, which the next start of the policy would resolve and grant.
     local given = if held.directory then letters else (letters:gsub("c", "")) end
     if given ~= "" then grants[#grants + 1] = { path = held.path, letters = given } end
     return ""
@@ -315,8 +288,8 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
   local database = setup.database
   local options_core = opts and opts.core
   local options_database = opts and opts.database
-  -- A policy's own `database` is the file its core runs on, which a start
-  -- of this program names itself, so the two must be one file.
+  -- A policy's `database` is the file its core runs on, which the caller also supplies at start, so both must refer
+  -- to the same file.
   if database ~= nil then
     if opts == nil or options_core == nil or options_database == nil then
       return refuse("database needs the core to run and the database it runs on")
@@ -404,8 +377,7 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
   local parameters: mut {string:string} = { ROOT = "/" }
   local mark = setup.mark
   if mark ~= nil then
-    -- The one Mach right a profile gives, and by a whole name: what finds
-    -- the processes it holds ([`Sandbox.end_marked`]).
+    -- The only Mach right a profile grants, matched by exact name so [`Sandbox.end_marked`] can find its processes.
     parameters["MARK"] = mark
     text[#text + 1] = '(allow mach-lookup (global-name (param "MARK")))'
   end
@@ -420,8 +392,8 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     end
     runs = core_held.path
   end
-  -- The files a pattern may name, by letters. A `u` names a socket, few in
-  -- any policy, and the relay's rules tell its core apart by its path.
+  -- Group files eligible for regex patterns by their letters. `u` grants are sockets (rare in a policy), and relay
+  -- rules identify the core by its individual path.
   local alike: mut {string:mut {string}} = {}
   local letters_met: mut {string} = {}
   for _, grant in ipairs(rules.paths(merged)) do
@@ -485,13 +457,11 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     text[#text + 1] = '(allow file-read-data file-write-data file-ioctl (literal "/dev/tty"))'
     text[#text + 1] = '(allow file-read-data (literal "/dev"))'
   end
-  -- A cap is a deny after every allow, which the last rule to match makes
-  -- the verdict: what a grant above gives, a cap takes back beneath it.
-  -- The terminal's rules come before it too; the relay's name no path.
-  -- A rule that names an operation wins over a wildcard (WRITES), so the
-  -- deny names each write [`allow`] gives; file-write* after it holds any
-  -- other. A hard link from a capped path or into it is refused (checked
-  -- with sandbox-exec), so no alias of a capped inode is written through.
+  -- Caps are deny rules placed after all allows because the last matching rule wins, so a cap revokes permissions
+  -- granted above it. Terminal rules come before caps too, and relay rules match no paths. Because a named operation
+  -- rule beats a wildcard (WRITES), each cap denies every write operation [`allow`] grants, followed by file-write*
+  -- for any other. Hard links to or from a capped path are refused (verified with sandbox-exec), so a capped inode
+  -- cannot be written through an alias.
   for i, cap in ipairs(rules.caps(merged)) do
     local name = "CAP_" .. tostring(i)
     parameters[name] = cap.at_most
@@ -504,11 +474,9 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
       text[#text + 1] = "(deny process-exec " .. at .. ")"
     end
   end
-  -- A cap holds a path by its name. A grant of `c` above it lets a
-  -- program move a directory on the way aside, write the capped file at
-  -- its new name and move it back, or make a new directory where it was:
-  -- so no directory between a cap and a grant of `c` above it is removed
-  -- or renamed, nor one made at its name.
+  -- A cap restricts a path by name. With a grant of `c` above it, a program could rename an ancestor directory, write
+  -- the capped file at the new path and move it back, or replace the directory. Pin every directory between a cap and
+  -- any `c` grant above it so it cannot be removed, renamed or recreated.
   local pinned: mut {string:boolean} = {}
   local pins = 0
   for _, cap in ipairs(rules.caps(merged)) do
@@ -538,10 +506,8 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     if math.type(serves) ~= "integer" or serves < 1 or serves > 65535 then
       return refuse("serves_relay needs the port the relay accepts at")
     end
-    -- What the relay connects to is any host its grants open, which a
-    -- profile cannot name; and it accepts at its own port of the
-    -- loopback. It asks the name servers its starter read, so it needs
-    -- no configd service for them.
+    -- The relay connects to any host its grants allow, which a profile cannot name, and accepts connections on its
+    -- own loopback port. It queries the name servers its starter read, so it needs no configd service.
     text[#text + 1] = '(allow network-outbound (remote ip "*:*"))'
     table.insert(text, '(allow network-inbound (local tcp "localhost:' .. tostring(serves) .. '"))')
   end
@@ -560,12 +526,10 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
     tmp = tmp }
 end
 
---- Why a program of `merged` cannot start as the policy says where nothing
---- changes its credentials, as on macOS (Seatbelt holds a program but
---- changes no user or group): "" where it can, run as the caller, whose
---- effective `user` and `group` are given. The policy's `user` and `group`
---- must be those or left out, and the caller must not be root, whose program
---- a policy says is never root. Names only what differs.
+--- Returns why a program under `merged` cannot run with the caller's effective `user` and `group` when credentials
+--- cannot be changed (as on macOS, where Seatbelt does not change user or group), or "" if it can. The policy's
+--- `user` and `group` must match the caller or be omitted, and the caller must not be root because a policy never
+--- runs a program as root. Lists only what differs.
 function Seatbelt.credentials_unmet(merged: rules.Policy, user: integer, group: integer): string
   local setup = merged.setup or {}
   if user == 0 then
@@ -586,10 +550,9 @@ function Seatbelt.credentials_unmet(merged: rules.Policy, user: integer, group: 
     "group, " .. tostring(user) .. " and " .. tostring(group) .. ", and cannot change them: name those or none"
 end
 
---- The grants `policy` gives on macOS before the host is read: its own
---- and, for the "system" and "programs" profiles, [`Seatbelt.compile`]'s
---- list of macOS's paths (not Linux's, which [`Sandbox.union`] gives),
---- each whether or not this host has it. For a check of which paths a policy reaches.
+--- Returns the grants `policy` gives on macOS without reading the host: its own grants plus [`Seatbelt.compile`]'s
+--- macOS paths for the "system" and "programs" profiles (not Linux paths as [`Sandbox.union`] returns), whether or
+--- not they exist on this host. Used to check which paths a policy reaches.
 function Seatbelt.grants(policy: rules.Policy): {rules.Path}
   local out: mut {rules.Path} = {}
   for _, name in ipairs(rules.profiles(policy)) do
@@ -607,13 +570,11 @@ function Seatbelt.grants(policy: rules.Policy): {rules.Path}
   return out
 end
 
---- What [`Seatbelt.compile`] needs of the host for `policy`: each grant's
---- real path and kind, keyed as the policy gives the path, and, for the
---- "system" and "programs" profiles, each path of them this host has. A
---- relative grant is from `base`, where given. `core` and `database` are the file a start of
---- this program runs and the one it runs on, resolved like a grant.
---- `terminal` is the pty slave's path, resolved through links for
---- [`Seatbelt.Options.terminal`]. Nil and a Failure where a grant's path is not there.
+--- Resolves the host paths [`Seatbelt.compile`] needs for `policy`: each grant's real path and kind, keyed by the
+--- path in `policy`, plus any existing host paths for the "system" and "programs" profiles. Relative grants resolve
+--- from `base` when given. `core` and `database` are the executable and database for starting this program, resolved
+--- like grants. `terminal` is the pty slave's path, resolved through symlinks for [`Seatbelt.Options.terminal`].
+--- Returns nil and a Failure if a grant's path does not exist.
 function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, database?: string,
                           terminal?: string): (Seatbelt.Options) | (nil, Failure)
   local setup = policy.setup or {}
@@ -634,8 +595,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
       roots[#roots + 1] = root
     end
   end
-  -- "" where `at` was resolved, or why not: walked past the grants'
-  -- links where `walk` is true.
+  -- Returns "" when `at` resolves, or the reason it does not. When `walk` is true, walks past the grants' links.
   local function look(name: string, at: string, walk?: boolean): string
     local walked: string? = nil
     if walk == true then
@@ -643,7 +603,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
       if reached.refused ~= "" then return reached.refused .. "; grant the real path" end
       walked = reached.real
       if walked == nil then
-        -- Not there when it was walked: one there by now was not judged.
+        -- The path was missing during the walk. If it exists now, it was not checked.
         local now, trouble = sys.realpath(from_base(at))
         return if now == nil then trouble else "it was not there when it was walked" end
       end

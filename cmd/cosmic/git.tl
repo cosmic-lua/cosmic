@@ -1,19 +1,16 @@
---- `cosmic git`: the round from a clone to a pull request, with no git
---- installed. [`cosmic.git`] reads and writes the repository,
---- [`cosmic.github`] opens the pull request; this reads the command line
---- and prints what came of it. The commands and their words are git's.
+--- `cosmic git`: from clone to pull request without git installed. [`cosmic.git`] reads and writes the repository,
+--- [`cosmic.github`] opens the pull request, and this module parses the command line and prints the result. The
+--- commands and their arguments match git's.
 ---
---- A repository on github.com is reached over git's own protocol, but in a
---- browser (the wasm build), where [`cosmic.github_carrier`] goes by the
---- API. The token (`GITHUB_TOKEN`, else `GH_TOKEN`) goes to GitHub alone, and
---- no message holds it.
+--- A repository on github.com is reached over git's protocol, except in a browser (the wasm build), where
+--- [`cosmic.github_carrier`] uses the API. The token (`GITHUB_TOKEN`, or `GH_TOKEN`) is sent only to GitHub and never
+--- appears in any message.
 ---
---- Names, messages and changes are other people's text: on a terminal
---- what it would act on in them is escaped, and to a pipe a diff goes as it is.
+--- Names, messages and changes are untrusted text. On a terminal, bytes the terminal would act on are escaped. To a
+--- pipe, a diff goes as is.
 ---
---- Exit 0 is ok, 2 a command line it refuses, 5 what could not be done.
---- Complaints go to standard error as `cosmic: git: ...`. Its `spec`
---- (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Exits 0 on success, 2 on a refused command line, and 5 when the operation fails. Complaints go to standard error
+--- as `cosmic: git: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.git")
 local Clock = require("cosmic.clock")
@@ -76,12 +73,12 @@ local function plain(text: string): string
   return TerminalText.escape(text, { strict_utf8 = true })
 end
 
---- `path`, taken from the run's directory where it is relative.
+--- Returns `path`, resolved against the run's directory if it is relative.
 local function from(to: verb.Io, path: string): string
   return if path:sub(1, 1) == "/" then path else to.cwd .. "/" .. path end
 end
 
---- Complains of `why` and answers the exit code.
+--- Reports `why` and returns the exit code.
 local function undone(run: Run, why: Failure): integer
   run.complain((why.message:gsub("^git: ", ""):gsub("^github: ", "")))
   -- What a sign-in in the browser may lack.
@@ -131,7 +128,8 @@ local record Remote
   carrier?: Git.Carrier
 end
 
---- The way to `url`: by the API where this program can reach github.com by nothing else, and with the token there alone.
+--- Returns how to reach `url`. Uses the API when github.com can be reached no other way, and sends the token only to
+--- github.com.
 local function remote_at(to: verb.Io, url: string): Remote
   local github, _ = Github.repository(url)
   if github == nil then return { url = url } end
@@ -146,7 +144,7 @@ local function remote_at(to: verb.Io, url: string): Remote
   }) }
 end
 
---- The way to `origin` of `repo`, for a push where `pushes`, or nil after a complaint.
+--- Returns the remote for `repo`'s `origin` (for pushing if `pushes` is true), or nil after a complaint.
 local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
   local url = if pushes then repo:remote_url("origin") else repo:fetch_url("origin") end
   if url == nil then
@@ -189,7 +187,7 @@ local function clone(run: Run): integer
     return run.misused("name the directory to clone into")
   end
   local depth = run.line.integers["--depth"]
-  -- By the API each commit is a request, and GitHub answers 60 an hour without a token.
+  -- Over the API each commit is a request, and GitHub allows 60 per hour without a token.
   if depth == nil and remote.carrier ~= nil then depth = 1 end
   local repo, why = Git.clone(remote.url, from(run.to, name), {
     headers = remote.headers, timeout_ns = TIMEOUT, carrier = remote.carrier, classical = remote.github ~= nil,
@@ -208,7 +206,7 @@ local function init(run: Run): integer
   return say(run, "made an empty repository in " .. plain(repo.worktree))
 end
 
---- Where HEAD stands beside the commit last seen on origin's `branch`, "" where none was.
+--- Describes where HEAD stands relative to the commit last seen on origin's `branch`, or returns "" if none was seen.
 local function beside(repo: Git.Repo, branch: string, head: string): string
   local seen, _ = repo:ref_value("refs/remotes/origin/" .. branch)
   if seen == nil or seen == false then return "" end
@@ -341,7 +339,8 @@ local function log(run: Run): integer
   return say(run, table.concat(out, "\n"))
 end
 
---- Stages each path of `now` that `takes` takes: false after a complaint. A repository inside this one is left out, and said to be.
+--- Stages each path in `now` for which `takes` returns true, or returns false after a complaint. A nested repository
+--- is skipped and reported.
 local function stage(run: Run, repo: Git.Repo, now: Git.Status, takes: function(path: string, tracked: boolean): boolean): boolean
   local paths: mut {string} = {}
   for _, change in ipairs(now.unstaged) do
@@ -394,7 +393,7 @@ local function add(run: Run): integer
     changed[#changed + 1] = path
   end
   for i, path in ipairs(paths) do
-    -- A path that names nothing at all is a slip; one that names only what is staged already is done.
+    -- A path that names nothing is an error. One that names only what is already staged is done.
     local found = path == ""
     for _, other in ipairs(changed) do
       found = found or Fs.within(other, path)
@@ -482,8 +481,9 @@ local function switch(run: Run): integer
   return say(run, "on branch " .. plain(name))
 end
 
---- The branches a fetch that names none brings: every one, but of a cut history the one HEAD is on, or, where origin was
---- not seen to have that, the one the clone was made of. Nil where neither is known.
+--- Returns the refspec a fetch with no branch arguments fetches. For a full repository, returns all branches. For a
+--- shallow clone, returns HEAD's branch if origin is known to have it, otherwise the branch originally cloned.
+--- Returns nil if neither is known.
 local function followed(repo: Git.Repo): string?
   if not repo:shallow() then return "refs/heads/*" end
   local ref, _ = repo:head_ref()
@@ -496,7 +496,7 @@ local function followed(repo: Git.Repo): string?
   return if name ~= nil then "refs/heads/" .. name else nil end
 end
 
---- Fetches `refs` of origin (none: [`followed`]), or nil after a complaint.
+--- Fetches `refs` from origin (or [`followed`] if `refs` is empty), and returns nil after a complaint.
 local function bring(run: Run, repo: Git.Repo, refs: {string}, depth?: integer): Git.Fetched?
   local remote = origin(run, repo, false)
   if remote == nil then return nil end
@@ -570,7 +570,8 @@ local function pull(run: Run): integer
   return done(oid, how)
 end
 
---- Sends the branch `branch` to origin's of the same name, or nil after a complaint; true where the remote had it already.
+--- Pushes `branch` to the branch of the same name on origin. Returns true if the remote already had the commit, false
+--- otherwise, or nil after a complaint.
 local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): boolean?
   local ref = "refs/heads/" .. branch
   local new, nwhy = repo:rev(ref)
@@ -596,7 +597,7 @@ local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): b
       return nil
     end
   end
-  -- The tracking ref, as git moves it once the remote took the push.
+  -- Updates the tracking ref, as git does after the remote accepts the push.
   local kept, kwhy = repo:fetch(remote.url, { ref }, { headers = remote.headers, timeout_ns = TIMEOUT, remote = "origin",
     carrier = remote.carrier, classical = remote.github ~= nil })
   if kept == nil then
@@ -692,7 +693,8 @@ local COMMANDS <const>: {string: function(run: Run): integer} = {
   fetch = fetch, pull = pull, push = push, pr = pr, config = config,
 }
 
---- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+--- Runs the command that Flags.dispatch parsed into `read`, reading and writing through `to`, as [`verb.run`]
+--- describes.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("git", to.err)
   local name = assert(read.path[1], "git runs a command")
@@ -719,9 +721,9 @@ local function standard(): verb.Io
   }
 end
 
---- `cosmic git <command> ...`: does what git's command of the name does, and returns the exit code: 0 ok, 2 a command
---- line it refuses, 5 what could not be done. `argv` is the command line, `git` at slot 1. `io` is where it reads,
---- writes and sends; the process's own when nil.
+--- Runs `cosmic git <command> ...` and returns the exit code (0 on success, 2 on a refused command line, 5 when the
+--- operation fails). `argv` is the command line with `git` at slot 1. `io` is where it reads, writes and sends, using
+--- the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard()
   return verb_spec.run("git", Verb, argv, function(read: verb_spec.Read): integer

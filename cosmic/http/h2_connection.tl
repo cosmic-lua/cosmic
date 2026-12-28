@@ -1,15 +1,11 @@
---- What HTTP/2's two sides do alike with a connection (RFC 9113): the
---- frames to write, the windows, the peer's SETTINGS, header blocks and
---- control frames. [`cosmic.http.h2`]'s client and the server's
---- [`cosmic.http.h2_server`] each hold a [`h2_connection.Core`] and say
---- through a [`h2_connection.Role`] what a header list, a body and the
---- end of a stream mean to them.
+--- Shared HTTP/2 connection logic (RFC 9113): outgoing frames, flow control windows, the peer's SETTINGS, header
+--- blocks and control frames. The client in [`cosmic.http.h2`] and the server in [`cosmic.http.h2_server`] each hold
+--- a [`h2_connection.Core`] and use a [`h2_connection.Role`] to define what a header list, a body and the end of a
+--- stream mean.
 ---
---- Frames that make work and no progress -- SETTINGS, PING, PRIORITY, an
---- empty DATA or CONTINUATION, a frame of a type RFC 9113 does not name --
---- spend from a budget that refills with time, past which the connection
---- ends with ENHANCE_YOUR_CALM (CVE-2019-9512, CVE-2019-9515,
---- CVE-2019-9518).
+--- Frames that make work without progress spend from a budget that refills over time: SETTINGS, PING, PRIORITY, empty
+--- DATA or CONTINUATION frames, and frame types RFC 9113 does not define. When the budget runs out, the connection
+--- ends with ENHANCE_YOUR_CALM (CVE-2019-9512, CVE-2019-9515, CVE-2019-9518).
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -19,9 +15,8 @@ local Poll = require("cosmic.poll")
 local String = require("cosmic.string")
 
 local record h2_connection
-  --- How many bytes of a body may wait to be written before what sends
-  --- it waits for them to go: the window alone could let it queue a
-  --- gigabyte.
+  --- Maximum body bytes queued for writing before the sender waits for the queue to drain. The window alone could let
+  --- it queue a gigabyte.
   QUEUED_MOST: integer
 
   --- One frame: its type, flags, stream and payload as sent, padding
@@ -39,12 +34,10 @@ local record h2_connection
 
   --- The frames of a Reader, one at a time: what [`cosmic.http.h2`]'s `frames` returns.
   interface Frames
-    --- The next frame, `false` where the Reader ended between frames,
-    --- or nil and a [`Failure`]: the Reader's own, one with `code`
-    --- FRAME_SIZE_ERROR for a frame past the most, or one for a
-    --- Reader that ended inside a frame. A Reader's failure of kind
-    --- "timeout" or "cancelled" leaves the frames usable: what was read
-    --- of a frame is kept.
+    --- Returns the next frame, `false` when the Reader ended between frames, or nil and a [`Failure`]. The failure is
+    --- the Reader's own, one with `code` FRAME_SIZE_ERROR for a frame past the limit, or one for a Reader that ended
+    --- inside a frame. A "timeout" or "cancelled" failure from the Reader leaves the frames usable and keeps what was
+    --- read of the current frame.
     next: function(self: Frames): (h2_connection.Frame | false) | (nil, Failure)
     --- Sets the largest payload a frame may have.
     set_max: function(self: Frames, max_size: integer)
@@ -111,10 +104,9 @@ local record h2_connection
     mut room: Poll.Notifier
     --- Whether the peer's first frame, its SETTINGS, has come.
     mut greeted: boolean
-    --- When the peer's last frame was read, or the connection made.
+    --- When the peer's last frame was read, or when the connection was created.
     mut heard_ns: integer
-    --- Whether [`h2_connection.read`] is to return, the connection still
-    --- open and no frame lost.
+    --- Whether to stop [`h2_connection.read`] while keeping the connection open and losing no frames.
     mut stopping: boolean
     --- Why the connection ended.
     mut failed?: Failure
@@ -136,26 +128,27 @@ local record h2_connection
     mut owed: integer
   end
 
-  --- What each side does its own way. An `on_` function acts on what its
-  --- frame carried, checked, and gives the connection error it makes.
+  --- What each side handles its own way. Each `on_` function handles a checked frame payload and returns any
+  --- connection error it causes.
   interface Role<X is h2_connection.Exchange>
-    --- Whether no stream `id` was opened yet.
+    --- Returns whether stream `id` has not been opened yet.
     idle: function(self: Role<X>, id: integer): boolean
-    --- The header list of stream `id`: nil fields and why for one past the most.
+    --- Handles the header list of stream `id`. When the list exceeds the limit, `fields` is nil and `why` gives the
+    --- reason.
     on_block: function(self: Role<X>, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
-    --- `data` of a body, in a frame that took `length` of the connection's window.
+    --- Handles `data` of a body from a frame that used `length` bytes of the connection's window.
     on_body: function(self: Role<X>, id: integer, data: string, length: integer, ends: boolean): h2_connection.Fault?
-    --- The peer reset `x`.
+    --- Handles a reset of stream `x` by the peer.
     on_reset: function(self: Role<X>, x: X, code: integer)
-    --- The echo of a PING: false where this side waits for none like it.
+    --- Handles a PING echo. Returns false when this side is not waiting for it.
     on_pong: function(self: Role<X>, payload: string): boolean
-    --- The peer opens or takes no stream past `last`.
+    --- Handles a GOAWAY: the peer opens or accepts no stream past `last`.
     on_goaway: function(self: Role<X>, last: integer, code: integer, debug: string)
-    --- The peer's windows let more be sent.
+    --- Handles window space opening for more outgoing data.
     on_room: function(self: Role<X>)
-    --- A read of the connection timed out; `again` where the one before it did too.
+    --- Handles a read timeout on the connection; `again` is true when the previous read also timed out.
     on_quiet: function(self: Role<X>, again: boolean)
-    --- The peer closed the connection.
+    --- Handles the peer closing the connection.
     on_end: function(self: Role<X>)
     --- Resets `x` for what the peer did.
     abort: function(self: Role<X>, x: X, code: integer, words: string)
@@ -179,22 +172,18 @@ local PROTOCOL_ERROR <const>, FLOW_CONTROL_ERROR <const>, FRAME_SIZE_ERROR <cons
 local COMPRESSION_ERROR <const>, ENHANCE_YOUR_CALM <const> = 0x9, 0xb
 
 h2_connection.QUEUED_MOST = 256 * 1024
---- How many before the reader stops reading until they go: what it
---- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
---- otherwise pile up without end from a peer that sends and does not
---- read (CVE-2019-9512, CVE-2019-9515). Above QUEUED_MOST, so a body
---- queued to its most does not stop the reader.
+--- Queued byte limit before the reader pauses until the queue drains. Without it, replies (PING and SETTINGS ACKs,
+--- WINDOW_UPDATE, RST_STREAM) pile up without bound from a peer that sends without reading (CVE-2019-9512,
+--- CVE-2019-9515). Kept above QUEUED_MOST so a full body queue does not pause the reader.
 local REPLIES_MOST <const> = 2 * h2_connection.QUEUED_MOST
---- The frames that make work and no progress a peer may send at once,
---- and how many more it may send each second.
+--- Burst limit and per-second refill rate for frames that make work without progress.
 local BUDGET_MOST <const> = 1000
 local BUDGET_PER_SECOND <const> = 100
 --- A client's WINDOW_UPDATE below this many bytes spends from the budget.
 local SMALL_CREDIT <const> = 1024
 
---- The state of a connection that has sent nothing: `max_list` is the
---- largest header list the peer may send, `window` and `stream_window`
---- the receive windows this side gives the connection and each stream.
+--- Returns the initial state of a connection. `max_list` is the largest header list the peer may send, and `window`
+--- and `stream_window` are the receive windows this side gives the connection and each stream.
 function h2_connection.new<X is h2_connection.Exchange>(serving: boolean, max_list: integer, window: integer, stream_window: integer): h2_connection.Core<X>
   return {
     serving = serving, encoder = Hpack.encoder(), decoder = Hpack.decoder({ max_list_bytes = max_list }), max_list = max_list,
@@ -211,7 +200,7 @@ local function fault(code: integer, words: string): h2_connection.Fault
   return { code = code, words = words }
 end
 
---- The bytes of a frame.
+--- Returns the encoded bytes of a frame.
 function h2_connection.frame(kind: integer, flags: integer, stream: integer, payload: string): string
   return string.pack(">I3BBI4", #payload, kind, flags, stream) .. payload
 end
@@ -228,7 +217,7 @@ end
 
 local enqueue <const> = h2_connection.enqueue
 
---- Queues bytes `from` through `to` of `text` as a DATA frame of stream `id`; `ends` where it ends the stream.
+--- Queues bytes `from` through `to` of `text` as a DATA frame on stream `id`. Sets END_STREAM when `ends` is true.
 function h2_connection.send_data_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, text: string, from: integer, to: integer, ends: boolean)
   enqueue(c, string.pack(">I3BBI4", to - from + 1, DATA, if ends then END_STREAM else 0 end, id))
   if to >= from then
@@ -241,8 +230,8 @@ function h2_connection.send_reset<X is h2_connection.Exchange>(c: h2_connection.
   enqueue(c, frame_bytes(RST_STREAM, 0, id, string.pack(">I4", code)))
 end
 
---- Queues `fields` as the header block of stream `id`, in frames the
---- peer takes; `ends` where no body follows.
+--- Queues `fields` as the header block of stream `id`, split to fit the peer's frame size. Sets END_STREAM when
+--- `ends` is true.
 function h2_connection.send_block<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, fields: {Hpack.Field}, ends: boolean)
   local block = c.encoder:encode(fields)
   local size = c.peer_frame_size
@@ -254,8 +243,8 @@ function h2_connection.send_block<X is h2_connection.Exchange>(c: h2_connection.
   end
 end
 
---- Gives the peer `n` more bytes of `flow`'s receive window, the
---- connection's own for `id` 0: once half of it is to be given.
+--- Credits `n` bytes back to `flow`'s receive window (`id` 0 is the connection window). Sends a WINDOW_UPDATE once at
+--- least half of the window has accumulated.
 function h2_connection.give_back<X is h2_connection.Exchange>(c: h2_connection.Core<X>, flow: h2_connection.Flow, id: integer, n: integer)
   if n <= 0 or c.failed ~= nil then return end
   flow.unacked = flow.unacked + n
@@ -266,7 +255,7 @@ function h2_connection.give_back<X is h2_connection.Exchange>(c: h2_connection.C
   end
 end
 
---- Spends one of the budget: nil, or the fault once it is spent.
+--- Spends one unit from the budget. Returns nil, or a fault when the budget is exhausted.
 function h2_connection.spend<X is h2_connection.Exchange>(c: h2_connection.Core<X>): h2_connection.Fault?
   if c.owed > 0 then
     c.owed = c.owed - 1
@@ -284,9 +273,8 @@ end
 
 local spend <const> = h2_connection.spend
 
---- `payload` without its padding, where `flags` say it
---- has some, and without the 5 bytes of a HEADERS's priority; or nil
---- where the padding is past it.
+--- Returns `payload` stripped of any padding indicated by `flags` and the 5 priority bytes of a HEADERS frame, or nil
+--- when the padding exceeds the payload length.
 local function unpadded(payload: string, flags: integer, kind: integer): string?
   local from, pad = 1, 0
   if (flags & (PADDED | PRIORITY_FLAG)) == 0 then return payload end
@@ -312,11 +300,10 @@ local function end_block<X is h2_connection.Exchange>(c: h2_connection.Core<X>, 
   return role:on_block(id, fields, why, ends)
 end
 
---- Takes the part `text` of a header block, from a frame of `size`
---- bytes past its head. Each frame counts its head too, so a flood of
---- empty CONTINUATIONs meets the bound as surely as a long block
---- (CVE-2023-45288, CVE-2024-27316); a block past it decodes to more
---- than the list allows, or is a peer making this side hold it.
+--- Appends `text` to the current header block from a frame with payload `size`. Each frame also counts its header
+--- bytes, so a flood of empty CONTINUATION frames hits the limit just like a long block (CVE-2023-45288,
+--- CVE-2024-27316). A block past the limit either decodes past the header list limit or forces this side to hold
+--- unbounded data.
 local function add_block<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, text: string, size: integer, flags: integer): h2_connection.Fault?
   c.block_size = c.block_size + HEAD_BYTES + size
   local most = 2 * c.max_list + START_FRAME_SIZE
@@ -490,7 +477,7 @@ local function on_ping<X is h2_connection.Exchange>(c: h2_connection.Core<X>, ro
   return nil
 end
 
---- Acts on one frame: nil, or the connection error it makes.
+--- Handles one frame. Returns nil, or the connection error it causes.
 local function on_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, f: h2_connection.Frame): h2_connection.Fault?
   local kind = f.type
   if c.block_stream ~= 0 and kind ~= CONTINUATION then
@@ -524,10 +511,8 @@ local function on_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, r
   return spend(c)
 end
 
---- Reads `frames` until the connection ends, or `stopping` is set and
---- the task cancelled. A peer that sends and does not read what it is
---- answered is read no further until it does, for at most `patience_ns`
---- (no limit when nil).
+--- Reads `frames` until the connection ends, or until `stopping` is set and the task is cancelled. If the peer sends
+--- without reading replies, reading pauses until the queue drains, waiting at most `patience_ns` (no limit when nil).
 function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, frames: h2_connection.Frames, patience_ns?: integer)
   local peer = if c.serving then "client" else "server" end
   local quiet = false

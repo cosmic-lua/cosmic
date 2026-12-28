@@ -1,7 +1,5 @@
---- What [`Prompt.build`] and [`Prompt.where`] (cosmic/agent/prompt.tl) give their templates, `prompt_text.tmpl` and
---- `where_text.tmpl`:
---- the record it renders, apart so that the template's import of it is no
---- cycle.
+--- Template data records passed by [`Prompt.build`] and [`Prompt.where`] (cosmic/agent/prompt.tl) to
+--- `prompt_text.tmpl` and `where_text.tmpl`. Kept in a separate module to avoid an import cycle with the templates.
 
 local Tools = require("cosmic.agent.tools")
 
@@ -56,8 +54,7 @@ local record PromptData
     modules?: string
   end
 
-  --- What `where_text.tmpl` renders: what follows the system prompt, past its cache mark, which differs from one
-  --- session to the next.
+  --- Data for `where_text.tmpl`: the session-specific block that follows the system prompt past its cache mark.
   record Where
     --- The working directory.
     cwd: string

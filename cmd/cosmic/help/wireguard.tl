@@ -6,112 +6,89 @@
 ---     cosmic wireguard proxy home.conf
 ---     curl -x http://127.0.0.1:1080 http://nas/
 ---
---- It needs no root and no WireGuard on the machine, and changes none of
---- its interfaces, routes or DNS: a program reaches the tunnel only
---- through the proxy. A program does the same with [`cosmic.wireguard`].
+--- It needs no root and no WireGuard on the machine, and changes none of its interfaces, routes or DNS: a program
+--- reaches the tunnel only through the proxy. A program does the same with [`cosmic.wireguard`].
 ---
 --- One port takes three protocols:
 ---
---- - HTTP CONNECT, for a browser or `curl -x http://127.0.0.1:1080`
----   (`https://` URLs, and anything else over a tunnel).
+--- - HTTP CONNECT, for a browser or `curl -x http://127.0.0.1:1080` (`https://` URLs, and anything else over a
+---   tunnel).
 --- - Plain HTTP to an `http://` URL, one request on each connection.
---- - SOCKS5, for `curl --socks5-hostname 127.0.0.1:1080`,
----   `ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'`, and
----   `ALL_PROXY=socks5h://127.0.0.1:1080`.
+--- - SOCKS5, for `curl --socks5-hostname 127.0.0.1:1080`, `ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'`,
+---   and `ALL_PROXY=socks5h://127.0.0.1:1080`.
 ---
---- A target is an address that a peer's `AllowedIPs` holds, or a name,
---- which the config's `DNS` servers are asked for through the tunnel.
---- Nothing goes out by the machine's own network: a target that no peer
---- takes is refused, and so is a name where the config has no `DNS`
---- line.
+--- A target is an address that a peer's `AllowedIPs` holds, or a name, which the config's `DNS` servers are asked for
+--- through the tunnel. Nothing goes out by the machine's own network: a target that no peer takes is refused, and so
+--- is a name where the config has no `DNS` line.
 ---
---- The config's keys that say what the tunnel is are read: `PrivateKey`,
---- `Address`, `ListenPort`, `DNS` and `MTU`, and a peer's `PublicKey`,
---- `PresharedKey`, `Endpoint`, `AllowedIPs` and `PersistentKeepalive`. A
---- file with another key is refused, and the complaint names the line:
---- `PreUp`, `PostUp`, `PreDown` and `PostDown` run commands, `Table` and
---- `FwMark` steer the kernel's routes, and `SaveConfig` writes the file.
---- No complaint shows a key.
+--- The proxy reads only the config keys that define the tunnel: `PrivateKey`, `Address`, `ListenPort`, `DNS` and
+--- `MTU`, and a peer's `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs` and `PersistentKeepalive`. A file with
+--- any other key is refused, and the error names the line. `PreUp`, `PostUp`, `PreDown` and `PostDown` run commands,
+--- `Table` and `FwMark` steer the kernel's routes, and `SaveConfig` writes the file. No error shows a key.
 ---
---- The file holds a private key, so it is refused where its group or
---- others may read it. Two tunnels with one private key take each other's
---- traffic: do not run this beside a `wg-quick` with the same file.
+--- The file holds a private key, so it is refused where its group or others may read it. Two tunnels with one private
+--- key take each other's traffic: do not run this beside a `wg-quick` with the same file.
 ---
---- Whoever reaches the port acts as you in the tunnel, so the proxy
---- listens on the loopback. `--password-file` makes every client give
---- that password (any user name), so other programs on the machine cannot
---- use it. `--listen` at another address needs one, which crosses that
---- network unencrypted on every connection, as does what the proxy
---- carries that is not itself encrypted.
+--- Whoever reaches the port acts as you in the tunnel, so the proxy listens on the loopback. `--password-file`
+--- requires every client to give that password (with any user name), so other programs on the machine cannot use the
+--- proxy. `--listen` on another address requires `--password-file`. The password crosses that network unencrypted on
+--- every connection, as does any unencrypted traffic the proxy carries.
 ---
---- WireGuard tells nobody that it refused a packet: the peer is not asked
---- before the first connection, and one that fails says where no
---- handshake was answered.
+--- WireGuard does not report refused packets. The proxy does not contact the peer before the first connection, and a
+--- failed connection reports when no handshake was answered.
 ---
---- It serves at most 128 clients at once; one more waits until one ends.
---- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a
---- command line it refuses, 5 a config it refuses, a file that could not
---- be read or that its group or others may read, an `Endpoint` whose name
---- has no address, or a port that is taken.
+--- The proxy serves at most 128 clients at once. Another client waits until one ends. It runs until stopped (Ctrl-C,
+--- SIGTERM). Exit 0 means a stop, and exit 2 means a refused command line. Exit 5 means a refused config, an
+--- unreadable file, a file readable by its group or others, an `Endpoint` whose name has no address, or a port
+--- already in use.
 ---
---- `cosmic wireguard relay [options] <endpoint>...` carries WireGuard's
---- datagrams for clients that have no UDP, such as a web page: they come
---- over a WebSocket, and go on as UDP.
+--- `cosmic wireguard relay [options] <endpoint>...` carries WireGuard datagrams for clients without UDP, such as a
+--- web page. Datagrams arrive over a WebSocket and leave as UDP.
 ---
 ---     (umask 077; cosmic -e 'print(Codec.base64url(Rand.entropy(32)!))' > relay.token)
 ---     cosmic wireguard relay --token-file relay.token --origin https://app.example.com 192.0.2.1:51820
 ---
---- It sends only to the endpoints on its command line, and only what has
---- the form of a WireGuard message. An endpoint is a numeric address or a
---- name with a port; a name is looked up as each client connects.
+--- The relay sends only to the endpoints on its command line, and only data shaped like a WireGuard message. An
+--- endpoint is a numeric address or a name with a port. The relay looks up a name each time a client connects.
 ---
---- Each client gives the token in the file, at least 32 characters, and a
---- web page's site must be named with `--origin`, which may come more than
---- once. A client without the token is refused before it gets anything.
---- The relay needs no key of the tunnel, and cannot read what it carries.
+--- Each client gives the token from the file (at least 32 characters). Name a web page's site with `--origin`, which
+--- you may pass more than once. A client without the token is refused before it receives anything. The relay needs no
+--- tunnel key and cannot read what it carries.
 ---
---- A page served over `https://` opens only `wss://` URLs off its own
---- machine, which takes a certificate. On a machine with a public name,
---- the relay gets its own from Let's Encrypt, and renews it:
+--- A page served over `https://` opens only `wss://` URLs off its own machine, which requires a certificate. On a
+--- machine with a public name, the relay gets a certificate from Let's Encrypt and renews it:
 ---
 ---     cosmic wireguard relay --domain relay.example.com --agree-tos --token-file relay.token \
 ---       --origin https://app.example.com 192.0.2.1:51820
 ---
---- Clients then connect to `wss://relay.example.com/`. It listens at port
---- 443 of every IPv4 address (`--listen '[::]:443'` takes IPv6 too), and
---- at port 80 of the same, where Let's Encrypt checks the name: both have
---- to be reached from outside. Port 80 sends anything else to port 443,
---- whatever `--listen` says. On Linux a user other than root needs
---- `CAP_NET_BIND_SERVICE` for them. The certificate and its keys stay in
---- `--state`, and one relay at a time uses that directory. `--directory`
---- names another ACME server, and needs a `--state` of its own. While
---- the authority cannot be reached or cannot check the name, the relay
---- says so and tries again. With no certificate yet, it ends where the
---- authority refuses for good; a renewal is always tried again. Clients
---- need a post-quantum key exchange, as today's browsers have.
+--- Clients then connect to `wss://relay.example.com/`. The relay listens on port 443 of every IPv4 address
+--- (`--listen '[::]:443'` takes IPv6 too) and on port 80 of the same addresses for Let's Encrypt checks. Both ports
+--- must be reachable from outside. Port 80 redirects any other request to port 443, whatever `--listen` says. On
+--- Linux, a user other than root needs `CAP_NET_BIND_SERVICE` for those ports. The certificate and its keys stay in
+--- `--state`, and only one relay at a time uses that directory. `--directory` names another ACME server and needs a
+--- `--state` of its own. While the authority cannot be reached or cannot check the name, the relay says so and tries
+--- again. With no certificate yet, the relay exits if the authority refuses permanently. It always retries a renewal.
+--- Clients need a post-quantum key exchange, as today's browsers have.
 ---
---- With no `--domain` it listens on the loopback, in the clear, for
---- clients on the machine or a server in front that has a certificate and
---- passes WebSockets on. Off the loopback (`--listen`) the token crosses
---- the network unencrypted. The token comes in the
---- `Sec-WebSocket-Protocol` header, as a browser sends no other, and a
---- server in front may log it: Caddy does with each request that it could
---- not pass on, unless its log's `format filter` deletes both
---- `request>headers>Sec-Websocket-Protocol` and
---- `request>headers>Sec-WebSocket-Protocol`.
+--- Without `--domain`, the relay listens in the clear on the loopback for clients on the machine or a server in front
+--- that has a certificate and passes WebSockets on. Off the loopback (`--listen`), the token crosses the network
+--- unencrypted. The token arrives in the `Sec-WebSocket-Protocol` header because browsers send no other, so a server
+--- in front may log it. Caddy logs it on each request it cannot pass on, unless its log's `format filter` deletes
+--- both `request>headers>Sec-Websocket-Protocol` and `request>headers>Sec-WebSocket-Protocol`.
 ---
---- It serves at most 64 clients at once, and one more gets 503. Its lines
---- on standard error say who came, who went and why one was refused, and
---- never show the token. Its exit codes are `proxy`'s, and 5 is also a
---- certificate that the authority refused.
+--- The relay serves at most 64 clients at once. Additional clients get 503. Its lines on standard error report who
+--- connected, who disconnected, and why a client was refused. They never show the token. It uses the same exit codes
+--- as `proxy`, and also exits 5 if the authority refuses a certificate.
 ---
---- `cosmic wireguard <up|down|status>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]), whose sites then go
---- through the tunnel. A browser sends no UDP, so it needs a relay:
+--- `cosmic wireguard <up|down|status>` runs only in a terminal of the desktop ([`cmd.cosmic.help.desktop`]), whose
+--- sites then go through the tunnel. A browser sends no UDP, so it needs a relay:
 ---
---- - `up <file> --relay wss://relay.example.com/` brings the tunnel of a config up, and asks for the relay's token. The config and
----   the token are kept with the desktop's keys, where no program reads them, so a later `up` needs no words. The file still holds
----   the private key: remove it. Where AllowedIPs takes every address, every site goes through the tunnel, and none goes another way while it is not up;
----   what goes to the companies of agents' models, what an agent's programs fetch, and `git` with a GitHub token still use the browser's own connection.
+--- - `up <file> --relay wss://relay.example.com/` starts the tunnel from `<file>` and asks for the relay's token. The
+---   config and token are stored with the desktop's keys, where no program can read them, so a later `up` needs no
+---   arguments. The file still holds the private key, so remove it. When AllowedIPs covers every address, every site
+---   goes through the tunnel, and no site uses another path while the tunnel is down. Traffic to the companies of
+---   agents' models, what an agent's programs fetch, and `git` with a GitHub token still use the browser's own
+---   connection.
 --- - `down` ends the tunnel, and with `--forget` erases the config and the token.
 --- - `status` prints the tunnel and its peers. It exits 1 when the tunnel is not up.
 --- @public

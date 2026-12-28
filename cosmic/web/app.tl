@@ -12,15 +12,15 @@ local Response = require("cosmic.web.response")
 local Router = require("cosmic.web.router")
 local Server = require("cosmic.http.server")
 local type Stream = require("cosmic.stream")
--- Only the type: an app that serves no tailnet loads no client of
--- tailscaled.
+-- Type-only import so an app that does not serve a tailnet does not load the tailscaled client.
 local type Tailscale = require("cosmic.tailscale")
 local Defer = require("cosmic.defer")
 local Measured = require("internal.cosmic.measured")
 local Share = require("internal.cosmic.web_share")
 local Types = require("cosmic.web.types")
 
---- Closes what the request `req` opened where its handler answered nothing: in a `<close>` variable of its serving.
+--- Closes resources opened by `req` if its handler did not return a response. Held in a `<close>` variable while
+--- serving the request.
 local class Answering
   req: Types.Request
   mut answered: boolean
@@ -39,23 +39,21 @@ end
 local record App
 end
 
---- A reply's Reader body that closes the request's cleanups (an
---- upload's spooled files) after its own close: so a handler may return
---- a stream over an upload, and the files go once the reply is written.
+--- A response's Reader body that closes the request's cleanups (such as spooled upload files) after closing itself.
+--- This lets a handler stream from an upload and removes the files once the response is written.
 local class Carrier is Stream.Reader
   inner: Stream.Reader
   rest: {Stream.Reader}
   mut closed: boolean
-  --- Present when `inner` can skip, which it passes on.
+  --- Present when `inner` can skip, forwarding the call to `inner`.
   skip?: function(Carrier, integer): (true) | (nil, Failure)
 
   function read(self, max?: integer): (string | false) | (nil, Failure)
     return self.inner:read(max)
   end
 
-  --- Closes the body, then the rest, each protected so a close that
-  --- raises leaves none after it open; what the body's close raised is
-  --- raised again once all have run.
+  --- Closes the body, then the rest. Each close is protected so one that raises leaves none after it open, and
+  --- anything the body's close raised is raised again once all have run.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
@@ -82,7 +80,7 @@ local function carrier_skip(self: Carrier, n: integer): (true) | (nil, Failure)
   return inner:skip(n)
 end
 
---- `body`, carrying `rest` to close after it.
+--- Returns `body` wrapped so `rest` closes after it.
 local function carried(body: Stream.Reader, rest: {Stream.Reader}): Stream.Reader
   local carrier: Carrier = { inner = body, rest = rest, closed = false,
     skip = if body.skip ~= nil then carrier_skip else nil end }
@@ -92,10 +90,10 @@ end
 --- How long requests in flight have to finish once the server stops.
 local GRACE_NS <const> = Clock.seconds(10)
 
---- How [`Web.serve`]'s server ended: why it failed, nil while it has not.
+--- How [`Web.serve`]'s server ended: the failure if it failed, or nil otherwise.
 local record Served
   mut failure: Failure?
-  --- What the lifespan returned to clean up with, once it has run.
+  --- Cleanup function returned by the lifespan once it has run.
   mut shutdown?: Types.Shutdown
 end
 
@@ -103,15 +101,14 @@ end
 --- default of 256 connections.
 local DEFAULT_STREAM_LIMIT <const> = 128
 
---- The most event streams one client of `app` may hold: its
---- `max_streams_per_client`, else a quarter of its stream limit, at least 1.
+--- Returns the maximum event streams one client of `app` may hold: `max_streams_per_client`, or a quarter of the
+--- stream limit (at least 1).
 local function per_client_limit(app: Types.App): integer
   return app.spec.max_streams_per_client or math.max(app.stream_limit // 4, 1)
 end
 
---- `reply` to `req`, a 101 whose connection `upgrade` holds
---- ([`WebSocket.accept`]'s), counted while it lasts among what the app and
---- the request's client hold open; or a 503 where either holds its most.
+--- Wraps a 101 `reply` for `req` so the upgraded connection (`upgrade`, from [`WebSocket.accept`]) counts against the
+--- app and client stream limits while open. Returns a 503 response if either limit is already reached.
 local function counted(app: Types.App, req: Types.Request, reply: Types.Response,
                        upgrade: function(Server.Upgraded)): Types.Response
   local client = Share.client_key(req)
@@ -121,8 +118,7 @@ local function counted(app: Types.App, req: Types.Request, reply: Types.Response
   end
   local out = Response.copy(reply)
   out.upgrade = function(handed: Server.Upgraded)
-    -- Others may have taken the room while the 101 waited to be written:
-    -- the connection is closed where they did.
+    -- Other connections may have taken the remaining slots while the 101 waited to be written; close this one if so.
     if Share.refusal(app, client, "sockets") ~= nil then return end
     app.stream_count = app.stream_count + 1
     Share.take(app, client)
@@ -140,17 +136,16 @@ local function closes(v: any): boolean
   return v is {any: any} and type(v["close"]) == "function"
 end
 
---- What `fn` raised, or nil when it returned.
+--- Calls `fn` and returns what it raised as a string, or nil if it returned normally.
 local function raised_by(fn: function()): string?
   local ok, err = pcall(fn)
   if ok then return nil end
   return tostring(err)
 end
 
---- An acceptor of `server.listening` of [`Web.serve`] that notes, in `opened`, the
---- listener each connection it takes names: a stack's listener may wrap
---- another (a [`cosmic.tailnet`] node's names its stack's), so its own
---- `address` is not what a request's `raw.listener` holds.
+--- Wraps an acceptor in `server.listening` for [`Web.serve`] and records each accepted connection's listener in
+--- `opened`. A stack's listener may wrap another (for example, a [`cosmic.tailnet`] node uses its stack's listener),
+--- so this acceptor's own `address` may not match `raw.listener`.
 local class Noted is Net.Acceptor
   --- Where it listens: the wrapped acceptor's address.
   address: Net.Address
@@ -196,7 +191,7 @@ local class Built is Types.App
   end
 end
 
---- The handler of an app [`Web.app`] has not finished making.
+--- Placeholder handler used while [`Web.app`] is still building the app.
 local function unbuilt(_: Server.Request): Types.Response
   error("web: the app is not built yet", 2)
 end
@@ -262,7 +257,7 @@ function App.new(spec: Types.AppSpec): Types.App
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
     if given == nil and kept.builtin == true and req.segments[1] == "_web" then
-      -- Ahead of the routes, so that a catch-all cannot shadow the files. They load where one is asked for.
+      -- Checked before routes so a catch-all route cannot shadow built-in files. Built-in files load on demand.
       local served = require("cosmic.web.builtin").handle(req)
       if served ~= nil then return served end
     end
@@ -308,12 +303,10 @@ function App.new(spec: Types.AppSpec): Types.App
       end
     end
     req.outcome = outcome
-    -- A `<close>` variable, not code after the call: a task killed where
-    -- its handler waits (a client that went away mid-upload) runs the
-    -- pending closes of its coroutine and nothing after them. Stream
-    -- bodies the reply does not carry close when the handler returns; a
-    -- reply that streams a Reader carries the cleanups, which close after
-    -- it, the server's to close once it has written the reply.
+    -- Uses a `<close>` variable rather than cleanup after the call: if a task is killed while its handler waits (for
+    -- example, a client disconnects mid-upload), the coroutine runs pending `<close>` handlers and nothing after
+    -- them. Stream bodies not carried by the reply close when the handler returns. A reply that streams a Reader
+    -- carries the cleanups and closes them after itself, once the server finishes writing the reply.
     local answering <close>: Answering = { req = req, answered = false }
     local began = if Measured.tell ~= nil then Clock.monotonic_ns() else 0 end
     local ok, reply = pcall(stack, req)
@@ -343,8 +336,8 @@ function App.new(spec: Types.AppSpec): Types.App
   return app
 end
 
---- What a refusal of a development-mode app says to do: the variable may be
---- left over in the environment of a deployment, where nobody set `enabled`.
+--- Remediation text when refusing a development-mode app: the environment variable may be left over in a deployment
+--- even when nobody set `enabled`.
 local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " ..
   "or drop `enabled = true` from Dev.app's options, to serve as in production"
 
@@ -370,12 +363,12 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     if clear == nil then clear = { Net.tcp("0.0.0.0", 80) } end
   end
   local tailnet = opts.tailnet
-  -- Through the daemon's Serve: what files its configuration once the
-  -- listener is open, and what removes the socket after (`unplace`).
+  -- For the daemon's Serve: what registers its configuration once the listener is open, and what removes the socket
+  -- afterward (`unplace`).
   local put_up: (function(): (Tailscale.Serving) | (nil, Failure))? = nil
   local unplace: function()? = nil
   local socket: string? = nil
-  -- Refuses to serve, removing what Serve's socket left first.
+  -- Fails to serve after cleaning up Serve's socket.
   local function declined(why: Failure): (nil, Failure)
     local undo = unplace
     if undo ~= nil then undo() end
@@ -383,8 +376,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   if tailnet ~= nil and tailnet ~= false then
     if tls ~= nil then error("web: serve takes tls or tailnet, not both", 2) end
-    -- Required here, so an app that serves no tailnet loads no client of
-    -- tailscaled.
+    -- Loaded here so an app that does not serve a tailnet does not load the tailscaled client.
     local Tailnet = require("cosmic.web.tailnet")
     local reached, why = Tailnet.serving(if tailnet is boolean then {} else tailnet end)
     if reached == nil then return nil, why end
@@ -407,9 +399,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   for _, address in ipairs(clear or {}) do
     everywhere[#everywhere + 1] = address
   end
-  -- A stack's connections are noted by the listener each names, which
-  -- Web.tailnet with no node names no one at: the machine's daemon
-  -- knows nothing of a stack's addresses. Kept across serves of the app.
+  -- Records each stack connection's listener, kept across serves of the app. Web.tailnet without a node identifies no
+  -- one on those listeners because the machine's daemon knows nothing of a stack's addresses.
   local listening: mut {Net.Acceptor} = {}
   for _, acceptor in ipairs(given.listening or {}) do
     local noted: Noted = { address = acceptor.address, inner = acceptor, opened = app.opened }
@@ -437,8 +428,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   app.client_stream_limit = per_client_limit(app)
   local served: Served = { failure = nil, shutdown = nil }
   local lifespan = app.spec.lifespan
-  -- In a task of the server's run, before it listens: the lifespan may
-  -- wait on Poll.
+  -- Runs in a task of the server before it listens, because the lifespan may wait on Poll.
   local function start(): (true) | (nil, Failure)
     if lifespan == nil then return true end
     local cleanup, why = lifespan(app)
@@ -446,13 +436,10 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
     if cleanup ~= false then served.shutdown = cleanup end
     return true
   end
-  -- The matched route's own limit; nil, the server's, for any other
-  -- outcome (a miss, a redirect, a mount of a handler) and for a request
-  -- the app refuses before any route runs: a host outside
-  -- `trusted_hosts`, or one in the clear under `acme`, which only
-  -- redirects it or answers a challenge. The
-  -- request is matched again in `app.handle`: a match does not wait or
-  -- raise, and the head's size bounds its cost.
+  -- Returns the matched route's body limit, or nil to use the server's limit. Returns nil for any other outcome (a
+  -- miss, a redirect, or a mounted handler) and for requests refused before routing: a host outside `trusted_hosts`,
+  -- or a cleartext request under `acme` (which only redirects or responds to a challenge). `app.handle` matches the
+  -- request again. Matching does not wait or raise, and the head's size bounds its cost.
   local router = app.router
   local trusted = app.spec.trusted_hosts
   local function body_limit(raw: Server.Request): integer?
@@ -492,8 +479,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       listeners = listeners, listening = if given.listening ~= nil then listening else nil end, clear = clear, limits = given.limits, tls = tls, timeout_ns = given.timeout_ns,
       idle_ns = given.idle_ns, head_ns = given.head_ns, body_ns = given.body_ns, compress = given.compress,
       grace_ns = given.grace_ns or GRACE_NS, on_start = start, on_ready = ready, on_listen = given.on_listen,
-      -- The lifespan's cleanup runs in the run, so what its start began
-      -- there (a tailnet node's tasks) ends before the run waits for it.
+      -- The lifespan's cleanup runs inside the server run, so tasks started by the lifespan (such as a tailnet node's
+      -- tasks) end before the run waits for them.
       on_end = function()
         local shutdown = served.shutdown
         served.shutdown = nil
@@ -547,8 +534,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   if not ran then error(raised, 0) end
   local failure = served.failure
   if failure ~= nil then return nil, failure end
-  -- A configuration the daemon refused stops the server, which then
-  -- returns as a stopped one does.
+  -- If the daemon refused the configuration, the server stopped and returned normally, so return that refusal here.
   local refused = refusal
   if refused ~= nil then return nil, refused end
   return true

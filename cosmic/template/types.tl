@@ -14,21 +14,21 @@ local record Types
     "text"
   end
 
-  --- What an interpolation's value is made into where it lands.
-  --- `plain` is any slot of a `text` template: it is spliced as it is.
-  --- `text`, `rtext` (the text of `<title>` and `<textarea>`, which
-  --- takes no markup), `ftext` (text inside `<svg>`, `<math>` or
-  --- `<select>`, which takes no markup either), `attr`, `url` (a whole URL),
-  --- `url_local` (a whole URL that must be a same-origin reference, in an
-  --- attribute a dialect says so of), `urlpart` (a piece of one, after
-  --- literal text), `json` (the whole value, a `SafeJson`), `selector`
-  --- (an identifier after `#` or `.` in a CSS selector, or the inside of a
-  --- quoted string in one), `selector_whole` (a whole selector, a
-  --- `SafeSelector` alone), `trigger` (a whole `hx-trigger`, a `SafeTrigger`
-  --- alone) and `url_trusted`
-  --- (the whole `src` of a `<script>` or `href` of a `<link>`, a `SafeResourceUrl`
-  --- alone) are the places a
-  --- slot can stand in an `html` template (see `markup`).
+  --- What an interpolation's value is made into where it lands. `plain` is any slot of a `text` template and is
+  --- spliced as it is. The other values are the places a slot can stand in an `html` template (see `markup`):
+  ---
+  --- - `text`
+  --- - `rtext`: text of `<title>` and `<textarea>`, which takes no markup.
+  --- - `ftext`: text inside `<svg>`, `<math>` or `<select>`, which takes no markup either.
+  --- - `attr`
+  --- - `url`: a whole URL.
+  --- - `url_local`: a whole URL that must be a same-origin reference, in an attribute a dialect requires it for.
+  --- - `urlpart`: a piece of a URL, after literal text.
+  --- - `json`: the whole value, a `SafeJson`.
+  --- - `selector`: an identifier after `#` or `.` in a CSS selector, or the inside of a quoted string in a selector.
+  --- - `selector_whole`: a whole selector, a `SafeSelector` alone.
+  --- - `trigger`: a whole `hx-trigger`, a `SafeTrigger` alone.
+  --- - `url_trusted`: the whole `src` of a `<script>` or `href` of a `<link>`, a `SafeResourceUrl` alone.
   enum Slot
     "plain"
     "text"
@@ -45,12 +45,13 @@ local record Types
     "url_trusted"
   end
 
-  --- What a slot is in an attribute that a dialect classifies. `url` and
-  --- `url_local` take a URL (a whole one, or a part after literal text),
-  --- `json` the whole value as JSON, `selector` an identifier or string piece
-  --- of a CSS selector, or a whole one the program vouched for, `trigger` the
-  --- whole value as an htmx trigger, and `refused` nothing: a slot there is an
-  --- error.
+  --- What a slot is in an attribute that a dialect classifies:
+  ---
+  --- - `url` and `url_local`: a URL (a whole one, or a part after literal text).
+  --- - `json`: the whole value as JSON.
+  --- - `selector`: an identifier or string piece of a CSS selector, or a whole selector the program vouched for.
+  --- - `trigger`: the whole value as an htmx trigger.
+  --- - `refused`: nothing; a slot in this attribute is an error.
   enum Class
     "url"
     "url_local"
@@ -133,10 +134,9 @@ local record Types
     col: integer
   end
 
-  --- What the lexer cuts a template into: a run of literal text (after
-  --- any trim marker has been applied, so `line` and `col` are where its
-  --- first byte is) or one `{{ ... }}` action, whose `line` and `col` are
-  --- those of its `{{` and `end_line` the line of its `}}`.
+  --- What the lexer cuts a template into: a run of literal text or one `{{ ... }}` action. For literal text, trim
+  --- markers have already been applied, so `line` and `col` mark its first byte. For an action, `line` and `col` mark
+  --- its `{{`, and `end_line` marks its `}}`.
   record Item
     --- True for an action, false for literal text.
     action: boolean

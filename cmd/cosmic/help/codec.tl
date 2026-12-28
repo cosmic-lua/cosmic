@@ -1,21 +1,17 @@
---- `cosmic codec <hex|base64|base64url> [-d] [--wrap N] [--lenient] [-o file] [file|-]`:
---- bytes to text and back, for a token or a checksum, with no script
---- to write. It reads the file, or standard input when the file is `-`
---- or absent, and writes the encoding on one line and a newline; with
---- `-d` it writes the bytes the text spells, and no newline. `-o <file>`
---- writes to the file, not to standard output, and leaves the file as it
---- was when the input is refused. The
---- encodings are those of [`cosmic.codec`] and no others; `-d` is the
---- one spelling of decode, `base64 -d` and `-D` differing between
---- platforms. Encoding does not wrap unless `--wrap N` gives the
---- columns, unlike GNU base64, which wraps at 76. Decoding ignores
---- ASCII whitespace, and is otherwise strict: an invalid character,
---- misplaced padding, a bad length or nonzero trailing bits exits 5
---- and names the byte offset, from 0, in the input as given. base64
---- must be padded with `=` and base64url must not be, as each is
---- written; `--lenient` accepts the other spelling (missing padding on
---- base64, `=` padding on base64url) and is refused for hex. The whole
---- input is read at once.
+--- `cosmic codec <hex|base64|base64url> [-d] [--wrap N] [--lenient] [-o file] [file|-]` converts bytes to text and
+--- back, for a token or a checksum, with no script to write. It reads the file, or standard input when the file is
+--- `-` or omitted. By default it writes the encoding on one line with a newline. With `-d`, it writes the decoded
+--- bytes and no newline. `-o <file>` writes to the file instead of standard output. If the input is refused, the file
+--- stays unchanged.
+---
+--- The encodings are those of [`cosmic.codec`] and no others. `-d` is the only decode flag, because `base64 -d` and
+--- `-D` differ across platforms. Encoding does not wrap unless `--wrap N` sets the column width, unlike GNU base64,
+--- which wraps at 76.
+---
+--- Decoding ignores ASCII whitespace and is otherwise strict. An invalid character, misplaced padding, a bad length
+--- or nonzero trailing bits exits 5 and reports the byte offset (from 0) in the input as given. base64 requires `=`
+--- padding and base64url forbids it, matching how each is written. `--lenient` accepts the other form (missing
+--- padding on base64, `=` padding on base64url) and is refused for hex. It reads the whole input at once.
 --- @public
 
 local Flags = require("cosmic.flags")

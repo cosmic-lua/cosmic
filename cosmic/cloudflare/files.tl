@@ -1,8 +1,9 @@
---- The files of a Worker with no program, for a deploy.
+--- Reads and uploads static files for a file-only Worker.
 ---
---- Cloudflare takes a list of the files with their hashes, and says which it lacks, in buckets. Each bucket goes up in one
---- request with the token of that upload, the last of which answers with the token that the Worker is then made with. So a site
---- changes in one step, once every file is there. The files `_headers` and `_redirects` are rules, and go with the Worker.
+--- Cloudflare takes a list of file hashes and returns the missing ones grouped into buckets. Each bucket uploads in
+--- one request using the upload token. The last bucket request returns the token used to create the Worker, so the
+--- site switches in one step after every file is uploaded. `_headers` and `_redirects` are rule files and go with the
+--- Worker.
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
@@ -21,17 +22,17 @@ local record files
   record Site
     root: string
     manifest: {string: Listed}
-    --- A file for each hash.
+    --- Maps each file hash to its path.
     at: {string:string}
-    --- What the files `_headers` and `_redirects` say; nil where there is none.
+    --- Contents of `_headers` and `_redirects`, or nil when absent.
     headers?: string
     redirects?: string
-    --- The hash of all that.
+    --- Combined hash of all files and rules.
     content: string
   end
 end
 
---- The most bytes that a file may have there.
+--- Maximum file size in bytes allowed by Cloudflare.
 local FILE_MOST <const> = 25 * 1024 * 1024
 
 local record Upload
@@ -43,11 +44,11 @@ local record Answer
 end
 local ANSWER <const> = Shape.record_of("Answer")
 
---- The files under `root`, or nil and why they cannot go.
+--- Reads all files under `root` and returns the site manifest, or nil and an error message.
 function files.read(root: string): files.Site?, string
   local refused = ""
   local names, unlisted = Fs.walk(root, { skip = function(path: string, name: string, kind: string): boolean
-    -- What a site shows by accident is most often one of these: .env, .git.
+    -- Block dotfiles (such as .env and .git) so they are not published by accident.
     local why = if name:sub(1, 1) == "." and name ~= ".well-known" then "names starting with a dot are not allowed, except .well-known" elseif
       kind ~= "file" and kind ~= "dir" then "expected a file, not a " .. kind else nil end
     if why ~= nil and refused == "" then refused = path .. ": " .. why end
@@ -65,7 +66,7 @@ function files.read(root: string): files.Site?, string
     if #body > FILE_MOST then
       return nil, name .. " has " .. tostring(#body) .. " bytes; the limit is " .. tostring(FILE_MOST)
     end
-    -- The name's extension too, as a file is kept with its Content-Type.
+    -- Include the MIME type in the hash because Cloudflare stores each file with its Content-Type.
     local hash = Hash.hex_sha256(Mime.of(name) .. "\n" .. body):sub(1, 32)
     all[#all + 1] = name .. "\0" .. hash
     if name == "_headers" or name == "_redirects" then
@@ -80,7 +81,8 @@ function files.read(root: string): files.Site?, string
     content = Hash.hex_sha256(table.concat(all, "\0")) }, ""
 end
 
---- Sends the files of `site` that Cloudflare lacks: the token that says that all are there, or nil and why not.
+--- Uploads the files in `site` that Cloudflare does not have. Returns the completion token, or nil and an error
+--- message.
 function files.send(send: remote.Send, name: string, site: files.Site): string?, string
   local list, unlisted = Json.encode_any({ manifest = site.manifest })
   if list == nil then return nil, tostring(unlisted) end
@@ -97,7 +99,7 @@ function files.send(send: remote.Send, name: string, site: files.Site): string?,
   local session = opened.jwt
   if session == nil then return nil, "Cloudflare gave no token for the upload" end
   local buckets = opened.buckets or {}
-  -- With nothing to send, that token is already the one that says so.
+  -- With nothing to upload, the session token is already the completion token.
   if #buckets == 0 then return session, "" end
   local complete: string? = nil
   for _, bucket in ipairs(buckets) do

@@ -643,24 +643,25 @@ local class Collected is Stream.Writer
   end
 end
 
---- `events`, such as a parser's `feed` returns, written as an XML document
---- in UTF-8, which a parser reads back to the same events: an element with
---- nothing in it as `<name/>`, its attributes sorted by name. A name in
---- Clark's notation, `{uri}local`, the form a parser asked for namespaces
---- uses, is written under a prefix bound to its namespace: the `xml` prefix
---- for XML's own, and otherwise `ns1`, `ns2` and on, each declared with an
---- `xmlns:` attribute on the first element that needs it and used by the
---- elements inside it. A prefix the events declare or name for themselves
---- is never chosen; written a batch at a time ([`Xml.writer`]), one the
---- writer has bound in an element still open may not be named inside it.
---- nil and a [`Failure`], naming the event, when they are no document: an element
---- that is not closed, or closed by another name; no root element, or a
---- second; text outside the root; a name that is no XML name, or one in a
---- namespace no name may be in (none, or `xmlns`'s own); two attributes
---- written with one name; a comment holding `--` or ending in `-`; an
---- instruction whose target is `xml` in any case or whose text holds
---- `?>`; or a string that is not UTF-8 or holds a character XML cannot
---- carry, even as a reference.
+--- Returns `events` (as a parser's `feed` returns) as a UTF-8 XML document that a parser reads back to the same
+--- events. Empty elements are written as `<name/>`, with attributes sorted by name.
+---
+--- A name in Clark's notation (`{uri}local`, the form a parser uses when asked for namespaces) is written under a
+--- prefix bound to its namespace. XML's own namespace uses `xml`, and others use `ns1`, `ns2` and on. Each prefix is
+--- declared with an `xmlns:` attribute on the first element that needs it and used by elements inside it. The writer
+--- never chooses a prefix that the events declare or name. When written a batch at a time ([`Xml.writer`]), a prefix
+--- the writer has bound in an open element may not be named inside it.
+---
+--- Returns nil and a [`Failure`], naming the event, when `events` do not form a document:
+---
+--- - an element that is not closed, or is closed by another name
+--- - no root element, or a second root element
+--- - text outside the root
+--- - a name that is not an XML name, or is in a namespace no name may be in (none, or `xmlns`'s own)
+--- - two attributes written with one name
+--- - a comment holding `--` or ending in `-`
+--- - an instruction whose target is `xml` in any case, or whose text holds `?>`
+--- - a string that is not UTF-8 or holds a character XML cannot carry, even as a reference
 function Xml.write(events: {Xml.Event}): (string) | (nil, Failure)
   local collected: Collected = { parts = {} }
   local w = Xml.writer(collected)

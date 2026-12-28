@@ -1,5 +1,5 @@
---- The `bom` verb: prints the bill of materials ([`internal.build.bom`]) that a binary's database carries: the running
---- one's, or a file's.
+--- The `bom` verb. Prints the bill of materials ([`internal.build.bom`]) carried by the running binary's database or
+--- a file's.
 
 local Verb = require("cmd.cosmic.help.bom")
 local Clock = require("cosmic.clock")
@@ -31,10 +31,9 @@ local record Ask
   json: boolean
 end
 
---- Prints (or, for `cyclonedx` with a path at `ask.out`, writes) the bill of
---- materials the database `binary` holds: `command` is `list`, `licenses`
---- or `cyclonedx`, and `version` the binary's (its `boot_hash`), which a
---- CycloneDX document names, with `component`, the binary's name. `started` times it.
+--- Prints the bill of materials from `binary`, or writes it to `ask.out` for `cyclonedx` when `ask.out` is a path.
+--- `command` is `list`, `licenses` or `cyclonedx`. A CycloneDX document includes `version` (the binary's `boot_hash`)
+--- and `component` (the binary's name). `started` times the run.
 local function report(binary: build_schema.Build, command: string, ask: Ask, version: string, component: string,
                       started: integer): integer
   local function passed(detail: string): integer
@@ -95,8 +94,8 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
   return passed(plural.count(#rows, "component"))
 end
 
---- The bill of materials of the program in the file `path`, "-" for standard input: `command` and `ask` as
---- `report` takes them. Its database is read from a copy in a directory of its own.
+--- Reports the bill of materials for the program in `path` ("-" for standard input), taking `command` and `ask` as
+--- `report` does. Reads its database from a copy in a separate directory.
 local function of_file(path: string, command: string, ask: Ask, started: integer): integer
   local out = ask.out
   local function fail(why: string): integer

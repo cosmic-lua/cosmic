@@ -1,11 +1,9 @@
---- The loop of `cosmic agent`, as pi's agent loop: send the conversation to
---- the Messages API, show what the model says, run each tool it calls
---- and send back the results, until it ends its turn. The conversation
---- is a session's, so a chat goes on from one prompt to the next.
+--- The agent loop of `cosmic agent`, modeled on pi's agent loop. It sends the conversation to the Messages API, shows
+--- what the model says, runs each tool call, and sends back the results until the model ends its turn. The
+--- conversation belongs to a session, so a chat continues from one prompt to the next.
 ---
---- Each message, and each tool's output, is kept before it is shown,
---- so a run that ends in the middle of a turn loses nothing it showed:
---- [`Agent.Session.resume`] takes the turn up again where it was left.
+--- The agent saves each message and each tool output before showing it. A run that ends mid-turn loses nothing it
+--- showed, and [`Agent.Session.resume`] resumes the turn where it stopped.
 ---
 ---     local sign = assert(Auth.from(Env.get, "https://api.anthropic.com"))
 ---     local agent = Agent.new({ sign = sign, cwd = cwd, model = Agent.MODELS.sonnet })
@@ -14,79 +12,60 @@
 ---     local ok, why = agent:prompt("what is in this directory?")
 ---     agent:close()
 ---
---- An agent is a value with fields: what [`Agent.new`] gives each is a
---- default to read and to change between prompts (the model, the effort,
---- the tools, the system prompt, the sandbox), and `on`, `steering` and `stopping`
---- are how a program of its own hears the agent and steers it
---- ([`Agent.Event`], [`cosmic.agent.show`]).
+--- An agent is a value with fields. [`Agent.new`] sets defaults that you can read and change between prompts (the
+--- model, effort, tools, system prompt, and sandbox). `on`, `steering`, and `stopping` let a caller observe and steer
+--- the agent ([`Agent.Event`], [`cosmic.agent.show`]).
 ---
---- `before` and `after` are the agent's own policy over each tool call
---- the model makes, and each call a snippet of run makes of the agent
---- (history, git, github, mcp, use): `before` may block a call, with a reason the model
---- reads (or the snippet, raised), and `after` may change a result
---- before it is kept or read
---- ([`Agent.Before`], [`Agent.After`], [`cosmic.agent.check`]). They are
---- one layer, over what a call means to do: the sandbox holds what the
---- code that runs can do, and what a snippet does with no call of the
---- agent (its Host helpers, fetch through the relay) only the sandbox
---- sees.
+--- `before` and `after` enforce policy on every tool call the model makes and every call a run snippet makes to the
+--- agent (history, git, github, mcp, use). `before` can block a call with a reason shown to the model (or raised in
+--- the snippet). `after` can change a result before it is saved or read ([`Agent.Before`], [`Agent.After`],
+--- [`cosmic.agent.check`]). These hooks govern what a call intends to do. The sandbox governs what running code can
+--- do, including snippet actions that do not call the agent (its Host helpers and fetch through the relay).
 ---
 ---     agent.before = Check.all({ Check.only({ "run", "history" }), Check.budget({ run = 20 }) })
 ---
---- How the agent works, which is how pi works:
+--- How the agent works, matching pi:
 ---
---- 1. the prompt joins the conversation, as the user's
---- 2. the conversation, the system prompt and the tools go to the
----    Messages API, cached as one prefix; the reply is streamed, and
----    put back together whole
---- 3. the reply is kept, then the model's text is printed, and each
----    tool it calls is run
---- 4. the results go back as the next user message, and it goes to 2
---- 5. when the model ends its turn, the prompt is done
+--- 1. The prompt joins the conversation as a user message.
+--- 2. The conversation, system prompt, and tools go to the Messages API, cached as one prefix. The agent streams the
+---    reply and reassembles it.
+--- 3. The agent saves the reply, prints the model's text, and runs each tool call.
+--- 4. The tool results go back as the next user message, and the loop returns to step 2.
+--- 5. When the model ends its turn, the prompt is done.
 ---
---- A reply that fails before any word or call of it comes is asked for
---- once more (the Messages API's only where no thinking came either);
---- one that fails later, or twice in a row, ends the turn.
+--- If a reply fails before any text or tool call arrives, the agent retries once (for the Messages API, only if no
+--- thinking arrived either). A reply that fails later, or fails twice in a row, ends the turn.
 ---
---- The model's replies are kept as they came, thinking included, so
---- the next request continues them. There is no limit on turns, no
---- approval of tool calls.
+--- The agent saves the model's replies as received, including thinking, so the next request continues from them.
+--- There is no limit on turns and no approval step for tool calls.
 ---
---- A conversation has no length limit either: before a request that
---- would read past 150k tokens (90k of Haiku 5.5, whose prices rise at
---- 100k; less of a model known to take less), the model sums up what came
---- before the newest step, by a request of its own, and from then on
---- only that summary, that step and what came since are sent
+--- A conversation has no length limit either. Before a request that would read past 150k tokens (90k for Haiku 5.5,
+--- whose price rises at 100k, or less for a model known to take less), a separate request asks the model to summarize
+--- everything before the newest step. From then on, only that summary, that step, and later messages are sent
 --- ([`cosmic.agent.compaction`]).
 ---
---- Each request asks the API (beta headers): to fall back to another
---- model where one refuses (server-side-fallback-2026-07-01); to say
---- why the cache missed, against the reply before
---- (cache-diagnosis-2026-04-07: requests.cache_miss); and to take a
---- summary it wrote on demand (compact-2026-09-04). A credential may
---- add its own (oauth). A session gone on with under other instructions
---- or tools may have a request refused, as thinking is bound to what
---- came before it: that request goes again, and it and the later ones
---- ask that such thinking be dropped (thinking-binding-controls-2026-08-01).
+--- Each request sends beta headers asking the API to:
 ---
---- Each message, and each tool's whole output, is kept in sessions.db
---- before it is shown (`cosmic docs cosmic.agent.sessions`). So a run that ends in
---- the middle of a turn loses nothing it showed, and `cosmic agent resume`
---- (or ask or chat with --continue) takes the turn up where it was:
---- each tool call that ended gets its kept output as its result, one
---- that never ended gets a result of interrupted, not run again, and the
---- request the run was in is sent again. A turn is started again at
---- most 5 times; after that, a new prompt goes on.
+--- - fall back to another model when one refuses (server-side-fallback-2026-07-01)
+--- - report why the cache missed compared to the previous reply (cache-diagnosis-2026-04-07: requests.cache_miss)
+--- - accept an on-demand summary (compact-2026-09-04)
 ---
---- Ctrl-C stops the turn: a reply that streams ends where it is, its
---- words so far kept; the tool running is ended, the rest are
---- given a result of stopped, and the turn is kept as stopped, not to be
---- resumed; SIGTERM ends the agent once the turn is kept. A turn the
---- model ended, refused or ran out of tokens is not resumed either.
---- In chat at a terminal, a line typed while the model works
---- steers it: it goes to the model after the tool call running, and
---- the calls after it are skipped. /later <prompt> waits for the turn
---- to end, as a prompt of its own.
+--- A credential may add its own beta headers (oauth). If a session continues under different instructions or tools,
+--- the API may refuse a request because thinking is bound to what came before it. The agent retries that request, and
+--- that request and later ones ask the API to drop incompatible thinking (thinking-binding-controls-2026-08-01).
+---
+--- The agent saves each message and each tool's full output in sessions.db before showing it
+--- (`cosmic docs cosmic.agent.sessions`). A run that ends mid-turn loses nothing it showed, and `cosmic agent resume`
+--- (or ask or chat with --continue) resumes the turn where it stopped. Finished tool calls use their saved output,
+--- unfinished tool calls get an interrupted result instead of running again, and the in-flight request is sent again.
+--- A turn resumes at most 5 times; after that, a new prompt continues the session.
+---
+--- Ctrl-C stops the turn. A streaming reply ends immediately with its text so far saved. The running tool is stopped,
+--- remaining tools get a stopped result, and the turn is saved as stopped so it will not resume. SIGTERM exits the
+--- agent once the turn is saved. A turn that the model ended, refused, or ran out of tokens does not resume either.
+---
+--- In terminal chat, typing a line while the model works steers it: the line goes to the model after the running tool
+--- call finishes, and later calls are skipped. /later <prompt> waits for the turn to end and runs as its own prompt.
 
 local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
@@ -125,26 +104,23 @@ local record Agent
     body: Stream.Reader
   end
 
-  --- Opens one request: Http.open's work, so a test can stand in.
+  --- Opens one HTTP request, matching Http.open so a test can substitute its own.
   type Send = function(url: string, opts: Http.OpenOptions): (Reply) | (nil, Failure)
 
-  --- The most one turn ([`Agent.Session.prompt`], or `resume`) may
-  --- spend: each field nil for no limit. The first limit reached ends the
-  --- turn for good, the tool calls of its last reply given results of
-  --- stopped, with why ([`Agent.BUDGET_SPENT`]). Tokens, cost and turns
-  --- are counted when each request comes back, so the request that
-  --- reaches a limit is the last. Where that is a summary the agent asked
-  --- for and got, one more goes, whose reply keeps the summary. The time
-  --- is counted from the turn's start, and a tool that runs past it is
-  --- stopped as the user stops one. A turn resumed
-  --- ([`Agent.Session.resume`]) counts from nothing again. The model
-  --- reads the limits beside the turn's prompt. Once a limit is mostly
-  --- spent (a quarter left, or one request), a note with the tool results
-  --- tells it to finish.
+  --- The spending limits for one turn ([`Agent.Session.prompt`] or `resume`). Leave a field nil for no limit.
+  ---
+  --- The first limit reached ends the turn permanently. Tool calls from its last reply get a stopped result
+  --- explaining why ([`Agent.BUDGET_SPENT`]). Tokens, cost, and turns are counted when each request finishes, so the
+  --- request that hits a limit is the last. If that request was a compaction summary, one more request runs so its
+  --- reply keeps the summary. Time is measured from the start of the turn, and a tool that runs past the limit is
+  --- stopped as if the user stopped it.
+  ---
+  --- A resumed turn ([`Agent.Session.resume`]) resets all counters. The model sees the limits beside the turn's
+  --- prompt. Once a limit is mostly spent (a quarter left, or one request), a note with the tool results tells the
+  --- model to finish.
   record Budget
-    --- Tokens new to each request of the turn: input, cache writes and
-    --- output. Cache reads are left out: each counts the whole prefix
-    --- again, which `cost` weighs at its price.
+    --- New tokens per request in the turn: input, cache writes, and output. Cache reads are excluded because each
+    --- recounts the whole prefix; `cost` accounts for them at their price.
     tokens?: integer
     --- USD, at [`Agent.cost`]'s prices; a model with no price counts nothing.
     cost?: number
@@ -154,8 +130,8 @@ local record Agent
     seconds?: number
   end
 
-  --- What [`Agent.new`] makes an agent with. Each field but `sign` and
-  --- `cwd` has a default, and each is a field of the agent after.
+  --- Options for [`Agent.new`]. Every field except `sign` and `cwd` has a default, and each becomes a field on the
+  --- agent.
   record Options
     --- What signs each request (cosmic.agent.auth).
     sign: Auth.Sign
@@ -163,40 +139,39 @@ local record Agent
     cwd: string
     --- The model, as the API names it; the latest Opus ([`Agent.MODELS`]) by default.
     model?: string
-    --- How hard it thinks: low, medium, high, xhigh or max; the model's ([`Agent.effort`]) by default.
+    --- Thinking effort: low, medium, high, xhigh, or max. Defaults to the model's effort ([`Agent.effort`]).
     effort?: string
-    --- The API's root; the provider's by default.
+    --- API base URL. Defaults to the provider's URL.
     base_url?: string
-    --- Where the conversation goes ([`cosmic.agent.provider`]): the Messages API ([`cosmic.agent.anthropic`])
-    --- by default. `model` is named as the provider names it, and `sign` signs for it.
+    --- The API provider ([`cosmic.agent.provider`]). Defaults to the Messages API ([`cosmic.agent.anthropic`]).
+    --- `model` must use the provider's naming, and `sign` must sign for it.
     provider?: Provider
     --- The tools the model is offered (cosmic.agent.tools); [`Tools.all`]'s, run alone, by default.
     tools?: {Tools.Tool}
     --- The system prompt; [`Prompt.build`]'s for `cwd` and `tools` by default.
     system?: string
-    --- What the system prompt is followed by, in a block past its cache mark; [`Prompt.where`]'s for `cwd` and
-    --- the servers of `mcp` by default, "" for nothing. The working directory and the servers are here, not in
-    --- `system`, so `system` is the same in each directory and for each set of servers, and read from the cache
-    --- that a session elsewhere wrote.
+    --- Text placed after the system prompt, past its cache mark. Defaults to [`Prompt.where`] for `cwd` and the `mcp`
+    --- servers; pass "" for nothing. The working directory and servers live here instead of `system` so `system`
+    --- stays identical across directories and server sets and can reuse the cache written by other sessions.
     where?: string
     --- What opens a request; Http.open by default.
     send?: Send
-    --- The layers the tools are held to (cosmic.agent.policy), each held stacked: only what every layer lets
-    --- them do ([`Sandbox.intersect`]); nil or {} for nothing.
+    --- Sandbox policy layers applied to tools (cosmic.agent.policy). Layers stack so tools can do only what every
+    --- layer allows ([`Sandbox.intersect`]). Pass nil or {} for no sandbox.
     sandbox?: {Sandbox.Policy}
-    --- Whether a snippet may run programs (Host.bash; [`Worker.Options`] `commands`); false by default, so none runs
-    --- where a sandbox holds it. With no sandbox, a snippet may still run one.
+    --- Whether a snippet may run programs (Host.bash; [`Worker.Options`] `commands`). Defaults to false, which blocks
+    --- programs under a sandbox. Without a sandbox, a snippet can still run programs.
     commands?: boolean
-    --- What a snippet may load code from ([`Worker.Options`] `modules`): nil is the standard library and the working
-    --- directory's tree ([`Worker.MODULES`]), {} none.
+    --- Modules a snippet may load ([`Worker.Options`] `modules`). Defaults to nil for the standard library and the
+    --- working directory's tree ([`Worker.MODULES`]); pass {} for none.
     modules?: {string}
     --- The worker the run tool sends its snippets to (cosmic.agent.worker); nil for none.
     worker?: Worker.Set
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mcp?: AgentMcp.Set
-    --- What pushes to the origin on GitHub and opens pull requests, for [`Host.git_push`] and [`Host.github_pr`]
-    --- (cosmic.agent.github), held to the origin `cwd` has as the session is made ([`AgentGithub.fixed`]); nil for no
-    --- GitHub credential.
+    --- GitHub forge used by [`Host.git_push`] and [`Host.github_pr`] to push to origin and open pull requests
+    --- (cosmic.agent.github). Locked to the origin of `cwd` when the session is created ([`AgentGithub.fixed`]). Nil
+    --- for no GitHub credential.
     github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     build?: string
@@ -258,20 +233,18 @@ local record Agent
     result: Tools.Result
   end
 
-  --- The model is saying `text`, a piece of it as it streams in. Its
-  --- pieces come before the message kept, the request's end and the
-  --- [`Agent.TextEvent`] that holds them whole. A request whose stream
-  --- fails ends the turn after its pieces, with a "request" event that
-  --- says so: a UI drops the partial words there. A later prompt or
-  --- resume sends the request afresh. Where the user stopped it, the
-  --- words so far are the message, told before that event.
+  --- A streamed piece of the model's `text`. Deltas arrive before the message is kept, before the request ends, and
+  --- before the [`Agent.TextEvent`] that holds the full text. If the stream fails, the turn ends after those pieces
+  --- with a "request" event that reports the failure. A UI drops the partial text in that case. A later prompt or
+  --- resume sends the request again. If the user stops the turn, the text so far becomes the message and arrives
+  --- before the "request" event.
   record DeltaEvent
     --- "delta".
     kind: DeltaKind
     --- The piece of the model's words.
     text: string
-    --- The index of the content block it belongs to: it changes where
-    --- the model starts another text block.
+    --- The index of the content block that `text` belongs to. The index changes when the model starts a new text
+    --- block.
     index: integer
   end
 
@@ -295,17 +268,15 @@ local record Agent
     request: Sessions.Request
   end
 
-  --- Who made a [`Agent.Call`]: the model, or a snippet's code, through
-  --- its host: history, git, github, mcp, or a tool by [`Host.use`], each asked
-  --- as a call of its own.
+  --- Who made a [`Agent.Call`]: the model, or a snippet's code through its host. Host calls include history, git,
+  --- github, mcp, and tools called with [`Host.use`], each passed as its own call.
   enum Caller "model" "code" end
 
   --- The kind of a [`Agent.BlockedEvent`].
   enum BlockedKind "blocked" end
 
-  --- The agent's `before` blocked a call `name`, for `reason`: a tool
-  --- call of the model, which reads the reason as its result, or a
-  --- snippet's call of the agent, which raises it in the snippet.
+  --- The agent's `before` hook blocked a call `name` for `reason`. For a model tool call, the model receives `reason`
+  --- as the tool result. For a snippet call to the agent, `reason` is raised in the snippet.
   record BlockedEvent
     --- "blocked".
     kind: BlockedKind
@@ -322,9 +293,8 @@ local record Agent
   --- A call, as `before` and `after` see it: a tool call of the model,
   --- or a snippet's call of the agent.
   record Call
-    --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, git.push, github.pr,
-    --- mcp.servers, mcp.tools or mcp.call.
+    --- The tool's name (including for a snippet's [`Host.use`]), or the snippet call's name: history, git.push,
+    --- github.pr, mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
     input: Tools.Object
@@ -334,44 +304,36 @@ local record Agent
     cwd: string
     --- The session's id where it is kept; nil where it is not.
     id?: integer
-    --- The paths it touches, as the tool says ([`Tools.Tool`]'s `paths`);
-    --- none for a tool that says none, which may touch any (run).
+    --- The paths the call touches, as reported by [`Tools.Tool`]'s `paths`. Empty for a tool that declares none. Such
+    --- a tool may touch any path (for example, run).
     paths: {Tools.Touch}
     --- Whether the user stopped the turn.
     stopped: function(): boolean
   end
 
-  --- What runs before each tool call the model makes, and each call a
-  --- snippet makes of the agent: nil lets it run, a string blocks it,
-  --- and the model reads that string as the reason. A hook that raises
-  --- blocks the call, with the error as the reason, so a bug fails
-  --- closed; so does a tool's `paths` that raises. A call of a tool the
-  --- agent does not offer is not asked: it gets a result of not found.
-  --- cosmic.agent.check makes the common ones.
+  --- Runs before each tool call from the model and each call a snippet makes to the agent. Returning nil lets the
+  --- call run. Returning a string blocks the call, and the model receives that string as the reason. If the hook or a
+  --- tool's `paths` raises, the call is blocked with the error as the reason so a bug fails closed. A call to a tool
+  --- the agent does not offer skips the hook and returns a not-found result. cosmic.agent.check builds common hooks.
   ---
-  --- A snippet's call has `caller` "code", its name the call's, its
-  --- input the arguments the snippet sent, unchecked, and no paths
-  --- ([`Tools.Context`] `guard` lists them); one of [`Host.use`] has the
-  --- tool's name, input and paths, as the model's call would. A blocked
-  --- one raises "host: <name>: Blocked: <reason>" in the snippet, which
-  --- the model reads only as the snippet passes it on. Such calls may
-  --- come at once, from a snippet's tasks, and while its time runs.
+  --- A snippet call sets `caller` to "code", its name to the call's name, its input to the unchecked arguments from
+  --- the snippet, and has no paths ([`Tools.Context`] `guard` lists them). A [`Host.use`] call has the tool's name,
+  --- input and paths, just like a model call. A blocked snippet call raises "host: <name>: Blocked: <reason>" in the
+  --- snippet. The model sees that error only if the snippet passes it on. Snippet calls may arrive concurrently from
+  --- a snippet's tasks while its time runs.
   type Before = function(call: Call): string?
 
-  --- What runs after each call that ran, before its result is kept and
-  --- the model reads it, or a snippet reads it (where nothing is kept):
-  --- nil keeps the result, a result takes its place
-  --- (to redact a secret, or cut it short). What is kept is `raw` where
-  --- it is set, else `text`: redact both, or give a result with no `raw`.
-  --- A snippet's call gives its result as JSON text, escaped as JSON is,
-  --- or its failure as an error result; the text it is given back is
-  --- read as JSON where it is JSON. A hook that raises makes the result
-  --- an error that says so.
+  --- Runs after each call that executed, before its result is stored and returned to the model or snippet (snippet
+  --- results are not stored). Returning nil keeps the original result. Returning a result replaces it, for example to
+  --- redact a secret or shorten it.
+  ---
+  --- The stored text is `raw` if set, otherwise `text`. Redact both, or return a result with no `raw`. For a snippet
+  --- call, the hook receives the result as JSON text (with JSON escaping) or the failure as an error result. Returned
+  --- text is parsed as JSON when valid. If the hook raises, the result becomes an error reporting that failure.
   type After = function(call: Call, result: Tools.Result): Tools.Result?
 
-  --- What an agent tells its `on` as it goes, each after what it tells
-  --- of is kept (but a "delta", which comes as the model's words arrive):
-  --- `kind` tells them apart.
+  --- An event passed to the agent's `on` callback as the agent runs. Each event arrives after what it describes is
+  --- stored, except "delta", which arrives as the model's text streams in. Use `kind` to tell them apart.
   ---
   ---     agent.on = function(e: Agent.Event)
   ---       if e.kind == "text" then print(e.text) elseif e.kind == "tool" then print("> " .. e.name) end
@@ -388,17 +350,15 @@ local record Agent
     output: number
     --- USD a million tokens read from the cache.
     cache_read: number
-    --- The prices of a whole request whose prompt is long (over 100,000 tokens of Haiku, 272,000 of OpenAI), those read from and written to the cache
-    --- included: nil where a long prompt costs no more a token.
+    --- The prices for a whole request with a long prompt (over 100,000 tokens for Haiku, 272,000 for OpenAI),
+    --- including tokens read from and written to the cache. Nil if a long prompt costs the same per token.
     long?: Agent.Price
   end
 
-  --- An agent: one conversation, how it calls the API, and how it is
-  --- heard. What [`Agent.new`] gave `model`, `effort`, `sign`,
-  --- `base_url`, `tools`, `system`, `send`, `sandbox`, `commands`, `worker`, `mcp` and
-  --- `build` is a default: change it between prompts. `on`, `steering`
-  --- and `stopping` are the caller's to set. The rest is the agent's
-  --- state, kept as it goes: read it, but leave it to the agent.
+  --- An agent session: one conversation, its API configuration, and its callbacks. The values [`Agent.new`] sets for
+  --- `model`, `effort`, `sign`, `base_url`, `tools`, `system`, `send`, `sandbox`, `commands`, `worker`, `mcp` and
+  --- `build` are defaults that you can change between prompts. `on`, `steering` and `stopping` are for the caller to
+  --- set. The remaining fields hold the agent's state. Read them, but do not modify them.
   interface Session
     --- The model, as the API names it.
     mut model: string
@@ -410,9 +370,8 @@ local record Agent
     mut base_url?: string
     --- Where the conversation goes ([`cosmic.agent.provider`]).
     mut provider: Provider
-    --- The tools the model is offered, read at each request: a call to
-    --- one not here gets a result of not found. The system prompt is not
-    --- built again when they change: set `system` to
+    --- The tools offered to the model, read on each request. A call to a tool not in this list returns a not-found
+    --- result. Changing `tools` does not rebuild the system prompt. Set `system` to
     --- `Prompt.build(cwd, Prompt.contexts(cwd), { tools = tools })` too.
     mut tools: {Tools.Tool}
     --- The system prompt, sent as a block with a cache mark of its own.
@@ -423,12 +382,12 @@ local record Agent
     cwd: string
     --- What opens a request; Http.open where nil.
     mut send?: Send
-    --- The layers the tools are held to (cosmic.agent.policy), stacked as [`Sandbox.intersect`] joins them at
-    --- each call; nil or {} for nothing. A call is blocked when they do not join.
+    --- The sandbox layers that constrain tools (cosmic.agent.policy), combined with [`Sandbox.intersect`] on each
+    --- call. Nil or {} for no sandbox. A call is blocked if the layers do not intersect.
     mut sandbox?: {Sandbox.Policy}
-    --- Whether a snippet may run programs (Host.bash): a worker started without them is started again with them. The
-    --- system prompt says whether programs run, so one changed here is told the model only by a new `system`
-    --- ([`Prompt.build`] with the same `commands`).
+    --- Whether a snippet may run programs (Host.bash). A worker started without program access is restarted with it.
+    --- The system prompt states whether programs can run, so after changing `commands`, rebuild `system` with
+    --- [`Prompt.build`] using the same `commands`.
     mut commands: boolean
     --- What a snippet may load code from ([`Agent.Options`] `modules`).
     mut modules?: {string}
@@ -450,12 +409,11 @@ local record Agent
     --- The first error `on` raised; nil where it raised none. Set it to
     --- nil to hear of the next.
     mut on_failed?: string
-    --- What the user sent while the model worked: given to the model
-    --- after the tool call that runs, and the calls after it skipped.
+    --- Returns messages the user sent while the model worked. They are given to the model after the current tool call
+    --- finishes, and the calls after it are skipped.
     mut steering?: function(): {string}
-    --- Whether the user stops the turn: asked between steps, and ten
-    --- times a second while a request or a tool waits, until it says yes. The caller sets
-    --- it; the agent sets `stopped` after.
+    --- Returns true when the user stops the turn. Polled between steps and ten times a second while a request or tool
+    --- waits, until it returns true. The caller sets it. The agent sets `stopped` after.
     mut stopping?: function(): boolean
     --- The conversation, each message as the API takes it.
     messages: mut {Json.Value}
@@ -470,100 +428,86 @@ local record Agent
     mut ended: boolean
     --- Asks to open a path to the tools ([`Tools.Context`] `request`). The caller sets it.
     mut request?: function(path: string, letters: string): string?
-    --- Asked after each reply's tool results are kept: true leaves the turn there, unfinished, for a later run to resume.
-    --- The caller sets it; the agent sets `paused` after.
+    --- Called after each reply's tool results are stored. Returning true leaves the turn unfinished for a later run
+    --- to resume. The caller sets it. The agent sets `paused` after.
     mut pausing?: function(): boolean
-    --- Whether the last turn this run ran was left so: the agent sets it.
+    --- Whether the last turn in this run was paused. The agent sets it.
     mut paused: boolean
-    --- Whether the user stopped the last turn this run ran (`stopping`
-    --- said so): the agent sets it.
+    --- Whether the user stopped the last turn in this run (`stopping` returned true). The agent sets it.
     mut stopped: boolean
-    --- Whether the last turn this run ran ended as its budget was spent
-    --- ([`Agent.BUDGET_SPENT`]): the agent sets it.
+    --- Whether the last turn in this run ended because its budget was spent ([`Agent.BUDGET_SPENT`]). The agent sets
+    --- it.
     mut spent: boolean
-    --- The id of the last reply, which the next request names for its
-    --- cache diagnosis; nil until one came, or was read from where it is
-    --- kept; "" where the API refused the one named, so none is named.
+    --- The id of the last reply, sent in the next request for cache diagnosis. Nil until a reply arrives or is loaded
+    --- from storage. Set to "" when the API refused the previous id, so none is sent.
     mut last_reply?: string
-    --- When the last request was sent ([`Clock.now_ns`]), one of `warm`'s
-    --- too, where it came back whole and asked for no summary: the cache keeps
-    --- what it read or wrote 5 minutes from then. Nil where none was, or
-    --- the last failed or was for a summary, as `warm` would only repeat it.
+    --- When the last complete non-summary request was sent ([`Clock.now_ns`]), including requests from `warm`. The
+    --- cache keeps what it read or wrote for 5 minutes from this time. Nil when no request has been sent, or when the
+    --- last request failed or asked for a summary, since `warm` would only repeat it.
     mut sent_ns?: Time.Instant
-    --- The tokens the last request read (those of the cache too) and its reply wrote, its reasoning included: about
-    --- what the next reads before what is new. Nil until one came back, or was read from where it is kept.
+    --- Total tokens the last request read (including cached tokens) and its reply wrote (including reasoning). This
+    --- estimates what the next request reads before new messages. Nil until a reply arrives or is loaded from
+    --- storage.
     mut read?: integer
-    --- How many messages `read` counts: what came after them is new to the next request.
+    --- Number of messages counted in `read`. Messages after this count are new to the next request.
     mut read_to?: integer
-    --- How many tokens the model takes, input and output together ([`Provider.Context`]); nil where that is not known,
-    --- or the provider does not say; less than it says once a request was refused as too long.
+    --- Total input and output tokens the model accepts ([`Provider.Context`]). Nil when unknown or not reported by
+    --- the provider. Lowered below the reported limit after a request is refused as too long.
     mut context?: integer
-    --- The least prompt the model has higher prices for ([`Provider.Context`]); nil where none is known.
+    --- Smallest prompt size at which the model charges higher prices ([`Provider.Context`]). Nil when unknown.
     mut price_step?: integer
     --- True where the model is known to take no images.
     mut no_images?: boolean
-    --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
+    --- The provider and model that `context` describes. Nil until queried, or when `context` is a guess.
     mut context_of?: string
-    --- The last of `messages` that a compaction block heads, a summary of what came before, or that is the mark of
-    --- `clear`, which sends nothing of it. Nil where none is. The
-    --- message holds nothing else (or, in a session an older cosmic kept, the reply after it), and its `carried` is how
-    --- many messages before it the summary leaves out, which are sent after the summary.
+    --- Index of the last message in `messages` that starts with a compaction summary of earlier messages or a `clear`
+    --- mark (which sends nothing before it). Nil when none exists. The message holds nothing else, except in sessions
+    --- saved by an older cosmic where it also holds the following reply. Its `carried` field counts how many earlier
+    --- messages the summary leaves out to send after the summary.
     mut compacted_at?: integer
-    --- Whether `messages` holds a sound, which some providers take none of.
+    --- Whether `messages` contains audio, which some providers do not accept.
     mut holds_audio: boolean
-    --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
+    --- Consecutive summaries that were refused (HTTP 400), cut off, or empty. Each failure halves how much the next
+    --- summary covers.
     mut summary_failures: integer
-    --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
-    --- counts for here.
+    --- Whether the last request was refused for exceeding the model's context, regardless of the local token count.
     mut refused: boolean
-    --- The most tokens a reply may be for the rest of the turn, once a request was refused as one the credit left does
-    --- not pay for in whole (HTTP 402); nil where none was.
+    --- Maximum reply tokens for the rest of the turn after a request is refused for insufficient credit (HTTP 402).
+    --- Nil when no refusal occurred.
     mut affordable?: integer
-    --- Whether the provider is to drop the thinking that was kept under other instructions or tools than the session
-    --- has now ([`Provider.Input`]), once it refused a request for that.
+    --- Whether the provider drops thinking kept under different instructions or tools than the session now has
+    --- ([`Provider.Input`]), set after a request is refused for that reason.
     mut drops_thinking: boolean
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
     mut budget?: Budget
 
-    --- Adds `text` as the user's, and runs the loop until the model ends
-    --- its turn: true, or nil and why. Why is the API's trouble, the
-    --- model's refusal, or that the user stopped it; the conversation
-    --- keeps what was said before it. A blank prompt is refused, as the
-    --- API refuses it. With `attachments` ([`cosmic.agent.attachment`]:
-    --- at most 20 images and 5 sounds), the model reads or hears them
-    --- with the words, in their order after the words: a model that takes
-    --- no image is refused by its provider, and the error says so; a
-    --- provider that takes no audio (the Messages API) refuses a sound
-    --- before anything is kept.
+    --- Adds `text` as a user message and runs the loop until the model ends its turn. Returns true, or nil and a
+    --- failure (an API error, a model refusal, or a user stop). The conversation keeps messages from before the
+    --- failure. A blank prompt fails because the API refuses it. When `attachments` is given
+    --- ([`cosmic.agent.attachment`], at most 20 images and 5 sounds), the model receives them in order after `text`.
+    --- If the model does not accept images, the provider refuses the request and the error says so. If the provider
+    --- does not accept audio (the Messages API), an audio attachment fails before anything is saved.
     prompt: function(Session, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
-    --- Takes the unfinished turn up again, as `prompt` runs one: a
-    --- request the run ended in the middle of is sent again. At most 5
-    --- times a turn: nil and why after that, or where no turn is
-    --- unfinished.
+    --- Resumes the unfinished turn like `prompt`, resending any request interrupted mid-run. Allows at most 5 resumes
+    --- per turn. Returns true, or nil and a failure after that limit or when no turn is unfinished.
     resume: function(Session): (true) | (nil, Failure)
-    --- Whether the last turn is unfinished: it did not end (the model
-    --- ended it, refused, ran out, or the user stopped it), and the
-    --- user's (a prompt or tool results) is the last word.
+    --- Returns whether the last turn is unfinished: it did not end (by the model finishing, refusing, or running out,
+    --- or by the user stopping it) and the last message is from the user (a prompt or tool results).
     unfinished: function(Session): boolean
-    --- Gives each tool call of the last message a result, where that
-    --- message is the model's and its calls have none (a run ended in the
-    --- middle of its calls), so the API takes the conversation again. A
-    --- call whose output was kept gets that output. One that never ended
-    --- gets interrupted, and is not run again.
+    --- Adds results for unanswered tool calls in the last message when that message is from the model (for example,
+    --- after a run ended mid-call), so the API accepts the conversation again. A call with saved output gets that
+    --- output. A call that never finished gets an interrupted result and is not run again.
     settle: function(Session): (true) | (nil, Failure)
-    --- Sends the conversation as the last request sent it, to the user's
-    --- last word, asking for no reply: the cache keeps it 5 minutes more,
-    --- for 0.05x of its input price (0.1x on Haiku), where writing it again costs 1.25x.
-    --- Call it while the user is idle, before 5 minutes pass from
-    --- `sent_ns`: true, or nil and why. Nothing is sent, and true
-    --- comes back, where `sent_ns` is nil.
+    --- Resends the conversation up to the last user message without asking for a reply, extending the cache for 5
+    --- more minutes. Reading the cache costs 0.05x the input price (0.1x on Haiku), compared to 1.25x to write it
+    --- again. Call while the user is idle, within 5 minutes of `sent_ns`. Returns true, or nil and a failure. Does
+    --- nothing and returns true when `sent_ns` is nil.
     warm: function(Session): (true) | (nil, Failure)
-    --- Begins anew between turns: the model reads nothing of what was said so far, which stays in `messages` and where
-    --- the session is kept. An unfinished turn is not to be resumed. The files, the model and the settings stay.
+    --- Starts a fresh conversation between turns. The model sees nothing from earlier messages, which remain in
+    --- `messages` and in storage. Any unfinished turn is not resumed. Files, model, and settings remain unchanged.
     clear: function(Session): (true) | (nil, Failure)
-    --- Ends the worker and the MCP servers. The database is the caller's to
-    --- close. Safe to call more than once; the agent is not to be
-    --- prompted after.
+    --- Stops the worker and the MCP servers. The caller is responsible for closing the database. Safe to call more
+    --- than once. Do not prompt the agent after closing it.
     close: function(Session)
   end
 
@@ -576,17 +520,16 @@ local record Agent
     --- The latest Haiku: the cheapest, for many short runs such as evals.
     haiku: string
   end
-  --- The models `--model` names, the latest of each.
+  --- The models `--model` accepts, the latest of each.
   MODELS: Models
-  --- The model, unless one is named.
+  --- The default model.
   MODEL: string
-  --- The effort, unless one is named, of a model [`Agent.effort`] names none for.
+  --- The default effort for models without a specific effort in [`Agent.effort`].
   EFFORT: string
-  --- The effort of `model`, as the API names it, unless one is named: low for Haiku, which at medium spent a
-  --- quarter more on the same evals and passed no more of them; [`Agent.EFFORT`] for the rest.
+  --- Returns the default effort for `model` (given as an API model name). Returns low for Haiku, which costs a
+  --- quarter more at medium on the same evals with no extra passes, and [`Agent.EFFORT`] for all other models.
   effort: function(model: string): string
-  --- What a turn that spent its budget ends with, before a colon and
-  --- the limit it reached.
+  --- Error prefix when a turn spends its budget, followed by a colon and the limit reached.
   BUDGET_SPENT: string
 end
 
@@ -596,23 +539,23 @@ Agent.EFFORT = "medium"
 -- Haiku 5.5, eval/agent with run only, 12 tasks x3 in two rounds (2026-11-25): medium $0.0013-0.0014 a run, low
 -- $0.0010-0.0011, every run passed at both.
 local EFFORTS <const>: {string: string} = { ["claude-haiku-5-5"] = "low" }
---- The effort of `model` unless one is named: low for Haiku, [`Agent.EFFORT`] for the rest.
+--- Returns the default effort for `model`: low for Haiku and [`Agent.EFFORT`] for all other models.
 function Agent.effort(model: string): string
   -- A haiku named through OpenRouter (anthropic/claude-haiku-4.5) is as quick as the direct one.
   if model:find("claude-haiku", 1, true) ~= nil then return "low" end
   return EFFORTS[model] or Agent.EFFORT
 end
 Agent.BUDGET_SPENT = "the turn's budget is spent"
---- How often a turn is started again before resume gives up on it.
+--- Maximum number of restarts before resume gives up on a turn.
 local RESTARTS <const> = 5
 --- Why a turn ended, where the user stopped it.
 local STOPPED <const> = "stopped by the user"
---- How often a request asks whether the user stopped the turn.
+--- How often a request checks whether the user stopped the turn.
 local STOP_EVERY <const> = Clock.ms(100)
 -- The list prices, 2026-12 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
 -- with the models `fallbacks = "default"` can serve in their place: Opus 5.5, Opus 5
 -- and Opus 4.8 for Opus 5.6, Sonnet 5.5 and Sonnet 5 for Sonnet 5.6.
---- The prices, by the model as the API names it.
+--- Model prices keyed by API model name.
 local PRICES <const>: {string: Agent.Price} = {
   ["claude-opus-5-6"] = { input = 4, output = 20, cache_read = 0.2 },
   ["claude-sonnet-5-6"] = { input = 2, output = 10, cache_read = 0.1 },
@@ -637,18 +580,17 @@ local PRICES <const>: {string: Agent.Price} = {
   ["gemini-3.1-pro-preview"] = { input = 2, output = 12, cache_read = 0.2, long = { input = 4, output = 18, cache_read = 0.4 } },
 }
 local MAX_TOKENS <const> = 32000
---- The most a summary of the conversation may be, with the thinking before it: Anthropic asks for 16000 at least of Opus 5.6.
+--- Maximum tokens for a conversation summary including thinking. Anthropic requires at least 16000 for Opus 5.6.
 local SUMMARY_TOKENS <const> = 16000
 
---- What an error says, where even its tostring raises.
+--- Returns the string form of `err`, falling back if tostring raises.
 local function told(err: any): string
   local ran, text = pcall(tostring, err)
   if ran then return text end
   return "an error that cannot be shown"
 end
 
---- Tells `s`'s `on` of `event`, where it has one; an error it raises is
---- kept as `on_failed`, the first only, and the agent goes on.
+--- Calls `on` on `s` with `event` if set. Records the first error `on` raises in `on_failed` and continues.
 local function tell(s: Agent.Session, event: Agent.Event)
   local on = s.on
   if on == nil then return end
@@ -656,8 +598,8 @@ local function tell(s: Agent.Session, event: Agent.Event)
   if not ran and s.on_failed == nil then s.on_failed = told(err) end
 end
 
---- What `layers` hold stacked ([`Sandbox.intersect`]): false for no sandbox where `layers` is nil; nil and why
---- for no layer, or layers that do not join, the sandbox's failure kept.
+--- Intersects `layers` with [`Sandbox.intersect`]. Returns false when `layers` is nil (no sandbox). Returns nil and a
+--- failure when `layers` is empty or the layers cannot intersect, keeping the sandbox failure.
 local function joined(layers?: {Sandbox.Policy}): (Sandbox.Policy | false) | (nil, Failure)
   if layers == nil then return false end
   if #layers == 0 then return nil, Failure.new("the sandbox has no layer: give nil for none") end
@@ -667,8 +609,8 @@ local function joined(layers?: {Sandbox.Policy}): (Sandbox.Policy | false) | (ni
   return policy
 end
 
---- [`joined`] of `s.sandbox`, kept while its layers are the same: the worker runs on under the policy it was
---- started with, and starts again under another.
+--- Caches [`joined`] for `s.sandbox` while its layers stay the same. The worker keeps running under its current
+--- policy and restarts if the policy changes.
 local record Joined
   from: {Sandbox.Policy}
   policy?: Sandbox.Policy
@@ -703,7 +645,7 @@ local function held_policy(s: Agent.Session): (Sandbox.Policy | false) | (nil, F
   return policy
 end
 
---- Reads the repository of `s` for its forge, held as its tools are ([`Tools.reads`]).
+--- Returns a forge reader for `s`'s repository under the same sandbox policy as its tools ([`Tools.reads`]).
 function Agent.reads(s: Agent.Session, timeout_ns: integer): AgentGithub.Reads
   local held, why = held_policy(s)
   if held == nil then
@@ -712,8 +654,9 @@ function Agent.reads(s: Agent.Session, timeout_ns: integer): AgentGithub.Reads
   return Tools.reads(s.worker, s.cwd, if held ~= false then held else nil end, timeout_ns)
 end
 
---- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
---- ([`Tools.for_code`]) and says; none for a host call of the agent (history, git, github, mcp). Nil and why where they fail.
+--- Returns the paths touched when code calls `name` with `input`. Uses the tool's paths function if code may call it
+--- ([`Tools.for_code`]), or an empty list for agent host calls (history, git, github, mcp). Returns nil and a failure
+--- if the paths function raises.
 local function code_paths(s: Agent.Session, name: string, input: Tools.Object): ({Tools.Touch}) | (nil, Failure)
   local t = Tools.find(s.tools, name)
   local paths = if t ~= nil and Tools.for_code(t) then t.paths else nil end
@@ -723,7 +666,7 @@ local function code_paths(s: Agent.Session, name: string, input: Tools.Object): 
   return found
 end
 
---- What `before` of `s` says of `call`: nil to run it, or why not.
+--- Returns nil if `before` on `s` allows `call`, or the reason to block it.
 local function blocked(s: Agent.Session, call: Agent.Call): string?
   local before = s.before
   if before == nil then return nil end
@@ -733,7 +676,7 @@ local function blocked(s: Agent.Session, call: Agent.Call): string?
   return told(reason)
 end
 
---- `result` of `call`, as `after` of `s` makes it.
+--- Runs `after` on `s` with `call` and `result` if set, and returns the result.
 local function afterward(s: Agent.Session, call: Agent.Call, result: Tools.Result): Tools.Result
   local after = s.after
   if after == nil then return result end
@@ -741,21 +684,22 @@ local function afterward(s: Agent.Session, call: Agent.Call, result: Tools.Resul
   if not ran then
     return { text = "The agent's after hook failed: " .. told(made), is_error = true, changes = result.changes }
   end
-  -- What the snippet changed is shown whatever the hook made of what the model reads, and the answer it gave ends the
-  -- turn where the hook left the result one that ran. The images it showed stay unless the hook gave others, or `{}`.
+  -- Keep the snippet's changes regardless of how the hook rewrites the text. Keep its answer to end the turn if the
+  -- hook did not mark the result as an error. Keep its images unless the hook supplied others or `{}`.
   if made ~= nil and made.changes == nil then made.changes = result.changes end
   if made ~= nil and made.answer == nil and not made.is_error then made.answer = result.answer end
   if made ~= nil and made.images == nil then made.images = result.images end
   return made or result
 end
 
---- Whether `block` stands for all that came before it: a summary of it, or the mark of [`Agent.Session.clear`], which leaves nothing.
+--- Returns whether `block` replaces all earlier messages, either as a compaction summary or as a
+--- [`Agent.Session.clear`] mark.
 local function stands_for(block: {string: Json.Value}?): boolean
   if block == nil then return false end
   return block["type"] == "clear" or (block["type"] == "compaction" and block["content"] is string)
 end
 
---- Whether `message` begins anew from a block that stands for what came before it.
+--- Returns whether `message` starts fresh with a block that replaces earlier messages.
 local function begins_anew(message: {string: Json.Value}): boolean
   if message["role"] ~= "assistant" then return false end
   for _, item in ipairs(Json.array_of(message["content"]) or {}) do
@@ -764,14 +708,14 @@ local function begins_anew(message: {string: Json.Value}): boolean
   return false
 end
 
---- Whether `m`, a message, is the mark of [`Agent.Session.clear`].
+--- Returns whether message `m` is a [`Agent.Session.clear`] mark.
 local function cleared(m?: Json.Value): boolean
   local message = Json.object_of(m)
   local first = Json.object_of((Json.array_of(message and message["content"]) or {})[1])
   return first ~= nil and first["type"] == "clear"
 end
 
---- What of `messages`, a session's, came after its last clear ([`Agent.Session.clear`]): all of them where there was none.
+--- Returns the messages in `messages` after the last [`Agent.Session.clear`] mark, or all of them if there is none.
 function Agent.since_clear(messages: {Json.Value}): mut {Json.Value}
   local out: mut {Json.Value} = {}
   for _, m in ipairs(messages) do
@@ -780,8 +724,8 @@ function Agent.since_clear(messages: {Json.Value}): mut {Json.Value}
   return out
 end
 
---- Adds `message` to `s`, and keeps it where `s` is kept: nil and
---- why, and `s` as it was, where it cannot be kept.
+--- Appends `message` to `s` and saves it to storage if `s` has a database. Returns true, or nil and a failure without
+--- modifying `s` if saving fails.
 local function add(s: Agent.Session, message: Json.Value, served?: string): (true) | (nil, Failure)
   local db, id = s.db, s.id
   local at = Clock.now_ns()
@@ -799,8 +743,7 @@ local function add(s: Agent.Session, message: Json.Value, served?: string): (tru
   return true
 end
 
---- Keeps the state of `s`'s last turn: how often it was started again,
---- and whether it ended for good.
+--- Saves the state of `s`'s last turn: its restart count and whether it ended permanently.
 local function mark(s: Agent.Session, restarts: integer, ended: boolean): (true) | (nil, Failure)
   local db, id = s.db, s.id
   if db ~= nil and id ~= nil then
@@ -811,11 +754,9 @@ local function mark(s: Agent.Session, restarts: integer, ended: boolean): (true)
   return true
 end
 
---- The tool results for the tool calls of `s`'s last message,
---- where it is the model's and they went without results (a run ended in
---- the middle of its calls): so the API takes the conversation again.
---- A call whose output was kept gets it as its result; one that never
---- ended gets a result of interrupted, not run again.
+--- Adds tool results for unanswered tool calls in `s`'s last message when it is from the model (for example, after a
+--- run ended mid-call), so the API accepts the conversation again. A call with saved output gets that output. A call
+--- that never finished gets an interrupted result and is not run again.
 local function settle(s: Agent.Session): (true) | (nil, Failure)
   local last, _ = Json.to_object(s.messages[#s.messages])
   if last == nil or last["role"] ~= "assistant" then return true end
@@ -843,7 +784,7 @@ local function settle(s: Agent.Session): (true) | (nil, Failure)
   return add(s, { role = "user", content = Json.array(results) })
 end
 
---- The content of a tool's result: its text, and after it the images it showed.
+--- Builds tool result content from `text` followed by any `images`.
 local function with_images(text: string, images?: {Attachment.Item}): Json.Value
   if images == nil or #images == 0 then return text end
   local blocks: mut {Json.Value} = { { type = "text", text = text } }
@@ -853,8 +794,8 @@ local function with_images(text: string, images?: {Attachment.Item}): Json.Value
   return Json.array(blocks)
 end
 
---- Keeps `result` of the call `call` of `tool` with `input` where `s`
---- is kept: the result as the model reads it, or nil and why.
+--- Saves `result` for `call` of `tool` with `input` in `s`'s database. Returns the result text as the model reads it,
+--- or nil and a failure.
 local function record(s: Agent.Session, call: string, tool: string, input: Tools.Object,
                       result: Tools.Result): (string) | (nil, Failure)
   local db, id = s.db, s.id
@@ -866,8 +807,8 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   if result.raw == nil then return result.text end
   local run = Tools.find(s.tools, "run")
   if run == nil or not Tools.for_model(run) then return result.text end
-  -- The way to the whole comes first: a model that reads only the top fetches it again where it was served once.
-  -- Printed whole, it is cut again, so the note says to work on it in the snippet.
+  -- Put the pointer to the full output first, so a model that reads only the top does not fetch it again. Printing it
+  -- whole truncates it again, so the note tells the model to inspect it in the snippet.
   local shown = "[The whole output is kept as output " .. tostring(output) .. ": in run, Host.output(" ..
     tostring(output) .. ") returns its whole text; find or count in it there and print only what you need, since printed whole " ..
     "it is cut again.]\n" .. result.text
@@ -876,20 +817,19 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   return shown
 end
 
---- About how many tokens `bytes` of text are to a model: more than most count, so what is new to a request is not
---- taken for less than it is.
+--- Returns an estimate of how many tokens `bytes` of text take. It overestimates so new request content is not
+--- underestimated.
 local function tokens_of(bytes: integer): integer
   return (bytes + 2) // 3
 end
 
---- About how many tokens an image is to a model, whatever its bytes.
+--- Estimated tokens for an image, regardless of its byte size.
 local IMAGE_TOKENS <const> = 1600
---- How many bytes of base64 of a sound are about a token, by its format, at 32 tokens a second: speech of 32 kbit/s
---- as MP3 (M4A and Ogg count as it does), and WAV and FLAC of 16 kHz, one channel (a higher rate counts for more than
---- it is).
+--- Approximate base64 bytes per token for audio by format, at 32 tokens a second. Assumes 32 kbit/s speech for MP3
+--- (M4A and Ogg use the same rate) and 16 kHz, one-channel audio for WAV and FLAC (higher rates overcount).
 local SOUND_BYTES <const>: {string: integer} = { mp3 = 167, flac = 667, wav = 1333 }
 
---- About how many tokens a message's content is to a model (its thinking left out).
+--- Returns an estimate of the tokens in a message's `content`, excluding thinking blocks.
 local function tokens_in(content?: Json.Value): integer
   if content is string then return tokens_of(#content) end
   local total = 0
@@ -919,13 +859,13 @@ local function tokens_in(content?: Json.Value): integer
   return total
 end
 
---- About how many tokens each request of `s` reads whatever was said: the system prompt and the tools.
+--- Returns an estimate of the fixed tokens every request of `s` reads: the system prompt and tool definitions.
 local function standing(s: Agent.Session): integer
   local tools, _ = Json.encode(Tools.definitions(s.tools, s.commands))
   return tokens_of(#s.system + #s.where + #(tools or ""))
 end
 
---- `message` less the compaction block or the mark of a clear that heads it: nil where it holds nothing else.
+--- Returns `message` without its leading compaction or clear block, or nil if nothing else remains.
 local function without_summary(message: {string: Json.Value}): Json.Value?
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(message) do
@@ -943,17 +883,17 @@ local function without_summary(message: {string: Json.Value}): Json.Value?
   return out
 end
 
---- `message` less the summary that heads it, where one does: nil where it holds nothing else.
+--- Returns `message` without any leading summary block, or nil if nothing else remains.
 local function less_summary(message?: Json.Value): Json.Value?
   local object = Json.object_of(message)
   if object ~= nil and begins_anew(object) then return without_summary(object) end
   return message
 end
 
---- The first `upto` messages of `s` as a request sends them: the last summary, as a message of its own, then what it does
---- not cover. That is as many messages before the one that holds it as that says in `carried` (none, where the server of
---- an older cosmic put it at the head of a reply), what else that one holds, and what came since. An older summary among
---- them is left out: the last covers it. After [`Agent.Session.clear`] it is what came since, alone.
+--- Returns the first `upto` messages of `s` as a request sends them: the last summary as its own message, then what
+--- it does not cover. That includes the `carried` messages before the summary's message (none if an older cosmic
+--- server put it at the start of a reply), the rest of that message, and later messages. Older summaries are omitted
+--- because the last covers them. After [`Agent.Session.clear`], returns only the messages since the clear.
 local function sent_of(s: Agent.Session, upto: integer): {Json.Value}
   local at = s.compacted_at or 0
   local message = Json.object_of(s.messages[at]) or {}
@@ -976,7 +916,7 @@ local function sent_of(s: Agent.Session, upto: integer): {Json.Value}
   return out
 end
 
---- About how many tokens the messages of `s` from `from` to `upto` are, less the summaries that head them.
+--- Returns an estimate of the tokens in messages `from` to `upto` of `s`, excluding leading summaries.
 local function tokens_between(s: Agent.Session, from: integer, upto: integer): integer
   local total = 0
   for i = from, upto do
@@ -986,8 +926,9 @@ local function tokens_between(s: Agent.Session, from: integer, upto: integer): i
   return total
 end
 
---- About how many tokens the next request of `s` reads: what the last one read and wrote, and the messages since; all
---- of it by its size where none came back (a session gone on with, or summed up since).
+--- Returns an estimate of the tokens the next request of `s` reads. Uses the last request's count plus estimates for
+--- later messages, or estimates the whole request from size when no count is available (a resumed or compacted
+--- session).
 local function to_read(s: Agent.Session): integer
   local read, read_to = s.read, s.read_to
   local total, from = 0, 1
@@ -1008,18 +949,19 @@ local function to_read(s: Agent.Session): integer
   return total
 end
 
---- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
---- whether the request fits.
+--- Minimum token budget for a reply. When the estimate leaves less room than this, let the provider decide whether
+--- the request fits.
 local LEAST_TOKENS <const> = 4000
---- The most a summary may be in a context of which this is an eighth or more, and what it covers at the least.
+--- Maximum token budget for a summary when this is at least one-eighth of the context, and the minimum span a summary
+--- must cover.
 local SMALL_SUMMARY <const> = 8000
---- The least a summary may be.
+--- Minimum token budget for a summary.
 local LEAST_SUMMARY <const> = 1000
 
---- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
---- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
---- is refused. A summary is no more than an eighth either, past [`SMALL_SUMMARY`]: of a small context, the room is worth
---- more to the conversation.
+--- Returns the token budget for a reply of `s`, capped at `most`, given a request that reads `reads` tokens. Limits
+--- the budget to one-quarter of the model's context or the remaining room, because requests whose input plus
+--- `max_tokens` exceed the context are refused. Caps summaries at one-eighth of the context above [`SMALL_SUMMARY`],
+--- leaving more room for the conversation in small contexts.
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
@@ -1029,7 +971,8 @@ local function reply_tokens(s: Agent.Session, most: integer, reads: integer): in
   return math.min(most, share, math.max(context - reads, least))
 end
 
---- The last message of `s` that is not a summary alone: the user's, the model's, or the mark of a clear.
+--- Returns the index of the last message in `s` that is not a summary alone (a user message, a model message, or a
+--- clear mark).
 local function last_said(s: Agent.Session): integer
   local last = #s.messages
   while last > 0 and less_summary(s.messages[last]) == nil and not cleared(s.messages[last]) do
@@ -1038,8 +981,8 @@ local function last_said(s: Agent.Session): integer
   return last
 end
 
---- Where the newest step of `s` begins, which a summary leaves out so the model still reads it as it is: the user's
---- last message, or, where that holds tool results, the model's before it, which called for them.
+--- Returns the index where the newest step of `s` begins, which a summary leaves out so the model still sees it
+--- verbatim. This is the last user message, or the preceding model message if that message holds tool results.
 local function newest_of(s: Agent.Session): integer
   local last = last_said(s)
   local message = Json.object_of(s.messages[last])
@@ -1050,10 +993,10 @@ local function newest_of(s: Agent.Session): integer
   return last
 end
 
---- About how many tokens the ask for a summary is.
+--- Estimated tokens for the summary prompt.
 local ASK_TOKENS <const> = 300
 
---- The first message of `s` that no summary covers yet, which a new summary covers first.
+--- Returns the index of the first message in `s` not yet covered by a summary.
 local function unsummed_from(s: Agent.Session): integer
   local at = s.compacted_at
   if at == nil then return 1 end
@@ -1061,16 +1004,16 @@ local function unsummed_from(s: Agent.Session): integer
   return at - (Json.integer_of(message and message["carried"]) or 0)
 end
 
---- About how many tokens the messages of `s` that no summary covers are, by where a summary would stop.
+--- Estimated token counts for the unsummarized messages of `s`, indexed by where a summary would stop.
 local record Sizes
-  --- What each request reads before them: the system prompt, the tools, and the summary of what came before.
+  --- Estimated tokens read before the unsummarized messages: the system prompt, tools, and latest summary.
   head: integer
-  --- How many tokens they are from the first to each, by its place in the conversation; 0 before the
-  --- first ([`unsummed_from`]).
+  --- Cumulative token estimates from the first unsummarized message to each message index, or 0 before
+  --- [`unsummed_from`].
   sums: mut {integer: integer}
 end
 
---- The sizes of `s`, each message read once.
+--- Returns the token sizes of `s`, scanning each message once.
 local function sizes_of(s: Agent.Session): Sizes
   local from, at = unsummed_from(s), s.compacted_at
   local head = standing(s)
@@ -1092,22 +1035,22 @@ local function sizes_of(s: Agent.Session): Sizes
   return { head = head, sums = sums }
 end
 
---- About how many tokens a request reads for a summary of `s`, of these `sizes`, that leaves out the messages from
---- `cut` on, but for the ask.
+--- Returns an estimate of the tokens a summary request for `s` reads using `sizes`, excluding messages from `cut`
+--- onward and excluding the summary prompt.
 local function covered(s: Agent.Session, sizes: Sizes, cut: integer): integer
   local read, read_to, sums = s.read, s.read_to, sizes.sums
   local before = sizes.head + (sums[cut - 1] or 0)
   if read == nil or read_to == nil then return before end
   local counted = sums[read_to] or 0
   if cut > read_to then return read + (sums[cut - 1] or 0) - counted end
-  -- The provider counted these messages, and the sizes here are mostly too high: what is covered is no less than its
-  -- share of that count, nor than what the rest leaves of it.
+  -- The provider counted these messages and our estimates usually run high, so use the larger of the remainder after
+  -- subtracting the kept estimate or the proportional share of the provider's count.
   local kept = counted - (sums[cut - 1] or 0)
   return math.max(read - kept, (read * before) // math.max(before + kept, 1))
 end
 
---- Whether a step of `s` begins at message `at`, so a summary may leave out what is from there on: not where that parts
---- a call from its result.
+--- Returns true if a step of `s` begins at message `at`, so a summary can stop before it without splitting a tool
+--- call from its result.
 local function begins_step(s: Agent.Session, at: integer): boolean
   local message = Json.object_of(s.messages[at])
   for _, item in ipairs(Json.array_of(message and message["content"]) or {}) do
@@ -1117,17 +1060,18 @@ local function begins_step(s: Agent.Session, at: integer): boolean
   return true
 end
 
---- Where a summary of `s` stops, whose next request reads `reads` tokens: the first message it leaves out. That is the
---- newest step, or an older one where the request for a whole summary of what came before would not fit the model's
---- context, or the last summaries failed. Where no step leaves that room, the first that has a summary cover more than
---- a small one may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
+--- Returns where a summary of `s` stops (the first message left out) and an estimate of the tokens it `covers`, given
+--- a next request of `reads` tokens. Picks the newest step, or an earlier step if a full summary does not fit the
+--- model's context or recent summaries failed. If no step fits, picks the first step that covers more than a small
+--- summary. Returns nil if no valid cut exists.
 local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: integer}?
   local from, newest, context = unsummed_from(s), newest_of(s), s.context
   if newest <= from then return nil end
   local summary = reply_tokens(s, SUMMARY_TOKENS, 0)
   local sizes, alone = sizes_of(s), standing(s)
   local most = math.max((context or math.maxinteger) - summary - ASK_TOKENS - alone, 0)
-  -- What it covers at the least: more than the last summary, which is no gain alone, and more than a small one may be.
+  -- Minimum tokens to cover: more than the previous summary (which alone saves nothing) and more than a small
+  -- summary.
   local floor = math.max(math.min(summary, SMALL_SUMMARY), sizes.head - alone + LEAST_SUMMARY)
   local failures = s.summary_failures
   if failures > 0 then
@@ -1145,14 +1089,14 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   return least
 end
 
---- The key that names `s`, kept somewhere, to a provider: a hash of its directory and id, which says neither, and
---- differs between the sessions of two directories (and so mostly of two machines) that have the same id.
+--- Returns an opaque provider key for `s` by hashing its directory and id. This reveals neither value and separates
+--- sessions with the same id in different directories.
 local function session_key(s: Agent.Session): string
   return Hash.hex_sha256("cosmic agent session\0" .. s.cwd .. "\0" .. tostring(s.id or 0)):sub(1, 32)
 end
 
---- What the next request of `s` is made from: its conversation up to `upto` messages (all where nil), and `stream`;
---- where `cut` is given, what a request for a summary of the messages before that one is made from.
+--- Builds the provider input for the next request of `s`, using up to `upto` messages (all if nil). When `cut` is
+--- given, builds a summary request for the messages before `cut`. Sets `stream` when `upto` is nil.
 local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provider.Input
   local last = #s.messages
   local sent = sent_of(s, upto or (if cut ~= nil then cut - 1 else last end))
@@ -1160,7 +1104,7 @@ local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provid
   if upto ~= nil then
     most = 0
   elseif s.context ~= nil then
-    -- Read only where the model's context is known: each message counted is read whole.
+    -- Compute token counts only when the model's context is known, because counting scans every message.
     most = if cut ~= nil then reply_tokens(s, SUMMARY_TOKENS, covered(s, sizes_of(s), cut) + ASK_TOKENS)
       else reply_tokens(s, MAX_TOKENS, to_read(s)) end
   elseif cut ~= nil then
@@ -1180,12 +1124,12 @@ local function headers(s: Agent.Session): ({string: string}) | (nil, Failure)
   return s.provider.headers(signed, s.drops_thinking)
 end
 
---- What `usage` costs on `model`, in USD: nil for a model with no price.
+--- Returns the cost of `usage` on `model` in USD, or nil if `model` has no listed price.
 function Agent.cost(model: string, usage: {string: Json.Value}): number?
-  -- OpenAI says which release of the model replied (gpt-6.2-sol-2026-11-17), which costs the same.
+  -- OpenAI includes the release date in the model name (such as gpt-6.2-sol-2026-11-17), which has the same price.
   local listed = PRICES[model] or PRICES[(model:gsub("%-%d%d%d%d%-%d%d%-%d%d$", ""))]
   if listed == nil then return nil end
-  -- As floats, which no count is too large for.
+  -- Convert to floats so large token counts do not overflow.
   local function n(v?: Json.Value): number return if v is number then v + 0.0 else 0.0 end end
   local input, output, read = n(usage["input_tokens"]), n(usage["output_tokens"]), n(usage["cache_read_input_tokens"])
   local five, hour = n(usage["cache_creation_input_tokens"]), 0.0
@@ -1198,12 +1142,10 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
 
---- What a reply's `usage` costs, in USD, where `model` sent it:
---- after a fallback, each attempt of `usage.iterations` at its own
---- model's price, the declined ones too (an upper bound: some declines
---- before any output are not billed). An attempt's prompt is taken as a
---- request's own, where a long prompt costs more ([`Agent.Price`]'s
---- `long`). Nil where an attempt's model has no price.
+--- Returns the cost of a reply's `usage` in USD for `model`. After a fallback, prices each attempt in
+--- `usage.iterations` at its own model's rate, including declined attempts (an upper bound, since some declines
+--- before output are not billed). Evaluates each attempt's prompt length separately for long-prompt pricing
+--- ([`Agent.Price`]'s `long`). Returns nil if any attempt's model has no listed price.
 function Agent.billed(model: string, usage: {string: Json.Value}): number?
   local attempts, _ = Json.to_array(usage["iterations"])
   if attempts == nil or #attempts == 0 then return Agent.cost(model, usage) end
@@ -1212,8 +1154,8 @@ function Agent.billed(model: string, usage: {string: Json.Value}): number?
     local attempt, _ = Json.to_object(a)
     if attempt == nil then return nil end
     local named = attempt["model"]
-    -- The attempt that replied is the top-level usage, whose split of
-    -- cache writes (5m, 1h) an attempt may not carry.
+    -- The replying attempt corresponds to the top-level usage, which may hold the 5m/1h cache-write split that the
+    -- attempt entry omits.
     local priced: mut {string: Json.Value} = {}
     for k, v in pairs(attempt) do
       priced[k] = v
@@ -1229,12 +1171,12 @@ function Agent.billed(model: string, usage: {string: Json.Value}): number?
   return total
 end
 
---- The headers that hold a credential, by name; and any named as a
---- key, a token or a secret is held one too.
+--- Header names that hold credentials. Any header ending in key or token, or containing secret, is also treated as a
+--- credential.
 local CREDENTIALS <const>: {string: boolean} = { authorization = true, ["proxy-authorization"] = true,
   ["x-api-key"] = true, cookie = true, ["set-cookie"] = true }
 
---- Headers, as JSON, less any that may hold a credential.
+--- Returns headers `h` encoded as JSON, omitting any that may hold a credential.
 local function kept_headers(h: {string: string}): string
   local out: mut {string: Json.Value} = {}
   for k, v in pairs(h) do
@@ -1254,8 +1196,8 @@ local function open(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, 
   return { status = res.status, headers = res.headers, body = res }
 end
 
---- The body of what `s`'s API says at `path` under its root, signed as a request is; nil where it says none, and
---- whether it answered at all: a request that failed may be answered later.
+--- Sends a signed GET request to `path` under `s`'s API root. Returns the response body (or nil if none) and whether
+--- the API responded, so a failed request can be retried later.
 local function get(s: Agent.Session, path: string): string?, boolean
   local signed, _ = headers(s)
   if signed == nil then return nil, false end
@@ -1269,13 +1211,13 @@ local function get(s: Agent.Session, path: string): string?, boolean
   return nil, got.status == 404
 end
 
---- The provider and model of `s`, as [`Agent.Session.context_of`] names them.
+--- Returns the provider and model of `s` in the format stored in [`Agent.Session.context_of`].
 local function model_of(s: Agent.Session): string
   return s.provider.name .. " " .. s.model
 end
 
---- Has `s` know how many tokens its model takes, asked once for each model it is given, and again the next turn where
---- the API did not answer: a turn goes on without.
+--- Fetches the context limit for `s`'s model once per model. If the API does not respond, the turn continues without
+--- it and retries on the next turn.
 local function learn_context(s: Agent.Session)
   local of = model_of(s)
   if s.context_of == of then return end
@@ -1292,17 +1234,17 @@ local function learn_context(s: Agent.Session)
   if answered then s.context_of = of end
 end
 
---- A count of tokens a reply gives, held to 0 to 2^53, so that the counts of a turn add up to an integer.
+--- Returns a reply's token count clamped to 0 to 2^53, so the counts of a turn add up to an integer.
 local function token_count(v?: Json.Value): integer
   return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
 end
 
---- Fills in `r` with what `reply` says it used, and what that cost.
+--- Populates `r` with the token usage and cost reported in `reply`.
 function Agent.counted(r: Sessions.Request, reply: {string: Json.Value})
   local whole = Json.object_of(reply["usage"])
   if whole == nil then return end
   local usage = whole
-  -- The Messages API counts what a summary used only here, and the reply it did not write as nothing.
+  -- The Messages API reports summary usage only in the last iteration; the top-level reply counts are zero.
   if r.summary == true then
     local calls = Json.array_of(whole["iterations"]) or {}
     usage = Json.object_of(calls[#calls]) or whole
@@ -1322,15 +1264,14 @@ function Agent.counted(r: Sessions.Request, reply: {string: Json.Value})
   r.cost = if reported is number then reported else Agent.billed(r.served or r.model, whole) end
 end
 
---- A request of `s`'s, as it is to be kept: what `call` fills in.
+--- Returns a new request record for `s` with default fields for `call` to fill in.
 local function request_of(s: Agent.Session): Sessions.Request
   return { started = Clock.now_ns() // Clock.ms(1), ms = 0, model = s.model, effort = s.effort,
     max_tokens = MAX_TOKENS, betas = s.provider.betas, system = s.system, place = s.where, status = 0, headers = "{}", shape = "{}",
     build = s.build }
 end
 
---- Keeps that the API refused `r`, by `said`, so that it can go again without what was refused: that one is then a request
---- of its own.
+--- Records that the API refused `r` with response `said`, and resets `r` so the retry is logged as its own request.
 local function refused_as_sent(s: Agent.Session, r: Sessions.Request, said: string, started: integer)
   local now, db, id = Clock.now_ns(), s.db, s.id
   if db ~= nil and id ~= nil then
@@ -1341,16 +1282,14 @@ local function refused_as_sent(s: Agent.Session, r: Sessions.Request, said: stri
   r.started, r.status, r.headers, r.request_id, r.request_headers = now // Clock.ms(1), 0, "{}", nil, nil
 end
 
---- Sends `s`'s conversation once, as `r`, which it fills in with what
---- came back: the reply, or nil and why. With `warming`, the first
---- `warming` messages alone, asking for no reply, unstreamed: a warm
---- request, whose reply the next request does not name. With `cut`, a
---- request for a summary of the messages before that one. The words of a
---- reply are added to `words` as they come.
+--- Sends one request for `s`, populates `r` with the result, and returns the reply or nil and a failure. With
+--- `warming`, sends only the first `warming` messages unstreamed with no reply to warm the cache; the next request
+--- does not reference its reply. With `cut`, requests a summary of the messages before `cut`. Appends streamed reply
+--- text to `words` as it arrives.
 local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer, words?: mut {string}):
     ({string: Json.Value}) | (nil, Failure)
   local started = Clock.now_ns()
-  -- Kept warm only from a request that came back whole and asked for a reply.
+  -- Mark the cache warm only after a full request that asked for a reply succeeds.
   s.sent_ns = nil
   local function failed(why: Failure): (nil, Failure)
     r.error, r.ms = tostring(why), (Clock.now_ns() - started) // Clock.ms(1)
@@ -1360,10 +1299,10 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   if s.last_reply == nil and db ~= nil and id ~= nil then
     s.last_reply = Sessions.last_reply(db, id)
   end
-  -- A warming request asks for no tokens, which the API takes only unstreamed: it reads the prefix (from the cache)
-  -- and replies with no output.
+  -- A warming request asks for zero tokens, which the API accepts only unstreamed. It reads the cached prefix and
+  -- returns no output.
   local provider = s.provider
-  -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
+  -- Fail early if a resumed session contains audio that the current provider does not accept.
   if not provider.takes_audio and s.holds_audio then
     return failed(Failure.new("this session holds audio, which the " .. provider.name .. " provider does not take: " ..
         "go on with a model of --provider gemini or openrouter, or start a fresh session with cosmic agent ask"))
@@ -1373,9 +1312,9 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   r.max_tokens = Json.integer_of(body["max_tokens"]) or Json.integer_of(body["max_output_tokens"]) or input.max_tokens
   local text, why = Json.encode(body)
   if text == nil then return failed(why) end
-  -- The body less what is kept elsewhere: the messages, the system
-  -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
-  -- of one shape share its row. OpenAI and Google have other names for some of them.
+  -- Strip fields stored elsewhere (messages, system prompt, diagnostics referencing the prior reply, and the session
+  -- routing key) so sessions with the same request shape share one row. OpenAI and Google use different names for
+  -- some of these fields.
   local rest: mut {string: Json.Value} = {}
   for k, v in pairs(body) do
     if k ~= "messages" and k ~= "system" and k ~= "diagnostics" and k ~= "session_id" and k ~= "input" and
@@ -1392,8 +1331,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   r.betas = signed["anthropic-beta"] or provider.betas
   r.request_headers = kept_headers(signed)
   local got, send_why = send(url, { method = "POST", headers = signed, body = text,
-    -- A stream may run long; one that stalls (no byte in two minutes,
-    -- pings included) is ended.
+    -- Allow long-running streams, but abort if no byte (including pings) arrives for two minutes.
     timeout_ns = Http.FOREVER, low_speed_bytes = 1, low_speed_ns = Clock.minutes(2),
     connect_timeout_ns = Clock.seconds(30),
     retry = { attempts = 4, statuses = { 429, 500, 502, 503, 504, 529 } } })
@@ -1404,8 +1342,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     local read, read_why = Stream.read_all(reader)
     local _, _ = reader:close()
     local said = read or ("the body could not be read: " .. tostring(read_why))
-    -- An id the API will not diagnose against (another model's, or one
-    -- gone) is no reason to fail: the request goes again naming none.
+    -- If the API rejects the previous reply id (from another model or expired), retry without it.
     local named = s.last_reply
     if provider.diagnoses and got.status == 400 and named ~= nil and named ~= "" and
         (said:find("previous_message_id", 1, true) ~= nil or said:find("diagnostics", 1, true) ~= nil) then
@@ -1413,8 +1350,9 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
       refused_as_sent(s, r, said, started)
       return exchange(s, r, warming, cut, words)
     end
-    -- Thinking holds for the instructions and tools it came under. A session gone on with may have others: an AGENTS.md
-    -- changed since, other options, another cosmic, or a key that cannot read it. It goes on without that thinking.
+    -- Thinking blocks are tied to the instructions, tools, and key that produced them. A resumed session may differ
+    -- (a changed AGENTS.md, different options, another cosmic build, or another key), so retry without prior
+    -- thinking.
     local refusal = provider.refuses_thinking
     if refusal ~= nil and got.status == 400 and not s.drops_thinking and said:find(refusal, 1, true) ~= nil then
       s.drops_thinking = true
@@ -1439,7 +1377,7 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     s.sent_ns = started
     return reply
   end
-  -- What came, kept as it came where it cannot be put back together.
+  -- Raw chunks from the stream, kept in case a reply cannot be assembled.
   local raw: mut {string} = {}
   local function read(): (string | false) | (nil, Failure)
     local chunk, read_why = reader:read()
@@ -1447,18 +1385,18 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
     if chunk ~= false then raw[#raw + 1] = chunk end
     return chunk
   end
-  -- Which of the reply's texts the last words were of.
+  -- The text block index of the last words.
   local text_index: integer? = nil
   local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local said = piece.text
-    -- A summary is no reply: its words are not shown.
+    -- A summary is not a reply, so its words are not shown.
     if said ~= nil and said ~= "" and cut == nil then
       if words ~= nil then
         if #words > 0 and piece.index ~= text_index then words[#words + 1] = "\n\n" end
         words[#words + 1], text_index = said, piece.index
       end
-      -- Shielded, so that a stop cuts no event short as it is written.
+      -- Shielded so a stop does not cut an event short while it is being written.
       local function show() tell(s, { kind = "delta", text = said, index = piece.index }) end
       if Poll.in_task() then Poll.shielded(show) else show() end
     end
@@ -1487,9 +1425,10 @@ local function exchange(s: Agent.Session, r: Sessions.Request, warming?: integer
   return reply
 end
 
---- [`exchange`], ended where it is once the user stops the turn: nil and [`STOPPED`] then, with `s.stopped` set. The
---- API may send nothing for a long time (a tool call's input comes whole), so the request goes in a task, and this one
---- asks meanwhile. What either raises is raised here, once the task has ended.
+--- Runs [`exchange`] and stops it if the user stops the turn, returning nil and [`STOPPED`] with `s.stopped` set.
+--- Because the API may send nothing for a long time (a tool call's input arrives whole), the request runs in a
+--- spawned task while this task checks for a stop. If either task raises an error, this function raises it after the
+--- spawned task ends.
 local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer, words?: mut {string}):
     ({string: Json.Value}) | (nil, Failure)
   local asked = s.stopping
@@ -1523,7 +1462,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
         if not answered then
           raised = raised or tostring(halted)
         else
-          -- A warm request is no part of a turn.
+          -- A warm request is not part of a turn.
           s.stopped = s.stopped or warming == nil
           if reply == nil then why, r.error = Failure.new(STOPPED), STOPPED end
         end
@@ -1536,7 +1475,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   return got
 end
 
---- Keeps request `r` where `s` is kept, then tells `s.on` of it.
+--- Records request `r` in `s`'s database if set, then notifies `s.on`.
 local function keep_request(s: Agent.Session, r: Sessions.Request): (true) | (nil, Failure)
   local db, id = s.db, s.id
   if db ~= nil and id ~= nil then
@@ -1547,12 +1486,11 @@ local function keep_request(s: Agent.Session, r: Sessions.Request): (true) | (ni
   return true
 end
 
---- Sends `s`'s conversation as its last request sent it, asking for no
---- reply, and keeps that request: true, or nil and why.
+--- Sends `s`'s conversation as the last request sent it, asks for no reply, and records that request. Returns true,
+--- or nil and a failure.
 local function warm(s: Agent.Session): (true) | (nil, Failure)
   if s.sent_ns == nil then return true end
-  -- The last request ended at the user's last word: the API takes no
-  -- conversation that ends in the model's.
+  -- The last request ended at the last user message. The API rejects a conversation that ends with a model message.
   local last = #s.messages
   while last > 0 do
     local m, _ = Json.to_object(s.messages[last])
@@ -1568,15 +1506,15 @@ local function warm(s: Agent.Session): (true) | (nil, Failure)
   return true
 end
 
---- Whether the user stopped the turn, by `s.stopping`: once it said so, it is not asked again.
+--- Returns whether the user stopped the turn according to `s.stopping`. Once `s.stopping` returns true, it is not
+--- called again.
 local function stopped(s: Agent.Session): boolean
   local asked = s.stopping
   if not s.stopped and asked ~= nil then s.stopped = asked() end
   return s.stopped
 end
 
---- What the user sent meanwhile, by `s.steering`, less blank lines: none
---- where nothing asks.
+--- Returns the non-blank messages sent by the user via `s.steering`, or an empty list if `s.steering` is nil.
 local function steering(s: Agent.Session): {string}
   local asked = s.steering
   if asked == nil then return {} end
@@ -1587,25 +1525,25 @@ local function steering(s: Agent.Session): {string}
   return out
 end
 
---- Ends the turn for good, so it is not resumed.
+--- Marks the turn finished so it is not resumed.
 local function finish(s: Agent.Session): true
   local _, _ = mark(s, s.restarts, true)
   return true
 end
 
---- Ends the turn for good, so it is not resumed, for what `why` says.
+--- Marks the turn finished so it is not resumed, and returns nil and a failure with `why`.
 local function fail(s: Agent.Session, why: string): (nil, Failure)
   local _, _ = mark(s, s.restarts, true)
   return nil, Failure.new(why)
 end
 
---- Ends the turn as the user stopped it.
+--- Marks the turn stopped by the user and ends it.
 local function stop(s: Agent.Session): (nil, Failure)
   s.stopped = true
   return fail(s, STOPPED)
 end
 
---- What a turn spent so far, against [`Agent.Budget`].
+--- Totals spent by a turn so far, tracked against [`Agent.Budget`].
 local record Spent
   mut tokens: integer
   mut cost: number
@@ -1616,15 +1554,14 @@ end
 --- Adds request `r` to `spent`.
 local function spend(spent: Spent, r: Sessions.Request)
   spent.turns = spent.turns + 1
-  -- What is new to each request: a cache read counts the whole prefix
-  -- again each time, which the cost weighs at its price.
+  -- Count only tokens new to each request. Cache reads repeat the whole prefix each time and are accounted for in
+  -- `cost`.
   spent.tokens = spent.tokens + (r.input_tokens or 0) + (r.output_tokens or 0) + (r.cache_write_5m or 0) +
     (r.cache_write_1h or 0)
   spent.cost = spent.cost + (r.cost or 0)
 end
 
---- Why `s`'s turn may go no further, having spent `spent`: nil where
---- each limit of its budget is still ahead.
+--- Returns why `s`'s turn cannot continue after spending `spent`, or nil if all budget limits still have room.
 local function spent_why(s: Agent.Session, spent: Spent): string?
   local b = s.budget
   if b == nil then return nil end
@@ -1648,12 +1585,13 @@ local function spent_why(s: Agent.Session, spent: Spent): string?
   return nil
 end
 
---- `usd` as the budget notes show it: cents, or tenths of a cent below a dime.
+--- Formats `usd` for budget notes: cents, or tenths of a cent below a dime.
 local function dollars(usd: number): string
   return string.format(if usd ~= 0 and usd < 0.1 then "$%.4f" else "$%.2f" end, usd)
 end
 
---- The limits of budget `b`, each with what `spent` used of it where given: "2 of 6 requests, $0.04 of $0.25".
+--- Formats the limits of budget `b`, including usage from `spent` when given (for example, "2 of 6 requests, $0.04 of
+--- $0.25").
 local function budget_text(b: Agent.Budget, spent?: Spent): string
   local parts: mut {string} = {}
   local function put(used: string?, most: string)
@@ -1676,19 +1614,19 @@ local function budget_text(b: Agent.Budget, spent?: Spent): string
   return table.concat(parts, ", ")
 end
 
---- What begins and ends the two texts on a turn's budget, by which they are told from the user's words.
+--- Prefixes and suffixes for the two budget notes, used to distinguish them from user messages.
 local BUDGET <const> = "This turn's budget: "
 local BUDGET_END <const> = ". The turn ends when the first of these is spent, so plan to finish within it."
 local SPENT <const> = "Budget: spent "
 local SPENT_END <const> = ". The next reply may be the last: finish now with what you have."
 
---- What the model reads at the start of a turn with budget `b`, so it plans to finish within it.
+--- Returns the budget note shown to the model at the start of a turn with budget `b`.
 local function budget_note(b: Agent.Budget): string
   return BUDGET .. budget_text(b) .. BUDGET_END
 end
 
---- What the model reads with its tool results once `s`'s turn has spent most of a limit (the next request may be
---- the last), else nil.
+--- Returns a warning note to attach to tool results once `s`'s turn has spent most of a limit (so the next request
+--- may be the last), or nil.
 local function nearly_spent(s: Agent.Session, spent: Spent): string?
   local b = s.budget
   if b == nil then return nil end
@@ -1705,14 +1643,14 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
   return SPENT .. budget_text(b, spent) .. SPENT_END
 end
 
---- Whether `text`, a block of a message to the model, is the agent's own word on the turn's budget, not the user's.
+--- Returns whether `text` is a budget note generated by the agent rather than a user message.
 function Agent.is_budget_note(text: string): boolean
   return (text:sub(1, #BUDGET) == BUDGET and text:sub(-#BUDGET_END) == BUDGET_END) or
     (text:sub(1, #SPENT) == SPENT and text:sub(-#SPENT_END) == SPENT_END)
 end
 
---- How many times a turn may send a refused request again only because the model is now known to take less. It may send
---- one refused for the credit left as many times in a row.
+--- Maximum retries in a turn for a refused request after learning the model's context is smaller. Also caps
+--- consecutive retries for requests refused due to remaining credit.
 local SHORTER_MOST <const> = 3
 
 --- Runs the loop from where `s` is, until the model ends its turn, or
@@ -1720,13 +1658,13 @@ local SHORTER_MOST <const> = 3
 --- The most replies in a row that may hold a broken tool call before the turn ends.
 local BROKEN_MOST <const> = 3
 
---- What providers say of a request that does not fit the model's context, and not of another limit (`max_tokens`, say, or
---- the length of a name), which no summary helps.
+--- Error substrings indicating a request exceeds the model's context window, excluding other limits (such as
+--- `max_tokens` or name length) that a summary cannot fix.
 local TOO_LONG <const>: {string} = { "context length", "context_length", "context window", "context size",
   "prompt is too long", "input is too long", "input token count", "too many tokens", "prompt length",
   "input length", "context limit", "reduce the length", "tokens + `max_new_tokens` must be" }
 
---- Whether `r`, a request that failed, says that it does not fit the model's context.
+--- Returns whether failed request `r` reports that it exceeds the model's context.
 local function says_too_long(r: Sessions.Request): boolean
   local said = (r.reply or ""):lower()
   for _, words in ipairs(TOO_LONG) do
@@ -1735,23 +1673,25 @@ local function says_too_long(r: Sessions.Request): boolean
   return false
 end
 
---- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
---- is one that a summary may help.
+--- Returns whether failed request `r` of `s` was refused for exceeding context: either the error says so, or the
+--- local token estimate is high enough that a summary may help.
 local function too_long(s: Agent.Session, r: Sessions.Request): boolean
   return r.status == 400 and (says_too_long(r) or to_read(s) >= Compaction.at(s.provider.compact_at, s.context))
 end
 
---- How a refusal names the model's context, in lower case: `maximum context length is 65536 tokens`, `210000 tokens >
---- 200000 maximum`, `exceed context limit: 188240 + 21333 > 200000`. A number cut short (`128k`) is none.
+--- Lowercase patterns that extract the model's context limit from a refusal message, such as
+--- `maximum context length is 65536 tokens`, `210000 tokens > 200000 maximum`, or
+--- `exceed context limit: 188240 + 21333 > 200000`. Abbreviated numbers like `128k` are ignored.
 local NAMES_CONTEXT <const>: {string} = { "context %a+ is ([%d,]+)%f[%W]", "context %a+ of ([%d,]+)%f[%W]",
   "context %a+ %(([%d,]+)%f[%W]", "%d tokens > ([%d,]+)%f[%W]", "context limit: %d+ %+ %d+ > ([%d,]+)%f[%W]",
   "context length: ([%d,]+)%f[%W]", "maximum prompt length is ([%d,]+)%f[%W]",
   "tokens %+ `max_new_tokens` must be %S+ ([%d,]+)%f[%W]" }
---- The least a refusal lowers what is taken for the context to: a number under it is one of something else, and a guess
---- under it says that the server refuses for another reason.
+--- Minimum context size accepted from a refusal. A smaller parsed number refers to something else, and a smaller
+--- estimate means the server refused for another reason.
 local LEAST_CONTEXT <const> = 4000
 
---- How many tokens the model takes, by the words of `r`, which was refused; nil where they do not say.
+--- Returns the model's context limit in tokens parsed from refused request `r`, or nil if the message does not name
+--- one.
 local function context_named(r: Sessions.Request): integer?
   local said = (r.reply or ""):lower()
   for _, pattern in ipairs(NAMES_CONTEXT) do
@@ -1762,31 +1702,32 @@ local function context_named(r: Sessions.Request): integer?
   return nil
 end
 
---- Has `s` know that its model takes less than was known, once `r`, which read about `reads` tokens, was refused as one
---- that does not fit: what the refusal names, or, where it names nothing, `reads` and half of what `r` asked for. That is
---- a guess, made for a summary, and for a reply only where nothing was known: the count here may be too low, and then a
---- summary helps more than a context taken for smaller than it is. What a refusal names is kept while the session has
---- this model and no guess lowers it; a guess, for the turn. Whether it takes less now.
+--- Lowers `s`'s known context limit after request `r` (reading about `reads` tokens) is refused as too long. Uses the
+--- limit named in the refusal, or estimates `reads` plus half of `r`'s `max_tokens` when none is named. Estimates
+--- apply to summaries, and to replies only when no limit was known. The local count may be too low, so a summary
+--- helps more than underestimating the context. A named limit lasts while the session keeps this model, unless a
+--- later estimate lowers it. An estimate lasts for the turn. Returns whether the limit was lowered.
 local function learn_refused(s: Agent.Session, r: Sessions.Request, reads: integer): boolean
   if not says_too_long(r) then return false end
   local named = context_named(r)
   if named == nil and s.context ~= nil and r.summary ~= true then return false end
   local context = named or math.max(reads + r.max_tokens // 2, LEAST_CONTEXT)
   if context >= (s.context or math.maxinteger) then return false end
-  -- The next turn asks the API again where none is named.
+  -- When no limit is named, the next turn queries the API again.
   s.context, s.context_of = context, if named ~= nil then model_of(s) else nil end
   return true
 end
 
---- The most tokens a reply may be once the provider refused to serve a longer one on the credit left, which it counts at
---- the price of a whole reply: most replies are far shorter.
+--- Maximum output tokens requested after the provider refuses a larger reply due to remaining credit. Providers price
+--- the full requested limit even though most replies are much shorter.
 local CHEAP_TOKENS <const> = 8000
---- The least a reply is asked for on the credit left: with fewer, a turn gets nowhere.
+--- Minimum output tokens requested when scaling down for remaining credit. Fewer tokens do not let a turn make
+--- progress.
 local LEAST_CHEAP <const> = 2000
 
---- Has `s` ask for shorter replies this turn, once `r` was refused as one the credit left does not pay for: as many
---- tokens as the refusal says it does (`You requested up to 32000 tokens, but can only afford 6174`), of
---- [`CHEAP_TOKENS`]. Whether that is fewer than `r` asked for.
+--- Lowers `s`'s output token limit for this turn after `r` is refused for insufficient credit. Caps the limit at the
+--- count named in the refusal (`You requested up to 32000 tokens, but can only afford 6174`) and [`CHEAP_TOKENS`].
+--- Returns whether the new limit is lower than `r` requested.
 local function learn_afford(s: Agent.Session, r: Sessions.Request): boolean
   if r.status ~= 402 then return false end
   local named = (r.reply or ""):match("can only afford (%d+)")
@@ -1796,10 +1737,10 @@ local function learn_afford(s: Agent.Session, r: Sessions.Request): boolean
   return true
 end
 
---- Asks the model to sum up `s`'s conversation, by a request of its own ([`Provider.summary`]). The summary covers the
---- messages before `cut`, and the summary before it, and is added as a message of its own, which the next request sends
---- in their place, in another process too. The request is kept, and spent from the budget (but is no turn). Where no
---- summary came: what became of it, and why where it could not be kept.
+--- Asks the model to summarize `s`'s conversation in a separate request ([`Provider.summary`]). The summary covers
+--- the messages before `cut` and any prior summary, and is saved as a message that future requests send in their
+--- place, even across processes. The request is recorded and counted against the budget, but not as a turn. Returns
+--- the outcome, and a failure if the summary could not be saved.
 local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "refused" | "cut off" | "failed" | "unkept",
     Failure?
   local asked = request_of(s)
@@ -1810,7 +1751,7 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
     (asked.cache_write_1h or 0)
   spent.cost = spent.cost + (asked.cost or 0)
   local _, _ = keep_request(s, asked)
-  -- One not answered, or broken off, says nothing of how much it covered.
+  -- An unanswered or interrupted request says nothing about how much it covered.
   if reply == nil and asked.status ~= 400 then return "failed", nil end
   s.summary_failures = s.summary_failures + 1
   if reply == nil then
@@ -1826,13 +1767,13 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
     local block = Json.object_of(item)
     local text = block and block["text"]
     if block ~= nil and block["type"] == "text" and text is string then words[#words + 1] = text end
-    -- One the API wrote is kept as it came: it takes no other back.
+    -- Keep a compaction block written by the API as is; the API does not accept any other form back.
     if block ~= nil and block["type"] == "compaction" and block["content"] is string then
       summary = item
     end
   end
   local summed = table.concat(words, "\n")
-  -- A refusal's words sum up nothing.
+  -- A refusal does not contain a summary.
   local whole = reply["stop_reason"] ~= "max_tokens" and reply["stop_reason"] ~= "refusal"
   if summary == nil and whole and summed:match("^%s*$") == nil then
     summary = { type = "compaction", content = summed }
@@ -1842,46 +1783,47 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
     content = Json.array({ summary }) }, asked.served)
   if not added then return "unkept", why end
   s.summary_failures, s.refused = 0, false
-  -- A count from before a summary is no more what the next request reads.
+  -- The token count from before the summary does not match what the next request reads.
   s.read, s.read_to = nil, nil
   return "came", nil
 end
 
---- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
---- context, or the last was refused.
+--- Returns whether `s`'s next request (reading `reads` tokens) leaves less than `room` tokens of context for the
+--- reply, or the last request was refused.
 local function overfull(s: Agent.Session, reads: integer, room: integer): boolean
   local context = s.context
   return s.refused or (context ~= nil and reads + room > context)
 end
 
---- Whether `s`'s conversation is to be summed up before its next request: that would read past [`Compaction.at`], or was
---- refused as too long. The first message the summary leaves out ([`cut_of`]), or nil.
+--- Returns the first message index to exclude from a summary ([`cut_of`]) if `s`'s conversation should be summarized
+--- before the next request, or nil. Summarizes when the next request would exceed [`Compaction.at`] or was refused as
+--- too long.
 local function crowded(s: Agent.Session): integer?
-  -- One message is a prompt that nothing came before.
+  -- A single message has no earlier conversation to summarize.
   if #s.messages < 2 then return nil end
   local most, reads, at = Compaction.at(s.provider.compact_at, s.context, s.price_step), to_read(s), s.compacted_at
   if reads < most and not s.refused then return nil end
-  -- Right after a summary, one more only where the request would not fit.
+  -- Right after a summary, summarize again only if the request would not fit.
   if at == #s.messages and not overfull(s, reads, LEAST_TOKENS) then return nil end
   local found = cut_of(s, reads)
   if found == nil then return nil end
   local cut, before = found.at, found.covers
-  -- Where it stops at the message after the last summary, or before, a new one covers that summary and steps it left out:
-  -- of few, it would be mostly the old one again.
+  -- When `cut` is at or before the message after the last summary, a new summary covers that summary and the steps it
+  -- left out. If those steps are small, it would mostly repeat the old summary.
   local little = at ~= nil and cut <= at + 1 and tokens_between(s, unsummed_from(s), cut - 1) < most // 4
-  -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
-  -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
-  -- After summaries that failed, one covers so much less, and is worth one so much sooner.
+  -- If the summary would cover only a small share of the request (because the system prompt, tools, or newest step
+  -- dominate), it saves little and would trigger on every step. In that case, summarize only if the request would not
+  -- fit. After failed summaries, lower the threshold so smaller summaries qualify sooner.
   if before >= ((most // 2) >> math.min(s.summary_failures, 16)) and not little then return cut end
   return if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) then cut else nil end
 end
 
---- Has `s`, gone on with, know what its last request read, from where it is kept.
+--- Loads the last request's token count for a resumed session `s` from its database.
 local function learn_read(s: Agent.Session)
   local db, id = s.db, s.id
   if s.read ~= nil or db == nil or id == nil then return end
   local last = Sessions.last_read(db, id)
-  -- One from before the last summary read what is no more sent.
+  -- Ignore counts from before the last summary, because those messages are not sent.
   if last ~= nil and last.seq <= #s.messages and last.seq >= (s.compacted_at or 0) then
     s.read, s.read_to = last.tokens, last.seq
   end
@@ -1891,21 +1833,21 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
   local most_seconds = if budget ~= nil then budget.seconds else nil end
-  -- A budget of centuries, which no integer of nanoseconds holds, is none.
+  -- Treat a budget too large to fit in integer nanoseconds as unlimited.
   local deadline = if most_seconds ~= nil and most_seconds < 2 ^ 32 then spent.started + math.floor(math.max(most_seconds, 0) * 1e9) else nil end
-  -- How many replies in a row held a broken call: past a few, the model is not getting it right.
+  -- Consecutive replies with a broken tool call; past a few, the model is stuck.
   local broken_replies = 0
-  -- Whether a summary is no more asked for this turn, since one failed: each would cost about what a request does.
+  -- Stops asking for summaries this turn after one fails, because each costs about as much as a normal request.
   local summary_failed = false
-  -- Whether one was cut off this turn.
+  -- Whether a summary was cut off this turn.
   local cut_off_before = false
-  -- How many times one was sent again only to ask for fewer tokens.
+  -- Retries sent only to ask for fewer tokens.
   local shorter = 0
-  -- How many times in a row one was sent again for fewer tokens on the credit left.
+  -- Consecutive retries sent with fewer output tokens to fit remaining credit.
   local cheaper = 0
-  -- Whether the last request was sent once more, as its reply failed before any piece of it came.
+  -- Whether the last request was retried after its reply failed before any piece arrived.
   local sent_again = false
-  -- Whether the last reply's tool calls ran, and their results are kept.
+  -- Whether the last reply's tool calls ran and their results are saved.
   local calls_ran = false
   s.affordable = nil
   learn_context(s)
@@ -1920,12 +1862,12 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     local pausing = s.pausing
     if calls_ran and pausing ~= nil and pausing() then
       s.paused = true
-      -- The resume that follows is no new try of a turn that failed.
+      -- Resuming from a pause does not count as a retry of a failed turn.
       local marked, mark_why = mark(s, s.restarts - 1, false)
       if not marked then return nil, mark_why end
       return nil, Failure.new("the turn is paused")
     end
-    -- Why the budget is spent, where the summary to come spent it.
+    -- Budget failure reason if the upcoming summary spends the budget.
     local summary_over: string? = nil
     local cut = if summary_failed then nil else crowded(s) end
     while cut ~= nil do
@@ -1934,7 +1876,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       if unkept ~= nil then return nil, unkept end
       if stopped(s) then return stop(s) end
       local next_cut = crowded(s)
-      -- Where the summary spent the budget, one request still goes, unless it needs one more summary to fit.
+      -- If the summary spends the budget, allow one final request unless it needs another summary to fit.
       summary_over = spent_why(s, spent)
       if summary_over ~= nil and (outcome ~= "came" or next_cut ~= nil) then
         s.spent = true
@@ -1942,8 +1884,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           else "; the summary of the conversation failed" end))
       end
       if outcome ~= "came" then
-        -- A refused one cost nothing: one of fewer messages may fit, or one that asks for fewer tokens. One cut off is
-        -- worth one more only where nothing else can be sent.
+        -- A refused summary costs nothing, so retrying with fewer messages or fewer tokens may fit. A cut-off summary
+        -- is worth one retry only when nothing else can be sent.
         local again = outcome == "refused" or
           (outcome == "cut off" and not cut_off_before and overfull(s, to_read(s), LEAST_TOKENS))
         cut_off_before = cut_off_before or outcome == "cut off"
@@ -1964,8 +1906,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       if s.refused and summary_over == nil and not stopped(s) then
         local reads = to_read(s)
         local less = learn_refused(s, request, reads) and reply_tokens(s, MAX_TOKENS, reads) < request.max_tokens
-        -- One refused, which cost nothing, may fit with more of the conversation summed up, or where there is nothing to
-        -- sum up, with a shorter reply.
+        -- A refused request costs nothing and may fit after summarizing more of the conversation, or with a shorter
+        -- reply if there is nothing to summarize.
         local again = not summary_failed and crowded(s) ~= nil
         if not again and less and shorter < SHORTER_MOST then
           again, shorter = true, shorter + 1
@@ -1975,7 +1917,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           continue
         end
       end
-      -- One refused for the credit left cost nothing either, and a shorter reply may be paid for.
+      -- A request refused for remaining credit also costs nothing, and a shorter reply may be affordable.
       if summary_over == nil and cheaper < SHORTER_MOST and not stopped(s) and learn_afford(s, request) then
         cheaper = cheaper + 1
         local _, _ = keep_request(s, request)
@@ -1984,7 +1926,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     end
     spend(spent, request)
     if reply == nil then
-      -- What the user read of a reply before they stopped it stays, as the model's words.
+      -- Keep the partial reply the user saw before stopping as the model's message.
       local read = if stopped(s) then String.trim(table.concat(words)) else "" end
       if read ~= "" then
         local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = read } }) }, request.served)
@@ -1995,12 +1937,12 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
       if summary_over ~= nil then
-        -- The one request past the budget: none more goes this turn.
+        -- This was the one final request allowed past the budget; send no more this turn.
         s.spent = true
         return fail(s, summary_over .. "; its last request failed: " .. tostring(why))
       end
-      -- A reply that began (its status is 200) and failed before any piece of it was told (a word or a call; the
-      -- Messages API's thinking too) showed and ran nothing: the same request often does the next time.
+      -- A 200 reply that fails before emitting any piece (text, tool call, or Messages API thinking) showed and ran
+      -- nothing, so retrying the same request often succeeds.
       if request.status == 200 and request.first_ms == nil and not sent_again and spent_why(s, spent) == nil then
         sent_again = true
         continue
@@ -2010,13 +1952,13 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     s.refused, sent_again, cheaper = false, false, 0
     local content, _ = Json.to_array(reply["content"])
     local said = Json.array(content or {})
-    -- An empty reply is no turn: the API takes no empty assistant message back.
+    -- An empty reply is not a turn: the API rejects an empty assistant message.
     if #said > 0 then
       local answer: mut {string: Json.Value} = { role = "assistant", content = said }
       -- A provider's own record of the model's reasoning (OpenRouter's, OpenAI's, Google's), kept to send back with the message.
       local thought = reply["reasoning_details"]
       if thought ~= nil then
-        -- With the model that wrote it: another model is not sent it.
+        -- Store the model that wrote it so another model does not receive it.
         answer["reasoning_details"], answer["reasoning_model"] = thought, s.model
       end
       local added, add_why = add(s, answer, request.served)
@@ -2027,14 +1969,14 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       request.seq = #s.messages
     end
     local input_tokens = request.input_tokens
-    -- A reply that says nothing of its usage counts as nothing, not as an empty conversation.
+    -- Ignore a reply that reports no usage instead of treating the conversation as empty.
     if input_tokens ~= nil and input_tokens + (request.cache_read or 0) + (request.cache_write_5m or 0) +
         (request.cache_write_1h or 0) > 0 then
       s.read = input_tokens + (request.cache_read or 0) + (request.cache_write_5m or 0) +
         (request.cache_write_1h or 0) + (request.output_tokens or 0)
       s.read_to = #s.messages
     end
-    -- What a request used is worth keeping, but not worth the turn: the turn goes on without it.
+    -- Keep request usage when possible, but let the turn continue if saving fails.
     local _, _ = keep_request(s, request)
     local results: mut {Json.Value} = {}
     local beside: mut {Json.Value} = {}
@@ -2042,12 +1984,13 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     local halted = false
     -- Why a result could not be kept, which ends the turn.
     local failed: Failure? = nil
-    -- Why the budget halted the turn, where it did rather than the user.
+    -- Reason the budget stopped the turn, when the budget stopped it rather than the user.
     local spent_reason: string? = nil
     local calls = false
-    -- What a snippet gave by Host.reply: the turn ends with it as the model's reply.
+    -- Reply text given by a snippet through Host.reply; ends the turn as the model's reply.
     local reply_given: string? = nil
-    -- The calls whose input came broken (cut off by max_tokens, say), by id: each is told to the model, not run.
+    -- Calls with malformed input (for example, cut off by max_tokens), keyed by id. Each is reported to the model
+    -- instead of run.
     local bad_calls = Json.object_of(reply["bad_calls"]) or {}
     local cut_off = reply["stop_reason"] == "max_tokens"
     broken_replies = if next(bad_calls) ~= nil then broken_replies + 1 else 0 end
@@ -2079,7 +2022,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           end
         end
         if halted or failed ~= nil or #sent > 0 or reply_given ~= nil then
-          -- Given results all the same: the API takes no tool call left without its result.
+          -- Return a result anyway: the API rejects a tool call without a result.
           local why_not = if halted and spent_reason ~= nil then "Stopped: " .. spent_reason .. "."
             elseif halted then "Stopped: the user stopped the turn." elseif failed ~= nil then
             "Not run: the agent could not keep what came before." elseif #sent > 0 then
@@ -2102,7 +2045,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           tell(s, { kind = "tool", name = called, input = given })
           -- A tool that runs past the turn's time is stopped as the user stops one.
           local asking = function(): boolean return stopped(s) or spent_why(s, spent) ~= nil end
-          -- A tool for code alone is not the model's to call: it is not offered, so it is not found.
+          -- Tools restricted to code cannot be called by the model: they are not offered, so treat them as not found.
           local listed = Tools.find(s.tools, called)
           local tool = if listed ~= nil and Tools.for_model(listed) then listed else nil end
           local paths = tool and tool.paths
@@ -2157,7 +2100,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
           local shown, record_why = record(s, call_id, called, given, result)
           if shown == nil then failed = record_why end
           tell(s, { kind = "result", name = called, result = result })
-          -- The API takes text alone in a result that failed: its images stand after the results.
+          -- The API accepts only text in an error result, so attach its images after the results.
           results[#results + 1] = { type = "tool_result", tool_use_id = call_id, is_error = result.is_error,
             content = with_images(shown or result.text, if result.is_error then nil else result.images end) }
           if result.is_error then
@@ -2179,15 +2122,16 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     for _, t in ipairs(sent) do
       results[#results + 1] = { type = "text", text = t }
     end
-    -- None where the budget is spent already: the turn ends next, and a later prompt would read it stale.
+    -- Omit the warning when the budget is already spent: the turn ends next, so a later prompt would see a stale
+    -- note.
     local near = if #results > 0 and not halted and spent_why(s, spent) == nil then nearly_spent(s, spent) else nil end
     if near ~= nil then results[#results + 1] = { type = "text", text = near } end
-    -- Each tool call gets its result before any stop, so the session stays one the API takes.
+    -- Record every tool call result before stopping so the session stays valid for the API.
     if #results > 0 then
       local answers: Json.Value = { role = "user", content = Json.array(results) }
       local added, add_why = add(s, answers)
       if not added then
-        -- Held here all the same, so this conversation stays one the API takes.
+        -- Keep the results in memory anyway so the conversation stays valid for the API.
         s.messages[#s.messages + 1] = answers
         return nil, add_why
       end
@@ -2202,8 +2146,8 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
       return fail(s, spent_reason)
     end
     if halted then return stop(s) end
-    -- A snippet gave the answer (Host.reply): it is the reply, kept as the model's, and no request asks for one. Not
-    -- where the user wrote meanwhile: the model reads that next.
+    -- A snippet gave the answer through Host.reply: record it as the model's reply without making another request.
+    -- Skip this if the user sent a message meanwhile so the model reads it next.
     if reply_given ~= nil and #sent == 0 then
       local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = reply_given } }) })
       if not added then return nil, add_why end
@@ -2212,7 +2156,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     end
     local stop_reason = reply["stop_reason"]
     if stop_reason == "refusal" then return fail(s, "the model refused") end
-    -- A call that max_tokens cut off is told to the model, which sends it again: the turn goes on.
+    -- If max_tokens cut off a tool call, report it to the model so it can retry and continue the turn.
     if stop_reason == "max_tokens" and next(bad_calls) == nil then
       return fail(s, "the reply ran past max_tokens" ..
           (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
@@ -2221,7 +2165,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
     calls_ran = #results > 0
     if not calls_ran then
       if stopped(s) then return stop(s) end
-      -- What the user sent while the model wrote is the next of the turn.
+      -- Messages the user sent while the model was writing continue the turn.
       local more = steering(s)
       if #more == 0 then return finish(s) end
       local added, add_why = add(s, { role = "user", content = table.concat(more, "\n\n") })
@@ -2230,7 +2174,7 @@ local function loop(s: Agent.Session): (true) | (nil, Failure)
   end
 end
 
---- Adds `text` to `s` as the user's, and runs the loop until the model ends its turn.
+--- Adds `text` to `s` as a user message and runs the loop until the model ends its turn.
 local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
   if text:match("^%s*$") then return nil, Failure.new("the prompt is blank") end
   local items = attachments or {}
@@ -2248,8 +2192,8 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   local marked, mark_why = mark(s, 0, false)
   if not marked then return nil, mark_why end
   local budget = s.budget
-  -- The budget goes in the turn's message, not the system prompt, so the cache holds whatever the budget.
-  -- The words come first, then the attachments, then the budget: a session's list shows the first block.
+  -- Put the budget in the turn's message, not the system prompt, so the prompt cache stays valid across budget
+  -- changes. Order the blocks as text, attachments, then budget, because the session list displays the first block.
   local content: Json.Value = text
   if budget ~= nil or #items > 0 then
     local blocks: mut {Json.Value} = { { type = "text", text = text } }
@@ -2264,13 +2208,13 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
   return loop(s)
 end
 
---- Whether `s`'s last turn is unfinished.
+--- Returns whether the last turn of `s` is unfinished.
 local function unfinished(s: Agent.Session): boolean
   local last, _ = Json.to_object(s.messages[last_said(s)])
   return last ~= nil and last["role"] == "user" and not s.ended
 end
 
---- Takes `s`'s unfinished turn up again, at most `RESTARTS` times a turn.
+--- Resumes the unfinished turn of `s`, at most `RESTARTS` times per turn.
 local function resume(s: Agent.Session): (true) | (nil, Failure)
   if not unfinished(s) then return nil, Failure.new("no unfinished turn") end
   if s.restarts >= RESTARTS then
@@ -2282,12 +2226,12 @@ local function resume(s: Agent.Session): (true) | (nil, Failure)
   return loop(s)
 end
 
---- Has the next request of `s` send nothing of what was said so far, which stays kept.
+--- Clears `s` so the next request sends no prior messages, while keeping the history.
 local function clear(s: Agent.Session): (true) | (nil, Failure)
   if #s.messages == 0 or cleared(s.messages[#s.messages]) then return true end
   local added, why = add(s, { role = "assistant", content = Json.array({ { type = "clear" } }) })
   if not added then return nil, why end
-  -- What the last requests told of the conversation, which none sends again.
+  -- Reset per-conversation state from earlier requests.
   s.read, s.read_to, s.sent_ns, s.last_reply = nil, nil, nil, ""
   s.summary_failures, s.refused, s.holds_audio = 0, false, false
   local db, id = s.db, s.id
@@ -2306,8 +2250,8 @@ local function close(s: Agent.Session)
   if mcp ~= nil then AgentMcp.close(mcp) end
 end
 
---- The agent [`Agent.new`] makes: [`Agent.Session`]'s fields, and its
---- methods, each the function above of its name.
+--- The agent created by [`Agent.new`]: holds [`Agent.Session`]'s fields and delegates each method to the function of
+--- the same name above.
 local class AgentSession is Agent.Session
   function prompt(self, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
     return prompt(self, text, attachments)
@@ -2338,7 +2282,7 @@ local class AgentSession is Agent.Session
   end
 end
 
---- The servers of `set` in its order; none where there is no set.
+--- Returns the servers of `set` in order, or an empty list if `set` is nil.
 local function servers_of(set?: AgentMcp.Set): {AgentMcp.Server}
   local out: mut {AgentMcp.Server} = {}
   if set == nil then return out end
@@ -2348,9 +2292,8 @@ local function servers_of(set?: AgentMcp.Set): {AgentMcp.Server}
   return out
 end
 
---- A new agent, from `options`: a session kept where `options.db` is, or
---- nowhere. A kept session's tool calls left without results are not settled
---- here: call `settle` before its next prompt.
+--- Returns a new agent from `options`, storing the session in `options.db` if set. Tool calls in a stored session
+--- that have no results are not settled here: call `settle` before the next prompt.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = "/src", effort = "low", system = "Be brief." })
 ---     print(agent.model, agent.effort) -- claude-opus-5-6  low
@@ -2361,7 +2304,7 @@ function Agent.new(options: Agent.Options): Agent.Session
   end
   local compacted_at: integer? = nil
   local sounds = false
-  -- Whether the last reply that is kept is of what was said since the last clear.
+  -- True if the last stored assistant reply came after the last clear.
   local replied = true
   for i, m in ipairs(held) do
     local message = Json.object_of(m)
@@ -2371,7 +2314,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     elseif message ~= nil and message["role"] == "assistant" then
       replied = true
     end
-    -- No request sends a sound from before a clear.
+    -- Ignore audio from before a clear, as no request sends it.
     sounds = not cleared(m) and (sounds or Attachment.holds_audio({ m }))
   end
   local tools: mut {Tools.Tool} = {}

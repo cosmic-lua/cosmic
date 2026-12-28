@@ -1,31 +1,32 @@
 --- @public
---- The module a snippet of cosmic agent's `run` tool requires to call an MCP server's tools as typed functions: for the
---- server `notes`, `require("mcp.notes")`. Each tool is a function of the module, its arguments a record made of the
---- tool's `inputSchema`, and its result a record made of its `outputSchema` where it lists one that a record can
---- hold, or else a [`Host.Result`]:
+--- Generates the typed Teal module that a cosmic agent `run` snippet requires to call an MCP server's tools (for
+--- example, `require("mcp.notes")` for the server `notes`). Each tool becomes a function in the module. Its arguments
+--- are a record built from the tool's `inputSchema`. Its return value is a record built from `outputSchema` when a
+--- record can represent that schema, or a [`Host.Result`] otherwise:
 ---
 ---     local notes = require("mcp.notes")
 ---     print(notes.search({ query = "teal" }).text)
 ---
---- A wrong argument is refused before the snippet runs, as any type error is; a call that fails raises, as
---- [`Host.tool`] does. [`Host.declaration`] shows a server's
---- module. The worker makes it at the first snippet that requires it, from the tools the server lists then.
+--- A wrong argument is refused before the snippet runs, like any type error. A failed call raises, as [`Host.tool`]
+--- does. [`Host.declaration`] shows a server's module. The worker builds the module when a snippet first requires it,
+--- from the tools the server lists then.
 ---
---- A schema of a shape a record cannot hold is read as [`Json.Value`]: a member whose name is no Teal name, `anyOf`,
---- `oneOf`, `allOf`, `$ref`, or a list of types other than one and "null". A member of an output that may be null is
---- optional, as the client reads a null: absent. A schema of `properties` and no `type` is an object's.
+--- A schema that a record cannot represent becomes [`Json.Value`]. This includes a member whose name is not a valid
+--- Teal name, `anyOf`, `oneOf`, `allOf`, `$ref`, or a list of types other than one type and "null". An output member
+--- that may be null is optional because the client reads null as absent. A schema with `properties` and no `type` is
+--- treated as an object.
 
 local Json = require("cosmic.json")
 
 local record McpModule
-  --- What [`McpModule.made`] makes of a server's tools.
+  --- The module that [`McpModule.made`] builds from a server's tools.
   record Made
     --- The name a snippet requires: "mcp." and the server's name.
     module: string
-    --- The Teal of the module: its records and functions, with no code.
+    --- The Teal declaration of the module: its records and functions, with no bodies.
     teal: string
-    --- What the checker reads of the module: the same, with a statement that gives it each function. The checker refuses a
-    --- call of a function that no statement gives.
+    --- The Teal source passed to the type checker: the same declarations, plus a statement that defines each
+    --- function. The checker refuses calls to functions with no definition.
     checked: string
     --- Each function of the module, in the order the server listed its tool.
     functions: {Function}
@@ -33,23 +34,24 @@ local record McpModule
 
   --- A function of a module: its name, the tool it calls, and how.
   record Function
-    --- Its name in the module: the tool's, each byte Teal cannot name with turned into `_`.
+    --- The function's name in the module: the tool's name with each byte invalid in a Teal name replaced by `_`.
     name: string
     --- The name of the tool it calls, as the server lists it.
     tool: string
     --- Whether it returns the tool's `structuredContent` ([`Host.structured`]), not a [`Host.Result`] ([`Host.tool`]).
     structured: boolean
-    --- The tool's `inputSchema`, which [`McpModule.shaped`] reads its arguments by.
+    --- The tool's `inputSchema`, used by [`McpModule.shaped`] to shape arguments.
     input: {string: Json.Value}
     --- The tool's description, as the server gave it: "" for none.
     description: string
-    --- The Teal of the module with this function alone: its records and its line, named as in the whole module.
+    --- The Teal declaration for this function alone: its records and its signature, using the same names as the whole
+    --- module.
     teal: string
   end
 end
 
---- The words Teal reserves, which a member or a function cannot be named: Lua's
---- ([`lang.lexer`]'s `reserved`). The words that begin a declaration (`type`, `record`) stay names.
+--- Words reserved by Teal that cannot name a member or function: Lua's reserved words ([`lang.lexer`]'s `reserved`).
+--- Declaration keywords (`type`, `record`) remain valid names.
 local RESERVED <const>: {string: boolean} = {
   ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true,
   ["false"] = true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true,
@@ -57,42 +59,42 @@ local RESERVED <const>: {string: boolean} = {
   ["return"] = true, ["then"] = true, ["true"] = true, ["until"] = true, ["while"] = true,
 }
 
---- How deep a schema is read: a value deeper is a [`Json.Value`].
+--- Maximum schema nesting depth. Values deeper than this become [`Json.Value`].
 local DEPTH <const> = 8
 
---- Whether `name` can name a member or a function.
+--- Returns true if `name` is a valid Teal member or function name.
 local function teal_name(name: string): boolean
   return name:match("^[%a_][%w_]*$") ~= nil and RESERVED[name] == nil
 end
 
---- `text` on one line: its runs of white space each a space.
+--- Collapses runs of whitespace in `text` to single spaces and trims both ends.
 local function one_line(text: string): string
   local line = text:gsub("%s+", " ")
   return (line:gsub("^ ", ""):gsub(" $", ""))
 end
 
---- The doc comment of `schema`'s description, at `indent`, or "" for none.
+--- Returns a doc comment for `schema`'s description at `indent`, or "" if there is none.
 local function doc_of(schema: {string: Json.Value}, indent: string): string
   local about = schema["description"]
   if not (about is string) or about == "" then return "" end
   return indent .. "--- " .. one_line(about) .. "\n"
 end
 
---- `name` as a type's name: each part between `_` begun with a capital.
+--- Converts `name` to a type name by capitalizing each part separated by `_` and removing `_`.
 local function pascal(name: string): string
   local out = name:gsub("_(%w)", function(c: string): string return c:upper() end):gsub("^%l", string.upper)
   return (out:gsub("_", ""))
 end
 
---- The records a module declares, in the order they are made, and the names they took; `output` while a tool's
---- output is read, where a member that may be null is optional, as the client reads a null: absent.
+--- The records a module declares, in creation order, and the names already taken. `output` is true while reading a
+--- tool's output schema, where nullable members are optional because the client reads null as absent.
 local record Records
   mut lines: mut {string}
   taken: mut {string: boolean}
   mut output: boolean
 end
 
---- A name for a record from `base` that no record of `records` took.
+--- Returns an unused record name derived from `base` and marks it taken in `records`.
 local function fresh(records: Records, base: string): string
   local name = if base:match("^%u") ~= nil then base else "T" .. base end
   local n = 1
@@ -105,8 +107,8 @@ local function fresh(records: Records, base: string): string
   return tried
 end
 
---- The one type `schema` names, or nil where it names none or several, and whether it may be null. A schema of
---- `properties` and no type is an object's.
+--- Returns the single type named by `schema` (or nil if it names none or several) and whether it may be null. A
+--- schema with `properties` and no type is treated as an object.
 local function one_type(schema: {string: Json.Value}): (string?, boolean)
   local given = schema["type"]
   if given is string then return given, given == "null" end
@@ -129,7 +131,8 @@ end
 --- The walk of a schema: [`Walk.type_of`] and [`Walk.record_of`] call each other.
 local record Walk end
 
---- The record `name` of `schema`'s `properties`, declared in `records`, or nil where a member's name is no Teal name.
+--- Declares a record in `records` for `schema`'s `properties` and returns its `name`. Returns nil if any member name
+--- is not a Teal name.
 function Walk.record_of(records: Records, schema: {string: Json.Value}, properties: {string: Json.Value}, base: string,
                         depth: integer): string?
   local names: mut {string} = {}
@@ -158,7 +161,7 @@ function Walk.record_of(records: Records, schema: {string: Json.Value}, properti
   return name
 end
 
---- The Teal type of the schema `given`, a record of it declared in `records` named from `base`.
+--- Returns the Teal type for `given`, declaring any generated record in `records` using a name based on `base`.
 function Walk.type_of(records: Records, given: Json.Value?, base: string, depth: integer): string
   local schema = Json.object_of(given)
   if schema == nil or depth > DEPTH then return "Json.Value" end
@@ -191,8 +194,8 @@ function Walk.type_of(records: Records, given: Json.Value?, base: string, depth:
   return "Json.Value"
 end
 
---- `name` as a function's name: each byte that is no letter, digit or `_` a `_`, with `_` before a leading digit and
---- after a reserved word.
+--- Converts `name` to a valid function name: replaces each non-alphanumeric, non-`_` byte with `_`, prefixes `_`
+--- before a leading digit, and appends `_` after a reserved word.
 local function function_name(name: string): string
   local out = name:gsub("[^%w_]", "_")
   if out:match("^%d") ~= nil or out == "" then out = "_" .. out end
@@ -200,7 +203,8 @@ local function function_name(name: string): string
   return out
 end
 
---- The Teal of the module `local_name` of the MCP server `server`, holding `body`: its records and its functions.
+--- Returns the Teal source for MCP server `server`'s module `local_name`, wrapping `body` (its records and
+--- functions).
 local function module_of(server: string, local_name: string, body: string): string
   return "local Host = require(\"cosmic.agent.host\")\n" ..
     "local Json = require(\"cosmic.json\")\n\n" ..
@@ -209,7 +213,7 @@ local function module_of(server: string, local_name: string, body: string): stri
     "return " .. local_name .. "\n"
 end
 
---- The module of `server`'s `tools`, as [`Host.tools`] returns them.
+--- Builds the typed Teal module for `server`'s `tools`, as returned by [`Host.tools`].
 function McpModule.made(server: string, tools: {{string: Json.Value}}): McpModule.Made
   local local_name = if teal_name(server) then server else "server" end
   local records: Records = { lines = {}, taken = {}, output = false }
@@ -240,7 +244,8 @@ function McpModule.made(server: string, tools: {{string: Json.Value}}): McpModul
       local output_schema = Json.object_of(tool["outputSchema"])
       records.output = true
       local output_type = if output_schema ~= nil then Walk.type_of(records, output_schema, stem .. "Output", 1) else nil end
-      -- Only a record is read of `structuredContent`; any other output is read from the result, as a tool's with none.
+      -- Only record outputs are read from `structuredContent`. Any other output is read from the result, like a tool
+      -- with none.
       local structured = output_type ~= nil and output_type:match("^%u") ~= nil and output_type ~= "Json.Value"
       local answer = if structured then assert(output_type) else "Host.Result" end
       local about = doc_of(tool, "  ")
@@ -264,8 +269,8 @@ function McpModule.made(server: string, tools: {{string: Json.Value}}): McpModul
     checked = teal:sub(1, -#ending - 1) .. table.concat(given) .. ending }
 end
 
---- `value` as `schema` says to send it: each list it holds where the schema names an array marked one
---- ([`Json.array`]), so that an empty one goes out as `[]`, not `{}`.
+--- Shapes `value` according to `schema`, marking each array with [`Json.array`] so an empty array encodes as `[]`,
+--- not `{}`.
 function McpModule.shaped(schema: Json.Value?, value: Json.Value, depth?: integer): Json.Value
   local at = depth or 1
   local given = Json.object_of(schema)
@@ -274,7 +279,7 @@ function McpModule.shaped(schema: Json.Value?, value: Json.Value, depth?: intege
   if kind == "array" then
     local list = Json.array_of(value)
     if list == nil then
-      -- An empty table is no list by its items: the schema says it is one.
+      -- An empty table has no items to identify it as a list, so use the schema.
       local object = Json.object_of(value)
       if object ~= nil and next(object) == nil then return Json.array() end
       return value

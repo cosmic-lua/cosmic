@@ -1,9 +1,6 @@
---- What HTTP/2's two sides share beneath the frame codec: the numbers of
---- RFC 9113 that are no frame's type or flag, the error codes by name,
---- how a peer's bytes are shown in a failure, and the rules of a header
---- list (RFC 9113 8.2) that a client reads a response under and a server
---- a request: [`cosmic.http.h2`]'s client and the server of
---- [`cosmic.http.server`].
+--- Shared HTTP/2 definitions beneath the frame codec, used by the client in [`cosmic.http.h2`] and the server in
+--- [`cosmic.http.server`]. Provides RFC 9113 constants other than frame types and flags, error code names, safe
+--- formatting of peer bytes in failures, and header list rules (RFC 9113 8.2).
 --- @computes
 
 local Fields = require("cosmic.http.fields")
@@ -71,17 +68,16 @@ for i, name in ipairs(ERROR_LIST) do
   ERROR_NAMES[i - 1] = name
 end
 
---- The name of an error code, or its number for one RFC 9113 does not name.
+--- Returns the name of an error code, or its number when RFC 9113 does not define one.
 function h2_rules.error_name(code: integer): string
   return ERROR_NAMES[code] or ("error 0x%x"):format(code)
 end
 
 local SHOWN_MOST <const> = 200
 
---- The peer's own bytes as a failure may carry them: control bytes,
---- bytes past ASCII (UTF-8 C1 controls and bidi overrides among them) and
---- the backslash written as `\xHH`, so that none moves a terminal, starts
---- a forged log line or reads as an escape; cut to SHOWN_MOST bytes.
+--- Returns `text` formatted safely for a failure message, cut to SHOWN_MOST bytes. Escapes control bytes, bytes past
+--- ASCII (including UTF-8 C1 controls and bidi overrides) and backslashes as `\xHH` so none moves a terminal, starts
+--- a forged log line or reads as an escape.
 function h2_rules.shown(text: string): string
   local cut = text:sub(1, SHOWN_MOST)
   local escaped = cut:gsub("[%c\\\128-\255]", function(c: string): string
@@ -91,19 +87,17 @@ function h2_rules.shown(text: string): string
   return escaped
 end
 
---- The fields of a header list from `from` on as a map by name, or nil
---- and why it is malformed (RFC 9113 8.2): a pseudo-header among them, a
---- name that is no token or holds an uppercase letter, a value holding a
---- control byte (CR, LF and NUL among them), or a field only HTTP/1.1
---- has. `message` names what the list is, "a response" or "a request",
---- and `pseudo` why a pseudo-header among them is wrong. A name given
---- more than once has its values joined as [`Fields.join`] joins them, and
---- they are given apart too, by name.
+--- Returns the fields from `from` on as a map by name, plus a map of repeated names to their value lists. Repeated
+--- values are joined with [`Fields.join`].
+---
+--- Returns nil and a reason if a field is malformed (RFC 9113 8.2): a pseudo-header, a name that is not a token or
+--- has an uppercase letter, a value with a control byte (including CR, LF and NUL), or a field only HTTP/1.1 has.
+--- `message` names the list ("a response" or "a request"), and `pseudo` gives the reason when a pseudo-header
+--- appears.
 function h2_rules.field_map(fields: {Hpack.Field}, from: integer, message: string, pseudo: string):
     (mut {string: string}, {string: {string}}) | (nil, string)
   local out: mut {string: string} = {}
-  -- A repeated name's values are joined once all are read: joined as
-  -- each came, a name repeated through a list would cost its square.
+  -- Join a repeated name's values after reading all fields; joining on each field would take quadratic time.
   local repeated: mut {string: mut {string}} = {}
   for i = from, #fields do
     local field = fields[i]!

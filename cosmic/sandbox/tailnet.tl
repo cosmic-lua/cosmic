@@ -1,11 +1,7 @@
---- A policy's `connect` targets that name nodes of the machine's tailnet
---- (`tag:db:5432`, `user:will@example.com:*`, read by [`Grant.tailnet`]),
---- turned into the addresses the relay grants. [`Child.start`] asks the
---- client it is given (`tailscale`, a [`cosmic.tailscale`] client) for the
---- node's status once, as it starts, and grants each address of every peer
---- the target names: a tag's peers, or the untagged peers a user owns. This node itself is
---- never among them, as the relay never connects to the host's own
---- addresses.
+--- Resolves tailnet `connect` targets (`tag:db:5432`, `user:will@example.com:*`, read by [`Grant.tailnet`]) into
+--- addresses the relay grants. [`Child.start`] queries the given `tailscale` client ([`cosmic.tailscale`]) once at
+--- startup for the node's status. For each target, it grants every address of each matching peer: a tag's peers, or a
+--- user's untagged peers. This node itself is excluded because the relay never connects to the host's own addresses.
 ---
 ---     local status = assert(assert(Tailscale.connect()):status())
 ---     local connect = tailnet.resolved({ "tag:db:5432" }, status)
@@ -31,12 +27,10 @@ function tailnet.named(connect: {string}): boolean
   return false
 end
 
---- The canonical text of `address` where it is a tailnet address, with
---- `port` after it, else nil: an IPv4 address of 100.64.0.0/10 or an IPv6
---- one of fd7a:115c:a1e0::/48, the ranges Tailscale gives its nodes. The
---- daemon's word is checked, not trusted: an address of the host's
---- loopback, a metadata service, a name or `*` would be granted
---- literally, past every refusal the relay makes.
+--- Returns the canonical text of `address` with `port` appended if `address` is a tailnet address, or nil otherwise.
+--- Tailnet addresses are IPv4 in 100.64.0.0/10 or IPv6 in fd7a:115c:a1e0::/48, the ranges Tailscale gives its nodes.
+--- The daemon's output is checked, not trusted. Without this check, a loopback address, a metadata service, a name or
+--- `*` would be granted literally, bypassing the relay's refusals.
 local function tailnet_target(address: string, port: string): string?
   local bytes = Ip.address(address)
   if bytes == nil or not Ip.tailscale(string.char(table.unpack(bytes))) then return nil end
@@ -90,8 +84,8 @@ function tailnet.resolved(connect: {string}, status: TsStatus.Status): {string}
   return out
 end
 
---- The node's status, asked of `source`. Nil and a Failure where it
---- cannot be asked, or this node is not running.
+--- Returns the node's status from `source`. Returns nil and a Failure if `source` fails or if this node is not
+--- running.
 local function status_of(source: TsStatus.Source): (TsStatus.Status) | (nil, Failure)
   local status, trouble = source:status()
   if status == nil then return nil, trouble end
@@ -101,13 +95,11 @@ local function status_of(source: TsStatus.Source): (TsStatus.Status) | (nil, Fai
   return status
 end
 
---- The merged policy `merged` as the sandbox runs it: unchanged where
---- its `connect` names nothing of the tailnet, and else with those
---- targets resolved ([`tailnet.resolved`]) against the status `source`
---- reports (a [`cosmic.tailscale`] client). Nil and why, naming the
---- target, where there is no source, where the status cannot be asked,
---- or where one names no peer (a typo, or a tag no node carries yet,
---- which would start the program with less than it was meant to reach).
+--- Returns `merged` ready for the sandbox. If `connect` has no tailnet targets, returns `merged` unchanged.
+--- Otherwise, resolves tailnet targets with [`tailnet.resolved`] using the status from `source` (a
+--- [`cosmic.tailscale`] client). Returns nil and a Failure, naming the target, if `source` is missing, if status
+--- cannot be read, or if a target matches no peer. Matching no peer (for example, a typo or an unused tag) is refused
+--- so the program does not start with less than it was meant to reach.
 function tailnet.policy(merged: rules.Policy, source?: TsStatus.Source): (rules.Policy) | (nil, Failure)
   local connect = rules.connects(merged)
   if not tailnet.named(connect) then return merged end
@@ -134,18 +126,12 @@ function tailnet.policy(merged: rules.Policy, source?: TsStatus.Source): (rules.
   return rules.with_connect(merged, tailnet.resolved(connect, assert(status)))
 end
 
---- The targets of `connect` (a merged policy's, its tailnet targets
---- resolved by [`tailnet.policy`]) that a tailnet node the start is given
---- connects to, rather than the relay: each whose host is an address of a
---- peer in `status` (the node's), or a peer's MagicDNS name
---- (`db.tail1234.ts.net:5432`), one under the node's MagicDNS suffix.
---- A peer's name outside that suffix, an address
---- outside Tailscale's ranges and a bare name (`db:5432`, a DNS name of
---- the host's network) go through the relay as any target does, and so
---- does `*`, for whatever host is asked for by it.
---- An address of Tailscale's ranges, or a name under the suffix, that is
---- no peer's is [`tailnet.stray`]'s. Returns the targets routed, in
---- canonical text.
+--- Returns the targets of `connect` (from a merged policy resolved by [`tailnet.policy`]) that the given tailnet node
+--- connects to instead of the relay, in canonical text. A target is routed through the tailnet if its host is a
+--- peer's address in `status`, or a peer's MagicDNS name (`db.tail1234.ts.net:5432`) under the node's MagicDNS
+--- suffix. Other targets go through the relay: a peer's name outside that suffix, an address outside Tailscale's
+--- ranges, a bare name (`db:5432`, a host-network DNS name), and `*` for any host it matches. Tailscale-range
+--- addresses and names under the MagicDNS suffix that match no peer belong to [`tailnet.stray`].
 function tailnet.routed(connect: {string}, status: TsStatus.Status): {string}
   local out: mut {string} = {}
   for _, text in ipairs(connect) do
@@ -166,25 +152,21 @@ local function plain_name(name: string): string
   return (name:lower():gsub("%.$", ""))
 end
 
---- Whether `name` ([`plain_name`]'s) is beneath the MagicDNS suffix of
---- `status`. Control names every peer, and could name one `api.github.com`:
---- a name outside the suffix is taken for the public DNS's, not a peer's.
---- The suffix is control's word too, so this holds a control server that
---- names its peers wrongly; one that claims `github.com` as its suffix is
---- held by a start that pins its suffix ([`Child.Options.tailnet_suffix`]).
+--- Whether `name` (normalized by [`plain_name`]) is under the MagicDNS suffix of `status`. Control names every peer
+--- and could name one `api.github.com`, so a name outside the suffix is treated as public DNS, not a peer. This stops
+--- a control server that misnames its peers. Because control also provides the suffix, a server that claims
+--- `github.com` as its suffix is stopped by pinning the suffix ([`Child.Options.tailnet_suffix`]).
 local function under_suffix(name: string, status: TsStatus.Status): boolean
   local suffix = plain_name(status.magic_dns_suffix)
   local ending = "." .. suffix
   return suffix ~= "" and #name > #ending and name:sub(-#ending) == ending
 end
 
---- The address to connect to for `host` among the peers of `status`: a
---- numeric `host` that is one of a peer's addresses, itself; a peer's
---- MagicDNS name (in any case, with a final dot or not) under the status's
---- MagicDNS suffix, the peer's first address of Tailscale's ranges, IPv4
---- first. Nil for this node's own, for a name outside the suffix, whatever
---- peer has it (a node shared from another tailnet is reached by its
---- address), and for any other.
+--- Returns the address to connect to for `host` among the peers of `status`. If `host` is a numeric peer address,
+--- returns `host`. If `host` is a peer's MagicDNS name (case-insensitive, optional trailing dot) under the MagicDNS
+--- suffix of `status`, returns that peer's first Tailscale-range address, preferring IPv4. Returns nil for this
+--- node's own addresses, for any name outside the suffix (a node shared from another tailnet must be reached by its
+--- address), and for any other host.
 function tailnet.peer_address(status: TsStatus.Status, host: string): string?
   local bytes = Address.parse(host)
   local wanted = plain_name(host)
@@ -211,13 +193,11 @@ function tailnet.peer_address(status: TsStatus.Status, host: string): string?
   return nil
 end
 
---- The targets of `connect` that name the node's tailnet, but no peer in
---- `status` now: an address of Tailscale's ranges (100.64.0.0/10,
---- fd7a:115c:a1e0::/48), or a name beneath the status's MagicDNS suffix.
---- It is the node's own, or one of a peer that has left, or that control
---- does not show. A start given a node refuses them, rather than have the
---- relay send them to the host's network, where that range may be a
---- carrier's, and whatever answers the name is no peer.
+--- Returns the targets of `connect` that belong to the node's tailnet but match no current peer in `status`. These
+--- are addresses in Tailscale's ranges (100.64.0.0/10, fd7a:115c:a1e0::/48) and names under the MagicDNS suffix of
+--- `status`. Such a target is this node's own, a peer that has left, or a peer that control does not show. A start
+--- given a tailnet node refuses them instead of letting the relay send them to the host's network. On the host's
+--- network, that range may belong to a carrier and whatever responds to the name is not a peer.
 function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
   local out: mut {string} = {}
   for _, text in ipairs(connect) do
@@ -231,9 +211,8 @@ function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
   return out
 end
 
---- Whether `routed` ([`tailnet.routed`]'s) holds `host` at `port`, `host`
---- as the relay asks for it: a numeric address, which a target names
---- literally, or a name, in any case, with a final dot or not.
+--- Whether `routed` (from [`tailnet.routed`]) allows `host` at `port`. `host` is as the relay requests it: a literal
+--- numeric address, or a name in any case with an optional final dot.
 function tailnet.routes(routed: {string}, host: string, port: integer): boolean
   if Address.parse(host) ~= nil then return Address.granted(host, port, routed) end
   local name = plain_name(host)
@@ -246,8 +225,8 @@ function tailnet.routes(routed: {string}, host: string, port: integer): boolean
   return false
 end
 
---- `policy` with the `connect` of `merged`, the policy [`tailnet.policy`]
---- returned: what macOS's start compiles its profile from.
+--- Returns `policy` with the `connect` targets from `merged` (the policy returned by [`tailnet.policy`]). macOS start
+--- compiles its profile from this result.
 function tailnet.applied(policy: rules.Policy, merged: rules.Policy): rules.Policy
   local given, held = rules.connects(policy), rules.connects(merged)
   if table.concat(given, "\0") == table.concat(held, "\0") then return policy end

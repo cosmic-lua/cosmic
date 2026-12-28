@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.zip`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.zip`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Stream = require("cosmic.stream")
 local Zip = require("cosmic.zip")
@@ -62,9 +61,8 @@ function Example.open_string()
   assert(r:close())
 end
 
---- `entry` opens one entry by its path, as a format built of named
---- parts (a spreadsheet, an EPUB) reads each part it needs; with
---- `ignore_case`, as such a format's part names match, whatever their case.
+--- `entry` opens one entry by path, as a format built of named parts (a spreadsheet, an EPUB) reads each part it
+--- needs. With `ignore_case`, part names match regardless of case.
 function Example.entry()
   local out = Stream.collect()
   local w = Zip.writer(out)
@@ -82,8 +80,8 @@ function Example.entry()
   assert(r:close())
 end
 
---- [`file_writer`] takes an entry's body a piece at a time, as a document
---- written as it is made comes: here three lines, never held together.
+--- [`file_writer`] takes an entry's body a piece at a time, as the data is produced. Here it writes three lines
+--- without holding them all at once.
 function Example.file_writer()
   local out = Stream.collect()
   local w = Zip.writer(out)

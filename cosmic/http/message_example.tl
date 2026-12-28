@@ -1,15 +1,13 @@
---- Worked examples for [`cosmic.http.message`], shown by `cosmic docs`
---- under the symbol each one demonstrates and run by `cosmic test` like
---- any other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.http.message`], shown by `cosmic docs` under each demonstrated symbol and run by
+--- `cosmic test` like any other test. See the `examples` table in doc/design.md.
 
 local Message = require("cosmic.http.message")
 
 local record Example
 end
 
---- A server's side of a channel the program owns: bytes arrive in
---- pieces that end anywhere, and each request is read by a reader of its
---- own, the next one fed the piece from where the last stopped.
+--- Server side of a connection: bytes arrive in arbitrary pieces. Each request uses its own reader, and the next
+--- reader starts from where the previous one stopped.
 function Example.request_reader()
   local arriving = {
     "POST /notes HTTP/1.1\r\nHost: h.test\r\nContent-Le",
@@ -36,10 +34,9 @@ function Example.request_reader()
   assert(table.concat(seen, ", ") == "POST /notes 5, GET /notes 0")
 end
 
---- A client's side: a response whose head names no length runs to the
---- end of the stream, which `finish` says, unless the reader is told
---- otherwise; the response to a HEAD is its head alone, whatever length
---- it names. Each `Set-Cookie` is kept apart in `values`.
+--- Client side. A response whose head gives no length runs to the end of the stream, signaled by `finish`, unless
+--- configured otherwise. A HEAD response has only its head, regardless of any length header. Each `Set-Cookie` value
+--- stays separate in `values`.
 function Example.response_reader()
   local reader = Message.response_reader()
   assert(reader:feed("HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n\r\nto the").status == "more")
@@ -53,8 +50,7 @@ function Example.response_reader()
   local head = Message.response_reader({ head_only = true }):feed("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
   assert(head.status == "done" and assert(head.response).headers["content-length"] == "1000")
 
-  -- A peer that names no length where it sends no body, on a connection
-  -- it keeps open, is read with `lengthless = "empty"`.
+  -- Use `lengthless = "empty"` for a peer that keeps the connection open and omits the length when sending no body.
   local bare = Message.response_reader({ lengthless = "empty" }):feed("HTTP/1.1 200 OK\r\n\r\n")
   assert(bare.status == "done" and assert(bare.response).body == "")
 
@@ -82,8 +78,8 @@ function Example.format_request()
   -- A reader asked for RTSP reads nothing else.
   assert(Message.response_reader({ protocol = "RTSP/1.0" }):feed("HTTP/1.1 200 OK\r\n\r\n").status == "refused")
 
-  -- A peer that reads an order is given fields, written as listed, the
-  -- Content-Length where it is put.
+  -- For a peer that depends on header order, pass fields. Lines are written in the order listed, keeping
+  -- Content-Length in place.
   local setup = assert(Message.format_request({
     method = "SETUP", target = "rtsp://cam.test/stream", protocol = "RTSP/1.0", body = "1234",
     fields = {

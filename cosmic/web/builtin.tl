@@ -15,8 +15,8 @@ end
 --- The first segment of every path served here.
 local PREFIX <const> = "_web"
 
---- The handler over the files, built on first use: the bytes never change,
---- and compressing them is paid by a program that serves them only.
+--- The handler for the files, built on first use: the bytes never change, and only a program that serves them pays to
+--- compress them.
 local served: mut {Types.Handler} = {}
 
 local function handler(): Types.Handler
@@ -36,8 +36,7 @@ local function handler(): Types.Handler
   return built
 end
 
---- The response to `req` where it is under `/_web/`, else nil. Returns the
---- reply, or nil for a path that is not ours.
+--- Returns the response to `req` if its path is under `/_web/`, or nil otherwise.
 function Builtin.handle(req: Types.Request): Types.Response?
   if req.segments[1] ~= PREFIX then return nil end
   req.mount_path = "/" .. PREFIX

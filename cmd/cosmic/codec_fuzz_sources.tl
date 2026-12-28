@@ -1,12 +1,12 @@
---- Inputs for the fuzz properties of `cosmic codec` (cmd/cosmic/codec.tl): text a decoder has to judge, and the cuttings that
---- the streaming coders are fed it in. Both codec fuzz tests draw from here.
+--- Inputs for the fuzz properties of `cosmic codec` (cmd/cosmic/codec.tl): text for a decoder to judge, and chunk
+--- sizes to feed it to the streaming coders. Both codec fuzz tests draw from here.
 local Fuzz = require("cosmic.fuzz")
 
 local record Sources
-  --- One text drawn from `src`: raw bytes half the time, else characters a decoder has to judge.
+  --- Returns text drawn from `src`: raw bytes half the time, otherwise characters a decoder must judge.
   text: function(src: Fuzz.Source): string
-  --- A cutting of an input drawn from `src`: the sizes of chunks, empty ones included, packed one byte each so that
-  --- shrinking can cut any of them.
+  --- Returns chunk sizes drawn from `src`, including empty chunks, packed one byte each so shrinking can cut any of
+  --- them.
   cuts: function(src: Fuzz.Source): string
 end
 

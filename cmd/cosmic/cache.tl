@@ -20,14 +20,15 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
 
---- `n` bytes for a person: 16 KiB, 3.2 MiB.
+--- Formats `n` bytes for display: 16 KiB, 3.2 MiB.
 local function shown(n: integer): string
   if n < 1024 * 1024 then return ("%d KiB"):format((n + 1023) // 1024) end
   if n < 1024 * 1024 * 1024 then return ("%.1f MiB"):format(n / (1024 * 1024)) end
   return ("%.1f GiB"):format(n / (1024 * 1024 * 1024))
 end
 
---- The root of the project the working directory is in, as a tree verb finds it; nil and why where it cannot be told.
+--- Returns the root of the project containing the working directory, as a tree verb finds it, or nil and a reason if
+--- it cannot be found.
 local function project(complain: function(string)): string?, string
   local from, trouble = Fs.absolute(".")
   if from == nil then return nil, tostring(trouble) end
@@ -59,7 +60,7 @@ local function list(root: string, as_json: boolean, to: verb.Io, complain: funct
   return if found.trouble == "" then bare.ok else bare.undone end
 end
 
---- `cosmic cache clean [name...]`: removes the places `names` name, or with none each that goes by default.
+--- `cosmic cache clean [name...]`: removes the places in `names`, or every default place when `names` is empty.
 local function clean(root: string, names: {string}, to: verb.Io, complain: function(string)): integer
   local wanted: mut {string:boolean} = {}
   for _, name in ipairs(names) do
@@ -105,7 +106,7 @@ local function clean(root: string, names: {string}, to: verb.Io, complain: funct
   return code
 end
 
---- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+--- Runs the command in `read` (from Flags.dispatch), reading and writing through `to`, as [`verb.run`] says.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("cache", to.err)
   local refuser = Flags.refuser(Verb, "cosmic cache", complain)

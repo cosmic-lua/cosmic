@@ -3,8 +3,8 @@ local relay_address = require("cosmic.relay.address")
 local record Example
 end
 
---- A name's addresses are classified one by one, and the allowed ones
---- are the only ones connected to, in order; a refusal names the remedy.
+--- Classifies a name's addresses one by one, so the relay connects only to the allowed ones, in order. A refusal
+--- names the remedy.
 function Example.permitted()
   local own = relay_address.own_addresses({ "192.0.2.7" })
   local allowed = assert(relay_address.permitted({

@@ -15,17 +15,15 @@ local log = logger.log
 local record docs_verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  --- What a lookup's summary says of a result its build did not leave as the tree stands; `uses` says it too.
+  --- Returns the summary note when a lookup's build could not match the current tree. `uses` calls this too.
   stale_note: function(verb: string, built: boolean, trouble: string, sources: docs.Sources): string
 end
 
---- What a lookup's summary says of the result where its build did not
---- leave the projection as the tree stands ([`rebuild.here`]), "" where it
---- did: from the last build, or from cosmic's own docs alone where the
---- project has none this tool reads, and why -- the tree's refusal, or
---- another run holding the build ([`rebuild.held`]). The tree's refusal is said there alone, in
---- the summary a reader sees beside the result; any other trouble is said
---- on a line of its own too, being the host's rather than the tree's. `sources` are the
+--- Returns the summary note when the build could not update the projection to match the tree ([`rebuild.here`]), or
+--- "" when it did. The note says whether the result comes from the last build or from cosmic's own docs alone (when
+--- the project has no database this tool can read), and gives the reason: either the tree refused to build, or
+--- another run held the build ([`rebuild.held`]). A tree refusal is shown only in this summary beside the result. Any
+--- other error is also logged on its own line, because it comes from the host rather than the tree. `sources` are the
 --- databases the lookup reads ([`docs.databases`]).
 function docs_verb.stale_note(verb: string, built: boolean, trouble: string, sources: docs.Sources): string
   local why = trouble
@@ -48,7 +46,7 @@ local function printed_book(parsed: Flags.Parsed): integer
   if #parsed.words > 0 or parsed.set["--json"] == true or parsed.set["--brief"] == true then
     return require("cosmic.flags").refuser(require("cmd.cosmic.help.docs"), "cosmic docs", complain)("--book prints every page, and takes nothing else")
   end
-  -- It loads the help of every verb, which no other use of this module is to pay for.
+  -- Loaded here because it loads every verb's help, which other callers of this module do not need.
   local book, why = require("cmd.cosmic.docs_book").own()
   if book == nil then
     complain(tostring(why))
@@ -89,7 +87,7 @@ local function run(read: verb_spec.Read): integer
     for _, line in ipairs(records.lines) do
       log:say(line)
     end
-    -- The records have no summary but this one, for a stale result, which a query that finds nothing hears too.
+    -- JSON output prints no summary unless the result is stale, even when the query finds nothing.
     if stale ~= "" then local _, _ = logger.summary("docs", "answered " .. stale) end
     return if records.found then 0 else 1 end
   end

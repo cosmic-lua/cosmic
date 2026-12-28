@@ -1,22 +1,17 @@
---- The reader of a WireGuard config file, as `wg-quick` takes one
---- ([`cosmic.wireguard`]'s [`Wireguard.decode`]).
+--- Reads a WireGuard config file in `wg-quick` format ([`cosmic.wireguard`]'s [`Wireguard.decode`]).
 ---
---- A line is `Key = value`, in an `[Interface]` section or one of a
---- `[Peer]` section for each peer. The names are read in any case, as `wg`
---- reads them, and `#` starts a comment anywhere in a line.
+--- Each line is `Key = value` in an `[Interface]` section or a `[Peer]` section (one per peer). Key names are
+--- case-insensitive, as in `wg`, and `#` starts a comment anywhere on a line.
 ---
 --- - `[Interface]`: `PrivateKey`, `Address`, `ListenPort`, `DNS`, `MTU`.
---- - `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`,
----   `PersistentKeepalive`.
+--- - `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive`.
 ---
---- Any other is refused, and `wg-quick`'s own by a message that says why:
---- `PreUp`, `PostUp`, `PreDown` and `PostDown` run commands, `Table` and
---- `FwMark` steer the kernel's routes, and `SaveConfig` writes the file. A
---- line that a program passed over would leave its owner believing that it
---- holds, such as a firewall rule in a `PostUp`.
+--- Any other key is refused. `wg-quick`'s own keys are refused with a reason: `PreUp`, `PostUp`, `PreDown` and
+--- `PostDown` run commands, `Table` and `FwMark` steer the kernel's routes, and `SaveConfig` writes the file.
+--- Ignoring a line would leave the owner believing it takes effect, such as a firewall rule in `PostUp`.
 ---
---- A refusal names the line and the key at fault, and never quotes the
---- file: a private key pasted in the wrong place is in no message.
+--- A refusal names the line and key at fault, and never quotes the file: a private key pasted in the wrong place
+--- never appears in a message.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -31,8 +26,7 @@ local record Peer
   --- The 32-byte key both sides mix into each handshake (`PresharedKey`),
   --- a secret; nil for none.
   psk?: string
-  --- Where it is, `host:port`, an IPv6 address in brackets; nil for a peer
-  --- that connects from an address not known before.
+  --- The peer's `host:port` (IPv6 addresses in brackets), or nil if the peer connects from an unknown address.
   endpoint?: string
   --- The prefixes (`10.0.0.2/32`) whose packets go to it, and from which
   --- it may send.
@@ -54,8 +48,7 @@ local record Config
   listen_port?: integer
   --- The numeric addresses of the name servers asked through the tunnel.
   dns: {string}
-  --- The domains a name of one label is looked up under, the names among
-  --- the `DNS` lines.
+  --- Search domains for single-label names, taken from the domain names on `DNS` lines.
   search: {string}
   --- The largest packet it sends; nil for the default, 1420.
   mtu?: integer
@@ -108,7 +101,7 @@ end
 local record Section
   --- The line it starts at.
   line: integer
-  --- Each key's value, but a list's.
+  --- Each non-list key's value.
   values: mut {string: Value}
   --- The items of each key of [`LISTS`].
   lists: mut {string: mut {Value}}
@@ -124,7 +117,8 @@ local function section_at(line: integer): Section
   return { line = line, values = {}, lists = {} }
 end
 
---- `n` as a decimal of `least` to `most`; nil where `text` is none.
+--- Parses `text` as a decimal integer `n` from `least` to `most`. Returns nil if `text` is not a decimal in that
+--- range.
 local function number(text: string, least: integer, most: integer): integer?
   if text:find("^%d+$") == nil or #text > 5 then return nil end
   local n = math.tointeger(tonumber(text))
@@ -148,7 +142,7 @@ local function is_name(text: string): boolean
   return true
 end
 
---- `text`, an `Endpoint`, as `host:port`; nil where it is none.
+--- Returns `text` as `host:port` if it is an `Endpoint`, or nil if it is not.
 function WireguardConfig.endpoint(text: string): string?
   local bytes, port = Ip.endpoint(text)
   if bytes ~= nil then
@@ -242,7 +236,7 @@ local function peer_of(s: Section, secret: Key.Secret): (Peer) | (nil, Failure)
   if public == secret.public.bytes then
     return nil, refused(text.line, "a peer's PublicKey is this config's own: it takes the other side's")
   end
-  -- One of low order, such as 32 zeros, agrees on nothing with any key: no handshake can be made.
+  -- A low-order key, such as 32 zeros, cannot agree with any key, so no handshake can be made.
   local key = Key.public("x25519", public)
   if key == nil or secret:agree(key) == nil then
     return nil, refused(text.line, "PublicKey is not valid for a handshake")
@@ -282,7 +276,7 @@ local function peer_of(s: Section, secret: Key.Secret): (Peer) | (nil, Failure)
   return { public = public, psk = psk, endpoint = where, allowed_ips = allowed, keepalive_seconds = keepalive }
 end
 
---- The config `text` holds, as [`cosmic.wireguard`] documents it.
+--- Returns the config in `text`, as [`cosmic.wireguard`] documents it.
 function WireguardConfig.decode(text: string): (Config) | (nil, Failure)
   local own, rest = sections(text)
   if own == nil then return nil, rest end

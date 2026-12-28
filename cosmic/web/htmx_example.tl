@@ -8,9 +8,8 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- One handler returns a fragment for an htmx request and the whole page
---- for a browser, a boosted link and a history restore; both responses
---- vary on the headers that chose, so a cache keeps them apart.
+--- One handler returns a fragment for an htmx request and the whole page for a browser, a boosted link, or a history
+--- restore. Both responses vary on the headers that made the choice, so a cache keeps them apart.
 function Example.page()
   local app = Web.app{ routes = { Web.get("/items", function(req: Web.Request): Web.Response
     local rows = Html.trust("<li>one</li><li>two</li>")
@@ -65,9 +64,8 @@ function Example.head()
   assert(Html.raw(Htmx.head({ sse = true })):find(Htmx.integrity("sse"), 1, true))
 end
 
---- A handler reads what htmx says of the request; a poll that is done
---- gets 286, which htmx swaps in and then stops polling. The indicator
---- rules go in the app's stylesheet.
+--- A handler reads what htmx says of the request. A finished poll gets 286, so htmx swaps it in and stops polling.
+--- The indicator rules go in the app's stylesheet.
 function Example.poll()
   local app = Web.app{ routes = { Web.get("/job", function(req: Web.Request): Web.Response
     local seen = Htmx.request(req)

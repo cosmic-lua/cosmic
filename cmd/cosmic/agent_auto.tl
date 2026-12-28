@@ -1,27 +1,28 @@
---- Auto mode of `cosmic agent` (`--auto`): the judge ([`cosmic.agent.judge`]) says whether a command of the session may
---- connect to a host that no grant names, and the person is asked ([`cmd.cosmic.agent_ask`]) only where it is not sure.
---- Where nobody can be asked, such a connection is refused.
+--- Auto mode for `cosmic agent` (`--auto`): the judge ([`cosmic.agent.judge`]) decides whether a session command may
+--- connect to an ungranted host. The person is asked ([`cmd.cosmic.agent_ask`]) only when the judge is not sure. If
+--- nobody can be asked, the connection is refused.
 ---
---- It also judges what the session's own process does for a snippet that changes something elsewhere: a push, a pull
---- request, a call of an MCP tool ([`Judged.refusal`]). None of these asks the person without auto mode, so here the
---- judge only holds the agent back. That process holds the credentials, so it is the one that asks.
+--- The judge also checks actions that the session's own process performs for a snippet that change external state: a
+--- push, a pull request, or an MCP tool call ([`Judged.refusal`]). None of these prompt the person without auto mode,
+--- so here the judge only holds the agent back. Because the session's own process holds the credentials, it asks the
+--- judge.
 ---
---- The judge's yes holds for that host and port while the tool calls run that were running as it was asked: the next
---- ones are judged anew, the same code too. What it does not cover: a program that an earlier call left running may use
---- the yes of a later one for the same host, and a connection that is open stays open. A connection that comes while no
---- call runs is the person's to answer. The person's answer holds until the session ends, as without the judge.
+--- A yes from the judge holds for that host and port only while the tool calls running when it was asked finish.
+--- Later calls are judged again, even for the same code. Two limits apply: a program left running by an earlier call
+--- can use a later call's yes for the same host, and an open connection stays open. A connection attempted while no
+--- call is running goes to the person, whose answer holds until the session ends, as without the judge.
 ---
---- The process that asks is the one nearest the terminal, as for the person: on Linux the session's starter, outside
---- the session's sandbox, so no command can answer for itself. It reads the conversation in the sessions database, which
---- no command can write, once the session said which one is its own ([`Auto.pipes`]): it trusts the session's own process
---- for what the person said, as that process keeps the conversation. What was answered goes back to the session, which
---- shows it and tells the model what was refused.
+--- The process nearest the terminal asks the judge, as with prompts to the person. On Linux, that is the session's
+--- starter outside the session's sandbox, so no command can answer for itself. Once the session identifies its
+--- conversation ([`Auto.pipes`]), the starter reads it from the sessions database, which no command can write. It
+--- trusts the session's own process for what the person said, because that process maintains the conversation. The
+--- decision goes back to the session, which displays it and tells the model what was refused.
 ---
---- On a desktop in a browser tab the page is what refuses a host and asks the person, and the session's own program, which no
---- snippet runs in, is the judge: it answers the page at a socket ([`Auto.serve`]).
+--- In a desktop browser tab, the page refuses a host and asks the person. The session's own program, where no snippet
+--- runs, is the judge and replies to the page over a socket ([`Auto.serve`]).
 ---
---- By the same pipes a snippet's request to open a path to the sandbox goes out ([`cmd.cosmic.agent_grant`]), and its
---- answer comes back.
+--- A snippet's request to open a path to the sandbox goes out over the same pipes ([`cmd.cosmic.agent_grant`]), and
+--- the reply comes back over them.
 
 local Ask = require("cmd.cosmic.agent_ask")
 local type Child = require("cosmic.child")
@@ -37,31 +38,31 @@ local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
---- How many times in a row, and in all, the judge may refuse since the person last wrote. After that it is not asked:
---- the person decides, and where nobody is there every host is refused. An agent that is refused so often is on a way of
---- its own. Where nobody is there, an answer that is not sure counts among all.
+--- Maximum consecutive and total refusals from the judge since the person's last message. After either limit, the
+--- judge is not asked: the person decides, or if nobody is present, every host is refused. An agent refused that
+--- often is acting on its own. When nobody is present, an unsure answer counts toward the total.
 local REFUSED_IN_A_ROW <const> = 3
 local REFUSED_IN_ALL <const> = 20
 
---- How many times the judge is asked while the same tool calls run.
+--- Maximum times the judge is asked while the same tool calls run.
 local ASKED_AT_ONCE <const> = 64
 
---- How many different acts are allowed in one session, as the judge reads them all, and how many bytes of what each was
---- given it reads.
+--- Maximum distinct acts allowed in one session, because the judge reads them all, and maximum bytes of each act's
+--- input it reads.
 local MOST_DONE <const> = 200
 local MOST_DONE_GIVEN <const> = 500
 
---- The most bytes of a line that a desktop asks by, or tells the person's words by.
+--- Maximum length in bytes of a line from a desktop, whether a request or the person's words.
 local MOST_ASKED <const> = 4 << 20
 
---- The most of the judge's reason that is kept, in bytes.
+--- Maximum bytes kept from the judge's reason.
 local MOST_WHY <const> = 500
 
---- What the judge says of one act while the same tool calls run; nil until it has answered.
+--- The judge's verdict for one act while the same tool calls run. `answer` is nil until the judge replies.
 local record Kept
   mut answer?: Judge.Answer
   mut why: string
-  --- Wakes the connections that wait for it.
+  --- Wakes connections waiting for the answer.
   told: Poll.Notifier
 end
 
@@ -69,65 +70,66 @@ end
 local record Note
   --- What was asked: "connect to pypi.org:443".
   does: string
-  --- Whether it was let by.
+  --- Whether the act was allowed.
   allowed: boolean
   why: string
 end
 
---- The conversation, and what the judge asks with.
+--- The conversation and options for the judge.
 local record Talk
   messages: {Json.Value}
   judge: Judge.Options
-  --- What of the person's words the messages lack ([`Judge.Act`]).
+  --- Which of the person's words `messages` omits ([`Judge.Act`]).
   left_out?: string
-  --- Keeps a request of the judge's with those of the session.
+  --- Records a judge request alongside the session's requests.
   keep?: function(request: Sessions.Request)
 end
 
 --- The judge of one session.
 local class Judged
-  --- The conversation as it stands, nil and why where it cannot be read.
+  --- Returns the current conversation, or nil and a failure if it cannot be read.
   mut talk: function(): (Talk) | (nil, Failure)
-  --- Asks the person; nil where nobody is there.
+  --- Asks the person, or nil if nobody is present.
   person?: Ask.Asker
-  --- Whether another program asks the person where the judge is not sure, which counts as no refusal then.
+  --- Whether another program asks the person when the judge is unsure. When true, an unsure answer does not count as
+  --- a refusal.
   asks_elsewhere: boolean
-  --- What a note begins with where the judge is not sure and `person` is nil.
+  --- Prefix for a note when the judge is unsure and `person` is nil.
   unsure_said: string
-  --- Hears each answer of the judge once.
+  --- Receives each answer from the judge once.
   mut note: function(note: Note)
-  --- What was answered at this place of the conversation, by the act.
+  --- Cached answers at the current point in the conversation, keyed by act.
   mut kept: mut {string: Kept}
-  --- That place: how many messages there are. A tool call that runs adds none.
+  --- Current point in the conversation, counted in messages. A running tool call adds none.
   mut place: integer
-  --- The reason that was last told there, by the act.
+  --- Last reason reported at the current point in the conversation, keyed by act.
   mut noted: mut {string: string}
-  --- How often the judge was asked there.
+  --- Number of times the judge was asked at the current point in the conversation.
   mut asked: integer
-  --- How many messages the person had written, and what was refused since.
+  --- Count of the person's messages, and consecutive and total refusals since the last one.
   mut said: integer
   mut in_a_row: integer
   mut in_all: integer
-  --- Asks the person about an act the session itself does, where they are at its terminal: true for yes, false for no,
-  --- nil where the wait was cancelled.
+  --- Asks the person at the terminal about an act the session itself does. Returns true for yes, false for no, or nil
+  --- if the wait was cancelled.
   confirm?: function(does: string, given: string, why: string): boolean?
-  --- What [`Judged:refusal`] let by in the session, also in an earlier run of it.
+  --- Acts that [`Judged:refusal`] allowed in this session, including earlier runs.
   mut done: mut {Sessions.Allowed}
-  --- How many messages of the session were of talks that the person had cleared then ([`Judge.over`]).
+  --- Number of session messages from conversations the person had cleared ([`Judge.over`]).
   mut over: integer
-  --- Keeps one more of it for a later run.
+  --- Records one more allowed act for a later run.
   keep: function(does: string, given: string): (true) | (nil, Failure)
-  --- Held while one act is judged by [`Judged:refusal`], so that the next is judged with it.
+  --- Held while [`Judged:refusal`] judges one act, so the next act sees its result.
   one: Poll.Lock
 
-  --- Goes on with a session that was started again: what was refused still counts.
+  --- Continues with a restarted session, keeping the refusal counts.
   function moves(self, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
     self.talk, self.note, self.place = talk, note, -1
   end
 
-  --- What the judge says of `does` with `given` ([`Judge.Act`]), which the calls that run now would do: nil where the
-  --- task that asks was cancelled. Where `each`, a yes is for this one time alone, and the next is judged anew. `unread`
-  --- says why nobody can judge it but the person.
+  --- Returns the judge's verdict for `does` with `given` ([`Judge.Act`]) for the running tool calls, or nil if the
+  --- calling task was cancelled. When `each` is true, a yes applies only once and the next request is judged again.
+  --- `unread` explains why only the person can judge the act.
   function judge(self, does: string, given?: string, each?: boolean, unread?: string): Kept?
     local key = does .. "\0" .. (given or "")
     local talk, talk_why = self.talk()
@@ -148,7 +150,7 @@ local class Judged
     if found ~= nil and found.answer == nil then
       local woken, _ = found.told:wait()
       if not woken then return nil end
-      -- One whose connection ended before the judge answered is asked anew.
+      -- If the earlier connection ended before the judge answered, ask again.
       if found.answer == nil then return self:judge(does, given, each, unread) end
     end
     if found == nil then
@@ -176,11 +178,11 @@ local class Judged
         verdict = Judge.ask(talk.judge, talk.messages, act)
         local request, keep_request = verdict.request, talk.keep
         if request ~= nil and keep_request ~= nil then keep_request(request) end
-        -- Cancelled, as the connection ended: what the judge said then is no answer.
+        -- The connection ended and cancelled this task; discard the judge's answer.
         local here, _ = Clock.sleep(0)
         if here == nil then return nil end
-        -- The conversation went on meanwhile, as a program that an earlier call left running may connect at any time: the
-        -- judge did not see all of it.
+        -- The conversation moved on meanwhile (a program left running by an earlier call can connect at any time), so
+        -- the judge did not see all of it.
         local now, _ = self.talk()
         if now == nil or #now.messages ~= place then
           return self:judge(does, given, each, unread)
@@ -195,9 +197,9 @@ local class Judged
         self.in_all = self.in_all + 1
       end
       fresh.why, fresh.answer = String.as_utf8(String.cut(verdict.why, MOST_WHY)), verdict.answer
-      -- What a fault left open may be answered the next time.
+      -- Do not cache an answer left open by a fault, so the next call can try again.
       if verdict.answer == "ask" and verdict.usage == nil then kept[key] = nil end
-      -- Each is told once, however often a program tries again.
+      -- Report each reason once, no matter how often a program retries.
       if (verdict.answer ~= "ask" or (self.person == nil and self.confirm == nil and not self.asks_elsewhere)) and self.noted[key] ~= fresh.why then
         self.noted[key] = fresh.why
         self.note({ does = act.does, allowed = verdict.answer == "yes",
@@ -208,7 +210,7 @@ local class Judged
     return found
   end
 
-  --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks.
+  --- Returns whether a program may connect to `host` at `port`, for [`Child.Options.ask_connect`].
   function decide(self, host: string, port: integer): Child.Approval?
     local target = Ip.authority(host, port)
     local person = self.person
@@ -224,16 +226,17 @@ local class Judged
     return if said ~= nil then "once" else nil end
   end
 
-  --- Why the calls that run may not do `does` with `given`, for the model to read; nil where they may, this once. Where
-  --- the judge is not sure, the model is told to ask the person, whose answer the judge then reads with the question. Where `unread` says why the
-  --- judge cannot know what it does, it is not asked.
+  --- Returns why the running calls may not do `does` with `given`, for the model to read, or nil if they may do it
+  --- once. When the judge is unsure, the model is told to ask the person, and the judge later reads the person's
+  --- answer with the question. When `unread` explains why the judge cannot know what the act does, the judge is not
+  --- asked.
   function refusal(self, does: string, given?: string, unread?: string): string?
     local taken, _ = self.one:acquire()
     if taken == nil then return "stopped" end
     local _ <close> = Defer.new(function() self.one:release() end)
     local talk, _ = self.talk()
     local over = if talk ~= nil then Judge.over(talk.messages) else self.over end
-    -- The session forgot what it let by as it was cleared.
+    -- Reset the list of allowed acts when the session is cleared.
     if over ~= self.over then self.done = {} end
     self.over = over
     if #self.done >= MOST_DONE then
@@ -250,7 +253,8 @@ local class Judged
       self.in_a_row = 0
     end
     if found.answer == "yes" or said == true then
-      -- Kept before it is made: what a run that ends here made unkept, the next would take for not made.
+      -- Record the act before it runs: if this run ends before recording it, the next run would assume it never
+      -- happened.
       local kept = String.as_utf8(String.cut(given or "", MOST_DONE_GIVEN))
       if #(given or "") > MOST_DONE_GIVEN then kept = kept .. " (cut)" end
       local written, why = self.keep(does, kept)
@@ -278,7 +282,7 @@ local class Judged
   end
 end
 
---- `text`, the person's, without the name of the window that words they quote come from, which an agent may have chosen
+--- Returns the person's `text` without the window name attached to quoted lines, which an agent may have chosen
 --- (`quoted` in comment.js).
 local function own_words(text: string): string
   return (("\n" .. text):gsub("(\n> [^\n]*)\n%([^\n]*%)", "%1"):sub(2))
@@ -300,9 +304,11 @@ local function found_in(text: string, said: {string}, from: integer): ({string},
   return out, from
 end
 
---- `messages` with the person's words alone, as many as before, and whether some may be missing. Where the page tells them, these are `said`, of
---- which the messages show the place alone: one that no message has did not go to the agent. Else they are what the messages say in the
---- person's name. What the first `kept_before` say so goes, and what the agent says in them, as they were read from the sessions database, which each program in the tab can write.
+--- Returns `messages` with only the person's words (preserving the message count) and whether some words may be
+--- missing. When `said` is given by the page, it supplies the person's words and `messages` only gives their
+--- positions; an entry in `said` that appears in no message did not reach the agent. Otherwise, the words come from
+--- what `messages` attributes to the person. Words from the first `kept_before` messages, and what the agent says in
+--- them, are dropped because they were read from the sessions database, which any program in the tab can write.
 local function persons(messages: {Json.Value}, kept_before: integer, said?: {string}): ({Json.Value}, boolean)
   local out: mut {Json.Value} = {}
   local missing = false
@@ -355,82 +361,83 @@ local record Auto
   type Note = Note
   type Talk = Talk
 
-  --- What a held session asks its starter, which the terminal belongs to.
+  --- A request from a held session to its starter, which owns the terminal.
   record Request
-    --- What its answer names.
+    --- Request id referenced by the answer.
     n: integer
-    --- A path to open to its sandbox, and the letters; empty for a question.
+    --- Path and letters to open to the sandbox; empty for a question.
     path: string
     letters: string
-    --- What it asks the person, and why the judge is not sure; empty for a path.
+    --- Question for the person and why the judge is unsure; empty for a path request.
     question: string
     why: string
   end
 
-  --- What a held session said of itself.
+  --- State reported by a held session.
   record Said
-    --- Its id, once it said it.
+    --- The session's id, once reported.
     mut id?: integer
     --- Whether auto mode is on.
     mut auto: boolean
-    --- What it asked to have opened and got no answer about, the first of it first.
+    --- Unanswered requests from the session, oldest first.
     requests: mut {Auto.Request}
-    --- The numbers of those it waits for no more.
+    --- Ids of cancelled requests.
     cancelled: mut {integer}
   end
 
-  --- What a session let by, for its judge to weigh the next act with.
+  --- Acts a session allowed, for its judge to weigh the next act.
   record Own
-    --- All of it so far ([`Sessions.allowed`]).
+    --- Acts allowed so far ([`Sessions.allowed`]).
     done: mut {Sessions.Allowed}
-    --- Keeps one more ([`Sessions.keep_allowed`]).
+    --- Records one more allowed act ([`Sessions.keep_allowed`]).
     keep: function(does: string, given: string): (true) | (nil, Failure)
-    --- Asks the person ([`Judged.confirm`]); nil where they are at no terminal.
+    --- Asks the person ([`Judged.confirm`]), or nil if there is no terminal.
     confirm?: function(does: string, given: string, why: string): boolean?
   end
 
   --- The two pipes between a held session and its starter.
   record Pipes
-    --- The descriptors the session is started with, by their numbers there.
+    --- File descriptors passed to the session, keyed by their fd numbers in the session.
     fds: {integer: integer}
-    --- What the session said up to now.
+    --- Returns what the session has reported so far.
     said: function(): Said
     --- Sends the session a note.
     note: function(note: Note)
-    --- Answers its request `n`: `refused` says why it is not opened, nil that it is, and `already` that it was before.
+    --- Replies to request `n`. `refused` gives the reason it was denied, or nil if granted; `already` is true if it
+    --- was granted earlier.
     answer: function(n: integer, refused?: string, already?: boolean)
-    --- Waits until it may have said something; false where the wait was cancelled.
+    --- Waits until the session may have sent data. Returns false if the wait was cancelled.
     wait: function(): boolean
-    --- Closes both pipes, once the session has ended or could not start.
+    --- Closes both pipes after the session ends or fails to start.
     release: function()
   end
 
-  --- What a held session does with them.
+  --- A held session's side of the pipes.
   record Held
-    --- Says which session this is.
+    --- Reports this session's `id` to the starter.
     say: function(id: integer)
-    --- Says that auto mode is on or off.
+    --- Reports whether auto mode is on or off.
     auto: function(on: boolean)
-    --- The notes since the last call.
+    --- Returns notes received since the last call.
     notes: function(): {Note}
-    --- Asks to have `path` opened, and waits for the answer: why it is not; nil where it is, once the session starts
-    --- again.
+    --- Asks to open `path` with `letters` and waits for the reply. Returns the refusal reason, or nil if it will be
+    --- opened when the session restarts.
     request: function(path: string, letters: string): string?
-    --- Asks the person `question` by the starter's terminal, and says why: nil where the wait was cancelled.
+    --- Asks the person `question` on the starter's terminal with reason `why`. Returns nil if the wait was cancelled.
     confirm: function(question: string, why: string): boolean?
-    --- Whether something was opened: the session is to end, and is started again.
+    --- Returns whether a path was opened, meaning the session must end so the starter can restart it.
     opened: function(): boolean
   end
 end
 
---- The numbers in a held session of the pipe it says its id by, and whether auto mode is on, and of the one its notes come by: beside
---- [`Auth.KEYS_FD`], above what a run opens itself.
+--- File descriptor numbers in a held session for the pipe that reports its id and auto-mode state, and the pipe that
+--- delivers notes. Chosen beside [`Auth.KEYS_FD`], above what a run opens itself.
 local ID_FD <const> = 201
 local NOTES_FD <const> = 202
 
---- The judge of a session whose conversation is `talk`'s: `note` hears its answers, `person` is asked where it is not
---- sure. `own` is for a judge of what the session itself does ([`Judged:refusal`]), and `asks_elsewhere` for one that
---- [`Auto.serve`] answers with.
+--- Returns a judge for the conversation from `talk`. `note` receives its answers, and `person` is asked when the
+--- judge is unsure. Pass `own` to judge acts the session itself does ([`Judged:refusal`]), and `asks_elsewhere` for a
+--- judge used by [`Auto.serve`].
 function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note: Note), person?: Ask.Asker, own?: Auto.Own, asks_elsewhere?: boolean): Judged
   local now: Talk? = nil
   if own ~= nil then now = (talk()) end
@@ -441,7 +448,7 @@ function Auto.new(talk: function(): (Talk) | (nil, Failure), note: function(note
     keep = if own ~= nil then own.keep else function(_: string, _: string): (true) | (nil, Failure) return true end end }
 end
 
---- Makes the pipes for a session about to be started held, auto mode on or not.
+--- Creates the pipes for a held session about to start, with auto mode set to `auto`.
 function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
   local up, up_why = sys.pipe()
   if up == nil then return nil, Failure.new("auto mode: " .. tostring(up_why)) end
@@ -499,7 +506,7 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
       local _, _ = sys.write(down.writer, assert(Json.encode(fields)) .. "\n")
     end,
     wait = function(): boolean
-      -- A question about a host may have read what came: looked at again each second.
+      -- A host question may have already read incoming data, so recheck every second.
       local _, _ = Poll.readable(up.reader, Clock.seconds(1))
       local here, _ = Clock.sleep(0)
       return here ~= nil
@@ -512,7 +519,7 @@ function Auto.pipes(auto: boolean): (Auto.Pipes) | (nil, Failure)
   }
 end
 
---- The pipes of this process, a session started held with [`Auto.pipes`].
+--- Returns the pipe handles for this process when started as a held session with [`Auto.pipes`].
 function Auto.held(): Auto.Held
   local rest = ""
   local came: mut {Note} = {}
@@ -543,7 +550,8 @@ function Auto.held(): Auto.Held
     end
     rest = rest:match("[^\n]*$") or ""
   end
-  --- Sends one question, and waits for its answer: "" for yes, else why not; nil where the wait was cancelled.
+  --- Sends one question and waits for the reply. Returns "" for yes, the refusal reason otherwise, or nil if the wait
+  --- was cancelled.
   local function ask(fields: mut {string: Json.Value}, opens: boolean): string?
     asked = asked + 1
     local n = asked
@@ -551,7 +559,7 @@ function Auto.held(): Auto.Held
     fields["n"] = n
     local text, bad = Json.encode(fields)
     if text == nil then return "the request could not be sent: " .. tostring(bad) end
-    -- The starter's terminal shows no question that nobody waits for.
+    -- Notify the starter on cancel so its terminal does not show an abandoned question.
     local function gone(): string?
       local _, _ = sys.write(ID_FD, assert(Json.encode({ n = n, cancelled = true })) .. "\n")
       return nil
@@ -596,11 +604,15 @@ function Auto.held(): Auto.Held
   }
 end
 
---- Answers what the page of a desktop asks at `conn`, until it ends: each line `{"n": 1, "does": "connect to a.example:443"}`
---- with `{"n": 1, "answer": "yes", "why": "..."}`, and more than one at a time. `talk` is the session's. After a line
---- `{"tells": true}` the page says what the person wrote, `{"said": "..."}`, before the agent gets it, and that alone is their word, whatever
---- the messages say. It is empty where they said what is not to be had without the agent's words. A line `{"n": 1, "gone": true}` says that nobody waits for that any more. The judge is not
---- asked where no word of the person's is at hand. The first `kept_before` messages come from an earlier run, and count for nothing too; `note` hears each yes and no once.
+--- Serves requests from a desktop page on `conn` until it closes. Replies to each line
+--- `{"n": 1, "does": "connect to a.example:443"}` with `{"n": 1, "answer": "yes", "why": "..."}`, handling multiple
+--- requests concurrently. `talk` supplies the session's conversation.
+---
+--- After a line `{"tells": true}`, the page sends what the person wrote as `{"said": "..."}` before the agent
+--- receives it, and only those strings count as the person's words regardless of the messages. An empty string marks
+--- input that cannot be read without the agent's words. A line `{"n": 1, "gone": true}` cancels that request. The
+--- judge is not asked when none of the person's words are available. The first `kept_before` messages come from an
+--- earlier run and do not count either. `note` receives each yes and no once.
 function Auto.serve(conn: Stream.Duplex, kept_before: integer, talk: function(): (Talk) | (nil, Failure), note: function(note: Note))
   local said: mut {string} = {}
   local tells = false
