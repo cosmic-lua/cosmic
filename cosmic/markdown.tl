@@ -106,8 +106,8 @@ local record Markdown
     --- What it holds, in order. The runs of text in it, at any depth, are in the order of the source.
     kids: {Node}
     --- The characters that a `text` or a `time` shows, or the whole of a [`code_block`]. Where a `text` is as long as its
-    --- `length`, each byte of it is the byte of the source at the same distance from `offset` (in code, a line break
-    --- or a tab may show as a space). Where it is not, the whole of it stands for those bytes: a tab shown as spaces, `&lt;` in
+    --- `length`, each byte of it is the byte of the source at the same distance from `offset` (a line break or
+    --- a tab may show as a space, and a `\r` as a `\n`). Where it is not, the whole of it stands for those bytes: a tab shown as spaces, `&lt;` in
     --- a summary, a NUL.
     text?: string
     --- The level of a `heading`, 1 to 6.
@@ -817,10 +817,11 @@ local function inline(j: Joined, first_byte: integer, last_byte: integer, in_lin
             if #kids == 0 and link.dest ~= "" then
               -- The target as it reads, with no backslash of an escape.
               local shows: mut {Node} = {}
+              local target, ahead = text:sub(link.dest_first, link.dest_last), link.dest_first - 1
               local from, look, last = link.dest_first, link.dest_first, link.dest_last
               while from <= last do
-                local escape = text:find("\\%p", look)
-                local stop = if escape ~= nil and escape < last then escape - 1 else last end
+                local escape = target:find("\\%p", look - ahead)
+                local stop = if escape ~= nil and ahead + escape < last then ahead + escape - 1 else last end
                 if from <= stop then runs_to(shows, j, base + from, base + stop, false) end
                 if stop == last then break end
                 from, look = stop + 2, stop + 3

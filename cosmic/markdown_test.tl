@@ -184,7 +184,7 @@ end
 local function test_pathological_input_is_linear()
   for _, piece in ipairs({ "[", "[a](", "![", "`", "``", "*a ", "_a ", "**a *b ", "~~a ", "<a ", "> ", "- ", "1. ",
       "| a |\n", "[a](b \"", "\\", "&", "    ", "```\n", "[a](b) ", "*a* ", "[`", "[a `", "![![", "[`x``x```x````x`````x", "<details>\n",
-      "<details>\n</details>\n", "</details>\n" }) do
+      "<details>\n</details>\n", "</details>\n", "[](a)\\b " }) do
     local seen = {}
     local ok = false
     for _ = 1, ATTEMPTS do
