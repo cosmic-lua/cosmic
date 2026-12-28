@@ -1,8 +1,6 @@
---- HTTP and HTTPS requests, typed: HTTP and HTTPS only, with no cookies
---- and no compressed transfer-encoding. HTTP/1.1 by default; HTTP/2
---- where [`Http.Options.version`] says "2". A compressed body
---- (`Content-Encoding`: zstd, gzip or deflate) is asked for and decoded
---- only when `opts.decompress` says so.
+--- Typed HTTP and HTTPS requests only, with no cookies and no compressed transfer-encoding. Uses HTTP/1.1 by default,
+--- or HTTP/2 when [`Http.Options.version`] is "2". Requests and decodes a compressed body (`Content-Encoding`: zstd,
+--- gzip or deflate) only when `opts.decompress` is set.
 ---
 ---     local got = assert(Http.get("https://example.com/", { timeout_ns = Clock.seconds(30) }))
 ---     if got.status // 100 ~= 2 then error("HTTP " .. tostring(got.status) .. ": " .. got.body) end
@@ -11,46 +9,34 @@
 ---     local ok, trouble = Http.download(
 ---       "https://example.com/big.zip", "big.zip", { timeout_ns = Clock.minutes(10), digests = { ["sha256"] = "..." } })
 ---
---- Every request but [`Http.fetch`]'s states `timeout_ns`, how long the whole of it may take
---- ([`Http.FOREVER`] for a stream meant to run until it is closed): a
---- request left to wait for good is a fault no one sees.
+--- Every request except [`Http.fetch`] requires `timeout_ns`, the limit for the whole request (use [`Http.FOREVER`]
+--- for a stream meant to run until closed). A request left to wait forever is a fault no one sees.
 ---
---- [`Http.open`] blocks until the final response's headers have arrived
---- (following every redirect `opts.follow` allows) and hands back a
---- [`Response`] whose body is read a chunk at a time -- a
---- [`cosmic.stream`] Reader, so [`Stream.copy`], [`Stream.transform`] and the
---- rest take it as they take a file; [`Http.request`] reads the whole
---- body for the common case, with any method ([`Http.get`] for a GET),
---- and [`Http.download`] streams it straight to a file, verifying a
---- checksum while it goes. [`Http.fetch`] is the short form for a program
---- that reads one page or API reply as data.
+--- [`Http.open`] blocks until the final response's headers arrive (following every redirect `opts.follow` allows) and
+--- returns a [`Response`] whose body is a [`cosmic.stream`] Reader. Read it a chunk at a time, or pass it to
+--- [`Stream.copy`], [`Stream.transform`] and the rest like a file. [`Http.request`] reads the whole body for any
+--- method ([`Http.get`] for GET). [`Http.download`] streams the body straight to a file and verifies a checksum as it
+--- goes. [`Http.fetch`] is the short form for a program that reads one page or API reply as data.
 ---
---- A proxy that the environment names (`http_proxy`, `https_proxy`,
---- `all_proxy`, `no_proxy`) is used as curl uses it, with one exception.
---- A request to this machine (127/8, ::1, localhost and the names under
---- it) skips a proxy that is not on this machine, so the request and a
---- token in its headers do not leave the machine; with `follow`, each
---- redirect's own host decides. A proxy on loopback, such as a
---- sandbox's relay, is kept.
+--- Environment proxy settings (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`) work as in curl, with one
+--- exception. A request to this machine (127/8, ::1, localhost and names under it) skips any proxy not on this
+--- machine, so the request and any token in its headers do not leave it. With `follow`, each redirect's own host
+--- decides. A proxy on loopback, such as a sandbox's relay, is still used.
 ---
---- Over the network, a host that is a number and no address in full
---- (`127.1`, `0x7f000001`) is refused, as is an IPv6 address with a
---- zone. So is a name not in ASCII: write its punycode (`xn--`).
+--- Over the network, the client refuses numeric hosts that are not full addresses (`127.1`, `0x7f000001`) and IPv6
+--- addresses with a zone. It also refuses non-ASCII host names; write their punycode (`xn--`).
 ---
---- To call a rate-limited API in a loop, with [`Http.Options.retry`] and
---- [`Http.Options.pace`], see [the rate-limit guide](../../doc/guides/http-pacing.md).
+--- To call a rate-limited API in a loop with [`Http.Options.retry`] and [`Http.Options.pace`], see [the rate-limit
+--- guide](../../doc/guides/http-pacing.md).
 ---
---- In a task of [`Poll.run`] -- a server's handler, say -- a request waits
---- through the run, as [`cosmic.net`] waits: the other tasks go on
---- while it waits for the server, so a handler that calls another
---- service stalls no other connection, and a request to this program's
---- own server gets its response. A cancelled task's request ends with
---- [`Poll.CANCELLED`], and, as in [`cosmic.net`], a signal does not end
---- one. Anywhere else a request holds the thread until the response comes,
---- or a signal the innermost [`Signal.guard`] caught ends it.
+--- In a [`Poll.run`] task, such as a server handler, a request waits through the run while waiting for the server, as
+--- [`cosmic.net`] does. Other tasks continue, so a handler that calls another service does not stall other
+--- connections, and a request to this program's own server gets its response. A cancelled task's request fails with
+--- [`Poll.CANCELLED`], and a signal does not end it, as in [`cosmic.net`]. Outside [`Poll.run`], a request holds the
+--- thread until the response arrives or a signal that the innermost [`Signal.guard`] caught ends it.
 ---
---- The server is [`cosmic.http.server`], apart from this client so that a
---- program that only fetches does not carry a server.
+--- The server lives in [`cosmic.http.server`], separate from this client, so a program that only fetches does not
+--- carry a server.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -82,16 +68,14 @@ local type Fetch = require("cosmic.http.fetch")
 local type Scripts = require("cosmic.http.script")
 local type Tls = require("cosmic.tls")
 
---- A response's body, decoded where that was asked, read by one caller at
---- a time: a second read that waited would take the bytes of the
---- connection's next response, once this one is read to its end.
+--- A response body, decoded if requested, read by one caller at a time. A second read that waited would take bytes
+--- from the connection's next response once this one ends.
 local class OneRead is Stream.Reader
   source: Stream.Reader
   mut closed: boolean
   --- A read is in progress.
   mut reading: boolean
-  --- One never returned: it raised, or its task was killed. What it had
-  --- taken of the body is not known.
+  --- A read never returned because it raised or its task was killed. How much of the body it read is unknown.
   mut cut: boolean
   skip?: function(OneRead, n: integer): (true) | (nil, Failure)
 
@@ -121,7 +105,7 @@ local class OneRead is Stream.Reader
     return self.source:close()
   end
 
-  --- Ends a read, which returned where `reading` is false.
+  --- Ends a read. A normal return clears `reading` before this runs.
   function __close(self)
     if self.reading then self.reading, self.cut = false, true end
   end
@@ -146,12 +130,10 @@ local class Response is Stream.Reader
   --- Internal: whether `close` was called. No caller reads or writes it.
   mut closed: boolean
 
-  --- The next chunk of the body, as [`Stream.Reader`] reads it; decoded
-  --- when `opts.decompress` asked for it. One read at a time: a second
-  --- that waited would take the bytes of the connection's next response,
-  --- once this one is read to its end, so it is refused. A read that a
-  --- raise or the end of its task cut short is the last: the next one
-  --- closes the response and says so.
+  --- Returns the next chunk of the body, as [`Stream.Reader`] does, decoded when `opts.decompress` is set. Only one
+  --- read may run at a time. A second read is refused because waiting would take bytes from the connection's next
+  --- response once this one ends. If a raise or the end of its task cuts a read short, the next read closes the
+  --- response and fails.
   function read(self, max_bytes?: integer): (Codec.Bytes | false) | (nil, Failure)
     return self.body:read(max_bytes)
   end
@@ -167,8 +149,7 @@ local class Response is Stream.Reader
     local _, _ = self:close()
   end
 
-  --- What the request wrote to its connections; for tests with a
-  --- `script`. Raises after `close`.
+  --- Returns what the request wrote to its connections, for tests using a `script`. Raises after `close`.
   function sent(self): string
     local script = self.script
     if script == nil then
@@ -182,17 +163,17 @@ end
 local record Http
   --- When and how long [`Http.Options.retry`] sends a request again.
   record Retry
-    --- The most requests sent in all, the first included: at least 1.
+    --- Maximum total requests sent, including the first. At least 1.
     attempts: integer
-    --- The statuses that are sent again, `{429, 503}` by default. At
-    --- least one, each an integer from 100 to 599.
+    --- HTTP status codes that trigger a retry, `{429, 503}` by default. Must hold at least one status, each an
+    --- integer from 100 to 599.
     statuses?: {integer}
     --- How long to wait before the first retry, in nanoseconds; 1
     --- second by default. Each retry waits twice as long as the one
     --- before, up to `max_wait_ns`.
     backoff_ns?: integer
-    --- The longest one wait, in nanoseconds; 60 seconds by default.
-    --- Also the longest `Retry-After` that is waited out.
+    --- Maximum wait between retries, in nanoseconds; 60 seconds by default. A response whose `Retry-After` is longer
+    --- is returned at once, with no retry.
     max_wait_ns?: integer
   end
 
@@ -204,264 +185,178 @@ local record Http
     interval_ns: integer
   end
 
-  --- One request. `follow` defaults to true, `max_redirects` to 10;
-  --- a followed 303, or a 301/302 after a POST, turns the request
-  --- into a GET, as RFC 9110 says. `method` is case-sensitive, as
-  --- HTTP's are, and defaults to GET, or POST when there is a `body`;
-  --- [`Http.request`] takes the method as its first argument instead,
-  --- and [`Http.get`] sends GET and no body.
+  --- Options for one request. `follow` defaults to true, and `max_redirects` defaults to 10. Following a 303, or a
+  --- 301 or 302 after a POST, changes the request to GET, per RFC 9110. `method` is case-sensitive and defaults to
+  --- GET, or POST when `body` is set. [`Http.request`] takes the method as its first argument instead, and
+  --- [`Http.get`] sends GET with no body.
   ---
-  --- `redirect_protocols`, a list of "http" and "https", names the
-  --- schemes a redirect may lead to (the start URL's own is not limited
-  --- by it): `{"https"}` refuses a redirect to http, and the redirect
-  --- refused fails the request. By default it is `{"https"}` for a URL
-  --- that starts with https, so such a request never falls back to
-  --- plaintext, and both for one that starts with http;
-  --- `{"http", "https"}` lets an https request follow a redirect to
-  --- http. An empty list or any other entry raises (`follow = false`
-  --- is how to take no redirect).
+  --- `redirect_protocols` lists the schemes a redirect may follow, chosen from "http" and "https". It does not
+  --- restrict the starting URL. For example, `{"https"}` refuses a redirect to http and fails the request. The
+  --- default is `{"https"}` for an https URL, preventing fallback to plaintext, and `{"http", "https"}` for an http
+  --- URL. Pass `{"http", "https"}` to let an https request follow a redirect to http. An empty list or any other
+  --- value raises; use `follow = false` to disable redirects.
   ---
-  --- A redirect to another origin (another scheme, host or port than
-  --- the URL it redirects from) drops every header of `headers` from that hop
-  --- and every later one, a hop back to the first origin included, but
-  --- Accept, Accept-Encoding, Accept-Language, Cache-Control,
-  --- Content-Length, Content-Type, Range, User-Agent and each If-*, in
-  --- any case: any other might be a credential (Authorization, Cookie,
-  --- X-Api-Key, Signature and whatever an API names). A caller who must
-  --- send one to the new origin passes `follow = false` and follows
-  --- `Location` itself. A redirect to another origin that would send the
-  --- request's body again -- a 307 or 308, or a 301 or 302 after a
-  --- method other than POST -- fails the request instead: a body is the
-  --- caller's for the origin it named (a token form, a client secret).
+  --- A redirect to another origin (a different scheme, host, or port) drops all headers in `headers` for that hop and
+  --- every later hop, even if a later hop returns to the original origin. The only headers kept (in any case) are
+  --- Accept, Accept-Encoding, Accept-Language, Cache-Control, Content-Length, Content-Type, Range, User-Agent, and
+  --- any If-* header. Other headers may hold credentials (such as Authorization, Cookie, X-Api-Key, or Signature). To
+  --- send credentials to a new origin, pass `follow = false` and follow `Location` yourself. A cross-origin redirect
+  --- that would resend the request body (a 307 or 308, or a 301 or 302 after a method other than POST) fails the
+  --- request, because the body belongs only to the original origin (such as a token form or client secret).
   ---
-  --- [`Http.request`] and [`Http.get`] read at most `max_bytes` of the
-  --- body (16 MiB by default; `math.maxinteger` lifts it): a longer one
-  --- fails the request, unread past the limit, and one whose
-  --- Content-Length says it is longer fails before any of it is read.
-  --- With `decompress` the limit counts the decoded bytes.
-  --- [`Http.download`] has a `max_bytes` of its own, 1 GiB by default,
-  --- held the same way. [`Http.open`] takes none: its caller
-  --- reads the body a chunk at a time. A response's headers are bounded
-  --- to 300 KiB, past which the request fails.
+  --- [`Http.request`] and [`Http.get`] read at most `max_bytes` of the body (16 MiB by default; set `math.maxinteger`
+  --- for no limit). A longer body fails the request without reading past the limit, and a body whose Content-Length
+  --- exceeds `max_bytes` fails before any bytes are read. With `decompress`, the limit counts decoded bytes.
+  --- [`Http.download`] enforces its own `max_bytes` the same way, with a 1 GiB default. [`Http.open`] has no body
+  --- limit because the caller reads chunks directly. Response headers are limited to 300 KiB; larger headers fail the
+  --- request.
   ---
-  --- The headers are read as [`cosmic.http.message`] reads them: a
-  --- response with a line that ends in a bare LF, a folded line, a
-  --- control byte in a value, or both a Content-Length and a
-  --- Transfer-Encoding fails the request. So does a Content-Length or
-  --- Transfer-Encoding in `headers`, which the request writes itself,
-  --- and a header named there twice in two cases.
+  --- Headers follow [`cosmic.http.message`] rules. A response fails the request if it has a bare LF line ending, a
+  --- folded line, a control byte in a value, or both Content-Length and Transfer-Encoding. The request also fails if
+  --- `headers` sets Content-Length or Transfer-Encoding (which the client writes itself) or repeats a header name in
+  --- different cases.
   ---
-  --- A connection whose response was read to its end is kept for the
-  --- next request to the same server. One the server closed meanwhile is
-  --- dialed again; one it closes just as a request goes is too, where
-  --- the request is a GET, HEAD, OPTIONS, TRACE, PUT or DELETE. One of
-  --- any other method fails, as the server may have acted on it, so it
-  --- goes over a kept connection only within two seconds of the last
-  --- response, and over a new one after. One with a Reader `body`, which
-  --- is read once, always goes over a new one.
+  --- When a response is read to the end, the client keeps the connection for the next request to the same server. If
+  --- the server closes a kept connection before the next request, the client dials again. If the server closes it
+  --- just as a request is sent, the client retries on a new connection for GET, HEAD, OPTIONS, TRACE, PUT, and
+  --- DELETE. Any other method fails instead, because the server may have acted on it. For those other methods, the
+  --- client reuses a kept connection only within two seconds of the last response and dials a new one after that. A
+  --- request with a Reader `body` is read once and always uses a new connection.
   ---
-  --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM
-  --- that nothing has read, an open fails with "interrupted", and so
-  --- does every `read` of a body, data at hand or not, so the guard
-  --- alone ends a download whose body never makes it wait. The signal
-  --- stays the guard's to read. In a task of [`Poll.run`] what a signal
-  --- means is the run's to say, as for a socket: a task's request ends
-  --- when the task is cancelled, not at the signal itself.
+  --- If the innermost open [`Signal.guard`] holds an unread SIGHUP, SIGINT, or SIGTERM, opening a request fails with
+  --- "interrupted". Every `read` of a body also fails with "interrupted", even if data is already buffered, so the
+  --- guard alone stops a download that never blocks. The signal remains unread in the guard. Inside a [`Poll.run`]
+  --- task, the run decides how to handle signals, as with sockets: a task's request ends when the task is cancelled,
+  --- not when the signal arrives.
   ---
-  --- The addresses of the host's name are raced ([`Net.dial`]), and the
-  --- next is tried where the server drops one in the TLS handshake.
-  --- A connection not made within `connect_timeout_ns` (default 30
-  --- seconds) fails, and so does a transfer that moves fewer than
-  --- `low_speed_bytes` (default 1) per second for `low_speed_ns`
-  --- (default 60 seconds) straight; 0 turns either check off.
-  --- `timeout_ns` bounds the whole request, and every request states
-  --- it ([`Http.FOREVER`] for no bound): one without it raises.
-  --- `digests` is read only by [`Http.download`].
+  --- Host addresses are raced with [`Net.dial`]. If the server drops an address during the TLS handshake, the client
+  --- tries the next. A connection fails if it does not finish within `connect_timeout_ns` (default 30 seconds). A
+  --- transfer fails if it moves fewer than `low_speed_bytes` (default 1) per second for `low_speed_ns` (default 60
+  --- seconds) straight. Setting 0 turns either check off. `timeout_ns` bounds the whole request and is required on
+  --- every request (use [`Http.FOREVER`] for no bound); omitting it raises. Only [`Http.download`] reads `digests`.
   ---
-  --- In a program that runs in a web page, the browser makes an https
-  --- request, by its own rules: it checks the certificate, follows
-  --- redirects itself, and lets the page read only what the site lets
-  --- other origins read. The key exchange is the browser's choice too, as
-  --- with `classical`. One with `roots`, `ca`, `pin` or `identity` is made
-  --- by [`Net.dial`] instead, which reaches what the page can connect to,
-  --- and one held by `public_only` fails. The proxies of the environment
-  --- are not used there.
+  --- In a web page, the browser makes https requests under its own rules: it verifies certificates, follows
+  --- redirects, enforces cross-origin read rules, and chooses the key exchange (as with `classical`). Requests with
+  --- `roots`, `ca`, `pin`, or `identity` use [`Net.dial`] instead, which reaches whatever the page can connect to.
+  --- Requests with `public_only` fail in a web page. Environment proxies are not used there.
   ---
-  --- `via`, a unix address ([`Net.unix`]), sends the request over the
-  --- socket file at its path instead of the network. The URL still gives
-  --- the request line and the Host header, so `http://docker/containers/json`
-  --- over `Net.unix("/var/run/docker.sock")` asks for `/containers/json` of
-  --- host `docker`; its scheme must be http or https, and no name is
-  --- resolved. A proxy is never used. Only kind "unix" is taken: any
-  --- other address raises, naming `via`; an empty `path` returns `nil, err`.
-  --- The path must fit the system's `sun_path` (104 bytes on macOS, 108
-  --- on Linux), or the request fails; a sandboxed process also needs
-  --- the socket permitted, as [`Net.connect`] to a unix address does.
-  --- With `via`, `follow` defaults to false, since a `Location` names a
-  --- host the socket may not serve; `follow = true` follows redirects, each
-  --- one through the same socket, wherever its URL points. A request over
-  --- the socket is HTTP/1.1 by default, as one with `dial` is: its connection is kept
-  --- for a later request to the same path and URL origin, a kept one the
-  --- server closes is made again under the same rules, and the headers
-  --- are held to the same grammar. A response whose request `body` is
-  --- still going out holds a [`Poll.run`] it was opened in until the body
-  --- has gone, the request's time is up, or the response is closed.
+  --- `via` takes a unix address ([`Net.unix`]) and sends the request over that socket file instead of the network.
+  --- The URL still sets the request line and the Host header, so `http://docker/containers/json` over
+  --- `Net.unix("/var/run/docker.sock")` requests `/containers/json` from host `docker`. Its scheme must be http or
+  --- https, no host name is resolved, and no proxy is used. Only kind "unix" is accepted: any other address raises,
+  --- naming `via`, and an empty `path` returns `nil, err`. The path must fit the system's `sun_path` (104 bytes on
+  --- macOS, 108 on Linux), or the request fails. A sandboxed process also needs permission for the socket, as with
+  --- [`Net.connect`].
   ---
-  --- `dial` opens each of the request's connections in place of the
-  --- network: it is called with the URL's host (lowercased, an IPv6
-  --- address without its brackets), never resolved, and its port (the
-  --- scheme's default where the URL names none), and returns a
-  --- [`Net.Conn`] in the clear that reaches them, or nil and why: a
-  --- tailnet node's `dial`, a [`cosmic.netstack`] stack's, or a
-  --- connection through a relay. The request goes over it,
-  --- with TLS for an https URL, and the rest of these options hold as
-  --- they do over the network: the server's certificate is verified
-  --- against the URL's host, and a followed redirect calls `dial` again
-  --- for the host and port it names, whatever they are. No proxy is
-  --- used, and no name is resolved. The connection is the request's to
-  --- close. By default one whose response is read to its end is kept for a later
-  --- request of the same [`Poll.run`], as one over the network is, with
-  --- the same `dial` function to the same host and port, with the same
-  --- `classical`, `roots`, `ca`, `pin` and `identity`, which then dials nothing: so make the
-  --- function once, and pass it to each request, rather than a new one
-  --- per request. No request without `dial`, or with another function,
-  --- takes it.
+  --- With `via`, `follow` defaults to false because a `Location` header may name a host the socket does not serve.
+  --- Setting `follow = true` follows redirects through the same socket, regardless of where the URL points. Requests
+  --- over `via` use HTTP/1.1 by default, as with `dial`. The client keeps the connection for later requests to the
+  --- same path and URL origin, reconnects if the server closes it under the same rules, and applies the same header
+  --- grammar. If a response's request `body` is still sending, it holds its [`Poll.run`] open until the body
+  --- finishes, the request times out, or the response is closed.
   ---
-  --- A request with `dial` is made in a task of [`Poll.run`]: anywhere
-  --- else it raises, as it does with `via` or `script` beside it, or a
-  --- `dial` that is no function. A dial that fails, or raises, fails the
-  --- request with its [`Failure`], its message after
-  --- `http: cannot dial <host> port <port>`. `connect_timeout_ns` bounds
-  --- the dial and an https URL's handshake together, and a dial still
-  --- running then, or when `timeout_ns` ends the request, is cancelled.
-  --- A connection that fails while the response comes fails the open or
-  --- the body's read with its [`Failure`], after
-  --- `http: the connection to <host> port <port> failed`. A 304 is
-  --- never followed, whatever its Location. The low-speed check counts
-  --- what is sent once the connection has taken 16 KiB of it, or all of
-  --- a body up to 64 KiB.
+  --- `dial` opens each of the request's connections in place of the network, such as a tailnet node's `dial`, a
+  --- [`cosmic.netstack`] stack's, or a connection through a relay. It receives the URL's host (lowercased, with no
+  --- brackets on an IPv6 address) and its port (the scheme's default if the URL names none). It returns a
+  --- [`Net.Conn`] in the clear that reaches them, or nil and a failure. The request runs over that connection, with
+  --- TLS for an https URL, and the other options apply as they do over the network. The server's certificate is
+  --- verified against the URL's host, and a followed redirect calls `dial` again for whatever host and port it names.
+  --- No proxy is used, and no name is resolved. The request closes the connection. By default, a connection whose
+  --- response is read to its end is kept for a later request in the same [`Poll.run`], like a network connection. A
+  --- later request reuses it without dialing only when the `dial` function, host, port, `classical`, `roots`, `ca`,
+  --- `pin` and `identity` all match. Make the function once and pass it to each request, rather than creating a new
+  --- one per request. No request without `dial`, or with another function, takes it.
   ---
-  --- `public_only` is for a URL that is not trusted, such as one a user
-  --- gave: each connection, a redirect's too, goes to a public address or
-  --- fails the request, as [`Net.DialOptions.public_only`] says. The check
-  --- is of the address dialed, not of a lookup before it. `private_hosts`
-  --- names the hosts it does not hold for, which may be at any address: a
-  --- request to an internal service lists that service, and no redirect
-  --- leads it to another. A proxy the environment names makes the
-  --- connection itself, so a request to any other host that would go
-  --- through one fails; `dial` and `via` say themselves where the request
-  --- goes, so either with `public_only` raises. A connection made without
-  --- the check is never reused for a request that needs it.
+  --- A request with `dial` must run in a task of [`Poll.run`]. Calling it elsewhere raises, as does passing `via` or
+  --- `script` alongside it or a `dial` that is not a function. A dial that fails or raises fails the request with its
+  --- [`Failure`], its message after `http: cannot dial <host> port <port>`. `connect_timeout_ns` bounds the dial and
+  --- an https handshake together. A dial still running when `connect_timeout_ns` or `timeout_ns` expires is
+  --- cancelled. A connection that fails while the response comes fails the open or the body's read with its
+  --- [`Failure`], after `http: the connection to <host> port <port> failed`. A 304 is never followed, whatever its
+  --- Location. The low-speed check counts what is sent once the connection has taken 16 KiB of it, or all of a body
+  --- up to 64 KiB.
   ---
-  --- `script` is for tests: instead of connecting anywhere, the Nth
-  --- connection opened (one request each) reads `script[N]` as the
-  --- server's whole reply, and the `sent` of a [`Http.Response`] returns what was written.
-  --- Over https that reply is the server's side of the TLS handshake,
-  --- which a canned one cannot complete, but it can carry a certificate
-  --- to see how it is verified.
+  --- `public_only` is for an untrusted URL, such as one from a user. Each connection, including a redirect's, must go
+  --- to a public address or the request fails, as [`Net.DialOptions.public_only`] says. The check is of the address
+  --- dialed, not of a lookup before it. `private_hosts` lists the hosts excluded from this check, which may be at any
+  --- address. A request to an internal service lists that service, and no redirect can lead it to another. An
+  --- environment proxy makes the connection itself, so a request to any other host that would use one fails. Because
+  --- `dial` and `via` choose the destination themselves, combining either with `public_only` raises. A connection
+  --- made without the check is never reused for a request that needs it.
   ---
-  --- `roots`, `ca` and `pin` choose whom an https server, and an https
-  --- proxy, is trusted as. `roots` names the CA roots: "minimal"
-  --- ([`Http.minimal_roots`]), "mozilla", every root this binary carries
-  --- (Mozilla's root store), "none", or a list of roots this binary
-  --- carries by the SHA-256 of their DER, as hex (a `:` between bytes is
-  --- taken, as Mozilla's store prints them). With no `roots` a request
-  --- trusts [`Http.default_roots`]: "minimal", unless `COSMIC_CA_ROOTS`
-  --- or `cosmic build --roots` says "mozilla". The certificates
-  --- $SSL_CERT_FILE names are trusted with any of these but "none".
-  --- `ca`, PEM (one certificate or more) or one DER certificate, is
-  --- trusted besides them, and alone with "none": it is how a private
-  --- CA, or one server's own certificate, is pinned in code. A request
-  --- that chooses roots this way never reuses a connection or a TLS
-  --- session verified against other roots.
-  --- `pin`, one `sha256//<base64>` or a list of them, is a public key
-  --- pin: the server's key must hash to one of them
-  --- ([`Http.public_key_pin`] makes one from a certificate), or the
-  --- request fails. A `ca` the TLS stack cannot read, or a choice that
-  --- leaves nothing to trust, returns `nil, err`.
+  --- `script` is for tests. Instead of connecting, the Nth connection opened (one request each) reads `script[N]` as
+  --- the server's whole reply, and `sent` on [`Http.Response`] returns what was written. Over https that reply is the
+  --- server's side of the TLS handshake, which a canned one cannot complete, but it can carry a certificate to see
+  --- how it is verified.
   ---
-  --- `identity`, a [`Tls.Pair`], is the certificate an https server that
-  --- asks for one (mutual TLS) is shown: `cert` the PEM chain, leaf
-  --- first, and `key` the leaf's PEM private key, read as [`Tls.client`]
-  --- reads one. Only the URL's origin is shown it, a redirect back to it
-  --- included: not a proxy, nor a redirect to another origin. A request
-  --- presenting no identity, or another, never reuses a connection or
-  --- a TLS session one presenting it made; a session made with one is
-  --- not resumed at all. A pair [`Tls.client`] would refuse returns
-  --- `nil, err` before anything is sent.
+  --- `roots`, `ca` and `pin` control which https servers and https proxies are trusted. `roots` selects the CA roots:
+  --- "minimal" ([`Http.minimal_roots`]), "mozilla" (Mozilla's full root store carried by this binary), "none", or a
+  --- list of carried roots by hex SHA-256 of their DER. Hex hashes may include `:` between bytes, as Mozilla's store
+  --- prints them. With no `roots`, a request trusts [`Http.default_roots`]: "minimal", unless `COSMIC_CA_ROOTS` or
+  --- `cosmic build --roots` says "mozilla". Certificates listed in $SSL_CERT_FILE are also trusted, except with
+  --- "none". `ca` accepts one or more PEM certificates or one DER certificate. It is trusted alongside `roots`, or
+  --- alone with "none", to pin a private CA or a server's own certificate in code. A request that chooses roots this
+  --- way never reuses a connection or a TLS session verified against other roots. `pin` is a public key pin, given as
+  --- one `sha256//<base64>` string or a list of them. The server's key must hash to one of them
+  --- ([`Http.public_key_pin`] makes one from a certificate), or the request fails. A `ca` the TLS stack cannot read,
+  --- or a choice that leaves nothing to trust, returns `nil, err`.
   ---
-  --- `retry` sends the request again when the response's status is one
-  --- of `retry.statuses` (429 and 503 by default) and attempts are left:
-  --- the response is closed unread and the whole request goes again,
-  --- body and all, whatever its method, since those statuses say the
-  --- server did not act on it. [`Http.open`], [`Http.get`],
-  --- [`Http.request`] and [`Http.download`]
-  --- all do it. The wait before a retry is the response's `Retry-After`
-  --- when it has one this module reads (a number of seconds, or an HTTP
-  --- date, a date in the past being no wait), else `retry.backoff_ns`,
-  --- doubled with each retry and capped at `retry.max_wait_ns`. A
-  --- `Retry-After` longer than `max_wait_ns` is not waited out: that
-  --- response is returned as it is. So is the last response when the
-  --- attempts run out, as a non-2xx status is not a failure here. A
-  --- request that fails (`nil` and why) is not retried. While the
-  --- innermost open [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during a
-  --- wait, the wait ends and the call fails with "interrupted".
+  --- `identity` is a [`Tls.Pair`] presented to an https server that requests a client certificate (mutual TLS).
+  --- `cert` holds the PEM chain, leaf first, and `key` holds the leaf's PEM private key, as [`Tls.client`] reads
+  --- them. Only the URL's origin receives it, including on a redirect back to that origin. Proxies and redirects to
+  --- other origins do not. A request with no identity, or a different one, never reuses a connection or TLS session
+  --- made with this identity. A session made with an identity is never resumed. A pair [`Tls.client`] would refuse
+  --- returns `nil, err` before anything is sent.
   ---
-  --- `pace`, a [`Http.pacer`], spaces requests out: each request sent
-  --- with it, every `retry` attempt included, first waits until the
-  --- pacer's `interval_ns` has passed since the last request that pacer
-  --- let start, then marks its own start. The pacer is the caller's to
-  --- share: one passed to many calls spaces all of them, and across hosts
-  --- if the caller passes it so; one per rate-limited API is the expected
-  --- use. A `retry`'s own wait counts toward the interval, so a retried
-  --- request waits the longer of the two, not their sum. A request
-  --- that fails to connect still counts as a start. Each call and each
-  --- retry attempt is paced, not each redirect hop followed inside one
-  --- open. A caller who needs every hop paced
-  --- passes `follow = false` and follows `Location` itself, as the
-  --- [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop)
-  --- shows. The same entry points as `retry` pace. The wait ends as a
-  --- retry's does: the call fails with "interrupted" when the innermost open
-  --- [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during it.
+  --- `retry` resends the request when the response status is in `retry.statuses` (429 and 503 by default) and
+  --- attempts remain. The response is closed unread and the whole request is sent again, body included, regardless of
+  --- method, because those statuses mean the server did not act on it. [`Http.open`], [`Http.get`], [`Http.request`]
+  --- and [`Http.download`] all support `retry`. Before retrying, the request waits for the response's `Retry-After`
+  --- header if present and parseable (seconds, or an HTTP date, with a past date meaning no wait). Otherwise it waits
+  --- `retry.backoff_ns`, doubled on each retry and capped at `retry.max_wait_ns`. If `Retry-After` exceeds
+  --- `max_wait_ns`, the request does not wait and returns that response as is. The last response is also returned
+  --- when attempts run out, since a non-2xx status is not a failure. A request that fails (`nil` and why) is not
+  --- retried. If the innermost open [`Signal.guard`] catches SIGHUP, SIGINT or SIGTERM during a wait, the wait ends
+  --- and the call fails with "interrupted".
   ---
-  --- An option of the wrong shape is a bug, and [`Http.open`] raises
-  --- for it, naming the option: a value of the wrong Lua type (the
-  --- integers take no numeric strings), a number with a fraction, or
-  --- one out of range. Every integer must be at least 0;
-  --- `max_redirects` is at most 32767 and `low_speed_ns` at most
-  --- 65535 seconds. A `retry` raises the same way, naming
-  --- `opts.retry.attempts` and the like: attempts below 1, statuses not
-  --- a list of one or more integers from 100 to 599, or a span below 0.
-  --- So does a `pace` that [`Http.pacer`] did not make, naming `opts.pace`.
-  --- A value of the right shape that cannot be sent as given is data,
-  --- returned as `nil, err`: a method that is no HTTP token, a header
-  --- line [`Fields.sendable`] refuses (a name that is no token, a value
-  --- holding a control byte), a URL holding NUL or one that does not parse.
+  --- `pace` is a [`Http.pacer`] that spaces requests out. Each request sent with it, including every `retry` attempt,
+  --- waits until `interval_ns` has passed since the last start on that pacer, then marks its own start. Callers can
+  --- share one pacer across calls and even across hosts. Using one pacer per rate-limited API is the expected
+  --- pattern. A `retry`'s own wait counts toward the interval, so a retried request waits the longer of the two, not
+  --- their sum. A request that fails to connect still counts as a start. Each call and each retry attempt is paced,
+  --- not each redirect hop followed inside one open. A caller who needs every hop paced passes `follow = false` and
+  --- follows `Location` itself, as the [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop) shows. The
+  --- same entry points that support `retry` also support `pace`. If the innermost open [`Signal.guard`] catches
+  --- SIGHUP, SIGINT or SIGTERM during the wait, the wait ends and the call fails with "interrupted".
+  ---
+  --- An option of the wrong shape is a bug, so [`Http.open`] raises and names the option. This covers a wrong Lua
+  --- type (integers do not accept numeric strings), a fractional number, or a value out of range. Every integer must
+  --- be at least 0. `max_redirects` is at most 32767, and `low_speed_ns` is at most 65535 seconds. `retry` raises the
+  --- same way, naming fields such as `opts.retry.attempts`, when attempts is below 1, statuses is not a non-empty
+  --- list of integers from 100 to 599, or a span is below 0. So does a `pace` that [`Http.pacer`] did not make,
+  --- naming `opts.pace`. A well-shaped value that cannot be sent is treated as data and returns `nil, err`. Examples
+  --- are a method that is not an HTTP token, a header [`Fields.sendable`] refuses (a non-token name or a value with a
+  --- control byte), and a URL that contains NUL or fails to parse.
   ---
   --- Each call takes its own record of these: [`Http.OpenOptions`],
   --- [`Http.GetOptions`], [`Http.RequestOptions`] and
   --- [`Http.DownloadOptions`], each with the fields only it reads.
   interface Options
-    --- Request headers, name to value. A request sends `User-Agent: cosmic`
-    --- unless a header here names its own `User-Agent`, in any case. An
-    --- empty or blank value is sent empty, but a header the request may
-    --- add itself (`Accept`, `Accept-Encoding`, `Authorization`,
-    --- `Content-Length`, `Content-Type`, `Expect`, `Proxy-Authorization`,
-    --- `Proxy-Connection`, `User-Agent`) is then not sent, and an empty
-    --- `Connection` neither.
+    --- Request headers, name to value. A request sends `User-Agent: cosmic` unless a header here names its own
+    --- `User-Agent`, in any case. An empty or blank value is sent empty, except for headers the request may add
+    --- itself (`Accept`, `Accept-Encoding`, `Authorization`, `Content-Length`, `Content-Type`, `Expect`,
+    --- `Proxy-Authorization`, `Proxy-Connection`, `User-Agent`), which are omitted instead. An empty `Connection` is
+    --- also omitted.
     headers?: {string:string}
     --- Whether to follow redirects; true by default, false with `via`.
     follow?: boolean
     --- The most redirects followed, 10 by default.
     max_redirects?: integer
-    --- Whether a final status of 400 or more fails, as `curl -f` does,
-    --- in place of returning it: the [`Failure`] has the status as its
-    --- `code`, and its message the method, the URL, the status and the
-    --- start of the body (`GET http://a/x: status 410: gone`), the URL as it
-    --- was sent, escaped as [`Http.open`] escapes it. False by
-    --- default, which returns every status for the caller to check.
-    --- The body's start is ASCII there: any other byte, and a control
-    --- byte, is written `\\xHH`.
+    --- Whether a final status of 400 or more fails instead of returning the response, like `curl -f`. False by
+    --- default, so every status is returned for the caller to check. On failure, the [`Failure`] sets `code` to the
+    --- status, and its message includes the method, the sent URL (escaped as [`Http.open`] escapes it), the status,
+    --- and the start of the body (`GET http://a/x: status 410: gone`). Non-ASCII and control bytes in the body's
+    --- start are written as `\\xHH`.
     fail_status?: boolean
     --- The schemes a redirect may lead to: "https" alone by default
     --- for an https URL, "http" and "https" for an http one.
@@ -475,9 +370,8 @@ local record Http
     --- default, and no limit of its own in a web page, which may ask the
     --- person before it connects.
     connect_timeout_ns?: integer
-    --- How long the whole request may take, in nanoseconds, above 0;
-    --- [`Http.FOREVER`] for no limit. Every request states it, so that
-    --- none waits for good unseen.
+    --- How long the whole request may take, in nanoseconds, above 0, or [`Http.FOREVER`] for no limit. Every request
+    --- must set it, so no request waits forever.
     timeout_ns: integer
     --- The transfer rate, in bytes per second, under which a request
     --- is too slow; 1 by default and 0 turns the check off.
@@ -485,30 +379,22 @@ local record Http
     --- How long it may stay under `low_speed_bytes`, in nanoseconds; 60
     --- seconds by default.
     low_speed_ns?: integer
-    --- True to take an https server, or https proxy, that offers no
-    --- hybrid ML-KEM key exchange, over TLS 1.2 too: its key exchange is
-    --- classical, so a recording of the transfer is open to a future
-    --- quantum computer. False by default, which fails such a handshake,
-    --- the error naming this option.
+    --- True to accept an https server or https proxy without hybrid ML-KEM key exchange, including TLS 1.2. Its key
+    --- exchange is classical, so a recorded transfer is open to a future quantum computer. False by default: the
+    --- handshake fails, and the error names this option.
     classical?: boolean
-    --- Whether to ask for a compressed body and decode it: the request
-    --- carries `Accept-Encoding: zstd, gzip, deflate` unless `headers`
-    --- names an Accept-Encoding of its own, and the body is read through
-    --- the coding the response's `Content-Encoding` names. `deflate` is
-    --- read as zlib (RFC 9110) or, as servers also send it, raw deflate;
-    --- `identity` is no coding. A response that names any other coding,
-    --- or two of them, fails the open (nil and why, the response closed).
-    --- Corrupt data, or bytes after the compressed data, fail the read,
-    --- naming the coding. A read past `timeout_ns` fails too, though all
-    --- of the body has come. `headers` stay as the server
-    --- sent them, so a Content-Length counts the bytes before decoding;
-    --- a download's `digests` are of the bytes after it.
-    --- False by default, so a body comes as the server sent it.
+    --- Whether to ask for a compressed body and decode it. The request sends `Accept-Encoding: zstd, gzip, deflate`
+    --- unless `headers` sets its own Accept-Encoding, and the body is decoded according to the response's
+    --- `Content-Encoding`. `deflate` accepts zlib (RFC 9110) or raw deflate; `identity` means no coding. A response
+    --- with any other coding, or two of them, fails the open (returning nil and a failure, with the response closed).
+    --- Corrupt data or trailing bytes after the compressed data fail the read, and the error names the coding. A read
+    --- past `timeout_ns` also fails, even if the full body has arrived. `headers` stay as the server sent them, so
+    --- Content-Length counts bytes before decoding. A download's `digests` check the bytes after decoding. False by
+    --- default, so a body comes as the server sent it.
     decompress?: boolean
-    --- Tests only: canned replies, one per connection, in place of the
-    --- network. Every entry must be a string. With `retry`, an attempt
-    --- reads on from the entry after the last connection the one before
-    --- it opened, a followed redirect's included.
+    --- Tests only: canned replies, one per connection, in place of the network. Every entry must be a string. With
+    --- `retry`, each attempt continues from the entry after the previous attempt's last connection, including any
+    --- followed redirects.
     script?: {string}
     --- The retry policy: see above. None by default, so a response of
     --- any status is returned at once.
@@ -524,9 +410,8 @@ local record Http
     --- dates and OneCRL, which come with the carried roots, may not be
     --- read.
     ca?: Codec.Bytes
-    --- Public key pins, `sha256//<base64>`, one of which the server's
-    --- key must match. They are the URL's origin's: a redirect to
-    --- another origin fails.
+    --- Public key pins, `sha256//<base64>`, one of which the server's key must match. Pins apply to the URL's origin,
+    --- so a redirect to another origin fails.
     pin?: string | {string}
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
@@ -534,27 +419,19 @@ local record Http
     --- Whether to connect to public addresses alone, at each redirect
     --- too: see above. False by default.
     public_only?: boolean
-    --- The hosts a request with `public_only` may reach at any address,
-    --- each a name or an address, which holds for every port; one with a
-    --- port raises. Only with `public_only`.
+    --- The hosts a request with `public_only` may reach at any address. Each entry is a name or an address and
+    --- applies to every port; an entry with a port raises. Valid only with `public_only`.
     private_hosts?: {string}
-    --- The HTTP version: "1.1", the default; or "2",
-    --- through [`cosmic.http.h2`]: TLS that must choose
-    --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
-    --- knowledge) for http. Requests of one run with the same origin and
-    --- options share a connection, each on a stream of its own, and one
-    --- with none on it is kept for a later request, as version 1.1 keeps
-    --- its. A request with a body joins no connection in use, and one
-    --- with a streamed body goes on a new connection. A connection on
-    --- which a response failed, timed out or was closed before its end
-    --- serves no later request. An [`Http.open`] response not read to its
-    --- end holds its run's tasks until it is closed.
-    --- It goes through the proxy that the environment names, by CONNECT
-    --- or SOCKS5, for http too. It raises with `script`, which holds the
-    --- bytes of HTTP/1.1, and refuses a Host header (the URL names the
-    --- host). [`Http.open`] with it runs in a task of [`Poll.run`];
-    --- [`Http.get`], [`Http.request`] and [`Http.download`] start a run
-    --- where they are called outside one.
+    --- The HTTP version: "1.1" (the default) or "2" through [`cosmic.http.h2`]. Version "2" uses TLS with `h2` ALPN
+    --- for https, and HTTP/2 from the first byte (h2c, prior knowledge) for http. Requests in the same run with the
+    --- same origin and options share a connection, each on its own stream. An idle connection is kept for later
+    --- requests, as in version 1.1. A request with a body does not share a connection in use, and a request with a
+    --- streamed body opens a new connection. A connection where a response failed, timed out, or closed before its
+    --- end is not reused. An [`Http.open`] response that is not read to its end holds its run's tasks until it is
+    --- closed. Version "2" uses the proxy from the environment via CONNECT or SOCKS5, for http too. It raises with
+    --- `script` (which holds HTTP/1.1 bytes) and refuses a Host header (the URL names the host). [`Http.open`] with
+    --- version "2" runs in a task of [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`] start a run
+    --- when called outside one.
     version?: Version
   end
 
@@ -568,20 +445,15 @@ local record Http
   record OpenOptions is Options
     --- The HTTP method, case-sensitive; GET, or POST when there is a `body`.
     method?: string
-    --- The request body: a string, sent whole, or a [`Stream.Reader`],
-    --- sent as it reads, so that no more than a chunk of it is held at a
-    --- time. A Reader is read from a task of the request's [`Poll.run`]
-    --- (a request with one made outside a task raises), to its end, which
-    --- ends the body; it stays the caller's to close. Its body goes with
-    --- `body_length` as its Content-Length, or without one, on a
-    --- connection of its own, and is sent once: a redirect that would
-    --- send it again fails the request, and `opts.retry` with one raises.
-    --- A read that fails, or raises, fails the request with its
-    --- [`Failure`], after `http: cannot read the request's body`; with
-    --- `body_length`, the chunk that reaches it is sent only once the
-    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
-    --- it ends with the transfer, or when the response from
-    --- [`Http.open`] is closed: close each one.
+    --- The request body: a string, sent whole, or a [`Stream.Reader`], sent as it is read so only one chunk is held
+    --- at a time. A Reader is read from a task of the request's [`Poll.run`] until its end, which ends the body.
+    --- Using a Reader outside a task raises, and the caller is responsible for closing it. A Reader body uses
+    --- `body_length` as its Content-Length (or sends without one), uses its own connection, and is sent once. A
+    --- redirect that would resend it fails the request, and `opts.retry` with a Reader raises. If a read fails or
+    --- raises, the request fails with that [`Failure`] after `http: cannot read the request's body`. With
+    --- `body_length`, the chunk that reaches it is sent only after the next read ends the body. A Reader raises with
+    --- "HEAD". The reading task ends when the transfer finishes or when the response from [`Http.open`] is closed, so
+    --- close every response.
     body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
@@ -595,23 +467,17 @@ local record Http
     max_bytes?: integer
   end
 
-  --- What [`Http.request`] takes: [`Http.Options`], a body and a limit on
-  --- the response's.
+  --- What [`Http.request`] takes: [`Http.Options`], a body and a limit on the response body.
   record RequestOptions is Options
-    --- The request body: a string, sent whole, or a [`Stream.Reader`],
-    --- sent as it reads, so that no more than a chunk of it is held at a
-    --- time. A Reader is read from a task of the request's [`Poll.run`]
-    --- (a request with one made outside a task raises), to its end, which
-    --- ends the body; it stays the caller's to close. Its body goes with
-    --- `body_length` as its Content-Length, or without one, on a
-    --- connection of its own, and is sent once: a redirect that would
-    --- send it again fails the request, and `opts.retry` with one raises.
-    --- A read that fails, or raises, fails the request with its
-    --- [`Failure`], after `http: cannot read the request's body`; with
-    --- `body_length`, the chunk that reaches it is sent only once the
-    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
-    --- it ends with the transfer, or when the response from
-    --- [`Http.open`] is closed: close each one.
+    --- The request body: a string, sent whole, or a [`Stream.Reader`], sent as it is read so only one chunk is held
+    --- at a time. A Reader is read from a task of the request's [`Poll.run`] until its end, which ends the body.
+    --- Using a Reader outside a task raises, and the caller is responsible for closing it. A Reader body uses
+    --- `body_length` as its Content-Length (or sends without one), uses its own connection, and is sent once. A
+    --- redirect that would resend it fails the request, and `opts.retry` with a Reader raises. If a read fails or
+    --- raises, the request fails with that [`Failure`] after `http: cannot read the request's body`. With
+    --- `body_length`, the chunk that reaches it is sent only after the next read ends the body. A Reader raises with
+    --- "HEAD". The reading task ends when the transfer finishes or when the response from [`Http.open`] is closed, so
+    --- close every response.
     body?: Codec.Bytes | Stream.Reader
     --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
     --- Content-Length. A body that ends shorter, or reads longer, fails
@@ -621,7 +487,7 @@ local record Http
     max_bytes?: integer
   end
 
-  --- What [`Http.fetch`] may be told; every field may be left out.
+  --- Options for [`Http.fetch`]; every field is optional.
   record FetchOptions
     --- The method: GET by default, POST where there is a body.
     method?: string
@@ -643,39 +509,30 @@ local record Http
   --- What [`Http.download`] takes: [`Http.Options`] and the digests the
   --- body must have.
   record DownloadOptions is Options
-    --- The digests the body must have, as hex in either case, by
-    --- algorithm: any [`Hash.Algorithm`], as `{ ["sha256"] = "..." }`.
-    --- Each is computed while the body is written and must match, or the
-    --- download fails naming the algorithm, the digest wanted and the one
-    --- got, leaving no file. An empty digest raises.
+    --- Expected body digests by [`Hash.Algorithm`] as hex in either case, such as `{ ["sha256"] = "..." }`. Each
+    --- digest is computed while the body is written. If any digest does not match, the download fails, naming the
+    --- algorithm, expected digest and actual digest, and leaves no file. An empty digest raises.
     digests?: {Hash.Algorithm:string}
-    --- The longest body it takes, in bytes, decoded; a longer one fails
-    --- the download, leaving no file. 1 GiB by default;
-    --- `math.maxinteger` lifts it.
+    --- The maximum decoded body size, in bytes. A larger body fails the download and leaves no file. Defaults to 1
+    --- GiB; `math.maxinteger` removes the limit.
     max_bytes?: integer
-    --- The file's permission bits, less the umask, as [`Fs.create`] takes them; 0644 when nil, whatever file was at
-    --- the path ([`Fs.output_mode`] is what keeps a replaced file's).
+    --- The file's permission bits, minus the umask, as [`Fs.create`] takes them. Defaults to 0644 regardless of any
+    --- existing file at the path; use [`Fs.output_mode`] to keep a replaced file's mode.
     mode?: integer
   end
 
-  --- An open response, and a [`cosmic.stream`] Reader of its body.
-  --- `status`, `headers` and `url` (the effective URL, after every
-  --- redirect taken) are already known when [`Http.open`] returns them;
-  --- `read` pulls the body a chunk at a time, `false` at its clean
-  --- end and the same [`Failure`] again after a failure. `headers` is keyed
-  --- by lowercased name, and a name the response repeats has its
-  --- values joined with ", " (RFC 9110 5.3) -- Set-Cookie's, which may
-  --- hold commas themselves, with "\n" instead. `close` always
-  --- succeeds and is idempotent, a `<close>` variable closes the
-  --- response when it goes out of scope, and a `read` after either
-  --- fails. `sent` after close raises.
+  --- An open response and a [`cosmic.stream`] Reader of its body. `status`, `headers` and `url` (the effective URL
+  --- after all redirects) are available when [`Http.open`] returns. `read` returns the body a chunk at a time,
+  --- `false` at a clean end, and the same [`Failure`] again after a failure. `headers` is keyed by lowercased name.
+  --- Repeated headers have their values joined with ", " (RFC 9110 5.3), except Set-Cookie, which joins with "\n"
+  --- because its values may contain commas. `close` always succeeds and is idempotent, and a `<close>` variable
+  --- closes the response when it leaves scope. Calling `read` after closing fails, and calling `sent` after closing
+  --- raises.
   type Response = Response
 
-  --- What [`Http.request`], [`Http.get`] and [`Http.fetch`] return: a status, a whole
-  --- body, and headers, bundled into one value since most fallible
-  --- functions here return one value, or nil and a [`Failure`].
-  --- [`Http.download`] and [`Http.check_certificate`] return true, or
-  --- nil and a Failure.
+  --- What [`Http.request`], [`Http.get`] and [`Http.fetch`] return: a status, a whole body, and headers. They are
+  --- bundled into one value because most fallible functions here return one value, or nil and a [`Failure`].
+  --- [`Http.download`] and [`Http.check_certificate`] return true, or nil and a Failure.
   record Reply
     --- The final response's HTTP status code, after any redirect taken.
     status: integer
@@ -683,8 +540,8 @@ local record Http
     body: Codec.Bytes
     --- The response headers, keyed by lower-case name, as [`Response.headers`].
     headers: {string:string}
-    --- Of [`Http.fetch`] alone: whether the body was longer than the most it reads, and cut there. The others refuse
-    --- a longer body.
+    --- Set only by [`Http.fetch`]: whether the body exceeded the read limit and was cut there. The other functions
+    --- refuse a longer body.
     cut?: true
   end
 
@@ -696,12 +553,10 @@ end
 
 Http.FOREVER = -1
 
---- The roots `opts.roots = "minimal"` trusts: those of the CAs that
---- issue for most of the web (Let's Encrypt, DigiCert, Sectigo,
---- GlobalSign, Google, Amazon, Microsoft), by the SHA-256 of each
---- root's DER as lower-case hex, in a list of the caller's own. Only
---- those this binary carries are trusted, so a root Mozilla withdraws,
---- and a refreshed binary drops, is not trusted for being listed here.
+--- Returns the roots that `opts.roots = "minimal"` trusts, as a fresh list of lower-case hex SHA-256 digests of each
+--- root's DER. These are the CAs that issue for most of the web: Let's Encrypt, DigiCert, Sectigo, GlobalSign,
+--- Google, Amazon and Microsoft. Only roots this binary carries are trusted. A root that Mozilla withdraws and a
+--- refreshed binary drops is not trusted even if listed here.
 function Http.minimal_roots(): {string}
   return Trust.minimal_roots()
 end
@@ -748,10 +603,9 @@ local class DecodingReader is Stream.Reader
     return failed
   end
 
-  --- Asked before each step, since one that decodes bytes already here
-  --- waits for nothing: lets the run's other tasks go on, and says why
-  --- the read ends, if it does. Past the request's deadline or in a
-  --- cancelled task the reader fails; a caught signal ends the read alone.
+  --- Called before each step because decoding buffered bytes does not wait on I/O. Lets other tasks run and returns
+  --- why the read ends, or nil. Past the request's deadline or in a cancelled task, the reader fails. A caught signal
+  --- ends only the read.
   function held(self): Failure?
     if not Poll.in_task() and process.child_signal_caught() then
       return Failure.cancelled(Poll.INTERRUPTED)
@@ -858,11 +712,10 @@ local class DecodingReader is Stream.Reader
   end
 end
 
---- `response` with its body decoded from the coding its
---- Content-Encoding names, or nil and why when that is none this reads,
---- or it names two (the response is closed then). `response` itself when
---- it names none. Two are refused because a few bytes of the one could
---- hold gigabytes of the other, which itself decodes to nothing.
+--- Returns `response` with its body decoded according to its Content-Encoding header, or `response` itself if none is
+--- set. Closes `response` and returns nil and a reason if the encoding is unsupported or if more than one encoding is
+--- listed. Multiple encodings are refused because a few bytes of one can expand to gigabytes of another that decodes
+--- to nothing.
 local function decoded(response: Response, deadline: integer?): Response?, string
   local named = response.headers["content-encoding"]
   if named == nil then return response, "" end
@@ -890,10 +743,8 @@ local function decoded(response: Response, deadline: integer?): Response?, strin
   return response, ""
 end
 
---- The level `error` raises a refusal of `opts` at from [`ranged`]:
---- past [`request_headers`], the local function that called it ([`opened`]
---- or [`downloading`]) and the public entry point that called that
---- itself, at the entry point's caller. No call on that path is a tail
+--- The stack level `error` uses when [`ranged`] rejects `opts`. It steps past [`request_headers`], [`opened`] or
+--- [`downloading`], and the public entry point to reach the entry point's caller. No call on that path is a tail
 --- call, which would leave no level of its own.
 local CALLER <const> = 5
 
@@ -905,10 +756,9 @@ local function ranged(ns: integer?, most_ns: integer, name: string)
   end
 end
 
---- The roots a request that names none trusts, "minimal" or "mozilla":
---- `COSMIC_CA_ROOTS` when it is set, else what `cosmic build --roots`
---- recorded in this executable, else "minimal". Nil and a [`Failure`]
---- when either names anything else.
+--- Returns the default root set ("minimal" or "mozilla") for requests that do not specify one. Uses `COSMIC_CA_ROOTS`
+--- when set, else the value `cosmic build --roots` recorded in this executable, else "minimal". Returns nil and a
+--- [`Failure`] if either holds another value.
 function Http.default_roots(): (string) | (nil, Failure)
   local roots, why = Trust.default_roots("http")
   if roots == nil then return nil, Failure.new(why) end
@@ -949,8 +799,8 @@ local record Policy
   max_wait_ns: integer
 end
 
---- `value`, a span of `opts.retry` called `name`, or `default` when nil;
---- raises at `level` for one that is no integer or is below 0.
+--- Returns `value` (the `opts.retry` span `name`), or `default` when nil. Raises at `level` if `value` is not an
+--- integer of at least 0.
 local function span_of(value: integer?, name: string, default: integer, level: integer): integer
   if value == nil then return default end
   if math.type(value) ~= "integer" or value < 0 then
@@ -959,10 +809,8 @@ local function span_of(value: integer?, name: string, default: integer, level: i
   return value
 end
 
---- `opts.retry` as a [`Policy`], or nil when there is none. Raises, naming
---- the option, for one of the wrong shape, at `level` (`CALLER` when the
---- caller is one function below [`request_headers`], which is where the
---- shape is checked).
+--- Returns `opts.retry` as a [`Policy`], or nil when unset. Raises at `level`, naming the option, if its shape is
+--- invalid (`CALLER` when called from [`request_headers`], where the shape is checked).
 local function retry_of(opts: Http.Options, level: integer): Policy?
   local given = opts.retry
   if given == nil then return nil end
@@ -991,8 +839,7 @@ local function retry_of(opts: Http.Options, level: integer): Policy?
   return { attempts = attempts, statuses = statuses, backoff_ns = backoff, max_wait_ns = max_wait }
 end
 
--- The pacer [`Http.pacer`] makes. Its state is fields no caller is told
--- of: when its last request started, once one has.
+-- The pacer [`Http.pacer`] makes. Its private state records when the last request started, once one has.
 local class PacerObject is Http.Pacer
   interval_ns: integer
   mut started: boolean
@@ -1004,23 +851,19 @@ local function new_pacer(interval_ns: integer): PacerObject
   return made
 end
 
---- A pacer that spaces requests `interval_ns` apart, to pass as
---- [`Http.Options.pace`] with each request. Nothing is shared behind it:
---- a pacer waits on the requests sent through itself alone, so make one
---- per rate-limited API and pass it to every call to that API.
+--- Returns a pacer that spaces requests `interval_ns` apart, to pass as [`Http.Options.pace`] with each request. A
+--- pacer shares no global state and tracks only requests sent through itself, so make one per rate-limited API and
+--- pass it to every call to that API.
 ---
---- A loop over items makes one pacer before it and passes it, with a
---- `retry`, to each call: `local api = Http.pacer(Clock.ms(250))`, then
+--- For a loop over items, make one pacer before the loop and pass it with a `retry` to each call:
+--- `local api = Http.pacer(Clock.ms(250))`, then
 --- `Http.get(base .. id, { timeout_ns = Clock.seconds(30), pace = api, retry = { attempts = 3 } })`.
 ---
---- A call and each of its retry attempts is one request to a pacer; the
---- redirect hops followed inside one open are not paced; to pace each,
---- pass `follow = false` and follow `Location` by hand
---- ([guide](../../doc/guides/http-pacing.md#every-redirect-hop)). A
---- request that fails to connect still counts as a start, since the
---- attempt loads the API. The first request through a pacer does not
---- wait. Raises, naming `interval_ns`, for one that is not an integer of
---- at least 0.
+--- Each call and each retry attempt counts as one request to the pacer. Redirect hops followed inside one open are
+--- not paced. To pace each hop, pass `follow = false` and follow `Location` by hand
+--- ([guide](../../doc/guides/http-pacing.md#every-redirect-hop)). A request that fails to connect still counts as a
+--- start, because the attempt loads the API. The first request through a pacer does not wait. Raises, naming
+--- `interval_ns`, if it is not an integer of at least 0.
 function Http.pacer(interval_ns: integer): Http.Pacer
   if math.type(interval_ns) ~= "integer" or interval_ns < 0 then
     error("http: pacer interval_ns must be an integer of at least 0", 2)
@@ -1046,16 +889,14 @@ local record Sent
   length?: integer
 end
 
---- Whether `value` is nil: of what the types say is there, which a Lua
---- caller may leave out.
+--- Returns whether `value` is nil, for fields that Teal requires but a Lua caller may omit.
 local function absent(value: any): boolean
   return value == nil
 end
 
---- Why a request of `method` with `headers` cannot be sent as given, or
---- "": a method that is no token, or a header line [`Fields.sendable`]
---- refuses. This is the one check of a request's head: a CR or LF would
---- smuggle in another line.
+--- Returns why a request with `method` and `headers` cannot be sent, or "": either `method` is not an HTTP token, or
+--- [`Fields.sendable`] refuses a header line. This is the only check on a request's head, preventing CR or LF from
+--- smuggling in another line.
 local function unsendable(method: string?, headers: {string:string}): string
   if method ~= nil and not Fields.token(method) then
     return "invalid method: must be an HTTP token"
@@ -1067,18 +908,16 @@ local function unsendable(method: string?, headers: {string:string}): string
   return ""
 end
 
---- The headers a request of `opts` sends, in a table no one else holds,
---- with the Accept-Encoding that `opts.decompress` asks for; or nil and
---- why where the request cannot be sent. Raises at `CALLER` for an option
---- of the wrong shape or out of range. `sent`, when given, is the method
---- and body.
+--- Returns a fresh header table for `opts` (adding Accept-Encoding when `opts.decompress` is set), or nil and a
+--- reason if the request cannot be sent. Raises at `CALLER` if an option has the wrong shape or is out of range.
+--- `sent`, when given, holds the method and body.
 local function request_headers(opts: Http.Options, sent?: Sent): {string:string}?, string
   if absent(opts.timeout_ns) or opts.timeout_ns == 0 then
     error("http: opts.timeout_ns is required: how long the whole request may take, in nanoseconds, above 0, " ..
         "or Http.FOREVER",
       CALLER - 1)
   end
-  -- What the types say is a string, a Lua caller may make another value.
+  -- A Lua caller may pass a non-string despite the Teal type.
   if sent ~= nil and type(sent.method) ~= "nil" and type(sent.method) ~= "string" then
     error("http: the method must be a string", CALLER - 1)
   end
@@ -1177,15 +1016,12 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
   return headers, ""
 end
 
---- `url` as it is sent, or nil and why: past its scheme and
---- authority, each `%` not followed by two hex digits is written `%25`
---- (requests, finding one, writes every `%` so; this keeps the escapes
---- around it), and each byte `escape_unsafe` holds is escaped, so a URL
---- holding none of them is sent as written and one escaped already is
---- not escaped again. A space or control byte in the authority is
---- refused, naming it: a host takes no escape. The scheme is read as curl
---- reads it, with any number of slashes after its `:`, and a URL with
---- none starts with its authority.
+--- Returns `url` ready to send, or nil and a reason. Past the scheme and authority, each `%` not followed by two hex
+--- digits becomes `%25`. (Python requests escapes every `%` when it finds one such; this keeps the escapes around
+--- it.) Each byte in `escape_unsafe` is also escaped, so a URL without them is sent as written and an already-escaped
+--- URL is not escaped again. A space or control byte in the authority is refused, naming it, because a host takes no
+--- escapes. The scheme is parsed as curl parses it, with any number of slashes after `:`. A URL without a scheme
+--- starts with its authority.
 local function sendable(url: string): string?, string
   -- Nearly every URL: nothing in it to escape or refuse.
   if not url:find('[\0-\32\127-\255"<>\\^`{|}%%]') then return url, "" end
@@ -1206,9 +1042,8 @@ local function sendable(url: string): string?, string
   return url:sub(1, rest - 1) .. Fields.escaped(url:sub(rest)), ""
 end
 
---- How long a `Retry-After` header value asks to wait, in nanoseconds, or
---- nil when it is neither delta-seconds nor an HTTP date. A date in the
---- past is 0. The date reader is loaded here, for cosmic.time brings in
+--- Returns how long a `Retry-After` header value asks to wait, in nanoseconds, or nil if it is neither delta-seconds
+--- nor an HTTP date. A date in the past returns 0. The date reader is loaded here because cosmic.time pulls in
 --- cosmic.fs, which a program that never sees a dated header does not need.
 local function retry_after(text: string): integer?
   local value = String.trim(text)
@@ -1225,9 +1060,8 @@ local function retry_after(text: string): integer?
   return math.max(math.max(at, 0) - Clock.now_ns(), 0)
 end
 
---- How long to wait before retry number `retry` (1 for the first) of a
---- response with `headers`: its `Retry-After` when it has one that
---- reads, which may exceed `policy.max_wait_ns`, else the backoff.
+--- Returns how long to wait before retry number `retry` (1 for the first) for a response with `headers`. Uses
+--- `Retry-After` when present and valid (which may exceed `policy.max_wait_ns`), else the backoff.
 local function retry_wait(headers: {string:string}, retry: integer, policy: Policy): integer
   local text = headers["retry-after"]
   if text ~= nil then
@@ -1245,12 +1079,10 @@ end
 -- The longest stretch a wait sleeps before asking the guard again.
 local PAUSE_SLICE <const> = 100 * MS
 
---- Waits `ns`, in slices: true and "" once it has, or false and
---- "interrupted" at once where the innermost open [`Signal.guard`] has
---- caught a signal nothing has read yet, as an open or a read refuses
---- then, and as soon as it catches one or closes during the wait, asked
---- after each slice. In a task the other tasks go on meanwhile, and a
---- cancelled task's pause returns false and [`Poll.CANCELLED`].
+--- Waits `ns` nanoseconds in slices, returning true and "" when done. Returns false and "interrupted" immediately if
+--- the innermost open [`Signal.guard`] has an unread signal (matching how an open or read behaves). Also returns
+--- false and "interrupted" after a slice if the guard catches a signal or closes during the wait. In a task, other
+--- tasks run during the wait, and a cancelled task returns false and [`Poll.CANCELLED`].
 local function pause(ns: integer): boolean, string
   local guard = Innermost.active()
   local stamp = 0
@@ -1279,9 +1111,8 @@ local function pause(ns: integer): boolean, string
   end
 end
 
---- Waits out what is left of `pacer`'s interval since its last start, ending
---- as [`pause`] does, then marks now as its start. False and why, and no
---- start marked, when the wait was cut short.
+--- Waits out the remainder of `pacer`'s interval since its last start, ending as [`pause`] does, then records now as
+--- its start. Returns false and a reason without marking a start if the wait is cut short.
 local function take_turn(pacer: PacerObject): boolean, string
   if pacer.started then
     local left = pacer.interval_ns - (Clock.monotonic_ns() - pacer.last_ns)
@@ -1294,9 +1125,8 @@ local function take_turn(pacer: PacerObject): boolean, string
   return true, ""
 end
 
---- Raises, blaming the caller of a public entry point, where `opts` is
---- missing or holds an option of the wrong shape: a Lua caller is not
---- type-checked. [`request_headers`] holds the rest, `timeout_ns` first.
+--- Raises at the public entry point's caller if `opts` is missing or has an option of the wrong shape, because a Lua
+--- caller is not type-checked. [`request_headers`] checks the rest, starting with `timeout_ns`.
 local function stated(opts: Http.Options)
   if absent(opts) then
     error("http: opts is required, with timeout_ns: how long the whole request may take", 3)
@@ -1367,9 +1197,9 @@ local function stated(opts: Http.Options)
   end
 end
 
---- The failure of a response whose status is 400 or more, for
---- `opts.fail_status`: the method, URL, status and the start of the body
---- with its control bytes and those past ASCII escaped. Closes `response`.
+--- Returns the failure for a response with status 400 or more under `opts.fail_status`, and closes `response`. The
+--- message includes the method, URL, status and the start of the body, with control bytes and bytes past ASCII
+--- escaped.
 local function refused_status(response: Response, method: string, url: string): Failure
   local held <close>: Response = response
   local head, _ = Stream.read_up_to(held, 4096)
@@ -1387,16 +1217,14 @@ local function method_of(sent: Sent?): string
   return sent.method or (if sent.body ~= nil then "POST" else "GET" end)
 end
 
---- `value`, a list copied.
+--- Returns `value`, copying it if it is a list.
 local function own(value: (string | {string})?): (string | {string})?
   if value == nil or value is string then return value end
   return { table.unpack(value) }
 end
 
---- What the client in Teal takes of `opts`, checked, and of `headers`,
---- which [`request_headers`] made of them: once for every attempt, and with
---- no table of the caller's, who may write to one while the request
---- waits.
+--- Builds the fetch options for the Teal client from `opts` and the `headers` that [`request_headers`] produced. Runs
+--- once for all attempts and copies every caller table so the caller cannot change one while the request waits.
 local function taken(opts: Http.Options, headers: {string:string}): (Fetch.Options) | (nil, Failure)
   -- An identity the TLS stack cannot present fails before anything is
   -- sent, whatever the URL's scheme.
@@ -1422,12 +1250,11 @@ local function taken(opts: Http.Options, headers: {string:string}): (Fetch.Optio
   }
 end
 
---- One request sent: `url` escaped, and `opts` as [`taken`]
---- made them.
+--- Sends one request with an escaped `url` and `opts` from [`taken`].
 local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response) | (nil, Failure)
   local method = method_of(sent)
   local body = sent and sent.body
-  -- A HEAD sends no body, and a POST always says how long its is.
+  -- A HEAD sends no body, and a POST always says how long its body is.
   if method == "HEAD" then
     body = nil
   elseif method == "POST" and body == nil then
@@ -1447,8 +1274,8 @@ local function fetched(url: string, opts: Fetch.Options, sent: Sent?): (Response
   return response
 end
 
---- [`Http.open`]'s work, which each public entry point that opens
---- calls itself (`CALLER`), sending `sent`'s method and body.
+--- Implements [`Http.open`] with `sent`'s method and body. Each public entry point that opens a request calls it
+--- directly (`CALLER`).
 local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
   local escaped, refused = sendable(url)
   if escaped == nil then
@@ -1468,9 +1295,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   local replies = if scripted ~= nil then { table.unpack(scripted) } else nil end
   local decompress, fail_status = opts.decompress == true, opts.fail_status == true
   local attempt = 1
-  -- The entry of `opts.script` the attempt starts at: every open starts
-  -- its script over, so each is handed the entries after the last
-  -- connection of the one before.
+  -- The `opts.script` index where the next attempt starts. Each open starts its script over, so each attempt gets the
+  -- entries after the previous attempt's last connection.
   local first = 1
   while true do
     if pacer ~= nil then
@@ -1522,8 +1348,8 @@ local DEFAULT_MAX_BYTES <const> = 16 << 20
 --- The same for [`Http.download`], whose body goes to the disk.
 local DOWNLOAD_MAX_BYTES <const> = 1 << 30
 
---- `given`, an `opts.max_bytes`, or `default`; raises at the caller
---- of the public entry point for one that is no integer of at least 0.
+--- Returns `given` (an `opts.max_bytes`) or `default`. Raises at the public entry point's caller if `given` is not an
+--- integer of at least 0.
 local function body_limit(given: integer?, default: integer): integer
   if given == nil then return default end
   if math.type(given) ~= "integer" or given < 0 then
@@ -1537,12 +1363,9 @@ local function over(limit: integer): string
   return "http: the body is longer than opts.max_bytes, " .. String.counted(limit, "byte")
 end
 
---- Whether the Content-Length of `response` says that its body is longer
---- than `limit`. `encoded` says the body is decoded from a
---- Content-Encoding, whose Content-Length counts the bytes before
---- decoding. That of a response to `method` HEAD, or of a 1xx, 204 or
---- 304, names a body that is never sent (RFC 9110 8.6), so it says
---- nothing.
+--- Returns whether the Content-Length of `response` is greater than `limit`. Returns false when `encoded` is true,
+--- because Content-Length counts bytes before Content-Encoding is decoded. Also returns false for a HEAD `method` or
+--- a 1xx, 204 or 304 status, whose Content-Length describes a body that is never sent (RFC 9110 8.6).
 local function said_over(response: Response, limit: integer, encoded: boolean, method: string): boolean
   local status = response.status
   if encoded or method == "HEAD" or status // 100 == 1 or status == 204 or status == 304 then
@@ -1552,10 +1375,9 @@ local function said_over(response: Response, limit: integer, encoded: boolean, m
   return length ~= nil and length > limit
 end
 
---- `response`'s whole body, read and closed, as [`Http.Reply`]; nil and
---- a [`Failure`] for one that fails to read or is longer than `limit`
---- bytes, read no further than the byte past it. `encoded` and `method`
---- are [`said_over`]'s.
+--- Reads the whole body of `response`, closes it and returns an [`Http.Reply`]. Returns nil and a [`Failure`] if
+--- reading fails or the body exceeds `limit` bytes, reading at most one byte past `limit`. `encoded` and `method` are
+--- passed to [`said_over`].
 local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Reply) | (nil, Failure)
   -- A task killed as it reads leaves no connection behind.
   local held <close>: Response = response
@@ -1570,17 +1392,15 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
   return { status = response.status, body = body, headers = response.headers }
 end
 
---- Raises a refusal of `opts` at the public entry point's caller, as
---- [`opened`] would: a version 2 request checks its options here, before
---- the run it opens in, since a level counted inside the run would not
---- reach the caller. A level of its own for [`request_headers`], as
---- [`opened`] is.
+--- Raises on invalid `opts` at the public entry point's caller, as [`opened`] does. A version 2 request checks its
+--- options here, before entering its run, because a stack level inside the run would not reach the caller. Keeps the
+--- same call depth to [`request_headers`] as [`opened`].
 local function checked(opts: Http.Options, sent?: Sent)
   local _, _ = request_headers(opts, sent)
 end
 
---- `fetch()` in a task of [`Poll.run`]: where it is called, in a task or
---- a run's coroutine, else in a run of its own ([`Poll.within`]).
+--- Runs `fetch()` in a [`Poll.run`] task, reusing the current task or run coroutine when present and starting a new
+--- run otherwise ([`Poll.within`]).
 local function within(fetch: function(): (Http.Reply) | (nil, Failure)): (Http.Reply) | (nil, Failure)
   local body: Http.Reply? = nil
   local failure: Failure? = nil
@@ -1592,28 +1412,22 @@ local function within(fetch: function(): (Http.Reply) | (nil, Failure)): (Http.R
   return nil, failure or Failure.new("http: the request ended with no response")
 end
 
---- Opens `url`, blocking until the final response's headers arrive.
---- The body is not read yet -- call `response:read(max_bytes)` until it
---- returns `false` for a clean end, or use [`Http.request`] (or
---- [`Http.get`]) to read it all at once.
+--- Opens `url` and blocks until the final response's headers arrive. The body is not read yet. Call
+--- `response:read(max_bytes)` until it returns `false` for a clean end, or use [`Http.request`] or [`Http.get`] to
+--- read it all at once.
 ---
---- Past its host, `url` is sent with each byte a URL never holds
---- literally written as `%` and two uppercase hex digits -- a space,
---- a control byte, a byte past ASCII (UTF-8's, so "é" goes as `%C3%A9`),
---- and `"` `<` `>` `\` `^` `` ` `` `{` `|` `}`, as Python requests
---- escapes them -- and a `%` not followed by two hex digits as `%25`.
---- Everything else goes as written: an escape already there, so an
---- escaped URL is not escaped twice, and every reserved byte (`/` `?`
---- `#` `&` `=` `+` `:` `@` `;` `,` `$` `!` `'` `(` `)` `*` `[` `]`), whose
---- meaning in the URL is the caller's. So a name meant literally that
---- may hold a reserved byte or a `%` (a file named "50% off?.txt") goes
---- in through [`Url.escape`], a path segment or query value at a time.
---- A space or control byte in the host or user info fails, naming
---- the byte; a user name or password goes in through [`Url.escape`].
---- A failure is nil and a [`Failure`]: of kind "cancelled" when a caught
---- signal stopped it, "timeout" when the wait of a
---- [`Poll`] task ran out ([`Poll.TIMEOUT`]) or a limit such as
---- `opts.timeout_ns` did, else "other".
+--- Past the host, `url` is sent with each invalid byte escaped as `%` and two uppercase hex digits, as Python
+--- requests does. This covers spaces, control bytes, bytes past ASCII (UTF-8 bytes, so "é" becomes `%C3%A9`), and
+--- `"` `<` `>` `\` `^` `` ` `` `{` `|` `}`. A `%` not followed by two hex digits is sent as `%25`. Everything else
+--- goes as written: existing escapes stay as they are so an escaped URL is not escaped twice, and reserved bytes (`/`
+--- `?` `#` `&` `=` `+` `:` `@` `;` `,` `$` `!` `'` `(` `)` `*` `[` `]`) keep the meaning you gave them. To include a
+--- literal reserved byte or `%` (such as a file named "50% off?.txt"), pass each path segment or query value through
+--- [`Url.escape`]. A space or control byte in the host or user info fails and names the byte; pass a user name or
+--- password through [`Url.escape`].
+---
+--- Returns nil and a [`Failure`] on error. Its kind is "cancelled" when a caught signal stopped the request,
+--- "timeout" when a [`Poll`] task wait ([`Poll.TIMEOUT`]) or a limit such as `opts.timeout_ns` expired, and "other"
+--- otherwise.
 function Http.open(url: string, opts: Http.OpenOptions): (Response) | (nil, Failure)
   stated(opts)
   local response, trouble = opened(url, opts, { method = opts.method, body = opts.body, length = opts.body_length })
@@ -1623,11 +1437,9 @@ function Http.open(url: string, opts: Http.OpenOptions): (Response) | (nil, Fail
   return response
 end
 
---- Sends a GET for `url` and reads the whole body: [`Http.request`]
---- with "GET", `url` escaped as [`Http.open`] escapes it. Fails on a
---- connection or protocol error the same way [`Http.open`] does; a
---- non-2xx status is not itself a failure here -- check
---- `result.status`. [`Http.request`] sends any method, and a body.
+--- Sends a GET request for `url` and reads the whole body, like [`Http.request`] with "GET". Escapes `url` and fails
+--- on connection or protocol errors the same way [`Http.open`] does. A non-2xx status is not a failure; check
+--- `result.status`. Use [`Http.request`] to send another method or a body.
 function Http.get(url: string, opts: Http.GetOptions): (Http.Reply) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes, DEFAULT_MAX_BYTES)
@@ -1644,15 +1456,11 @@ function Http.get(url: string, opts: Http.GetOptions): (Http.Reply) | (nil, Fail
   return whole(response, limit, opts.decompress == true, "GET")
 end
 
---- Sends `method` to `url`, with `opts.body` when given, and reads the
---- whole response: its status, headers and body. `method` is
---- case-sensitive, as HTTP's are ("PUT", "DELETE", "PATCH", ...);
---- [`Http.open`] is the same request with its body read a chunk at a
---- time, and escapes `url` as this does. Fails on a connection or
---- protocol error the same way [`Http.open`] does; a non-2xx status is
---- not itself a failure here -- check `result.status`. A body goes
---- with the `Content-Type` its headers name, or
---- `application/x-www-form-urlencoded` without one, as curl sends it.
+--- Sends `method` to `url`, with `opts.body` when given, and reads the whole response (status, headers and body).
+--- `method` is case-sensitive, as in HTTP ("PUT", "DELETE", "PATCH", ...). [`Http.open`] sends the same request but
+--- reads the body a chunk at a time. Escapes `url` and fails on connection or protocol errors the same way
+--- [`Http.open`] does. A non-2xx status is not a failure; check `result.status`. A body uses the `Content-Type`
+--- header if given, or `application/x-www-form-urlencoded` otherwise, as curl sends it.
 ---
 ---     local put = assert(Http.request("PUT", "https://example.com/items/1",
 ---       { timeout_ns = Clock.seconds(30), headers = { ["Content-Type"] = "application/json" }, body = '{"n":1}' }))
@@ -1688,17 +1496,17 @@ end
 --- The most bytes of a body [`Http.fetch`] reads, which keeps what a program prints or returns within a reply.
 local FETCH_BYTES <const> = 384 << 10
 
---- One page or API reply as data, with no options needed: it follows no redirect, fails on a status of 400 or more, as
---- `curl -f` does, and cuts a body past 384 KiB (`cut` in the reply says so).
+--- Fetches a page or API reply with no options required. It follows no redirects, fails on a status of 400 or more
+--- (as `curl -f` does), and cuts a body past 384 KiB (setting `cut` in the reply).
 ---
 ---     local got = assert(Http.fetch("https://example.com/"))
 ---     print(got.status, #got.body)
 ---
---- The failure of a status holds the method, URL, status and the start of the body; `fail_status = false` returns the
---- reply instead, for a program that reads an error's body. A 3xx is returned, its `location` header with it: a program
---- that follows it makes a new call. A URL that does not say `http://` or `https://` fails, so that nothing goes in the
---- clear for want of a word. [`Http.request`] is the same with every option of [`Http.Options`], and refuses a
---- body that is too long. It follows redirects unless told not to.
+--- A status failure includes the method, URL, status and the start of the body. Set `fail_status = false` to return
+--- the reply instead when you need to read an error body. A 3xx response is returned with its `location` header; make
+--- a new call to follow it. A URL without `http://` or `https://` fails so nothing goes in the clear when the scheme
+--- is omitted. [`Http.request`] accepts every option of [`Http.Options`], refuses a body that is too long, and
+--- follows redirects unless told not to.
 function Http.fetch(url: string, opts?: Http.FetchOptions): (Http.Reply) | (nil, Failure)
   local o: Http.FetchOptions = opts or {}
   local full: Http.OpenOptions = { timeout_ns = o.timeout_ns or Clock.seconds(30), headers = o.headers,
@@ -1745,9 +1553,8 @@ do
   end
 end
 
---- The digests a download is held to, from `opts.digests`, in
---- [`DIGEST_RANKS`]' order. Raises, blaming the public entry point's
---- caller, on an empty digest or an algorithm [`Hash`] does not know.
+--- Returns the digests from `opts.digests` in [`DIGEST_RANKS`] order. Raises at the public entry point's caller on an
+--- empty digest or an unknown [`Hash`] algorithm.
 local function wanted_digests(opts: Http.DownloadOptions): {Given}
   local by: mut {Hash.Algorithm:string} = {}
   for algorithm, hex in pairs(opts.digests or {}) do
@@ -1856,25 +1663,19 @@ local function digests_checked(opts: Http.DownloadOptions)
   local _ = wanted_digests(opts)
 end
 
---- Downloads `url` to `path` as `curl -fLo` or `wget` would.
+--- Downloads `url` to `path` as `curl -fLo` or `wget` does.
 ---
---- It streams to a fresh temporary file beside `path`
---- ([`Stream.create`]'s, so two downloads never share one and a planted
---- symlink is never followed) and renames it into place only once the
---- transfer is complete, synced to disk and, when `opts.digests` is
---- given, verified: a reader never sees a partial file at the final name. Fails on a non-2xx status (a
---- redirect `opts.follow` already took does not count), a body longer
---- than `opts.max_bytes` or a checksum mismatch, and removes the temporary file on every failure, a signal
---- the innermost [`Signal.guard`] caught ("interrupted") included: every
---- read of the body asks the guard, the last one, which finds the body's
---- end, among them.
+--- Streams to a fresh temporary file beside `path` using [`Stream.create`], so two downloads never share a file and a
+--- planted symlink is never followed. Renames the temporary file into place only after the transfer is complete,
+--- synced to disk and, if `opts.digests` is given, verified. A reader never sees a partial file at `path`. Fails on a
+--- non-2xx status (after any redirects `opts.follow` took), a body longer than `opts.max_bytes`, or a checksum
+--- mismatch. Removes the temporary file on every failure, including a signal caught by the innermost [`Signal.guard`]
+--- ("interrupted"). Every read of the body checks the guard, including the final read that finds the body's end.
 ---
---- It returns `true`, or nil and a [`Failure`]. An HTTP rejection,
---- a status `curl -f` fails on too, is of kind "library", its `code` the status and its message
---- `url: HTTP 404`, less the user info of `url`. A checksum mismatch is of kind "mismatch", its path
---- `path` and its message naming the algorithm and both digests. Other failures keep their words, of kind
---- "cancelled" where a signal stopped it and
---- "timeout" where a limit ran out, as [`Http.open`] gives them.
+--- Returns `true`, or nil and a [`Failure`]. An HTTP status failure (like `curl -f`) has kind "library", `code` set
+--- to the status, and message `url: HTTP 404` without the user info of `url`. A checksum mismatch has kind
+--- "mismatch", path `path`, and a message naming the algorithm and both digests. Other failures keep their message,
+--- with kind "cancelled" when a signal stopped the download and "timeout" when a limit expired, as in [`Http.open`].
 function Http.download(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes, DOWNLOAD_MAX_BYTES)
@@ -1892,22 +1693,19 @@ function Http.download(url: string, path: string, opts: Http.DownloadOptions): (
   return true
 end
 
---- Whether the TLS stack reads `der` as one X.509 certificate, as it
---- reads each CA root this binary trusts: true, or nil and a
---- [`Failure`]. A certificate it cannot read is one it would never
---- trust, so a set of roots is worth checking with this before a binary
---- carries it. Raises when there was no memory to read it.
+--- Checks whether the TLS stack reads `der` as one X.509 certificate, the same way it reads each CA root this binary
+--- trusts. Returns true, or nil and a [`Failure`]. The stack never trusts a certificate it cannot read, so check a
+--- set of roots with this before a binary carries it. Raises when there is no memory to read it.
 function Http.check_certificate(der: string): (true) | (nil, Failure)
   local ok, why = x509.check_certificate(der)
   if not ok then return nil, Failure.new(why) end
   return true
 end
 
---- The public key pin of `cert`, one certificate as PEM or DER, as
---- `opts.pin` and curl's `--pinnedpubkey` take it: `sha256//` and the
---- base64 of the SHA-256 of its SubjectPublicKeyInfo. Nil and a
---- [`Failure`] when the TLS stack cannot read `cert` as exactly one
---- certificate. Raises when there was no memory to read it.
+--- Returns the public key pin of `cert`, one PEM or DER certificate. The pin has the form `opts.pin` and curl's
+--- `--pinnedpubkey` take: `sha256//` and the base64 of the SHA-256 of its SubjectPublicKeyInfo. Returns nil and a
+--- [`Failure`] if the TLS stack cannot read `cert` as exactly one certificate. Raises if there is no memory to read
+--- it.
 ---
 ---     local pin = assert(Http.public_key_pin(assert(Fs.read("server.pem"))))
 ---     local got = assert(Http.get("https://internal.example/", { timeout_ns = Clock.seconds(30), pin = pin }))

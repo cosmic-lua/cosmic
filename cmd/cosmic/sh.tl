@@ -12,7 +12,7 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- The words after `sh`.
+--- Returns the words after `sh`.
 local function rest(argv: {string}): {string}
   local out: mut {string} = {}
   for slot = 2, #argv do
@@ -21,7 +21,8 @@ local function rest(argv: {string}): {string}
   return out
 end
 
---- The slot of the first word that is the script's and not the shell's: the file, or with `-c` the script's name.
+--- Returns the slot of the first word belonging to the script rather than the shell: the file, or with `-c` the
+--- script's name.
 local function program_slot(argv: {string}): integer?
   local line, _ = Line.read(rest(argv))
   local slot = if line ~= nil then line.slot else nil end

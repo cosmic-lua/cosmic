@@ -1,18 +1,15 @@
---- `cosmic bom [list | licenses | cyclonedx [-o <path>]] [file]`: the bill of
---- materials a binary ships under. It has one line for each third-party
---- component in the cores and the database: name, version, license, and
---- how many patches cosmic applies to it, or the files of the tree that
---- stand in for it (`modified:`). For data (the CA roots, the time zones)
---- the line says that `cosmic pack --refresh` updates it.
+--- `cosmic bom [list | licenses | cyclonedx [-o <path>]] [file]`: the bill of materials a binary ships under. It has
+--- one line for each third-party component in the cores and the database. Each line gives the name, version, license,
+--- and how many patches cosmic applies to it, or the tree files that stand in for it (`modified:`). For data (the CA
+--- roots, the time zones), the line says that `cosmic pack --refresh` updates it.
 ---
---- With no file it reads this binary. A file is any program that `cosmic
---- build` or `cosmic pack` wrote, or another cosmic; `-` is standard input.
+--- With no file, it reads this binary. A file is any program that `cosmic build` or `cosmic pack` wrote, or another
+--- cosmic. `-` is standard input.
 ---
---- `list` is what `cosmic bom` alone prints. With `--json` each component
---- is a JSON object on a line of its own. `licenses` prints the notices
---- those licenses ask a copy to travel with. `cyclonedx` prints the list as
---- a CycloneDX document, or writes it to the path `-o` names. A file with
---- the name of one of these three is read as `./list`.
+--- `list` is what `cosmic bom` alone prints. With `--json`, each component is a JSON object on its own line.
+--- `licenses` prints the notices those licenses require with a copy. `cyclonedx` prints the list as a CycloneDX
+--- document, or writes it to the path `-o` names. To read a file named after one of these three subcommands, pass a
+--- path such as `./list`.
 --- @public
 
 local Flags = require("cosmic.flags")

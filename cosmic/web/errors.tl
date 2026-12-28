@@ -43,11 +43,9 @@ local function default_answer(req: Types.Request, status: integer, detail: strin
   return page(status, detail, nil)
 end
 
---- The response for `status`: the app's `error_pages` entry, else its
---- `error_view`, else the default one chosen by the request's Accept;
---- `headers` (an `Allow`, an abort's) are set on a copy of it, since an
---- error page may be a response the app shares, and replace any of the
---- page's own of the same name.
+--- The response for `status`: the app's `error_pages` entry, else its `error_view`, else the default chosen by the
+--- request's Accept. `headers` (such as `Allow` or an abort's) are set on a copy of the response, because the app may
+--- share an error page. They replace any header of the same name.
 local function respond(req: Types.Request, status: integer, detail?: string,
                        extra?: {string: Json.Value}, headers?: {string:string}): Types.Response
   local spec = req.app.spec
@@ -70,10 +68,8 @@ local function respond(req: Types.Request, status: integer, detail?: string,
   return copied
 end
 
---- Responds to a request the router did not send to a route, by what it
---- decided: 404, 405 with `Allow`, the automatic OPTIONS, a redirect to
---- the canonical spelling, 400 or 413. `req` is the request, whose `outcome`
---- says how to respond.
+--- Responds to `req` when the router did not send it to a route. `req`'s `outcome` selects 404, 405 with `Allow`, the
+--- automatic OPTIONS, a redirect to the canonical spelling, 400 or 413.
 function Errors.terminal(req: Types.Request): Types.Response
   local outcome = assert(req.outcome)
   local kind = outcome.kind
@@ -131,11 +127,9 @@ local function answer_abort(req: Types.Request, abort: Response.Abort): Types.Re
   return fault(req, tostring(answer))
 end
 
---- `inner` with the exception layer around it: an abort gets the error
---- page of its status, any other raise a 500 whose body tells the
---- client nothing (a page of the fault and its stack when the app is in
---- debug), and the fault goes to the app's sink. In debug a response the
---- server would refuse is a fault too, so its trace names the handler.
+--- Wraps `inner` in the exception layer. An abort gets the error page for its status. Any other raise goes to the
+--- app's sink and returns a 500 whose body tells the client nothing (or a page with the fault and its stack in
+--- debug). In debug, a response the server would refuse is a fault too, so its trace names the handler.
 function Errors.wrap(inner: Types.Handler): Types.Handler
   return function(req: Types.Request): Types.Response
     local ok, res = xpcall(inner, traced, req)
@@ -156,11 +150,9 @@ function Errors.wrap(inner: Types.Handler): Types.Handler
   end
 end
 
---- `inner` with an abort handled where it is raised, for a layer of
---- middleware: [`Web.abort`] from a middleware becomes the error page of its
---- status, as a response the middleware outside it sees, so an access log
---- or a header it adds covers it. Any other raise passes on with its
---- stack, for the exception layer or the server to respond 500, as before.
+--- Wraps `inner` so middleware aborts are handled where they are raised. [`Web.abort`] from a middleware becomes the
+--- error page for its status. Outer middleware sees that response, so access logs and added headers cover it. Any
+--- other raise passes on with its stack for the exception layer or the server to respond with 500.
 function Errors.guard(inner: Types.Handler): Types.Handler
   return function(req: Types.Request): Types.Response
     local ok, res = xpcall(inner, traced, req)

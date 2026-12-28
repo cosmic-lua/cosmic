@@ -11,11 +11,9 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- [`Web.serve`] runs an app over the HTTP server until it is stopped: it
---- runs the app's `lifespan` first and its cleanup after the last request,
---- and gives in-flight requests ten seconds to finish. A real program
---- listens at `Net.tcp("127.0.0.1", 8080)`; here the kernel picks the port
---- and `on_ready` stops the server.
+--- [`Web.serve`] runs an app over the HTTP server until stopped. It runs the app's `lifespan` first, gives in-flight
+--- requests ten seconds to finish, and runs cleanup after the last request. A real program listens at
+--- `Net.tcp("127.0.0.1", 8080)`. Here the kernel picks the port and `on_ready` stops the server.
 function Example.serve()
   local app = Web.app{
     routes = { Web.get("/", function(_req: Web.Request): Web.Response return Web.text("hello\n") end) },
@@ -34,9 +32,8 @@ function Example.serve()
   } }))
 end
 
---- [`Web.with_server`] serves an app on the loopback and hands a client of
---- one kept-alive connection to a function, for what in-process calls
---- cannot show: here, that a HEAD has the GET's length and no body.
+--- [`Web.with_server`] serves an app on the loopback and passes a client with one kept-alive connection to a
+--- function. Use it to test what in-process calls cannot show: here, that a HEAD has the GET's length and no body.
 function Example.with_server()
   local app = Web.app{ routes = { Web.get("/", function(_req: Web.Request): Web.Response
     return Web.text("hello\n")

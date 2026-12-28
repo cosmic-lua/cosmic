@@ -144,7 +144,7 @@ local out = result.stdout or ""
 print(out:match("^usage: cosmic uses[^\n]*"))
 local verbs = 0
 for line in out:gmatch("[^\n]+") do
-  if line:sub(1, 8) == "`cosmic " then verbs = verbs + 1 end
+  if line:match("^`cosmic [^`]*`: ") then verbs = verbs + 1 end
 end
 print(("%d verb"):format(verbs))
 print(out:find("help: ", 1, true) == nil, result.stderr == "")

@@ -1,18 +1,15 @@
---- URLs in pure Teal: percent-escaping one piece of a URL, unescaping
---- it, a request path split into the names it is safe to join under a
---- directory, and an absolute URL read into its parts.
+--- URLs in pure Teal: percent-escaping and unescaping, splitting a request path into names safe to join under a
+--- directory, and parsing an absolute URL into its parts.
 ---
---- - [`Url.escape`] and [`Url.unescape`]: percent-encoding (RFC 3986),
----   one way for a path segment, a query name and a query value.
---- - [`Url.segments`]: a path's segments, unescaped, refusing one that
----   would climb out of the directory they are joined under.
---- - [`Url.decode_query`] and [`Url.encode_query`]: a query string or an
----   urlencoded form body read into a [`Query`] of names and values, and
----   written back. [`Url.with_query`] adds one to a URL.
---- - [`Url.parse`]: `scheme://[userinfo@]host[:port][/path][?query][#fragment]`
----   read into a [`Parts`].
---- - [`Url.resolve`]: a reference resolved against a base, as a browser
----   follows a link, or a package format a relationship's target.
+--- - [`Url.escape`] and [`Url.unescape`]: percent-encoding (RFC 3986), one way for a path segment, a query name and a
+---   query value.
+--- - [`Url.segments`]: a path's segments, unescaped, refusing one that would climb out of the directory they are
+---   joined under.
+--- - [`Url.decode_query`] and [`Url.encode_query`]: a query string or an urlencoded form body read into a [`Query`]
+---   of names and values, and written back. [`Url.with_query`] adds one to a URL.
+--- - [`Url.parse`]: `scheme://[userinfo@]host[:port][/path][?query][#fragment]` read into a [`Parts`].
+--- - [`Url.resolve`]: a reference resolved against a base, as a browser follows a link, or a package format a
+---   relationship's target.
 ---
 ---     local url = "https://example.com/files/" .. Url.escape("a b.txt")
 ---     local parts = assert(Url.parse(url))
@@ -95,16 +92,13 @@ end
 --- [`Failure`] of `why` under its name.
 local refuse <const> = Failure.refuser("url")
 
---- `text` with every byte but the unreserved ones (A-Z a-z 0-9 `-` `.`
---- `_` `~`) written as `%` and two uppercase hex digits. What it
---- returns is safe as a path segment, a query name or a query value:
---- a `/`, `?`, `&`, `=`, `#`, `+`, space or `%` in `text` is escaped
---- too, so it reads back as itself and never as part of the URL's
---- structure. [`Http.open`] escapes the bytes a URL never holds
---- literally (a space, a control byte, a byte past ASCII, ...) in the
---- URL it is given, but leaves a reserved byte, and a `%` before two
---- hex digits, as written, as part of that structure: a name that may
---- hold one goes in through this.
+--- Returns `text` with every byte except the unreserved ones (A-Z, a-z, 0-9, `-`, `.`, `_`, `~`) written as `%` and
+--- two uppercase hex digits. The result is safe as a path segment, a query name or a query value. Any `/`, `?`, `&`,
+--- `=`, `#`, `+`, space or `%` in `text` is escaped, so it reads back as itself and never as URL structure.
+---
+--- [`Http.open`] escapes bytes a URL never holds literally (such as a space, a control byte or a byte past ASCII). It
+--- leaves reserved bytes and `%` followed by two hex digits as written, so escape any name that may hold them with
+--- this function first.
 function Url.escape(text: string): string
   return raw.url_escape(text)
 end
@@ -112,9 +106,8 @@ end
 --- Why a `%` is refused, by its byte.
 local BAD_ESCAPE <const> = "'%%' at byte %d is not followed by two hex digits"
 
---- `text` with each `%` and two hex digits, of either case, replaced by
---- the byte they spell; `offset` is added to a byte position named in a
---- refusal, for text taken from inside a longer string.
+--- Returns `text` with each `%` and two hex digits (of either case) replaced by the byte they spell. Adds `offset` to
+--- the byte position in a refusal, for text taken from inside a longer string.
 local function unescape(text: string, offset: integer): (string) | (nil, Failure)
   local bytes, at = raw.url_unescape(text, false)
   if bytes == nil then
@@ -123,27 +116,20 @@ local function unescape(text: string, offset: integer): (string) | (nil, Failure
   return bytes
 end
 
---- The bytes percent-escaped `text` spells: each `%` and two hex digits,
---- of either case, becomes the byte they name, which may be any byte
---- (a NUL, a `/`). A `+` is left as it is: reading it as a space is a
---- form's rule, not a URL's. A `%` not followed by two hex digits
---- makes it return `nil` and why, naming its byte.
+--- Decodes percent-escaped `text`. Each `%` and two hex digits (of either case) becomes the byte it names, which may
+--- be any byte (such as NUL or `/`). Leaves `+` as it is: reading `+` as a space is a form rule, not a URL rule.
+--- Returns `nil` and why, naming the byte, if a `%` is not followed by two hex digits.
 function Url.unescape(text: string): (string) | (nil, Failure)
   return unescape(text, 0)
 end
 
---- The segments of a URL's `path`, unescaped, for a server to find a
---- file or route by: the path is split on `/` before anything is
---- unescaped, so an escaped `/` (`%2F`) never splits one. An empty
---- segment (from `//` or a trailing `/`) and a `.` are dropped, so for
---- "/" it returns `{}`. A segment that is `..` (`%2e%2e` included), or that
---- holds a `/` or a NUL once unescaped, makes it return `nil` and why,
---- as does a path that does not start with `/` or a malformed escape.
+--- Returns the unescaped segments of a URL's `path` for a server to match a file or route. Splits `path` on `/`
+--- before unescaping, so an escaped `/` (`%2F`) never splits a segment. Drops empty segments (from `//` or a trailing
+--- `/`) and `.`, so "/" returns `{}`. Returns `nil` and why if `path` does not start with `/` or has a malformed
+--- escape. Also fails if an unescaped segment is `..` (including `%2e%2e`) or contains `/` or NUL.
 ---
---- So `root .. "/" .. table.concat(segments, "/")` names a path under
---- `root` that cannot climb out of it by its name -- though a symbolic
---- link inside `root` still can. Hand it the path alone, without the
---- query: a `?` here is part of a segment.
+--- `root .. "/" .. table.concat(segments, "/")` names a path under `root` that cannot climb out by name, though a
+--- symbolic link inside `root` still can. Pass only the path, without the query: a `?` is part of a segment.
 function Url.segments(path: string): ({string}) | (nil, Failure)
   if path:sub(1, 1) ~= "/" then
     return refuse("the path does not start with '/'")
@@ -172,22 +158,20 @@ function Url.segments(path: string): ({string}) | (nil, Failure)
   return out
 end
 
---- `text` as a query string or an urlencoded form body
---- (`application/x-www-form-urlencoded`, which share a grammar): split on
---- `&` alone (a `;` is data, as an intermediary that splits on `&` would
---- read it), each piece on its first `=`, a `+` read as a space and then
---- each escape unescaped. Pairs keep the order sent, and an empty piece
---- (`a=1&&b=2`) is skipped and not counted. A piece without `=` is a name
---- with the value "", and one that starts with `=` a pair named "".
+--- Decodes `text` as a query string (without its `?`) or a URL-encoded form body
+--- (`application/x-www-form-urlencoded`). Splits on `&` only (a `;` is data, matching intermediaries that split on
+--- `&`). Each piece is split on its first `=`, with `+` read as a space and `%` escapes decoded. Pairs keep the order
+--- sent. Empty pieces (`a=1&&b=2`) are skipped and not counted. A piece without `=` has the value "", and one
+--- starting with `=` has the name "".
 ---
---- Returns `nil` and why when a `%` is not followed by two hex digits
---- (naming its byte in `text`, as [`Url.segments`] does; `lenient` keeps
---- it as a `%` instead), when a decoded name or value is not valid UTF-8
---- (naming the pair; `utf8 = false` allows any bytes), or when the text
---- is past `max_bytes` or holds more than `max_pairs` pairs (1000). A
---- decoded NUL is allowed through, as in [`Url.unescape`]. `text` is a
---- query string, without its `?`, or a form body. `opts`: limits and
---- leniency.
+--- `opts` sets limits and leniency. Returns `nil` and why in any of these cases:
+---
+--- - A `%` is not followed by two hex digits, naming its byte in `text` as [`Url.segments`] does (`lenient` keeps `%`
+---   as itself).
+--- - A decoded name or value is not valid UTF-8, naming the pair (`utf8 = false` allows any bytes).
+--- - `text` exceeds `max_bytes` or holds more than `max_pairs` pairs (1000).
+---
+--- A decoded NUL is allowed through, as in [`Url.unescape`].
 function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
   local max_pairs = (opts and opts.max_pairs) or 1000
   local max_bytes = opts and opts.max_bytes
@@ -200,7 +184,7 @@ function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | 
   local by_name: mut {string: mut {string}} = {}
   local at = 1
   while true do
-    -- Told before the next pair is read, which may be long.
+    -- Checked before reading the next pair, which may be long.
     if #pairs_ >= max_pairs and text:find("[^&]", at) ~= nil then
       return refuse(("the query holds more pairs than max_pairs (%d)"):format(max_pairs))
     end
@@ -247,11 +231,9 @@ function Url.query_all(query: Url.Query, name: string): {string}
   return out
 end
 
---- `list` written as a query string or urlencoded body, `name=value`
---- joined by `&`, a space as `+` and every byte but the unreserved ones
---- ([`Url.escape`]) percent-escaped, so that [`Url.decode_query`] reads
---- back the same pairs. `list` is the pairs, in the order to write.
---- Returns the encoded text.
+--- Encodes `list` in order as a query string or URL-encoded body. Writes `name=value` pairs joined by `&`, with
+--- a space as `+` and every other byte except the unreserved ones percent-escaped ([`Url.escape`]).
+--- [`Url.decode_query`] reads back the same pairs.
 function Url.encode_query(list: {Url.Pair}): string
   local out: mut {string} = {}
   for i, pair in ipairs(list) do
@@ -262,10 +244,9 @@ function Url.encode_query(list: {Url.Pair}): string
   return table.concat(out, "&")
 end
 
---- `url` with `query`, as [`Url.encode_query`] writes one, added to the
---- query it has, or as its query where it has none: before its
---- fragment, and the URL as it is where `query` is `""`. `url` is an
---- escaped URL or path, and `query` has no `?`.
+--- Appends `query` (as [`Url.encode_query`] writes it, with no `?`) to `url` before any fragment. Uses `&` if `url`
+--- already has a query, or `?` if it has none, and returns `url` unchanged when `query` is `""`. `url` is an escaped
+--- URL or path.
 ---
 ---     Url.with_query("/find?lang=en#top", "q=a+b") -- "/find?lang=en&q=a+b#top"
 function Url.with_query(url: string, query: string): string
@@ -320,9 +301,8 @@ local function read_host(text: string, first: integer, plain: integer, last: int
       if host:find("[%[%]]") then
         return refuse("the host holds a bracket outside an IPv6 address")
       end
-      -- RFC 3986's reg-name, less its escapes: a byte outside it, as a
-      -- non-ASCII one, or an escape, which a browser decodes, would make
-      -- this host differ from the one a browser reaches.
+      -- RFC 3986's reg-name without percent-escapes. Any byte outside it (such as non-ASCII) or any percent-escape
+      -- that a browser decodes would make this host differ from the one a browser reaches.
       return refuse("the host holds a byte other than a letter, a digit or one of -._~!$&'()*+,;=; " ..
           "a name not in ASCII goes as its punycode (xn--)")
     end
@@ -418,17 +398,17 @@ local function remove_dot_segments(path: string): string
   return table.concat(out)
 end
 
---- `ref` resolved against `base`, as RFC 3986 (section 5.2) says: a
---- reference with a scheme stands alone; one with an authority (`//h`)
---- keeps the base's scheme; an absolute path replaces the base's path;
---- and a relative path replaces the base's last segment, its `.` and
---- `..` segments then taken out. Neither need be an absolute URL: a base
---- that is a path alone (`/xl/workbook.xml`) resolves paths, as a
---- package format resolves a part's relationships. Such a base starts
---- with `/`: one that does not resolves as the RFC says, so `..` past its
---- first segment resolves to a path from the root (`/b.xml`), and a path
---- whose first segment holds a `:` reads back as a scheme. Nothing is
---- escaped or unescaped, and nothing is refused.
+--- Resolves `ref` against `base` per RFC 3986 (section 5.2):
+---
+--- - A `ref` with a scheme stands alone.
+--- - A `ref` with an authority (`//h`) keeps the base's scheme.
+--- - An absolute path replaces the base's path.
+--- - A relative path replaces the base's last segment, with `.` and `..` segments removed.
+---
+--- Neither argument needs to be an absolute URL. A path-only `base` starting with `/` (such as `/xl/workbook.xml`)
+--- resolves paths, as a package format resolves a part's relationships. A `base` without a leading `/` still resolves
+--- per the RFC: `..` past its first segment resolves from the root (`/b.xml`), and a first segment containing `:`
+--- reads back as a scheme. Nothing is escaped or unescaped, and nothing is refused.
 ---
 ---     Url.resolve("https://a.example/b/c", "../d?x") -- https://a.example/d?x
 ---     Url.resolve("/xl/workbook.xml", "worksheets/sheet1.xml") -- /xl/worksheets/sheet1.xml
@@ -463,23 +443,21 @@ function Url.resolve(base: string, ref: string): string
   return table.concat(out)
 end
 
---- The origin `scheme://host[:port]` of a URL's parts: an IPv6 host
---- (one holding ":") goes in brackets, and a port is written when given.
---- What [`Url.parse`] reads, this writes back; it checks nothing it is given.
+--- Returns the origin `scheme://host[:port]` from a URL's parts. An IPv6 host (one holding ":") goes in brackets, and
+--- `port` is included when given. Writes back what [`Url.parse`] reads, and does not check its inputs.
 ---
 ---     assert(Url.origin("https", "::1", 8443) == "https://[::1]:8443")
 ---     local parts = assert(Url.parse("http://Example.com/a"))
 ---     assert(Url.origin(parts.scheme, parts.host, parts.port) == "http://example.com")
 ---
---- `host` is the host: a name, an IPv4 address, or an IPv6 address with or without its brackets.
+--- `host` is a name, an IPv4 address, or an IPv6 address with or without brackets.
 function Url.origin(scheme: string, host: string, port?: integer): string
   return scheme .. "://" .. Ip.authority(host:match("^%[(.*:.*)%]$") or host, port)
 end
 
---- `url` as a log or a failure may show it: without its user info,
---- which may hold a password. It takes what a client makes a request of,
---- a URL [`Url.parse`] refuses included: one with no scheme, or with one
---- to three slashes after it.
+--- Returns `url` without its user info, which may hold a password, for use in a log or a failure. Accepts any URL a
+--- client requests, including ones [`Url.parse`] refuses: a URL with no scheme, or with one to three slashes after
+--- it.
 ---
 ---     assert(Url.without_userinfo("http://bob:pw@example.com/a@b") == "http://example.com/a@b")
 ---     assert(Url.without_userinfo("bob:pw@example.com") == "example.com")
@@ -489,14 +467,12 @@ function Url.without_userinfo(url: string): string
   return scheme .. rest
 end
 
---- Whether `parts` name a URL whose bytes no one between may read or
---- change: https, or http to this machine. This machine is a loopback
---- address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`,
---- `::ffff:127.0.0.1`). With `opts.browser`, it is also `localhost` and a
---- name under `.localhost`, as a browser counts them (it never asks DNS
---- for them): for a URL a browser goes to, a redirect or an origin. A
---- URL this program fetches itself leaves it off, as a name could
---- be resolved anywhere. The one rule of login, OAuth and passkey code.
+--- Returns whether `parts` names a URL whose bytes no one between can read or change: https, or http to this machine.
+--- This machine is a loopback address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`).
+--- With `opts.browser`, it also includes `localhost` and names under `.localhost`, since a browser never asks DNS for
+--- them. Set `opts.browser` for a URL a browser goes to, a redirect, or an origin. Leave `opts.browser` off for a URL
+--- this program fetches itself, as a name could be resolved anywhere. This is the one rule for login, OAuth and
+--- passkey code.
 ---
 ---     assert(Url.secure(assert(Url.parse("http://127.0.0.1:8080/cb"))))
 ---     assert(not Url.secure(assert(Url.parse("http://localhost/cb"))))
@@ -507,11 +483,9 @@ function Url.secure(parts: Url.Parts, opts?: Url.HostOptions): boolean
   return Url.loopback(parts.host, opts)
 end
 
---- Whether `host` names this machine, by [`Url.secure`]'s rule: a
---- loopback address in any numeric spelling, with or without the
---- brackets of a URL or a Host header (`[::1]`), and with `opts.browser`,
---- `localhost` and a name under `.localhost`. The one loopback rule of
---- URLs and of Host-header checks.
+--- Returns whether `host` names this machine by [`Url.secure`]'s rule: a loopback address in any numeric spelling,
+--- with or without URL or Host-header brackets (`[::1]`). With `opts.browser`, `localhost` and names under
+--- `.localhost` also match. This is the one loopback rule for URLs and Host-header checks.
 ---
 ---     assert(Url.loopback("127.0.0.2") and Url.loopback("[::ffff:127.0.0.1]"))
 ---     assert(not Url.loopback("localhost") and Url.loopback("localhost", { browser = true }))
@@ -524,18 +498,18 @@ function Url.loopback(host: string, opts?: Url.HostOptions): boolean
   return name == "localhost" or name:sub(-10) == ".localhost"
 end
 
---- An absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`,
---- read into its [`Parts`]: the scheme and host lowercased, an IPv6
---- host taken out of its brackets, the port a number from 0 to 65535,
---- and the user info, path, query and fragment as written, still
---- escaped ([`Url.segments`] reads a path, [`Url.unescape`] a piece).
---- Returns `nil` and why for anything else: a relative reference, a URL
---- without `//` (`mailto:`), one that names no host (`file:///`), more
---- than one `@`, a `\` in the authority (which a browser reads as `/`),
---- a host byte outside RFC 3986's reg-name or an escape in the host (a
---- name not in ASCII goes as its punycode), a malformed port or IPv6 host (one with a zone, as
---- `[fe80::1%25eth0]`, included), or a space or control byte anywhere,
---- which a URL holds only escaped ([`Url.escape`]).
+--- Parses an absolute URL, `scheme://[userinfo@]host[:port][/path][?query][#fragment]`, into its [`Parts`].
+--- Lowercases the scheme and host, removes brackets from an IPv6 host, and parses the port as a number from 0 to
+--- 65535. Leaves the user info, path, query and fragment as written, still escaped (use [`Url.segments`] for a path
+--- and [`Url.unescape`] for a piece).
+---
+--- Returns `nil` and a failure for any other input:
+---
+--- - a relative reference, a URL without `//` (`mailto:`), or one with no host (`file:///`)
+--- - more than one `@`, or a `\` in the authority (which a browser reads as `/`)
+--- - a host byte outside RFC 3986's reg-name, or a percent-escape in the host (non-ASCII names must use punycode)
+--- - a malformed port or IPv6 host, including one with a zone such as `[fe80::1%25eth0]`
+--- - a space or control byte anywhere (escape these with [`Url.escape`])
 function Url.parse(text: string): (Url.Parts) | (nil, Failure)
   local unescaped, scheme_end, authority_end, after_user, plain, path_end, hash = raw.url_marks(text)
   if unescaped ~= 0 then

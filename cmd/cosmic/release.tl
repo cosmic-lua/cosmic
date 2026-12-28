@@ -1,105 +1,77 @@
---- `cosmic release`: finds cosmic's own releases, picks one, and
---- downloads and verifies it. A release is the `YYYYMMDD-<commit>`
---- prerelease (the UTC day of the commit, then the commit) that
---- internal/ci/prerelease.tl publishes for a commit on main,
---- holding the assets `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a
---- line for each host program) and `source.json` (the commit, the digest
---- and the run that made it), and in the newer ones the host programs
---- `cosmic-<system>`: the same tool with its launcher taken out
+--- `cosmic release` finds cosmic's own releases, picks one, and downloads and verifies it. A release is a
+--- `YYYYMMDD-<commit>` prerelease (the UTC day of the commit, then the commit) that internal/ci/prerelease.tl
+--- publishes for a commit on main. Each release holds `cosmic`, `SHA256SUMS` (`<sha256>  cosmic`, then a line for
+--- each host program), and `source.json` (the commit, the digest, and the run that made it). Newer releases also hold
+--- host programs `cosmic-<system>`: the same tool without its launcher
 --- (`cosmic pack --without launcher --arch <system>`).
 ---
---- The releases are found through their tags and main's history. The
---- API's list of releases is no use: it serves only the first 1000, page
---- 11 responding 422 or not by the server it reaches, and orders them by
---- the day of each tagged commit, so a draft published days after its
---- commit lands among the old. Instead the API's git matching-refs names
---- every tag in one request (all of them, a few hundred bytes each,
---- those of neither form passed over); main's commits are read newest first, a page of 100 at a time;
---- and each commit that has a tag is asked for its release by the tag,
---- until enough are found. internal/ci/prerelease.tl makes the tag
---- before the draft, so a tag may have only a draft, or nothing, behind
---- it: the API responds 404 for either, and the commit is passed over. So
---- the newest release is that of the latest commit on main that has one,
---- three requests. The history read ends once every tagged commit has
---- been passed, or at its end, and fails rather than give part of it past
---- 100 pages. A draft, a release not tagged `YYYYMMDD-<40 hex>`, and one
---- missing any of the three assets or naming one twice, are passed over;
---- other assets a release holds are ignored, so a cosmic keeps
---- finding releases that hold more than it knows of.
+--- Releases are found through their tags and main's history. The API's list of releases cannot be used: it serves
+--- only the first 1000 (page 11 returns 422 or not depending on the server it reaches) and orders them by the day of
+--- each tagged commit, so a draft published days after its commit lands among older releases. Instead, git
+--- matching-refs lists every tag in one request (all of them, a few hundred bytes each, skipping those of neither
+--- form). Main's commits are read newest first, 100 per page, and each tagged commit has its release fetched by tag
+--- until enough are found. internal/ci/prerelease.tl creates the tag before the draft, so a tag may have only a draft
+--- or nothing behind it. The API returns 404 for either, and the commit is skipped. The newest release is that of the
+--- latest commit on main that has one, found in three requests. The history read ends once every tagged commit has
+--- been passed or at the end of history, and fails rather than return part of it past 100 pages. A draft, a release
+--- not tagged `YYYYMMDD-<40 hex>`, and a release missing any of the three assets or listing one twice are skipped.
+--- Other assets in a release are ignored, so cosmic keeps finding releases that hold more than it knows of.
 ---
---- With no criterion the newest is picked. `--commit <hex>` keeps the
---- release whose commit starts with the hex (7 to 40 digits), and
---- `--until <time>` those published at or before an RFC 3339 time, or by
---- the end of a date in UTC: main's commits are read from the last one
---- made by then (a release is published after its commit), and the
---- first whose release was published by then is the pick. Both may be
---- given. A prefix that matches two releases is refused, naming both.
+--- With no criterion, the newest release is picked. `--commit <hex>` keeps the release whose commit starts with the
+--- hex (7 to 40 digits). `--until <time>` keeps releases published at or before an RFC 3339 time, or by the end of a
+--- UTC date. Main's commits are read from the last one made by then (a release is published after its commit), and
+--- the first whose release was published by then is picked. Both flags may be given. A prefix that matches two
+--- releases is refused, listing both.
 ---
---- A `--commit` reads no history: matching-refs names every tag, those
---- whose commit starts with the prefix are kept (a date comes before the
---- commit in a tag, so the API cannot match it), and each is asked for
---- its release by its tag, so a prefix naming more than 10 tags is
---- refused as too short to tell one. Its matches are sorted newest first
---- by when they were published.
+--- `--commit` reads no history. matching-refs lists every tag, and tags whose commit starts with the prefix are kept
+--- (a date comes before the commit in a tag, so the API cannot match it). Each kept tag has its release fetched by
+--- tag, so a prefix matching more than 10 tags is refused as too short to identify one. Matches are sorted newest
+--- first by publication time.
 ---
---- A release is verified before anything about it is printed or kept:
---- its SHA256SUMS names one digest for `cosmic`, and its source.json
---- names the tag's commit and that digest. A binary written anywhere is
---- downloaded beside its target and renamed into place only once its
---- sha256 is that digest, so a failed check leaves nothing. With
---- `--system <system>` the binary is the host program `cosmic-<system>`,
---- held to its own line of SHA256SUMS; source.json, which names the
---- portable binary's digest alone, is held to that one's line still. A
---- release with no such line, as those before the host programs, is
---- refused, never passed over for an older or a newer one. A device, a
---- FIFO or `/dev/stdout` at `-o`, or at `pin`'s file, is written in place
---- instead ([`Fs.output`]), once the whole binary is in memory (256 MiB
---- at most) and verified, with no execute bit; a link to one is
---- refused. A launcher is a file, never a device. The trust
---- rests on TLS to GitHub, with a classical key exchange (GitHub offers
---- no post-quantum one yet): the assets are not signed, so the checks
---- catch a release that disagrees with itself or a broken transfer, not
---- a forged release.
+--- A release is verified before anything about it is printed or kept: its SHA256SUMS must give one digest for
+--- `cosmic`, and its source.json must give the tag's commit and that digest. A binary written to a file is downloaded
+--- beside its target and renamed into place only once its sha256 matches that digest, so a failed check leaves
+--- nothing. With `--system <system>`, the binary is the host program `cosmic-<system>`, checked against its own line
+--- of SHA256SUMS. source.json gives only the portable binary's digest and is still checked against `cosmic`'s line. A
+--- release with no such line, such as those before host programs, is refused and never skipped for an older or newer
+--- release. A device, a FIFO, or `/dev/stdout` at `-o` or at `pin`'s file is written in place instead
+--- ([`Fs.output`]), once the whole binary is verified in memory (256 MiB at most), with no execute bit. A link to one
+--- is refused. A launcher is a file, never a device. Trust rests on TLS to GitHub with a classical key exchange
+--- (GitHub offers no post-quantum one yet). The assets are not signed, so the checks catch a release that disagrees
+--- with itself or a broken transfer, not a forged release.
 ---
 --- What it does with the release:
 ---
---- * no command: prints the release as the three lines of
----   internal/ci/cosmic-driver.pin (commit, URL, sha256), or with `--json` an
----   object, without downloading the binary.
---- * `list`: prints the matches, up to `-n` (20 by default), in main's
----   order, latest commit first (by `--commit`, newest published first):
----   the publication time and commit, a line each, or with `--json` an
----   array. Each costs a request, against an unauthenticated limit of 60
----   an hour. Nothing is downloaded or verified.
+--- * no command: prints the release as the three lines of internal/ci/cosmic-driver.pin (commit, URL, sha256), or an
+---   object with `--json`, without downloading the binary.
+--- * `list`: prints up to `-n` matches (20 by default) in main's order, latest commit first (or newest published
+---   first with `--commit`). Each line gives the publication time and commit, or `--json` prints an array. Each match
+---   costs a request against an unauthenticated limit of 60 an hour. Nothing is downloaded or verified.
 --- * `get -o <file>`: writes the binary there, mode 0755.
---- * `get --cache`: writes it where bin/cosmic-bootstrap caches the pin's,
----   `$XDG_CACHE_HOME/cosmic/bootstrap/cosmic-<sha256>`, and prints that
----   path, as an absolute `XDG_CACHE_HOME` or `HOME` names it ([`Fs.cache_dir`]).
----   A file already there whose sha256 is the digest is kept, and
----   made executable, as a run cut off before its chmod would leave it.
---- * `pin <file>`: writes the three pin lines there, once the binary's
----   bytes are verified: in memory, as for a device, when neither `-o`
----   nor `--cache` keeps them.
---- * `launcher <file>`: sets a project up to run on the release. It
----   writes the pin as `pin <file>.pin` does, then at `<file>`, mode
----   0755, the shell script that fetches, verifies, caches and runs the
----   release that pin names ([`internal.build.pinned_launcher`]), which a project
----   keeps as its own bin/cosmic. `pin <file>.pin` moves the pin
----   from then on.
+--- * `get --cache`: writes the binary where bin/cosmic-bootstrap caches the pinned binary,
+---   `$XDG_CACHE_HOME/cosmic/bootstrap/cosmic-<sha256>`, and prints that path, using an absolute `XDG_CACHE_HOME` or
+---   `HOME` ([`Fs.cache_dir`]). If a file is already there with the matching sha256, it is kept and made executable
+---   (as a run cut off before chmod would leave it).
+--- * `pin <file>`: writes the three pin lines there once the binary's bytes are verified. When neither `-o` nor
+---   `--cache` keeps the binary, it is verified in memory, as for a device.
+--- * `launcher <file>`: sets up a project to run on the release. It writes the pin as `pin <file>.pin` does, then
+---   writes the launcher script at `<file>` (mode 0755). That script fetches, verifies, caches, and runs the pinned
+---   release ([`internal.build.pinned_launcher`]), which a project keeps as its own bin/cosmic. `pin <file>.pin`
+---   moves the pin from then on.
 ---
---- `GH_TOKEN`, when set, goes with the API's requests, and with nothing
---- else, lifting the unauthenticated rate limit of 60 an hour; a GitHub
---- Actions step sets it from `github.token`. Every redirect must stay on
---- https.
+--- When `GH_TOKEN` is set, it is sent only with API requests, lifting the unauthenticated rate limit of 60 an hour. A
+--- GitHub Actions step sets it from `github.token`. Every redirect must stay on https.
 ---
---- It prints no summary: its output is data for a pipe. Exits 0 when it
---- did what was asked; 1 when none matches, or one fails verification; 2
---- for a command line it refused; 5 when the releases could not be
---- listed, one could not be fetched, or a file or its output could not be
---- written.
+--- It prints no summary because its output is data for a pipe. Exit codes:
 ---
---- The repository is cosmic-lua/cosmic, fixed: a fork's releases are
---- not the ones the pin and bin/cosmic-bootstrap name.
+--- * 0: succeeded.
+--- * 1: no release matched, or a release failed verification.
+--- * 2: the command line was refused.
+--- * 5: the releases could not be listed, a release could not be fetched, or a file or its output could not be
+---   written.
+---
+--- The repository is fixed to cosmic-lua/cosmic: a fork's releases are not the ones the pin and bin/cosmic-bootstrap
+--- name.
 
 local bare = require("internal.build.bare")
 local Verb = require("cmd.cosmic.help.release")
@@ -126,17 +98,16 @@ local record verb
   mut spec: verb_spec.Spec
   --- Where `run` reads and writes: what a test stands in for.
   record Io is bare.Io
-    --- For a test, in place of the network: the [`Http.Options.script`]
-    --- of each request in turn, a request past the last given an
-    --- empty result.
+    --- For a test, in place of the network: the [`Http.Options.script`] for each request in turn. Any request past
+    --- the last gets an empty result.
     script?: {{string}}
     --- Whether every request takes a classical key exchange too
     --- ([`Http.Options.classical`]), true or false. When it is not given,
     --- GitHub's own hosts take one and a test's stand-ins do not.
     classical?: boolean
-    --- In place of GitHub's, for a test whose script cannot speak TLS:
-    --- the API's root ([`cosmic.github.Options.api`]) and the prefix of a release's asset URLs,
-    --- which the printed and pinned URLs still name GitHub's.
+    --- Stand-ins for GitHub's hosts in a test whose script cannot speak TLS: the API root
+    --- ([`cosmic.github.Options.api`]) and the prefix of a release's asset URLs. Printed and pinned URLs still use
+    --- GitHub's.
     api?: string
     downloads?: string
     --- Called with each API request's URL before it is sent, for a test
@@ -155,13 +126,12 @@ local record verb
     --- The binary's download URL, as internal/ci/cosmic-driver.pin names it.
     url: string
   end
-  --- The digest SHA256SUMS names for `asset` (`cosmic` where nil), or nil and why.
+  --- Returns the digest SHA256SUMS gives for `asset` (`cosmic` when nil), or nil and a reason.
   sums_digest: function(text: string, asset?: string): string?, string
-  --- The three lines of internal/ci/cosmic-driver.pin for a release's `asset` (`cosmic` where nil).
+  --- Returns the three lines of internal/ci/cosmic-driver.pin for a release's `asset` (`cosmic` when nil).
   pin_text: function(tag: string, commit: string, digest: string, asset?: string): string
-  --- Whether the requests take a classical key exchange too: what
-  --- `asked` says when it is given, else true for GitHub's own API and
-  --- asset hosts (no stand-in for either) and false for a test's.
+  --- Returns whether requests also take a classical key exchange: `asked` when given, else true for GitHub's own API
+  --- and asset hosts (no stand-in for either) and false for a test's.
   classical_for: function(api_stand_in?: string, downloads_stand_in?: string, asked?: boolean): boolean
 end
 
@@ -171,17 +141,15 @@ local commands <const> = assert(Verb.subcommands, "release names its commands")
 local repository <const> = "cosmic-lua/cosmic"
 local downloads <const> = "https://github.com/" .. repository .. "/releases/download/"
 local per_page <const> = 100
---- The most tags a `--commit` prefix may name, each a request: more is a
---- prefix too short to tell one release, and would cost about what
---- reading every page does.
+--- The most tags a `--commit` prefix may match, at one request each. More means the prefix is too short to identify
+--- one release, and would cost about as much as reading every page.
 local max_tags <const> = 10
 --- The most pages of main's history one scan reads, against a runaway:
 --- 10000 commits, past the first release.
 local max_pages <const> = 100
---- What SHA256SUMS or source.json may weigh; each is a line or two.
+--- Maximum size of SHA256SUMS or source.json, in bytes. Each is a line or two.
 local max_small <const> = 65536
---- The most a binary that no file keeps is held to in memory, while its
---- digest is checked: many times a release's size.
+--- Maximum bytes held in memory while checking a binary's digest when no file keeps it: many times a release's size.
 local max_binary <const> = 256 * 1024 * 1024
 
 --- Why a download stops, and the exit code the run stops with.
@@ -211,21 +179,20 @@ local record Source
 end
 local SOURCE <const>: Shape.Typed<Source> = Shape.record_of("Source")
 
---- The assets this verb reads. A release may hold others (the host programs, and whatever a later release adds),
---- which it passes over, so a cosmic keeps finding the releases made after it.
+--- The assets this verb reads. Other assets (host programs and anything a later release adds) are skipped, so cosmic
+--- keeps finding releases made after it.
 local required_assets <const> = { "cosmic", "SHA256SUMS", "source.json" }
 
 --- The asset that runs on every system, through its launcher.
 local portable <const> = "cosmic"
 
---- The URL of a release's `asset`: `cosmic`'s is the one
---- bin/cosmic-bootstrap requires a pin to name.
+--- Returns the URL of a release's `asset`. For `cosmic`, this is the URL that bin/cosmic-bootstrap requires a pin to
+--- name.
 local function binary_url(tag: string, asset: string): string
   return downloads .. tag .. "/" .. asset
 end
 
---- The commit a release tag names, or nil for a tag that is not one:
---- `YYYYMMDD-<40 hex>`.
+--- Returns the commit that `tag` names, or nil if `tag` is not a release tag (`YYYYMMDD-<40 hex>`).
 local function tag_commit(tag: string): string?
   local commit = tag:match("^%d%d%d%d%d%d%d%d%-(%x+)$")
   if commit == nil or #commit ~= 40 or commit:find("[A-F]") ~= nil then return nil end
@@ -256,13 +223,11 @@ function verb.sums_digest(text: string, asset?: string): string?, string
   return nil, why .. ": the release's host programs are for " .. table.concat(systems, ", ")
 end
 
--- GitHub offered no hybrid ML-KEM key exchange (api.github.com,
--- 2026-12-08), so strict post-quantum TLS fails there. A classical one is
--- taken for GitHub's hosts alone, as internal/ci/ and internal/build/ do. The cost: the
--- trust in a release, and GH_TOKEN, rest on a classical key exchange, so
--- a recorded session could be read by a future quantum computer.
--- TODO: take strict post-quantum TLS with GitHub once api.github.com and
--- its asset hosts offer a hybrid ML-KEM key exchange.
+-- GitHub offers no hybrid ML-KEM key exchange (api.github.com, 2026-12-08), so strict post-quantum TLS fails there.
+-- This uses a classical key exchange for GitHub's hosts alone, as internal/ci/ and internal/build/ do. As a result,
+-- trust in a release and GH_TOKEN rest on a classical key exchange, so a future quantum computer could read a
+-- recorded session. TODO: use strict post-quantum TLS with GitHub once api.github.com and its asset hosts offer a
+-- hybrid ML-KEM key exchange.
 function verb.classical_for(api_stand_in?: string, downloads_stand_in?: string, asked?: boolean): boolean
   if asked ~= nil then return asked end
   return api_stand_in == nil and downloads_stand_in == nil
@@ -272,10 +237,9 @@ function verb.pin_text(tag: string, commit: string, digest: string, asset?: stri
   return commit .. "\n" .. binary_url(tag, asset or portable) .. "\n" .. digest .. "\n"
 end
 
---- The release `r` names, or nil when it is not a published release
---- holding each required asset once, as internal/ci/prerelease.tl publishes one;
---- other assets are ignored. It may be a prerelease or no longer one: promote.yml
---- makes the newest the latest release each week (internal/ci/release_promote.tl).
+--- Returns the release that `r` names, or nil if `r` is not a published release with each required asset once, as
+--- internal/ci/prerelease.tl publishes. Other assets are ignored. The release may be a prerelease or not: promote.yml
+--- makes the newest release the latest each week (internal/ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
   if r.draft or published == nil then
@@ -300,11 +264,12 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
 
---- Runs the command Flags.dispatch read (`read`), with output, complaints and requests through `to`: returns the
---- exit code.
+--- Runs the command that Flags.dispatch parsed (`read`), sending output, errors and requests through `to`. Returns
+--- the exit code.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("release", to.err)
-  -- The command Flags.dispatch chose: `show` where the line names none, since it is typed by no word.
+  -- The command Flags.dispatch chose: `show` when no command is given, because `show` is not typed on the command
+  -- line.
   local command_name = assert(read.path[1], "Flags.dispatch names the command it chose")
   local named = command_name ~= "show"
   local refuser = Flags.refuser(Verb, "cosmic release", complain)
@@ -334,7 +299,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if not named and stray ~= nil and stray ~= "show" and commands[stray] ~= nil then
     return refuse("put the command first: cosmic release " .. stray .. " [options]")
   end
-  -- The line runs `show`, which takes no words: a word in it names a command, and none is called that.
+  -- This runs `show`, which takes no words, so any word here is an unknown command name.
   if not named and stray ~= nil then
     if stray == "" then return refuse("no such command: an empty word names none") end
     local typed: mut {string} = {}
@@ -401,8 +366,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local launcher_text: string? = nil
   if launcher ~= nil then
-    -- Before anything is asked of the network or written: a name that could not be a file's, or is a
-    -- directory's, would leave a pin with no launcher beside it.
+    -- Check before any network request or write: a name that is a directory or cannot be a file would leave a pin
+    -- with no launcher beside it.
     local directory_status, _ = Fs.status(launcher)
     local directory = directory_status ~= nil and directory_status.is_dir
     if launcher:sub(-1) == "/" or directory == true then
@@ -428,19 +393,17 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local token = getenv("GH_TOKEN")
   local https_only: {string} = { "https" }
   local requests: Requests = { made = 0 }
-  --- The canned reply of the next request, when a test gives them.
+  --- Returns the canned reply for the next request when a test provides scripts.
   local function scripted(): {string}?
     requests.made = requests.made + 1
     local scripts = to.script
     if scripts == nil then return nil end
     return scripts[requests.made] or { "" }
   end
-  --- How a call to the API is sent: [`cosmic.github`] takes no
-  --- redirect, since its token is for the API's own origin, and a
-  --- response that moved (a renamed repository) fails rather than be
-  --- followed. The API's response names the digests downloads are checked
-  --- against, so its server is trusted by the minimal roots (and
-  --- $SSL_CERT_FILE's), not every root the binary carries.
+  --- Sends an API request. [`cosmic.github`] follows no redirects because its token is for the API's own origin, so a
+  --- moved response (such as a renamed repository) fails instead. Because the API response names the digests that
+  --- downloads are checked against, this trusts only the minimal roots (and those in $SSL_CERT_FILE), not every root
+  --- the binary carries.
   local function sending(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local requested = to.requested
     if requested ~= nil then requested(url) end
@@ -449,23 +412,22 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local github: Github.Options = { timeout_ns = Http.FOREVER, api = to.api, classical = classical,
     request = sending }
-  --- The options of opening an asset. SHA256SUMS names the digest each
-  --- download is checked against, so it trusts the minimal roots
-  --- (and $SSL_CERT_FILE's), not every root the binary carries, as
+  --- Returns the options for opening an asset. Because SHA256SUMS names the digest that each download is checked
+  --- against, this trusts only the minimal roots (and those in $SSL_CERT_FILE), not every root the binary carries, as
   --- `cosmic pack --refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
       redirect_protocols = https_only, roots = "minimal", classical = classical }
   end
-  --- The options of downloading an asset, checked against `sha256`.
+  --- Returns the options for downloading an asset, checked against `sha256`.
   local function downloading(sha256: string): Http.DownloadOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true, digests = { ["sha256"] = sha256 },
       redirect_protocols = https_only, roots = "minimal",
       classical = classical }
   end
 
-  --- Why a call to the API failed: GitHub's 403 and 429 are most
-  --- likely its rate limit, which a token lifts.
+  --- Formats an API failure message. GitHub's 403 and 429 responses are most likely its rate limit, which a token
+  --- lifts.
   local function why_failed(failure: Failure): string
     local status = failure.code
     if status ~= 403 and status ~= 429 then return tostring(failure) end
@@ -474,8 +436,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     return tostring(failure) .. ", likely the API's rate limit" .. hint
   end
 
-  --- The release of `tag`, false where there is none or only a draft,
-  --- or nil and why.
+  --- Returns the release for `tag`, false if there is none or only a draft, or nil and an error message.
   local function release_of(tag: string): (Github.Release | false) | (nil, string)
     local got, failed = Github.release_by_tag(token, repo, tag, github)
     if got == nil then return nil, why_failed(assert(failed)) end
@@ -491,8 +452,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     return true
   end
 
-  -- The matches, newest first: up to `need` of them from main's history,
-  -- or every one a `--commit` names.
+  -- Returns matching releases, newest first: up to `need` from main's history, or every release that `--commit`
+  -- names.
   local function matches(need: integer): {verb.Release}?, string
     local found: mut {verb.Release} = {}
     local seen: mut {string:boolean} = {}
@@ -504,15 +465,15 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       end
     end
     local function sorted(): {verb.Release}
-      -- RFC 3339 in UTC, as the API writes every time, sorts as text.
+      -- The API writes every timestamp in UTC RFC 3339, which sorts as text.
       table.sort(found, function(a: verb.Release, b: verb.Release): boolean
         if a.published_at ~= b.published_at then return a.published_at > b.published_at end
         return a.tag > b.tag
       end)
       return found
     end
-    --- Every tag of the repository that names a release's commit, by
-    --- commit, in the order the API lists them; nil and why on failure.
+    --- Returns every repository tag that names a release commit, grouped by commit in the order the API lists them,
+    --- or nil and an error message on failure.
     local function tagged_commits(): {string:{string}}?, {string}, string
       local refs_path = "git/matching-refs/tags"
       local refs_value, refs_why = Github.get(token, repo, refs_path, github)
@@ -579,7 +540,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         return nil, path .. ": no list of commits: " .. tostring(shape_trouble)
       end
       for _, commit in ipairs(commits) do
-        -- History that grew between two pages' requests repeats a commit.
+        -- A commit can repeat if history grows between page requests.
         local commit_tags = tagged[commit.sha]
         if commit_tags ~= nil and asked[commit.sha] == nil then
           asked[commit.sha] = true
@@ -645,8 +606,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         " and " .. second.commit .. "; give a longer prefix")
   end
 
-  --- The release's file `name`, whole, or nil and a [`Miss`]: [`bare.undone`] when it could not be
-  --- fetched, or is larger than a release's own file can be.
+  --- Returns the full contents of the release file `name`, or nil and a [`Miss`]. Uses [`bare.undone`] if the file
+  --- cannot be fetched or is larger than a release file can be.
   local function small(name: string): string?, Miss
     local url = assets_url .. release.tag .. "/" .. name
     local response, open_trouble = Http.open(url, opening())
@@ -717,13 +678,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     return { code = bare.undone, why = binary .. ": " .. tostring(failed) }
   end
-  --- Downloads the binary to `path`, renamed into place once verified.
-  --- Held for the download and closed however it leaves, a guard ends it
-  --- on SIGHUP, SIGINT or SIGTERM with no temporary file left, and closing it
-  --- delivers the signal again, so the process still dies of it. A guard
-  --- that cannot be had leaves the download uninterruptible. Nil when it
-  --- is in place, else a [`Miss`]: [`bare.failed`] for a binary that does
-  --- not match its digest, [`bare.undone`] for any other failure.
+  --- Downloads the binary to `path` and renames it into place once verified. A signal guard is held for the download
+  --- and closed on any exit. On SIGHUP, SIGINT or SIGTERM, the guard stops the download without leaving a temporary
+  --- file. Closing the guard re-delivers the signal so the process still exits from it. If a guard cannot be created,
+  --- the download is uninterruptible. Returns nil when the binary is in place, or a [`Miss`]: [`bare.failed`] for a
+  --- digest mismatch, or [`bare.undone`] for any other failure.
   local function download(path: string): Miss?
     local held, _ = Signal.guard()
     if held == nil then return download_into(path) end
@@ -761,11 +720,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     kept = path
   else
-    -- Only the pin is kept, of a binary that is what the release says; or
-    -- a device, a FIFO or one of the process's own descriptors (`-o
-    -- /dev/stdout`) takes the binary in place ([`Fs.output`]): a rename
-    -- would put a regular file where it was. Nothing reaches it until
-    -- the whole binary is in memory and matches its digest.
+    -- Used when only the pin is kept (after verifying the binary against the release), or when writing in place to a
+    -- device, a FIFO, or one of the process's own descriptors (`-o /dev/stdout`, see [`Fs.output`]). A rename would
+    -- replace that target with a regular file. Nothing is written until the whole binary is in memory and matches its
+    -- digest.
     local response, open_trouble = Http.open(binary, opening())
     if response == nil then return undone(binary .. ": " .. tostring(open_trouble)) end
     if response.status < 200 or response.status >= 300 then
@@ -783,7 +741,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       return fail(binary .. ": sha256 mismatch: want " .. digest .. ", got " .. got)
     end
     if target ~= nil then
-      -- 0755 where the target turned into a file since the look.
+      -- Use mode 0755 if the target became a regular file since the earlier check.
       local ok, write_trouble = Fs.write_output(target, body, 0x1ed)
       if not ok then return undone(tostring(write_trouble)) end
     end
@@ -804,9 +762,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return bare.ok
 end
 
---- `cosmic release [list | get | pin | launcher] [options]`: returns the exit code, as [`run_read`] says.
---- `argv` is the command line, `release` at slot 1. `io` is where output, complaints and requests go; the
---- process's own when nil.
+--- Runs `cosmic release [list | get | pin | launcher] [options]` and returns the exit code, as [`run_read`]
+--- describes. `argv` is the command line with `release` at slot 1. `io` receives output, errors and requests;
+--- defaults to the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("release", Verb, argv, function(read: verb_spec.Read): integer
@@ -815,9 +773,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     function(text: string) local _, _ = to.out(text) end, to.err)
 end
 
---- The `release` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads GitHub's
---- releases, never the tree: never stale-checked (`bare` in
---- cmd/cosmic/verb_spec.tl).
+--- The `release` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads GitHub releases and never the tree, so it is
+--- never stale-checked (`bare` in cmd/cosmic/verb_spec.tl).
 verb.spec = {
   name = "release",
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",

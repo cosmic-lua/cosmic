@@ -20,23 +20,19 @@
 ---                                        template of `Type` of its own, which
 ---                                        `| name` calls and the module exports
 ---
---- where a pipeline `P` is a head, a path of fields from it, and then
---- stages `| import.path.func` (or `| name`, a `{{define}}`), each applied
---- to what is before it, and given after it the arguments that follow
---- its name: strings, numbers and paths (`| fmt.date "%Y" .zone`). The
---- head is dot (`.a` is a field of dot, `.` alone is dot), `$` (the value
---- `render`, or the `{{define}}` it stands in, is given) or a variable `$name`. A range's
---- variables are seen in its own body and everything nested in it, not in
---- its `{{else}}` nor after its `{{end}}`, so a variable used where none of
---- that name is seen is refused; and a name is bound only where no
---- variable of that name is seen, so a variable always names one value.
---- A path's names, a variable's and a stage's module and function are
---- identifiers; the module is reached by `require` of its path, and what
---- it is called is the name after the last dot. A string (`"` to `"`,
---- with `\"` and `\\` its only escapes) stands only as the whole of an
---- action, never in a pipeline: its bytes are literal text, the same as if
---- written outside an action, so `html` mode tracks them as markup and
---- escapes nothing.
+--- where a pipeline `P` starts with a head and a path of fields from it, followed by stages `| import.path.func` (or
+--- `| name` for a `{{define}}`). Each stage takes the previous value first, followed by the arguments after its name:
+--- strings, numbers and paths (`| fmt.date "%Y" .zone`).
+---
+--- The head is dot (`.` alone is dot, `.a` is a field of dot), `$` (the value passed to `render` or to the enclosing
+--- `{{define}}`), or a variable `$name`. A range's variables are visible in its own body and anything nested in it,
+--- not in its `{{else}}` or after its `{{end}}`. Using a variable outside its scope is refused. A name can be bound
+--- only where no variable of that name is visible, so a variable always names one value.
+---
+--- A path's field names, a variable name, and a stage's module and function names are identifiers. The module is
+--- loaded with `require` using its path, and the function is the name after the last dot. A string (`"` to `"`, with
+--- `\"` and `\\` as its only escapes) stands only as the whole of an action, never in a pipeline. Its bytes are
+--- literal text, as if written outside an action, so `html` mode tracks them as markup and escapes nothing.
 ---
 --- Every refusal reads `name:line:col: reason`, where line and column are
 --- the offending word's, or its action's `{{` for one about the block.
@@ -131,8 +127,7 @@ local function path_of(p: Parser, token: types.Token): (types.Pipeline) | (nil, 
   return result
 end
 
---- Why the variable `path` starts from, which `token` spells, is not seen
---- here, or nil.
+--- Returns a failure if `path` starts from a variable (spelled by `token`) that is not in scope here, or nil.
 local function unseen(p: Parser, path: types.Pipeline, token: types.Token): Failure?
   if path.head == "variable" and p.visible[path.name] == nil then
     return Failure.at("'$" .. path.name .. "' is not declared here: a variable is seen only in the body of " ..
@@ -168,8 +163,7 @@ local function argument(p: Parser, token: types.Token): (types.Arg) | (nil, Fail
   return { kind = "path", text = "", path = path }
 end
 
---- The pipeline `tokens[first ..]` spell, which is all that is left of
---- the action; `ranged` when it is a range's list.
+--- Parses the pipeline in `tokens[first ..]` (the rest of the action). `ranged` is true when parsing a range's list.
 local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boolean): (types.Pipeline) | (nil, Failure)
   local tokens = item.tokens
   local head = tokens[first]
@@ -563,8 +557,8 @@ local function definitions(p: Parser): ({types.Define}) | (nil, Failure)
   return defines
 end
 
---- Why a stage of one name in `body` or the `defines` names none of them,
---- or nil.
+--- Checks that every single-name stage in `body` or `defines` names one of `defines`. Returns a failure for the first
+--- one that does not, or nil.
 local function called_defines(p: Parser, body: {types.Node}, defines: {types.Define}): Failure?
   local named: mut {string: boolean} = {}
   for _, define in ipairs(defines) do
@@ -713,10 +707,10 @@ function Parse.parse(src: string, name: string, registry: {string: types.Def}): 
     lines = lexed.lines }
 end
 
---- A template given to [`Template.text`] or [`cosmic.template.html`]: no header, a template whose dot is the value it is
---- given, and no `{{define}}`. Its `type_name` and `import_path` are empty and its `line` is 1. `mode` is `text` (the
---- default) or `html`; an `html` one reads the attributes of htmx, as `{{use htmx}}` says in a file.
---- With `modules`, a stage names one of them or is refused.
+--- Parses an inline template for [`Template.text`] or [`cosmic.template.html`]. An inline template has no header and
+--- no `{{define}}`, and its dot is the value passed to it. Its `type_name` and `import_path` are empty, and its
+--- `line` is 1. `mode` is `text` (the default) or `html`; `html` mode enables htmx attributes, as `{{use htmx}}` does
+--- in a file. When `modules` is given, any stage naming a module outside it is refused.
 function Parse.inline(src: string, name: string, mode?: string, modules?: {string: boolean}): (types.Template) | (nil, Failure)
   local lexed, lerr = lex.lex(src, name)
   if lexed == nil then

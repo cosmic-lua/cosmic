@@ -1,15 +1,12 @@
---- An exit node of a tailnet, as a node that sends through it sees it: a
---- peer whose AllowedIPs hold every address, which carries packets to
---- the internet. [`cosmic.tailnet.Node.use_exit_node`] chooses one.
+--- An exit node of a tailnet, from the view of a node sending through it: a peer whose AllowedIPs hold every address
+--- and that carries packets to the internet. [`cosmic.tailnet.Node.use_exit_node`] chooses one.
 ---
---- WireGuard gives it [`Exit.PREFIXES`] but [`Exit.closed`], so that no
---- packet to or from a private address, or one of the tailnet's, passes
---- between it and this node by that choice.
+--- WireGuard gives the exit node [`Exit.PREFIXES`] except [`Exit.closed`]. That keeps packets to or from a private
+--- address or a tailnet address from passing between it and this node through that choice.
 ---
---- Names are looked up there too, as Tailscale's clients do: by DNS over
---- HTTPS (RFC 8484) at `/dns-query` of its peerapi, an HTTP server each
---- Tailscale client runs on its tailnet addresses, reached through the
---- tunnel.
+--- DNS lookups also go to the exit node, as in Tailscale's clients. They use DNS over HTTPS (RFC 8484) at
+--- `/dns-query` on its peerapi, an HTTP server each Tailscale client runs on its tailnet addresses and that is
+--- reached through the tunnel.
 
 local type ControlMap = require("cosmic.tailnet.control_map")
 local Address = require("cosmic.relay.address")
@@ -22,26 +19,24 @@ local Message = require("cosmic.http.message")
 local type Net = require("cosmic.net")
 local Resolver = require("internal.cosmic.resolver")
 
---- The most addresses of a name that are tried.
+--- Maximum number of addresses tried for a name.
 local ADDRESSES_MOST <const> = 4
 
 local record Exit
-  --- The prefixes WireGuard routes to the exit node: IPv4 whole, and
-  --- IPv6's global unicast range.
+  --- The prefixes WireGuard routes to the exit node: all of IPv4 and IPv6's global unicast range.
   PREFIXES: {string}
 end
 
 Exit.PREFIXES = { "0.0.0.0/0", "2000::/3" }
 
---- The prefixes kept from the exit node though [`Exit.PREFIXES`] hold
---- them: each that is no public address ([`Address.prefixes`]).
+--- Returns the prefixes excluded from the exit node even though [`Exit.PREFIXES`] includes them: all non-public
+--- addresses ([`Address.prefixes`]).
 function Exit.closed(): {Ip.Prefix}
   return Address.prefixes()
 end
 
---- Whether control lets `n` carry this node's traffic to the internet:
---- it holds every address of both families, as Go's ContainsExitRoutes
---- asks. A machine that offers to and is not approved does not.
+--- Returns whether control lets `n` carry this node's traffic to the internet. True when `n` holds every address of
+--- both families, as Go's ContainsExitRoutes checks. A machine that offers to but is not approved does not.
 function Exit.offers(n: ControlMap.Node): boolean
   local four, six = false, false
   for _, prefix in ipairs(n.allowed_ips) do
@@ -50,9 +45,8 @@ function Exit.offers(n: ControlMap.Node): boolean
   return four and six
 end
 
---- Where `n` answers its peers' requests, its peerapi: an address of the
---- family of `bytes` bytes (4 or 16) and a port. Nil where its Hostinfo
---- names none.
+--- Returns the peerapi address and port where `n` serves its peers' requests, for the address family of `bytes` bytes
+--- (4 or 16). Returns nil if its Hostinfo has none.
 function Exit.peerapi(n: ControlMap.Node, bytes: integer): (string, integer) | (nil)
   local proto = if bytes == 4 then "peerapi4" else "peerapi6" end
   for _, v in ipairs(Json.array_of(n.hostinfo["Services"]) or {}) do
@@ -67,10 +61,9 @@ function Exit.peerapi(n: ControlMap.Node, bytes: integer): (string, integer) | (
   return nil
 end
 
---- Asks the peerapi at `host` and `port`, over `conn`, for the addresses
---- of `name` of the type `record_type` ([`Dns.A`] or [`Dns.AAAA`]): none
---- where the name has none or is not there. Nil and a [`Failure`] where
---- the answer is not one.
+--- Asks the peerapi at `host` and `port` over `conn` for the addresses of `name` of type `record_type` ([`Dns.A`] or
+--- [`Dns.AAAA`]). Returns an empty list if `name` has none or does not exist, or nil and a [`Failure`] if the
+--- response is not a valid answer.
 function Exit.ask(conn: Net.Conn, host: string, port: integer, name: string, record_type: integer,
                   timeout_ns: integer): ({string}) | (nil, Failure)
   -- RFC 8484 section 4.1 has an id of 0: the connection tells the answer from a forged one.
@@ -97,9 +90,8 @@ function Exit.ask(conn: Net.Conn, host: string, port: integer, name: string, rec
   return Resolver.addresses_of(message, name, record_type)
 end
 
---- The public addresses among `found`, those of `name`, at most
---- [`ADDRESSES_MOST`]. Nil and a [`Failure`] where none is: a name that
---- leads to a private address, or to one of the tailnet's, leads nowhere.
+--- Returns up to [`ADDRESSES_MOST`] public addresses for `name` from `found`. Returns nil and a [`Failure`] if none
+--- are public, so a name that resolves to a private or tailnet address fails.
 function Exit.public(name: string, found: {string}): ({string}) | (nil, Failure)
   local out: mut {string} = {}
   local kept_out: string? = nil

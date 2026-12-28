@@ -1,8 +1,6 @@
---- WireGuard's AllowedIPs: IP prefixes, each held by one peer, which the
---- longest prefix that holds a destination routes it by
---- ([`internal.cosmic.prefix_table`]). A peer is named by a string (its
---- public key). Prefixes are the bytes of an address and a length, which
---- cosmic.net.ip reads from text.
+--- WireGuard's AllowedIPs table maps IP prefixes to peers ([`internal.cosmic.prefix_table`]). Each prefix is held by
+--- one peer, and a destination routes to the peer with the longest matching prefix. A peer is named by a string (its
+--- public key). Prefixes are the bytes of an address and a length, which cosmic.net.ip reads from text.
 
 local type Ip = require("cosmic.net.ip")
 local PrefixTable = require("internal.cosmic.prefix_table")
@@ -40,8 +38,8 @@ local class Table
     end
   end
 
-  --- The peer whose longest prefix holds `address` (4 or 16 bytes); nil
-  --- where none does, or a longer one is closed.
+  --- Returns the peer with the longest prefix that holds `address` (4 or 16 bytes). Returns nil if no prefix holds
+  --- `address`, or if a longer prefix is closed.
   function lookup(self, address: string): string?
     local peer = PrefixTable.lookup(self.peers, address)
     return if peer == CLOSED then nil else peer end
@@ -53,8 +51,8 @@ local record AllowedIps
   type Table = Table
 end
 
---- A table with no peers. An address whose longest prefix is one of
---- `closed` has none, whatever shorter prefix a peer holds.
+--- Returns a table with no peers. An address whose longest matching prefix is in `closed` matches no peer, even if a
+--- peer holds a shorter prefix.
 function AllowedIps.new(closed?: {Prefix}): Table
   local peers: PrefixTable.Table<string> = PrefixTable.new()
   for _, prefix in ipairs(closed or {}) do

@@ -65,8 +65,8 @@ local record verb
     --- The state's directory; nil for an ephemeral node.
     state?: string
     ephemeral: boolean
-    --- Whether the hostname was given, at its default state: what a later
-    --- command takes for its own once the node has joined.
+    --- Whether the hostname was given with its default state, so a later command can reuse it once the node has
+    --- joined.
     kept?: boolean
     password?: string
     control_url?: string
@@ -81,50 +81,44 @@ local record verb
     --- For `browse`: the browser's own profile, in the state.
     profile?: string
   end
-  --- What `run` reads and runs: what a test stands in for.
+  --- What `run` reads and runs; tests replace this.
   record Io
-    --- Where a complaint line goes, without its newline.
+    --- Writes an error line, without a trailing newline.
     err: function(line: string)
-    --- Reads a file whole ([`Fs.read`]), refused where its group or others
-    --- may read it.
+    --- Reads a file whole ([`Fs.read`]); refuses files readable by their group or others.
     read: function(path: string): string?, string
-    --- The default state's base: [`Fs.data_dir`] of `cosmic`, not made.
+    --- Returns the default state's base directory ([`Fs.data_dir`] of `cosmic`), without creating it.
     data_dir: function(): string?, string
     --- The hostname given last to a command whose node joined; nil for none.
     last: function(): string?
-    --- Runs a program for `run` ([`shared.run`]): its status.
+    --- Runs a program for `run` ([`shared.run`]) and returns its exit status.
     launch: function(node: shared.Node, argv: {string}, err: function(line: string)): integer
-    --- Joins standard input and output to a port for `connect`
-    --- ([`shared.connect`]): the exit code.
+    --- Joins standard input and output to a port for `connect` ([`shared.connect`]) and returns the exit code.
     join: function(state: string?, host: string, port: integer, err: function(line: string)): integer
     --- Whether this process is in a `run` ([`shared.inside`]).
     inside: function(): boolean
     --- Whether the environment names a proxy on this machine that reaches `host` ([`shared.proxied`]).
     proxied: function(host: string): boolean
-    --- Joins ports of the loopback to the tailnet's for `forward`
-    --- ([`shared.forward`]): the exit code.
+    --- Forwards loopback ports to tailnet ports for `forward` ([`shared.forward`]) and returns the exit code.
     forward: function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
     --- Runs the program `words` of cosmic on the machine at `port` of `host`
     --- ([`shared.exec`]): its status.
     exec: function(node: shared.Node?, host: string, port: integer, words: {string}, err: function(line: string)): integer
     --- Serves this machine at `port` of the node until it stops: the exit code.
     machine: function(node: shared.Node, port: integer, err: function(line: string)): integer
-    --- Runs the plan until it stops, saying why on `err` where it failed:
-    --- the exit code.
+    --- Runs `plan` until it stops, writing any failure reason to `err`, and returns the exit code.
     serve: function(plan: verb.Plan, err: function(line: string)): integer
-    --- The password kept at `path` for `browse`, made (random, mode
-    --- 600) where there is none.
+    --- Returns the password kept at `path` for `browse`, creating a random one (mode 600) if none exists.
     secret: function(path: string): string?, string
-    --- Where the program `name` is ([`Proc.find`]); nil where nowhere.
+    --- Returns the path to program `name` ([`Proc.find`]), or nil if not found.
     find: function(name: string): string?
-    --- The directory a browser that is a snap may keep files in
-    --- (`~/snap/chromium/common`), by its program's path; nil for any other.
+    --- Returns the directory where a snap browser may keep files (`~/snap/chromium/common`) for the browser at
+    --- `path`, or nil for any other.
     snap: function(path: string): string?
     --- Whether this is macOS.
     darwin: function(): boolean
-    --- A file of a browser's managed policy that sets a proxy, which its
-    --- own flags cannot override, for its preference domain
-    --- (`com.google.Chrome`); nil where none does.
+    --- Returns the managed policy file that sets a proxy (which browser flags cannot override) for `domain`
+    --- (`com.google.Chrome`), or nil if none does.
     forced: function(domain: string, app: string): string?
     --- The same on Linux, for the browser at `path`.
     policy: function(path: string): string?
@@ -133,8 +127,8 @@ local record verb
   standard: Io
 end
 
---- The most clients served at once: each holds a descriptor, and
---- macOS gives a process 256 by default. One more waits for one to close.
+--- Maximum clients served at once. Each holds a descriptor, and macOS gives a process 256 by default. An extra client
+--- waits for one to close.
 local CONNECTIONS <const> = 128
 
 --- The status of a program that is not there, as a shell gives it.
@@ -143,16 +137,15 @@ local NOT_FOUND <const> = 127
 --- macOS's program that opens an app.
 local OPEN <const> = "/usr/bin/open"
 
---- The browsers looked for on Linux, in order. Chromium's come first: a
---- profile's settings are all given to them as flags.
+--- Browsers searched for on Linux, in order. Chromium-based browsers come first because they take all profile
+--- settings as flags.
 local LINUX <const>: {string} = {
   "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "brave", "microsoft-edge",
   "microsoft-edge-stable", "vivaldi", "vivaldi-stable", "firefox",
 }
 
---- The directories of a browser's managed policy on Linux, by a word of
---- its program's name (`microsoft-edge-stable`, `chrome`). Ubuntu builds
---- its Chromium to read one of its own.
+--- Managed policy directories for Linux browsers, matched by a word in the program name (`microsoft-edge-stable`,
+--- `chrome`). Ubuntu builds Chromium to read an extra directory of its own.
 local POLICIES <const>: {{string}} = {
   { "chrome", "/etc/opt/chrome/policies/managed" },
   { "chromium", "/etc/chromium/policies/managed", "/etc/chromium-browser/policies/managed" },
@@ -176,14 +169,13 @@ local DOMAINS: {string: string} = {
 --- What is said of a policy file that sets a browser's proxy.
 local FORCED <const> = " sets the browser's proxy, which `browse` cannot override: give --browser another browser"
 
---- Refuses the line on `complain`: why, then the usage line.
+--- Refuses the command line on `complain`, writing the reason followed by the usage line.
 local function refuse(complain: function(line: string), why: string, sub: string): integer
   return Flags.refuser(Verb, "cosmic tailscale", complain)(why, sub)
 end
 
---- The program that `path` names once its links are followed; `path`
---- itself where it is no link. A snap's program is a link to snapd's
---- own, which tells them apart by the name, so that one is not followed.
+--- Resolves symlinks in `path`, or returns `path` if it is not a link. Does not follow a snap's link, because snap
+--- binaries link to snapd, which tells them apart by the link's name.
 local function linked(path: string): string
   local at = path
   for _ = 1, 16 do
@@ -195,7 +187,7 @@ local function linked(path: string): string
   return at
 end
 
---- A browser's name as its program's or its app's path ends, in lower case.
+--- Returns the browser's lower-case name from the end of its program or app path.
 local function called(path: string): string
   return (path:gsub("/+$", ""):match("[^/]*$")!:lower():gsub("%.app$", ""))
 end
@@ -207,14 +199,13 @@ local function is_firefox(argv: {string}): boolean
   return called(path):find("^firefox") ~= nil or called(linked(path)):find("^firefox") ~= nil
 end
 
---- The hosts a browser reaches with no proxy where an exit node carries
---- the rest, beside this machine: private addresses.
+--- Private address ranges that a browser reaches directly (along with this machine) when an exit node carries the
+--- rest.
 local PRIVATE <const> = { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16" }
 
---- The `user.js` of Firefox's profile: the PAC file of the proxy at
---- `shown`, a short name (`hub`) opened rather than searched for, and no
---- welcome page. With an exit node (`out`) it is given the proxy itself,
---- and nothing goes around that where it fails.
+--- Returns the `user.js` for Firefox's profile: the proxy's PAC file at `shown`, short names (`hub`) opened instead
+--- of searched, and no welcome page. With an exit node (`out`), it configures the proxy directly so traffic does not
+--- bypass it on failure.
 function verb.firefox_settings(shown: string, out: boolean): string
   local proxy = ('user_pref("network.proxy.type", 2);\nuser_pref("network.proxy.autoconfig_url", %q);'):format(
     "http://" .. shown .. "/proxy.pac")
@@ -243,10 +234,9 @@ function verb.firefox_settings(shown: string, out: boolean): string
   }, "\n")
 end
 
---- Where the browser at `path` may keep files if it is a snap
---- (`<home>/snap/chromium/common`): one of snapd's own programs
---- (/snap/bin/chromium), or a script that runs one, as Ubuntu's
---- /usr/bin/chromium-browser does. Nil for any other.
+--- Returns the directory where the browser at `path` may keep files if it is a snap (`<home>/snap/chromium/common`),
+--- or nil otherwise. Matches either a snapd binary (/snap/bin/chromium) or a wrapper script that runs one, such as
+--- Ubuntu's /usr/bin/chromium-browser.
 function verb.snap_of(path: string, home: string): string?
   local program = linked(path)
   local name = program:match("/snap/bin/([%w_-]+)[^/]*$")
@@ -261,16 +251,14 @@ function verb.snap_of(path: string, home: string): string?
   return home .. "/snap/" .. name .. "/common"
 end
 
---- Opens `url` in the plan's browser, its PAC file the proxy's, and
---- waits for the program that opens it to end: at once for macOS's
---- `open`, with the browser for one run directly. Says why on `err`
---- where it could not start or failed. In a task that is cancelled, it
---- ends the program and returns.
+--- Opens `url` in `plan`'s browser using the proxy's PAC file, and waits for the launcher to exit: immediately for
+--- macOS `open`, or when the browser exits if run directly. Writes the reason to `err` if it cannot start or fails.
+--- If the task is cancelled, it stops the program and returns.
 function verb.show(plan: verb.Plan, url: string, err: function(line: string))
-  -- A browser still open keeps the ways out it was started with.
+  -- A browser that is already open keeps the proxy settings it was started with.
   local profile = assert(plan.profile) .. (if plan.exit_node ~= nil then "-exit" else "" end)
   local made, made_why = Fs.mkdirs(profile, 448)
-  -- An app `open` starts runs in `/`, not here, so its profile's path is whole.
+  -- An app started by `open` runs in `/`, not the current directory, so the profile path must be absolute.
   local whole, whole_why = Fs.absolute(profile)
   if whole == nil then
     err("cosmic: tailscale: the browser's profile: " .. tostring(if made == nil then made_why else whole_why end))
@@ -280,7 +268,7 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   local out = plan.exit_node ~= nil
   local flags: {string}
   if is_firefox(argv) then
-    -- It takes a proxy from its profile alone.
+    -- Firefox takes its proxy settings from its profile alone.
     local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(plan.shown, out))
     if wrote == nil then
       err("cosmic: tailscale: the browser's profile: " .. tostring(unwritten))
@@ -289,8 +277,8 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     -- No `--new-instance`: a Firefox that has the profile open opens `url`.
     flags = { "--profile", whole, url }
   else
-    -- A PAC file that cannot be fetched sends all direct, and WebRTC goes
-    -- around a proxy: neither is for a browser given an exit node.
+    -- A PAC file that cannot be fetched falls back to direct connections, and WebRTC bypasses a proxy. Avoid both
+    -- when using an exit node.
     local ways = if out then "--proxy-server=http://" .. plan.shown else "--proxy-pac-url=http://" .. plan.shown .. "/proxy.pac" end
     local given: mut {string} = { ways, "--user-data-dir=" .. whole, "--no-first-run", "--no-default-browser-check" }
     if out then
@@ -303,11 +291,11 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   for _, flag in ipairs(flags) do
     argv[#argv + 1] = flag
   end
-  -- The node's key is no business of the browser's.
+  -- Do not pass the node's auth key to the browser.
   local env = Env.all()
   env["TS_AUTHKEY"] = nil
   env["TS_AUTH_KEY"] = nil
-  -- `open` says on stderr why it opened nothing; a browser's own is noise.
+  -- `open` writes launch errors to stderr; a browser's own stderr is noise.
   local started, why = Child.start(argv, {
     timeout_ns = Child.FOREVER, env = env, stdin = "null", stdout = "null",
     stderr = if argv[1] == OPEN then nil else "null" end,
@@ -324,8 +312,7 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   end
 end
 
---- Whether a proxy already serves the plan's address: its PAC file
---- answers there.
+--- Returns whether a proxy already serves `plan`'s address by checking for its PAC file.
 function verb.serves(plan: verb.Plan): boolean
   local got, _ = Http.get("http://" .. plan.shown .. "/proxy.pac", { timeout_ns = Clock.seconds(3) })
   return got ~= nil and got.status == 200 and got.body:find("FindProxyForURL", 1, true) ~= nil
@@ -347,12 +334,11 @@ function verb.doors(state: string?, listener: Net.Acceptor, err: function(line: 
   return { listener }
 end
 
---- Serves a client of the proxy: one at the node's own socket, its
---- user's alone, is asked for no password, and `own` dials for it, or
---- `opts.dial` where nil.
+--- Serves a proxy client. A client on the node's own socket (owned by the same user) needs no password and dials with
+--- `own`, or `opts.dial` if `own` is nil.
 function verb.answer(conn: Net.Conn, opts: NetProxy.Options, own?: NetProxy.Dial)
   if shared.is_own(conn) then
-    -- It is told why a dial fails, so the log is not.
+    -- The client is told why a dial fails, so do not log it.
     NetProxy.serve(conn, { dial = own or opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
   else
     NetProxy.serve(conn, opts)
@@ -394,8 +380,8 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     return if out or whole then Proxy.pac_all(plan.shown, config) else Proxy.pac(plan.shown, node:suffix(), config) end
   end
   local dial = Router.new(networks):dialer()
-  -- A `run` that shares the node may outlive this proxy and start a node of its own. Its hosts would then go another way
-  -- than by the tunnel, so it has none from the start.
+  -- A `run` that shares the node may outlive this proxy and start its own node. Its traffic would then bypass the
+  -- tunnel, so do not give it the tunnel from the start.
   local tailnet = Router.new({ networks[1]! }):dialer()
   local stats: NetProxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
@@ -405,7 +391,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local status = function(): string return shown(Proxy.report(node, stats)) end
   local home = function(): string return shown(Proxy.home(node, stats)) end
   local own = function(host: string): boolean return Proxy.own(node, host) end
-  -- Listened at before the node is up, so a port in use is found before a sign-in.
+  -- Listen before bringing the node up, so a port in use fails before sign-in.
   local listener, refused = Net.listen(plan.listen)
   if listener == nil then
     close()
@@ -439,7 +425,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
         if risen == nil then return nil, why end
       end
       local up, lost = node:up()
-      -- What the tunnel runs would keep the program from its end.
+      -- The tunnel would otherwise keep the program from exiting.
       if up == nil then
         close()
         return nil, lost
@@ -586,9 +572,8 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
   return bare.ok
 end
 
---- Whether the policy file at `path` names a proxy setting: Chromium's
---- (`ProxyMode`, `ProxyServer`, `ProxyPacUrl`, `ProxySettings`), or
---- Firefox's `Proxy`, or one of its preferences (`network.proxy.type`).
+--- Returns whether the policy file at `path` sets a proxy: Chromium's (`ProxyMode`, `ProxyServer`, `ProxyPacUrl`,
+--- `ProxySettings`), Firefox's `Proxy`, or a Firefox preference (`network.proxy.type`).
 local function sets_proxy(path: string): boolean
   local text, _ = Fs.read(path, 1 << 20)
   if text == nil then return false end
@@ -598,9 +583,8 @@ local function sets_proxy(path: string): boolean
   return path:find("org.mozilla.", 1, true) ~= nil and text:find("Proxy", 1, true) ~= nil
 end
 
---- The managed-policy file of a browser in `dirs` that sets a proxy, for
---- the preference domain `domain` (`com.google.Chrome`); nil where none does.
---- A policy set from Google's cloud console holds no such file.
+--- Returns the managed-policy file in `dirs` that sets a proxy for preference domain `domain` (`com.google.Chrome`),
+--- or nil if none does. A policy set from Google's cloud console has no such file.
 function verb.forced_in(dirs: {string}, domain: string): string?
   for _, dir in ipairs(dirs) do
     local path = dir .. "/" .. domain .. ".plist"
@@ -609,8 +593,8 @@ function verb.forced_in(dirs: {string}, domain: string): string?
   return nil
 end
 
---- The managed-policy file, under `root` ("" for this machine's), that
---- sets a proxy for the browser at `path` on Linux; nil where none does.
+--- Returns the managed-policy file under `root` ("" for this machine) that sets a proxy for the browser at `path` on
+--- Linux, or nil if none does.
 function verb.policy_of(path: string, root: string): string?
   local program = linked(path)
   local own = called(path) .. " " .. called(program)
@@ -625,7 +609,7 @@ function verb.policy_of(path: string, root: string): string?
         local names, _ = Fs.list(dir)
         for _, name in ipairs(names or {}) do
           local file = dir .. "/" .. name
-          -- Chromium reads every file there; Firefox `policies.json` alone.
+          -- Chromium reads every file there; Firefox reads only `policies.json`.
           if (entry[1] ~= "firefox" or name == "policies.json") and sets_proxy(file) then
             return file
           end
@@ -651,7 +635,7 @@ local standard: verb.Io = {
       if bytes == nil then return nil, tostring(why) end
       local made, why2 = Fs.mkdirs(path:match("^(.*)/[^/]*$") or ".", 448)
       if made == nil then return nil, tostring(why2) end
-      -- Never over the one another run just made, which that run serves.
+      -- Do not overwrite a file that another run created and serves.
       local wrote, why3 = Fs.write_new(path, Codec.hex(bytes) .. "\n", 384)
       if wrote == nil and why3.errno ~= sys.EEXIST then return nil, tostring(why3) end
     end
@@ -701,8 +685,8 @@ local record Miss
   code: integer
 end
 
---- The command line of the browser `name` (the default where nil) up to
---- its own flags, or nil and why there is none.
+--- Returns the command line for the browser `name` (or the default if nil) up to its own flags, or nil and the reason
+--- if it fails.
 local function browser_of(io: verb.Io, name?: string): {string}?, Miss
   if name == "" then
     return nil, { why = "--browser takes an app's name or a path", code = bare.refused }
@@ -723,7 +707,7 @@ local function browser_of(io: verb.Io, name?: string): {string}?, Miss
   end
   local app = name or "Google Chrome"
   local program = if app:find("/", 1, true) ~= nil then linked(app) else app end
-  -- Every edition of Firefox (`Firefox Nightly`) reads the one domain.
+  -- Every edition of Firefox (`Firefox Nightly`) reads the same domain.
   local domain = if is_firefox({ program }) then DOMAINS["firefox"] else DOMAINS[called(program)] end
   local forced = if domain ~= nil then io.forced(domain, program) else nil end
   if forced ~= nil then
@@ -739,7 +723,7 @@ local function browser_of(io: verb.Io, name?: string): {string}?, Miss
   return { path }, { why = "", code = bare.ok }
 end
 
---- The node the parsed line names, or nil and why it is refused.
+--- Returns the node named by `parsed`, or nil and why the line is refused.
 local function node_of(io: verb.Io, parsed: Flags.Parsed): shared.Node?, Miss
   local hostname = parsed.values["--hostname"] or io.last() or "cosmic-proxy"
   if not hostname:find("^%w[%w-]*$") or hostname:find("-$") ~= nil or #hostname > 63 then
@@ -772,17 +756,17 @@ local function node_of(io: verb.Io, parsed: Flags.Parsed): shared.Node?, Miss
     { why = "", code = bare.ok }
 end
 
---- Where the browser `argv` keeps its profile: in the node's state, or
---- for a snap, which may read no hidden directory of the home, in the
---- snap's own. Firefox's is apart from a Chromium browser's.
+--- Returns the profile directory for the browser `argv`. It lives under `state`, except for a snap (which cannot read
+--- hidden directories in the home directory), where it lives under the snap's own directory. Firefox uses a separate
+--- directory from Chromium browsers.
 local function profile_of(io: verb.Io, argv: {string}, state: string, hostname: string): string
   local snap = if argv[1] == OPEN then nil else io.snap(argv[1]!) end
   if snap ~= nil then return snap .. "/cosmic-tailnet/" .. hostname end
   return state .. (if is_firefox(argv) then "/firefox" else "/browser" end)
 end
 
---- What the parsed line asks for, or nil and why it is refused (with
---- the exit code: 2 for the line, 5 for a file that could not be read).
+--- Returns the plan for `parsed`, or nil and the reason it is refused. The exit code is 2 for a bad command line and
+--- 5 for an unreadable file.
 local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Plan?, Miss
   if #parsed.words > 0 then
     return nil, { why = sub .. " takes no words, only options", code = bare.refused }
@@ -794,7 +778,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   local node, astray = node_of(io, parsed)
   if node == nil then return nil, astray end
   local hostname, state, ephemeral = node.hostname, node.state, node.ephemeral == true
-  -- Before the password, which a refused line makes none of.
+  -- Check the browser before creating a password, so a refused line creates none.
   local browser: {string}? = nil
   local profile: string? = nil
   if browse then
@@ -854,7 +838,7 @@ end
 
 verb.standard = standard
 
---- The port `text` names, 1 to 65535; nil for no such number.
+--- Returns the port number in `text` (1 to 65535), or nil if `text` is not a valid port.
 local function port_of(text?: string): integer?
   if text == nil or text:find("^%d%d?%d?%d?%d?$") == nil then return nil end
   local port = math.tointeger(tonumber(text))
@@ -862,8 +846,8 @@ local function port_of(text?: string): integer?
   return port
 end
 
---- What `[port:]host:port` asks to forward, an IPv6 host in brackets, its
---- port here the far one where it names none; nil where it is no such word.
+--- Parses a `[port:]host:port` forwarding spec, or returns nil if invalid. An IPv6 host must be in brackets. If the
+--- local port is omitted, it defaults to the remote port.
 local function route_of(word: string): shared.Route?
   local here, rest = word:match("^(%d+):(.+:%d+)$")
   local host, far = (rest or word):match("^(.+):(%d+)$")
@@ -878,7 +862,7 @@ local function route_of(word: string): shared.Route?
   return { at = at, host = bare_host or host, port = port }
 end
 
---- `cosmic tailscale run`: the program's own words are left as they are.
+--- Runs `cosmic tailscale run`, leaving the program's own arguments as they are.
 local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string), err: function(line: string)): integer
   local words = parsed.rest or {}
   local name = words[1]
@@ -911,7 +895,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     if host == nil or host == "" or number == nil or #parsed.words > 2 then
       return refuse(complain, "connect takes a host and a port, as ssh's ProxyCommand gives them: connect %h %p", sub)
     end
-    -- A node the line names is another than the `run`'s, perhaps.
+    -- A node named on the command line may differ from the enclosing `run`'s node.
     if to.inside() and parsed.values["--hostname"] == nil and parsed.values["--state"] == nil then
       return to.join(nil, host, number, err)
     end

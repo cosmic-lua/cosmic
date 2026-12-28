@@ -1,8 +1,6 @@
---- A DERP map: the relay servers of a tailnet, by region, as its
---- control server sends them (tailcfg.DERPMap). [`DerpMap.decode`]
---- reads one, which [`cosmic.tailnet.magicsock`] picks a home from and
---- [`cosmic.tailnet.derp`] dials the nodes of; [`DerpMap.merge`] puts a
---- later one, which gives only what changed, over the last.
+--- A DERP map lists a tailnet's relay servers by region, as sent by its control server (tailcfg.DERPMap).
+--- [`DerpMap.decode`] parses a map for [`cosmic.tailnet.magicsock`] to pick a home region and [`cosmic.tailnet.derp`]
+--- to dial its nodes. [`DerpMap.merge`] applies a partial update over a previous map.
 ---
 --- Nothing here does I/O.
 --- @public
@@ -15,18 +13,17 @@ local Shape = require("cosmic.shape")
 local record DerpMap
   --- One DERP server, as a [`Region`] lists it (tailcfg.DERPNode).
   record Node
-    --- A name unique across regions ("1b"); no host name.
+    --- A name unique across regions (such as "1b"); not a host name.
     name: string
     --- The id of its region.
     region_id: integer
     --- Its host name, to dial and to verify its certificate against.
     host_name: string
-    --- The name its certificate holds, where it is not `host_name`; or
-    --- `sha256-raw:` and the hex SHA-256 of a self-signed certificate.
+    --- The name in its certificate when it differs from `host_name`, or `sha256-raw:` followed by the hex SHA-256 of
+    --- a self-signed certificate.
     cert_name?: string
-    --- An IPv4 address to dial in place of resolving `host_name` for
-    --- one; nil or "" to resolve it; "none", or any other text that is
-    --- no IPv4 address, to dial no IPv4.
+    --- An IPv4 address to dial instead of resolving `host_name`. Nil or "" means resolve `host_name`. "none", or any
+    --- text that is not an IPv4 address, means dial no IPv4.
     ipv4?: string
     --- An IPv6 address, as `ipv4` is for IPv4.
     ipv6?: string
@@ -36,9 +33,9 @@ local record DerpMap
     stun_only: boolean
     --- Its HTTPS port: 0 for 443.
     derp_port: integer
-    --- Whether its certificate goes unverified: for tests alone.
+    --- Whether to skip certificate verification. For tests only.
     insecure_for_tests: boolean
-    --- The address STUN is asked at in tests, where not the node's own.
+    --- The address to use for STUN in tests, if different from the node's own address.
     stun_test_ip?: string
     --- Whether it answers plain HTTP at port 80, for captive portal
     --- checks.
@@ -48,46 +45,41 @@ local record DerpMap
   --- A region of DERP servers, meshed together, as a [`Map`] holds it
   --- (tailcfg.DERPRegion).
   record Region
-    --- Its id: from 1; 900 to 999 are for servers of a tailnet's own.
+    --- Its id, starting at 1. Ids 900 to 999 are for a tailnet's own servers.
     region_id: integer
     --- A short code: "nyc".
     region_code: string
     --- A long name: "New York City".
     region_name: string
-    --- Where it is, roughly; 0 where not given.
+    --- Approximate latitude; 0 if not given.
     latitude: number
-    --- Where it is, roughly; 0 where not given.
+    --- Approximate longitude; 0 if not given.
     longitude: number
-    --- Whether a client keeps off it as a home, while connections there
-    --- stay.
+    --- Whether a client avoids picking this region as its home, while keeping existing connections to it.
     avoid: boolean
     --- Whether a client neither measures its latency nor takes it as a
     --- home, but still reaches peers whose home it is.
     no_measure_no_home: boolean
-    --- Its servers, the first the one to try first.
+    --- Its servers, in the order to try them.
     nodes: {Node}
-    --- Internal: the JSON of `nodes`, which tells a region given other
-    --- servers.
+    --- Internal: the JSON of `nodes`, used to detect changes to a region's servers.
     nodes_text: string
   end
 
   --- Changes to how a client picks its home region.
   record HomeParams
-    --- By region id, what that region's latency is multiplied by when
-    --- a home is picked: under 1 favours it, over 1 penalizes it.
-    --- Nil for no change; empty sets every score back to 1.
+    --- Latency multipliers by region id when picking a home: under 1 favors the region, over 1 penalizes it. Nil
+    --- means no change; an empty table resets every score to 1.
     region_score?: {integer: number}
   end
 
-  --- The DERP map (tailcfg.DERPMap). In a map response after the first,
-  --- each field that is nil, `regions` too, is unchanged.
+  --- The DERP map (tailcfg.DERPMap). After the first map response, any nil field (including `regions`) is unchanged.
   record Map
     --- Changes to how a home is picked; nil for none.
     home_params?: HomeParams
     --- The regions by id. Ids need not be contiguous.
     regions?: {integer: Region}
-    --- Whether Tailscale's own servers are left out, for only those of
-    --- `regions`.
+    --- Whether to omit Tailscale's default servers and use only `regions`.
     omit_default_regions: boolean
     --- Internal: the JSON of `regions` and of the region score, which
     --- [`DerpMap.equal`] compares.
@@ -97,9 +89,8 @@ local record DerpMap
   end
 end
 
--- The DERP map as the control server writes it, Go's field names and
--- all, which [`Shape.record_of`] checks; [`DerpMap.decode`] builds the public
--- records from it.
+-- The DERP map in the control server's wire format with Go field names. [`Shape.record_of`] validates it and
+-- [`DerpMap.decode`] builds the public records from it.
 
 local record WireNode
   Name?: string
@@ -138,14 +129,14 @@ end
 
 local MAP_SHAPE <const> = Shape.record_of("WireMap")
 
---- A region id written as a JSON object's key, or nil where it is none.
+--- Parses a region id from a JSON object key, or returns nil if it is not a valid integer.
 local function region_id(text: string): integer?
   if not text:match("^-?%d+$") or #text > 16 then return nil end
   return math.tointeger(tonumber(text))
 end
 
---- `o`, a DERP map's JSON, with no region of its `Regions` null: Go
---- drops those ("against the control server accidentally sending null").
+--- Returns `o` with null entries removed from `Regions`. Go drops null regions against the control server
+--- accidentally sending null.
 local function without_null_regions(o: {string: Json.Value}): {string: Json.Value}
   local regions = Json.object_of(o["Regions"])
   if regions == nil then return o end
@@ -161,20 +152,17 @@ local function without_null_regions(o: {string: Json.Value}): {string: Json.Valu
   return out
 end
 
---- The JSON of `o`'s `name`, "" where it is missing.
+--- Returns field `name` of `o` as JSON, or "" if it is missing.
 local function text_at(o: {string: Json.Value}, name: string): string
   local value = o[name]
   return if value ~= nil then assert(Json.encode(value)) else "" end
 end
 
---- The DERP map `value` holds: a tailcfg.DERPMap as JSON text, or
---- already decoded (the `DERPMap` of a map response that
---- [`cosmic.json`] read). A region's id is its key in `Regions`,
---- whatever its RegionID says: a tailnet's own map may leave that out,
---- and Go files it by the key. Fields the map does not give are their zero
---- values, as Go reads them, and a region sent as `null` is left out.
---- Nil and a [`Failure`] naming the field where one that is read is of
---- the wrong type, or a key is no number.
+--- Decodes a DERP map from `value`. `value` is a tailcfg.DERPMap as JSON text, or an already decoded value such as
+--- the `DERPMap` of a map response that [`cosmic.json`] read. A region's id is its key in `Regions`, regardless of
+--- RegionID. A tailnet's own map may omit RegionID, and Go indexes it by the key. Omitted fields take their zero
+--- values, as Go reads them, and a region sent as `null` is left out. Returns nil and a [`Failure`] naming the field
+--- if a read field has the wrong type or a key is not a number.
 ---
 ---     local derp_map = assert(DerpMap.decode(text))
 ---     for id, region in pairs(derp_map.regions or {}) do print(id, region.region_code, #region.nodes) end
@@ -243,10 +231,9 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
   }
 end
 
---- `new`, a map control sent after `last`, over it, as Go merges them: a
---- map with no `regions` keeps the last one's, and whether Tailscale's
---- own are left out with them; one with no `home_params` keeps the last
---- one's, and `home_params` with no `region_score` the last score.
+--- Merges a newer map `new` over `last`, matching Go's merge rules. If `new` has no `regions`, it keeps `last`'s
+--- `regions` and `omit_default_regions`. If `new` has no `home_params`, it keeps `last`'s `home_params`; if
+--- `home_params` has no `region_score`, it keeps `last`'s score.
 function DerpMap.merge(new: DerpMap.Map, last?: DerpMap.Map): DerpMap.Map
   if last == nil then return new end
   local params, old = new.home_params, last.home_params
@@ -261,8 +248,8 @@ function DerpMap.merge(new: DerpMap.Map, last?: DerpMap.Map): DerpMap.Map
   }
 end
 
---- Whether two maps say the same: a control server sends its map again,
---- unchanged, on each new connection and with other changes.
+--- Returns whether `a` and `b` represent the same map. A control server resends its map unchanged on each new
+--- connection and alongside other updates.
 function DerpMap.equal(a: DerpMap.Map, b: DerpMap.Map): boolean
   return a.regions_text == b.regions_text and a.score_text == b.score_text and
     a.omit_default_regions == b.omit_default_regions

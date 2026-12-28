@@ -1,7 +1,6 @@
---- `cosmic wireguard relay <endpoint>...`: serves [`cosmic.wireguard.relay`]
---- over HTTP until a signal stops it. The help page
---- ([`cmd.cosmic.help.wireguard`]) says what it does, and
---- doc/decisions/0007-wireguard-relay.md what it may never do.
+--- `cosmic wireguard relay <endpoint>...` serves [`cosmic.wireguard.relay`] over HTTP until a signal stops it. The
+--- help page ([`cmd.cosmic.help.wireguard`]) says what it does, and doc/decisions/0007-wireguard-relay.md says what
+--- it may never do.
 
 local Acme = require("cosmic.acme")
 local Clock = require("cosmic.clock")
@@ -32,7 +31,7 @@ local record WireguardRelay
   record Public
     --- The name the certificate is for.
     domain: string
-    --- What gets and renews it.
+    --- What gets and renews the certificate.
     auto: Acme.Auto
     --- Where the CA's check comes, in the clear.
     check: Net.Address
@@ -43,18 +42,17 @@ end
 local CLIENTS <const> = 64
 --- The most connections: the clients', and those that have not asked for anything yet.
 local CONNECTIONS <const> = 256
---- What a request may take to come, and its most bytes: it is one small GET, and a stranger who is slow with it holds
---- a connection.
+--- Time and byte limits for an incoming request. It is one small GET, and a slow stranger holds a connection open.
 local HEAD_NS <const>, HEAD_BYTES <const> = Clock.seconds(5), 8 * 1024
 
 --- The port of `https://` and `wss://` URLs, and the one where a CA checks a name.
 local HTTPS <const>, CHECK <const> = 443, 80
 
---- Serves the relay until a signal stops it: the exit code. `err` takes each line, and `on_ready` is given the address
---- it listens at, the server, and the address where the CA's check comes.
+--- Serves the relay until a signal stops it and returns the exit code. `err` receives each line. Calls `on_ready`
+--- with the listening address, the server, and the address where the CA's check arrives.
 function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: string),
                               on_ready?: function(at: Net.Address, server: Net.Server, check?: Net.Address)): integer
-  -- What a client or a name server wrote may be in a line.
+  -- A line may contain text from a client or a name server.
   local function say(line: string)
     err("cosmic: wireguard: " .. bare.escape(line, { strict_utf8 = true }))
   end
@@ -67,7 +65,7 @@ function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: str
     tls = if public ~= nil then public.auto.certs else nil end,
     limits = { connections = CONNECTIONS, upgrades = CLIENTS, head_bytes = HEAD_BYTES, body_bytes = 1 },
     head_ns = HEAD_NS,
-    -- In the clear, the CA's check alone is answered: the relay is never asked, so no token is taken there.
+    -- In the clear, the server handles only the CA's check and never calls the relay, so it accepts no token there.
     handle = if public ~= nil then public.auto:handler(relay) else relay end,
     on_listen = function(_: {Net.Address}, _: Net.Server)
       if public ~= nil then
@@ -99,7 +97,7 @@ function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: str
   return bare.ok
 end
 
---- Whether `name` has the form of a DNS name that a CA certifies: labels with a dot between them, and no address.
+--- Returns whether `name` has the form of a DNS name that a CA certifies: dot-separated labels, not an address.
 local function is_domain(name: string): boolean
   if #name > 253 or name:find("%.%d+$") ~= nil then return false end
   local labels = 0
@@ -110,8 +108,8 @@ local function is_domain(name: string): boolean
   return labels > 1
 end
 
---- The name `parsed` wants a certificate for, nil where it asks for none, and why the line is refused, "" where it is
---- not. `at` is where the relay listens.
+--- Returns the domain `parsed` requests a certificate for (or nil if none) and the refusal reason (or "" if valid).
+--- `at` is where the relay listens.
 local function domain_of(parsed: Flags.Parsed, at: ProxyLine.At): string?, string
   local given, directory, agreed = parsed.values["--domain"], parsed.values["--directory"], parsed.set["--agree-tos"] == true
   local state = parsed.values["--state"]
@@ -127,7 +125,7 @@ local function domain_of(parsed: Flags.Parsed, at: ProxyLine.At): string?, strin
   if directory ~= nil then
     local url, _ = Url.parse(directory)
     if url == nil or url.scheme ~= "https" then return nil, "--directory takes an https URL" end
-    -- A kept certificate is served whoever signed it.
+    -- The relay serves any stored certificate regardless of who signed it.
     if state == nil then
       return nil, "--directory needs --state, a directory of its own, so that a trial's certificate is not served later"
     end
@@ -143,7 +141,8 @@ local function domain_of(parsed: Flags.Parsed, at: ProxyLine.At): string?, strin
   return given:lower(), ""
 end
 
---- What serves `domain` its certificate, as `parsed` says, or nil and why there is no directory to keep it in.
+--- Returns the certificate config for `domain` from `parsed`, or nil and the reason if no state directory is
+--- available.
 local function public_of(parsed: Flags.Parsed, domain: string, at: ProxyLine.At): WireguardRelay.Public?, string
   local dir = parsed.values["--state"]
   if dir == nil then
@@ -155,14 +154,15 @@ local function public_of(parsed: Flags.Parsed, domain: string, at: ProxyLine.At)
   end
   return {
     domain = domain, check = Net.tcp(at.address.host!, CHECK),
-    -- Let's Encrypt offers no post-quantum key exchange. What it is sent is public: the name, and signatures.
+    -- Let's Encrypt offers no post-quantum key exchange. Everything sent to it is public: the name and signatures.
     auto = Acme.auto({ names = { domain }, dir = dir, terms_agreed = true, directory = parsed.values["--directory"],
       classical = true }),
   }, ""
 end
 
---- Reads `parsed`, the line after `relay`, and its token's file with `read`, and gives the plan to `start`: its exit
---- code. `refuse` takes why the line is refused and gives the exit code, and `complain` why the file is.
+--- Reads `parsed` (the line after `relay`) and its token file with `read`, passes the plan to `start`, and returns
+--- `start`'s exit code. Calls `refuse` with the reason if the line is refused and returns its exit code, or calls
+--- `complain` with the reason if the file is refused.
 function WireguardRelay.run(parsed: Flags.Parsed, read: function(path: string): (string?, string),
                             start: function(plan: WireguardRelay.Plan): integer, refuse: function(why: string): integer,
                             complain: function(line: string)): integer

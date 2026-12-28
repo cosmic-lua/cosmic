@@ -1,9 +1,6 @@
---- What cmd/cosmic/verbs_tool_test.tl and cmd/cosmic/verbs_store_test.tl share:
---- a tree to run verbs in, a verb's run -- in this process where it
---- can be, else started from this program -- and the assertion that it
---- exits as asked and says how it went. Test support; the
---- tables of each verb's cases are [`cmd.cosmic.verb_cases`]', which the
---- tests read themselves.
+--- Shared test support for cmd/cosmic/verbs_tool_test.tl and cmd/cosmic/verbs_store_test.tl. Provides a tree to run
+--- verbs in, a runner (in-process where possible, otherwise as a child process), and assertions on exit codes and
+--- output. The tables of each verb's cases live in [`cmd.cosmic.verb_cases`], which the tests read themselves.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -16,9 +13,8 @@ local Clock = require("cosmic.clock")
 local record verbs_fixture
 end
 
---- A tree under `tmp` with a passing test, a failing one and a file
---- `fix` would change; beside it a module that does not type-check, and
---- an empty directory. Returns the tree.
+--- Creates a tree under `tmp` with a passing test, a failing test and a file `fix` would change. Also creates a
+--- module that does not type-check and an empty directory beside it. Returns the tree path.
 function verbs_fixture.write_tree(tmp: string): string
   local tree = tmp .. "/tree"
   assert(Fs.mkdirs(tree .. "/good"))
@@ -33,8 +29,7 @@ function verbs_fixture.write_tree(tmp: string): string
   return tree
 end
 
---- The command lines only a process of their own can run, and why:
---- every other runs here ([`cmd.cosmic.invoke`]) without starting a process.
+--- Returns why `args` must run in its own process, or nil if it can run in-process via [`cmd.cosmic.invoke`].
 local function needs_a_process(args: {string}): string?
   local asks_help = false
   for _, word in ipairs(args) do
@@ -49,17 +44,15 @@ local function needs_a_process(args: {string}): string?
   return nil
 end
 
---- `cosmic <args>` in `dir`: run in this process ([`cmd.cosmic.invoke`])
---- where it can be, else started from this program.
+--- Runs `cosmic <args>` in `dir`, in-process via [`cmd.cosmic.invoke`] where possible and otherwise as a child
+--- process.
 function verbs_fixture.run(dir: string, args: {string}): invoke.Result
   if needs_a_process(args) == nil then
     return invoke.run(args, { cwd = dir })
   end
-  -- The environment the program needs, with its temporary files (the
-  -- directory of a test `cosmic test bad` fails, which it keeps) in this
-  -- test's own directory. A `cosmic test`'s workers run unsandboxed: its
-  -- command line is what is held here, and a sandbox nested in this
-  -- test's own is one a host may refuse.
+  -- Keep the child's temporary files (such as the kept directory of a failing `cosmic test bad`) inside this test's
+  -- directory. Run `cosmic test` workers unsandboxed: this tests the command line, and a host may refuse a sandbox
+  -- nested inside this test's sandbox.
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   local started = Test.cosmic(args, {
@@ -82,13 +75,14 @@ local function last_line(text: string): string
   return last
 end
 
---- Asserts `cosmic <args>` in `dir` exits `code` and says how it went:
---- a refused command line (2) is complained about on stderr, with nothing
---- on stdout and no summary; a run that passed ends in its summary, last
---- on stderr (`verb: ...`) or, for `test`, last on stdout; one that failed
---- says why on stderr, with a summary only where its spec's
---- `summarizes_failure` says, or, for `test`, in its summary. No line is
---- a verdict line, `verb: PASS` or `verb: FAIL`.
+--- Asserts that `cosmic <args>` in `dir` exits with `code` and produces the expected output:
+---
+--- - Refused command line (2): error on stderr, nothing on stdout, and no summary.
+--- - Passing run: ends with its summary (`verb: ...`) last on stderr, or last on stdout for `test`.
+--- - Failing run: explains why on stderr, with a summary only when its spec sets `summarizes_failure` (or in its
+---   summary for `test`).
+---
+--- No line may be a verdict line (`verb: PASS` or `verb: FAIL`).
 function verbs_fixture.expect(dir: string, verb: string, args: {string}, code: integer): invoke.Result
   local result = verbs_fixture.run(dir, args)
   local out, err = result.stdout, result.stderr

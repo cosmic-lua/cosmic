@@ -5,11 +5,9 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- An app with the development loop in it: in development mode (the
---- supervisor sets `COSMIC_WEB_DEV=1`) its pages reload when the program
---- is replaced and its stylesheets are swapped when they change; run
---- otherwise it is the plain app. A page served here shows no tag, as
---- this program is not in development mode.
+--- An app with the development loop. In development mode (when the supervisor sets `COSMIC_WEB_DEV=1`), its pages
+--- reload when the program is replaced and its stylesheets swap when they change. Otherwise it is the plain app. A
+--- page served here shows no tag because this program is not in development mode.
 function Example.app()
   local app = Dev.app{ routes = {
     Dev.static("/static"),

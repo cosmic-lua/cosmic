@@ -27,14 +27,13 @@ local record verb
   run: function(argv: {string}, at?: string, seen?: reboot.Seen): integer
 end
 
---- Whether `miss` is one `todos` names: not a bare `TODO` in Markdown ([`internal.build.todos`] reads them).
+--- Whether `todos` reports `miss`. Excludes bare `TODO` in Markdown ([`internal.build.todos`] reads them).
 local function shown_miss(miss: todos.Miss): boolean
   return miss.spelling ~= "TODO" or miss.file:match("%.md$") == nil
 end
 
---- What `todos` says of the near misses under `paths`, a line for each kind:
---- how many open with it, where the first is, and the spelling it is
---- indexed under. None where there are none.
+--- Returns the lines `todos` reports for near misses under `paths`, one per kind. Each line gives how many open with
+--- that kind, where the first is, and the spelling that kind is indexed under. A kind with no matches has no line.
 local function misses_said(misses: {todos.Miss}, paths: {string}): {string}
   local kinds: {string} = { "tag", "bare", "fixme", "after" }
   local counted: mut {string:integer} = {}
@@ -82,9 +81,8 @@ local function misses_said(misses: {todos.Miss}, paths: {string}): {string}
   return lines
 end
 
---- The TODOs of `all` as sources for [`Code.rows`]. Where several in a file
---- read alike, each is given the line after it, which tells them apart: the file is
---- read under `root` for that.
+--- Converts `all` into sources for [`Code.rows`]. When several TODOs in one file have the same text, reads the file
+--- under `root` to attach the line after each one and tell them apart.
 local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
   local total: mut {string: integer} = {}
   for _, each in ipairs(all) do
@@ -137,8 +135,8 @@ local function sources_of(root: string, all: {todos.Todo}): {Code.Source}
   return found
 end
 
---- `todo` as a line of JSON: `path`, `line`, `last` (the comment's last line) and `text`, and the `date` and `commit`
---- git blames, left out where git has none or a shallow history hides them.
+--- Encodes `todo` as a JSON line with `path`, `line`, `last` (the comment's last line) and `text`. Includes `date`
+--- and `commit` from git blame, omitting them when git has none or a shallow history hides them.
 local function json_line(todo: todos.Todo): string
   local row: mut {string: Json.Value} = { path = String.as_utf8(todo.file), line = todo.line, last = todo.last,
     text = String.as_utf8(todo.text) }
@@ -148,10 +146,9 @@ local function json_line(todo: todos.Todo): string
   return Json.encode(row)!
 end
 
---- The overlay folder `argv` names (`--overlay DIR` or `--overlay=DIR`, anywhere), or else `$TODO_DIR`,
---- and `argv` without it. An empty `--overlay ""` or `$TODO_DIR` turns the overlay off. Returns the
---- folder ("" for none), or nil where nothing names one, then the command line with the option taken
---- out.
+--- Returns the overlay folder (`--overlay DIR` or `--overlay=DIR` anywhere in `argv`, or else `$TODO_DIR`) and `argv`
+--- with the option removed. The folder is `""` when `--overlay ""` or an empty `$TODO_DIR` turns the overlay off, and
+--- nil when nothing sets it.
 local function overlay_of(argv: {string}): string?, {string}
   local kept: mut {string} = {}
   local folder: string? = nil
@@ -172,16 +169,15 @@ local function overlay_of(argv: {string}): string?, {string}
   return folder, kept
 end
 
---- `cosmic todos [list] [--oldest] [path...]`: stages the tree as a build
---- does, which indexes its TODOs, blames the ones not yet blamed, and
---- lists them one per line, in file order or, with `--oldest`, oldest
---- commit first, then its summary on stderr. Where another run holds
---- the working database's write lock, or the check of the tool went on
---- unchecked ([`reboot.unchecked`]), it lists what is committed there
---- (`read`), staging nothing and waiting for none. `argv` is the command line, re-entered
---- if this binary embeds a stale copy of [`cmd.cosmic.todos`] itself -- see
---- [`internal.build.reboot.stale_exit`]. `at` is the tree, the working directory by
---- default. `seen` is how a test has the check see the running tool ([`reboot.Seen`]).
+--- Runs `cosmic todos [list] [--oldest] [path...]`. Stages the tree as a build does to index its TODOs and blame any
+--- unblamed ones. Lists them one per line in file order (or oldest commit first with `--oldest`), then writes a
+--- summary to stderr.
+---
+--- When another run holds the working database's write lock, or the tool check went unchecked ([`reboot.unchecked`]),
+--- it lists what is already committed (`read`) without staging or waiting. `argv` is the command line, re-entered if
+--- this binary embeds a stale copy of [`cmd.cosmic.todos`] (see [`internal.build.reboot.stale_exit`]). `at` is the
+--- tree root, defaulting to the working directory. `seen` lets a test supply what the check sees for the running tool
+--- ([`reboot.Seen`]).
 function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local started = Clock.monotonic_ns()
   local found_root, root_trouble = Fs.absolute(at or ".")
@@ -330,10 +326,10 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   return 0
 end
 
---- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
---- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
---- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which this
---- verb runs, and for a line that names no command.
+--- Returns the slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`). Words from that
+--- slot on belong to the command, so `cosmic todos promote --help` prints `promote`'s help from
+--- [`internal.build.todo_items_cli`] rather than the verb's. Returns nil for `list`, which this verb runs, and for a
+--- line that names no command.
 local function command_slot(argv: {string}): integer?
   local slot = 2
   while argv[slot] ~= nil do

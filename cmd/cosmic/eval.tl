@@ -1,4 +1,4 @@
---- The `-e` verb, and `-`'s: a chunk of Teal run against this binary's standard library.
+--- The `-e` and `-` verbs: run a Teal chunk against this binary's standard library.
 
 local exit_status = require("internal.build.exit_status")
 local logger = require("internal.build.logger")
@@ -8,16 +8,17 @@ local log = logger.log
 local record eval
 end
 
---- `cosmic -e <chunk> [args...]`: runs `chunk` as the body of a Teal file, against this binary's own standard
---- library, with no tree around it. The chunk is parsed, checked as strictly as a tree build checks (but an unused
---- name is let pass, as is a `c and x or y`, which a file is refused for) and compiled by [`internal.build.standalone`], which keeps a clean compile as it keeps a file's;
---- a chunk the checker refuses does not run, and exits 4 ([`exit_status.uncompiled`]) with the checker's own messages. It reaches the standard library as a file does, by
---- `require("cosmic.json")` with a literal name, and may require the tool's own modules too, which are the
---- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
---- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
---- returns is the exit code as a file run's is -- see internal/build/exit_status.tl -- except a table or [`Json.null`], which is printed as
---- JSON and exits 0, or 5 where it could not be written. `argv` is the whole command line, `-e` at slot 1. `name` is
---- how messages name the chunk: "-e", or "stdin" for `cosmic -`.
+--- Runs `cosmic -e <chunk> [args...]`, executing `chunk` as the body of a Teal file against this binary's standard
+--- library, with no tree required. [`internal.build.standalone`] parses, checks and compiles the chunk, keeping a
+--- clean compile as it keeps a file's. Checking is as strict as a tree build, except unused names and `c and x or y`
+--- (which a file refuses) are allowed. If the checker refuses the chunk, it does not run and exits 4
+--- ([`exit_status.uncompiled`]) with the checker's messages. Nothing is bound for the chunk. It loads modules with
+--- literal `require("cosmic.json")` calls, as a file does. It may require the standard library, the tool's own
+--- modules, and the working directory's tree modules as a file at its root does ([`standalone.compile_nearby`]). The
+--- arguments after the chunk become `...` (each a `string?`) and `arg`, set as in a file run. The return value sets
+--- the exit code as in a file run (see internal/build/exit_status.tl). As an exception, a returned table or
+--- [`Json.null`] is printed as JSON and exits 0, or exits 5 if it could not be written. `argv` is the whole command
+--- line, with `-e` at slot 1. `name` is how messages refer to the chunk: "-e", or "stdin" for `cosmic -`.
 function eval.run(argv: {string}, name?: string): integer
   local chunk = argv[2]
   if chunk == nil then
@@ -27,8 +28,8 @@ function eval.run(argv: {string}, name?: string): integer
   require("cmd.cosmic.stale").say_if_stale()
   local type importer = require("internal.build.importer")
   local outcome: importer.Outcome = { refused = false }
-  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`. It is set
-  -- before the chunk is loaded: one that requires a tree's modules has globals of its own, copied as it loads.
+  -- Set `arg` as a file run does (`arg[0]` is the chunk name, `arg[1]...` match `...`) before loading the chunk. A
+  -- chunk that requires tree modules gets its own globals, copied at load time.
   require("internal.build.standalone").set_arg(argv, name or "-e")
   -- A chunk that requires a module of the working directory's tree is checked as a file at its root is.
   local loaded: standalone_type.Main?
@@ -53,8 +54,8 @@ function eval.run(argv: {string}, name?: string): integer
     given = argv[slot]
   end
   local returned = require("internal.build.standalone").call(loaded, table.unpack(arguments))
-  -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
-  -- status (nothing, a number, text) loads no JSON.
+  -- A table is a result, not an exit status: print it as JSON, as an agent's snippet returns data. A status (nil, a
+  -- number or a string) does not load JSON.
   if not (returned == nil or returned is number or returned is string) then
     local Json = require("cosmic.json")
     if returned is table or returned == Json.null then

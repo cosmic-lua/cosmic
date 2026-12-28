@@ -1,25 +1,23 @@
---- `cosmic lsp [--stdio] [--listen [host:]port] [--socket path]`: a
---- Language Server Protocol server for Teal, which an editor starts.
---- It publishes the checker's errors as a document is
---- opened, changed or saved, checked in memory as the editor holds it
---- and as a build checks it, with a project's `require` found as a
---- build finds modules, from open documents, then the modules a build
---- stages of the workspace's root, staged again when the editor says a
---- file changed on disk, then the binary's `cosmic.*`; it responds to hover
---- with a symbol's docs, as `cosmic docs`, to go to definition
---- with where a name is declared, formats a document as
---- `cosmic fix` does, and says what each part of it is, for the editor
---- to color. It serves one editor over standard input and
---- output, or, with `--listen` (a numeric IPv4 host or a bracketed
---- IPv6 one, the loopback when only a port is given) or `--socket`,
---- each editor that connects until SIGHUP, SIGINT or SIGTERM. Whoever reaches
---- a listener reads the files below the root it names, unasked who it
---- is: it warns on standard error when it listens beyond the loopback.
---- One that runs from cosmic's checkout ends its connections and starts
---- again, at the same address, once the checkout has a newer tool: an
---- editor connects again.
---- `--stdio` takes neither of the others.
---- A socket file already there is left for a person to remove.
+--- `cosmic lsp [--stdio] [--listen [host:]port] [--socket path]`: a Language Server Protocol server for Teal that an
+--- editor starts.
+---
+--- The server publishes the checker's errors when a document is opened, changed or saved. It checks the document in
+--- memory as the editor holds it, as a build checks it. It resolves `require` as a build does: open documents first,
+--- then modules staged from the workspace root, then the binary's `cosmic.*`. It stages the workspace again when the
+--- editor reports a file changed on disk.
+---
+--- It responds to hover with a symbol's docs (as `cosmic docs` does) and to go to definition with where a name is
+--- declared. It formats a document as `cosmic fix` does, and reports what each part of a document is for the editor
+--- to color.
+---
+--- It serves one editor over standard input and output. With `--listen` or `--socket`, it serves each editor that
+--- connects until SIGHUP, SIGINT or SIGTERM. `--listen` takes a numeric IPv4 host or a bracketed IPv6 host with a
+--- port, or a port alone for the loopback. `--stdio` cannot be used with `--listen` or `--socket`. An existing socket
+--- file is left for a person to remove.
+---
+--- Anyone who reaches a listener can read files below the root it names, with no authentication. The server warns on
+--- standard error when it listens beyond the loopback. A server running from cosmic's checkout closes its connections
+--- and restarts at the same address once the checkout has a newer tool. An editor then connects again.
 --- @public
 
 local Flags = require("cosmic.flags")

@@ -1,38 +1,31 @@
 --- @public
---- How `cosmic agent` keeps a long conversation within what its model
---- takes: before a request that would read past [`Compaction.at`] tokens
---- (three fifths of the model's context where the provider says it, at
---- most 150k, and fewer where the model's prices rise before that), the
---- model sums up the conversation, by a request of its own
---- ([`Provider.summary`]). The summary covers all but the newest step (the last prompt, or the last
---- calls and their results), is kept as a message of its own, a
---- compaction block, and each request after it sends it first, in place
---- of what it covers, then that step and what came since, as they were.
---- A later summary covers the one before it.
+--- Keeps a long `cosmic agent` conversation within the model's context limit. Before a request would exceed
+--- [`Compaction.at`] tokens (three fifths of the model's known context, capped at 150k, or lower if higher pricing
+--- starts earlier), the model summarizes the conversation in a separate request ([`Provider.summary`]). The summary
+--- covers everything except the newest step (the last prompt, or the last calls and their results) and is stored as a
+--- compaction block message. Later requests send that summary first in place of the messages it covers, followed by
+--- the newest step and anything added since. Each later summary covers the previous one.
 ---
---- Where the conversation leaves no room in the context for a summary of
---- 16000 tokens (8000 of a small one), or a summary was refused or cut
---- off, it covers fewer of the oldest steps, and the next request sends
---- the rest whole. Where that does not fit either, by the count here or
---- as the provider says, further summaries each cover the one before and
---- the steps after it. A refusal as too long that names a smaller context
---- is taken at its word while the session keeps its model, and one that
---- names none lowers what is taken for the context for that turn, so the
---- next request asks for a shorter reply. A step that leaves no room for
---- a summary of it in the context still fails, with the provider's own
---- words.
+--- If the conversation leaves no room for a 16000-token summary (8000 for a small context), or if a summary is
+--- refused or truncated, the summary covers fewer of the oldest steps and the next request sends the rest whole. If
+--- that still does not fit, either by local count or by provider rejection, further summaries each cover the previous
+--- summary and the steps after it. If a too-long refusal names a smaller context, the session adopts that limit while
+--- it keeps the same model. If the refusal names no limit, the assumed context is lowered for that turn so the next
+--- request asks for a shorter reply. A single step that leaves no room for a summary still fails with the provider's
+--- error.
 ---
 --- What a summary leaves out is still in sessions.db, where
 --- Host.history in run finds it.
 
 local record Compaction
-  --- What a request for a summary asks the model.
+  --- The prompt sent to the model when requesting a summary.
   ASK: string
-  --- What comes before a summary, where a request sends it as the user's words.
+  --- The prefix prepended to a summary when a request sends it as a user message.
   SUMMED_UP: string
-  --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens:
-  --- three fifths of them, which leaves room for a large tool result and the reply, and at most 150000; `unknown` where
-  --- `context` is nil. Fewer where a request of `step` tokens is one of higher prices: nine tenths of it.
+  --- Returns the token threshold at which the conversation is summarized. When `context` is set, this is three fifths
+  --- of `context` (leaving room for a large tool result and the reply), capped at 150000; when `context` is nil, it
+  --- uses `unknown`. If `step` is set (the token count where higher pricing begins), the result is capped at nine
+  --- tenths of `step`.
   at: function(unknown: integer, context?: integer, step?: integer): integer
 end
 
@@ -43,13 +36,13 @@ Compaction.ASK = "The conversation so far is about to be replaced by your summar
   "point is kept whole beside your summary. Leave out what no longer matters."
 Compaction.SUMMED_UP = "The conversation before this point was replaced by this summary of it:\n\n"
 
---- The most tokens a request reads before the conversation is summed up, however many the model takes.
+--- The maximum token threshold before summarizing, regardless of the model's context size.
 local MOST <const> = 150000
 
---- How many tokens a request may read before the model sums up the conversation.
+--- Returns the token threshold at which the conversation is summarized.
 function Compaction.at(unknown: integer, context?: integer, step?: integer): integer
   local most = if context ~= nil then math.min((context * 3) // 5, MOST) else unknown end
-  -- Nine tenths: what the next request reads is known only about.
+  -- Nine tenths leaves margin because the next request's token count is only an estimate.
   return if step ~= nil then math.min(most, (step * 9) // 10) else most end
 end
 

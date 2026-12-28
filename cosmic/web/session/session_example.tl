@@ -115,10 +115,9 @@ function Example.logout_everywhere()
   assert(assert(SessionSqlite.sweep(store, 0)) == 0)
 end
 
---- A page of "your devices": [`SessionSqlite.list`] returns a user's
---- sessions with a label each and when and from where each was last seen,
---- never a token; [`SessionSqlite.info`] finds the request's own, and
---- [`SessionSqlite.destroy_id`] forgets one by its public id.
+--- A "your devices" page. [`SessionSqlite.list`] returns a user's sessions with each label and when and where it was
+--- last seen, never a token. [`SessionSqlite.info`] finds the request's own session, and [`SessionSqlite.destroy_id`]
+--- revokes one by its public id.
 function Example.devices()
   local store = assert(SessionSqlite.store(assert(Sqlite.memory()), { seen_interval_ns = Clock.seconds(60) }))
   local app = Web.app{

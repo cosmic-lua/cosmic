@@ -1,7 +1,6 @@
---- A WireGuard tunnel in this process, from a config file as `wg-quick`
---- takes one: the program dials and listens through the tunnel, with no
---- root, no network interface and no change to the machine's routes or
---- DNS. Any other WireGuard may be at the other end.
+--- A WireGuard tunnel inside this process, configured from a `wg-quick` config file. The program dials and listens
+--- through the tunnel with no root, no network interface, and no change to the machine's routes or DNS. Any other
+--- WireGuard implementation can be at the other end.
 ---
 ---     Poll.run(function()
 ---       local config = assert(Wireguard.decode((assert(Fs.read("home.conf")))))
@@ -10,47 +9,38 @@
 ---       -- ... what talks over conn ...
 ---     end)
 ---
---- [`Wireguard.decode`] reads the file. It takes the keys that say what the
---- tunnel is, and refuses each that acts on the machine:
+--- [`Wireguard.decode`] reads the file. It accepts the keys that define the tunnel and refuses any key that acts on
+--- the machine:
 ---
---- - taken in `[Interface]`: `PrivateKey`, `Address`, `ListenPort`, `DNS`
----   and `MTU`;
---- - taken in `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint`,
----   `AllowedIPs` and `PersistentKeepalive`;
---- - refused: `PreUp`, `PostUp`, `PreDown` and `PostDown`, which run
----   commands, `Table` and `FwMark`, which steer the kernel's routes,
----   `SaveConfig`, which writes the file, and any other key.
+--- - accepted in `[Interface]`: `PrivateKey`, `Address`, `ListenPort`, `DNS` and `MTU`;
+--- - accepted in `[Peer]`: `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs` and `PersistentKeepalive`;
+--- - refused: `PreUp`, `PostUp`, `PreDown` and `PostDown` (which run commands), `Table` and `FwMark` (which steer the
+---   kernel's routes), `SaveConfig` (which writes the file), and any other key.
 ---
---- A refusal names the line and never quotes it, so that no private key
---- reaches a log.
+--- A refusal names the line and never quotes it, so no private key reaches a log.
 ---
---- [`Wireguard.start`] is [`Wireguard.new`] and [`Tunnel.up`]. A server
---- listens before the tunnel is up: [`Tunnel.listen`] returns an acceptor
---- for [`Net.ServeSpec.listening`] at once, so a [`cosmic.web`] app brings
+--- [`Wireguard.start`] combines [`Wireguard.new`] and [`Tunnel.up`]. A server can listen before the tunnel is up:
+--- [`Tunnel.listen`] returns an acceptor for [`Net.ServeSpec.listening`] at once, so a [`cosmic.web`] app can bring
 --- the tunnel up in its lifespan.
 ---
---- `AllowedIPs` says where a packet goes, by its longest prefix, and which
---- peer a packet may come from: one from an address that goes to another
---- peer is dropped, as the kernel's WireGuard drops it. So the address of a
---- connection names its peer.
+--- `AllowedIPs` sets both where a packet goes (by longest prefix) and which peer a packet may come from. A packet
+--- from an address that routes to another peer is dropped, as in kernel WireGuard, so a connection's address
+--- identifies its peer.
 ---
---- WireGuard tells nobody that a packet was refused: a peer that is not
---- there and a wrong key look the same, a wait that times out.
---- [`Tunnel.dial`] says so where the peer has not answered a handshake, and
---- [`Tunnel.status`] tells when each last did.
+--- WireGuard never reports that a packet was refused. An unreachable peer and a wrong key look the same: a wait that
+--- times out. [`Tunnel.dial`] notes when the peer has not completed a handshake, and [`Tunnel.status`] reports when
+--- each peer last did.
 ---
---- A program with no UDP, such as a web page, or one on a network that
---- drops it, goes through a relay ([`Options.relay`]) that carries the same
---- datagrams over a WebSocket: `cosmic wireguard relay` is one. It reads
---- nothing of what it carries.
+--- A program without UDP (such as a web page) or on a network that drops UDP can use a relay ([`Options.relay`]) that
+--- carries the same datagrams over a WebSocket. `cosmic wireguard relay` provides such a relay and reads none of the
+--- payload it carries.
 ---
---- The handshake is X25519's, which a quantum computer would break. A
---- `PresharedKey` keeps what is recorded today safe from one.
+--- The handshake uses X25519, which a quantum computer could break. A `PresharedKey` protects recorded traffic
+--- against that.
 --- @public
 
--- TODO: look an Endpoint's name up again where its peer stops answering,
--- as wireguard-tools' reresolve-dns.sh does, for a peer whose address
--- changes; waits on a tunnel to such a peer.
+-- TODO: re-resolve an Endpoint's name when its peer stops responding, as wireguard-tools' reresolve-dns.sh does, for
+-- a peer whose address changes; waits on a tunnel to such a peer.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -66,37 +56,32 @@ local RelayLinks = require("cosmic.wireguard.relay_links")
 local StackDns = require("internal.cosmic.stack_dns")
 local UdpPair = require("internal.cosmic.udp_pair")
 
---- What `wg-quick` gives an interface: 1500, an Ethernet's, less the 80
---- bytes that WireGuard adds over IPv6.
+--- Default MTU used by `wg-quick`: 1500 (Ethernet) minus the 80 bytes that WireGuard adds over IPv6.
 local DEFAULT_MTU <const> = 1420
 
---- What [`Wireguard.new`] takes beside the config.
+--- Options for [`Wireguard.new`].
 local record Options
-  --- A numeric address to take datagrams at alone, in place of every one
-  --- of both families: for a test on the loopback.
+  --- A single numeric address to bind for datagrams instead of all addresses of both families, for example on
+  --- loopback in tests.
   host?: string
-  --- How long a TCP connection is quiet before a keepalive probe
-  --- ([`Netstack.Options.keepalive_ns`]): 60 s where nil, 0 for none.
+  --- How long a TCP connection stays idle before sending a keepalive probe ([`Netstack.Options.keepalive_ns`]).
+  --- Defaults to 60 s if nil; 0 disables probes.
   keepalive_ns?: integer
-  --- The relay that takes the tunnel's datagrams in place of the machine's
-  --- UDP. It carries to each peer's `Endpoint`, which its owner must have
-  --- named by the same text, and looks a name up itself. `ListenPort` and
-  --- `host` say nothing then, and a peer with no `Endpoint` is never reached.
+  --- A relay that carries the tunnel's datagrams instead of the machine's UDP. It forwards to each peer's `Endpoint`
+  --- (which the relay's owner must have named with the same text) and resolves names itself. When set, `ListenPort`
+  --- and `host` are ignored, and a peer with no `Endpoint` is never reached.
   relay?: RelayLinks.Through
-  --- Where the tunnel tells an error of its own stack, a defect that a
-  --- packet may have reached; nil for standard error.
+  --- Receives internal stack error lines (defects triggered by a packet). Defaults to standard error if nil.
   log?: function(line: string)
 end
 
---- What [`Tunnel.status`] tells of a peer.
+--- Status of a peer, returned by [`Tunnel.status`].
 local record PeerStatus
-  --- Its public key in base64, as `wg show` prints it.
+  --- The peer's public key in base64, as `wg show` prints it.
   public_key: string
-  --- Where its datagrams go, `ip:port`; nil before one came from a peer
-  --- with no `Endpoint`.
+  --- Destination `ip:port` for the peer's datagrams, or nil until a datagram arrives from a peer with no `Endpoint`.
   endpoint?: string
-  --- When its last handshake completed, in nanoseconds since 1970; nil
-  --- where none has.
+  --- Time the last handshake completed, in nanoseconds since 1970, or nil if none has completed.
   last_handshake_ns?: integer
   --- Bytes of datagrams received from it.
   received_bytes: integer
@@ -129,8 +114,8 @@ local class Tunnel
 
   --- Internal: a decrypted packet from the peer `public`.
   function inbound(self, packet: string, public: string)
-    -- The device holds a peer to its own AllowedIPs, and lets two peers send from where theirs
-    -- overlap. Only the one an answer would go to may.
+    -- The device enforces each peer's AllowedIPs, so two peers can send from overlapping ranges. Only the peer that a
+    -- reply would route to is allowed.
     local source = Packet.addresses(packet)
     if source ~= nil and self.device:route(source) == public then self.stack:input(packet) end
   end
@@ -145,15 +130,13 @@ local class Tunnel
     end
   end
 
-  --- Brings the tunnel up in the caller's run of [`Poll.run`]: looks up
-  --- each `Endpoint` that is a name, by the machine's own resolver, waiting
-  --- at most `timeout_ns` in all, and takes datagrams at `ListenPort`. It
-  --- does not wait for a peer: the first packet to one, or its
-  --- `PersistentKeepalive`, begins the handshake. Through a relay, it
-  --- opens a WebSocket for each `Endpoint` instead. Nil and a [`Failure`]
-  --- where a name has no address, the port is taken, the relay refuses, or the tunnel was
-  --- closed, and the tunnel is closed then; raises out of a task, or
-  --- where it ran before.
+  --- Brings the tunnel up in the caller's [`Poll.run`]. It resolves each named `Endpoint` using the machine's
+  --- resolver (waiting at most `timeout_ns` in total) and binds `ListenPort` for datagrams. Through a relay, it opens
+  --- a WebSocket for each `Endpoint` instead. It does not wait for a peer: the first packet to a peer, or its
+  --- `PersistentKeepalive`, starts the handshake.
+  ---
+  --- Closes the tunnel and returns nil and a [`Failure`] if a name has no address, the port is in use, the relay
+  --- refuses, or the tunnel was closed. Raises if called outside a task or more than once.
   function up(self, timeout_ns?: integer): (true) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "wireguard", "timeout_ns", 2)
     if not Poll.in_task() then error("wireguard: a tunnel comes up in a task of Poll.run", 2) end
@@ -167,14 +150,14 @@ local class Tunnel
     return true
   end
 
-  --- Internal: opens what carries the datagrams, until `deadline`: where each peer is, by its key.
+  --- Internal: opens the datagram transport until `deadline` and returns each peer's endpoint by key.
   function reach(self, deadline?: integer): ({string: string}) | (nil, Failure)
     local links = self.links
     if links ~= nil then return self:through(links, deadline) end
     return self:bind(deadline)
   end
 
-  --- Internal: looks up the peers' endpoints and binds the UDP sockets: where each peer is, by its key.
+  --- Internal: resolves peer endpoints and binds the UDP sockets, returning each peer's endpoint by key.
   function bind(self, deadline?: integer): ({string: string}) | (nil, Failure)
     local config = self.config
     local endpoints: mut {string: string} = {}
@@ -215,7 +198,7 @@ local class Tunnel
     return endpoints
   end
 
-  --- Internal: opens the way to each peer's endpoint through the relay: where each peer is, by its key.
+  --- Internal: opens relay links to each peer's endpoint, returning each peer's endpoint by key.
   function through(self, links: RelayLinks.Links, deadline?: integer): ({string: string}) | (nil, Failure)
     local endpoints: mut {string: string} = {}
     local listed: mut {string} = {}
@@ -244,7 +227,7 @@ local class Tunnel
     return endpoints
   end
 
-  --- Internal: what [`up`] does, until `deadline`. A failure may leave part of it done.
+  --- Internal: implements [`up`] until `deadline`. A failure may leave it partially started.
   function rise(self, deadline?: integer): (true) | (nil, Failure)
     local config = self.config
     local endpoints, why = self:reach(deadline)
@@ -267,20 +250,19 @@ local class Tunnel
     self.tasks[#self.tasks + 1] = task
   end
 
-  --- Internal: why nothing can go through the tunnel now; nil where it can.
+  --- Internal: returns why the tunnel cannot carry traffic now, or nil if it can.
   function down(self): Failure?
     if self.closed then return Failure.closed("wireguard: the tunnel is closed") end
     if not self.ready then return Failure.new("wireguard: the tunnel is not up") end
     return nil
   end
 
-  --- Whether `address`, a numeric one, goes through the tunnel: a peer's
-  --- `AllowedIPs` holds it.
+  --- Returns true if the numeric `address` routes through the tunnel (is covered by a peer's `AllowedIPs`).
   function takes(self, address: string): boolean
     return self:unreachable(address) == nil
   end
 
-  --- Internal: why no packet can go to `address`; nil where one can.
+  --- Internal: returns why no packet can go to `address`, or nil if one can.
   function unreachable(self, address: string): Failure?
     local bytes = Packet.address(address)
     if bytes == nil then
@@ -292,7 +274,7 @@ local class Tunnel
     return nil
   end
 
-  --- Internal: `why`, which a wait on `address` failed by, and what of its peer may be the cause.
+  --- Internal: wraps `why` (from a failed wait on `address`) with any likely peer-side cause.
   function explained(self, why: Failure, address: string): Failure
     local public = self.device:route(Packet.address(address)!)
     local peer = if public ~= nil then self.device:peer(public) else nil end
@@ -309,13 +291,11 @@ local class Tunnel
         " answered no handshake: its address, a key or the PresharedKey may be wrong")
   end
 
-  --- The numeric addresses of `name`, as the config's `DNS` servers give
-  --- them, asked through the tunnel: the machine's own resolver is never
-  --- asked. A name of one label is looked up under the `DNS` lines'
-  --- domains first. A numeric address is its own. Waits at most
-  --- `timeout_ns`, or 10 seconds. Nil and a [`Failure`] where the tunnel is
-  --- not up, the config has no `DNS` server, or none gives an address of a
-  --- family the tunnel has.
+  --- Resolves `name` to numeric addresses using the config's `DNS` servers through the tunnel; the machine's own
+  --- resolver is never queried. A single-label name is looked up under the `DNS` lines' domains first. A numeric
+  --- address is returned as `{ name }`. Waits at most `timeout_ns` (default 10 seconds). Returns nil and a
+  --- [`Failure`] if the tunnel is not up, the config has no `DNS` server, or no server returns an address of a family
+  --- the tunnel has.
   function resolve(self, name: string, timeout_ns?: integer): ({string}) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "wireguard", "timeout_ns", 2)
     if Packet.address(name) ~= nil then return { name } end
@@ -338,13 +318,11 @@ local class Tunnel
     return found
   end
 
-  --- Connects to `host` at `port` through the tunnel, waiting as long as
-  --- `opts.timeout_ns` in all. `host` is a numeric address, or a name that
-  --- [`resolve`] looks up, whose addresses are tried in turn. Nil and a
-  --- [`Failure`] where the tunnel is not up, the name has no address, no
-  --- peer's `AllowedIPs` holds the address, or the connection fails:
-  --- "timeout" where nothing answers, which says so where the peer
-  --- answered no handshake either.
+  --- Connects to `host` at `port` through the tunnel, waiting at most `opts.timeout_ns` in total. `host` may be a
+  --- numeric address or a name resolved with [`resolve`], trying each returned address in turn. Returns nil and a
+  --- [`Failure`] if the tunnel is not up, the name has no address, no peer's `AllowedIPs` covers the address, or the
+  --- connection fails. On timeout, the failure kind is "timeout", and the message notes if the peer has not completed
+  --- a handshake either.
   function dial(self, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
     local down = self:down()
     if down ~= nil then return nil, down end
@@ -359,7 +337,7 @@ local class Tunnel
       if cut_off ~= nil then
         last = cut_off
       else
-        -- Each has its share of what is left.
+        -- Each address gets an equal share of the remaining time.
         local left = Clock.left(deadline)
         local conn, why = self.stack:dial(address, port,
           { timeout_ns = if left ~= nil then left // (#addresses - i + 1) else nil end })
@@ -374,29 +352,27 @@ local class Tunnel
     return nil, last
   end
 
-  --- Listens for TCP connections from the peers at `port` of the tunnel's
-  --- addresses: an acceptor for [`Net.ServeSpec.listening`], usable before
-  --- the tunnel is up. Nil and a [`Failure`] where the port is taken, or
-  --- the tunnel closed; raises for a port out of range.
+  --- Listens for TCP connections from peers on `port` of the tunnel's addresses. The returned listener works with
+  --- [`Net.ServeSpec.listening`] and can be used before the tunnel is up. Returns nil and a [`Failure`] if the port
+  --- is taken or the tunnel is closed. Raises if `port` is out of range.
   function listen(self, port: integer, opts?: Netstack.ListenOptions): (Netstack.Listener) | (nil, Failure)
     return self.stack:listen(port, opts)
   end
 
-  --- Binds a UDP socket at `port` (0 for one the stack picks) of the
-  --- tunnel's addresses. Nil and a [`Failure`] where the port is taken, or
-  --- the tunnel closed; raises for a port out of range.
+  --- Binds a UDP socket on `port` of the tunnel's addresses (use 0 to let the stack pick a port). Returns nil and a
+  --- [`Failure`] if the port is taken or the tunnel is closed. Raises if `port` is out of range.
   function datagram(self, port: integer): (Netstack.Datagram) | (nil, Failure)
     return self.stack:datagram(port)
   end
 
-  --- The UDP port the tunnel takes datagrams at; nil before it is up, and
-  --- through a relay.
+  --- Returns the UDP port the tunnel receives datagrams on. Returns nil before the tunnel is up or when it uses a
+  --- relay.
   function port(self): integer?
     local first = self.udp[1]
     return if first ~= nil then first.port else nil end
   end
 
-  --- How each peer of the config stands, in the config's order.
+  --- Returns the status of each peer in the config, in the config's order.
   function status(self): {PeerStatus}
     local out: mut {PeerStatus} = {}
     for i, peer in ipairs(self.config.peers) do
@@ -407,11 +383,11 @@ local class Tunnel
     return out
   end
 
-  --- Closes the tunnel: its connections are reset, its listeners and
-  --- sockets closed, and its keys forgotten. Safe to call more than once.
+  --- Closes the tunnel. Resets its connections, closes its listeners and sockets, and forgets its keys. Safe to call
+  --- more than once.
   function close(self)
     if self.closed then return end
-    -- The stack first: its resets still go out.
+    -- Close the stack first so its resets still go out.
     self.stack:close()
     self.closed = true
     self.device:close()
@@ -429,7 +405,7 @@ local class Tunnel
 end
 
 local record Wireguard
-  --- What a config file says, from [`Wireguard.decode`].
+  --- A parsed config file returned by [`Wireguard.decode`].
   type Config = WireguardConfig.Config
   --- A peer of a [`Config`].
   type Peer = WireguardConfig.Peer
@@ -440,20 +416,18 @@ local record Wireguard
   type Tunnel = Tunnel
 end
 
---- The config that `text`, a `wg-quick` file, holds. Nil and a
---- [`Failure`] at the line at fault, which names its key and quotes nothing
---- of the file.
+--- Decodes `text`, a `wg-quick` config file. Returns nil and a [`Failure`] for an invalid line. The failure points to
+--- the line, names its key, and quotes nothing from the file.
 ---
 ---     local config = assert(Wireguard.decode((assert(Fs.read("home.conf")))))
 function Wireguard.decode(text: string): (Wireguard.Config) | (nil, Failure)
   return WireguardConfig.decode(text)
 end
 
---- A tunnel as `config` says, which sends and takes nothing until
+--- Creates a tunnel from `config`. It sends and receives nothing until
 --- [`Tunnel.up`]: it may be made outside a run. Nil and a [`Failure`]
---- where a config made by hand holds what [`Wireguard.decode`] refuses: an
---- address, a prefix or an endpoint that is none, or a key of the wrong
---- size. Raises for an `mtu` that [`Netstack.new`] takes none of.
+--- if a hand-built config has values that [`Wireguard.decode`] refuses: an invalid address, prefix, or endpoint, or a
+--- key of the wrong size. Raises if [`Netstack.new`] rejects `mtu`.
 function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (nil, Failure)
   opts = opts or {}
   local log = opts.log or function(line: string)
@@ -503,9 +477,8 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
   return tunnel
 end
 
---- [`Wireguard.new`] and [`Tunnel.up`] in one call, `timeout_ns` its
---- limit: where the tunnel does not come up it is closed, for nil and a
---- [`Failure`]. Runs in a task of [`Poll.run`].
+--- Creates a tunnel with [`Wireguard.new`] and brings it up with [`Tunnel.up`], within `timeout_ns`. If the tunnel
+--- does not come up, closes it and returns nil and a [`Failure`]. Must run in a task of [`Poll.run`].
 function Wireguard.start(config: Wireguard.Config, opts?: Options, timeout_ns?: integer): (Tunnel) | (nil, Failure)
   if not Poll.in_task() then error("wireguard: start runs in a task of Poll.run", 2) end
   local tunnel, bad = Wireguard.new(config, opts)

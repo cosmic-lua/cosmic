@@ -1,9 +1,9 @@
 --- @public
---- The MCP servers cosmic agent reaches for the snippets its `run` tool runs ([`cosmic.agent.host`]): read from a
---- config, started on the first call to each, and ended with the session. A snippet calls a server's tool through the
---- agent, which holds the session to the server, so the worker's sandbox stays as it is.
+--- MCP servers that cosmic agent exposes to snippets run by the `run` tool ([`cosmic.agent.host`]). Servers are read
+--- from a config file, started on first call, and stopped when the session ends. A snippet calls a server's tool
+--- through the agent, which holds the server session so the worker's sandbox stays unchanged.
 ---
---- The config is JSON, a server a key of `servers`:
+--- The config is JSON, with each server as a key under `servers`:
 ---
 ---     {"servers": {
 ---       "notes": {"command": ["/usr/local/bin/notes-mcp", "--dir", "/home/me/notes"],
@@ -13,30 +13,33 @@
 ---       "mine":  {"command": ["/home/me/bin/my-server"], "sandbox": "off"}
 ---     }}
 ---
---- A program is named by its absolute path, and one that lies in a directory the tools may write (the session's
---- working directory, the sandbox's home, a grant with w or c), or is reached through a link there, is not run. Each
---- starts in `/`, not in the working directory: a path among its arguments or its policy's grants is absolute too. What
---- its arguments name is not judged, so name no code in a directory the tools write. Under `--sandbox off` the tools
---- may write anywhere the user may, and the working directory alone is looked at.
+--- A program must be given by its absolute path. A program in a directory the tools may write (the session's working
+--- directory, the sandbox's home, or a grant with w or c), or reached through a link there, is not run. Each server
+--- starts in `/`, not in the working directory, so paths in its arguments and policy grants must be absolute too.
+--- Arguments are not checked, so do not reference code in a directory the tools may write. Under `--sandbox off`, the
+--- tools may write anywhere the user may, so only the working directory is checked.
 ---
---- A server with a `command` runs under a sandbox by default: the "system" profile, a /tmp of its own and its own
---- program, merged with the `policy` given ([`PolicyJson.decode`]'s fields: grants, connect, env, ...).
---- So it reaches no file of the user's, no host and no key of the environment but those its policy names. One that
---- calls a service with a key needs no key of its own: with `{"credential": "GH_TOKEN", "host": "api.github.com"}` among
---- its grants it holds a placeholder, and the key goes to that host alone ([`Sandbox.Credential`]). `"sandbox":
---- "off"` runs it with the agent's rights and its whole environment, the API key too: only for a server the user
---- trusts as the agent itself. A server with a `url` is reached over Streamable HTTP from the agent. One with a `socket`
---- is a program that runs already, and so can offer what it shows and does while a person uses it: the agent connects to
---- its unix socket, and the two talk as over stdio, one message a line. The program calls
---- [`McpServer.Instance.serve_stdio`] with each connection it accepts, as both the input and the output, and decides itself
---- what a call may do. The socket too is absolute, and in no directory the tools may write. The session itself then runs
---- without a sandbox of its own, and says so; its tools keep theirs. A name is
---- lower-case letters, digits and `_`, from a letter. `description` says what the server is for, which the model
---- reads.
+--- A server with a `command` runs in a sandbox by default: the "system" profile, its own /tmp, and its own program,
+--- merged with the given `policy` ([`PolicyJson.decode`]'s fields: grants, connect, env, ...). It can reach only the
+--- files, hosts, and environment variables its policy lists. A server that calls a service with a key needs no key of
+--- its own: with `{"credential": "GH_TOKEN", "host": "api.github.com"}` in its grants, it receives a placeholder and
+--- the key goes only to that host ([`Sandbox.Credential`]). `"sandbox": "off"` runs the server with the agent's
+--- rights and full environment, including the API key. Use it only for a server you trust as much as the agent
+--- itself.
 ---
---- What a server replies is untrusted input, as its tools' descriptions are: the snippet and the model read it. So is
---- the end of its standard error, which a call that gets no reply tells, with the values of the environment variables
---- its policy passes put as their names.
+--- A server with a `url` is reached over Streamable HTTP from the agent. A server with a `socket` is an
+--- already-running program, so it can offer what it shows and does while a person uses it. The agent connects to its
+--- unix socket and talks as over stdio, one message per line. The program calls [`McpServer.Instance.serve_stdio`]
+--- with each accepted connection as both input and output, and decides itself what a call may do. The socket path
+--- must also be absolute and outside any directory the tools may write. The session itself then runs without a
+--- sandbox of its own and says so; its tools keep theirs.
+---
+--- A server name starts with a lower-case letter and contains only lower-case letters, digits, and `_`. `description`
+--- states what the server is for and is read by the model.
+---
+--- Server replies and tool descriptions are untrusted input, and both the snippet and the model read them. The tail
+--- of a server's standard error is also untrusted input; it is reported when a call gets no reply, with values of
+--- policy-passed environment variables replaced by their names.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -62,49 +65,50 @@ local record AgentMcp
     command?: {string}
     --- Its endpoint, for a server over Streamable HTTP.
     url?: string
-    --- The unix socket of a program that runs already.
+    --- The unix socket of an already-running program.
     socket?: string
-    --- What it is held to, the default merged with the config's; nil where `sandbox` is off or this agent does not start
-    --- it.
+    --- The sandbox policy, merging the default with the config's; nil if `sandbox` is off or this agent does not
+    --- start the server.
     policy?: Sandbox.Policy
     --- What it is for, as the config says.
     description?: string
   end
 
-  --- The tools that a server said only read what is its own, as it was asked in one session.
+  --- The tools a server reported as read-only for its own state during one session.
   record Marked
-    --- The session it was asked in: another one is asked anew.
+    --- The session in which the server was queried; a new session is queried again.
     session: McpClient.Session
     --- True for each tool that only reads, by its name.
     reads: {string: boolean}
   end
 
-  --- The servers of a session, and the sessions to those started.
+  --- The configured servers and the active sessions for those that have started.
   record Set
     --- The servers, by name.
     servers: {string: Server}
     --- The names, in order.
     names: {string}
-    --- The real paths of the directories the session's tools may write, its working directory first: no server's
-    --- program is run from one.
+    --- Real paths of directories the session's tools may write, starting with the working directory. No server
+    --- program is run from these directories.
     written: {string}
-    --- On macOS, the run's mark ([`Sandbox.mark`]), given to each server started under a policy, so that the run's
-    --- end finds a process one left behind. Nil where there is none.
+    --- On macOS, the run's mark ([`Sandbox.mark`]) passed to each sandboxed server so cleanup at the end of the run
+    --- finds any leftover process. Nil when unset.
     mark?: string
     --- The session to each server started, by name.
     sessions: mut {string: McpClient.Session}
     --- The process of each server started over stdio, by name.
     handles: mut {string: Child.Handle}
-    --- How many calls are out to each server, by name: tasks of one snippet may call a server at once, and the first
-    --- out reads its standard error for all. A call cut off (the snippet's time ran out, or the user stopped the turn)
-    --- may leave the server out of step, so it is ended, as is one whose call raised.
+    --- Number of in-flight calls to each server, by name. Tasks in one snippet can call a server concurrently, and
+    --- the first call drains its standard error for all of them. A canceled call (from a snippet timeout or user
+    --- stop) can leave a server out of step, so the server is stopped; the same applies if a call raises.
     busy: mut {string: integer}
-    --- The servers whose standard error a call out reads, by name ([`draining`]): one reads at a time.
+    --- Servers whose standard error is currently being drained by an in-flight call, by name ([`draining`]). Only one
+    --- call drains at a time.
     drained: mut {string: boolean}
-    --- The last part of what each server started over stdio wrote to its standard error, by name: read while a call
-    --- to it is out, and told where a call gets no reply.
+    --- Recent standard error output from each stdio server, by name. It is read while a call is in flight and
+    --- reported if a call gets no reply.
     tails: mut {string: string}
-    --- Which tools of each server only read, by name, once that was asked ([`AgentMcp.only_reads`]).
+    --- Cached read-only tool sets per server, by name, populated on demand ([`AgentMcp.only_reads`]).
     marked: mut {string: Marked}
   end
 end
@@ -115,20 +119,20 @@ local HTTP_TIMEOUT <const> = 120 * 1000000000
 --- How long a connection to a server's socket may take.
 local SOCKET_TIMEOUT <const> = Clock.seconds(10)
 
---- How many bytes of a server's standard error are kept, and how many a failure tells.
+--- How many bytes of a server's standard error are kept, and how many are included in a failure.
 local TAIL <const> = 4096
 local TOLD <const> = 1024
 
---- How long a server that gave no reply is read for what it wrote last.
+--- How long to drain standard error from a server that gave no reply.
 local LAST_READ <const> = Clock.ms(100)
---- The policy a server with a command runs under, before its config's.
+--- Returns the base sandbox policy for a command server, before merging its config policy.
 local function default_policy(): Sandbox.Policy
   return { grants = { { profile = "system" } }, setup = { tmp = true } }
 end
 
 local KEYS <const>: {string: boolean} = { command = true, url = true, socket = true, policy = true, sandbox = true, description = true }
 
---- The server `name` the config's `entry` says, or nil and why it says none.
+--- Decodes server `name` from config `entry`, or returns nil and a failure.
 local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (nil, Failure)
   local about = "servers." .. name
   if not name:match("^[a-z][a-z0-9_]*$") then
@@ -222,7 +226,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
   return { name = name, command = argv, policy = merged, description = description }
 end
 
---- The servers the config `text` names, or why it names none: a key it does not know, a name or a policy it refuses.
+--- Decodes the servers from config `text`. Fails on an unknown key, an invalid server name, or a refused policy.
 local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
   local root, why = Json.decode_object(text, { null_value = Json.null })
   if root == nil then return nil, Failure.within(why, "mcp config") end
@@ -251,7 +255,7 @@ local function decode(text: string): ({AgentMcp.Server}) | (nil, Failure)
   return servers
 end
 
---- The servers of the config at `path`, or why there are none.
+--- Loads and decodes the server config at `path`, or returns nil and a failure.
 function AgentMcp.load(path: string): ({AgentMcp.Server}) | (nil, Failure)
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
@@ -260,8 +264,8 @@ function AgentMcp.load(path: string): ({AgentMcp.Server}) | (nil, Failure)
   return servers
 end
 
---- The names of those of `servers` whose processes a run's mark ([`Sandbox.mark`]) does not find: each program that
---- runs with the sandbox off.
+--- Returns the names of `servers` whose processes a run's mark ([`Sandbox.mark`]) does not cover: command servers
+--- with the sandbox off.
 function AgentMcp.unmarked(servers: {AgentMcp.Server}): {string}
   local names: mut {string} = {}
   for _, server in ipairs(servers) do
@@ -272,14 +276,14 @@ function AgentMcp.unmarked(servers: {AgentMcp.Server}): {string}
   return names
 end
 
---- The real path of `path`, or `path` as it is named where it is not there.
+--- Returns the real path of `path`, or `path` unchanged if it does not exist.
 local function real_or_named(path: string): string
   local real, _ = Fs.absolute(path)
   return real or path
 end
 
---- A set of `servers`, none started, for a session in `cwd` whose tools run under the policy `tools` (nil for none),
---- each server held to its own policy and found by `mark`, where the run has one.
+--- Creates a set for `servers` with none started yet, for a session in `cwd` whose tools use policy `tools` (or nil
+--- for no sandbox). Each server uses its own policy and optional run `mark`.
 function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, tools?: Sandbox.Policy, mark?: string): AgentMcp.Set
   local by_name: mut {string: AgentMcp.Server} = {}
   local names: mut {string} = {}
@@ -299,8 +303,8 @@ function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, tools?: Sandbox.P
     tails = {}, marked = {} }
 end
 
---- Why `program`, an absolute path, is not run: it lies in one of `written`, or a link there leads to it. Nil where
---- neither is so.
+--- Returns a reason if the absolute path `program` lies in any `written` directory or is reached through a link
+--- there, or nil otherwise.
 local function tools_wrote(program: string, written: {string}): string?
   local roots: mut {PlantedLink.Root} = {}
   for _, dir in ipairs(written) do
@@ -316,7 +320,7 @@ local function tools_wrote(program: string, written: {string}): string?
   return nil
 end
 
---- The session to the server `name` of `set`, started where none is.
+--- Returns the session for server `name` in `set`, starting the server if it is not yet running.
 local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) | (nil, Failure)
   local open = set.sessions[name]
   if open ~= nil then return open end
@@ -333,7 +337,7 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   end
   local socket = server.socket
   if socket ~= nil then
-    -- Its directory too, for a socket that is not there yet: a tool could put its own there.
+    -- Check the parent directory too for a socket that does not exist yet, since a tool could create one there.
     local planted = tools_wrote(socket, set.written) or tools_wrote(Fs.dirname(socket), set.written)
     if planted ~= nil then
       return nil, Failure.new("the MCP server " .. name .. "'s socket " .. socket .. " " .. planted ..
@@ -361,9 +365,9 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
     end
     policy = marked
   end
-  -- Its standard error is read while a call to it is out ([`draining`]), and the child queues it while its stdout is
-  -- read; between calls the pipe holds what the server writes, and a server that fills it waits.
-  -- It starts in /, which the tools do not write, and not where the agent works.
+  -- Standard error is drained while a call is in flight ([`draining`]), and the child queues it while stdout is read.
+  -- Between calls the pipe buffers output, and a server that fills the pipe blocks. The server starts in /, which the
+  -- tools cannot write, rather than the agent's working directory.
   local handle, why = Child.start(argv, { cwd = "/", stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true })
   if handle == nil then
@@ -379,9 +383,10 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   return session
 end
 
---- Runs `f`, reading what the server `name` of `set` writes to its standard error while it runs, its last TAIL bytes
---- kept in `set.tails`; with no `f`, reads until the stream ends or `wait_ns` passes. The child queues a streamed
---- stderr while its stdout is read, up to its capture limit; this keeps the end alone, and reads on while a call is out.
+--- Runs `f` while draining standard error from server `name` in `set`, keeping the last TAIL bytes in `set.tails`. If
+--- `f` is nil, drains until the stream ends or `wait_ns` elapses. Because the child queues streamed stderr only up to
+--- its capture limit while reading stdout, draining keeps only the tail and continues reading while a call is in
+--- flight.
 local function draining(set: AgentMcp.Set, name: string, f?: function(), wait_ns?: integer)
   local handle = set.handles[name]
   local reader = if handle ~= nil then handle.stderr_stream else nil end
@@ -412,8 +417,9 @@ local function draining(set: AgentMcp.Set, name: string, f?: function(), wait_ns
   if raised ~= nil then error(raised, 0) end
 end
 
---- `text` with each value of an environment variable `server` is given ([`Sandbox.Policy`]'s `env` grants) put as its name in
---- brackets, and each control byte but a newline and a tab taken out: what a crashed server printed may hold its key.
+--- Returns `text` with each environment variable value granted to `server` ([`Sandbox.Policy`]'s `env` grants)
+--- replaced by its name in brackets, and all control bytes except newline and tab stripped. A crashed server's output
+--- may contain its secrets.
 local function told_of(server: AgentMcp.Server?, text: string): string
   local out = text
   local policy = if server ~= nil then server.policy else nil end
@@ -427,16 +433,15 @@ local function told_of(server: AgentMcp.Server?, text: string): string
   return (String.as_utf8(out):gsub("[%z\1-\8\11-\31\127]", ""))
 end
 
---- Why a call to the server `name` of `set` got no reply, `why`, and the end of what it wrote to its standard error,
---- read until it ends or LAST_READ passes: a server that ended has said why there. What it wrote is untrusted input.
+--- Formats `why` with the tail of standard error from server `name` in `set`, draining until EOF or LAST_READ. A
+--- server that exited often logs its reason there. The server's output is untrusted input.
 local function unanswered(set: AgentMcp.Set, name: string, why: string): string
-  -- Where a call beside it reads the server's standard error, that call keeps the tail.
+  -- If a concurrent call is reading the server's standard error, that call keeps the tail.
   if set.drained[name] ~= true then draining(set, name, nil, LAST_READ) end
   local tail = set.tails[name]
   if tail == nil or tail == "" then return why end
-  -- On lines of their own, whole: a line read cut short hides the reason a server gave, and a viewer that cuts a long
-  -- line keeps the lines below it.
-  -- Its secrets are put as their names before the cut, so that none is left in part where the cut falls.
+  -- Keep whole lines on lines of their own. A cut line hides the reason the server gave, and a viewer that cuts a
+  -- long line keeps the lines below it. Replace secrets with their names before the cut so no partial secret remains.
   local clean = told_of(set.servers[name], tail)
   local told = clean
   local before = ""
@@ -449,8 +454,8 @@ local function unanswered(set: AgentMcp.Set, name: string, why: string): string
   return why .. "; the end of its standard error:\n" .. before .. String.as_utf8(told)
 end
 
---- Ends the server `name` of `set`, where it was started: a call that failed with no reply may have left it out of
---- step, and the next starts it again.
+--- Ends the server `name` in `set` if it is running. A call that failed without a reply may have left it out of step,
+--- so the next call starts it again.
 local function ended(set: AgentMcp.Set, name: string)
   local session, handle = set.sessions[name], set.handles[name]
   set.sessions[name], set.handles[name], set.busy[name], set.tails[name] = nil, nil, nil, nil
@@ -459,15 +464,16 @@ local function ended(set: AgentMcp.Set, name: string)
   if handle ~= nil then local _, _ = handle:close() end
 end
 
---- `value`, a record or a list of records the client got, as the text of its JSON.
+--- Encodes `value` (a record or list of records from the client) as JSON text.
 local function json_text(value: any): (string) | (nil, Failure)
   return Json.encode_any(value)
 end
 
---- Runs `f`, a call out to `session`, the server `name` of `set`, counted in `set.busy`: a call out while no other
---- reads the server's standard error reads it while it runs ([`draining`]), and the server is ended where `f` raises.
---- A call that ends after its session was ended and another started (a call beside it failed) changes nothing of
---- the new one's. Calls out after the reader's ended read none until the next starts: the child queues it meanwhile.
+--- Runs `f` as a call to `session` (server `name` in `set`) and tracks it in `set.busy`. If no other call is reading
+--- the server's standard error, this call drains it while `f` runs ([`draining`]). Ends the server if `f` raises. If
+--- a concurrent call ended `session` and started a new one while `f` ran, this call leaves the new session unchanged
+--- when it finishes. Calls still running after the draining call finishes do not read standard error until the next
+--- call starts. The child queues it meanwhile.
 local function out_to(set: AgentMcp.Set, name: string, session: McpClient.Session, f: function())
   set.busy[name] = (set.busy[name] or 0) + 1
   local ok, err = pcall(function()
@@ -487,7 +493,8 @@ local function out_to(set: AgentMcp.Set, name: string, session: McpClient.Sessio
   if not ok then error(err, 0) end
 end
 
---- The tools the server `name` of `set` offers, as JSON objects: each tool's name, description, inputSchema, ...
+--- Returns the tools offered by server `name` in `set` as JSON objects, with each tool's name, description,
+--- inputSchema, and other fields.
 function AgentMcp.tools(set: AgentMcp.Set, name: string): ({Json.Value}) | (nil, Failure)
   local session, why = session_of(set, name)
   if session == nil then return nil, why end
@@ -498,7 +505,7 @@ function AgentMcp.tools(set: AgentMcp.Set, name: string): ({Json.Value}) | (nil,
   if listed == nil then
     local failure = assert(tools_why)
     local told = tostring(failure)
-    -- A call beside it may have ended its session, and another call started a new one, which this leaves.
+    -- A concurrent call may have ended this session and started a new one. Leave the new session alone.
     if failure.code == nil and set.sessions[name] == session then
       told = unanswered(set, name, told)
       ended(set, name)
@@ -511,9 +518,9 @@ function AgentMcp.tools(set: AgentMcp.Set, name: string): ({Json.Value}) | (nil,
   return Json.decode_array(text, { null_value = Json.null })
 end
 
---- Whether the server `name` of `set` marks its tool `tool` as one that only reads (`readOnlyHint`), and from no open
---- world (`openWorldHint` false): one that fetches a page sends its address, and what a snippet wrote into it. False
---- where it does not say both, or cannot be asked. The server's word is taken, as the user's config names it.
+--- Returns true if server `name` in `set` marks `tool` as read-only (`readOnlyHint`) with `openWorldHint` false. A
+--- tool that fetches a page sends its address, including anything a snippet wrote into it. Returns false if the
+--- server does not state both or cannot be queried. Trusts the server's word because it comes from the user's config.
 function AgentMcp.only_reads(set: AgentMcp.Set, name: string, tool: string): boolean
   local known = set.marked[name]
   if known == nil or known.session ~= set.sessions[name] then
@@ -535,8 +542,8 @@ function AgentMcp.only_reads(set: AgentMcp.Set, name: string, tool: string): boo
   return known.reads[tool] == true
 end
 
---- What the MCP server `name` replied for the tool `tool` called with `arguments`, as a JSON object: its content, structuredContent
---- and isError, as the server sent them.
+--- Calls `tool` on MCP server `name` with `arguments` and returns the reply as a JSON object (content,
+--- structuredContent and isError as the server sent them).
 function AgentMcp.call(set: AgentMcp.Set, name: string, tool: string, arguments: {string: Json.Value}):
     ({string: Json.Value}) | (nil, Failure)
   local session, why = session_of(set, name)
@@ -548,7 +555,7 @@ function AgentMcp.call(set: AgentMcp.Set, name: string, tool: string, arguments:
   if answered == nil then
     local failure = assert(call_why)
     local told = tostring(failure)
-    -- A call beside it may have ended its session, and another call started a new one, which this leaves.
+    -- A concurrent call may have ended this session and started a new one. Leave the new session alone.
     if failure.code == nil and set.sessions[name] == session then
       told = unanswered(set, name, told)
       ended(set, name)
@@ -560,7 +567,8 @@ function AgentMcp.call(set: AgentMcp.Set, name: string, tool: string, arguments:
   return Json.decode_object(text, { null_value = Json.null })
 end
 
---- The servers of `set`, for the model and the snippet: each one's name, how it is reached and what it is for.
+--- Returns the servers in `set` for the model and the snippet: each server's name, how it is reached and what it is
+--- for.
 function AgentMcp.listed(set: AgentMcp.Set): Json.Value
   local out: mut {Json.Value} = {}
   for _, name in ipairs(set.names) do

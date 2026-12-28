@@ -1,49 +1,36 @@
---- `cosmic acme`: a certificate from an ACME certificate authority such
---- as Let's Encrypt, from the command line. [`cosmic.acme`] runs the
---- protocol; this reads the command line, the key files and the
---- challenge's means, and writes what came back.
+--- `cosmic acme` requests a certificate from an ACME certificate authority such as Let's Encrypt from the command
+--- line. [`cosmic.acme`] runs the protocol. This module reads the command line, the key files and the challenge
+--- inputs, and writes the result.
 ---
---- `cosmic acme key [--rsa] [--bits N] <file|->` writes a new private key
---- as PEM: P-256 by default, or RSA of 2048, 3072 or 4096 bits. A file
---- gets mode 0600, and one that is there already is refused, since a key
---- written over is an account or a certificate lost.
+--- `cosmic acme key [--rsa] [--bits N] <file|->` writes a new private key as PEM: P-256 by default, or RSA of 2048,
+--- 3072 or 4096 bits. The file gets mode 0600. Existing files are refused, because overwriting a key loses an account
+--- or a certificate.
 ---
---- `cosmic acme issue --account <file> --key <file> (--webroot <dir> |
---- --dns-hook <program>) [options] <name>...` asks for a certificate for
---- the names and prints the chain as PEM, or writes it to `-o` (`-`:
---- standard output), once its leaf is found to certify `--key` for
---- exactly the names. `-o` is written over, for a renewal, unless it
---- is a key file or holds a private key. When the write fails, the chain,
---- issued already, is printed instead. Each
---- key file is PEM as `key` writes it, or as OpenSSL does
---- ([`Key.decode`]), P-256 or RSA. The account is made on the first issue
---- (`--agree-tos` accepts the server's terms; `--contact` names a
---- `mailto:` URL) and found by its key after.
+--- `cosmic acme issue --account <file> --key <file> (--webroot <dir> | --dns-hook <program>) [options] <name>...`
+--- requests a certificate for the given names. Once the leaf certifies `--key` for those exact names, it prints the
+--- chain as PEM or writes it to `-o` (`-` for standard output). It overwrites `-o` for renewals, unless `-o` is a key
+--- file or holds a private key. If the write fails, it prints the already-issued chain instead. Each key file is
+--- P-256 or RSA PEM, as `key` or OpenSSL writes it ([`Key.decode`]). The first issue creates the account, and later
+--- issues find it by its key. `--agree-tos` accepts the server's terms, and `--contact` gives a `mailto:` URL.
 ---
---- `--webroot <dir>` completes http-01: the response goes in
---- `<dir>/.well-known/acme-challenge/<token>`, which the web server for
---- each name serves on port 80, and is removed after. `--dns-hook
+--- `--webroot <dir>` completes http-01. It writes the response to `<dir>/.well-known/acme-challenge/<token>`, which
+--- the web server for each name serves on port 80, and removes the file after. `--dns-hook
 --- <program>` completes dns-01, the only challenge a wildcard takes: the
---- program runs as `<program> present <record> <value>` before the
---- check and `<program> cleanup <record> <value>` after, with its
---- output on standard error. It puts the TXT record `<record>` with the
---- value `<value>` in the zone, and exits 0 only once the zone's servers
---- serve it. The program is a path (`./hook`), not searched for. A
---- `present` that fails stops the issue, and its `cleanup` does not run.
+--- program runs as `<program> present <record> <value>` before the check and `<program> cleanup <record> <value>`
+--- after, with its output on standard error. It puts the TXT record `<record>` with the value `<value>` in the zone,
+--- and exits 0 only once the zone's servers serve it. The program is a path (`./hook`) and is not searched for. If
+--- `present` fails, issuance stops and `cleanup` does not run.
 ---
---- The response file and its directories get the process's umask: one
---- of 077 hides them from a web server that runs as another user.
+--- The response file and its directories inherit the process's umask. A umask of 077 hides them from a web server
+--- running as another user.
 ---
---- The directory is Let's Encrypt's production one; `--staging` takes
---- its staging one (untrusted certificates, higher limits), and
---- `--directory <url>` any other, an https URL. Every URL the server
---- hands back is held to https too, and no redirect is followed.
+--- The default directory is Let's Encrypt production. `--staging` uses Let's Encrypt staging (untrusted certificates,
+--- higher limits), and `--directory <url>` uses another https URL. Every URL the server returns must also use https,
+--- and redirects are not followed.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 2 a command
---- line it refuses, 5 an issue the server or a challenge refused, or a
---- request, a key file or a write that failed. Complaints go to standard
---- error as `cosmic: acme: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is
---- `bare`.
+--- Like `cosmic json`, it prints no summary. Exit codes: 0 on success, 2 on invalid arguments, and 5 when the server
+--- or a challenge refuses issuance, or a request, key file or write fails. Errors go to standard error as
+--- `cosmic: acme: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Failure = require("cosmic.failure")
 local Acme = require("cosmic.acme")
@@ -61,26 +48,24 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
-  --- Where `run` reads and writes and what it sends: what a test stands
-  --- in for.
+  --- Where `run` reads, writes and sends requests; replaced in tests.
   record Io is bare.Io
     --- Reads a file whole: [`Fs.read`].
     read: function(path: string): string?, string
     --- Writes a file whole with a mode: [`Fs.write`].
     write: function(path: string, data: string, mode: integer): boolean, string
-    --- Writes a new file whole with a mode, refusing one that is there
-    --- (O_EXCL) with the why `<path>` .. [`THERE_ALREADY`].
+    --- Writes a new file whole with a mode. Refuses an existing file (O_EXCL) with the error `<path>` ..
+    --- [`THERE_ALREADY`].
     create: function(path: string, data: string, mode: integer): boolean, string
     --- Makes a directory and those above it: [`Fs.mkdirs`].
     mkdirs: function(path: string): boolean, string
     --- Removes a file: [`Fs.remove`].
     remove: function(path: string): boolean, string
-    --- Runs a hook's command line, its output to standard error: true, or
-    --- false and why it did not exit 0.
+    --- Runs a hook command with its output on standard error. Returns true, or false and why it did not exit 0.
     run: function(argv: {string}): boolean, string
     --- Sends a request to the ACME server: [`Http.request`].
     request: Acme.Request
-    --- Pauses between polls, for nanoseconds: [`Clock.sleep`] when nil.
+    --- Pauses between polls for `ns` nanoseconds. Uses [`Clock.sleep`] when nil.
     pause?: function(ns: integer): (true) | (nil, Failure)
   end
 end
@@ -101,12 +86,11 @@ local function default_run(argv: {string}): boolean, string
   return true, ""
 end
 
---- Why a key file is not written: one is there.
+--- Error suffix when a key file already exists.
 local THERE_ALREADY <const> = ": already exists; overwriting a key loses it, so name a new file"
 
---- Writes `data` to the new file `path` with `mode`, through a temporary
---- file and a link, so a file made there since it was looked for, a link
---- included, is never written through and a crash leaves no cut key.
+--- Writes `data` to the new file `path` with `mode` through a temporary file and a link. A file or link created at
+--- `path` is never written through, and a crash leaves no partial key.
 local function create(path: string, data: string, mode: integer): boolean, string
   local wrote, why = Fs.write_new(path, data, mode)
   if wrote == nil then
@@ -143,8 +127,7 @@ local standard: verb.Io = {
   request = Http.request,
 }
 
---- `cosmic acme key`: writes a new key to the one word, "-" for standard
---- output.
+--- `cosmic acme key`: writes a new key to the given file, or "-" for standard output.
 local function make_key(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed): integer
   local refuse = Flags.refuser(Verb, "cosmic acme", complain)
   if #parsed.words ~= 1 then
@@ -161,8 +144,7 @@ local function make_key(to: verb.Io, complain: function(line: string), parsed: F
   end
   -- The option's choices, which Flags.parse holds it to, are whole numbers.
   local bits = assert(math.tointeger(tonumber(bits_word or "2048")), "--bits takes only its choices")
-  -- No look for a file there first: the exclusive create alone refuses
-  -- one, made however lately.
+  -- Do not check for an existing file first: the exclusive create refuses one even if created concurrently.
   local key = if rsa then Key.generate("rsa", { bits = bits }) else Key.generate("p256") end
   local pem = key:pem()
   if file == "-" then return bare.written(complain, to.out(pem)) end
@@ -174,7 +156,8 @@ local function make_key(to: verb.Io, complain: function(line: string), parsed: F
   return bare.ok
 end
 
---- The key in the file the option `name` names, which is not empty, or nil after a complaint.
+--- Reads and decodes the key from the file given by option `name` (which is not empty). Returns nil after reporting
+--- an error.
 local function read_key(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed,
                         name: string): Key.Secret?
   local file = assert(parsed.values[name])
@@ -195,8 +178,7 @@ local function read_key(to: verb.Io, complain: function(line: string), parsed: F
   return key
 end
 
---- `cosmic acme issue`: asks for a certificate for the words, and
---- prints or writes its chain.
+--- `cosmic acme issue`: requests a certificate for the given names and prints or writes its chain.
 local function issue(to: verb.Io, complain: function(line: string), parsed: Flags.Parsed): integer
   local refuser = Flags.refuser(Verb, "cosmic acme", complain)
   local function refuse(line: string): integer return refuser(line, "issue") end
@@ -213,7 +195,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   if staging and directory ~= nil then
     return refuse("--staging and --directory both select a directory; use only one")
   end
-  -- The client refuses one too, but only once it is asked for something.
+  -- The client also refuses non-https URLs, but only when making a request.
   if directory ~= nil and directory:sub(1, 8):lower() ~= "https://" then
     return refuse("--directory must be an https URL")
   end
@@ -226,7 +208,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     return refuse("-o names a key file, which the chain would overwrite")
   end
   if out ~= nil then
-    -- A file there that holds a private key, by another name for it, is not written over either.
+    -- Refuses to overwrite an existing file that holds a private key, even under a different path.
     local there, _ = to.read(out)
     if there ~= nil and there:find("PRIVATE KEY-----", 1, true) ~= nil then
       complain(out .. ": holds a private key, which the chain would overwrite")
@@ -331,10 +313,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return issue(to, complain, parsed)
 end
 
---- `cosmic acme <key|issue> ...`: makes a key, or a certificate, and
---- returns the exit code: 0 ok, 2 a command line it refuses, 5 an
---- issue, a file or a write that failed. `argv` is the command line, `acme` at slot 1. `io`
---- is where files are read and written and requests sent; the process's own when nil.
+--- Runs `cosmic acme <key|issue> ...` to create a key or request a certificate. Returns the exit code: 0 on success,
+--- 2 on invalid arguments, or 5 when issuance, a file operation, or a write fails. `argv` is the command line with
+--- `acme` at slot 1. `io` supplies file and request operations, defaulting to the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("acme", Verb, argv, function(read: verb_spec.Read): integer

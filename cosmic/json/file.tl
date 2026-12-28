@@ -11,7 +11,7 @@ local Json = require("cosmic.json")
 local record JsonFile
 end
 
---- What JSON calls `value`, for a wrong-shape message.
+--- Returns the JSON type name of `value` for type-mismatch messages.
 local function kind(value: Json.Value): string
   if value == Json.null then return "null" end
   if Json.as_number(value) ~= nil then return "number" end
@@ -21,7 +21,7 @@ local function kind(value: Json.Value): string
   return type(value)
 end
 
--- JsonFile.read, its failure: the file `path` decoded, at `steps` where given.
+-- Reads and decodes `path`, navigating to `steps` if given, or returns nil and a failure.
 local function read_value(path: string, steps?: Json.Steps): Json.Value?, Failure?
   local text, why = Fs.read(path)
   if text == nil then return nil, why end
@@ -33,18 +33,20 @@ local function read_value(path: string, steps?: Json.Steps): Json.Value?, Failur
   return got, nil
 end
 
---- The JSON file `path` as a value, or the value at `steps` inside it, as [`Json.get`] reaches it: one call in place of
---- [`Fs.read`], [`Json.decode`] and [`Json.get`]. nil and a [`Failure`] where the file cannot be read, is not JSON or
---- has nothing at `steps`; its message names the file. [`JsonFile.read_object`] and [`JsonFile.read_array`] narrow what it
---- reads, and each takes `!` (`JsonFile.read_object(path)!`); a value that may be `false` does not, so bind this one's
---- values: `local name, why = JsonFile.read("package.json", { "name" })`.
+--- Reads and decodes the JSON file `path`, or the value at `steps` inside it via [`Json.get`]. This combines
+--- [`Fs.read`], [`Json.decode`] and [`Json.get`] into one call. Returns nil and a [`Failure`] naming the file if
+--- `path` cannot be read, is not valid JSON, or has nothing at `steps`. [`JsonFile.read_object`] and
+--- [`JsonFile.read_array`] narrow the result and work with `!` (`JsonFile.read_object(path)!`). Because this function
+--- can return `false`, bind both return values instead:
+--- `local name, why = JsonFile.read("package.json", { "name" })`.
 function JsonFile.read(path: string, steps?: Json.Steps): (Json.Value) | (nil, Failure)
   local got, why = read_value(path, steps)
   if got == nil then return nil, why! end
   return got
 end
 
---- [`JsonFile.read`] where the value must be an object: its members. nil and a [`Failure`] where it is not one.
+--- Like [`JsonFile.read`], but requires the value to be an object and returns its members. Returns nil and a
+--- [`Failure`] if it is not an object.
 ---
 ---     for name, leg in pairs(JsonFile.read_object("trip.json", { "legs" })!) do print(name) end
 function JsonFile.read_object(path: string, steps?: Json.Steps): ({string: Json.Value}) | (nil, Failure)
@@ -57,7 +59,8 @@ function JsonFile.read_object(path: string, steps?: Json.Steps): ({string: Json.
   return object
 end
 
---- [`JsonFile.read`] where the value must be an array: its items. nil and a [`Failure`] where it is not one.
+--- Like [`JsonFile.read`], but requires the value to be an array and returns its items. Returns nil and a [`Failure`]
+--- if it is not an array.
 function JsonFile.read_array(path: string, steps?: Json.Steps): ({Json.Value}) | (nil, Failure)
   local got, why = read_value(path, steps)
   if got == nil then return nil, why! end
