@@ -1,11 +1,9 @@
---- A policy as JSON text, read and written: [`PolicyJson.decode`] reads a
---- [`Sandbox.Policy`] strictly -- a key it does not know, a value of the
---- wrong type or a letter outside "rwxcu" is refused, naming the field by
---- its path -- and [`PolicyJson.encode`] writes a merged policy
---- as canonical JSON, the same text for the same policy, with `set_env`'s
---- values as digests. It is apart from [`cosmic.sandbox`], the policy's
---- data and merge, so that a program that only runs a child under a
---- policy does not carry a JSON reader and a schema checker.
+--- Reads and writes a [`Sandbox.Policy`] as JSON text. [`PolicyJson.decode`] parses strictly and refuses unknown
+--- keys, wrong types, or letters outside "rwxcu", naming the field by its path. [`PolicyJson.encode`] writes a merged
+--- policy as canonical JSON, producing the same text for the same policy and writing `set_env` values as digests.
+---
+--- This module is separate from [`cosmic.sandbox`], which handles policy data and merging. That way, a program that
+--- only runs a child under a policy does not carry a JSON reader and schema checker.
 ---
 ---     local PolicyJson = require("cosmic.policy")
 ---     local Sandbox = require("cosmic.sandbox")
@@ -24,27 +22,26 @@ local Shape = require("cosmic.shape")
 local record PolicyJson
 end
 
---- How [`PolicyJson.encode`] writes each field of a policy's `setup`
---- ([`Sandbox.Setup`]), by name: "digest" for one whose values it
---- writes as SHA-256 digests (`set_env`, whose values may be secrets,
---- and the digests of them), "checked" for one written with the digest
---- the file must still have (`database`), and "plain" for one written
---- as it is. Encode raises on a field this does not name, so a new
---- field, which may hold a secret, is written only once someone has
---- said how. The check of a "checked" field's digest is encode's own.
---- Read through [`PolicyJson.setup_written`], so no caller changes it.
+--- How [`PolicyJson.encode`] writes each field of a policy's `setup` ([`Sandbox.Setup`]):
+--- - "digest" writes values as SHA-256 digests (`set_env`, whose values may be secrets, and their digests).
+--- - "checked" writes the field with the digest the file must still match (`database`). Encode checks that digest
+---   itself.
+--- - "plain" writes the field as it is.
+---
+--- Encode raises on any unlisted field, so a new field that may hold a secret is written only once classified here.
+--- Read through [`PolicyJson.setup_written`] so no caller can change it.
 local SETUP_WRITTEN <const>: {string:string} = {
   set_env = "digest", set_env_digests = "digest", database = "checked", tmp = "plain", user = "plain",
   group = "plain", whole = "plain", mark = "plain",
 }
 
---- How [`PolicyJson.encode`] writes the setup field `name` -- "digest",
---- "checked" or "plain" -- or nil for a field it raises on.
+--- Returns how [`PolicyJson.encode`] writes the setup field `name` ("digest", "checked" or "plain"), or nil if encode
+--- raises on it.
 function PolicyJson.setup_written(name: string): string?
   return SETUP_WRITTEN[name]
 end
 
---- The setup fields [`PolicyJson.encode`] has a way to write, in byte order.
+--- Returns the setup field names that [`PolicyJson.encode`] can write, in byte order.
 function PolicyJson.setup_fields(): {string}
   local names: mut {string} = {}
   for name in pairs(SETUP_WRITTEN) do
@@ -54,29 +51,25 @@ function PolicyJson.setup_fields(): {string}
   return names
 end
 
---- A policy as the text writes it, decoded strictly: the shape fails on
---- the first field in byte order. The text must give a database's digest,
---- which [`Sandbox.Policy`] may leave out: that is checked once the whole
---- shape holds, so a fault of any field is named before a missing digest.
+--- Strict schema for a JSON policy. Decoding fails on the first invalid field in byte order. The JSON must include a
+--- database digest, which [`Sandbox.Policy`] may omit. That digest is checked only after the whole shape passes, so
+--- any field error is reported before a missing digest.
 local POLICY <const>: Shape.Typed<Sandbox.Policy> = Shape.record_of("cosmic.sandbox.Policy"):strict()
 
 local DATABASE <const> = FieldPath.field(FieldPath.field(FieldPath.root, "setup"), "database")
 
---- The policy `json` holds. Strict: a key this module does not know, a
---- value of the wrong type, an `isolate` or a promise it does not name,
---- a profile it has not, and a grant whose `letters` are not in the order
---- of "rwxcu", each once, are refused. The field is named by its path
---- in both cases, a shape that is wrong (`$.limits.open_files: want integer,
---- got string`) or a content that is (`$.grants[0].letters: ...`), arrays
---- counted from 0.
---- A hand-built [`Sandbox.Policy`] is judged by [`Sandbox.union`]
---- instead, which takes any order of letters and writes them in this one.
---- A `database` is `{"path": ..., "sha256": ...}`: the file must be there
---- and hash to that, or the policy is refused. The digest is kept with the
---- policy as the `sha256` of its `database`, and [`Child.start`] hashes the
---- file again just before it starts the core on it, refusing one that has
---- changed; the core opens it by its path after that, so a file swapped in
---- that instant is not caught.
+--- Decodes `json` into a [`Sandbox.Policy`]. Decoding is strict and refuses unknown keys, wrong types, unknown
+--- `isolate` or promise values, unknown profiles, and grant `letters` not in "rwxcu" order with each letter once.
+--- Errors name the failing field by its 0-based path for both shape errors
+--- (`$.limits.open_files: want integer, got string`) and content errors (`$.grants[0].letters: ...`).
+---
+--- A hand-built [`Sandbox.Policy`] is validated by [`Sandbox.union`] instead, which accepts letters in any order and
+--- normalizes them to "rwxcu".
+---
+--- A `database` must be `{"path": ..., "sha256": ...}`. The file must exist and match that hash, or decoding fails.
+--- The policy keeps the digest as the `sha256` of its `database`, and [`Child.start`] hashes the file again just
+--- before starting the core, refusing it if it changed. The core then opens the file by path, so a swap in that
+--- window is not caught.
 ---
 ---     local policy = assert(PolicyJson.decode('{"grants":[{"env":"HOME"}],"setup":{"tmp":true}}'))
 ---     print(Sandbox.env(policy)[1], assert(policy.setup).tmp) -- HOME  true
@@ -104,10 +97,8 @@ function PolicyJson.decode(json: string): (Sandbox.Policy) | (nil, Failure)
   return policy
 end
 
---- `value` with what holds nothing left out, as [`PolicyJson.encode`]
---- writes it: false, and an array or object that is empty once its own
---- members are pruned, are nil, so a field is written only where it says
---- something.
+--- Returns `value` with empty entries removed, as [`PolicyJson.encode`] writes it. False values and arrays or objects
+--- that become empty after pruning return nil, so only meaningful fields are written.
 local function pruned(value: Json.Value): Json.Value?
   if value == false then return nil end
   local object = Json.object_of(value)
@@ -131,24 +122,23 @@ local function pruned(value: Json.Value): Json.Value?
   return value
 end
 
---- A merged policy as canonical JSON: keys in byte order, lists sorted,
---- a field with nothing in it left out, profile grants resolved away, and
---- `set_env`'s values written as `set_env_digests`, so the text names a
---- variable and shows its value changed without showing it. The same
---- policy is the same text, and [`PolicyJson.decode`] reads it back to a
---- policy that encodes to the same text again. A digest is the SHA-256 of
---- the value, unsalted: one of a value that can be guessed (a short
---- password, a flag) can be found by trying guesses, so a printed policy
---- keeps a value's change from view, not a secret from a reader who can
---- guess it. A `database` is written as its path and its `sha256`, which
---- must be there: a path alone raises, naming [`Sandbox.database`], the
---- one way a file is given a digest, since hashing at encode would bless
---- whatever is there at that moment. It also raises if the file no longer
---- hashes to the digest, so encoding never rebases a checked database, or
---- if it is unreadable. What a profile names is a path of this host, so an
---- encoding that resolved one is one host's. Raises for a policy that
---- is not merged -- one with a profile grant, or [`Sandbox.union`] would refuse
---- -- since text cannot say what was dropped.
+--- Encodes a merged policy as canonical JSON: keys in byte order, lists sorted, empty fields omitted, and profile
+--- grants resolved. `set_env` values are written as `set_env_digests`, which names each variable and shows when its
+--- value changes without showing the value. The same policy produces the same text, and [`PolicyJson.decode`] reads
+--- it back to a policy that encodes identically.
+---
+--- Each digest is an unsalted SHA-256 of the value. A guessable value (a short password, a flag) can be found by
+--- trying guesses, so a printed policy hides the raw value rather than protecting a secret from a reader who can
+--- guess it.
+---
+--- A `database` is written with its path and `sha256`. A path without a digest raises and names [`Sandbox.database`],
+--- the only way to attach a digest, because hashing during encode would accept whatever file is present at that
+--- moment. Encode also raises if the file is unreadable or does not match its digest, so it never rebases a checked
+--- database.
+---
+--- Profile paths belong to this host, so an encoding that resolved a profile is host-specific. Raises if the policy
+--- is not merged (has a profile grant, or [`Sandbox.union`] refuses it), because the text cannot show what was
+--- dropped.
 ---
 ---     local text = PolicyJson.encode(assert(Sandbox.union({ setup = { tmp = true, set_env = { MODE = "fast" } } })))
 ---     print(text) -- {"setup":{"set_env_digests":{"MODE":"..."},"tmp":true}}

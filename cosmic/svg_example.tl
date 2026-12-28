@@ -32,7 +32,7 @@ function Example.render()
   assert(text:find('<path d="M0 30.5 H200" stroke="#999"></path>', 1, true) ~= nil)
 end
 
---- An element the shapes here do not name is made by [`Svg.el`].
+--- [`Svg.el`] creates an element that has no dedicated helper.
 function Example.el()
   local shape = Svg.el("polygon", { points = "0,0 10,0 5,8", fill = "#c33" })
   print(Svg.render(shape))

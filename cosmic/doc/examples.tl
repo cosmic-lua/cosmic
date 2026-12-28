@@ -1,4 +1,5 @@
---- The examples a page shows: those a database holds for a symbol, ranked, and their shown source of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Loads, ranks, and formats the examples a [`cosmic.doc`] page shows for a symbol. Use [`cosmic.doc`] instead. This
+--- module is separate only to keep that module smaller.
 
 local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -29,8 +30,8 @@ local record Examples
   type HeadPiece = HeadPiece
   --- What [`Examples.entries_of`] reads of a row `d` of `docs`, in its order.
   columns: string
-  --- [`Examples.columns`] with no examples counted, each 0: the count is a search of the examples for each row, which a
-  --- list of members that shows none need not pay.
+  --- [`Examples.columns`] with each example count set to 0. Counting examples searches the examples table per row, so
+  --- member lists that do not show examples skip it.
   member_columns: string
   EXAMPLES_SHOWN: integer
 end
@@ -41,27 +42,21 @@ function Examples.text(value: string): Sqlite.Value
 end
 local text = Examples.text
 
---- A symbol as an `examples_fts` phrase: [`Fs.read`] and `Fs:read` alike
---- become `"Fs read"`, which matches those adjacent tokens in that order
---- in an example's text or source. Looser than an exact join on purpose:
---- one example covers every symbol its code mentions, not only the
---- one whose name it shares.
+--- Formats `symbol` as an `examples_fts` phrase. Both [`Fs.read`] and `Fs:read` become `"Fs read"`, which matches
+--- those adjacent tokens in order in an example's text or source. This is looser than an exact join on purpose, so
+--- one example covers every symbol its code mentions, not only the one whose name it shares.
 ---
---- On its own this over-matches: FTS5's tokenizer splits on `_`, so
---- `Hash.hex` and [`Hash.hex_sha256`] share the same first two tokens, and
---- `"Hash hex"` matches an example that only ever calls the second one.
---- [`example_boundary`] is the other half of every query this builds --
---- a phrase match narrows to candidates cheaply, the boundary check
---- on those few rows says whether the symbol is really there, whole.
+--- On its own, this phrase over-matches. FTS5's tokenizer splits on `_`, so `Hash.hex` and [`Hash.hex_sha256`] share
+--- the same first two tokens, and `"Hash hex"` matches an example that only calls the second. [`example_boundary`] is
+--- the other half of every query: the phrase match narrows candidates cheaply, and the boundary check confirms the
+--- whole symbol is present.
 local function example_phrase(symbol: string): string
   return '"' .. symbol:gsub("[%.:]", " ") .. '"'
 end
 
---- A GLOB pattern matching `symbol` followed by a character that could
---- not continue the same identifier -- so `Hash.hex` matches `Hash.hex(`
---- but not [`Hash.hex_sha256`]. Checked against an example's own text and
---- source, space-joined so a match flush against the end of either
---- still has a boundary to land on.
+--- Returns a GLOB pattern matching `symbol` followed by a character that cannot continue an identifier. For example,
+--- `Hash.hex` matches `Hash.hex(` but not [`Hash.hex_sha256`]. Queries check this against an example's text and
+--- source joined with spaces, so a match at the end of either still has a boundary.
 local function example_boundary(symbol: string): string
   return "*" .. symbol .. "[^A-Za-z0-9_]*"
 end
@@ -70,10 +65,9 @@ local EXAMPLE_BOUNDARY_SQL =
   "(e.text || ' ' || e.source || ' ') GLOB " ..
   "('*' || d.source_symbol || '[^A-Za-z0-9_]*')"
 
--- The row's use count is never read as queried: [`cosmic.doc.usage.effective_counts`]
--- overwrites it on every path that renders `entry.uses` -- see
--- [`entries_of`] -- so this column is a placeholder, not a correlated
--- `uses` subquery run for every row of every listing or search.
+-- The row's use count is never read from the query. [`cosmic.doc.usage.effective_counts`] overwrites it on every path
+-- that renders `entry.uses` (see [`entries_of`]). This column is a placeholder so listings and searches do not run a
+-- correlated `uses` subquery for every row.
 local uncounted <const> =
   "d.module, d.symbol, d.source_symbol, d.exported, d.kind, d.signature, " ..
   "d.text, d.file, d.line, " ..
@@ -102,12 +96,10 @@ function Examples.entries_of(rows: Sqlite.Rows): mut {Entry}
   return out
 end
 
---- Every worked example whose own text or source matches `symbol`, in
---- `module`, in the order its file declares them -- see
---- [`example_phrase`]. Several can match one symbol, and each is as
---- relevant as any other, so source order serves better than a
---- ranking. `""` finds nothing, since a module's own row has no code of
---- its own to match.
+--- Returns every worked example in `module` whose text or source matches `symbol`, in the order its file declares
+--- them (see [`example_phrase`]). Several examples can match one symbol with equal relevance, so source order serves
+--- better than a ranking. An empty `symbol` (`""`) returns no examples, because a module's own row has no code to
+--- match.
 function Examples.examples_for(db: Sqlite.Handle, public: boolean, module: string,
                                symbol: string): ({Example}) | (nil, Failure)
   if symbol == "" then
@@ -132,21 +124,19 @@ function Examples.examples_for(db: Sqlite.Handle, public: boolean, module: strin
   return out
 end
 
---- How many worked examples a symbol's page shows in full; the rest are
---- named in one line after them.
+--- The number of worked examples a symbol's page shows in full. The rest are listed on one line after them.
 local EXAMPLES_SHOWN <const> = 2
 Examples.EXAMPLES_SHOWN = EXAMPLES_SHOWN
 
---- Whether `at` in `code` starts a name: nothing before it continues an
---- identifier, so `MyFs.read` is no [`Fs.read`].
+--- Returns whether `at` in `code` starts a name (nothing before it continues an identifier), so `MyFs.read` does not
+--- match [`Fs.read`].
 local function starts_name(code: string, at: integer): boolean
   return at == 1 or code:sub(at - 1, at - 1):match("[%w_]") == nil
 end
 
---- How many times `code` calls `symbol`, and where the first call is.
---- A call is spelled with `.` or `:` before the last name; a method
---- (a symbol two records deep, [`Sqlite.Handle.exec`], or one written
---- with `:`) is also called through any value, `db:exec(`.
+--- Returns how many times `code` calls `symbol` and the position of the first call. A call uses `.` or `:` before the
+--- last name. A method (a symbol two records deep such as [`Sqlite.Handle.exec`], or one written with `:`) also
+--- matches calls through any value, such as `db:exec(`.
 function Examples.calls_of(code: string, symbol: string): integer, integer
   local spellings = { symbol }
   local colon = symbol:gsub("%.([%w_]+)$", ":%1")
@@ -174,8 +164,8 @@ function Examples.calls_of(code: string, symbol: string): integer, integer
 end
 local calls_of = Examples.calls_of
 
---- The function of an example's source, without the `require` lines and
---- top-level calls the analyzer put above it.
+--- Returns the function from an example's source, without the `require` lines and top-level calls the analyzer put
+--- above it.
 function Examples.example_body(source: string): string
   return source:match("function Example%..*$") or source
 end
@@ -186,12 +176,10 @@ local function closes(line: string): boolean
   return line:match("^[})%]]") ~= nil or line:match("^end%f[^%w_]") ~= nil
 end
 
---- What the analyzer put above an example's function, cut into its
---- top-level pieces: a `require`, a helper (any other `local`) or a
---- call (`Test.policy{...}`), each with the comment lines above it. The
---- text is in the layout `cosmic fix` writes, so a piece begins at a
---- line in column one that does not close the one before. `code` is a
---- piece's first line that is not a comment.
+--- Splits `head` (the code above an example's function) into its top-level pieces: a `require`, a helper (any other
+--- `local`), or a call (`Test.policy{...}`), each with its leading comment lines. Because the text uses the layout
+--- `cosmic fix` writes, a piece begins at a column-one line that does not close the previous statement. `code` is a
+--- piece's first non-comment line.
 local function pieces_of(head: string): {HeadPiece}
   local out: mut {HeadPiece} = {}
   -- The piece being read: its lines so far and its first line of code.
@@ -222,13 +210,10 @@ local function pieces_of(head: string): {HeadPiece}
   return out
 end
 
---- An example's source as its page for `symbol` shows it. The analyzer
---- puts above the function the `require` lines it needs, the short
---- helpers it uses (`local function`, `local record`, ...) and, for a
---- file's first example, the file's top-level calls (`Test.policy{...}`).
---- Those calls are shown only on the page of a symbol they call; any
---- other page gets the function, the helpers and the `require` lines
---- its body and helpers name.
+--- Returns an example's source as the page for `symbol` shows it. Above the function, the analyzer places the
+--- `require` lines it needs, the short helpers it uses (`local function`, `local record`, ...), and, for a file's
+--- first example, the file's top-level calls (`Test.policy{...}`). Top-level calls appear only on the page of a
+--- symbol they call. Any other page gets the function, the helpers, and the `require` lines its body and helpers use.
 function Examples.shown_source(source: string, symbol: string): string
   local body = example_body(source)
   local head = source:sub(1, #source - #body)

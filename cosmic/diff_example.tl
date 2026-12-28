@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.diff`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.diff`]. `cosmic docs` shows each under the symbol it demonstrates, and `cosmic test`
+--- runs them like any other test. See the `examples` table in doc/design.md.
 
 local Diff = require("cosmic.diff")
 
@@ -46,8 +45,8 @@ function Example.parse()
   assert(failure ~= nil and failure.line == 3)
 end
 
---- A patch applied to text that has moved: the result says how far each hunk sat from its header, and rejects a
---- hunk it cannot place instead of changing the text.
+--- A patch applied to text that has moved. The result says how far each hunk sat from its header. Any hunk that
+--- cannot be placed is rejected instead of changing the text.
 function Example.apply()
   local old = "a\nb\nc\nd\ne\n"
   local hunks = Diff.lines(old, "a\nb\nC\nd\ne\n", { context = 1 })
@@ -70,7 +69,8 @@ function Example.reverse()
   assert(Diff.apply("b\n", hunks, { reverse = true }).text == "a\n")
 end
 
---- Two edits of one text, in different places, merge without a conflict; a place both edit differently is written out with markers.
+--- Two edits of one text in different places merge without a conflict. A place both edit differently is written with
+--- markers.
 function Example.merge()
   local clean = Diff.merge("a\nb\nc\n", "a\nB\nc\n", "a\nb\nC\n")
   print(clean.text, clean.conflicts)

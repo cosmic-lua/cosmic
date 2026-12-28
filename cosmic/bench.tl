@@ -11,15 +11,14 @@
 ---       for _ = 1, b.n do local _ = Json.decode(text)! end
 ---     end
 ---
---- `cosmic test` calls it once, with `b.n` 1, as a test: it fails when it raises, so a bench cannot rot while no one
---- times it. `cosmic test --bench` times it: it calls the body with a growing `b.n` until one call takes the target
---- time (`--target-ms`, 50). That call is the first of the `--rounds` (6) of its size it times, and it prints the
---- fastest and the median ns per operation, or one JSON object per bench with `--json` ([`Bench.record`]). A call's
---- clock starts after a full garbage collection, and again at each `b.reset()`, so the work before the loop is setup.
---- doc/testing.md ("benches") says more; doc/decisions/0002-one-companion-one-runner.md says why a bench is a function
---- of a test file.
----
---- [`timing`] and [`compare`] are the statistics of the timings, which a program that times its own work uses too.
+--- `cosmic test` runs each bench once with `b.n` set to 1 as a test. It fails if the bench raises, so a bench cannot
+--- rot while no one times it. `cosmic test --bench` times each bench by calling it with a growing `b.n` until one
+--- call reaches the target time (`--target-ms`, 50). That call is the first of `--rounds` (6) timed calls of that
+--- size. It prints the fastest and median ns per operation, or one JSON object per bench with `--json`
+--- ([`Bench.record`]). A call's clock starts after a full garbage collection, and restarts at each `b.reset()`, so
+--- work before the loop is setup. See doc/testing.md ("benches") for more.
+--- doc/decisions/0002-one-companion-one-runner.md explains why a bench is a function in a test file. [`timing`] and
+--- [`compare`] compute statistics on the timings, and a program that times its own work can use them too.
 local Json = require("cosmic.json")
 
 local record Bench
@@ -74,8 +73,8 @@ local record Bench
   end
 end
 
---- A timing of `samples` (ns per operation), kept in order, with their fastest and median. `bytes` is what one
---- operation reads, 0 or nil for none.
+--- Returns a timing of `samples` (ns per operation), kept in order, with their fastest and median. `bytes` is what
+--- one operation reads, 0 or nil for none.
 function Bench.timing(name: string, n: integer, samples: {number}, bytes?: integer): Bench.Timing
   assert(#samples > 0, "a timing needs a sample")
   local sorted: mut {number} = {}
@@ -89,8 +88,8 @@ function Bench.timing(name: string, n: integer, samples: {number}, bytes?: integ
   return { name = name, n = n, samples = samples, best = assert(sorted[1]), median = median, bytes = bytes or 0 }
 end
 
---- The 1-based ranks of a 95% sign interval for the median of `n` sorted values: the
---- largest `low` whose binomial(n, 1/2) tail below it holds at most 2.5%, and its mirror. Nil under six values.
+--- Returns the 1-based ranks of a 95% sign interval for the median of `n` sorted values: the largest `low` whose
+--- binomial(n, 1/2) tail below it holds at most 2.5%, and its mirror. Returns nil under six values.
 local function sign_ranks(n: integer): integer?, integer?
   local log_mass = -n * math.log(2)
   local cumulative, low = 0.0, 0
@@ -104,8 +103,8 @@ local function sign_ranks(n: integer): integer?, integer?
   return low, n + 1 - low
 end
 
---- Two sides' timings of one bench, taken in rounds that alternate: each round's samples are a pair. Raises under
---- six rounds, which give no band.
+--- Compares two sides' timings of one bench, taken in rounds that alternate: each round's samples are a pair. Raises
+--- under six rounds, which give no band.
 function Bench.compare(old: Bench.Timing, new: Bench.Timing): Bench.Comparison
   assert(#old.samples == #new.samples, "the two sides took different numbers of rounds")
   local ratios: mut {number} = {}
@@ -126,14 +125,14 @@ function Bench.compare(old: Bench.Timing, new: Bench.Timing): Bench.Comparison
     paired = paired.median, low = low, high = high, verdict = verdict }
 end
 
---- A time in ns, to three significant figures or as a whole number.
+--- Returns a time in ns, to three significant figures or as a whole number.
 function Bench.ns(value: number): string
   if value < 10 then return string.format("%.2f", value) end
   if value < 100 then return string.format("%.1f", value) end
   return string.format("%.0f", value)
 end
 
---- One timing's line of a table: its name, padded to `width` (32 by default), its fastest and median ns per
+--- Returns one timing's line of a table: its name, padded to `width` (32 by default), its fastest and median ns per
 --- operation, its batch size, and its rate where it reads bytes and its fastest took time.
 function Bench.line(t: Bench.Timing, width?: integer): string
   local text = string.format("%-" .. tostring(width or 32) .. "s %12s ns/op  (median %s, n=%d)", t.name,
@@ -144,8 +143,8 @@ function Bench.line(t: Bench.Timing, width?: integer): string
   return text
 end
 
---- One timing as a JSON object on one line: `name`, `unit` ("ns/op"), `best`, `median`, `n`, `rounds` and
---- `samples`, with `bytes` where it reads bytes, and `gb_per_s` where its fastest also took time: an operation
+--- Returns one timing as a JSON object on one line: `name`, `unit` ("ns/op"), `best`, `median`, `n`, `rounds` and
+--- `samples`. It includes `bytes` when it reads bytes, and `gb_per_s` when its fastest also took time. An operation
 --- faster than the clock's resolution has a best of 0, and JSON has no infinity.
 function Bench.record(t: Bench.Timing): string
   local samples: mut {Json.Value} = {}
@@ -161,13 +160,13 @@ function Bench.record(t: Bench.Timing): string
   return assert(Json.encode(out))
 end
 
---- The header of [`Bench.compared_line`]'s table, for `rounds` rounds.
+--- Returns the header of [`Bench.compared_line`]'s table, for `rounds` rounds.
 function Bench.compared_header(rounds: integer, width?: integer): string
   return string.format("%-" .. tostring(width or 32) .. "s %12s %12s  %7s  %7s  %-16s  %s",
     "bench (ns/op, best of " .. tostring(rounds) .. ")", "old", "new", "best", "paired", "95% band", "verdict")
 end
 
---- One comparison's line of a table: its name, padded to `width` (32 by default), each side's fastest ns per
+--- Returns one comparison's line of a table: its name, padded to `width` (32 by default), each side's fastest ns per
 --- operation, the ratio of the bests, the paired ratio, its 95% band and the verdict.
 function Bench.compared_line(c: Bench.Comparison, width?: integer): string
   return string.format("%-" .. tostring(width or 32) .. "s %12s %12s  %7.3f  %7.3f  %-16s  %s", c.name,
@@ -175,7 +174,7 @@ function Bench.compared_line(c: Bench.Comparison, width?: integer): string
     c.verdict)
 end
 
---- One comparison as a JSON object on one line: `name`, `unit`, `rounds`, `old` and `new` (each its `binary`,
+--- Returns one comparison as a JSON object on one line: `name`, `unit`, `rounds`, `old` and `new` (each its `binary`,
 --- `best`, `median`, `n` and `samples`), `ratio`, `paired`, `low`, `high` and `verdict`.
 function Bench.compared_record(c: Bench.Comparison, old_binary: string, new_binary: string): string
   local function side(t: Bench.Timing, binary: string): Json.Value

@@ -1,5 +1,5 @@
---- JSON Schema (draft 2020-12) checked against a [`Json.Value`]: [`JsonSchema.compile`] reads a schema once, and
---- the [`JsonSchema.Schema`] it returns says whether a value is one the schema allows, and where it is not.
+--- JSON Schema (draft 2020-12) validation for [`Json.Value`]. [`JsonSchema.compile`] compiles a schema once and
+--- returns a [`JsonSchema.Schema`] that checks whether the schema allows a value and reports where it does not.
 ---
 ---     local Json = require("cosmic.json")
 ---     local JsonSchema = require("cosmic.jsonschema")
@@ -12,45 +12,50 @@
 ---     local id = assert(JsonSchema.compile({ type = "string", pattern = "^t\\d+$" }))
 ---     assert(id:check("t7") and not id:check("x7"))
 ---
---- A schema holds only the keywords this module asserts, so a value it allows is one the schema allows:
---- `type`, `enum`, `const`; `properties`, `required`, `additionalProperties`, `patternProperties`,
---- `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`; `items`, `prefixItems`, `minItems`,
---- `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`, `maxLength`, `pattern`;
---- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`, `anyOf`, `oneOf`, `not`,
---- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), to one
---- of its `definitions`, the older name for them (`#/definitions/name`; the two are kept apart; a `~` or `/` in the
---- name is written as [`Json.pointer_token`] does), or to the
---- `$anchor` of the root or of one of those definitions (`#name`). A `$ref` to an anchor elsewhere is refused.
---- `true` and `false` are schemas too. Words for a reader are let through and assert nothing: `$schema`, `$id`
---- (at the root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
---- `format` (an annotation in 2020-12), `contentMediaType`, `contentEncoding`, and any keyword that starts with
---- `x-`. Any other keyword is refused.
+--- A schema may contain only the keywords this module enforces, so any accepted value satisfies the schema. Supported
+--- assertion keywords: `type`, `enum`, `const`; `properties`, `required`, `additionalProperties`,
+--- `patternProperties`, `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`; `items`,
+--- `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`,
+--- `maxLength`, `pattern`; `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`,
+--- `anyOf`, `oneOf`, `not`, `if`, `then`, `else`; and `$ref`.
 ---
---- `pattern` and the names of `patternProperties` are ECMAScript regular expressions, as JSON Schema says, matched
---- anywhere in the string unless anchored. Each is read into a [`cosmic.regex`] pattern that matches the same strings:
---- `.` stops at the four ECMAScript line ends, `\s` and `\S` are ECMAScript's white space (Unicode's, not ASCII's),
---- `\uHHHH` and `\u{H...}` are characters. A string is read a character (a code point) at a time, as with ECMAScript's
---- `u` flag, so `.` matches one emoji, and an escape of half a UTF-16 pair is refused. What reads otherwise in the two, or does not run without backtracking, is
---- refused when the schema compiles, never read another way: backreferences, lookaround, `\cX`, `\p{...}`, an escape
---- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
---- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry or an `$anchor` the schema lacks, an
---- `$anchor` that is not a name (a letter or `_`, then letters, digits, `-`, `.` and `_`), and a name anchored
---- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`: in data (a `default`), and in a schema under a
---- property named for a keyword, too.
+--- `$ref` may target the schema root (`#`), a `$defs` entry (`#/$defs/name`), a `definitions` entry
+--- (`#/definitions/name`, the older name for `$defs`), or an `$anchor` on the root or one of those definitions
+--- (`#name`). `$defs` and `definitions` are kept separate, and `~` or `/` in a name is escaped as in
+--- [`Json.pointer_token`]. A `$ref` to any other target or anchor is refused.
 ---
---- [`JsonSchema.of`] writes the schema of a record from its declaration, for arguments a program reads as that record.
+--- `true` and `false` are also schemas. Annotation keywords are accepted and assert nothing: `$schema`, `$id` (at the
+--- root only), `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`,
+--- `format` (an annotation in 2020-12), `contentMediaType`, `contentEncoding`, and any keyword starting with `x-`.
+--- Any other keyword is refused.
 ---
---- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above), and
---- its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that leads back
---- to itself without reading into the value, fails rather than recurse for good. So does a check past 200000 steps, the
---- most a schema whose `anyOf` or `$ref` branch on each other is given; two values compared, as `uniqueItems` compares them, are one,
---- and a number of many digits takes more each time it is compared or divided. Either fails the whole check: a schema
---- under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match. Only another branch
---- of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000 parts is refused.
+--- `pattern` and the keys of `patternProperties` are ECMAScript regular expressions, matched anywhere in the string
+--- unless anchored. Each compiles to an equivalent [`cosmic.regex`] pattern: `.` stops at the four ECMAScript line
+--- ends, `\s` and `\S` match ECMAScript Unicode white space (not ASCII), and `\uHHHH` and `\u{H...}` match code
+--- points. Strings are matched one code point at a time (as with ECMAScript's `u` flag), so `.` matches one emoji and
+--- an escape of half a UTF-16 pair is refused. Features that behave differently or need backtracking are refused at
+--- compile time instead of being read another way: backreferences, lookaround, `\cX`, `\p{...}`, escapes ECMAScript
+--- does not define (`\A`, `\z`), `(?` other than `(?:` and `(?<name>`, and `[:` in a class.
 ---
---- A value is checked as it is in Lua: a JSON `null` is a value only where it was decoded with `null_value =
---- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
---- value then sees it.
+--- Compile also refuses a `$ref` to a missing `$defs` entry, `definitions` entry, or `$anchor`. It refuses an
+--- `$anchor` that is not a valid name (a letter or `_`, followed by letters, digits, `-`, `.`, and `_`), and any name
+--- anchored twice anywhere in the schema by `$anchor` or `$dynamicAnchor`, including in data (a `default`) and in a
+--- schema under a property named for a keyword.
+---
+--- [`JsonSchema.of`] writes the schema of a record from its declaration, for arguments a program reads as that
+--- record.
+---
+--- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
+--- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
+--- leads back to itself without reading into the value, fails instead of recursing forever. A check also fails past
+--- 200000 steps, which bounds schemas whose `anyOf` or `$ref` branch on each other. Comparing two values (as in
+--- `uniqueItems`) counts as one step, and numbers with many digits take extra steps each time they are compared or
+--- divided. Either limit fails the whole check: a subschema under `not`, `if`, `oneOf`, or `contains` that hits a
+--- limit is not treated as a non-match. Only a matching branch of an `anyOf` recovers from another branch nesting too
+--- deep. A schema with more than 10000 parts is refused.
+---
+--- Values are checked as they exist in Lua. A JSON `null` is present only when decoded with `null_value = Json.null`.
+--- Without that option, a `null` member is absent and is checked as absent, matching what the code sees.
 --- @public
 --- @computes
 
@@ -63,8 +68,8 @@ local String = require("cosmic.string")
 local record JsonSchema
   --- A compiled schema: [`JsonSchema.compile`]'s result.
   interface Schema
-    --- True where `value` is one the schema allows; nil and the first place it is not, the JSON Pointer of the
-    --- value in the failure's `path`.
+    --- Returns true if the schema allows `value`. Otherwise returns nil and a failure for the first violation, with
+    --- the value's JSON Pointer in `path`.
     check: function(Schema, value: Json.Value): (true) | (nil, Failure)
   end
 end
@@ -72,15 +77,14 @@ end
 --- How deep a value, or a chain of `$ref`, is followed.
 local MAX_DEPTH <const> = 64
 
---- The most steps one check takes (a schema visited at a place, or two values compared for equality, and more for a
---- number of many digits), so a schema whose `anyOf` or `$ref` branch on each other ends rather than run for an
---- exponential time.
+--- Maximum steps in one check (visiting a schema, comparing two values, or extra steps for numbers with many digits).
+--- Bounds schemas whose `anyOf` or `$ref` branch on each other so checks do not take exponential time.
 local MAX_STEPS <const> = 200000
 
 --- The most schemas one compile reads.
 local MAX_NODES <const> = 10000
 
---- The keywords read for a reader, which assert nothing.
+--- Annotation keywords for readers; they assert nothing.
 local ANNOTATIONS <const>: {string: boolean} = {
   ["$schema"] = true, ["$comment"] = true, ["$defs"] = true,
   definitions = true, title = true, description = true, default = true, examples = true, deprecated = true,
@@ -100,7 +104,7 @@ end
 
 --- One schema, compiled: a `true` or `false`, or the keywords of an object.
 local record Node
-  --- For `true` and `false`: what every value is.
+  --- For `true` and `false` schemas: whether every value matches.
   mut always?: boolean
   mut types?: {string: boolean}
   mut type_text?: string
@@ -141,14 +145,14 @@ local record Node
   mut if_node?: Node
   mut then_node?: Node
   mut else_node?: Node
-  --- Whether a keyword that [`S.combined`] reads is there.
+  --- Whether any keyword read by [`S.combined`] is present.
   mut combines: boolean
   --- The JSON Pointer of the definition a `$ref` names (`/$defs/<name>` or `/definitions/<name>`, "" for the
   --- root), resolved as the check reads it.
   mut ref?: string
 end
 
---- What a node without a keyword is read as holding, one of each for every check.
+--- Shared empty defaults used when a node lacks a keyword.
 local NO_NAMES <const>: {string} = {}
 local NO_NEEDS <const>: {string: {string}} = {}
 local NO_PROPERTIES <const>: {string: Node} = {}
@@ -158,36 +162,34 @@ local NO_NODES <const>: {Node} = {}
 --- What a compile is building: the definitions a `$ref` may name, each by its JSON Pointer.
 local record Build
   defs: {string: Json.Value}
-  --- The JSON Pointer each `$anchor` of the root or of a definition names ("" for the root).
+  --- Maps each `$anchor` on the root or a definition to its JSON Pointer ("" for the root).
   anchors: {string: string}
   compiled: mut {string: Node}
   mut root?: Node
   --- The schemas read so far.
   mut nodes: integer
-  --- The steps that lead from the value being checked to the ones inside it now read: a member's name, or an item's
-  --- index from 1. A check at depth `at` of them reads the first `at`; those past it are an earlier check's.
+  --- The path of steps from the root value to the current nested value: a member name or a 1-based item index. A
+  --- check at depth `at` reads the first `at` entries. Entries past `at` are left over from an earlier check.
   mut place: mut {integer: string | integer}
-  --- The JSON Pointer of the first `i` steps of `place`, by `i`, for each `i` to `spelled`: spelled once for a place,
-  --- since each failing branch of an `anyOf` names it, and a name may be long.
+  --- Cached JSON Pointers for the first `i` steps of `place`, valid up to `spelled`. Each pointer is formatted once
+  --- per place because failing branches of `anyOf` reuse it and names may be long.
   mut pointers: mut {integer: string}
   mut spelled: integer
-  --- The steps the check now running has taken.
+  --- The steps taken by the current check.
   mut steps: integer
-  --- The failure of the check now running where it went past [`MAX_DEPTH`].
+  --- The failure recorded when the current check exceeds [`MAX_DEPTH`].
   mut too_deep?: Failure
 end
 
---- Whether the RFC 8259 number `text` names a whole number: its digits,
---- with trailing zeros dropped, end at or left of where its exponent
---- puts the point.
+--- Returns whether the RFC 8259 number `text` is a whole number. After dropping trailing zeros, its digits must end
+--- at or left of the decimal point after applying the exponent.
 local function names_an_integer(text: string): boolean
   local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
   if whole == nil or fraction == nil or exponent == nil then return false end
   local digits = (whole .. fraction):gsub("^0+", "")
   local trimmed = digits:match("^.*[^0]") or ""
   if trimmed == "" then return true end
-  -- An exponent past 2^53 is far past any count of digits, and held
-  -- there so the sum below cannot wrap.
+  -- An exponent past 2^53 exceeds any digit count. Clamping it prevents the sum below from wrapping.
   local shift = math.tointeger(tonumber(if exponent ~= "" then exponent else "0" end))
   if shift == nil or shift > 2 ^ 53 or shift < -(2 ^ 53) then
     shift = if exponent:sub(1, 1) == "-" then -(1 << 53) else 1 << 53 end
@@ -195,15 +197,16 @@ local function names_an_integer(text: string): boolean
   return shift - #fraction + (#digits - #trimmed) >= 0
 end
 
---- `v` when it is a number, a [`Json.Number`] or not; else nil.
+--- Returns `v` if it is a Lua number or a [`Json.Number`], or nil otherwise.
 local function numeric(v: Json.Value): (number | Json.Number)?
   if v is number then return v end
   return Json.as_number(v)
 end
 
---- The kind of JSON value `v` is: "null", "boolean", "number" (or "integer" for a whole one), "string", "array" or
---- "object"; and `v` as an array or as an object where it is one. A [`Json.Number`] is an integer when its text names
---- one, whatever its point or exponent: `1.0` and `1e400` are integers, `1.5` is not.
+--- Returns the JSON type of `v` ("null", "boolean", "number", "integer" for whole numbers, "string", "array", or
+--- "object"), plus `v` as an array or object when applicable. A [`Json.Number`] is an integer when its text
+--- represents a whole number regardless of decimal point or exponent: `1.0` and `1e400` are integers, and `1.5` is
+--- not.
 local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   if v is string then return "string", nil, nil end
   if v is boolean then return "boolean", nil, nil end
@@ -225,15 +228,15 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   return "object", nil, nil
 end
 
---- The steps that reading or comparing `v` alone counts past the one any value does: one for each 64 digits of a long
---- number, all of which are read.
+--- Returns the extra step cost of reading or comparing `v` beyond the base step: one step per 64 digits of a long
+--- number, since all digits are read.
 local function digits_cost(v: Json.Value): integer
   local big = Json.as_number(v)
   if big == nil then return 0 end
   return #tostring(big) // 64
 end
 
---- The kind of JSON value `v` is, as [`read`] says it.
+--- Returns the JSON type of `v`, as [`read`] classifies it.
 local function kind_of(v: Json.Value): string
   local kind = read(v)
   return kind
@@ -245,7 +248,7 @@ local function fail(path: string, message: string): Failure
   return Failure.new(message, path)
 end
 
---- The failure of the check of `build` now running, for the value its first `at` steps lead to.
+--- Returns a failure for the value reached by the first `at` steps of `build`.
 local function refuse(build: Build, at: integer, message: string): Failure
   for i = build.spelled + 1, at do
     local step = assert(build.place[i])
@@ -256,25 +259,25 @@ local function refuse(build: Build, at: integer, message: string): Failure
   return fail(build.pointers[at] or "", message)
 end
 
---- Makes `step` the one after the first `at` of `build.place`, and forgets the pointers spelled past those.
+--- Sets the next step after `at` in `build.place` to `step` and invalidates cached pointers past `at`.
 local function enter(build: Build, at: integer, step: string | integer)
   build.place[at + 1] = step
   if build.spelled > at then build.spelled = at end
 end
 
---- The functions that call each other, on a record, as the checker asks of recursion.
+--- Holds mutually recursive functions on a record, as required by the Teal checker.
 local record S
 end
 
---- Whether `a` is below `b`, counted as steps where one has many digits. Two Lua numbers are compared as Lua does, which
---- is exact.
+--- Returns whether `a` is less than `b`, adding step cost when either has many digits. Two Lua numbers use Lua's
+--- exact comparison.
 local function below(build: Build, a: number | Json.Number, b: number | Json.Number): boolean
   if a is number and b is number then return a < b end
   build.steps = build.steps + digits_cost(a) + digits_cost(b)
   return Json.compare_numbers(a, b) == -1
 end
 
---- Whether `a` and `b` are the same JSON value: numbers by value, arrays by order, objects by their members.
+--- Returns whether `a` and `b` are equal JSON values: numbers by value, arrays by order, and objects by members.
 function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): boolean
   build.steps = build.steps + 1 + digits_cost(a) + digits_cost(b)
   if depth > MAX_DEPTH then return false end
@@ -307,7 +310,7 @@ function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): bo
   return rawequal(a, b) or a == b
 end
 
---- `value` as a whole number of at least 0, for the keyword `name`, or nil and why.
+--- Returns `value` as a whole number of at least 0 for the keyword `name`, or nil and a failure.
 local function count_of(value: Json.Value, name: string, at: string): (integer) | (nil, Failure)
   if value is number then
     local n = math.tointeger(value)
@@ -316,7 +319,7 @@ local function count_of(value: Json.Value, name: string, at: string): (integer) 
   return nil, fail(at, name .. " must be a whole number of at least 0")
 end
 
---- The schemas of a list, for the keyword `name`.
+--- Compiles an array of schemas for keyword `name`, or returns nil and a failure.
 function S.list(build: Build, value: Json.Value, name: string, at: string, depth: integer): ({Node}) | (nil, Failure)
   local listed = Json.array_of(value)
   if listed == nil then return nil, fail(at, name .. " must be an array of schemas") end
@@ -330,23 +333,24 @@ function S.list(build: Build, value: Json.Value, name: string, at: string, depth
   return out
 end
 
---- ECMAScript's white space, as `\s` matches it, the members of a class.
+--- ECMAScript whitespace characters matched by `\s`, formatted as character class members.
 local SPACE <const> = "\\t\\n\\v\\f\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}"
 
 --- The escapes that mean the same in both: a character class or an anchor (`\b` only outside a class).
 local SAME <const>: {string: boolean} = { d = true, D = true, w = true, W = true, n = true, t = true, r = true,
   f = true, v = true }
 
---- The ECMAScript regular expression `source` as a [`cosmic.regex`] pattern that matches the same strings, or nil and
---- why it cannot be.
+--- Translates the ECMAScript regular expression `source` to an equivalent [`cosmic.regex`] pattern, or returns nil
+--- and a reason.
 local function ecmascript(source: string): string?, string
   local out: mut {string} = {}
   local i, n = 1, #source
   local in_class = false
-  -- That the last member of the class is a set (`\d`, `\w`, `\s` and the rest): a `-` after it is a member in
-  -- ECMAScript, but would make a range of the set's last character in cosmic.regex.
+  -- True when the previous class member is a shorthand set (`\d`, `\w`, `\s`, etc.). A `-` after it is a literal in
+  -- ECMAScript, but starts a range from the set's last character in cosmic.regex.
   local after_set = false
-  -- Where the open class's first member is, past its `[` and any `^`: a `-` there is a member, not a range.
+  -- Index of the first member in the open character class, past `[` and any `^`. A `-` there is a literal, not a
+  -- range.
   local class_first = 0
   while i <= n do
     local c = source:sub(i, i)
@@ -358,7 +362,8 @@ local function ecmascript(source: string): string?, string
       local step = 2
       if in_class and e:match("^[dDwWs]$") ~= nil then
         after_set = true
-        -- A - escaped by an odd run of backslashes is a member; an even run is backslashes, and the - a range.
+        -- A `-` after an odd run of backslashes is a literal. After an even run, the backslashes pair up and `-`
+        -- starts a range.
         local slashes = 0
         while i - 2 - slashes >= 1 and source:sub(i - 2 - slashes, i - 2 - slashes) == "\\" do
           slashes = slashes + 1
@@ -463,7 +468,7 @@ local function ecmascript(source: string): string?, string
   return table.concat(out), ""
 end
 
---- `source`, an ECMAScript regular expression, compiled; or nil and the failure at `at`.
+--- Compiles the ECMAScript regular expression `source`, or returns nil and a failure at `at`.
 local function regex_of(source: string, at: string, key: string): (Regex.Pattern) | (nil, Failure)
   local translated, why = ecmascript(source)
   if translated == nil then
@@ -476,7 +481,7 @@ local function regex_of(source: string, at: string, key: string): (Regex.Pattern
   return pattern
 end
 
---- The keyword `key` of `o`, read into `node`; nil, or a failure.
+--- Reads keyword `key` of `o` into `node`, returning nil or a failure.
 function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: string, value: Json.Value, at: string,
                    depth: integer): Failure?
   local here = at .. "/" .. token(key)
@@ -491,7 +496,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
     end
     return nil
   elseif key == "$id" then
-    -- A nested $id moves the base a $ref is read against, which this checker does not follow.
+    -- A nested $id changes the base that $ref resolves against, which this checker does not support.
     if at ~= "" then
       return fail(here, "$id is allowed only at the schema's root, not in one of its parts")
     end
@@ -641,7 +646,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   elseif key == "patternProperties" then
     local members = Json.object_of(value)
     if members == nil then return fail(here, "patternProperties must be an object of schemas") end
-    -- In the order of their sources, so the failure a value gets does not change from run to run.
+    -- Sort by pattern source so failures do not change from run to run.
     local sources: mut {string} = {}
     for source in pairs(members) do
       sources[#sources + 1] = source
@@ -695,7 +700,7 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   return nil
 end
 
---- `value` compiled as the schema at `at`, or nil and why.
+--- Compiles `value` as the schema at `at`, or returns nil and a failure.
 function S.compile(build: Build, value: Json.Value, at: string, depth: integer): (Node) | (nil, Failure)
   if depth > MAX_DEPTH then return nil, fail(at, "the schema is nested past 64 levels") end
   build.nodes = build.nodes + 1
@@ -723,7 +728,7 @@ function S.compile(build: Build, value: Json.Value, at: string, depth: integer):
   return node
 end
 
---- The node a `$ref` names, compiled once.
+--- Returns the compiled node for `$ref` target `name`, compiling it once.
 local function resolved(build: Build, name: string): Node
   if name == "" then return assert(build.root) end
   local done = build.compiled[name]
@@ -735,17 +740,20 @@ local function resolved(build: Build, name: string): Node
   return node
 end
 
---- Whether the whole number `text` spells, with an exponent or a point or neither, is a multiple of `m`, above 0.
+--- Returns whether the whole number in `text` (with an exponent, a point, or neither) is a multiple of `m`, where `m`
+--- is above 0.
 local function whole_multiple(text: string, m: integer): boolean
   local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
   local digits = assert(whole) .. assert(fraction)
-  -- The number is `digits` times ten to `zeros`; one below 0 drops digits, which are zeros as the number is whole.
-  -- An exponent past 2^53 is far past any count of digits, and held there so that the difference fits.
+  -- The number is `digits` times ten to the power of `zeros`. If `zeros` is below 0, `digits` loses that many
+  -- trailing zeros because the number is whole. An exponent past 2^53 exceeds any digit count and is clamped there so
+  -- the difference fits.
   local zeros = math.max(math.min(tonumber(exponent) or 0, 1 << 53), -(1 << 53)) - #assert(fraction)
   if zeros < 0 then
     digits = digits:sub(1, math.tointeger(math.max(#digits + zeros, 0)))
   end
-  -- Ten to `zeros` cancels that many twos and fives of `m`; what is left must divide the digits.
+  -- Ten to the power of `zeros` cancels that many factors of two and five from `m`. Whatever remains must divide the
+  -- digits.
   for _, prime in ipairs({ 2, 5 }) do
     local left = zeros
     while left > 0 and m % prime == 0 do
@@ -753,7 +761,7 @@ local function whole_multiple(text: string, m: integer): boolean
       left = left - 1
     end
   end
-  -- Long division, with every sum held below `m`. As `m` may be near 2^63, no sum is made that passes it.
+  -- Long division keeping every intermediate sum below `m`. Since `m` can be near 2^63, `plus` avoids overflowing it.
   local rest = 0
   local function plus(a: integer, b: integer): integer
     return if a < m - b then a + b else a - (m - b) end
@@ -766,9 +774,9 @@ local function whole_multiple(text: string, m: integer): boolean
   return rest == 0
 end
 
---- Whether `v` is a multiple of `m`: exact for integers and a [`Json.Number`] by a whole `m`, and for the rest within
---- the rounding of the quotient, so 0.3 is a multiple of 0.1 while 1e-10 is not one of 1; a quotient past 2^53 has no exact whole part
---- to test, and is not one.
+--- Returns whether `v` is a multiple of `m`. The check is exact for integers and for a [`Json.Number`] with a whole
+--- `m`. Otherwise it checks within quotient rounding tolerance, so 0.3 is a multiple of 0.1 while 1e-10 is not a
+--- multiple of 1. A quotient of 2^53 or more has no exact whole part to test and returns false.
 local function multiple(build: Build, v: number | Json.Number, m: number): boolean
   local mi = math.tointeger(m)
   local n: number
@@ -779,7 +787,8 @@ local function multiple(build: Build, v: number | Json.Number, m: number): boole
   else
     local text = tostring(v)
     if mi ~= nil then
-      -- Every digit is read, which a long number would do for one step in each of many branches.
+      -- Charge steps for reading every digit, preventing a long number from being re-scanned cheaply across many
+      -- branches.
       build.steps = build.steps + #text // 16
       return names_an_integer(text) and whole_multiple(text, mi)
     end
@@ -791,22 +800,22 @@ local function multiple(build: Build, v: number | Json.Number, m: number): boole
   return math.abs(q - whole) <= math.max(math.abs(q), 1) * 1e-12 and (whole ~= 0 or n == 0)
 end
 
---- The failure of a check past [`MAX_STEPS`].
+--- Returns the failure for a check that exceeds [`MAX_STEPS`].
 local function too_long(build: Build, at: integer): Failure
   return refuse(build, at, "the check took more than " .. String.counted(MAX_STEPS, "step") ..
       ": the schema and the value are too large together, as where anyOf, oneOf or $ref branch on each other")
 end
 
---- The failure of a check that ran out of levels or steps, or nil. One that did has judged nothing, and is not to be
---- read as a value that does not match: `not` would then allow what it refuses. So each keyword that reads the
---- failure of a schema asks here before it uses it.
+--- Returns the failure if the check exceeded its depth or step limit, or nil. A cut-short check has not judged the
+--- value and must not be treated as a mismatch, or `not` would accept what it should refuse. Every keyword that
+--- inspects a subschema's failure checks here first.
 local function cut_short(build: Build, at: integer): Failure?
   if build.too_deep ~= nil then return build.too_deep end
   if build.steps > MAX_STEPS then return too_long(build, at) end
   return nil
 end
 
---- Whether `v` is nested no more than [`MAX_DEPTH`] levels.
+--- Returns whether `v` is nested at most [`MAX_DEPTH`] levels deep.
 local function shallow(v: Json.Value, depth: integer): boolean
   local _, items, members = read(v)
   if depth == MAX_DEPTH then
@@ -829,27 +838,27 @@ local function shallow(v: Json.Value, depth: integer): boolean
   return true
 end
 
---- The most bytes of a value a message holds.
+--- Maximum bytes of a value shown in a message.
 local MOST_SHOWN <const> = 40
 
---- The most members of an object a message looks at: they are put in order to be shown.
+--- Maximum object members inspected for a message, since they are sorted before display.
 local MOST_MEMBERS <const> = 16
 
---- `text` cut at the end of a character to `most` bytes, or up to three fewer.
+--- Truncates `text` to at most `most` bytes at a character boundary, up to three bytes shorter.
 local function cut(text: string, most: integer): string
   local last = most
   while last > most - 3 and ((text:byte(last + 1) or 0) & 0xC0) == 0x80 do last = last - 1 end
   return text:sub(1, last)
 end
 
---- As much of the string or key `s` as a message can show: more than [`MOST_SHOWN`] bytes of a longer one, wherever the
---- cut falls.
+--- Returns as much of string or key `s` as a message can show: more than [`MOST_SHOWN`] bytes when `s` is longer,
+--- wherever the cut falls.
 local function start_of(s: string): string
   return cut(s, MOST_SHOWN + 3)
 end
 
---- The JSON of `v`, one longer than [`MOST_SHOWN`] bytes left off past them, and a container that is not empty as `[...]` or
---- `{...}`: its members are not read, since they may be many. Nil for a string that is not UTF-8.
+--- Returns `v` formatted as JSON, truncated past [`MOST_SHOWN`] bytes. Non-empty containers format as `[...]` or
+--- `{...}` without reading their members, since there may be many. Returns nil for a non-UTF-8 string.
 local function spell(v: Json.Value): string?
   if v is string then
     local text, _ = Json.encode(start_of(v))
@@ -866,8 +875,8 @@ local function spell(v: Json.Value): string?
   return if members ~= nil and next(members) == nil then "{}" else "{...}" end
 end
 
---- `v` as the schema prints it in a message: its JSON, cut where it is long, with the containers inside it left out and an
---- object of many members as `{...}`.
+--- Formats `v` for a message as truncated JSON, omitting nested containers and showing an object with many members as
+--- `{...}`.
 local function shown(v: Json.Value): string
   local _, items, members = read(v)
   local text = ""
@@ -907,7 +916,8 @@ local function shown(v: Json.Value): string
   return text
 end
 
---- Checks `v`, at the first `at` steps of `build.place`, against `node`; `depth` counts the levels and the `$ref` followed.
+--- Checks `v` (at the first `at` steps of `build.place`) against `node`. `depth` counts nesting levels and followed
+--- `$ref` links.
 function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: integer): Failure?
   if depth > MAX_DEPTH then
     local why = refuse(build, at, "the value is nested past 64 levels, or a $ref leads back to itself")
@@ -1052,7 +1062,8 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, at: integer
     count = count + 1
     if props[name] == nil then named = false end
   end
-  -- Each check of an object reads all its names, and may sort them, which many checks of a wide one would do for a step each.
+  -- Checking an object reads and may sort all its keys; charge steps by key count so repeated checks of a wide object
+  -- cannot run cheaply.
   build.steps = build.steps + count // 8
   if build.steps > MAX_STEPS then return too_long(build, at) end
   local least_props, most_props = node.min_properties, node.max_properties
@@ -1077,8 +1088,8 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, at: integer
     end
   end
   local keys, patterns, additional = node.property_names, node.pattern_properties, node.additional
-  -- The members are checked in the order of their names, so the failure a value gets does not change from run to run. Where
-  -- only the members `properties` names are checked, the schema has that order, unless it names far more than there are.
+  -- Check members in key order so failures do not change from run to run. When only keys in `properties` are checked,
+  -- reuse the schema's pre-sorted order unless it lists far more keys than the object has.
   local order = node.property_order or NO_NAMES
   if keys == nil and patterns == nil and (named or additional == nil) and #order <= 4 * count then
     for _, name in ipairs(order) do
@@ -1143,7 +1154,7 @@ function S.combined(build: Build, node: Node, v: Json.Value, at: integer, depth:
         break
       end
       if build.steps > MAX_STEPS then return too_long(build, at) end
-      -- A branch that matches decides, whatever another ran out of.
+      -- A matching branch decides the result, regardless of what another branch ran out of.
       too_deep = too_deep or build.too_deep
       build.too_deep = nil
       first = first or why
@@ -1189,7 +1200,7 @@ function S.combined(build: Build, node: Node, v: Json.Value, at: integer, depth:
   return nil
 end
 
---- A schema compiled, over its build.
+--- A compiled schema backed by its build.
 local class Compiled is JsonSchema.Schema
   build: Build
 
@@ -1208,10 +1219,10 @@ local class Compiled is JsonSchema.Schema
   end
 end
 
---- Adds to `found` the place of each `$anchor` and `$dynamicAnchor` key in `value`, at `pointer`, by name; a
---- failure where a name is anchored twice, or the schema is nested past what is read. Every key is read, a
---- property's name or data (a `default`, an `enum`) too: which of those are schemas depends on where they are,
---- and taking one for data that is a schema would let a second anchor of a name go unseen.
+--- Records the JSON Pointer of each `$anchor` and `$dynamicAnchor` in `value` (at `pointer`) in `found` by name.
+--- Returns a failure if a name is anchored twice or the schema is nested too deep. Every key is visited, including
+--- property names and data like `default` or `enum`: whether a subobject is a schema depends on context, and skipping
+--- one could miss a duplicate anchor.
 local function anchors_in(value: Json.Value, pointer: string, found: mut {string: string}, depth: integer): Failure?
   if depth > MAX_DEPTH * 4 then return fail(pointer, "the schema is nested past the limit") end
   if kind_of(value) == "array" then
@@ -1244,11 +1255,11 @@ local function anchors_in(value: Json.Value, pointer: string, found: mut {string
   return nil
 end
 
---- `schema`, a JSON Schema as [`Json.decode`] reads one, compiled, or nil and why: the failure's `path` is the
---- JSON Pointer of the part of the schema refused, and its message says why (a keyword it does not assert, a
---- `$ref` it does not follow, a value a keyword cannot take). Each definition of `$defs` and of `definitions` is
---- compiled too, so one a `$ref` does not reach is still checked; the two are apart, so `#/$defs/x` and
---- `#/definitions/x` are two schemas.
+--- Compiles `schema` (a JSON Schema as returned by [`Json.decode`]), or returns nil and a failure. The failure's
+--- `path` is the JSON Pointer to the rejected part of the schema, and its message explains why (an unsupported
+--- keyword, an unfollowed `$ref`, or an invalid keyword value). Every entry in `$defs` and `definitions` is compiled
+--- even if no `$ref` reaches it. The two namespaces are separate, so `#/$defs/x` and `#/definitions/x` are distinct
+--- schemas.
 function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Failure)
   local defs: mut {string: Json.Value} = {}
   local anchors: mut {string: string} = {}
@@ -1267,7 +1278,8 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
       end
     end
   end
-  -- No name is anchored twice anywhere, so the one a $ref follows, the root's or a definition's, is the only one.
+  -- Reject duplicate anchors anywhere in the schema so any anchor a $ref follows (at the root or in a definition) is
+  -- unique.
   local found: mut {string: string} = {}
   local doubled = anchors_in(schema, "", found, 0)
   if doubled ~= nil then return nil, doubled end
@@ -1294,7 +1306,7 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   return compiled
 end
 
---- The schema of `node`.
+--- Returns the JSON Schema table for `node`.
 local function schema_of(node: Shape.Node): mut {string: Json.Value}
   local out: mut {string: Json.Value} = {}
   local kind = node.kind
@@ -1338,7 +1350,8 @@ local function schema_of(node: Shape.Node): mut {string: Json.Value}
   return out
 end
 
---- The types each keyword of [`JsonSchema.of`]'s limits asserts something of. One of another type would pass every value.
+--- The JSON types that each [`JsonSchema.of`] limit keyword applies to. A keyword on another type would pass every
+--- value.
 local LIMITS <const>: {string: {string: boolean}} = {
   minLength = { string = true }, maxLength = { string = true }, pattern = { string = true },
   minimum = { integer = true, number = true }, maximum = { integer = true, number = true },
@@ -1350,14 +1363,14 @@ local LIMITS <const>: {string: {string: boolean}} = {
   dependentRequired = { object = true },
 }
 
---- The keywords the record alone decides, where its schema leaves them out too.
+--- Keywords controlled solely by the record definition, even when omitted from its schema.
 local DECIDED <const>: {string: boolean} = {
   type = true, properties = true, patternProperties = true, additionalProperties = true, required = true, items = true,
   prefixItems = true,
 }
 
---- `schema` with the keywords of `limits` added, or nil and why one cannot be. `named` where the keys are the names of
---- fields, and `at` the path to `schema`.
+--- Returns a copy of `schema` with the keywords from `limits` added, or nil and an error message. `named` is true
+--- when keys are field names, and `at` is the path to `schema`.
 local function limited(schema: {string: Json.Value}, limits: {string: Json.Value}, named: boolean, at: string):
     {string: Json.Value}?, string
   local out: mut {string: Json.Value} = {}
@@ -1370,7 +1383,7 @@ local function limited(schema: {string: Json.Value}, limits: {string: Json.Value
   for key in pairs(limits) do
     keys[#keys + 1] = key
   end
-  -- In byte order, so that of two faults the same one is told each time.
+  -- Sort in byte order so the same error is reported when multiple faults exist.
   table.sort(keys)
   for _, key in ipairs(keys) do
     local limit = limits[key]!
@@ -1396,16 +1409,16 @@ local function limited(schema: {string: Json.Value}, limits: {string: Json.Value
   return out, ""
 end
 
---- The JSON Schema of a record, from its declaration: each field's type, the field's doc comment as its `description`
---- ([`Shape.Node`]'s `about` says which have one), the fields that may not be missing in `required`, and no other key
---- taken. It is not the record's own check ([`Shape.Typed`]'s `into`): the schema refuses a key the record does not name and,
---- but for a field of `any`, a [`Json.null`]; the check refuses a [`Json.null`] inside a list or a map of `any`. So check a
---- value by both, the schema first.
+--- Returns the JSON Schema for a record from its declaration: each field's type, each field's doc comment as
+--- `description` (see [`Shape.Node`]'s `about`), non-optional fields in `required`, and no additional keys allowed.
+--- This does not replace [`Shape.Typed`]'s `into` check: the schema rejects unknown keys and [`Json.null`] (except
+--- for `any` fields), while `into` rejects [`Json.null`] inside a list or map of `any`. Validate a value with both,
+--- running the schema first.
 ---
---- `limits` adds the keywords a type cannot say, by field; inside a field's `items`, `properties` and
---- `additionalProperties` too. Nil and a failure for a name that is no field, a keyword the record decides (`type`), and one
---- that asserts something of another type than the field's (`minLength` of an integer). It does not read what a keyword is
---- given: [`JsonSchema.compile`] does.
+--- `limits` adds keywords that a type cannot express, keyed by field name, and also inside a field's `items`,
+--- `properties`, and `additionalProperties`. Returns nil and a failure for an unknown field name, a keyword
+--- controlled by the record (such as `type`), or a keyword for a different type than the field's (such as `minLength`
+--- on an integer). Keyword values are not validated here; [`JsonSchema.compile`] checks them.
 ---
 ---     local record Search
 ---       --- words to look for

@@ -38,6 +38,12 @@ local record run_stamp
   --- made by another compiler are compiled again.
   own_tool: function(): string
 
+  --- [`run_stamp.own_tool`] as the build that wrote this binary left it, not checked against the binary's rows
+  --- ([`internal.build.code_identity`]'s `coded_as_written`): that check digests every module, a third of a run that finds its
+  --- last good one. Only for the key of such a find: the runs kept are of tools whose stamp was checked, so a binary whose
+  --- rows were changed since may find a run of the tool it was made from, and not its own. No compile is keyed by it.
+  tool_as_written: function(): string
+
   --- The key of a run of the module `target` in a tree (cosmic's own where `own`), compiled with `tool`
   --- (the tool string [`importer.compile_for`] is given), over the working database `db` as the stage left it, its
   --- transaction open. Returns nil where `db` or the links cannot say.
@@ -84,6 +90,10 @@ run_stamp.whole = ""
 
 function run_stamp.own_tool(): string
   return require("internal.build.code_identity").coded()
+end
+
+function run_stamp.tool_as_written(): string
+  return require("internal.build.code_identity").coded_as_written()
 end
 
 --- The key of a build of `target` by `tool`, over the digest and the links of its rows and the `identities` of the tool

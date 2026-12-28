@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.hash`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.hash`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test. See doc/design.md's `examples` table.
 
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
@@ -37,8 +36,8 @@ function Example.digest()
   assert(Hash.digest("sha256", "cosmic") == Hash.sha256("cosmic"))
 end
 
---- SipHash: a short keyed tag, SipHash-2-4's 8 bytes by default, and the
---- 16-byte SipHash128-1-3 zig's build cache names its outputs by.
+--- SipHash produces a short keyed tag: 8 bytes (SipHash-2-4) by default, or the 16-byte SipHash128-1-3 that zig's
+--- build cache uses to name its outputs.
 function Example.siphash()
   local key = "0123456789abcdef"
   local tag = Hash.siphash(key, "cosmic")

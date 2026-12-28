@@ -1,8 +1,9 @@
 --- Every call of a module that the build completes from a record's declaration, resolved together:
 --- [`Shape.record_of`] by [`internal.build.syntax_shape_specs`], and [`Schema.message_of`] and [`Schema.enum_of`] by
---- [`internal.build.syntax_protobuf_specs`]. A compile and the language server ask here, so that a resolver added is one both
+--- [`internal.build.syntax_protobuf_specs`], and [`Load.file_of`], which names any type, by [`internal.build.syntax_load_types`]. A compile and the language server ask here, so that a resolver added is one both
 --- run.
 local Driver = require("internal.build.driver")
+local LoadTypes = require("internal.build.syntax_load_types")
 local ProtobufSpecs = require("internal.build.syntax_protobuf_specs")
 local RecordCalls = require("internal.build.syntax_record_calls")
 local ShapeSpecs = require("internal.build.syntax_shape_specs")
@@ -19,7 +20,7 @@ local record RecordSplices
 end
 
 function RecordSplices.mentions(source: string): boolean
-  return source:find("record_of", 1, true) ~= nil or ProtobufSpecs.mentions(source)
+  return source:find("record_of", 1, true) ~= nil or ProtobufSpecs.mentions(source) or LoadTypes.mentions(source)
 end
 
 function RecordSplices.splices(build: Driver.Build, module: string, file: string, source: string,
@@ -28,13 +29,13 @@ function RecordSplices.splices(build: Driver.Build, module: string, file: string
   if shapes.refusal ~= nil then return shapes end
   local messages = ProtobufSpecs.splices(build, module, file, source, recovered)
   if messages.refusal ~= nil then return messages end
-  if #messages.splices == 0 then return shapes end
+  local loads = LoadTypes.splices(build, module, source, recovered)
+  if loads.refusal ~= nil then return loads end
   local all: mut {RecordCalls.Splice} = {}
-  for _, splice in ipairs(shapes.splices) do
-    all[#all + 1] = splice
-  end
-  for _, splice in ipairs(messages.splices) do
-    all[#all + 1] = splice
+  for _, found in ipairs({ shapes, messages, loads }) do
+    for _, splice in ipairs(found.splices) do
+      all[#all + 1] = splice
+    end
   end
   table.sort(all, function(a: RecordCalls.Splice, b: RecordCalls.Splice): boolean
     return a.at > b.at

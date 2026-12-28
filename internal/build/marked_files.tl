@@ -38,6 +38,8 @@ local ROWS <const>: {string: Row} = {
   ["cosmic/fuzz.tl"] = HANDED,
   ["cosmic/json.tl"] = { codes = { "is_on_record" },
     why = "distinguishes an object from an array in a decoded value without re-reading its items" },
+  ["cosmic/load.tl"] = { codes = { "cast_refused" },
+    why = "gives what a file returned the type that the checker has just checked the file against" },
   ["cosmic/shape.tl"] = { codes = { "cast_refused" }, why = "gives a value the type whose shape it has just checked" },
   ["cosmic/store.tl"] = HANDED,
   ["internal/build/artifact.tl"] = HANDED,

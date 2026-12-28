@@ -14,52 +14,44 @@
 ---
 --- What is read:
 ---
---- - A field is quoted with `"` (a `""` inside is one quote) or not. A
----   quoted field holds the delimiter, quotes and line breaks as they are.
---- - A record ends at LF or CRLF; the last needs no line break. A lone
----   CR is data. Every value is a string: nothing here reads a number.
---- - The delimiter is one byte, `,` unless `opts.delimiter` says another
----   (`"\t"` for TSV, `";"`); a delimiter that is not one byte, or is a
----   quote or a line break, raises. TSV is read as CSV with a tab, so a
----   field that begins with `"` is quoted there too, and a stray `"` in
----   one is as much a fault as in CSV.
+--- - A field is quoted with `"` (a `""` inside is one quote) or not. A quoted field holds the delimiter, quotes and
+---   line breaks as they are.
+--- - A record ends at LF or CRLF; the last needs no line break. A lone CR is data. Every value is a string: nothing
+---   here reads a number.
+--- - The delimiter is one byte, `,` by default or `opts.delimiter` (`"\t"` for TSV, `";"`). A delimiter that is not
+---   one byte, or is a quote or line break, raises. TSV is read as CSV with a tab. A field that begins with `"` is
+---   quoted there too, and a stray `"` is a fault just as in CSV.
 --- - A UTF-8 byte order mark at the start of the text is dropped.
---- - A line with nothing on it, outside quotes, is no record to `decode`:
----   it is skipped, so `a,b\n\n1,2\n` holds two. `table` reads it by
----   the header's width: with two or more columns it is
----   skipped, but a one-column file writes an empty cell as an empty
----   line (as pandas and spreadsheets do), so there an interior blank
----   line is a row of one empty field, and only the blank lines at the
----   end of the file are dropped (`a\n1\n\n3\n\n` has rows 1, "", 3), so
----   a final empty cell must be written `""` to be kept.
----   Blank lines before the header are skipped either way.
+--- - Outside quotes, `decode` skips blank lines, so `a,b\n\n1,2\n` holds two records. `table` handles blank lines by
+---   the header's width. With two or more columns, it skips them. In a one-column file, an empty cell is an empty
+---   line (as in pandas and spreadsheets), so an interior blank line is a row with one empty field. Trailing blank
+---   lines are still dropped (`a\n1\n\n3\n\n` has rows 1, "", 3), so a final empty cell must be written `""` to be
+---   kept. Blank lines before the header are skipped either way.
 --- - A trailing delimiter is an empty last field: `a,b,\n` holds three.
 ---
---- What is refused, each naming its `line N, column M` (a line counts
---- from 1, and a column is a byte in it, from 1): a quote in the middle
---- of an unquoted field, anything but a delimiter or a line end after a
---- closing quote, and a quote never closed (where it was opened). `table`
---- also refuses, strictly, a record whose field count is not the
---- header's: a short or long row is a file whose columns are not what
---- they seem, and padding it would give a query a wrong result without a
---- word. It names the line the record began on.
+--- What is refused, each reporting `line N, column M` (lines and byte columns count from 1):
 ---
---- `table` turns each header field into a column name, so a row can be a
---- table keyed by the names ([`Csv.column_names`] makes them):
+--- - A quote in the middle of an unquoted field.
+--- - Anything other than a delimiter or line end after a closing quote.
+--- - An unclosed quote (reported where it was opened).
 ---
---- - The empty name, and a NUL byte inside a name, become `_`.
---- - SQLite folds ASCII case in column names, so a name whose lower case
----   an earlier one already has gets `_2` after it, then `_3` and on:
----   `a`, `A` become `a`, `A_2`.
---- - Renaming applies to the result too: the empty name twice becomes
----   `_`, `__2`.
+--- `table` also refuses any record whose field count differs from the header's, naming the line the record began on.
+--- A short or long row means the columns are not what they seem, and padding it would give a query a silent wrong
+--- result.
+---
+--- `table` turns each header field into a column name, so a row can be a table keyed by the names
+--- ([`Csv.column_names`] makes them):
+---
+--- - An empty name, and any NUL byte inside a name, become `_`.
+--- - SQLite folds ASCII case in column names. When a name matches an earlier name in lower case, it gets `_2`, then
+---   `_3`, and so on: `a`, `A` become `a`, `A_2`.
+--- - Renaming applies to the result too: two empty names become `_`, `__2`.
 ---
 --- `cosmic sql` names the columns of a data file by the same rule.
 ---
---- `table` also returns the line of the text each row's record began on,
---- in `lines`, so a caller that refuses a row can say where it is.
---- `records` returns each record of `decode` with its line, for a caller
---- that skips a ragged record rather than refusing the file.
+--- `table` also returns the starting line of each row's record in `lines`, so a caller that refuses a row can report
+--- where it is. `records` returns each record of `decode` with its line, for a caller that skips a ragged record
+--- rather than refusing the file.
 ---
 --- A line counts as the refusals above count it: a quoted line break
 --- starts a line, so a record that spans two pushes every later one down,
@@ -80,7 +72,7 @@ local record Csv
     "\r\n"
   end
 
-  --- What a reader or [`Csv.encode`] may be told.
+  --- Options for a reader or [`Csv.encode`].
   record Options
     --- The one byte between fields (default `,`). It may not be `"`, CR
     --- or LF: the readers and `encode` raise for one that is.
@@ -91,16 +83,14 @@ local record Csv
     line_end?: Csv.LineEnd
   end
 
-  --- What [`Csv.encode_field`] may be told.
+  --- Options for [`Csv.encode_field`].
   record FieldOptions
-    --- The one byte between fields (default `,`), as [`Csv.Options`] says:
-    --- the field is quoted when it holds it, and [`Csv.encode_field`] raises
-    --- for one that is not one byte or is a quote or a line break.
+    --- The byte between fields (default `,`), as in [`Csv.Options`]. A field is quoted when it holds the delimiter.
+    --- [`Csv.encode_field`] raises if the delimiter is not one byte, or is a quote or a line break.
     delimiter?: string
-    --- Quote the empty field (default false). An empty only field of a
-    --- record would be a blank line, which is no record, so [`Csv.encode`]
-    --- sets it there. A caller can also set it to tell an empty field from
-    --- an absent one, as `cosmic sql --to csv` does for '' against NULL.
+    --- Whether to quote an empty field (default false). A record whose only field is empty would be a blank line,
+    --- which is not a record, so [`Csv.encode`] sets this option there. A caller can also set it to tell an empty
+    --- field from an absent one, as `cosmic sql --to csv` does for '' against NULL.
     quote_empty?: boolean
   end
 
@@ -112,8 +102,8 @@ local record Csv
     line: integer
   end
 
-  --- What `table` read: the column names in the header's order, and a
-  --- row per record after it with the line it began on.
+  --- The result of `table`: the column names in the header's order, and one row per record after the header with the
+  --- line each record began on.
   record Table
     --- The names the header's fields became, in the header's order.
     columns: {string}
@@ -130,8 +120,8 @@ local Failure = require("cosmic.failure")
 local CsvDelimiter = require("internal.cosmic.csv_delimiter")
 local raw = require("internal.cosmic.csv")
 
---- The failure of a text the core refused, by its fault, line and column,
---- and for a "width" the record's fields and the header's.
+--- Returns a failure for text the core refused, using `fault`, `line` and `column`. For "width", `fields` and `width`
+--- give the record's field count and the header's field count.
 local function refused(fault: raw.Fault, line: integer, column: integer, fields: integer, width: integer): nil, Failure
   if fault == "unclosed" then
     return nil, Failure.at("csv: unclosed quote opened", line, column)
@@ -144,14 +134,12 @@ local function refused(fault: raw.Fault, line: integer, column: integer, fields:
       ", the header " .. tostring(width), line, column)
 end
 
---- The records of `text`: each a list of its fields, all strings. Nil
---- and why (with its `line N, column M`) for a quote in an unquoted
---- field, text after a closing quote, or a quote never closed. Raises
---- when `opts.delimiter` is not one byte or is a quote or a line break.
---- Records may differ in length here: only `table` holds them to a
---- header. Blank lines are left out of the records. For each record's
---- line, which counts the lines inside quoted fields, use [`Csv.records`].
---- Text with no records is `{}`.
+--- Returns the records of `text`, each as a list of string fields, or `{}` when `text` has no records. Returns nil
+--- and a failure (with `line N, column M`) for a quote in an unquoted field, text after a closing quote, or an
+--- unclosed quote. Raises if `opts.delimiter` is not one byte, or is a quote or a line break.
+---
+--- Records may differ in length; only `table` holds them to a header. Blank lines are omitted. To get each record's
+--- starting line (counting lines inside quoted fields), use [`Csv.records`].
 function Csv.decode(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
   local records, fault, line, column = raw.records(text, CsvDelimiter.of(opts and opts.delimiter))
   if records == nil then
@@ -160,12 +148,10 @@ function Csv.decode(text: string, opts?: Csv.Options): ({{string}}) | (nil, Fail
   return records
 end
 
---- The records of `text` as [`Csv.decode`] reads them, each with the line
---- it began on: a record is `{ fields = ..., line = ... }`, in the text's
---- order, with blank lines left out and a line counted as the module comment
---- says. Records may differ in length, so a caller can skip a ragged one by
---- its `line` where `table` would refuse the file. Nil and why, and a raise,
---- exactly as `decode`.
+--- Returns the records of `text` as [`Csv.decode`] reads them, each with the line it began on
+--- (`{ fields = ..., line = ... }`). Records are in the text's order, with blank lines omitted and line numbers
+--- counted as the module comment says. Records may differ in length, so a caller can skip a ragged record by its
+--- `line` where `table` would refuse the file. Fails and raises in the same cases as `decode`.
 ---
 ---     local found = assert(Csv.records('id,name\n1\n2,Bob\n'))
 ---     assert(#found[2]!.fields == 1 and found[3]!.line == 3)
@@ -182,23 +168,18 @@ function Csv.records(text: string, opts?: Csv.Options): ({Csv.Record}) | (nil, F
   return found
 end
 
---- `field` as [`Csv.encode`] writes it, in quotes with each quote doubled
---- when a reader would otherwise misread it, and as it is otherwise. It is
---- quoted when it:
+--- Returns `field` formatted as [`Csv.encode`] writes it, wrapped in quotes with internal quotes doubled when needed,
+--- or unchanged otherwise. A field is quoted when it:
 ---
 --- - holds the delimiter, which would split it in two;
 --- - holds a quote, which would end or open a quoted field;
---- - holds CR or LF, which would end the record (and a reader drops a CR
----   before the line end from an unquoted field);
---- - begins with the UTF-8 byte order mark, which a reader drops from the
----   start of the text unless a quote comes first;
---- - is empty and `opts.quote_empty` is true. `encode` sets it for the
----   only field of a record, which unquoted would be a blank line, no
----   record. A caller may set it to tell an empty field from an absent
----   one.
+--- - holds CR or LF, which would end the record (and a reader drops a CR before the line end from an unquoted field);
+--- - begins with the UTF-8 byte order mark, which a reader drops from the start of the text unless a quote comes
+---   first;
+--- - is empty and `opts.quote_empty` is true. `encode` sets this option for a record's only field, which unquoted
+---   would be a blank line and not a record. A caller may also set it to tell an empty field from an absent one.
 ---
---- Raises when `opts.delimiter` is not one byte or is a quote or a line
---- break, or `field` is not a string.
+--- Raises if `opts.delimiter` is not one byte, is a quote, or is a line break, or if `field` is not a string.
 ---
 ---     assert(Csv.encode_field("plain") == "plain")
 ---     assert(Csv.encode_field('say "hi"') == '"say ""hi"""')
@@ -212,16 +193,13 @@ function Csv.encode_field(field: string, opts?: Csv.FieldOptions): string
   return raw.encode_field(field, delimiter, opts ~= nil and opts.quote_empty == true)
 end
 
---- `records` as CSV text that [`Csv.decode`], with the same
---- `opts.delimiter`, reads back as they were: each record's fields joined
---- by the delimiter, each record ended by `opts.line_end`, the last one
---- too. A field is quoted only where it must be: when it holds the
---- delimiter, a quote or a line break, begins with the UTF-8 byte order
---- mark, or is the empty only field of its record. No records is `""`.
---- The lists are read raw: no metamethod is asked. Raises for a record that
---- is not a list or has no fields, which text cannot hold (a blank line is
---- no record), a field that is not a string, a delimiter `decode`
---- raises for, and a `line_end` that is not LF or CRLF.
+--- Returns `records` as CSV text that [`Csv.decode`] with the same `opts.delimiter` reads back unchanged. Joins each
+--- record's fields with the delimiter and ends every record, including the last, with `opts.line_end`. Quotes a field
+--- only when it holds the delimiter, a quote or a line break, starts with the UTF-8 byte order mark, or is the only
+--- field in its record and empty. Returns `""` for no records. Reads the lists raw, without calling metamethods.
+--- Raises for a record that is not a list or has no fields, a field that is not a string, a delimiter `decode` raises
+--- for, or a `line_end` other than LF or CRLF. CSV text cannot hold a record with no fields because a blank line is
+--- no record.
 ---
 ---     local text = Csv.encode({ { "id", "note" }, { "1", 'say "hi", twice' } })
 ---     assert(text == 'id,note\n1,"say ""hi"", twice"\n')
@@ -241,12 +219,10 @@ function Csv.encode(records: {{string}}, opts?: Csv.Options): string
   return text
 end
 
---- The column names for `header`'s fields, one to a field and in its
---- order, by the rules in the module comment: the empty name and a NUL
---- byte become `_`, and a name whose lower case an earlier one has, or
---- one of `reserved` has, gets `_2` after it, then `_3` and on.
---- `reserved` lists names the caller holds for itself, compared with
---- case folded; none by default. Nothing in `header` need be unique.
+--- Returns one column name for each field in `header`, in order, using the rules in the module comment. Empty names
+--- and NUL bytes become `_`. If a name matches an earlier name or an entry in `reserved` (case-insensitively), it
+--- gets `_2`, then `_3`, and so on. `reserved` lists names the caller holds for itself (none by default), compared
+--- case-insensitively. Fields in `header` need not be unique.
 ---
 ---     local names = Csv.column_names({ "a", "A", "" }, { "rowid" })
 ---     assert(table.concat(names, ",") == "a,A_2,_")
@@ -275,15 +251,14 @@ function Csv.column_names(header: {string}, reserved?: {string}): {string}
   return names
 end
 
---- The header's names and the rows of `text`, with the line each row
---- began on in `lines`; names, blank lines and lines are as the module
---- comment says. Its first record names the columns, and each record
---- after it is a table from column name to field. Nil and why for what
---- `decode` refuses, and for a record whose field count is not the
---- header's, naming the line it began on and both counts; raises for a
---- delimiter `decode` does. Of several faults it names the first in the text.
---- Text with no records has no columns, and a header alone has columns and
---- no rows.
+--- Returns the column names and rows of `text`, with each row's starting line in `lines`. Column naming, blank lines,
+--- and line numbers follow the module comment. The first record gives the column names, and each later record becomes
+--- a table from column name to field.
+---
+--- Returns nil and a failure for anything `decode` refuses, and for any record whose field count differs from the
+--- header's (giving its starting line and both counts). When there are several faults, it reports the first in the
+--- text. Raises for the same delimiters as `decode`. Text with no records has no columns, and a header alone has
+--- columns and no rows.
 function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failure)
   local delimiter = CsvDelimiter.of(opts and opts.delimiter)
   local head, fault, line, column = raw.records(text, delimiter, 1)
