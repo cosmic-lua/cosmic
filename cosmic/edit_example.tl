@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.edit`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.edit`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Edit = require("cosmic.edit")
 local Fs = require("cosmic.fs")
@@ -27,9 +26,9 @@ function Example.file()
   assert(Fs.remove_tree(dir))
 end
 
---- The same over text a program already holds. The third argument is the name
---- a refusal gives the text, and the fourth what it calls the old text. Text
---- found twice is refused: more of the text around it tells the two apart.
+--- The same replacements on text a program already holds. The third argument is the name a failure gives the text,
+--- and the fourth is what it calls the old text. Text found twice fails. Include more surrounding text to tell the
+--- two apart.
 function Example.apply()
   local config = "[dev]\nport = 80\n[prod]\nport = 80\n"
   local vague, why = Edit.apply(config, { { old = "port = 80", new = "port = 443" } }, "app.toml", "old")

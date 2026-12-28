@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.cbor`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.cbor`], shown by `cosmic docs` under each symbol and run by `cosmic test` like any
+--- other test. See the `examples` table in doc/design.md.
 
 local Cbor = require("cosmic.cbor")
 local Codec = require("cosmic.codec")
@@ -31,7 +30,7 @@ function Example.decode_first()
   assert(first.next == 4)
 end
 
---- Values of each kind, and what is no CBOR.
+--- Values of each kind, and invalid CBOR.
 function Example.decode()
   local item = assert(Cbor.decode((assert(Codec.unhex("83f563616263f93e00")))))
   for _, each in ipairs(assert(item.items)) do

@@ -61,7 +61,7 @@ local function test_an_uncaught_errno_message_is_guided_by_its_field()
     local quoted = Errors.guidance("y: " .. field.text .. " (os error)") or ""
     assert(not quoted:find("Errno.", 1, true), quoted)
   end
-  assert(Errors.guidance("a.txt: No such file or directory") == "cosmic: Errno.ENOENT: the path does not exist -- " ..
-      "check it is spelled right, and that\ncosmic:   every parent directory already exists; cosmic.fs creates no\n" ..
-      "cosmic:   parent directories on its own\n")
+  assert(Errors.guidance("a.txt: No such file or directory") == "cosmic: Errno.ENOENT: The path does not exist. " ..
+      "Check that it is spelled right and that every parent directory already exists.\n" ..
+      "cosmic:   cosmic.fs creates no parent directories on its own.\n")
 end

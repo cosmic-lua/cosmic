@@ -1,4 +1,4 @@
---- What each part of a program's or a document's text is, for showing it in color: an editor, a page, a terminal.
+--- Classifies parts of a program or document for coloring in an editor, a page, or a terminal.
 ---
 ---     local Highlight = require("cosmic.highlight")
 ---     for _, span in ipairs(Highlight.spans('local x = "a"', "teal")) do
@@ -7,19 +7,19 @@
 ---     -- 1  5  keyword
 ---     -- 11 3  string
 ---
---- Text that is half typed is read as any other: a string that nothing closes is still a string, and nothing is ever
---- refused. Teal is read by the scanner of cosmic's own checker. What a name is comes from the words around it alone: a
---- name that is called is a function, one that begins with a capital a type or a module.
+--- Incomplete text parses like any other: an unclosed string is still a string, and input is never refused. Teal uses
+--- the scanner from cosmic's own checker. A name's kind comes only from the surrounding words: a called name is a
+--- function, and a name starting with a capital letter is a type or a module.
 ---
---- [`Highlight.language`] finds the language of a file or of a Markdown code block, and [`Highlight.terminal`] writes
---- the text with a terminal's colors. The work is linear in the text.
+--- [`Highlight.language`] finds the language of a file or a Markdown code block, and [`Highlight.terminal`] formats
+--- text with terminal colors. The work is linear in the length of the text.
 --- @public
 --- @computes
 
 local scanner = require("internal.cosmic.lexer")
 
 local record Highlight
-  --- The languages that are read. Lua is read as "teal", and JSON Lines as "json".
+  --- Supported languages. Lua uses "teal", and JSON Lines uses "json".
   enum Language
     "json"
     "markdown"
@@ -28,10 +28,10 @@ local record Highlight
     "teal"
   end
 
-  --- What a span is. A name that is none of these, a bracket and a comma have no span. "constant" is `true`, `nil`, a name
-  --- in capitals, or a parameter of SQL; "property" a field, a key of JSON or a variable of a shell. The last six are
-  --- Markdown's: "mark" is a sign such as `**`, the `#` of a heading, a bullet or the address of a link, and "quote" the
-  --- text of a quote. The others hold the text between two signs, and any signs within it.
+  --- The kind of a span. Unclassified names, brackets, and commas produce no span. "constant" is `true`, `nil`, an
+  --- uppercase name, or an SQL parameter. "property" is a field, a JSON key, or a shell variable. The last six kinds
+  --- are for Markdown: "mark" is a marker such as `**`, a heading `#`, a bullet, or a link address, and "quote" is
+  --- quoted text. The remaining Markdown kinds hold the text between two markers, including any markers inside.
   enum Kind
     "comment"
     "constant"
@@ -50,13 +50,13 @@ local record Highlight
     "strong"
   end
 
-  --- Some bytes of the text, all of one kind.
+  --- A byte range in the text with a single kind.
   record Span
     --- The offset of the first byte, from 1.
     offset: integer
-    --- How many bytes there are, at least one.
+    --- The length in bytes, at least one.
     length: integer
-    --- What they are.
+    --- The kind of the span.
     kind: Highlight.Kind
   end
 end
@@ -77,15 +77,15 @@ local function add(spans: Spans, first: integer, last: integer, kind: Kind)
   spans[#spans + 1] = { offset = first, length = last - first + 1, kind = kind }
 end
 
---- The last byte of `pattern`, which begins with `^`, at `at`: nil where it is not there.
+--- Returns the last byte of `pattern` (which must begin with `^`) matching at `at`, or nil if it does not match.
 local function match_end(text: string, pattern: string, at: integer): integer?
   local _, last = text:find(pattern, at)
   return last
 end
 
---- The last byte of the text in quotes from `at`: its closing quote, or the text's last byte where nothing closes
---- it, or its line's where `lines` is false. A backslash keeps the byte or the line break after it, and Teal's `\z` all the
---- white space.
+--- Returns the last byte of a quoted string starting at `at`. If unclosed, returns the last byte of `text`, or the
+--- end of the line when `lines` is false. A backslash escapes the next byte or line break, and Teal's `\z` skips
+--- following whitespace.
 local function quoted(text: string, at: integer, lines: boolean): integer
   local stop = "[" .. text:sub(at, at) .. "\\" .. (if lines then "]" else "\r\n]" end)
   local i = at + 1
@@ -101,7 +101,7 @@ local function quoted(text: string, at: integer, lines: boolean): integer
   end
 end
 
---- The last byte of what runs from `at` to the next `close`, or to the end of the text.
+--- Returns the last byte of the next `close` at or after `at`, or the end of `text` if `close` is not found.
 local function through(text: string, close: string, at: integer): integer
   local _, last = text:find(close, at, true)
   return last or #text
@@ -111,20 +111,20 @@ end
 
 local CONSTANTS <const>: {string: boolean} = { ["true"] = true, ["false"] = true, ["nil"] = true }
 
---- The types that are names of the language.
+--- Built-in type names.
 local TYPES <const>: {string: boolean} = {
   any = true, boolean = true, integer = true, never = true, number = true, string = true, table = true, thread = true,
 }
 
---- The words that are keywords by their place, each before a name.
+--- Contextual keywords that appear before a name.
 local DECLARES <const>: {string: boolean} = {
   class = true, enum = true, interface = true, record = true, type = true, userdata = true,
 }
 
---- Those that stand before a type of any form.
+--- Contextual keywords that appear before a type.
 local BEFORE_TYPE <const>: {string: boolean} = { as = true, asserts = true, is = true, mut = true }
 
---- What may begin the type after one of [`BEFORE_TYPE`].
+--- Token kinds that can start a type after [`BEFORE_TYPE`].
 local BEGINS_TYPE <const>: {string: boolean} = { ["identifier"] = true, ["{"] = true, ["("] = true, ["keyword"] = true }
 
 --- The language's reserved words.
@@ -135,8 +135,8 @@ local RESERVED <const>: {string: boolean} = {
     true, ["true"] = true, ["until"] = true, ["while"] = true,
 }
 
---- The tokens of a text, as arrays with an entry for each. [`scanner.run`] appends to these; it asks for the last four
---- too, and `comments` holds those before each token.
+--- Token arrays filled by [`scanner.run`]. The scanner requires the last four fields as well, and `comments` holds
+--- comments preceding each token.
 local record Tokens
   record Comment
     offset: integer
@@ -152,7 +152,7 @@ local record Tokens
   number: mut {integer: number}
 end
 
---- The kind of the token at `at`, which [`scanner.run`] does not read, and its last byte.
+--- Returns the kind and last byte of a token at `at` that [`scanner.run`] does not handle.
 local function unread(text: string, at: integer): string, integer
   local c = text:sub(at, at)
   if c == '"' or c == "'" then return "string", quoted(text, at, false) end
@@ -172,7 +172,7 @@ local function read_tokens(text: string, from: integer): Tokens
   local tokens: Tokens = { kind = {}, text = {}, offset = {}, comments = {}, y = {}, line = {}, value = {}, number = {} }
   local at = from
   while true do
-    -- The lines it counts are not read, so each run begins on the first.
+    -- Line numbers are not used, so each run starts on the first line.
     at = scanner.run(text, tokens, RESERVED, at, 1, 1)
     if at > #text then return tokens end
     local kind, last = unread(text, at)
@@ -189,14 +189,15 @@ local function read_tokens(text: string, from: integer): Tokens
   end
 end
 
---- What a name is: token `i` of `tokens`, where `braced` says that a table's braces are the innermost open bracket.
+--- Returns the kind of the name at token `i` of `tokens`. `braced` is true when a table's braces are the innermost
+--- open bracket.
 local function name_kind(source: string, tokens: Tokens, i: integer, braced: boolean): Kind?
   local kinds, texts, offsets = tokens.kind, tokens.text, tokens.offset
   local name, before = texts[i] or "", texts[i - 1] or ""
   local kind, after = kinds[i + 1], texts[i + 1]
   local first = offsets[i] or 1
   local touches = first + #name == offsets[i + 1]
-  --- Whether a line ends between the token before `n` and it, or the text does.
+  --- Returns true if a line or the text ends between the previous token and token `n`.
   local function breaks(n: integer): boolean
     local was, now = offsets[n - 1], offsets[n]
     if was == nil or now == nil then return true end
@@ -231,7 +232,7 @@ local function teal(text: string, spans: Spans)
   local shebang = match_end(text, "^#![^\r\n]*", 1)
   if shebang ~= nil then add(spans, 1, shebang, "comment") end
   local tokens = read_tokens(text, (shebang or 0) + 1)
-  -- The brackets that are open, true for each `{`.
+  -- Stack of open brackets; true for `{`.
   local open: mut {boolean} = {}
   for i = 1, #tokens.kind + 1 do
     for _, comment in ipairs(tokens.comments[i] or {}) do
@@ -285,7 +286,7 @@ end
 
 -- SQL, as SQLite reads it.
 
---- The set of the words of `text`.
+--- Returns a set of whitespace-separated words in `text`.
 local function words(text: string): {string: boolean}
   local set: mut {string: boolean} = {}
   for word in text:gmatch("%S+") do
@@ -320,7 +321,7 @@ local function sql(text: string, spans: Spans)
     elseif two == "/*" then
       last, kind = through(text, "*/", first + 2), "comment"
     elseif c == "'" then
-      -- A quote in the text is written twice, which reads as two strings side by side.
+      -- An escaped quote is doubled, which scans as two adjacent strings.
       last, kind = through(text, "'", first + 1), "string"
     elseif c == '"' or c == "`" or c == "[" then
       -- A name in quotes.
@@ -350,21 +351,21 @@ local function sql(text: string, spans: Spans)
   end
 end
 
--- The language of a POSIX shell. A here document is read as commands are.
+-- POSIX shell. Here-documents are scanned as commands.
 
 local SHELL_WORDS <const> = words("case do done elif else esac fi for if then until while export local readonly return")
 
---- Those after which a command begins.
+--- Shell keywords after which a command begins.
 local SHELL_BEFORE_COMMAND <const> = words("do elif else if then until while")
 
 local function shell(text: string, spans: Spans)
   local at = 1
-  -- Whether the next word is the name of a command, and whether what comes is still the value of `NAME=`, which leaves
-  -- that as it is.
+  -- Whether the next word is a command name, and whether the scan is still inside a `NAME=` value (which preserves
+  -- `command`).
   local command, value = true, false
-  -- Whether the `in` of a `for` or a `case` is still to come.
+  -- Whether the `in` keyword of a `for` or `case` is still expected.
   local before_in = false
-  -- How many brackets of `$((` are open: what is in them is no command.
+  -- Depth of open `$((` parentheses; words inside arithmetic expansion are not commands.
   local arithmetic = 0
   while true do
     local first = text:find("[^ \t]", at)
@@ -424,7 +425,7 @@ local function shell(text: string, spans: Spans)
         command = SHELL_BEFORE_COMMAND[word] ~= nil
         before_in = word == "for" or word == "case"
         if before_in then
-          -- What follows is a name, or the word that is looked at, `in` as any other.
+          -- What follows is a name or the matched word, treating `in` like any other word.
           add(spans, first, last, kind)
           last, kind = match_end(text, "^[ \t]+[%w_]+", last + 1) or last, nil
         end
@@ -444,9 +445,9 @@ local READERS <const>: mut {string: function(text: string, spans: Spans)} = { js
 
 -- Markdown.
 
---- The parts of `line`, a line of Markdown whose first byte is at `base` + 1 and which is read from `at`.
+--- Highlights the inline parts of Markdown `line` from `at`. The first byte of `line` is at `base` + 1.
 local function inline(line: string, base: integer, at: integer, spans: Spans)
-  -- What was looked for and is not in the rest of the line, so that it is looked for once.
+  -- Delimiters already known to be absent from the rest of `line`, so each is searched for at most once.
   local missing: mut {string: boolean} = {}
   local function closed(close: string, from: integer): integer?
     if missing[close] ~= nil then return nil end
@@ -454,7 +455,8 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     if last == nil then missing[close] = true end
     return last
   end
-  -- The last byte of each run of a mark, in order, by the mark and how long the run is, and how many of those are passed.
+  -- Ending byte offsets of each delimiter run, keyed by mark and length, plus how many entries have been passed for
+  -- each key.
   local ends: mut {string: mut {integer}} = {}
   local passed: mut {string: integer} = {}
   local function read_runs(c: string)
@@ -463,13 +465,13 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     while true do
       local first, last = line:find("%" .. c .. "+", next_at)
       if first == nil or last == nil then return end
-      -- One after a backslash is a letter as any other.
+      -- A mark after a backslash is treated as a literal character.
       local slashes = if c == "`" then 0 else #(line:sub(math.max(1, first - 8), first - 1):match("\\*$") or "") end
       if slashes % 2 == 1 then
         next_at = first + 1
         continue
       end
-      -- One after a space closes nothing, nor does an underscore before a letter.
+      -- A mark after whitespace cannot close a span, nor can an underscore before a letter.
       if c == "`" or (line:find("^%S", first - 1) ~= nil and first > 1 and (c == "*" or line:find("^[%w\x80-\xff]", last + 1) == nil)) then
         local key = c .. tostring(last - first + 1)
         local held = ends[key] or {}
@@ -479,7 +481,8 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
       next_at = last + 1
     end
   end
-  --- The last byte of the next run of `count` of `c`, from `from`, which no later call is before.
+  --- Returns the last byte of the next run of `count` `c` characters at or after `from`. Callers must pass
+  --- non-decreasing `from` values.
   local function run_after(c: string, count: integer, from: integer): integer?
     if ends[c] == nil then read_runs(c) end
     local key = c .. tostring(count)
@@ -491,8 +494,8 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     passed[key] = i - 1
     return held[i]
   end
-  --- Where the text that `count` of `c` opens is closed: by as many, or where emphasis ends with strong text, by the
-  --- three that end both.
+  --- Returns where a run of `count` `c` characters closes: at a matching run, or at a run of three when emphasis and
+  --- strong text end together.
   local function closing(c: string, count: integer, from: integer): integer?
     local own = run_after(c, count, from)
     if c == "`" or count > 3 then return own end
@@ -512,7 +515,7 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     elseif c == "`" then
       last = closing(c, run - first + 1, run + 1)
     elseif c == "[" then
-      -- Where no `)` is left there is no link, whatever `](` there is.
+      -- If no `)` remains in the line, there is no link regardless of `](`.
       local words_end = if missing[")"] == nil then closed("](", first + 1) else nil end
       if words_end ~= nil then last, kind = closed(")", words_end + 1), "link" end
     elseif c == "<" then
@@ -543,7 +546,7 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
   end
 end
 
---- As `inline`, where what is nothing else is of the kind `kind`.
+--- Like `inline`, but fills gaps between inline spans with `kind`.
 local function filled(line: string, base: integer, at: integer, kind: Kind, spans: Spans)
   local parts: Spans = {}
   inline(line, base, at, parts)
@@ -565,7 +568,7 @@ local function markdown(text: string, spans: Spans)
     if mark == nil then mark, info = line:match("^[ \t]*(~~~+)[ \t]*(.*)$") end
     if mark ~= nil and info ~= nil then
       if stop >= at then add(spans, at, stop, "mark") end
-      -- The block goes on to a line that is a fence as long, or to the end.
+      -- The block runs until a closing fence of at least the same length, or the end of `text`.
       local fence = if mark:sub(1, 1) == "~" then "^[ \t]*(~~~+)[ \t\r]*$" else "^[ \t]*(```+)[ \t\r]*$" end
       local body = stop + 2
       local close, after = body, #text + 1
@@ -579,7 +582,7 @@ local function markdown(text: string, spans: Spans)
       end
       local code = text:sub(body, close - 1)
       local language = LANGUAGES[(info:match("^[%w]+") or ""):lower()]
-      -- Markdown in Markdown is not read: a block that holds the next to any depth would be read once for each.
+      -- Nested Markdown blocks are not scanned, so deeply nested blocks are not rescanned at each level.
       local reader = if language ~= "markdown" then READERS[language or ""] else nil end
       if reader ~= nil then
         local inside: Spans = {}
@@ -620,7 +623,8 @@ local function markdown(text: string, spans: Spans)
 end
 READERS["markdown"] = markdown
 
---- The parts of `text`, in order: none overlaps another, and what is in none is plain.
+--- Returns the highlighted spans of `text` in order. Spans do not overlap, and bytes outside all spans are plain
+--- text.
 function Highlight.spans(text: string, language: Highlight.Language): {Highlight.Span}
   local spans: Spans = {}
   local reader = READERS[language]
@@ -628,20 +632,20 @@ function Highlight.spans(text: string, language: Highlight.Language): {Highlight
   return spans
 end
 
---- The language of `name`: a file by the end of its name (`notes.md`), or the word that a Markdown code block opens with
---- (`sh`). Nil for one that is not read.
+--- Returns the language for `name`, matching a file extension (`notes.md`) or a Markdown code block tag (`sh`).
+--- Returns nil if the language is not supported.
 function Highlight.language(name: string): Highlight.Language?
   return LANGUAGES[(name:match("([^./]*)$") or ""):lower()]
 end
 
---- The numbers of a terminal's own colors, which its theme chooses.
+--- Terminal color codes, rendered in the terminal's theme.
 local COLORS <const>: {Kind: string} = {
   comment = "90", constant = "36", ["function"] = "34", keyword = "35", number = "36", operator = "90", string = "32",
   type = "33", emphasis = "3", heading = "1;33", link = "34", mark = "90", strong = "1",
 }
 
---- `text` with the escapes that color it on a terminal, in the 16 colors of its theme. Ask [`Proc.color`] whether to
---- write any. What the text itself holds passes as it is: text from a stranger is made safe first.
+--- Returns `text` with terminal color escapes using the terminal's 16-color theme. Check [`Proc.color`] before
+--- emitting colors. Existing bytes in `text` pass through unchanged, so sanitize untrusted text first.
 function Highlight.terminal(text: string, language: Highlight.Language): string
   local out: mut {string} = {}
   local at = 1
@@ -650,7 +654,7 @@ function Highlight.terminal(text: string, language: Highlight.Language): string
     if color == nil then continue end
     out[#out + 1] = text:sub(at, span.offset - 1)
     at = span.offset + span.length
-    -- Each line is colored by itself, so that a pager or a cut leaves no color behind.
+    -- Color each line separately so a pager or truncated output does not leak color.
     local shown = text:sub(span.offset, at - 1):gsub("[^\r\n]+", "\27[" .. color .. "m%0\27[0m")
     out[#out + 1] = shown
   end

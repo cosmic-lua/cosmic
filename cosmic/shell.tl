@@ -9,15 +9,20 @@
 ---     end
 ---
 --- [`Shell.grep`] takes a Lua pattern ([`string.find`]), not a regular expression, unless `syntax` says otherwise. A
---- call that reads a file returns nil and a [`cosmic.failure`] where that fails; what it is given in a wrong shape (a
---- malformed pattern) is a failure too, so a caller tells the user rather than ending.
+--- call that reads a file returns nil and a [`cosmic.failure`] when the read fails. Invalid input, such as a
+--- malformed pattern, also returns a failure so the caller can report it instead of raising.
 ---
---- What one call of the core library does is there, not here: `cat` is [`Fs.read`], `test -e` is [`Fs.status`]'s
---- `exists`, `>` is [`Fs.write`], `sed -i` is [`Fs.read`], [`string.gsub`] or [`Regex.Pattern:replace`], and
---- [`Fs.write`], `sort` is [`table.sort`], `sqlite3` is [`Sqlite.open`] and `sha256sum` is [`Hash.hex_file`].
+--- Operations that take one core library call live in the core library, not here:
+--- - `cat`: [`Fs.read`]
+--- - `test -e`: [`Fs.status`]'s `exists`
+--- - `>`: [`Fs.write`]
+--- - `sed -i`: [`Fs.read`], [`string.gsub`] or [`Regex.Pattern:replace`], and [`Fs.write`]
+--- - `sort`: [`table.sort`]
+--- - `sqlite3`: [`Sqlite.open`]
+--- - `sha256sum`: [`Hash.hex_file`]
 ---
---- The calls hold no policy of their own: what a caller may read, write
---- or reach is its sandbox's to say ([`cosmic.sandbox`]).
+--- These calls enforce no policy of their own. What a caller may read, write or reach is controlled by its sandbox
+--- ([`cosmic.sandbox`]).
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -25,8 +30,10 @@ local Regex = require("cosmic.regex")
 local raw = require("internal.cosmic.text")
 
 local record Shell
-  --- How [`Shell.grep`] reads a pattern: `"lua"`, a Lua pattern ([`string.find`]); `"plain"`, text
-  --- as it is, as `grep -F` does; `"regex"`, a regular expression of [`cosmic.regex`], as `grep -E` does.
+  --- How [`Shell.grep`] interprets a pattern:
+  --- - `"lua"`: a Lua pattern ([`string.find`]).
+  --- - `"plain"`: literal text, as `grep -F` does.
+  --- - `"regex"`: a regular expression from [`cosmic.regex`], as `grep -E` does.
   enum Syntax
     "lua"
     "plain"
@@ -37,19 +44,19 @@ local record Shell
   record GrepOptions
     --- How the pattern is read; `"lua"` where not given.
     syntax?: Shell.Syntax
-    --- How many lines before and after each hit it gives too, as `grep -C` does; none where not given.
+    --- The number of lines to return before and after each hit, like `grep -C`. Defaults to none.
     context?: integer
   end
 
   --- A line [`Shell.grep`] found.
   record Hit
-    --- The file, as the list given named it.
+    --- The file path, as given in the input list.
     path: string
     --- Its number, from 1.
     line: integer
     --- The line, without its newline (or a `\r` before one).
     text: string
-    --- The lines just before it, as many as the context asked for and the file holds, first to last; none without
+    --- The lines just before the hit, up to the requested context and available lines, in order. Empty without
     --- context.
     before: {string}
     --- The lines just after it, as `before` holds those before.
@@ -57,9 +64,8 @@ local record Shell
   end
 end
 
---- Every regular file under `dir`, at any depth, as the command
---- `find` lists the files (`path` alone where `dir` is `"."`), sorted; only those
---- whose names end with `suffix` where given (`".tl"`).
+--- Returns every regular file under `dir` at any depth, sorted, as `find` lists them (`path` alone when `dir` is
+--- `"."`). When `suffix` is given (such as `".tl"`), returns only files whose names end with `suffix`.
 function Shell.find(dir: string, suffix?: string): (mut {string}) | (nil, Failure)
   local found, why = Fs.walk(dir)
   if found == nil then return nil, why end
@@ -73,11 +79,10 @@ function Shell.find(dir: string, suffix?: string): (mut {string}) | (nil, Failur
   return out
 end
 
---- The lines of `text`, each without its newline: a last line with no
---- newline is one too, and none follows a last newline. A `\r` before a
---- newline stays.
+--- Returns the lines of `text`, each without its trailing newline. A final line without a newline is included, and a
+--- trailing newline does not add an empty line. A `\r` before a newline is kept.
 function Shell.split(text: string): mut {string}
-  -- In C: a split in Lua took 5 ms a MiB, as long as wc -l takes to start and count.
+  -- Done in C: splitting in Lua takes 5 ms per MiB, as long as wc -l takes to start and count.
   return raw.lines(text, false)
 end
 
@@ -87,10 +92,10 @@ local function bare(line: string): string
   return line
 end
 
---- The lines of the file `path`, without their newlines (or a `\r`
---- before one), as a loop of `IFS= read -r line` reads them: a last line with no
---- newline is one too. Only lines `first` to `last`, counted from 1, where given, as `sed -n 'FIRST,LASTp'`
---- prints them: none past the file's end. Unlike sed, a `first` below 1 or a `last` below `first` is a failure.
+--- Returns the lines of `path` without their newlines (or a `\r` before one), as `IFS= read -r line` reads them. A
+--- final line without a newline is included. When `first` or `last` is given (1-based), returns only that range, as
+--- `sed -n 'FIRST,LASTp'` prints them, with none past the file's end. Unlike sed, a `first` below 1 or a `last` below
+--- `first` fails.
 function Shell.lines(path: string, first?: integer, last?: integer): (mut {string}) | (nil, Failure)
   if first ~= nil and first < 1 then
     return nil, Failure.new("lines: first is " .. tostring(first) .. "; give 1 or more")
@@ -109,8 +114,8 @@ function Shell.lines(path: string, first?: integer, last?: integer): (mut {strin
   return out
 end
 
---- The lines of `text`, from the file `path`, that hold `needle`, plain text with no newline or `\r`, added to `out`:
---- one search of the whole text, as grep -F makes, not one a line, and the newlines between counted in C.
+--- Appends to `out` every line of `text` (from `path`) that contains plain-text `needle` (which has no newline or
+--- `\r`). Searches the whole text at once, like grep -F, and counts the newlines between matches in C.
 local function plain_hits(path: string, text: string, needle: string, out: mut {Shell.Hit})
   local line, start, from = 1, 1, 1
   local at = text:find(needle, 1, true)
@@ -135,10 +140,10 @@ local function span(lines: {string}, first: integer, last: integer): {string}
   return out
 end
 
---- Each line of the files `paths` that holds `pattern`, as `grep -n` finds them: in the order of `paths`, then of
---- lines. The pattern is a Lua pattern, or as `opts.syntax` says: plain text, or a regular expression of
---- [`cosmic.regex`]. With `opts.context`, each hit holds that many lines before and after it, as `grep -C` gives
---- them. A malformed pattern is a failure.
+--- Returns each line in `paths` that matches `pattern`, as `grep -n` finds them, in the order of `paths` and then
+--- line number. `pattern` is a Lua pattern by default, or plain text or a [`cosmic.regex`] regular expression
+--- according to `opts.syntax`. With `opts.context`, each hit includes that many lines before and after it, as
+--- `grep -C` does. Fails on a malformed pattern.
 ---
 ---     for _, hit in ipairs(assert(Shell.grep("fn%(", files))) do print(hit.path, hit.line) end
 ---     local hits = assert(Shell.grep("TODO|FIXME", files, { syntax = "regex", context = 2 }))
@@ -159,10 +164,10 @@ function Shell.grep(pattern: string, paths: {string}, opts?: Shell.GrepOptions):
     compiled = made
   end
   local exact = syntax == "plain"
-  -- Where the pattern reads no line's ends (no ^, $, \A, \z or \Z; for Lua, no ^, $ or %f), a match in a line
-  -- is one in the whole text at the same place: a file whose text has none has no hit, and one test says so. A Lua
-  -- search backtracks, so a pattern whose items can match a newline (`.`, `%s`, `%c`, a complement such as `%S` or
-  -- `[^x]`) would scan to the end of the text from each start, where the lines stop it: those test line by line.
+  -- When the pattern does not match line boundaries (no ^, $, \A, \z or \Z; for Lua, no ^, $ or %f), a line match is
+  -- also a whole-text match, so one whole-text test can skip files with no hits. A Lua pattern that can match a
+  -- newline (`.`, `%s`, `%c`, or a complement such as `%S` or `[^x]`) would backtrack across lines to the end of the
+  -- text, so those patterns test line by line.
   local local_lines = if compiled ~= nil
     then pattern:find("[%^%$]") == nil and pattern:find("\\[AzZ]") == nil
     else exact or (pattern:find("[%^%$%.\n]") == nil and pattern:find("%%[fsc%u]") == nil)
@@ -183,7 +188,7 @@ function Shell.grep(pattern: string, paths: {string}, opts?: Shell.GrepOptions):
       -- No line of a file holds what the whole of it lacks: nothing to cut into lines.
     else
       local lines = raw.lines(text, true)
-      -- A malformed Lua pattern raises in find, once a line reaches the part that is malformed: one guard a file.
+      -- A malformed Lua pattern raises in find once a line reaches the bad part, so one pcall guards the whole file.
       local ok, trouble = pcall(function()
         for i, held in ipairs(lines) do
           local hit = if compiled ~= nil then compiled:test(held) else held:find(pattern, 1, exact) ~= nil end
@@ -199,8 +204,8 @@ function Shell.grep(pattern: string, paths: {string}, opts?: Shell.GrepOptions):
   return out
 end
 
---- Whether `a` comes before `b` as `sort -V` orders them: each run of digits compares as the number it writes
---- (`x.tl:56` before `x.tl:1082`, `v9` before `v10`), the rest by bytes; ties by the whole text.
+--- Returns whether `a` comes before `b` in `sort -V` order. Runs of digits compare numerically (`x.tl:56` before
+--- `x.tl:1082`, `v9` before `v10`), and other characters compare by byte. Ties break by the whole string.
 local function version_less(a: string, b: string): boolean
   local i, j = 1, 1
   while i <= #a and j <= #b do
@@ -225,9 +230,9 @@ local function version_less(a: string, b: string): boolean
   return a < b
 end
 
---- A sorted copy of `list` as `sort -V` orders it: a run of digits compares as its number, so `path:line` texts
---- come in the order of their lines (`a.tl:9` before `a.tl:10`), where [`table.sort`] puts `a.tl:10` first. By the
---- key `by` gives each item where given; ties by the whole item.
+--- Returns a sorted copy of `list` in `sort -V` order. Runs of digits compare numerically, so `path:line` strings
+--- sort by line number (`a.tl:9` before `a.tl:10`), whereas [`table.sort`] puts `a.tl:10` first. When `by` is given,
+--- sorts by the key `by` returns for each item, breaking ties by the whole item.
 function Shell.version_sort(list: {string}, by?: function(string): string): mut {string}
   local out: mut {string} = {}
   for _, v in ipairs(list) do

@@ -30,7 +30,8 @@ local record code_identity
 
   --- [`code_identity.coded`] from the stamp as the build that wrote the binary's database left it, its bond to the rows
   --- not checked ([`Stamp.written`]): what tells a settled tool from one to write again
-  --- ([`internal.build.fresh_tool`]'s `unsettled`), at a tenth of the cost. No compile is keyed by it.
+  --- ([`internal.build.fresh_tool`]'s `unsettled`), and what finds the last good run of a file
+  --- ([`internal.build.run_stamp`]), at a tenth of the cost. No compile is keyed by it.
   coded_as_written: function(): string
 
   --- [`code_identity.coded`] over the code the working database `db` stages on the runtime basis `basis`, in place of

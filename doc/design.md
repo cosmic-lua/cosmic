@@ -1867,6 +1867,14 @@ database holds is no edge, and a probe of it returns false when it runs.
 A `.d.tl` file imports only with `local type T = require("m")`, whose
 name is a literal already.
 
+[`cosmic.load`] is the one way for a program to run a Teal file that the
+build does not see. It is no `require`: the program names the type that
+the file must return, the checker of the `cosmic` that runs the program
+checks the file, and the program gets a value of that type or a failure
+([`internal.build.loading`]). No built program holds the checker, so the
+call fails there, and nothing that a build carries, keys or lists
+depends on a file loaded so.
+
 `require` is a special form. The build reads only a direct call by its
 name, `require("m")`, and `pcall(require, "m")` with `require` as
 pcall's first argument. A parenthesised literal counts as a literal. Any
@@ -2505,6 +2513,7 @@ with the status `proposed`.
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
+[`cosmic.load`]: ../cosmic/load.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
 [`cosmic.password`]: ../cosmic/password.tl
@@ -2544,6 +2553,7 @@ with the status `proposed`.
 [`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
+[`internal.build.loading`]: ../internal/build/loading.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl

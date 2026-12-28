@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.git`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.git`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
@@ -13,9 +12,8 @@ end
 --- `user.email`, as git does.
 local ADA <const>: Git.Person = { name = "Ada", email = "ada@example.com", time = 1767225600, tz = "+0000" }
 
---- A new repository under `root`, enough for [`Git.open`]: the
---- module has no call that makes one, so a program runs `git init`. The `true`
---- keeps GIT_DIR, which a git hook sets, from naming another repository.
+--- Creates a repository under `root`, enough for [`Git.open`]. The module has no call to make one, so a program runs
+--- `git init`. Passing `true` keeps a git hook's GIT_DIR from naming another repository.
 local function init(root: string): Git.Repo
   assert(Fs.mkdirs(root .. "/.git/objects"))
   assert(Fs.mkdirs(root .. "/.git/refs/heads"))
@@ -68,10 +66,9 @@ function Example.status()
   assert(Fs.remove_tree(tmp))
 end
 
---- A branch made and committed to, and a commit made beside it in a second
---- worktree merged into it. That worktree is on no branch, so the commit is
---- merged by its id. Sides that changed the same line conflict: the merge is
---- refused, naming the file, and changes nothing.
+--- Creates a branch, commits to it, and merges in a commit made in a second worktree. That worktree is on no branch,
+--- so the merge uses the commit's id. When both sides change the same line, the merge fails, names the conflicting
+--- file, and changes nothing.
 function Example.merge()
   local root = assert(Fs.mkdtemp("cosmic-git-example-"))
   local tmp, other = root .. "/topic", root .. "/beside"

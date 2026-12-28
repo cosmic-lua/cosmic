@@ -1,10 +1,13 @@
---- JSON Web Keys, signatures and tokens: the keys a server publishes
---- (RFC 7517), the compact signatures made with them (RFC 7515) and the
---- tokens those sign (RFC 7519), as an OpenID Connect provider's ID token
---- is one. Four algorithms are here, each over [`cosmic.key`]: ES256
---- (ECDSA over P-256 with SHA-256), RS256 (RSA PKCS #1 v1.5 with
---- SHA-256), PS256 (RSASSA-PSS with SHA-256) and EdDSA over Ed25519
---- (RFC 8037). An RSA key signs RS256 unless its JWK names PS256.
+--- JSON Web Keys (RFC 7517), compact signatures (RFC 7515) and signed tokens (RFC 7519). An OpenID Connect provider's
+--- ID token is one example.
+---
+--- Four algorithms are supported over [`cosmic.key`]:
+--- - ES256: ECDSA over P-256 with SHA-256
+--- - RS256: RSA PKCS #1 v1.5 with SHA-256
+--- - PS256: RSASSA-PSS with SHA-256
+--- - EdDSA: Ed25519 (RFC 8037)
+---
+--- An RSA key uses RS256 unless its JWK names PS256.
 ---
 ---     local keys = assert(Jose.keys(jwks))
 ---     local claims = assert(Jose.verify_jwt(token, keys, {
@@ -13,18 +16,13 @@
 ---     }))
 ---     print(claims.sub)
 ---
---- A token is checked before anything in it is believed: its header
---- names the algorithm, and the algorithm must be one the caller allows
---- and the key's own. `none`, a shared-secret HMAC and a header with
---- `crit` members are refused, so a token cannot choose to be checked
---- more weakly than the key's owner signs. Each function that reads a
---- key or a token takes bytes from anyone: what is not a key or a token
---- is refused with a reason, and nothing raises.
+--- Verification checks a token before trusting its contents. The header's algorithm must match both the key's
+--- algorithm and what the caller allows. `none`, shared-secret HMAC and headers with `crit` members are refused, so a
+--- token cannot downgrade verification. Every function that reads a key or token accepts untrusted bytes, returns a
+--- Failure on invalid input, and never raises.
 ---
---- [`Jose.sign`] makes tokens under a [`Key.Secret`] of [`cosmic.key`],
---- and [`Jose.jwk`] spells its public key as a JWK, for a test that
---- stands in for a provider or a client that proves itself with a signed
---- assertion.
+--- [`Jose.sign`] creates tokens with a [`Key.Secret`] from [`cosmic.key`], and [`Jose.jwk`] formats its public key as
+--- a JWK. Use them in tests that stand in for a provider, or in a client that authenticates with a signed assertion.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -81,7 +79,7 @@ local record Jose
 
   --- What [`Jose.verify`] takes.
   record VerifyOptions
-    --- The algorithms to take: all four by default.
+    --- The allowed algorithms: all four by default.
     algs?: {Algorithm}
   end
 
@@ -97,7 +95,7 @@ local record Jose
     exp?: integer
     --- When it was issued.
     iat?: integer
-    --- When it starts to count.
+    --- When the token becomes valid.
     nbf?: integer
     --- Every claim, as the payload holds it.
     claims: {string: Json.Value}
@@ -109,7 +107,7 @@ local record Jose
     issuer: string
     --- An audience `aud` must hold.
     audience: string
-    --- The algorithms to take: all four by default.
+    --- The allowed algorithms: all four by default.
     algs?: {Algorithm}
     --- The time in seconds since the epoch: the clock's by default.
     now?: integer
@@ -117,19 +115,18 @@ local record Jose
     leeway_seconds?: integer
     --- Whether the token must hold `exp` (true).
     require_exp?: boolean
-    --- The header's `typ` the token must have, compared without regard
-    --- to case and to an `application/` prefix, as RFC 7515 says; nil
-    --- takes any.
+    --- The header's `typ` the token must have, ignoring case and any `application/` prefix (RFC 7515). Nil accepts
+    --- any.
     typ?: string
   end
 end
 
---- The algorithm of [`cosmic.key`] of a key of the JOSE algorithm `alg`.
+--- Returns the [`cosmic.key`] algorithm for the JOSE algorithm `alg`.
 local function key_alg(alg: Jose.Algorithm): Key.Algorithm
   return if alg == "ES256" then "p256" elseif alg == "RS256" or alg == "PS256" then "rsa" else "ed25519" end
 end
 
---- The algorithms taken where the caller names none.
+--- The default algorithms when the caller names none.
 local ALL: {Jose.Algorithm} = { "ES256", "RS256", "PS256", "EdDSA" }
 
 --- The longest token taken, in bytes: far past any ID token, and short
@@ -143,7 +140,7 @@ local function text(object: {string: Json.Value}, name: string): string?
   return nil
 end
 
---- The bytes the base64url member `name` of `jwk` spells, or why not.
+--- Returns the decoded bytes of the base64url member `name` of `jwk`, or nil and an error message.
 local function bytes(jwk: {string: Json.Value}, name: string): string?, string
   local spelled = text(jwk, name)
   if spelled == nil then return nil, ("jose: the key has no %s"):format(name) end
@@ -215,15 +212,17 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
   return { alg = alg, kid = text(jwk, "kid"), use = text(jwk, "use"), public = key }, ""
 end
 
---- The key `jwk` holds, a JSON Web Key's members: an EC key on P-256, an
---- RSA key of 2048 to 4096 bits or an OKP key on Ed25519. Nil and why for
---- any other, for a key whose `alg` is not the one its type signs with,
---- for a private key (one with `d`), which has no place where a public
---- key is asked for, and for an `alg`, `kid` or `use` that is no string.
+--- Returns the public key from a JSON Web Key's members `jwk`: an EC key on P-256, an RSA key of 2048 to 4096 bits,
+--- or an OKP key on Ed25519.
 ---
---- A key is believed as its publisher's: an RSA exponent and an Ed25519
---- point are checked for form, not strength, so a key set is fetched
---- only from a provider the app trusts, over https.
+--- Returns nil and a failure when:
+--- - the key is any other type or size
+--- - `alg` does not match the key type
+--- - `jwk` is a private key (it has `d`), since only public keys are accepted
+--- - `alg`, `kid` or `use` is not a string
+---
+--- This function checks an RSA exponent and an Ed25519 point for form, not strength, and trusts the key as its
+--- publisher's. Fetch a key set only from a provider you trust, over https.
 ---
 ---     local key = assert(Jose.key(assert(Json.decode_object(text))))
 function Jose.key(jwk: {string: Json.Value}): (Jose.Jwk) | (nil, Failure)
@@ -249,11 +248,9 @@ local function keys_text(set: {string: Json.Value}): {Jose.Jwk}?, string
   return out, ""
 end
 
---- The signing keys of the JWK Set `set` (an object with `keys`, as a
---- provider's `jwks_uri` serves it). A key this module does not take, or
---- one whose `use` is not "sig", is left out, since a provider may
---- publish keys of other kinds beside its signing keys. Nil and why when
---- `set` holds no `keys` array.
+--- Returns the signing keys from the JWK Set `set` (an object with `keys`, as a provider's `jwks_uri` serves it).
+--- Skips any key this module does not accept or whose `use` is not "sig", since a provider may publish other keys
+--- beside its signing keys. Returns nil and a failure when `set` holds no `keys` array.
 ---
 ---     local keys = assert(Jose.keys(assert(Json.decode_object(body))))
 function Jose.keys(set: {string: Json.Value}): ({Jose.Jwk}) | (nil, Failure)
@@ -292,16 +289,19 @@ local function decode_text(token: string): Jose.Jws?, string
   }, ""
 end
 
---- The compact JWS `token`, decoded and not checked: nothing in it is
---- yet to be believed. Nil and why for text that is not three base64url
---- parts apart by dots, whose header is no JSON object or names no `alg`.
+--- Decodes the compact JWS `token` without verifying its signature. Do not trust the result until you verify it.
+---
+--- Returns nil and a failure when:
+--- - `token` is not three dot-separated base64url parts
+--- - the header is not a JSON object
+--- - the header has no `alg`
 function Jose.decode(token: string): (Jose.Jws) | (nil, Failure)
   local value, why = decode_text(token)
   if value == nil then return nil, Failure.new(why) end
   return value
 end
 
---- Whether `signature` is one of `message` under `key`.
+--- Whether `signature` is valid for `message` under `key`.
 local function checks(key: Jose.Jwk, message: string, signature: string): boolean
   if key.alg == "PS256" then return key.public:verify_pss(message, signature) end
   return key.public:verify(message, signature)
@@ -320,8 +320,7 @@ local function verify_text(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOp
   if not taken or not known(alg) then
     return nil, ("jose: the algorithm %s is not allowed"):format(quoted.line(alg))
   end
-  -- No extension is understood, so one a token says must be is refused
-  -- (RFC 7515 section 4.1.11).
+  -- This module supports no extensions, so it refuses any token with `crit` headers (RFC 7515 section 4.1.11).
   if jws.header["crit"] ~= nil then
     return nil, "jose: the token has crit members, which are not understood"
   end
@@ -342,14 +341,16 @@ local function verify_text(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOp
   return nil, "jose: the signature is not valid"
 end
 
---- The token `token`, decoded, when one of `keys` signed it with an
---- algorithm of `opts.algs`. Where the header names a `kid`, only the
---- keys of that id are tried; where it names none, every key of its
---- algorithm is. Nil and why otherwise: a token that does not decode,
---- whose algorithm is not allowed (`none` and the HMAC ones never are),
---- whose header has `crit` members, or that no key checks. An ES256
---- token has two spellings that verify, its signature's S and n - S
---- ([`cosmic.key`]'s P-256 verify), so a list of tokens used or revoked is kept
+--- Verifies and decodes `token` using `keys` and an algorithm in `opts.algs`. If the header names a `kid`, this
+--- function tries only keys with that id. Otherwise, it tries every key of the token's algorithm.
+---
+--- Returns nil and a failure when:
+--- - `token` does not decode
+--- - the algorithm is not allowed (`none` and HMAC algorithms are never allowed)
+--- - the header has `crit` members
+--- - no key verifies the signature
+---
+--- An ES256 token has two valid signatures, S and n - S ([`cosmic.key`]'s P-256 verify). Track used or revoked tokens
 --- by a claim (`jti`, or `sub` and `iat`), never by the token's text.
 ---
 ---     local jws = assert(Jose.verify(token, keys, { algs = { "ES256" } }))
@@ -359,8 +360,7 @@ function Jose.verify(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOptions)
   return value
 end
 
---- A NumericDate claim `name` of `claims` as whole seconds; nil where it
---- is absent, false where it is no number.
+--- Returns the NumericDate claim `name` of `claims` as whole seconds, nil if absent, or false if not a number.
 local function date(claims: {string: Json.Value}, name: string): (integer | boolean)?
   local value = claims[name]
   if value == nil then return nil end
@@ -444,14 +444,11 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
   }, ""
 end
 
---- The claims of the JWT `token`, when one of `keys` signed it as
---- [`Jose.verify`] checks, `iss` is `opts.issuer`, `aud` holds
---- `opts.audience`, and the time is within its `nbf` and `exp` and not
---- before its `iat`, give or take `opts.leeway_seconds`. Nil and why otherwise,
---- including for a header whose `typ` is not `opts.typ`, a payload that
---- is no JSON object, a `sub` that is absent, empty or no string, a
---- date claim that is no number, and no `exp` unless `opts.require_exp`
---- is false.
+--- Returns the claims of the JWT `token` when one of `keys` signed it, as [`Jose.verify`] checks. Requires that `iss`
+--- is `opts.issuer`, `aud` holds `opts.audience`, and the time is within `nbf` and `exp` and not before `iat`,
+--- allowing `opts.leeway_seconds`. Returns nil and a failure otherwise. Also fails if the header's `typ` is not
+--- `opts.typ` or the payload is not a JSON object. Fails if `sub` is absent, empty or not a string, a date claim is
+--- not a number, or `exp` is absent unless `opts.require_exp` is false.
 ---
 ---     local claims = assert(Jose.verify_jwt(token, keys, {
 ---       issuer = "https://accounts.example.com", audience = "my-client-id",
@@ -462,7 +459,7 @@ function Jose.verify_jwt(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOptions)
   return value
 end
 
---- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
+--- Returns the JOSE algorithm for the [`cosmic.key`] algorithm `alg`.
 local function jose_alg(alg: Key.Algorithm): Jose.Algorithm
   if alg == "x25519" then error("jose: an X25519 key cannot sign", 3) end
   if alg == "ml-kem-768" then error("jose: an ML-KEM key cannot sign", 3) end
@@ -472,9 +469,8 @@ local function jose_alg(alg: Key.Algorithm): Jose.Algorithm
   return if alg == "p256" then "ES256" elseif alg == "rsa" then "RS256" else "EdDSA" end
 end
 
---- The JSON Web Key of `key`, as a provider publishes it in a key set:
---- [`Key.Public.jwk`]'s members, with `alg`, `use` of "sig" and, when
---- given, `kid`. [`Jose.key`] reads it back. Raises on an X25519 or ML-DSA key.
+--- Returns the JSON Web Key of `key` as a provider publishes it in a key set: [`Key.Public.jwk`]'s members plus
+--- `alg`, `use` set to "sig", and `kid` when given. [`Jose.key`] reads it back. Raises on an X25519 or ML-DSA key.
 ---
 ---     local key = Key.generate("p256")
 ---     local set = { keys = Json.array({ Jose.jwk(key.public, "2026-11") }) }
@@ -489,11 +485,10 @@ function Jose.jwk(key: Key.Public, kid?: string): {string: Json.Value}
   return jwk
 end
 
---- The compact JWS of `payload` under `key`, with a header of the key's
---- `alg` (ES256, RS256 or EdDSA) and the members of `header` (`kid` and
---- `typ`, say). An RSA key signs PS256 where `header` names that `alg`.
---- Raises on an X25519 or ML-DSA key, on another `alg` than the key's,
---- and on a payload or a header that is not JSON.
+--- Returns the compact JWS of `payload` signed with `key`. The header includes the key's `alg` (ES256, RS256 or
+--- EdDSA) and the members of `header` (such as `kid` and `typ`). An RSA key signs with PS256 when `header` names that
+--- `alg`. Raises on an X25519 or ML-DSA key, on an `alg` that does not match `key`, or on a payload or header that is
+--- not JSON.
 ---
 ---     local key = Key.generate("p256")
 ---     local token = Jose.sign(key, { iss = "https://example.com", sub = "ada" }, { kid = "2026-11" })

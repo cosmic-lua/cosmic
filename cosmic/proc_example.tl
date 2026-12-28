@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.proc`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.proc`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Fs = require("cosmic.fs")
 local Highlight = require("cosmic.highlight")

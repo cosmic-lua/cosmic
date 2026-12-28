@@ -16,43 +16,33 @@
 ---       end,
 ---     }))
 ---
---- [`Acme.Client.issue`] runs the whole flow: it places an order, has
---- `present` publish each challenge's response, tells the server to
---- check it, waits for the order to be ready, sends a certificate
---- signing request ([`Acme.csr`]) and fetches the chain. Each step is a
---- method of its own too, for a caller that drives the flow itself.
+--- [`Acme.Client.issue`] runs the whole flow. It places an order, calls `present` to publish each challenge's
+--- response, tells the server to check it, waits for the order to be ready, sends a certificate signing request
+--- ([`Acme.csr`]), and fetches the chain. Each step also has its own method for a caller that drives the flow itself.
 ---
---- Two challenges are here. For "http-01", `present` serves
---- `key_authorization` as the body of `http://<name>/<path>` on port
---- 80. For "dns-01", `present` puts `dns_value` in a TXT record named
---- `dns_name`; a wildcard name (`*.example.com`) takes only dns-01.
+--- Two challenges are supported. For "http-01", `present` serves `key_authorization` as the body of
+--- `http://<name>/<path>` on port 80. For "dns-01", `present` puts `dns_value` in a TXT record named `dns_name`. A
+--- wildcard name (`*.example.com`) requires dns-01.
 ---
---- [`Acme.auto`] does all of it for a server: it keeps a certificate in a
---- directory and renews it, serving the http-01 check on the server's
---- own `clear` listener, so a server gets HTTPS from a public CA with no
---- other program, and [`cosmic.web`]'s serve takes one as `acme`. In a task of
---- [`Poll.run`] every request and pause of a client waits through the
---- run, so the server goes on meanwhile.
+--- [`Acme.auto`] handles this for a server. It keeps a certificate in a directory, renews it, and serves http-01
+--- checks on the server's `clear` listener. A server gets HTTPS from a public CA with no other program, and
+--- [`cosmic.web`]'s serve takes one as `acme`. In a [`Poll.run`] task, every client request and pause waits through
+--- the run, so the server keeps running.
 ---
---- An account key and a certificate key are each a [`Key.Secret`] of
---- [`cosmic.key`], P-256 or RSA: RSA for a server or a client of the
---- certificate that takes RSA alone. Let's Encrypt takes no Ed25519
---- key, so none is taken here. Keep the account key's secret: the
---- account is that key, and a lost one means a new account. Use another
---- key for the certificate. A key's `pem` is its secret as a web server
---- reads one, and [`Key.decode`] reads it back, or a key OpenSSL wrote.
+--- An account key and a certificate key are each a [`Key.Secret`] of [`cosmic.key`], either P-256 or RSA. Use RSA
+--- when a server or a client of the certificate accepts only RSA. Ed25519 is not supported because Let's Encrypt does
+--- not accept it. Keep the account key's secret: the account is that key, and losing it means creating a new account.
+--- Use another key for the certificate. A key's `pem` holds its secret in the format web servers read, and
+--- [`Key.decode`] reads it back, or a key OpenSSL wrote.
 ---
---- Every fallible function returns a value or `nil` and a `Failure`,
---- whose text opens `acme: `. A problem document the server sends (RFC 8555
---- section 6.7) is named in the why by its type and detail. A request
---- the server refuses for a stale nonce (`badNonce`) is sent again once
---- with the fresh nonce it handed back, as section 6.5 asks.
+--- Every fallible function returns a value or `nil` and a `Failure`, whose text starts with `acme: `. A problem
+--- document from the server (RFC 8555 section 6.7) appears in the failure with its type and detail. If the server
+--- refuses a request for a stale nonce (`badNonce`), the client retries once with the fresh nonce from the response
+--- (section 6.5).
 ---
---- Every URL the client sends to, the directory's and each one the
---- server names, is https, and no redirect is followed.
---- [`Acme.Client.issue`] refuses an authorization of a name it did not
---- ask for, and a chain whose leaf does not certify the certificate's
---- key for exactly the names asked for.
+--- Every URL the client uses, both the directory URL and each URL from the server, must be https. The client follows
+--- no redirects. [`Acme.Client.issue`] refuses any authorization for an unrequested name, and any chain whose leaf
+--- does not certify the certificate's key for the exact requested names.
 
 -- TODO: tls-alpn-01 for Acme.auto, which needs a TLS configuration chosen
 -- by ALPN in cosmic.tls; several certificates (sets of names, or an RSA
@@ -97,10 +87,8 @@ local record Acme
     url: string
     --- "pending", "processing", "valid" or "invalid".
     status: string
-    --- The server's token for the challenge: base64url, as RFC 8555
-    --- section 8.1 holds it to. A challenge with any other token is
-    --- refused where it is read, so `path` and `dns_name` hold no other
-    --- byte.
+    --- The server's base64url token for the challenge (RFC 8555 section 8.1). A challenge with any other token is
+    --- refused when read, so `path` and `dns_name` contain no other bytes.
     token: string
     --- The name the challenge proves control of, with no `*.`.
     domain: string
@@ -126,14 +114,13 @@ local record Acme
     url: string
     --- "pending", "valid", "invalid", "deactivated", "expired" or "revoked".
     status: string
-    --- The identifier's value, a DNS name, with no `*.`. An
-    --- authorization for an identifier of another type, or a value that
-    --- is no DNS name, is refused where it is read.
+    --- The identifier's value, a DNS name, with no `*.`. An authorization with another identifier type or a non-DNS
+    --- value is refused when read.
     domain: string
     --- Whether the order asked for `*.<domain>`.
     wildcard: boolean
-    --- The challenges the server offers, any one of which proves it. One
-    --- with no token, such as "dns-persist-01", is left out.
+    --- The challenges the server offers, any one of which proves the authorization. Challenges without a token, such
+    --- as "dns-persist-01", are omitted.
     challenges: {Challenge}
   end
 
@@ -160,7 +147,7 @@ local record Acme
     --- Whether the caller agrees to the server's terms of service, which
     --- `terms` names once the directory is read.
     terms_agreed?: boolean
-    --- Whether only an existing account is looked up, none created.
+    --- Whether to look up an existing account without creating one.
     only_existing?: boolean
   end
 
@@ -170,28 +157,25 @@ local record Acme
     key: Key.Secret
     --- The challenge type to complete, "http-01" when nil.
     challenge?: ChallengeType
-    --- Publishes a challenge's response before the server checks it:
-    --- true, or nil and why, which stops the issue. The server checks
-    --- as soon as this returns, so it returns only once the response is
-    --- reachable: a dns-01 record has spread to the zone's servers.
+    --- Publishes a challenge's response before the server checks it. Returns true, or nil and a Failure to stop
+    --- issuance. The server checks as soon as this returns, so return only once the response is reachable (for
+    --- dns-01, once the record has propagated to the zone's servers).
     present: function(challenge: Challenge): (true) | (nil, Failure)
     --- Withdraws what `present` published, once the authorization is
     --- settled either way. Whether it worked is not checked.
     cleanup?: function(challenge: Challenge)
   end
 
-  --- How [`Acme.Client.wait`] polls, and how long
-  --- [`Acme.Client.certificate`] asks again for a certificate not found.
+  --- How [`Acme.Client.wait`] polls, and how long [`Acme.Client.certificate`] retries when a certificate is not
+  --- found.
   record WaitOptions
     --- The longest wait in all, in nanoseconds: 2 minutes when nil.
     timeout_ns?: integer
-    --- The wait between polls when the server names none in a
-    --- `Retry-After`, in nanoseconds: 2 seconds when nil.
+    --- The wait between polls in nanoseconds when the server sends no `Retry-After` header: 2 seconds when nil.
     interval_ns?: integer
   end
 
-  --- The transport [`Acme.ClientOptions.request`] names: what
-  --- [`Http.request`] is.
+  --- The HTTP transport function for [`Acme.ClientOptions.request`], matching [`Http.request`].
   type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
   --- What [`Acme.client`] takes.
@@ -211,12 +195,9 @@ local record Acme
     --- [`Acme.Client.wait`]'s options for every wait [`Acme.Client.issue`]
     --- makes.
     wait?: WaitOptions
-    --- The longest the client waits out the `Retry-After`s of 429s
-    --- (`rateLimited`) for one request, before it sends it again, in
-    --- nanoseconds: 1 minute when nil, 0 for none. The directory read
-    --- and newNonce a signed request needs count toward its wait. A
-    --- longer wait fails the request, saying how long the server asked
-    --- for.
+    --- Maximum time in nanoseconds to wait on 429 (`rateLimited`) `Retry-After` headers before retrying one request:
+    --- 1 minute when nil, 0 to never wait. Directory reads and newNonce fetches for a signed request count toward
+    --- this wait. If the server asks for a longer wait, the request fails and reports the requested duration.
     rate_limit_wait_ns?: integer
     --- True to talk to a server that offers no hybrid ML-KEM key
     --- exchange, as [`Http.Options.classical`] says. Let's Encrypt
@@ -226,12 +207,10 @@ local record Acme
 
   --- What [`Acme.AutoOptions.dns`] takes: dns-01 in place of http-01.
   record DnsHooks
-    --- Puts the TXT record `challenge.dns_name` with the value
-    --- `challenge.dns_value` in the zone. Returns true only once the
-    --- zone's servers respond with it, or nil and why, which stops the
-    --- issue.
+    --- Puts the TXT record `challenge.dns_name` with value `challenge.dns_value` in the zone. Returns true only once
+    --- the zone's servers serve it, or nil and a Failure to stop issuance.
     present: function(challenge: Challenge): (true) | (nil, Failure)
-    --- Removes it, once the authorization is settled either way.
+    --- Removes the TXT record once the authorization settles, whether it succeeded or failed.
     cleanup?: function(challenge: Challenge)
   end
 
@@ -240,12 +219,10 @@ local record Acme
     --- The DNS names the certificate is for, the first its subject. A
     --- wildcard (`*.example.com`) needs `dns`.
     names: {string}
-    --- The directory the account key and the certificate are kept in,
-    --- made with mode 0700 where missing: `account.pem`, the account's
-    --- key, made on the first issue; and `certificate.pem`, the chain
-    --- and its key. A restart serves the certificate kept there and asks
-    --- the CA for nothing, which matters: Let's Encrypt issues only a
-    --- few certificates a week for one set of names.
+    --- The directory that stores the account key and certificate, created with mode 0700 if missing. It holds
+    --- `account.pem` (the account key, created on the first issue) and `certificate.pem` (the chain and its key). On
+    --- restart, the server uses the stored certificate without contacting the CA. This matters because Let's Encrypt
+    --- issues only a few certificates a week for one set of names.
     dir: string
     --- Agreement to the CA's terms of service, which an account needs.
     terms_agreed: boolean
@@ -253,9 +230,8 @@ local record Acme
     contact?: {string}
     --- The directory URL: [`Acme.LETS_ENCRYPT`] when nil.
     directory?: string
-    --- The certificate's key, the same at every renewal: one that
-    --- [`Key.decode`] or [`Key.generate`] made. A new P-256 key for each
-    --- certificate when nil.
+    --- The certificate's key from [`Key.decode`] or [`Key.generate`], reused at every renewal. When nil, a new P-256
+    --- key is generated for each certificate.
     key?: Key.Secret
     --- Hooks that complete dns-01 in place of http-01.
     dns?: DnsHooks
@@ -274,29 +250,22 @@ local record Acme
   --- A certificate from an ACME CA kept current for a server, from
   --- [`Acme.auto`].
   record Auto
-    --- The certificate, for a server's `tls`: each load serves the one
-    --- kept in `dir` while it is valid as long as the load asks, and
-    --- issues a new one otherwise.
+    --- The certificate for a server's `tls`. Each load uses the certificate in `dir` if it stays valid for the
+    --- requested duration, and issues a new one otherwise.
     certs: Tls.Certs
     --- What `certs` loads from, for a caller that makes its own
     --- [`Tls.certs`] of it. One process at a time uses a `dir`, so only
     --- one Certs loads from it.
     source: Tls.Source
-    --- `certs`' [`Tls.CertsOptions.again`]: true where the last load of
-    --- `source` failed in a way a later one may not: the CA did not answer, or
-    --- answered 429 or a server error, a check of a name failed or did
-    --- not end in time, or `dns.present` failed other than by a 4xx
-    --- refusal. False for what the
-    --- CA refused outright, and what failed here, such as an account key
-    --- in `dir` that cannot be read.
+    --- `certs`' [`Tls.CertsOptions.again`]. Returns true if the last load of `source` failed with a retryable error:
+    --- the CA did not respond, returned 429 or a server error, a name check failed or timed out, or `dns.present`
+    --- failed other than by a 4xx refusal. Returns false for outright CA refusals and local failures, such as an
+    --- unreadable account key in `dir`.
     again: function(): boolean
-    --- The response an http-01 check of this server asks for at
-    --- `path`, while one is pending; nil otherwise.
+    --- Returns the http-01 challenge response for `path` while a check is pending, or nil otherwise.
     answer: function(self: Auto, path: string): string?
-    --- A handler for a server's `handle` that handles the http-01 checks
-    --- of the requests that came in the clear and redirects their
-    --- others to HTTPS (308), handing every request over TLS to `after`
-    --- (404 when nil).
+    --- Returns a handler for a server's `handle`. On clear requests, it serves http-01 checks and redirects all other
+    --- requests to HTTPS with 308. On TLS requests, it calls `after`, or returns 404 when `after` is nil.
     handler: function(self: Auto, after?: function(req: Server.Request): Server.Reply): function(req: Server.Request): Server.Reply
   end
 
@@ -311,38 +280,33 @@ local record Acme
     --- The account key's thumbprint (RFC 7638), base64url.
     thumbprint: string
 
-    --- The server's directory, read once and kept: each resource's
-    --- name (`newNonce`, `newAccount`, `newOrder`, ...) to its URL, and
-    --- `terms` for the terms of service when the server has one.
+    --- Returns the server's directory, read once and cached. The table maps each resource name (`newNonce`,
+    --- `newAccount`, `newOrder`, ...) to its URL, and `terms` to the terms of service when the server has one.
     directory: function(self: Client): ({string: string}) | (nil, Failure)
-    --- The account's URL, created (or, with `only_existing`, found)
-    --- under the client's key, and kept for every later request. For a
-    --- key with an account already, it returns that account.
+    --- Returns the account's URL, creating an account under the client's key and keeping it for later requests. With
+    --- `only_existing`, it looks up an existing account instead. If the key already has an account, it returns that
+    --- account.
     account: function(self: Client, opts?: AccountOptions): (string) | (nil, Failure)
-    --- A new order for the DNS names `names`.
+    --- Creates a new order for the DNS names `names`.
     order: function(self: Client, names: {string}): (Order) | (nil, Failure)
-    --- The order at `url`, read again.
+    --- Reads the order at `url` again and returns it.
     get_order: function(self: Client, url: string): (Order) | (nil, Failure)
-    --- The authorization at `url`.
+    --- Returns the authorization at `url`.
     authorization: function(self: Client, url: string): (Authorization) | (nil, Failure)
-    --- Tells the server to check the challenge: true, or nil and why.
+    --- Tells the server to check `challenge`. Returns true, or nil and a failure.
     respond: function(self: Client, challenge: Challenge): (true) | (nil, Failure)
-    --- Polls the order or authorization at `url` until its status is
-    --- not "pending" or "processing", and returns that status. Nil and
-    --- why when the time runs out.
+    --- Polls the order or authorization at `url` until its status is not "pending" or "processing", and returns that
+    --- status. Returns nil and a failure if the wait times out.
     wait: function(self: Client, url: string, opts?: WaitOptions): (string) | (nil, Failure)
     --- Sends the DER certificate signing request `csr` to the order's
     --- `finalize` URL, and returns the order as it stands after.
     finalize: function(self: Client, order: Order, csr: string): (Order) | (nil, Failure)
-    --- The certificate chain at `url`, as PEM. After a 404 problem the
-    --- URL is asked again, as [`wait`] polls, until the wait's time runs
-    --- out: just after an order is valid, a CA may not have its
-    --- certificate in every place yet (Let's Encrypt answers 404
-    --- "Certificate not found").
+    --- Returns the certificate chain at `url` as PEM. On a 404 problem, it polls the URL again like [`wait`] until
+    --- the wait times out. Right after an order becomes valid, a CA may not have the certificate in every place yet
+    --- (Let's Encrypt returns 404 "Certificate not found").
     certificate: function(self: Client, url: string, opts?: WaitOptions): (string) | (nil, Failure)
-    --- A certificate for the DNS names `names` under `opts.key`: the
-    --- whole flow, as the module's doc says. Returns the chain as PEM,
-    --- once its leaf is found to certify `opts.key` for exactly `names`.
+    --- Issues a certificate for the DNS names `names` under `opts.key`, running the full flow described in the module
+    --- doc. Returns the chain as PEM after verifying that its leaf certifies `opts.key` for exactly `names`.
     issue: function(self: Client, names: {string}, opts: IssueOptions): (string) | (nil, Failure)
   end
 end
@@ -360,8 +324,7 @@ local OID_COMMON_NAME <const> = "2.5.4.3"
 local OID_EXTENSION_REQUEST <const> = "1.2.840.113549.1.9.14"
 local OID_SUBJECT_ALT_NAME <const> = "2.5.29.17"
 
---- The JWS algorithm of a key of each algorithm ACME servers take: an
---- Ed25519 key is none of them.
+--- JWS algorithm for each key algorithm ACME servers accept; Ed25519 is not accepted.
 local JWS_ALGS <const>: {string: string} = { p256 = "ES256", rsa = "RS256" }
 
 --- The DER AlgorithmIdentifier of the X.509 signature `key` makes:
@@ -392,13 +355,10 @@ local function valid_name(name: string): boolean
   return true
 end
 
---- The DER certificate signing request (PKCS #10, RFC 2986) for the DNS
---- names `names` under `key`: the first name is the subject's common
---- name when it fits one (64 characters at most), and every name is a
---- subjectAltName, as ACME asks (RFC 8555 section 7.4). Nil and why for
---- no names, a key that is neither P-256 nor RSA, or a name that is not
---- dot-separated labels of 1 to 63 letters, digits and inner hyphens
---- after an optional `*.`.
+--- Returns the DER certificate signing request (PKCS #10, RFC 2986) for the DNS names `names` under `key`. The first
+--- name is the subject's common name if it is at most 64 characters. Every name is a subjectAltName, as ACME requires
+--- (RFC 8555 section 7.4). Returns nil and a failure if `names` is empty, `key` is neither P-256 nor RSA, or any name
+--- is not dot-separated labels of 1 to 63 letters, digits and inner hyphens after an optional `*.`.
 ---
 ---     local csr = assert(Acme.csr(Key.generate("p256"), { "example.com" }))
 function Acme.csr(key: Key.Secret, names: {string}): (string) | (nil, Failure)
@@ -468,14 +428,13 @@ local function strings(object: {string: Json.Value}, name: string): {string}
   return out
 end
 
---- `text`, which the server sent where the protocol has a word: as it is
---- where it is a short one, else quoted.
+--- Formats a protocol word sent by the server: returns `text` as is if it is a short word, or quoted otherwise.
 local function word(text: string): string
   return if #text <= 40 and text:find("^%w+$") ~= nil then text else quoted.line(text) end
 end
 
---- The why of a response that is not what was asked: its problem
---- document's type and detail when it has one, else its status.
+--- Builds a failure from an unexpected response, using its problem document's type and detail if present, or its HTTP
+--- status otherwise.
 local function problem(body: Http.Reply, doing: string): Failure
   local object, _ = Json.decode_object(body.body)
   if object ~= nil and field(object, "type") ~= "" then
@@ -493,8 +452,7 @@ local function is_bad_nonce(body: Http.Reply): boolean
   return object ~= nil and field(object, "type") == "urn:ietf:params:acme:error:badNonce"
 end
 
---- How long a `Retry-After` header asks to wait, in nanoseconds, or nil
---- for none this reads (a number of seconds).
+--- Returns the `Retry-After` wait in nanoseconds (from a number of seconds), or nil if absent or invalid.
 local function retry_after(body: Http.Reply): integer?
   local value = body.headers["retry-after"]
   local seconds = value and math.tointeger(tonumber(value))
@@ -503,9 +461,8 @@ local function retry_after(body: Http.Reply): integer?
   return Clock.seconds(math.min(seconds, 86400))
 end
 
---- How long a 429's `Retry-After` asks to wait, in nanoseconds, uncapped
---- (but by what an integer holds): delta-seconds or an HTTP date, a date
---- in the past 0; nil for none, or one that reads as neither.
+--- Returns the `Retry-After` wait for a 429 response in nanoseconds, capped only by integer range. Accepts
+--- delta-seconds or an HTTP date (returning 0 for a past date), or nil if absent or invalid.
 local function rate_limit_wait(body: Http.Reply): integer?
   local text = body.headers["retry-after"]
   if text == nil then return nil end
@@ -527,8 +484,7 @@ local record Spent
   mut ns: integer
 end
 
---- The shortest wait a 429 counts for, so one asking for none is not sent
---- again without end.
+--- Minimum wait counted for a 429, so a response asking for no wait does not cause endless retries.
 local RATE_WAIT_LEAST <const> = Clock.ms(100)
 
 local function read_order(url: string, object: {string: Json.Value}): Acme.Order
@@ -547,8 +503,7 @@ local function read_order(url: string, object: {string: Json.Value}): Acme.Order
   }
 end
 
---- The challenge `object` of an authorization of `domain`, or nil and
---- why its token is not base64url.
+--- Reads the challenge `object` for `domain`. Returns nil and a failure if its token is not base64url.
 local function read_challenge(thumbprint: string, domain: string,
                               object: {string: Json.Value}): (Acme.Challenge) | (nil, Failure)
   local token = field(object, "token")
@@ -574,9 +529,8 @@ local function read_challenge(thumbprint: string, domain: string,
   return challenge
 end
 
---- The authorization `object` read from `url`, or nil and why its
---- identifier is not a DNS name (RFC 8555 section 7.1.4: of type "dns",
---- a wildcard's with no `*.`) or a challenge's token is not base64url.
+--- Reads the authorization `object` from `url`. Returns nil and a failure if its identifier is not a DNS name (RFC
+--- 8555 section 7.1.4: type "dns", without `*.` for wildcards) or if any challenge token is not base64url.
 local function read_authorization(thumbprint: string, url: string,
                                   object: {string: Json.Value}): (Acme.Authorization) | (nil, Failure)
   local identifier = object_at(object, "identifier")
@@ -587,8 +541,7 @@ local function read_authorization(thumbprint: string, url: string,
   end
   local challenges: mut {Acme.Challenge} = {}
   for _, challenge in ipairs(objects_at(object, "challenges")) do
-    -- A type of a later specification, such as dns-persist-01, may have no
-    -- token, and must not stop the use of the others.
+    -- Newer challenge types, such as dns-persist-01, may have no token and must not block the other challenges.
     if challenge["token"] ~= nil then
       local read, why = read_challenge(thumbprint, domain, challenge)
       if read == nil then return nil, why end
@@ -611,7 +564,7 @@ local function is_https(url: string): boolean
   return url:sub(1, 8):lower() == "https://" and url:find("^[^/?#]", 9) ~= nil
 end
 
---- The why of a request to `url` refused for not being https.
+--- Returns a failure for a request to `url` refused because it is not https.
 local function not_https(doing: string, url: string): Failure
   return Failure.new(("acme: %s: %s is not an https URL"):format(doing, quoted.line(url)))
 end
@@ -624,9 +577,8 @@ local record Leaf
   spki: string
 end
 
---- What the first certificate of the PEM `chain` certifies (RFC 5280
---- section 4.1); nil and why where it cannot be read, or where a
---- subject alternative name is of another kind than a DNS name.
+--- Reads what the first certificate in the PEM `chain` certifies (RFC 5280 section 4.1). Returns nil and a failure if
+--- it cannot be read or if a subject alternative name is not a DNS name.
 local function leaf_of(chain: string): (Leaf) | (nil, Failure)
   local body = chain:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-")
   if body == nil then return nil, Failure.new("acme: the issued certificate cannot be read") end
@@ -674,8 +626,8 @@ local function leaf_of(chain: string): (Leaf) | (nil, Failure)
   return leaf
 end
 
---- Whether the leaf of the PEM `chain` certifies `key` for exactly the
---- DNS names `names`: true, or nil and why.
+--- Checks that the leaf of the PEM `chain` certifies `key` for exactly the DNS names `names`. Returns true, or nil
+--- and a failure.
 local function leaf_matches(chain: string, key: Key.Secret, names: {string}): (true) | (nil, Failure)
   local leaf, why = leaf_of(chain)
   if leaf == nil then return nil, why end
@@ -706,10 +658,9 @@ end
 --- How long one request to the server may take.
 local REQUEST_TIMEOUT <const> = Clock.minutes(1)
 
---- A session with the ACME server whose directory is `opts.directory`,
---- under the account key `opts.key`. It sends nothing until a method
---- needs it. Raises on a directory that is not a string, or a key that
---- is no P-256 or RSA [`Key.Secret`].
+--- Returns a session with the ACME server at `opts.directory` under the account key `opts.key`. It sends no requests
+--- until a method needs one. Raises if `opts.directory` is not a string, or if `opts.key` is not a P-256 or RSA
+--- [`Key.Secret`].
 ---
 ---     local client = Acme.client({ directory = Acme.LETS_ENCRYPT, key = Key.generate("p256"), classical = true })
 function Acme.client(opts: Acme.ClientOptions): Acme.Client
@@ -744,10 +695,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     if fresh ~= nil and fresh ~= "" then nonce = fresh end
   end
 
-  --- Pauses for a 429 `body`'s Retry-After and adds the pause to
-  --- `spent`, while the 429s' waits of one request stay within
-  --- `rate_limit_wait_ns` (each counted as 100 ms at the least); else nil
-  --- and why `doing` failed.
+  --- Pauses for a 429 `body`'s Retry-After and adds the wait to `spent`, counting each wait as at least 100 ms.
+  --- Returns true if the total wait stays within `rate_limit_wait_ns`, or nil and a failure for `doing`.
   local function waited_out(body: Http.Reply, doing: string, spent: Spent): (true) | (nil, Failure)
     local asked = rate_limit_wait(body)
     local wait = if asked ~= nil then math.max(asked, RATE_WAIT_LEAST) else nil end
@@ -761,10 +710,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     return true
   end
 
-  --- `method` sent to `url` unsigned, as the directory's GET and
-  --- newNonce's HEAD are, and sent again after a 429 as `post` sends
-  --- a signed one, its waits counted in `spent`. A 429 to the HEAD that
-  --- hands back a nonce is answer enough.
+  --- Sends an unsigned `method` request to `url`, as used for the directory GET and newNonce HEAD. Retries on 429
+  --- like `post`, counting waits in `spent`. A 429 to HEAD that includes a nonce is returned as is.
   local function unsigned(method: string, url: string, doing: string, spent: Spent): (Http.Reply) | (nil, Failure)
     while true do
       -- No redirect is followed, here or anywhere: it could lead off https.
@@ -825,9 +772,8 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     return got
   end
 
-  --- Pauses before a poll asks again, as `w` and `body`'s Retry-After
-  --- say: true, false once the wait that began at `started` is spent,
-  --- or nil and why the pause was cut short.
+  --- Pauses before the next poll according to `w` and `body`'s Retry-After. Returns true after pausing, false if the
+  --- timeout from `started` has elapsed, or nil and a failure if the pause was interrupted.
   local function paused(w: Acme.WaitOptions, started: integer, body: Http.Reply, doing: string):
       (boolean) | (nil, Failure)
     local left = (w.timeout_ns or Clock.minutes(2)) - (Clock.monotonic_ns() - started)
@@ -1147,8 +1093,7 @@ local OWNER_DIR <const> = 0x1c0
 --- Mode 0600, for a file only its owner reads.
 local OWNER_FILE <const> = 0x180
 
---- The certificate's chain and key out of the one file `text` keeps
---- them in, the chain first.
+--- Splits the certificate chain and private key from `text`, with the chain first.
 local function pair_in(text: string): Tls.Pair?
   local key_at = text:find("-----BEGIN [%u ]*PRIVATE KEY-----")
   if key_at == nil or key_at == 1 then return nil end
@@ -1170,13 +1115,12 @@ local function fresh(pair: Tls.Pair, names: {string}, min_validity_ns?: integer)
   return leaf.not_after_ns - Clock.now_ns() >= (min_validity_ns or Clock.minutes(1))
 end
 
---- The account key kept at `path`, made and written there (mode 0600)
---- where there is none.
+--- Returns the account key at `path`, generating and writing one (mode 0600) if none exists.
 local function account_key(path: string): (Key.Secret) | (nil, Failure)
   local key = Key.generate("p256")
-  -- Written to a temporary neighbor and linked, with no look first: a key there,
-  -- made by another process however lately, is an account, read and never
-  -- written over, and a loss of power leaves no cut key at `path`, which no start would replace.
+  -- Write to a temporary file and link without checking first. If another process just created a key there, read it
+  -- instead of overwriting it. A power loss also never leaves a partial key at `path`, which later starts would not
+  -- replace.
   local wrote, refused = Fs.write_new(path, key:pem(), OWNER_FILE)
   if wrote == nil and refused.errno == sys.EEXIST then
     local text, unread = Fs.read(path)
@@ -1192,11 +1136,9 @@ local function account_key(path: string): (Key.Secret) | (nil, Failure)
   return key
 end
 
---- Whether an issue that ended at the CA's response `body` may succeed
---- later: a 429, a server error or a nonce it did not take; or an order
---- or authorization that will not become valid, or has not yet, a
---- `pending` authorization only where one of its challenges, by token,
---- is in `presented`.
+--- Whether an issue that ended at the CA's response `body` may succeed later. Returns true for a 429, a server error,
+--- a rejected nonce, or an order or authorization that has not become valid or will not. A `pending` authorization
+--- counts only if one of its challenge tokens is in `presented`.
 local function may_pass(body: Http.Reply, presented: {string: boolean}): boolean
   if body.status == 429 or body.status >= 500 or is_bad_nonce(body) then return true end
   if body.status // 100 ~= 2 then return false end
@@ -1230,10 +1172,9 @@ local function host_of(header?: string): string?
   return host
 end
 
---- A certificate for `opts.names` from an ACME CA, kept in `opts.dir`
---- and renewed, for a server: its `certs` is the server's `tls`, and
---- its `handler` handles the CA's http-01 check on the server's
---- `clear` listener, which is port 80 for a public CA.
+--- Manages an ACME certificate for `opts.names`, keeping and renewing it in `opts.dir`. Use its `certs` for the
+--- server's `tls`, and its `handler` to serve the CA's http-01 checks on the server's `clear` listener (port 80 for a
+--- public CA).
 ---
 ---     local auto = Acme.auto({ names = { "example.com" }, dir = "/var/lib/app/acme",
 ---       terms_agreed = true, contact = { "mailto:ops@example.com" }, classical = true })
@@ -1242,17 +1183,12 @@ end
 ---       tls = auto.certs, handle = auto:handler(app),
 ---     })
 ---
---- The server listens before it first loads the certificate, and its
---- `clear` listener serves the check while the CA makes it, so a first
---- start with an empty `dir` issues one in place. Where that fails in a
---- way a later try may not ([`Acme.Auto.again`]), `on_error` is told
---- and the server tries again, a minute later and then less often, at
---- most an hour apart. A certificate is renewed a third of its life before it expires, as [`cosmic.tls`]
---- says. A restart takes the certificate in `dir` where it names
---- every one of `names`; a change of `names` issues another. One
---- process at a time uses a `dir`. Raises on options out of shape, among
---- them a wildcard name with no `dns`, and Let's Encrypt without
---- `classical`.
+--- The server listens before it first loads the certificate, and its `clear` listener serves the check while the CA
+--- makes it. A first start with an empty `dir` therefore issues a certificate in place. If that fails in a retryable
+--- way ([`Acme.Auto.again`]), it calls `on_error` and retries after one minute, backing off up to one hour. It renews
+--- a certificate a third of its life before it expires, as [`cosmic.tls`] says. On restart, it reuses the certificate
+--- in `dir` if it covers all of `names`; changing `names` issues a new one. Only one process may use a `dir` at a
+--- time. Raises on invalid options, including a wildcard name without `dns` or Let's Encrypt without `classical`.
 function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
   if type(opts.names) ~= "table" or #opts.names == 0 then
     error("acme: auto's opts.names is a list of one DNS name or more", 2)

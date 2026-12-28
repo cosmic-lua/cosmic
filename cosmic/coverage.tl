@@ -34,15 +34,12 @@ local record Coverage
   --- lines is written, not copied.
   type Tally = mut {string: mut {integer: boolean}}
 
-  --- One of the core's own C functions: `path` is its file by
-  --- repository path, `line` the line it begins on, which a hit names
-  --- when the function was entered, and `name` its name.
+  --- One of the core's own C functions: `path` is its repository path, `line` is its starting line, and `name` is its
+  --- name. A hit on `line` means the function was entered.
   type Function = NativeCoverage.Function
 
-  --- An opaque handle to one open collection window, compared only by
-  --- identity: the value `start` returns is the only value `stop`
-  --- accepts back to close that same window. It carries no fields --
-  --- there is nothing for a caller to read or forge a lookalike from.
+  --- An opaque handle to one open collection window, compared only by identity. Only the value `start` returns can
+  --- close that window in `stop`. It carries no fields, so a caller cannot read it or forge a lookalike.
   record Session
   end
 end
@@ -59,11 +56,9 @@ end
 --- The window `start` opened and `stop` has not closed.
 local active: Window = {}
 
---- Starts collecting line hits, discarding anything collected before,
---- and hands back the session `stop` needs to end this exact window.
---- Refuses, touching no shared state, while a window opened by an
---- earlier `start` is still open -- a second, unrelated caller cannot
---- silently reset a collection already in progress.
+--- Starts collecting line hits, discards any earlier hits, and returns the session that `stop` needs to close this
+--- window. Fails without changing shared state if a window from an earlier `start` is still open, so an unrelated
+--- caller cannot silently reset an active collection.
 function Coverage.start(): (Coverage.Session) | (nil, Failure)
   if active.session ~= nil then
     return refuse("collection is already active")
@@ -74,14 +69,11 @@ function Coverage.start(): (Coverage.Session) | (nil, Failure)
   return session
 end
 
---- Stops collecting and hands back every line hit since the matching
---- `start`, by module import path -- but only for the exact `session`
---- that `start` returned. Any other value, including no collection
---- being open at all, is refused without touching the real window: the
---- hook stays installed, the window stays open, and nothing already
---- gathered is discarded. This is what keeps a caller other than the
---- one that opened the window from ending or corrupting it. The hits are
---- the caller's own: a [`Tally`] it may add lines to in place.
+--- Stops collecting and returns every line hit since the matching `start`, keyed by module import path. Accepts only
+--- the exact `session` that `start` returned. For any other value, or when no collection is open, it fails without
+--- touching the active window. The hook stays installed, the window stays open, and gathered hits stay intact. This
+--- prevents another caller from ending or corrupting the window. The caller owns the returned [`Tally`] and may add
+--- lines to it in place.
 function Coverage.stop(session: Coverage.Session): (Coverage.Tally) | (nil, Failure)
   local active_session = active.session
   if active_session == nil or session ~= active_session then
@@ -91,27 +83,23 @@ function Coverage.stop(session: Coverage.Session): (Coverage.Tally) | (nil, Fail
   return native.stop()
 end
 
---- Every line of the core's own C a hit could land on, by the file's
---- path in the cosmic repository, in the same form hits on it take:
---- what C hits are counted out of. Every core cosmic ships and tests with is
---- built with native coverage; for one that is not (a test
---- fixture's) it returns an empty table, and its hits never name a C file.
+--- Returns every line of the core's own C that a hit can land on, keyed by repository path in the same form as hits.
+--- Every core that cosmic ships and tests with has native coverage. In a core built without native coverage (such as
+--- a test fixture), this returns an empty table and hits never name a C file.
 function Coverage.native_lines(): Coverage.Hits
   return native.lines()
 end
 
---- Every one of the core's own C functions, by the line it begins on --
---- a function was entered when a hit names that line -- and its name.
---- Empty in a core without native coverage.
+--- Returns the core's own C functions, each with its name and starting line. A hit on that line means the function
+--- was entered. Returns an empty table in a core built without native coverage.
 function Coverage.native_functions(): {Coverage.Function}
   return native.functions()
 end
 
---- Every process started from now on, and every one those start --
---- whatever environment it is given -- writes the core's C it ran into
---- `directory` as it exits: one file a process, each line a repository
---- path, a tab, and a line number. A program never sees how: the core
---- carries the directory to each process itself.
+--- Makes every child process started from now on, and its descendants, write the core's C lines it ran into
+--- `directory` on exit. This holds regardless of the child's environment. Each process writes one file, with each
+--- line holding a repository path, a tab, and a line number. The core carries `directory` to each process itself, so
+--- the program never sees how.
 function Coverage.children(directory: string)
   native.children(directory)
 end

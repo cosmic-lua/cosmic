@@ -1,4 +1,5 @@
---- The members of a module or record a page lists: in full, by last name, through an alias, and their uses of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Member lookups for [`cosmic.doc`]: in full, by last name, through an alias, and their uses. Use [`cosmic.doc`]
+--- directly; this module is separate only to keep [`cosmic.doc`] smaller.
 
 local type Failure = require("cosmic.failure")
 local Removed = require("cosmic.removed")
@@ -29,9 +30,8 @@ local used_as = Usage.used_as
 local uses_of = Usage.uses_of
 local value_record = Usage.value_record
 
---- The lookups of a member that call one another and are called before they are defined, as functions of one
---- record declared first: what a dotted query names through a type alias, in full, or from a module's last name,
---- and what a removed name resolves to.
+--- Member lookups declared on one record so they can call one another before definition: dotted queries through a
+--- type alias, in full, or from a module's last name, and removed names.
 local record Members
   type Entry = Entry
   type Taking = Taking
@@ -39,9 +39,8 @@ local record Members
   type View = View
 end
 
---- What a dotted query names through a type alias, else as a module's
---- member written in full ([`cosmic.fs.read`], [`cosmic.flags.help`]),
---- as a link names one.
+--- Returns what a dotted query names through a type alias, or else as a module's member written in full
+--- ([`cosmic.fs.read`], [`cosmic.flags.help`]), as a link names one.
 function Members.in_full(view: View, query: string): ({Entry}) | (nil, Failure)
   local through, through_trouble = Members.through_alias(view, query)
   if through == nil then
@@ -70,9 +69,8 @@ function Members.in_full(view: View, query: string): ({Entry}) | (nil, Failure)
   return out
 end
 
---- What `Q.name` names when `Q` is the last name of a module, either
---- case (`Cli.order`, `fs.read`): that module's member `name`, as a
---- caller that requires it under that name reads it.
+--- Returns the entries for `Q.name` when `Q` is the last name of a module in either case (`Cli.order`, `fs.read`).
+--- Each entry is that module's member `name`, as a caller that requires the module under `Q` reads it.
 function Members.by_last_name(view: View, query: string): ({Entry}) | (nil, Failure)
   local out: mut {Entry} = {}
   local qualifier, name = query:match("^([%w_]+)%.(.+)$")
@@ -101,9 +99,9 @@ function Members.by_last_name(view: View, query: string): ({Entry}) | (nil, Fail
   return out
 end
 
---- What a name [`cosmic.removed`] lists as withheld resolves to: one entry of kind `removed` saying what to write
---- instead, for a field of a withheld global (`os.getenv`) or a withheld field of `package` (`package.path`), with
---- the words a refusal at run time raises with; none for any other name.
+--- Returns an entry of kind `removed` when `query` is a name withheld by [`cosmic.removed`]: a field of a withheld
+--- global (`os.getenv`) or a withheld field of `package` (`package.path`). Its text uses the same message raised at
+--- run time to say what to write instead. Returns nil for any other name.
 function Members.removed_by(query: string): Entry?
   local qualifier, name = query:match("^([%w_]+)%.([%w_]+)$")
   if qualifier == nil or (Removed.names[qualifier] == nil and Removed.replacements[query] == nil) then
@@ -117,8 +115,7 @@ function Members.removed_by(query: string): Entry?
   }
 end
 
---- The uses of `module`'s member recorded as `used`, and the links to
---- its row `symbol`, in `db`.
+--- Returns the uses of `module`'s member recorded as `used`, and the links to its row `symbol`, in `db`.
 local function member_uses(db: Sqlite.Handle, public: boolean, module: string, symbol: string,
                            used: string): ({Use}) | (nil, Failure)
   local out: mut {Use} = {}
@@ -215,8 +212,8 @@ function Members.uses(view: View, query: string): ({Use}) | (nil, Failure)
   return out
 end
 
---- Whether the function `signature` writes has a parameter named `word` in its own list, not in a function type one of
---- its parameters has.
+--- Returns true when `signature` has a parameter named `word` in its own parameter list, ignoring any function type
+--- inside a parameter.
 local function takes_name(signature: string, word: string): boolean
   local open = signature:find("(", 1, true)
   if open == nil then return false end
@@ -238,7 +235,8 @@ local function takes_name(signature: string, word: string): boolean
   return false
 end
 
---- The exported functions of `db` whose signature names a parameter `word` (`path` of `Fs.basename(path: string)`).
+--- Returns the exported functions in `db` whose signature has a parameter named `word` (such as `path` in
+--- `Fs.basename(path: string)`).
 function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): ({Taking}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT module, symbol, signature FROM docs WHERE kind = 'function' AND exported = 1 AND " ..
@@ -258,19 +256,16 @@ function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): ({
   return out
 end
 
---- The members named `name` of the types `owners` stand for, each as
---- the owner's own member ([`Handle.close`] of [`cosmic.sqlite`] for the
---- `close` of the record its `Handle` aliases).
+--- Returns the members named `name` of the types that `owners` stand for, each as the owner's own member (such as
+--- [`Handle.close`] of [`cosmic.sqlite`] for the `close` of the record its `Handle` aliases).
 function Members.aliased_members(view: View, owners: {Entry},
                                  name: string): ({Entry}) | (nil, Failure)
   return alias_members.named(type_source(view), owners, name)
 end
 
---- What a dotted query names through a type alias or an inherited
---- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`], a method by its
---- class alone where the class is the module's own ([`Handle.close`]), or a
---- member of a type nested in the one an alias stands for
---- (`Shop.Item.Tag.name`).
+--- Returns what a dotted query names through a type alias or an inherited record: [`Child.Options.fds`],
+--- [`Sqlite.Handle.exec`], a method by its class alone when the class belongs to the module ([`Handle.close`]), or a
+--- member of a type nested inside an aliased type (`Shop.Item.Tag.name`).
 function Members.through_alias(view: View, query: string): ({Entry}) | (nil, Failure)
   local prefix, name = query:match("^([%w_][%w_%.]*)%.([%w_]+)$")
   if prefix == nil or name == nil then
@@ -293,14 +288,12 @@ function Members.through_alias(view: View, query: string): ({Entry}) | (nil, Fai
   return Members.aliased_members(view, owners, name)
 end
 
---- The rows of `module` whose symbol is `name`, as the symbol column
---- reads (`read`, [`Writer.write`]) or as the source spells it
---- ([`Fs.read`]), a method's `:` read as `.`; else the exported member
---- `name` of the record the module's value is typed as (`Module.order`
---- of cmd.cosmic.cli, whose value is `local module: Module`); else, as
---- [`Doc.exact`] does, the member of a type an alias of the module
---- stands for ([`Handle.close`] of [`cosmic.sqlite`]). None when the view
---- holds no such module. The database that owns the module is read.
+--- Returns the rows of `module` whose symbol is `name`, matching either the symbol column (`read`, [`Writer.write`])
+--- or the source spelling ([`Fs.read`]), with `:` treated as `.`. If none match, it returns the exported member
+--- `name` of the record typing the module's value (such as `Module.order` of cmd.cosmic.cli, whose value is
+--- `local module: Module`). Otherwise, as [`Doc.exact`] does, it returns the member of a type that an alias of the
+--- module stands for ([`Handle.close`] of [`cosmic.sqlite`]). Returns an empty table when the view holds no such
+--- module. Reads only the database that owns the module.
 function Members.member_of(view: View, module: string, name: string): ({Entry}) | (nil, Failure)
   local owner = view.owners[module]
   if owner == nil then
