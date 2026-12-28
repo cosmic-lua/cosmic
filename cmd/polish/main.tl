@@ -302,6 +302,12 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
   --- What is left of the five-hour and the weekly limit of the Gemini models, from 0 to 1.
   local function left(): number, number
     local ran = assert(run({ agy, "usage", "--json" }, ""))
+    -- Google's service of the limits often fails with an internal error, and then `agy` prints no result.
+    for _ = 1, 10 do
+      if ran.ok or guard:cancelled() ~= 0 then break end
+      local _, _ = Clock.sleep(Clock.seconds(5))
+      ran = assert(run({ agy, "usage", "--json" }, ""))
+    end
     if not ran.ok then error("agy usage: " .. (ran.stderr or ""):sub(1, 400), 0) end
     local command = Json.object_of(assert(Json.decode_object(ran.stdout or ""))["command"]) or {}
     local five_hours, week: number?, number?
