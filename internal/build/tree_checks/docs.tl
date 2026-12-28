@@ -7,7 +7,7 @@ local Sqlite = require("cosmic.sqlite")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local Lexer = require("lang.lexer")
-local ErrorRender = require("internal.build.error_render")
+local ErrorRender = require("lang.error_render")
 local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
@@ -326,7 +326,7 @@ function tree_docs.anchors(db: Build, expected?: {string}): {string}
 end
 
 --- The worked examples a reader is pointed to or expected to find by a
---- compile's failure: every one [`internal.build.error_render`] advertises, and the
+--- compile's failure: every one [`lang.error_render`] advertises, and the
 --- guide to a type's shape, which no hint names but a malformed type's
 --- diagnostic leaves its reader to look up.
 local function queries_expected(): {string}

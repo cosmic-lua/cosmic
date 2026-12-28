@@ -2,7 +2,7 @@
 --- ([`internal.build.code_text`]), so that a comment or layout moves no key. A module apart from internal.build.code_walk, which a test's
 --- worker loads with no native module.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local type Failure = require("cosmic.failure")

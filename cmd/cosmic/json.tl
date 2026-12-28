@@ -23,7 +23,7 @@ local Json = require("cosmic.json")
 local json_query = require("cmd.cosmic.json_query")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 --- A person at the terminal wrote the query, so it may walk what it asks for; an interrupt ends it.
 local WHOLE <const>: Json.SelectOptions = { max_walked = math.maxinteger }

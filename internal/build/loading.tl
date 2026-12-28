@@ -1,4 +1,4 @@
---- Loads a file of Teal into the program that `cosmic` runs, for [`cosmic.load`]: checks it alone ([`Pipeline.checked_alone`]), as a
+--- Loads a file of Teal into the program that `cosmic` runs, for [`cosmic.load`]: checks it alone ([`Alone.checked`]), as a
 --- module that a line of Teal requires and gives the asked type, and runs what the checker wrote.
 ---
 --- That the value has the type rests on this: the file is checked against the text that each module of the program was
@@ -6,14 +6,14 @@
 --- the modules of the program are all that its main file requires, for their types alone too: a type of one may be made
 --- of the types of another.
 
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local LibraryNames = require("internal.cosmic.library_names")
 local Lexer = require("lang.lexer")
 local type Loading = require("internal.cosmic.loading")
-local Nearby = require("internal.build.chunk_requires")
-local Pipeline = require("internal.build.pipeline")
+local Nearby = require("lang.chunk_requires")
+local Alone = require("lang.alone")
 local source_run = require("internal.cosmic.source_run")
 local standalone = require("internal.build.standalone")
 local Store = require("cosmic.store")
@@ -30,7 +30,7 @@ local LOADED <const> = "the loaded file"
 local record Kept
   text: string
   --- The files that it was checked with.
-  found: {string: Pipeline.Nearby}
+  found: {string: Alone.Nearby}
   value: any
 end
 
@@ -102,7 +102,7 @@ end
 
 --- What `made` refuses the file for. Where nothing is wrong in a file, the one error left is that of the line that asks: the
 --- file returns another type, which is told at its last `return`.
-local function refusal(made: Pipeline.Alone, asked: Loading.Asked, text: string): string
+local function refusal(made: Alone.Made, asked: Loading.Asked, text: string): string
   local lines: mut {string} = {}
   local returned = ""
   local missing = false
@@ -155,12 +155,12 @@ function FileLoading.load(asked: Loading.Asked): Loading.Loaded
           name .. "` is none: require it in the program", path) }
     end
   end
-  local options, trouble = Pipeline.alone()
+  local options, trouble = Alone.options()
   if options == nil then return { why = Failure.new(trouble, path) } end
   local read: mut {string: Held} = {}
-  local near: mut {string: Pipeline.Nearby} = {}
+  local near: mut {string: Alone.Nearby} = {}
   local nearby_source = Nearby.provider({ root }, near)
-  local carried = Pipeline.carried()
+  local carried = Alone.carried()
   options.nearby = near
   options.lax = true
   options.standard = function(name: string): Driver.Source?
@@ -177,7 +177,7 @@ function FileLoading.load(asked: Loading.Asked): Loading.Loaded
     end
     return carried(name) or nearby_source(name)
   end
-  local made = Pipeline.checked_alone(LOADED, asked.names .. "local value: " .. asked.type .. " = require(\"" .. LOADED ..
+  local made = Alone.checked(LOADED, asked.names .. "local value: " .. asked.type .. " = require(\"" .. LOADED ..
       "\") return value\n", options)
   local code = made.code
   if code == nil then return { why = Failure.new(refusal(made, asked, text) .. aged(read)) } end

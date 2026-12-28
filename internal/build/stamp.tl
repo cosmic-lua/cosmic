@@ -29,7 +29,7 @@ local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local StampRows = require("internal.cosmic.stamp_rows")
-local Warm = require("internal.build.warm")
+local Warm = require("lang.warm")
 local artifact = require("internal.build.artifact")
 
 local record stamp

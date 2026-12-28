@@ -5,10 +5,10 @@
 ---
 --- It exposes the two things a boot needs of the checker:
 ---
---- - [`Seed.compile`], the compile `cosmic compile` makes ([`internal.build.compile_grammar`]). The bridge's first stage runs
+--- - [`Seed.compile`], the compile `cosmic compile` makes ([`lang.compile_grammar`]). The bridge's first stage runs
 ---   it over the seed's own files and compares the Lua with what the pinned release wrote, which holds the pin and the
 ---   tree's generator to each other.
---- - [`Seed.program`], a [`internal.build.driver`] build over the modules of the tree on disk, from which the bridge's searcher resolves
+--- - [`Seed.program`], a [`lang.driver`] build over the modules of the tree on disk, from which the bridge's searcher resolves
 ---   `require` for the build's code up to [`internal.build.boot`].
 ---
 --- THE FILES ARE READ AS WRITTEN. The tree holds the text the checker reads, so a source is read here exactly as it is written,
@@ -20,12 +20,12 @@
 --- and so is a construct the generator does not write. The seed keeps no type of a node, so an `if` expression is written by
 --- its syntax alone, where the build reads the type report too ([`Truthy.typed`]): the same values, in other Lua.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
-local CompileGrammar = require("internal.build.compile_grammar")
+local AnalysisSchema = require("lang.analysis_schema")
+local CompileGrammar = require("lang.compile_grammar")
 local fanout = require("internal.build.compile_fanout")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Fs = require("cosmic.fs")
-local withheld = require("internal.build.withheld")
+local withheld = require("lang.withheld")
 local sys = require("cosmic.sys")
 
 local record Seed
@@ -128,7 +128,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     local first_text = ""
     local others: mut {string} = {}
     -- A module is a declaration or a source, never both: one that has both is refused when it is asked for, as a build
-    -- refuses it ([`internal.build.driver.declared`]); so is a declaration that says nothing of what it is ([`internal.build.driver.naming`]).
+    -- refuses it ([`lang.driver.declared`]); so is a declaration that says nothing of what it is ([`lang.driver.naming`]).
     for _, file in ipairs(Driver.candidates(name)) do
       looked_for[#looked_for + 1] = file
       if first == nil then

@@ -5,7 +5,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Refusals = require("internal.build.refusals")
 local type importer = require("internal.build.importer")
-local test_names = require("internal.build.test_names")
+local test_names = require("lang.test_names")
 
 local type Module = importer.Module
 

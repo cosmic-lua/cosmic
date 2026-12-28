@@ -1,5 +1,5 @@
 --- `cosmic compile` emits Lua source for `.tl` files, one output per file, using this binary's carried compiler
---- ([`internal.build.compile_grammar`]). It reads only the given files and the `cosmic.*` modules the binary carries,
+--- ([`lang.compile_grammar`]). It reads only the given files and the `cosmic.*` modules the binary carries,
 --- never the surrounding tree. Because of that, a released binary runs in any directory and can compile the tool's
 --- own source to seed a boot.
 ---
@@ -41,9 +41,9 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("internal.build.bare")
 local exit_status = require("internal.build.exit_status")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
-local type Grammar = require("internal.build.compile_grammar")
+local type Grammar = require("lang.compile_grammar")
 local type Ast = require("lang.ast")
 local type Scopes = require("lang.scopes")
 
@@ -212,15 +212,15 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       end
       relative = below_root
     end
-    local name = require("internal.build.compile_grammar").module_of(relative)
+    local name = require("lang.compile_grammar").module_of(relative)
     local declaration = base_of(path):match("%.d%.tl$") ~= nil
     local holder = holders[name]
     if holder ~= nil then
-      local Driver = require("internal.build.driver")
+      local Driver = require("lang.driver")
       if holder_is_declaration[name] == declaration then
         local first, second = holder, path
         if second < first then first, second = second, first end
-        complain(require("internal.build.analysis_schema").sharing(first .. " and " .. second, name) ..
+        complain(require("lang.analysis_schema").sharing(first .. " and " .. second, name) ..
             ", or compile them in two runs")
       elseif declaration then
         complain(Driver.pairing(path, holder, name))
@@ -251,9 +251,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named, the files are checked as in a standalone run,
-  -- using its globals too ([`internal.build.pipeline`]'s `alone`). Type errors are still listed, not refused.
-  local Pipeline = require("internal.build.pipeline")
-  local options, options_why = Pipeline.alone()
+  -- using its globals too ([`lang.alone`]'s `options`). Type errors are still listed, not refused.
+  local Alone = require("lang.alone")
+  local options, options_why = Alone.options()
   if options == nil then
     complain(options_why)
     return bare.undone
@@ -264,8 +264,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     entries[#entries + 1] = { source.relative, source.text }
   end
   -- Refuse a declaration beside a source of its module, or one that does not declare its kind, as a build does
-  -- ([`internal.build.driver.declared`]). The given files belong to a project and carry no language declarations.
-  local declared = require("internal.build.driver").declared(entries, function(_path: string): boolean
+  -- ([`lang.driver.declared`]). The given files belong to a project and carry no language declarations.
+  local declared = require("lang.driver").declared(entries, function(_path: string): boolean
     return false
   end, false)
   if declared ~= "" then
@@ -273,25 +273,25 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     complain(declared)
     return exit_status.uncompiled
   end
-  local TreeProgram = require("internal.build.tree_program")
+  local TreeProgram = require("lang.tree_program")
   local library = TreeProgram.library_modules(options.globals)
   local reserved = TreeProgram.reserved(entries, library)
   if reserved ~= "" then
     complain(reserved)
     return bare.refused
   end
-  local ProjectRefusals = require("internal.build.project_refusals")
+  local ProjectRefusals = require("lang.project_refusals")
   local standalone: Grammar.Standalone = {
-    globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Pipeline.carried(),
+    globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Alone.carried(),
     refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
       local found: mut {Grammar.Problem} = {}
-      for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
+      for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Alone.kept)) do
         found[#found + 1] = { code = at.code, msg = at.msg, fix = at.fix, y = at.y, x = at.x, offset = at.offset }
       end
       return found
     end,
   }
-  local made = require("internal.build.compile_grammar").compile(todo, nil, standalone)
+  local made = require("lang.compile_grammar").compile(todo, nil, standalone)
   local refused = false
   for _, compiled in ipairs(made) do
     for _, e in ipairs(compiled.syntax_errors) do

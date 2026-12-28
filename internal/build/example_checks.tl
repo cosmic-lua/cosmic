@@ -27,9 +27,9 @@
 --- a module of cosmic's. What it does with the names it has is refused as anywhere: a call of a function that is gone, a
 --- failure not tested. A block that does not parse is text, unless a line of it starts with `local`.
 ---
---- An example is compiled by the checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
+--- An example is compiled by the checker as a file alone ([`lang.alone`]'s `checked`): the standard library
 --- is the declarations the tool carries. What the examples still write that the checker refuses is held by markers, as in
---- the rest of the tree ([`internal.build.markers`]): `-- checked: <code>` at the end of the line, which is part of the text shown, so a
+--- the rest of the tree ([`lang.markers`]): `-- checked: <code>` at the end of the line, which is part of the text shown, so a
 --- marker in an example file is the marker its chunk is judged by. A finding with no marker on its line is refused, and so
 --- is a marker whose finding is gone. A guide's block holds no marker (a reader copies the block), so any finding in one
 --- is refused.
@@ -37,19 +37,19 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
 local Template = require("cosmic.template")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local comment_blocks = require("internal.build.comment_blocks")
 local doctest = require("internal.build.doctest")
 local MemoFan = require("internal.build.memo_fan")
 local symbols = require("internal.cosmic.symbols")
-local type Driver = require("internal.build.driver")
+local type Driver = require("lang.driver")
 local type Module = require("internal.build.module")
-local type Pipeline = require("internal.build.pipeline")
+local type Alone = require("lang.alone")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
 
@@ -127,9 +127,9 @@ end
 
 --- What the checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
 --- read of the standard library is checked once.
-local function problems(options: Pipeline.Options, items: {{string}}): {{Driver.Told}}
+local function problems(options: Alone.Options, items: {{string}}): {{Driver.Told}}
   local out: mut {{Driver.Told}} = {}
-  for i, made in ipairs(require("internal.build.pipeline").checked_alone_each(items, options)) do
+  for i, made in ipairs(require("lang.alone").checked_each(items, options)) do
     -- The place of each is a place of the text as shown.
     out[i] = made.told
   end
@@ -315,7 +315,7 @@ end
 --- A name the text lacks that its file declares as a helper is said to
 --- be one too long to carry. `root` is the tree, whose example files
 --- are read for that.
-local function examples(db: Build, options: function(): Pipeline.Options?, string, root: string,
+local function examples(db: Build, options: function(): Alone.Options?, string, root: string,
                         kept?: example_checks.Kept): mut {string}
   local rows, trouble = db:rows(
     "SELECT file, line, name, source FROM examples WHERE " ..
@@ -397,9 +397,9 @@ end
 --- at the guide's own line.
 ---
 --- TODO: hold the project to what `cosmic check` in it says beside the compiler: who may require a module
---- ([`internal.build.positions`]), the shape of a `cmd/<name>/main.tl`, a `.d.tl` that names no kind, and two files of
+--- ([`lang.positions`]), the shape of a `cmd/<name>/main.tl`, a `.d.tl` that names no kind, and two files of
 --- one module.
-local function project(files: {doctest.FileWrite}, guide_file: string, options: Pipeline.Options): {string}
+local function project(files: {doctest.FileWrite}, guide_file: string, options: Alone.Options): {string}
   local out: mut {string} = {}
   local entries: mut {{string}} = {}
   local kinds: mut {string: string} = {}
@@ -461,7 +461,7 @@ end
 --- project's entry, whose code reads them through `tmp`: it compiles
 --- with `tmp` a string in scope, and a name it needs beyond that is
 --- still refused. The companions of each example are compiled as a project.
-local function guided(text: string, file: string, options: Pipeline.Options): {string}
+local function guided(text: string, file: string, options: Alone.Options): {string}
   local entries, trouble = doctest.entries(text)
   if entries == nil then
     return { file .. ": " .. trouble }
@@ -494,7 +494,7 @@ local function guided(text: string, file: string, options: Pipeline.Options): {s
 end
 
 --- [`guided`], or what `kept` holds of the guide.
-local function guide(text: string, file: string, options: function(): Pipeline.Options?, string,
+local function guide(text: string, file: string, options: function(): Alone.Options?, string,
                      kept?: example_checks.Kept): {string}
   local key = check_memo.key(if kept ~= nil then kept.salt else "" end, "guide", file .. "\0" .. text)
   local recall = recalled(kept, key)
@@ -514,7 +514,7 @@ local FRAGMENT <const>: {string: boolean} = { unknown_variable = true, unknown_t
 --- Each indented block of the doc comments of the standard library's public modules, compiled with the `require` lines it
 --- leaves out. A finding names its place in the file. Only a block with no finding is kept, under its own text, so a block
 --- that only moved is not compiled again.
-local function commented(db: Build, options: function(): Pipeline.Options?, string, root: string,
+local function commented(db: Build, options: function(): Alone.Options?, string, root: string,
                          kept?: example_checks.Kept): {string}
   local rows, trouble = db:rows("SELECT DISTINCT file, module FROM docs WHERE file GLOB 'cosmic/*.tl' AND " ..
       symbols.public_only("module", true) .. " ORDER BY file")
@@ -597,13 +597,13 @@ end
 --- compiled.
 function example_checks.run(db: Build, root: string, guides?: {string}, kept?: example_checks.Kept): {string}
   -- The standard library's declarations are read once, and only for an example no key holds.
-  local made: Pipeline.Options? = nil
+  local made: Alone.Options? = nil
   local made_trouble = ""
   local tried = false
-  local function options(): Pipeline.Options?, string
+  local function options(): Alone.Options?, string
     if not tried then
       tried = true
-      made, made_trouble = require("internal.build.pipeline").alone()
+      made, made_trouble = require("lang.alone").options()
     end
     if made ~= nil then return made, "" end
     return nil, made_trouble

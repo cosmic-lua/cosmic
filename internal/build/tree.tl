@@ -7,6 +7,7 @@
 
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
+local type Positions = require("lang.positions")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 
@@ -15,10 +16,7 @@ local record tree
   --- command starts. [`work.stage`] keeps it on the handle for the compile and the
   --- writer, and [`positions.check`] takes it whole: whether the tree may define
   --- `cosmic.*` is a part of what it says.
-  record Standing
-    --- Whether the root is cosmic's own tree.
-    own: boolean
-  end
+  type Standing = Positions.Standing
 end
 
 --- The canonical path of `root`, which a tool built from it records as

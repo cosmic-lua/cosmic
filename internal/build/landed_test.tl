@@ -46,13 +46,13 @@ end
 --- choice of the files: each changed, or taken away.
 local function test_code_is_the_same_where_its_whole_closure_is(tmp: string)
   local source = fixture.new()
-  local modules = { "internal.build.markers" }
+  local modules = { "lang.markers" }
   source:hold_code(tmp, modules)
   local function runs(): boolean
     return assert(source:landed(tmp)):runs(modules)
   end
   assert(runs())
-  for _, path in ipairs({ "lang/lexer.tl", "internal/build/markers.tl", "lang/stdlib.d.tl", "lang/codegen.tl",
+  for _, path in ipairs({ "lang/lexer.tl", "lang/markers.tl", "lang/stdlib.d.tl", "lang/codegen.tl",
       "internal/build/plans.tl", "internal/cosmic/text.d.tl", "core/syscalls.h", "core/process.h",
       "core/socket.h", "internal/build/fix/init.tl",
       "internal/build/fix/laid.tl" }) do
@@ -80,7 +80,7 @@ end
 --- A module of a directory is every file in it but the tests.
 local function test_a_directorys_module_is_every_file_in_it(tmp: string)
   local source = fixture.new()
-  local modules = { "internal.build.markers" }
+  local modules = { "lang.markers" }
   source:hold_code(tmp, modules)
   assert(Fs.remove(tmp .. "/lang/lexer.tl"))
   source.files["lang/lexer.tl"] = nil

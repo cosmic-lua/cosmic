@@ -36,11 +36,11 @@
 --- own text ([`Driver.read_byte`], [`Driver.placed`]).
 
 local Ast = require("lang.ast")
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Lexer = require("lang.lexer")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Places = require("internal.build.syntax_places")
-local Report = require("internal.build.syntax_report")
+local Report = require("lang.syntax_report")
 local Types = require("lang.types")
 local check = require("internal.build.lsp.check")
 local lines = require("internal.build.lsp.lines")

@@ -11,7 +11,7 @@
 --- build runs -- and projected by [`internal.build.writer.write_result`], the
 --- function that writes `cosmic.db`.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
+local AnalysisSchema = require("lang.analysis_schema")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 local importer = require("internal.build.importer")

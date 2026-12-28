@@ -721,7 +721,7 @@ of `cosmic.*`, but they are undocumented and are not part of the public
 API. Each export must still be used. Only cosmic's own `cosmic/`,
 `internal/build/`, `cmd/`, `test/`, and tests may require one. A project
 tree's module that requires an internal Teal module is refused
-([`internal.build.positions`]).
+([`lang.positions`]).
 
 A caller that queries `package.searchers` for a raw wrapper by hand
 receives its raw table too. That is not an escalation, because the raw
@@ -878,7 +878,7 @@ input to the build, never to the runtime. One database holds:
   requires. Two rows are not modules: `lang.prelude` and `lang.stdlib`.
   They hold the text of [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`],
   the globals the checker types a project against
-  ([`internal/build/checker_declarations.tl`]).
+  ([`lang/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. There is one row per
   literal `return nil, ...` or `return false, ...` message under a
   top-level function or a function it returns, naming the documented
@@ -1205,7 +1205,7 @@ Semantic identities keep different kinds of reuse separate:
   tree readers, and the statements that write their rows. It is not the
   whole compiler identity and holds nothing of the checker, which no
   module in that walk requires. An edit that only a compile runs
-  (internal.build.plans, lang/check/, [`internal.build.driver`])
+  (internal.build.plans, lang/check/, [`lang.driver`])
   triggers no re-parsing. An edit to the lexer or parser parses every
   source again.
 - The writer identity holds the code and core image that determine a
@@ -1647,11 +1647,11 @@ it:
 - [`lang/codegen.tl`] writes the Lua, one file at a time, from the tree
   and what the checker concludes. [`lang/fact_wraps.tl`] adds the checks
   of a checked run (below).
-- [`internal/build/pipeline.tl`] and [`internal/build/driver.tl`] drive
+- [`internal/build/pipeline.tl`] and [`lang/driver.tl`] drive
   them over a tree. Each module's declarations come first, in the order
   its requires give. Then comes its body, with its errors judged against
   the markers (above), and then its Lua and bytecode.
-  [`internal/build/compile_grammar.tl`] does the same for
+  [`lang/compile_grammar.tl`] does the same for
   `cosmic compile` and a lone file.
 
 The Lua standard library's declarations are not in the checker. They are
@@ -1661,7 +1661,7 @@ in [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 declarations. The tl license travels in the bill of materials, as
 [`internal/build/bom/tl.pin`]. Auditing or changing one is an edit of
 that file and touches no checker logic. The binary carries both as rows
-of `decls` ([`internal/build/checker_declarations.tl`]), so a project is
+of `decls` ([`lang/checker_declarations.tl`]), so a project is
 typed against the declarations of the tool that builds it. `cosmic docs`
 does not show them. It indexes the tree's modules, and neither file is a
 module.
@@ -1817,7 +1817,7 @@ The rules the checker holds, each with its own codes, are these.
 - There is no implicit conversion. `integer` is not concatenated without
   `tostring`, and a number does not compare with a string.
 - The error-slot discipline of the third principle
-  ([`internal/build/syntax_contracts.tl`]) holds the tree's functions
+  ([`lang/syntax_contracts.tl`]) holds the tree's functions
   that return `T?, string`, or a failure record as one of their lists
   (`(T) | (nil, Failure)`), to the checks on their callers. A statement
   may not drop a `Failure?` that a function returns alone.
@@ -1827,14 +1827,14 @@ message is written from them. Each code has a row in the catalog
 ([`internal/build/error_catalog.tl`]) with the rule, why the language
 holds it and the fix, which `cosmic docs <code>` shows. A refusal of a
 form the old grammar wrote carries the fix that says how to write it now
-([`internal/build/removed_fix.tl`]). A rule that refuses more lands with
+([`lang/removed_fix.tl`]). A rule that refuses more lands with
 its code and its row together.
 
 The tree is held to the rules by markers. A stage of the checker may
 still make a finding in the tree. The stages are `scoped`, `declared`,
 `checked`, and `untyped` (for the calls whose callee the checker could
 not type). Such a finding is held where it occurs, by a trailing comment
-such as `-- checked: map_field` ([`internal/build/markers.tl`]). The
+such as `-- checked: map_field` ([`lang/markers.tl`]). The
 tests hold any, where they pass a wrong value on purpose, and a few
 files hold the codes [`internal/build/marked_files.tl`] lists, with the
 reason. A marker in any other file is refused. A module is refused for a
@@ -2272,7 +2272,7 @@ reaches. [`cosmic.html`], [`cosmic.url`], [`cosmic.cbor`],
 The claim is about code. A function that a caller passes in does what
 the caller's code does, and a memory fault in the C below is not
 contained. Only a sandbox limits what a process may do. The rule is in
-[`internal.build.computes`].
+[`lang.computes`].
 
 Test support is a file in the top-level `test/` directory. In cosmic's
 own tree, a test or test support may be required only by a test or test
@@ -2280,7 +2280,7 @@ support, since the tool carries neither. A module of the library
 (`cosmic/` and `lang/`) requires only the library, so the library never
 requires the tool. One place does not fit the directory rule. It is a
 stated exception, with a `TODO:` in
-[`internal/build/positions.tl`]: `internal/cosmic/` is internal to the tree
+[`lang/positions.tl`]: `internal/cosmic/` is internal to the tree
 root, since the tool and its tests are the library's implementation too.
 
 That is the position rule again, rather than a list to maintain. It
@@ -2347,14 +2347,14 @@ with the status `proposed`.
 [`internal/build/compile_fanout.tl`]: ../internal/build/compile_fanout.tl
 [`internal/build/seeded_boot.tl`]: ../internal/build/seeded_boot.tl
 [`internal.build.boot`]: ../internal/build/boot.tl
-[`internal.build.driver`]: ../internal/build/driver.tl
+[`lang.driver`]: ../lang/driver.tl
 [`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
 [`internal.build.derivation`]: ../internal/build/derivation.tl
 [`internal.build.code_identity`]: ../internal/build/code_identity.tl
 [`internal.build.identity`]: ../internal/build/identity.tl
 [`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
 [`internal.build.importer`]: ../internal/build/importer.tl
-[`internal.build.positions`]: ../internal/build/positions.tl
+[`lang.positions`]: ../lang/positions.tl
 [`internal.build.reboot.own_tool`]: ../internal/build/reboot.tl
 [`internal.build.reboot.checkout_exit`]: ../internal/build/reboot.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
@@ -2363,12 +2363,12 @@ with the status `proposed`.
 [`internal.build.writer`]: ../internal/build/writer.tl
 [`internal/build/bom.tl`]: ../internal/build/bom.tl
 [`internal/build/bom/tl.pin`]: ../internal/build/bom/tl.pin
-[`internal/build/checker_declarations.tl`]: ../internal/build/checker_declarations.tl
+[`lang/checker_declarations.tl`]: ../lang/checker_declarations.tl
 [`internal/build/closure_store.tl`]: ../internal/build/closure_store.tl
-[`internal/build/compile_grammar.tl`]: ../internal/build/compile_grammar.tl
+[`lang/compile_grammar.tl`]: ../lang/compile_grammar.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
-[`internal/build/driver.tl`]: ../internal/build/driver.tl
+[`lang/driver.tl`]: ../lang/driver.tl
 [`internal/build/error_catalog.tl`]: ../internal/build/error_catalog.tl
 [`internal/build/identity.tl`]: ../internal/build/identity.tl
 [`internal/build/importer.tl`]: ../internal/build/importer.tl
@@ -2380,10 +2380,10 @@ with the status `proposed`.
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
 [`cmd/cosmic/refresh.tl`]: ../cmd/cosmic/refresh.tl
-[`internal/build/removed_fix.tl`]: ../internal/build/removed_fix.tl
+[`lang/removed_fix.tl`]: ../lang/removed_fix.tl
 [`internal/build/seed.txt`]: ../internal/build/seed.txt
 [`internal/build/shared_compiles.tl`]: ../internal/build/shared_compiles.tl
-[`internal/build/syntax_contracts.tl`]: ../internal/build/syntax_contracts.tl
+[`lang/syntax_contracts.tl`]: ../lang/syntax_contracts.tl
 [`internal/build/test.tl`]: ../internal/build/test.tl
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
@@ -2554,7 +2554,6 @@ with the status `proposed`.
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
-[`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.importer.few`]: ../internal/build/importer.tl
 [`internal.build.loading`]: ../internal/build/loading.tl
@@ -2567,8 +2566,6 @@ with the status `proposed`.
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/marked_files.tl`]: ../internal/build/marked_files.tl
-[`internal/build/markers.tl`]: ../internal/build/markers.tl
-[`internal/build/positions.tl`]: ../internal/build/positions.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig
@@ -2578,7 +2575,10 @@ with the status `proposed`.
 [`internal/cosmic/volume_calls.tl`]: ../internal/cosmic/volume_calls.tl
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
+[`lang.computes`]: ../lang/computes.tl
 [`lang.lexer`]: ../lang/lexer.tl
+[`lang/markers.tl`]: ../lang/markers.tl
+[`lang/positions.tl`]: ../lang/positions.tl
 [`Net.listen`]: ../cosmic/net.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl
