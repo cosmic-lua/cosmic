@@ -13,6 +13,7 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Volume = require("cosmic.volume")
 local _ = require("internal.build.directory_child_fake")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -260,6 +261,25 @@ local function test_a_program_that_is_started_has_the_files(tmp: string)
     has_readers(held, 1)
     assert(waiting:stop(sys.SIGKILL))
     has_readers(held, 0)
+  end)
+end
+
+--- The mounts of both kinds reach a child together, in the order that they were made in.
+local function test_a_child_has_served_files_beside_an_encrypted_volume(tmp: string)
+  local program = assert(Fake.build(tmp .. "/bin", "internal.build.directory_child_fake"))
+  served(tmp, function(at: string, _: Held)
+    local volume <close> = assert(Volume.open(tmp .. "/volume.db", { key = ("k"):rep(32) }))
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/note", "sealed"))
+    local within <close> = assert(Directory.serve(tmp .. "/v/w", function(path: string): Directory.File?
+      if path == "" then return { names = function(): {string} return {} end } end
+      return { read = function(): string return "within " .. path end }
+    end))
+    assert(not within.closed)
+    for path, text in pairs({ [at .. "/1/body"] = "first\n", [tmp .. "/v/note"] = "sealed", [tmp .. "/v/w/x"] = "within x" }) do
+      local ran = assert(Child.run({ program, "read", path }, { stdout = "capture", timeout_ns = LONG }))
+      assert(ran.stdout == text .. "\n", ran.stdout)
+    end
   end)
 end
 

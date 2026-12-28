@@ -49,6 +49,10 @@ local interface Files
   source: string?
   --- The snapshot that these are the files of, which nothing changes; nil for those of today.
   snapshot: integer?
+  --- The key that the volume's database is encrypted with; nil for one without, and for served files.
+  mut key: string?
+  --- Whether these stand for an encrypted volume that this program was given no key of.
+  mut locked: boolean
   --- Where the program that serves these files is asked, for another process that is to have them; nil for a volume's.
   served: string?
   --- SQLite's lock levels of each database that is a file here, by descriptor, where `locks` is nil.

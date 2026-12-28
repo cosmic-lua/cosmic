@@ -469,6 +469,8 @@ function Module.new(address: Net.Address, variables: {string}, answer?: function
     log = nil,
     source = nil,
     snapshot = nil,
+    key = nil,
+    locked = false,
     database_locks = {},
     drafts = {},
     handles = {},

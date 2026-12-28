@@ -1383,10 +1383,12 @@ local function handed(cwd?: string): Mounts.Handed
   -- Whether the directory's volume is one that another program can open.
   local lasting = false
   if cwd ~= nil then
-    local at, _, _ = place(cwd, "follow")
-    if at ~= nil and at.files ~= nil then
+    local at, why, _ = place(cwd, "follow")
+    -- The system may have another directory of that name beneath the volume.
+    if at == nil then return { text = "", refused = why } end
+    if at.files ~= nil then
       directory, lasting = at.whole, at.files!.source ~= nil
-    elseif at ~= nil then
+    else
       system = at.path
     end
   elseif inside ~= nil then
@@ -1402,6 +1404,7 @@ local function handed(cwd?: string): Mounts.Handed
     system = if empty ~= nil then "/dev/fd" else "/" end
   end
   local fields: mut {string} = { if lasting then directory or "" else "" end }
+  local keys: mut {string} = {}
   -- To mount at a name that leads through a link gives the other name too.
   local linked: mut {string: boolean} = {}
   for _, mount in ipairs(mounts) do
@@ -1418,6 +1421,7 @@ local function handed(cwd?: string): Mounts.Handed
     if served ~= nil then
       fields[#fields + 1] = mount.directory
       fields[#fields + 1] = served
+      fields[#fields + 1] = ""
       fields[#fields + 1] = "served"
     end
     -- One in memory is this process's own.
@@ -1425,9 +1429,12 @@ local function handed(cwd?: string): Mounts.Handed
       fields[#fields + 1] = mount.directory
       fields[#fields + 1] = source
       fields[#fields + 1] = (if mount.files.snapshot ~= nil then tostring(mount.files.snapshot) else "" end)
+      local key = mount.files.key
+      fields[#fields + 1] = (if key ~= nil then "key" elseif mount.files.locked then "locked" else "" end)
+      if key ~= nil then keys[#keys + 1] = key end
     end
   end
-  return { text = Packed.pack(fields), cwd = system }
+  return { text = Packed.pack(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end }
 end
 
 --- Copies the file that `fd` has open to a new file at `path` with the permission bits `mode`.
@@ -1462,8 +1469,9 @@ end
 
 local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
   local whole = if cwd ~= nil and path:byte(1) ~= 47 then cwd .. "/" .. path else path end
-  local at, _, _ = place(whole, "follow")
-  -- What is not there is for the start to refuse.
+  local at, why_not, not_errno = place(whole, "follow")
+  -- What is not there is for the start to refuse, but a volume that is locked can hide a file of the system.
+  if at == nil and not_errno == sys.EACCES then return nil, why_not, not_errno end
   if at == nil then return nil, "", 0 end
   local files, node = at.files, at.node
   if files == nil then
@@ -1507,9 +1515,16 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
 end
 
 --- Puts the root of `files` at `directory`, an absolute path whose parent is there.
+--- It takes the place of a locked one there.
 function VolumeCalls.mount(files: Files, directory: string): (true) | (nil, string, integer)
-  if #mounts == 0 then outside = system_directory() end
   local clean = tidy(directory)
+  for _, mount in ipairs(mounts) do
+    if mount.files.locked and mount.directory == clean then
+      local _ = VolumeCalls.unmount(mount.files, clean)
+      break
+    end
+  end
+  if #mounts == 0 then outside = system_directory() end
   if directory:byte(1) ~= 47 or clean == "/" then return nil, refused(sys.EINVAL) end
   for _, mount in ipairs(mounts) do
     if mount.directory == clean or mount.resolved == clean then
