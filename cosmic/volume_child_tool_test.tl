@@ -46,21 +46,18 @@ local function portable(program: string, launcher: string, core: Core): string
   local ranges: mut {string} = {}
   local entries: mut {string} = {}
   local at = layout.shell_length
-  local function add(each: Core)
-    for _, kind in ipairs({ layout.kind_core, layout.kind_stub }) do
-      local named = if kind == layout.kind_core then each else { ...each, length = 4, digest = none } end
-      local entry = layout.entry(each.target, each.configuration, kind,
-        if kind == layout.kind_core then layout.codec_zstd else layout.codec_raw end, at, "none", none, named.length, named.digest)
-      entries[#entries + 1] = entry
-      ranges[#ranges + 1] = filled
-      at = at + layout.core_alignment
-    end
+  local function add(each: Core, kind: integer, codec: integer)
+    local entry = layout.entry(each.target, each.configuration, kind, codec, at, "none", none, each.length, each.digest)
+    entries[#entries + 1] = entry
+    ranges[#ranges + 1] = filled
+    at = at + layout.core_alignment
   end
-  add(core)
+  add(core, layout.kind_core, layout.codec_zstd)
+  add({ ...core, length = 4, digest = none }, layout.kind_stub, layout.codec_raw)
   -- A release core for each system must be named too.
   for target = 1, 4 do
     if core.target ~= target or core.configuration ~= 1 then
-      add({ target = target, configuration = 1, length = 4, digest = none })
+      add({ target = target, configuration = 1, length = 4, digest = none }, layout.kind_core, layout.codec_raw)
     end
   end
   local head = at + layout.manifest_length
