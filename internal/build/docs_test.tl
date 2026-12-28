@@ -1646,6 +1646,16 @@ local function test_a_shared_name_lists_what_has_it(_: string)
   assert(shut:find("cosmic.shop File:shut(self): boolean -- Shuts it.\n", 1, true) == 1, shut)
   assert(twice:close())
   local door = answered(assert(Doc.answer(view({ db }), { "door" })))
+  -- The brief of a shared name hides none of what has it, and there is no compact page.
+  local brief = answered(assert(Doc.brief(view({ db }), { "door" })))
+  assert(brief == "cosmic.door -- Doors.\ncosmic.shop Shop.door() -- Finds its door.", brief)
+  assert(Doc.compact(view({ db }), "door", 4000) == false)
+  -- A program's command of the name leads and is whole.
+  local commanded = assert(docs.view({ db }))
+  commanded.commands = { { module = "cosmic.shop", symbol = "Shop.open", name = "open" } }
+  local open_page = answered(assert(Doc.answer(commanded, { "open" })))
+  assert(open_page:find("cosmic.shop Shop.open (", 1, true) == 1 and
+      open_page:find("\n1 more:\ncosmic.door Door.open()", 1, true) ~= nil, open_page)
   assert(door:find("cosmic.door (cosmic/door.tl)\n  Doors.", 1, true) == 1 and
       door:find("\n1 more:\ncosmic.shop Shop.door() -- Finds its door.\n", 1, true) ~= nil, door)
   assert(db:close())
@@ -1661,6 +1671,8 @@ local function test_a_qualified_name_that_nothing_has_finds_no_unrelated_words(_
   }, {}, { "cosmic.shop" })
   local typed = assert(Doc.lookup(view({ db }), "Shop.opne"))
   assert(#typed == 1 and support.nth(typed, 1).source_symbol == "Shop.open" and not typed.exact, tostring(#typed))
+  local by_module = assert(Doc.lookup(view({ db }), "cosmic.shop.opne"))
+  assert(#by_module == 1 and support.nth(by_module, 1).source_symbol == "Shop.open", tostring(#by_module))
   local far = assert(Doc.lookup(view({ db }), "Shop.wander"))
   assert(#far == 2, tostring(#far))
   local other = assert(Doc.lookup(view({ db }), "Link.open"))
@@ -1673,7 +1685,24 @@ local function test_a_qualified_name_that_nothing_has_finds_no_unrelated_words(_
   assert(db:close())
 end
 
---- A brief of one module lists the calls it offers and its types, and a guide or a shared module name stays a line.
+--- A list names an example so that the name shows that example whole, though a symbol has its last name.
+local function test_a_listed_example_is_looked_up_by_its_whole_name(dir: string)
+  local db = built(dir, fs_tree({
+    ["cosmic/fs_example.tl"] = fs_example("read", "Loads the sentinel page.", "  local _ = Fs.read(\"x\")"),
+    ["cosmic/fs_two_example.tl"] = fs_example("write", "Saves the sentinel page.", "  local _ = Fs.write(\"x\", \"y\")"),
+  }))
+  local listed = answered(assert(Doc.answer(view({ db }), { "sentinel" })))
+  assert(listed:find("\ncosmic.fs Example.read -- Loads the sentinel page.\n", 1, true) ~= nil and
+      listed:find("`cosmic docs cosmic.fs.Example.read` shows one whole.", 1, true) ~= nil, listed)
+  for _, name in ipairs({ "cosmic.fs.Example.read", "Example.read" }) do
+    local found = assert(Doc.lookup(view({ db }), name))
+    assert(found.exact and #found == 1 and support.nth(found, 1).kind == "example", name .. ": " .. tostring(#found))
+  end
+  assert(not assert(Doc.lookup(view({ db }), "cosmic.other.Example.read")).exact)
+  assert(db:close())
+end
+
+--- A brief of one module lists the calls it offers and its types, and a shared name stays a line for each.
 local function test_brief_lists_what_a_module_offers(dir: string)
   local db = built(dir, fs_tree())
   for _, query in ipairs({ "cosmic.fs", "fs" }) do
@@ -1684,6 +1713,9 @@ local function test_brief_lists_what_a_module_offers(dir: string)
   end
   local both = assert(Doc.brief(view({ db }), { "Fs.read", "Nope.unheard" }))
   assert(#both.lines == 1 and not both.found, answered(both))
+  -- A name whose line is printed already is found all the same.
+  local again = assert(Doc.brief(view({ db }), { "cosmic.fs", "Fs.read" }))
+  assert(again.found, answered(again))
   assert(db:close())
 end
 

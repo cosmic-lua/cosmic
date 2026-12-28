@@ -406,7 +406,17 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     -- After an environment variable's declaration ([`Env.Name.COSMIC_TEST_TIMEOUT`]), list the verbs whose options
     -- use it, as in a search.
     local answers: mut {Entry} = {}
+    local others: mut {Entry} = {}
+    -- The command of the name leads, because its page tells how to run it.
     for _, entry in ipairs(exact) do
+      local command = command_of(view, entry)
+      if command ~= nil and command.name == query then
+        answers[#answers + 1] = entry
+      else
+        others[#others + 1] = entry
+      end
+    end
+    for _, entry in ipairs(others) do
       answers[#answers + 1] = entry
     end
     if query:match("^%u[%u%d_]*$") ~= nil then
@@ -465,7 +475,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     return lookup(through, true, #through)
   end
   local found: mut {Entry} = {}
-  local qualifier, name = query:match("^([%w_]+)[.:]([%w_]+)$")
+  local qualifier, name = query:match("^([%w_][%w_.]*)[.:]([%w_]+)$")
   if qualifier ~= nil and name ~= nil then
     local near, near_trouble = across(view,
       function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)

@@ -170,6 +170,18 @@ function Search.named(db: Sqlite.Handle, public: boolean, query: string): ({Entr
     return nil, trouble
   end
   local out = one_per_declaration(entries_of(rows))
+  -- An example by its whole name, as a list gives it: `Example.read`, or `cosmic.fs.Example.read` for that module's.
+  local owner, example = query:match("^(.-)%.?Example%.([%w_]+)$")
+  if #out == 0 and owner ~= nil and example ~= nil then
+    local whole, whole_trouble = db:rows(
+      "SELECT " .. example_columns .. " FROM examples e WHERE e.name = ?1 AND ?2 IN ('', e.module) AND " ..
+        symbols.public_only("e.module", public) .. " ORDER BY e.module, e.file, e.line",
+      { text(example), text(owner) })
+    if whole == nil then
+      return nil, whole_trouble
+    end
+    return example_entries(whole)
+  end
   -- A symbol of the name wins: an example named for the function it shows is on that function's page already.
   if #out > 0 or query:match("^%l[%w_]*$") == nil then
     return out
@@ -373,7 +385,7 @@ function Search.stand_ins(db: Sqlite.Handle, public: boolean,
 end
 
 --- Returns fallback matches within `qualifier` when a qualified name (`Proc.which`) has no exact match. Searches
---- `qualifier`'s members for `name`'s words, best match first. If none matches, returns the functions `name` may be a
+--- the members of `qualifier`, a type or a module, for `name`'s words, best match first. If none matches, returns the functions `name` may be a
 --- mistyping of ([`Distance.reach`]), or every exported function in `qualifier` if there are none. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
 --- matches elsewhere.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
@@ -381,15 +393,17 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
   -- The build keeps a member's own name in `symbol` (`find`) and the
   -- name it was written as in `source_symbol` ([`Proc.find`]).
   local member = qualifier .. "[.:]*"
+  -- A module may keep its functions in fields, as [`cosmic.sys`] does.
+  local called = "(d.kind IN ('function', 'method') OR (d.kind = 'field' AND d.signature GLOB '*: function[(<]*'))"
   local fts = fts_query(name)
   if fts ~= "" then
     local rows, trouble = db:rows(
       "SELECT " .. columns .. " FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid " ..
-        "WHERE docs_fts MATCH ?1 AND d.source_symbol GLOB ?4 AND d.exported = 1 AND " ..
+        "WHERE docs_fts MATCH ?1 AND (d.source_symbol GLOB ?4 OR d.module = ?5) AND d.symbol <> '' AND d.exported = 1 AND " ..
         symbols.shown_in(db, "d", public) ..
         " ORDER BY " .. STANDS_IN_SQL .. " DESC, bm25(docs_fts), d.module, d.id LIMIT 20",
       { text(fts), text(spelled_as_code(lead_word(name))), text(lead_word(name):lower()),
-        text(member) })
+        text(member), text(qualifier) })
     if rows == nil then
       return nil, trouble
     end
@@ -398,10 +412,9 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
     end
   end
   local rows, trouble = db:rows(
-    "SELECT " .. columns .. " FROM docs d WHERE d.source_symbol GLOB ?1 " ..
-      "AND d.kind IN ('function', 'method') AND d.exported = 1 AND " ..
-      symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
-    { text(member) })
+    "SELECT " .. columns .. " FROM docs d WHERE (d.source_symbol GLOB ?1 OR d.module = ?2) AND " .. called ..
+      " AND d.exported = 1 AND " .. symbols.shown_in(db, "d", public) .. " ORDER BY d.module, d.id",
+    { text(member), text(qualifier) })
   if rows == nil then
     return nil, trouble
   end
@@ -449,10 +462,12 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
   local matched: mut {integer:integer} = {}
   local score: mut {integer:number} = {}
   for _, word in ipairs(words) do
+    local binds: mut {Sqlite.Value} = { text('"' .. word .. '"') }
+    local whole = written_whole({ word }, Search.DOC_WRITTEN, binds)
     local rows, trouble = db:rows(
       "SELECT d.id, bm25(docs_fts, " .. DOCS_WEIGHTS .. ") FROM docs_fts " ..
         "JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ?1 AND " ..
-        symbols.shown_in(db, "d", public), { text('"' .. word .. '"') })
+        symbols.shown_in(db, "d", public) .. whole, binds)
     if rows == nil then
       return nil, trouble
     end
@@ -533,7 +548,9 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
   -- carries it: [`Fs.read`] before `Unveil.reads` for "read a file".
   local hits: mut {string} = {}
   for _, word in ipairs(words) do
-    for _, form in ipairs({ word:lower(), plain(word) }) do
+    -- `d.symbol` leaves out what a member belongs to.
+    local last = word:match("[^.:]*$") or word
+    for _, form in ipairs({ word:lower(), last:lower(), plain(last) }) do
       binds[#binds + 1] = text(form)
       hits[#hits + 1] = "?" .. tostring(#binds)
     end
