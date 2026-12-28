@@ -331,6 +331,9 @@ uint32_t host_open_url (program *p, const char *url, struct open **out) {
   char name[256] = "", sent[PATH_MOST];
   int port = 0;
   bool held = p->policy_count > 0, named = true;
+  /* By this answer a program learns which host it has, also one that is held:
+   * a page has no such URL. */
+  if (strcmp(url, "native:") == 0) return W_EXIST;
   if (held) {
     if (!host_reached(url, name, &port, sent)) return W_ACCES;
     bool allowed = true;
