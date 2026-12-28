@@ -136,6 +136,12 @@ local function test_a_code_span_ends_at_as_many_backticks()
   assert(Text.refusal(unit, "`d` and `` a`b c `` are code.") ~= nil)
 end
 
+local function test_code_after_a_list_is_not_prose()
+  local got = units("a.tl", { "--- Two ways:", "--- - One way.", "---   Its rest.", "---", "---     local a = 1", "---     local b = read(the, whole, file)",
+    "return {}" })
+  assert(#got == 1 and assert(got[1]).text == "Two ways:\n- One way.\n  Its rest.", assert(got[1]).text)
+end
+
 local function test_a_long_run_is_cut_at_a_blank_line()
   local got = units("a.md", { string.rep("word ", 201) .. "here.", "", "  - still", "", "Next one here." })
   assert(#got == 2 and assert(got[2]).text == "Next one here.")
