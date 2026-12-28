@@ -1,5 +1,5 @@
---- A program with a window on the desktop that `cosmic desktop` serves, written in Teal alone: it says what its window
---- shows, as data, and what each part of it does. The desktop draws it, in the look of all its windows.
+--- Windowed programs for `cosmic desktop`, written in Teal. A program describes what its window shows as data and
+--- what each part does. The desktop draws the window in the style of all its windows.
 ---
 ---     local Ui = require("cosmic.ui")
 ---     local count = 0
@@ -13,18 +13,20 @@
 ---       end,
 ---     })
 ---
---- As the file `apps/counter.tl` of the desktop it is the app `counter`: `open counter` starts it, and a change to the file
---- starts it anew: beside the one that runs, whose window it takes with its first view, or not at all where it does not work. It runs as long as its window is open, so what it knows is in its variables, and what is to last is in
---- files.
+--- Saved as `apps/counter.tl` on the desktop, this program is the app `counter`. Run `open counter` to start it.
+--- Editing the file starts a new copy beside the running one: it takes over the window on its first view, or leaves
+--- the old one running if it fails. The app runs as long as its window is open, so keep working state in variables
+--- and persistent data in files.
 ---
---- `draw` is called at the start and after each thing that happened: a button that was pressed, a text that was typed
---- ([`Ui.App`] has the others). It returns the whole window each time, and the desktop changes what is another: a field
---- keeps its caret. So a function that a part has changes the program's own state, and nothing in the window.
+--- The desktop calls `draw` at startup and after each event, such as a button press or typed text ([`Ui.App`] lists
+--- the others). `draw` returns the whole window each time, and the desktop updates only what changed, so a field
+--- keeps its caret. An event handler changes only the program's state, not the window.
 ---
---- The parts are those of this module. None takes markup, a style or a script, so a text from anywhere is shown as text.
---- A picture is an SVG ([`Ui.picture`]), in which the desktop runs nothing.
+--- All window parts come from this module. None accepts markup, styles, or scripts, so text from any source is shown
+--- as plain text. A picture is an SVG ([`Ui.picture`]) in which the desktop runs nothing.
 ---
---- What goes between the two is a line of JSON each way, on the program's input and output: [`Ui.Window`] has them.
+--- The program and the desktop communicate with one line of JSON each way on the program's input and output. See
+--- [`Ui.Window`].
 
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
@@ -37,30 +39,31 @@ local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Svg = require("cosmic.svg")
 
---- How words on a surface stand to their place: they begin there, have their middle there, or end there.
+--- How text aligns to its position on a surface: starts there, centers there, or ends there.
 local enum Align
   "left"
   "center"
   "right"
 end
 
---- What draws on a surface, at places counted from its top left corner. A color is as CSS writes one, `"#ff8800"`, or a name
---- of the desktop's, which goes with its look: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad"
---- or "star". A mark with a number that is none, or a color that is none, is left out. What is drawn stays until the next `clear`, or until the size of the surface is another.
+--- Draws on a surface using coordinates from its top-left corner. A color is a CSS color such as `"#ff8800"`, or a
+--- desktop theme name: "paper", "bar", "line", "ink", "text", "soft", "faint", "blue", "link", "bad" or "star". A
+--- mark with a number that is not finite, or with an invalid color, draws nothing. Drawings persist until the next
+--- `clear` or until the surface resizes.
 local class Pen
-  --- How wide the surface is now, in pixels.
+  --- Surface width in pixels.
   width: number
-  --- How high it is.
+  --- Surface height in pixels.
   height: number
-  --- Whether [`Pen:shade`] draws here: false where the browser has no WebGPU or the computer no graphics card for it. It may turn
-  --- false later.
+  --- Whether [`Pen:shade`] can draw. False if the browser lacks WebGPU or the computer lacks a supported GPU; this
+  --- may become false later.
   gpu: boolean
-  --- The bytes that the graphics card has of the last `shade`, or "". It is the desktop's own: leave it as it is.
+  --- The bytes held on the GPU from the last `shade`, or "". Managed by the desktop; do not modify.
   mut held: string
-  --- What was drawn, as the desktop takes it.
+  --- Drawing commands recorded for the desktop.
   marks: mut {{Json.Value}}
 
-  --- Draws `mark`, unless one of `numbers` is none, or without end, and says whether it did.
+  --- Draws `mark` if every value in `numbers` is finite, and returns whether it did.
   function mark(self, mark: {Json.Value}, numbers: {number}): boolean
     for _, value in ipairs(numbers) do
       if not (value - value == 0) then return false end
@@ -69,33 +72,33 @@ local class Pen
     return true
   end
 
-  --- Fills the whole surface with `color`, or makes it clear.
+  --- Fills the surface with `color`, or clears it to transparent.
   function clear(self, color?: string)
     self:mark({ "clear", String.as_utf8(color or "") }, {})
   end
 
-  --- A filled rectangle with its top left corner at (x, y).
+  --- Draws a filled rectangle with its top-left corner at (x, y).
   function rect(self, x: number, y: number, width: number, height: number, color: string)
     self:mark({ "rect", x, y, width, height, String.as_utf8(color) }, { x, y, width, height })
   end
 
-  --- A filled circle around (x, y).
+  --- Draws a filled circle centered at (x, y).
   function circle(self, x: number, y: number, radius: number, color: string)
     self:mark({ "circle", x, y, radius, String.as_utf8(color) }, { x, y, radius })
   end
 
-  --- A line `width` wide through `points`: x and y of the first, then of the second, and so on.
+  --- Draws a line of width `width` through `points`, given as alternating x and y coordinates.
   function line(self, points: {number}, color: string, width?: number)
     local wide = width or 1
     if wide - wide == 0 then self:mark({ "line", points, String.as_utf8(color), wide }, points) end
   end
 
-  --- The shape with corners at `points`, filled.
+  --- Draws a filled polygon with vertices at `points`.
   function shape(self, points: {number}, color: string)
     self:mark({ "shape", points, String.as_utf8(color) }, points)
   end
 
-  --- `words` at (x, y), which is on the line that they stand on, and `align` says where of them.
+  --- Draws `words` at (x, y) on the text baseline, aligned according to `align`.
   function text(self, x: number, y: number, words: string, color: string, size?: number, align?: Align)
     self:mark({ "text", x, y, String.as_utf8(words), String.as_utf8(color), size or 14, align or "left" }, { x, y, size or 14 })
   end
@@ -109,15 +112,15 @@ local class Pen
     self:mark({ "pixels", x, y, width, height, Codec.base64(rgba) }, { x, y })
   end
 
-  --- Fills the surface with what the graphics card makes of `shader`, text in WGSL with a function
-  --- `fn color(at: vec2f) -> vec4f`: the red, green and blue, and how much it covers, from 0 to 1, of the place `at`, in pixels from
-  --- the top left corner. It may read `surface.size`, `values[i]`, the numbers of `values`, and `data[i]`, a `u32` of each four bytes
-  --- of `data`. It has no names of its own such as `Surface`, `surface_corner`, `surface_color` or `clamp`.
+  --- Fills the surface using the WGSL `shader`, which must define `fn color(at: vec2f) -> vec4f`. The function
+  --- returns red, green, blue, and alpha (0 to 1) for pixel `at`, measured from the top-left corner. It may read
+  --- `surface.size`, `values[i]` (from `values`), and `data[i]` (each four bytes of `data` as a `u32`). Do not define
+  --- `Surface`, `surface_corner`, `surface_color`, or `clamp`.
   ---
-  --- What changes from one drawing to the next goes in `values`: a shader is made ready once, and an app may have 64. `data` goes to
-  --- the card only where it is other than before. Where `gpu` is false nothing is drawn: draw in another way there. What is wrong in
-  --- a shader is told as the errors of the app are, with its line. One that takes more than a second for a frame is not drawn again,
-  --- as all windows wait for the card meanwhile.
+  --- Pass per-frame inputs in `values`: each shader is compiled once, and an app may have at most 64. `data` is
+  --- uploaded to the GPU only when it changes. When `gpu` is false, nothing is drawn; draw with other methods
+  --- instead. Shader errors are reported like app errors, with line numbers. A shader that takes more than a second
+  --- for a frame is disabled, because all windows wait for the GPU.
   function shade(self, shader: string, values?: {number}, data?: string)
     if not self.gpu then return end
     local given = values or {}
@@ -130,8 +133,8 @@ local class Pen
 end
 
 local record Ui
-  --- How a text looks: "title" is large, "strong" stands out, "soft" stands back, "bad" says that something is wrong,
-  --- "code" has letters of one width, "done" is struck through.
+  --- Text styles: "title" is large, "strong" is emphasized, "soft" is muted, "bad" indicates an error, "code" is
+  --- monospace, and "done" is struck through.
   enum Tone
     "title"
     "strong"
@@ -141,7 +144,7 @@ local record Ui
     "done"
   end
 
-  --- What a field takes that is no text of any kind: a number, or a day as `2026-12-26`.
+  --- Input kind for a non-text field: a number, or a date such as `2026-12-26`.
   enum Takes
     "number"
     "date"
@@ -149,29 +152,29 @@ local record Ui
 
   --- A part of a window, made by the functions of this module.
   record Node
-    --- what it is, as the desktop knows it
+    --- node kind, as the desktop knows it
     kind: string
-    --- what tells it from the others beside it: see [`Ui.keyed`]
+    --- identifies this node among its siblings; see [`Ui.keyed`]
     mut key?: string
-    --- its words, or what names it
+    --- label or display text
     text?: string
-    --- how its words look
+    --- text style
     tone?: Tone
-    --- what a field holds or a choice has now, or the text of a picture
+    --- current field value, selected option, or picture text
     value?: string
-    --- what stands in a field while it is empty
+    --- placeholder shown when a field is empty
     hint?: string
-    --- what a field takes, where that is no text of any kind
+    --- input kind for a non-text field
     takes?: Takes
-    --- what a choice is of
+    --- available options for a choice
     options?: {string}
-    --- whether a box has its tick, or a button stands out
+    --- whether a checkbox is checked, or a button is emphasized
     on?: boolean
-    --- whether typing goes to a field: see [`Ui.FieldOptions`]
+    --- whether typing goes to this field; see [`Ui.FieldOptions`]
     focus?: boolean
-    --- whether a button cannot be pressed, or an editor leaves a long line whole
+    --- whether a button is disabled, or an editor disables line wrapping
     off?: boolean
-    --- how full a meter is, or where a slider stands, from 0 to 1
+    --- meter fill level or slider position, from 0 to 1
     part?: number
     --- how high it is
     height?: integer
@@ -179,18 +182,18 @@ local record Ui
     mut at?: integer
     --- what draws a surface
     draw?: function(pen: Pen, seconds: number)
-    --- whether it is drawn all the time
+    --- whether the surface redraws continuously
     moves?: boolean
-    --- the parts in it
+    --- child nodes
     kids?: {Node}
-    --- what it does at `event`, with the value that it has then
+    --- event handler called on `event` with the current value
     does?: function(event: string, value: string)
   end
 
   type Pen = Pen
   type Align = Align
 
-  --- What the person's finger or mouse does on a surface.
+  --- Pointer state (mouse or touch) on a surface.
   record Pointer
     --- from the left edge of the surface
     x: number
@@ -203,155 +206,161 @@ local record Ui
   end
 
   record SurfaceOptions
-    --- whether it is drawn anew each time that the screen is painted, not only after something happened
+    --- whether the surface redraws on every screen paint, not only after events
     moves?: boolean
-    --- called as the pointer is pressed, moved or let go on it
+    --- called when the pointer is pressed, moved, or released on the surface
     pointer?: function(at: Ui.Pointer)
   end
 
   record ButtonOptions
-    --- whether it is the one that is pressed most: it stands out
+    --- whether this is the primary button, styled to stand out
     main?: boolean
-    --- whether it cannot be pressed now
+    --- whether the button is disabled
     off?: boolean
   end
 
   record FieldOptions
-    --- what stands in it while it is empty
+    --- placeholder shown while the field is empty
     hint?: string
-    --- whether it takes several lines
+    --- whether the field accepts multiple lines
     long?: boolean
-    --- what it takes, for the keyboard of a phone and a picker of days. The text may be empty still
+    --- input kind, used for mobile keyboards and date pickers; the text may still be empty
     takes?: Takes
     --- called with the text at each change
     change?: function(text: string)
-    --- called with the text as Enter is pressed; a `long` one has a new line instead
+    --- called with the text when Enter is pressed; a `long` field inserts a newline instead
     enter?: function(text: string)
-    --- whether typing goes to it: it has the caret as the person opens the window, and what they type while no field of the
-    --- window has it goes there, from the first letter on. A window has one such field, and [`Ui.App`]'s `key` hears no letters then
+    --- whether this field receives typing: it gets the caret when the window opens, and any text typed while no field
+    --- is focused goes here from the first letter. A window can have one such field, and [`Ui.App`]'s `key` does not
+    --- receive letters while it is set
     focus?: boolean
   end
 
   record OpenOptions
-    --- words that are then looked for in the window, which shows the first place that has them
+    --- text to search for in the window, jumping to the first match
     find?: string
   end
 
-  --- A setting of the window, which the person and any program find beside those that each window has, in the file
-  --- `/dev/windows/ID/settings`: [`cosmic.settings`]. The desktop checks a value before the app has it.
+  --- A window setting, exposed alongside standard window settings in `/dev/windows/ID/settings`
+  --- ([`cosmic.settings`]). The desktop validates each value before passing it to the app.
   record Setting
     --- a word
     name: string
-    --- what it is now
+    --- current value
     value: string
-    --- what it may be, where that is one of some words
+    --- allowed values, when restricted to a fixed list
     choices?: {string}
-    --- where it is a whole number, no less than this
+    --- minimum value, when the setting is an integer
     least?: integer
-    --- and no more than this
+    --- maximum value, when the setting is an integer
     most?: integer
-    --- called with what it is to be, before `draw`
+    --- called with the new value before `draw`
     change: function(value: string)
   end
 
-  --- What [`Ui.editor`] does.
+  --- Options for [`Ui.editor`].
   record EditorOptions
-    --- called with the whole text soon after it changed, and before a button is pressed or it is saved
+    --- called with the full text shortly after it changes, and before any button press or save
     change?: function(text: string)
-    --- called as Ctrl-S or Command-S is pressed
+    --- called when Ctrl-S or Command-S is pressed
     save?: function()
-    --- called as Ctrl-Enter or Command-Enter is pressed
+    --- called when Ctrl-Enter or Command-Enter is pressed
     run?: function()
-    --- whether each line has its number
+    --- whether to show line numbers
     numbers?: boolean
-    --- whether a long line goes on below, as it does unless this is false
+    --- whether to wrap long lines (true by default)
     wrap?: boolean
-    --- how many bytes of the text stand before the caret at first
+    --- initial caret offset in bytes from the start of the text
     caret?: integer
   end
 
-  --- What [`Ui.run`] takes.
+  --- Options for [`Ui.run`].
   record App
     --- the window's title
     title: string
-    --- what the window shows now
+    --- returns the current window contents
     draw: function(): Node
-    --- what can be set of it, asked for with each view
+    --- returns the window's settings, called on each view
     settings?: function(): {Ui.Setting}
-    --- whether something in it is not saved: the window then closes at the second press alone
+    --- returns whether the window has unsaved changes; if true, closing requires a second press
     unsaved?: function(): boolean
-    --- called with the path of a file of the desktop that something else changed, made or removed, before `draw`
+    --- Called before `draw` with the path of a desktop file that something else created, changed or removed.
     changed?: function(path: string)
-    --- a file that goes on, whose lines `line` is called with: `/dev/windows/ID/session`, the talk with the agent in a window. The desktop
-    --- reads it for the app, in every browser. The app in the window of a chat hears what else happens there as well: apps/chat.tl
-    --- says what. That of another window's talk ends once it is read anew, as after a terminal went on with it
+    --- A growing file whose lines are passed to `line`, such as `/dev/windows/ID/session` for an agent conversation
+    --- in a window. The desktop reads it for the app in every browser. An app in a chat window also receives other
+    --- events from that chat; apps/chat.tl describes them. Following another window's session stops if it is read
+    --- from the start again, such as after a terminal continues it.
     follows?: string
-    --- called with each line of `follows`, those that are there and then each as it comes, before `draw`
+    --- Called before `draw` with each existing line of `follows`, then with each new line as it arrives.
     line?: function(text: string)
-    --- called each `every` seconds, before `draw`, while the desktop is seen
+    --- Called every `every` seconds before `draw`, while the desktop is visible.
     tick?: function()
-    --- how many seconds lie between two calls of `tick`: 60 without it, 1 at least
+    --- Seconds between `tick` calls. Defaults to 60; minimum is 1.
     every?: integer
-    --- called with each key that is pressed while the window is in front and no field, box, list or slider has the focus, before
-    --- `draw`: a letter such as "a", "A" or " ", an arrow such as "ArrowLeft", "Enter", "Escape", "Backspace", "Delete", "Home",
-    --- "End", "PageUp" or "PageDown". One that is held comes again and again. The browser has all others, and what is
-    --- pressed with Ctrl, Alt or Command
+    --- Called before `draw` for each key pressed while the window is in front and no field, box, list or slider has
+    --- focus. Receives a character such as "a", "A" or " ", an arrow key such as "ArrowLeft", or "Enter", "Escape",
+    --- "Backspace", "Delete", "Home", "End", "PageUp" or "PageDown". A held key repeats. The browser keeps all other
+    --- keys and any key pressed with Ctrl, Alt or Command.
     key?: function(key: string)
   end
 
-  --- What an app has to say and to hear, a line at a time, for a test of one: [`Ui.run`] does this with its input and
+  --- The line-by-line JSON protocol an app speaks, exposed for tests. [`Ui.run`] runs this protocol on its input and
   --- output.
   ---
-  --- A line that it hears is an object. Its `view` is the last view that the desktop drew, and the app forgets what the
-  --- parts of those before it do. The rest says what happened: `"files": ["notes.md"]` for changes, `"lines": ["{…}"]` of what it `follows`, `"tick": true`, `"key": "a"`, or
-  --- `"setting": "size", "value": "14"` for one of its settings, or `"node": 7, "event": "press", "value": "", "count": 12` for what
-  --- the person did to the part 7 of that view. `event` is "press", "change", "enter", and "typed", "save" or "run" of an editor, and
-  --- `count` numbers what they did. On a surface it is "pointer", with a value such as
-  --- "10.5 20 1 0": [`Ui.Pointer`]'s x, y, whether it is down, and wheel. `{}` has it draw.
+  --- Each input line is a JSON object. Its `view` is the last view the desktop drew; the app drops handlers from
+  --- earlier views. The other fields describe the event: `"files": ["notes.md"]` for file changes,
+  --- `"lines": ["{…}"]` for lines from `follows`, `"tick": true`, `"key": "a"`, `"setting": "size", "value": "14"`
+  --- for a setting change, or `"node": 7, "event": "press", "value": "", "count": 12` for user input on node 7 of
+  --- that view. `event` is "press", "change", "enter", or for an editor "typed", "save" or "run"; `count` numbers
+  --- each user action. On a surface, `event` is "pointer" with a value such as "10.5 20 1 0" ([`Ui.Pointer`]'s x, y,
+  --- down state and wheel). `{}` triggers a draw.
   ---
-  --- What it says to each is a view: `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. Its `root` is a
-  --- tree of parts with the fields of [`Ui.Node`], where `id` stands for what a part does. `count` is of the last that it
-  --- heard, `every` is there where the app has a `tick`, `keys` where it has a `key`, `follows` as it is, and `settings` where it has some. `open` has what [`Ui.open`], [`Ui.edit`] and [`Ui.show`] were
-  --- called with since the view before.
+  --- For each input line, the app writes a view:
+  --- `{"view": 4, "count": 12, "title": "Notes", "every": 60, "root": {…}}`. `root` is a tree of [`Ui.Node`] fields
+  --- where `id` identifies a node's handler. `count` is the last input `count` received. `every` is present if the
+  --- app has `tick`, `keys` if it has `key`, `follows` if set, and `settings` if the app defines any. `open` holds
+  --- the calls made to [`Ui.open`], [`Ui.edit`] and [`Ui.show`] since the previous view.
   ---
-  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}` asks for what a surface shows, and the answer is no view:
-  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`. One that the last view does not have is answered with `"unknown": true`.
+  --- `{"surface": "Chart", "question": 3, "seconds": 1.5, "width": 400, "height": 200, "gpu": true, "held": false}`
+  --- requests a surface's drawing and produces a surface response instead of a view:
+  --- `{"marks": [["clear", ""], …], "moves": false, "question": 3}`. If the last view does not contain that
+  --- surface, the response includes `"unknown": true`.
   record Window
-    --- whose window it is
+    --- The app that owns this window.
     app: App
-    --- the `count` of the last that it heard
+    --- The `count` of the last input event received.
     mut count: integer
-    --- the number of the last view
+    --- The number of the last view drawn.
     mut view: integer
-    --- what the parts of the last views do, by the view and the part
+    --- Event handlers for recent views, indexed by view number and node id.
     acts: mut {integer: {function(string, string)}}
-    --- the surfaces of the last view, by name
+    --- Surfaces in the last view, indexed by name.
     mut surfaces: {string: Node}
-    --- the bytes that the desktop has for the shader of each surface
+    --- The shader bytes the desktop holds for each surface.
     mut held: {string: string}
   end
 
-  --- The variable by which the desktop tells a program that it has a window.
+  --- The variable the desktop sets to tell a program that it has a window.
   IN_WINDOW: string
 end
 
 Ui.IN_WINDOW = "COSMIC_WINDOW"
 
---- Where the desktop answers a program ([`Ui.desk`]).
+--- Socket path where the desktop listens for programs ([`Ui.desk`]).
 local DESKTOP <const> = "/run/desktop.sock"
 
---- How long it may take, in nanoseconds: a call may wait 100 seconds for each question to the person.
+--- Request timeout in nanoseconds; a call may wait 100 seconds for each user prompt.
 local ANSWER_NS <const> = 600 * 1000000000
 
---- The longest line that an app hears, which holds the text of one field.
+--- Maximum input line length in bytes, large enough to hold one field's text.
 local LINE_MOST <const> = 8 << 20
 
---- Words, on lines of their own where they have some.
+--- Returns a text node showing `text`, preserving line breaks.
 function Ui.text(text: string, tone?: Ui.Tone): Ui.Node
   return { kind = "text", text = text, tone = tone }
 end
 
---- A button that says `label` and calls `press`.
+--- Returns a button labeled `label` that calls `press` when pressed.
 function Ui.button(label: string, press: function(), opts?: Ui.ButtonOptions): Ui.Node
   local options: Ui.ButtonOptions = opts or {}
   return {
@@ -363,8 +372,8 @@ function Ui.button(label: string, press: function(), opts?: Ui.ButtonOptions): U
   }
 end
 
---- A field that holds `value`, to be typed in, with `label` before it. What is typed stays only where `change` or `enter` has the next `draw` give it as
---- `value`: a field that is to be empty after Enter is given "" then.
+--- Returns a text input field showing `value` with `label` before it. Typed text stays only if `change` or `enter`
+--- passes it back as `value` in the next `draw`; pass "" after Enter to clear the field.
 function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
   local change, enter = opts.change, opts.enter
   return {
@@ -381,7 +390,7 @@ function Ui.field(label: string, value: string, opts: Ui.FieldOptions): Ui.Node
   }
 end
 
---- A box with a tick in it where `on` is true. A press calls `change` with whether there is one now.
+--- Returns a checkbox that is checked when `on` is true. Pressing it calls `change` with the new state.
 function Ui.check(label: string, on: boolean, change: function(on: boolean), tone?: Ui.Tone): Ui.Node
   return {
     kind = "check",
@@ -392,7 +401,8 @@ function Ui.check(label: string, on: boolean, change: function(on: boolean), ton
   }
 end
 
---- One of `options`, `value` now, with `label` before it. Another one calls `change` with it.
+--- Returns a selector for `options` with `value` selected and `label` before it. Selecting another option calls
+--- `change` with the chosen value.
 function Ui.choice(label: string, options: {string}, value: string, change: function(value: string)): Ui.Node
   return {
     kind = "choice",
@@ -403,25 +413,26 @@ function Ui.choice(label: string, options: {string}, value: string, change: func
   }
 end
 
---- Parts side by side, on more lines where there is no room. A field or a check among them takes the room that is left.
+--- Returns a horizontal row of `parts` that wraps onto more lines when space runs out. A field or checkbox in the row
+--- takes the remaining space.
 function Ui.row(parts: {Ui.Node}): Ui.Node
   return { kind = "row", kids = parts }
 end
 
---- Parts one below the other.
+--- Returns a vertical column of `parts`.
 function Ui.column(parts: {Ui.Node}): Ui.Node
   return { kind = "column", kids = parts }
 end
 
---- Parts one below the other, of which more come at the end, as in a talk or a log. The window shows its end at first, and a reader who is there
---- stays there as more come. One who went up stays where they read. Have it be the last part of the window but for one: what
---- comes after it, in the same column, stays in sight at the lower end, such as [`Ui.message`]. Give each part in it a key:
---- see [`Ui.keyed`].
+--- Returns a vertical list for growing content such as a chat or log. The window starts scrolled to the bottom and
+--- stays at the bottom as new items arrive; if the reader scrolls up, their position stays fixed. Place it as the
+--- second-to-last item in its column so the item after it, such as [`Ui.message`], stays pinned at the bottom. Give
+--- each item a key with [`Ui.keyed`].
 function Ui.feed(parts: {Ui.Node}): Ui.Node
   return { kind = "feed", kids = parts }
 end
 
---- Parts one below the other in a box, with a title where `title` is not "".
+--- Returns a box stacking `parts` vertically, with a heading when `title` is not "".
 function Ui.card(title: string, parts: {Ui.Node}): Ui.Node
   local kids: mut {Ui.Node} = {}
   if title ~= "" then kids[1] = Ui.text(title, "strong") end
@@ -431,7 +442,7 @@ function Ui.card(title: string, parts: {Ui.Node}): Ui.Node
   return { kind = "card", kids = kids }
 end
 
---- A table with the names `heads` over its columns, or with none over them where that is empty, a part for each place of each row.
+--- Returns a table with `heads` as column headers (omitted if empty) and one node per cell in `rows`.
 function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   local names: mut {Ui.Node} = {}
   for i, name in ipairs(heads) do
@@ -448,24 +459,24 @@ function Ui.table(heads: {string}, rows: {{Ui.Node}}): Ui.Node
   return { kind = "table", kids = lines }
 end
 
---- `part`, no less than 0 and no more than 1.
+--- Returns `part` clamped to the range 0 to 1.
 local function within(part: number): number
   return math.max(0, math.min(1, if part ~= part then 0 else part end))
 end
 
---- A bar that is full where `part` is 1 and empty where it is 0, with `label` before it.
+--- Returns a progress bar with `label` before it, empty at 0 and full at 1 for `part`.
 function Ui.meter(label: string, part: number): Ui.Node
   return { kind = "meter", text = label, part = within(part) }
 end
 
---- A picture made with [`cosmic.svg`], such as a chart, for which `about` stands where it is not seen.
+--- Returns an image built with [`cosmic.svg`], such as a chart, with `about` as its fallback text.
 function Ui.picture(picture: Svg.Node, about: string): Ui.Node
   return { kind = "picture", text = about, value = Svg.render(picture) }
 end
 
---- A text to be edited, in the colors of a file called `name` where cosmic reads its language. It fills what the window has left. The
---- caret, the selection and Undo are the browser's own, and `text` takes the place of what is there only where it is another than the
---- app last heard. An app has one.
+--- Returns a code editor filling the remaining window space, highlighted for the language of `name` when cosmic
+--- recognizes it. The browser manages the caret, selection and Undo; `text` replaces the editor contents only when it
+--- differs from what the app last received. An app can have at most one editor.
 function Ui.editor(name: string, text: string, opts: Ui.EditorOptions): Ui.Node
   local change, save, run = opts.change, opts.save, opts.run
   return {
@@ -483,24 +494,24 @@ function Ui.editor(name: string, text: string, opts: Ui.EditorOptions): Ui.Node
   }
 end
 
---- The picture in the file `path` of the desktop, a PNG, JPEG, GIF, WebP or SVG, no larger than the window, for which `about` stands
---- where it is not seen.
+--- Returns an image from the desktop file `path` (PNG, JPEG, GIF, WebP or SVG), shown no larger than the window, with
+--- `about` as its fallback text.
 function Ui.image(path: string, about: string): Ui.Node
   return { kind = "image", text = about, value = path }
 end
 
---- `text` in the colors of a file called `name`, where cosmic reads its language ([`cosmic.highlight`]).
+--- Returns `text` syntax-highlighted for the language of `name` when cosmic recognizes it ([`cosmic.highlight`]).
 function Ui.code(text: string, name: string): Ui.Node
   return { kind = "code", text = name, value = text }
 end
 
---- `text`, Markdown, as a page. `go` is called with where a link leads that was pressed: without it, or where it does nothing, nothing
---- opens. What it opens is by [`Ui.open`].
+--- Returns `text` rendered as Markdown. Pressing a link calls `go` with its target; if `go` is omitted or does
+--- nothing, nothing opens. Use [`Ui.open`] inside `go` to open a target.
 function Ui.markdown(text: string, go?: function(to: string)): Ui.Node
   return { kind = "markdown", value = text, does = if go ~= nil then function(_: string, to: string) go(to) end else nil end }
 end
 
---- A knob to drag, from 0 to 1, which stands at `value`. `change` is called with where it stands then.
+--- Returns a slider from 0 to 1 set to `value`. Dragging it calls `change` with the new value.
 function Ui.slider(label: string, value: number, change: function(value: number)): Ui.Node
   return {
     kind = "slider",
@@ -510,9 +521,11 @@ function Ui.slider(label: string, value: number, change: function(value: number)
   }
 end
 
---- A canvas that `draw` draws on, `height` high and as wide as its place, which the pen says. It is known by `about`, which
---- is read to a person who does not see it: no two in a window have the same. `draw` is called after each view and each change of
---- its size, and with `moves` each time that the screen is painted, with the seconds since some moment. A window has at most 8 surfaces, each at most 2048 high. The program draws on it by itself, so it stays quick where the page is busy.
+--- Returns a canvas `height` tall that fills its container's width (reported by `pen`). `about` identifies the
+--- surface and serves as its accessible label; no two surfaces in a window may share the same `about`. `draw` runs
+--- after each view, on each resize, and on every frame when `moves` is set, receiving elapsed seconds from an
+--- arbitrary origin. A window can have at most 8 surfaces, each at most 2048 high. Drawing does not go through the
+--- page, so it stays quick while the page is busy.
 function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, seconds: number), opts?: Ui.SurfaceOptions): Ui.Node
   local options: Ui.SurfaceOptions = opts or {}
   local pointer = options.pointer
@@ -529,22 +542,23 @@ function Ui.surface(about: string, height: integer, draw: function(pen: Ui.Pen, 
   }
 end
 
---- The box of a message: a field that grows, with Send, and a microphone where the browser can write down what is said. `send` is
---- called with the text as the person presses Send or Enter; Shift-Enter makes a new line. Typing goes there while no field has the caret,
---- as with `focus` in [`Ui.FieldOptions`]. The desktop keeps its text, so the box is empty once that is sent, and nothing that is typed
---- is lost while the app is at work or starts again. A window has one at most.
+--- Returns a growing message input with a Send button and a microphone button when the browser supports
+--- speech-to-text. Pressing Send or Enter calls `send` with the text; Shift-Enter inserts a newline. Typing goes to
+--- this box when no other field has focus, as with `focus` in [`Ui.FieldOptions`]. The desktop owns the draft text,
+--- so the box clears on send and keeps typed text while the app is busy or restarts. A window can have at most one
+--- message box.
 function Ui.message(send: function(text: string)): Ui.Node
   return { kind = "message", does = function(_: string, text: string) send(text) end }
 end
 
---- `node`, known by `key` among the parts beside it. Give the parts of a list keys of their own where some come and go:
---- a caret or a tick then stays with its part, and not with its place.
+--- Sets `key` on `node` to identify it among its siblings and returns `node`. Give items in a changing list unique
+--- keys so focus and checkboxes stay with their item instead of its position.
 function Ui.keyed(key: string, node: Ui.Node): Ui.Node
   node.key = key
   return node
 end
 
---- A part as a view has it.
+--- A node serialized for a view.
 local record Drawn
   kind: string
   key?: string
@@ -564,7 +578,7 @@ local record Drawn
   id?: integer
 end
 
---- What is to open: see [`Ui.open`].
+--- An open request queued for the next view. See [`Ui.open`].
 local record Opened
   what?: string
   edit?: boolean
@@ -585,29 +599,29 @@ local record View
   root: Drawn
 end
 
---- What is to open with the next view.
+--- Open requests queued for the next view.
 local opened: mut {Opened} = {}
 
---- Opens `what` on the desktop, as the word `open` of its shell does: a file, an app, one of its windows such as "guide", or
---- a site, http://name/path. For what a button or Enter does: the desktop opens nothing without a press of the person's.
---- It also takes what the desktop's own apps do: `cosmic tailscale up`, with `--exit-node=NAME` or not; `exit:`, which leaves the exit node; `run:`,
---- which runs the file of its window; `key:openrouter`, which has the person type a key; `undo:FILE`; and, for the chat that the app
---- follows, `judged:N` and `unnote:ID`.
+--- Opens `what` on the desktop, like the desktop shell's `open` command: a file, an app, a built-in window such as
+--- "guide", or a URL such as http://name/path. Call this from a button or Enter handler; the desktop ignores open
+--- requests without user action. Also accepts desktop app commands: `cosmic tailscale up` (with or without
+--- `--exit-node=NAME`), `exit:` to leave the exit node, `run:` to run the window's file, `key:openrouter` to prompt
+--- for a key, `undo:FILE`, and for the followed chat, `judged:N` and `unnote:ID`.
 function Ui.open(what: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = what, find = if opts ~= nil then opts.find else nil end }
 end
 
---- Brings the window to the front whose id is `window`, as `/dev/windows` lists them.
+--- Brings the window with id `window` (as listed in `/dev/windows`) to the front.
 function Ui.show(window: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { window = window, find = if opts ~= nil then opts.find else nil end }
 end
 
---- Opens the file `path` in the desktop's editor, as [`Ui.open`] opens one to be read.
+--- Opens `path` in the desktop editor, where [`Ui.open`] opens a file for reading.
 function Ui.edit(path: string, opts?: Ui.OpenOptions)
   opened[#opened + 1] = { what = path, edit = true, find = if opts ~= nil then opts.find else nil end }
 end
 
---- What an app hears.
+--- An input event received by an app.
 local record Heard
   files?: {string}
   lines?: {string}
@@ -633,7 +647,7 @@ local function words(text?: string): string?
   return if text ~= nil then String.as_utf8(text) else nil end
 end
 
---- `f` of each of `list`.
+--- Returns a new list containing `f` applied to each element of `list`.
 local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
   local out: mut {B} = {}
   for _, one in ipairs(list) do
@@ -642,7 +656,8 @@ local function mapped<A is Some, B is Some>(list: {A}, f: function(A): B): {B}
   return out
 end
 
---- `node` as a view has it. What it does goes to `acts`, and its place there stands for it. A surface goes to `surfaces`.
+--- Serializes `node` for a view, appending its handler to `acts` under its index and recording any surface in
+--- `surfaces`.
 local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfaces: mut {string: Ui.Node}, told?: string): Drawn
   local options, does, kids = node.options, node.does, node.kids
   if does ~= nil then acts[#acts + 1] = does end
@@ -657,7 +672,7 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
     key = words(node.key),
     text = words(node.text),
     tone = node.tone,
-    -- A long text that has just come from there does not go back.
+    -- Avoid sending the editor text back when it matches what was just received.
     value = if node.kind == "editor" and node.value == told then nil else words(node.value) end,
     hint = words(node.hint),
     takes = node.takes,
@@ -673,13 +688,13 @@ local function drawn(node: Ui.Node, acts: mut {function(string, string)}, surfac
   }
 end
 
---- The window of `app`, for a test. [`Ui.hear`] tells it what happens.
+--- Returns a test window for `app`. Drive it with [`Ui.hear`].
 function Ui.window(app: Ui.App): Ui.Window
   return { app = app, count = 0, view = 0, acts = {}, surfaces = {}, held = {} }
 end
 
---- Has the app of `window` do what `line` says, and returns the view that it draws then, one line of JSON. Nil and a [`Failure`]
---- where `line` is no such line. What the app itself raises goes through.
+--- Delivers input `line` to `window`'s app and returns the resulting view as one line of JSON. Returns nil and a
+--- [`Failure`] if `line` is invalid. Errors raised by the app propagate.
 function Ui.hear(window: Ui.Window, line: string): (string) | (nil, Failure)
   local object, why = Json.decode_object(line)
   if object == nil then return nil, why end

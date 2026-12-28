@@ -1,10 +1,7 @@
---- A bounded first-in first-out queue between the tasks of one
---- [`Poll.run`] -- a producer [`Channel.Queue.send`]s, a consumer
---- [`Channel.Queue.receive`]s, and either waits (a sender for room, a
---- receiver for an item) while the others run. What a consumer cannot keep
---- up with is the queue's `overflow` policy to settle -- wait, drop the
---- oldest or the newest, or cut the queue off -- so a slow reader never
---- grows memory without bound.
+--- A bounded first-in first-out queue between the tasks of one [`Poll.run`]. A producer calls [`Channel.Queue.send`]
+--- and a consumer calls [`Channel.Queue.receive`]; either waits (a sender for room, a receiver for an item) while
+--- other tasks run. When a consumer cannot keep up, the queue's `overflow` policy decides what happens: wait, drop
+--- the oldest or newest item, or close the queue. A slow reader never grows memory without bound.
 ---
 ---     Poll.run(function()
 ---       local queue: Channel.Queue<string> = Channel.new({ capacity = 8 })
@@ -20,9 +17,8 @@
 ---       end
 ---     end)
 ---
---- A queue belongs to the run that made it, as the [`Poll.Notifier`]s it
---- waits on do. It is no `select`: a task that waits on several sources
---- builds that from [`Poll.notifier`].
+--- A queue belongs to the run that created it, like the [`Poll.Notifier`] values it waits on. It does not provide
+--- `select`; a task that waits on several sources builds that with [`Poll.notifier`].
 
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
@@ -30,22 +26,25 @@ local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Waits = require("internal.cosmic.waits")
 
---- Asked before an item is queued or taken: a call that finds room or an item never waits, where a cancel is
---- otherwise seen, and one woken may be cancelled before it goes on.
+--- Checked before queuing or taking an item: a call that does not wait would otherwise miss cancellation, and a woken
+--- task may be cancelled before it resumes.
 local task_cancelled = assert(Waits.cancelled, "channel: cosmic.poll sets cancelled as it loads")
 
 --- Asked of a task just woken, before `task_cancelled`: most are not cancelled.
 local is_cancelled = assert(Waits.is_cancelled, "channel: cosmic.poll sets is_cancelled as it loads")
 
---- Called before a send or receive, so that a loop that never waits lets another task run, to cancel it.
+--- Called before a send or receive so a loop that never waits yields to other tasks, allowing cancellation.
 local give_way = assert(Waits.give_way, "channel: cosmic.poll sets give_way as it loads")
 
 local record Channel
-  --- What a full queue does with the next item: "block" makes
-  --- [`Channel.Queue.send`] wait for room; "drop_oldest" discards the
-  --- oldest queued item to make room; "drop_newest" discards the item
-  --- sent; "close" closes the queue, which cuts off a consumer too slow
-  --- to follow. A drop counts in [`Channel.Queue.dropped`].
+  --- What a full queue does with the next item:
+  ---
+  --- - "block": [`Channel.Queue.send`] waits for room.
+  --- - "drop_oldest": discards the oldest queued item to make room.
+  --- - "drop_newest": discards the item being sent.
+  --- - "close": closes the queue, cutting off a consumer that falls behind.
+  ---
+  --- Drops increment [`Channel.Queue.dropped`].
   enum Overflow
     "block"
     "drop_oldest"
@@ -60,51 +59,37 @@ local record Channel
     overflow?: Channel.Overflow
   end
 
-  --- A queue of `T`, a type that is never nil, returned by [`Channel.new`]. Items leave in the
-  --- order they were queued. A closed queue is an outcome, not a
-  --- failure: [`send`] returns false and a drained [`receive`] returns
-  --- false, so an item is never false (nor nil): a `Queue<boolean>`
-  --- carries only `true`. A call that has to
-  --- wait does so in a [`Poll.Notifier`] wait: it raises outside a task,
-  --- and returns nil and a [`Failure`] of kind "timeout" or "cancelled"
-  --- as every wait does. In a cancelled task [`send`] and [`receive`] fail
-  --- so even where they would not wait, or the queue is closed, and queue
-  --- or take nothing; [`try_send`] still queues, and cleanup that has to
-  --- wait calls them inside [`Poll.shielded`]. A task that has held the
-  --- thread a while gives the others a turn as it calls [`send`] or
-  --- [`receive`], so what [`len`] returned before may be out of date.
+  --- A queue of non-nil `T` values, returned by [`Channel.new`]. Items leave in the order they were queued. Closing a
+  --- queue is a normal outcome, not a failure: [`send`] returns false and a drained [`receive`] returns false.
+  --- Because of this, an item can never be false or nil; a `Queue<boolean>` carries only `true`.
   ---
-  --- Waiters are noticed longest first, but a notice is no reservation:
-  --- a task that does not wait ([`try_send`], or a [`send`] or
-  --- [`receive`] that finds room or an item) may take what the noticed
-  --- waiter was woken for, and that waiter then waits again, behind the
-  --- others. So blocked senders' items can reach the queue out of the
-  --- order they began to wait; only one task's own items keep their
-  --- order.
+  --- A call that waits uses [`Poll.Notifier`]. It raises outside a task, and returns nil and a [`Failure`] of kind
+  --- "timeout" or "cancelled" like any other wait. In a cancelled task, [`send`] and [`receive`] fail with
+  --- "cancelled" even if they would not wait or the queue is closed, and they queue or take nothing. [`try_send`]
+  --- still queues in a cancelled task; cleanup that must wait can run inside [`Poll.shielded`]. A task that has held
+  --- the thread for a while yields when it calls [`send`] or [`receive`], so a prior [`len`] result may be stale.
+  ---
+  --- Waiters are notified in longest-waiting order, but a notification is not a reservation. A task that does not
+  --- wait ([`try_send`], or a [`send`] or [`receive`] that finds room or an item) can take the slot or item before
+  --- the woken waiter runs. That waiter then waits again at the back of the line. As a result, blocked senders' items
+  --- can enter the queue out of wait order; only items from a single task keep their order.
   interface Queue<T is Some>
-    --- Queues `item` (never nil or false, which raise) and notices the
-    --- receiver that has waited longest (which a caller that does not
-    --- wait may still outrun). True once it is queued or, under a
-    --- "drop_oldest" or "drop_newest" policy, once the drop has settled
-    --- the overflow. False once the queue is closed -- also when this
-    --- very item overflowed a "close" queue, which it closes. Under
-    --- "block" a full queue makes it wait for room, at most `timeout_ns`
-    --- nanoseconds (no limit when nil): nil and a Failure of kind
-    --- "timeout" or "cancelled".
+    --- Queues `item` (raises on nil or false) and notifies the longest-waiting receiver, though a non-waiting caller
+    --- may still take the item first. Returns true once `item` is queued or handled by a "drop_oldest" or
+    --- "drop_newest" policy. Returns false if the queue is closed, including when this item overflows and closes a
+    --- "close" queue. Under "block", a full queue waits for room for at most `timeout_ns` nanoseconds (no limit when
+    --- nil), returning nil and a Failure of kind "timeout" or "cancelled".
     send: function(self: Queue<T>, item: T, timeout_ns?: integer): (true) | (false) | (nil, Failure)
-    --- [`send`] that never waits: under "block", on a full queue it returns
-    --- nil and a Failure whose message is [`Channel.FULL`] instead.
+    --- Queues `item` like [`send`] without waiting. Under "block", returns nil and a Failure with message
+    --- [`Channel.FULL`] if the queue is full.
     try_send: function(self: Queue<T>, item: T): (true) | (false) | (nil, Failure)
-    --- The oldest item, waiting for one at most `timeout_ns`
-    --- nanoseconds (no limit when nil). False once the queue is closed
-    --- and every item has been taken: a closed queue still gives up what
-    --- it holds first. Nil and a Failure of kind "timeout" or
-    --- "cancelled" otherwise.
+    --- Returns the oldest item, waiting at most `timeout_ns` nanoseconds (no limit when nil). Returns false once the
+    --- queue is closed and drained; a closed queue still yields any remaining items first. Returns nil and a Failure
+    --- of kind "timeout" or "cancelled" if the wait fails.
     receive: function(self: Queue<T>, timeout_ns?: integer): (T | false) | (nil, Failure)
-    --- Closes the queue: every task waiting to send or receive wakes, a
-    --- [`send`] after it returns false, and a [`receive`] drains what is
-    --- queued and then returns false. Closing again does nothing.
-    --- It never waits, so a `<close>` handler may call it.
+    --- Closes the queue and wakes every task waiting to send or receive. A [`send`] after it returns false. A
+    --- [`receive`] drains what is queued, then returns false. Closing again does nothing. It never waits, so a
+    --- `<close>` handler may call it.
     close: function(self: Queue<T>)
     --- How many items are queued.
     len: function(self: Queue<T>): integer
@@ -170,9 +155,8 @@ function State.close<T is Some>(self: State<T>)
   self.not_full:notify_all()
 end
 
---- Queues `item` if the policy lets it without waiting: "queued" (also
---- for an item a drop policy settled), "closed", or "full" when a "block"
---- queue has no room and a sender may wait.
+--- Queues `item` without waiting if the overflow policy allows it. Returns "queued" (including when a drop policy
+--- handles overflow), "closed", or "full" when a "block" queue has no room and a sender may wait.
 local function offer<T is Some>(self: State<T>, item: T): string
   if self.is_closed then return "closed" end
   if self.count < self.capacity then
@@ -209,8 +193,8 @@ function State.try_send<T is Some>(self: State<T>, item: T): (true) | (false) | 
   return nil, Failure.new(Channel.FULL)
 end
 
---- Whether the task that `turn` just woke is cancelled. The item or room it was woken for is the next waiter's then,
---- and also where the task is killed as this asks, which lets others run.
+--- Whether the task that `turn` just woke is cancelled. If it is, or if asking kills it (which lets other tasks run),
+--- the item or room passes to the next waiter.
 local function cancelled_as_woken(turn: Poll.Notifier): boolean
   if not is_cancelled() then return false end
   local goes_on = false
@@ -267,10 +251,8 @@ function State.len<T is Some>(self: State<T>): integer return self.count end
 function State.closed<T is Some>(self: State<T>): boolean return self.is_closed end
 function State.dropped<T is Some>(self: State<T>): integer return self.drops end
 
---- A new empty queue for the tasks of the running [`Poll.run`]; `T`
---- comes from the declaration it is bound to
---- (`local q: Channel.Queue<string> = Channel.new()`). It raises outside a
---- run, and for a capacity under 1.
+--- Returns a new empty queue for the tasks of the running [`Poll.run`]. `T` comes from the declaration it is bound to
+--- (`local q: Channel.Queue<string> = Channel.new()`). Raises outside a run or for a capacity under 1.
 function Channel.new<T is Some>(opts?: Channel.Options): Channel.Queue<T>
   local run = Waits.run
   if run == nil or run() == 0 then

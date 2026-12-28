@@ -1,4 +1,5 @@
---- The search over a database's docs: names, words, guides and their sections of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Searches a database's docs by name, words, guides, and guide sections for [`cosmic.doc`]. Use [`cosmic.doc`]
+--- directly; this module is separate only to keep it smaller.
 
 local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -25,10 +26,9 @@ local record Rank
   size: integer
 end
 
---- A guide's `##` sections: each heading's text, its anchor (as
---- GitHub spells one) and the lines under it, up to the next heading.
---- What comes before the first heading is not a section, since the
---- guide's own row says it. A `#` line inside a fence is code, not a heading.
+--- A guide's `##` section: the heading text, its anchor (as GitHub spells one), and the lines up to the next heading.
+--- Text before the first heading is not a section, because the guide's own row holds it. A `#` line inside a fence is
+--- code, not a heading.
 local record Section
   heading: string
   anchor: string
@@ -51,12 +51,10 @@ local record Search
   NOTE_LIMIT: integer
 end
 
---- `found` in the order a reader wants them: an example named for the
---- symbol (`Example.read` for [`Fs.read`]) first, then the one that
---- calls it most, then the one that calls it soonest, then the shorter,
---- then by file and line. An example is attached to a symbol by what
---- it calls, so one built around `truncate` also matches [`Fs.read`] and
---- must not lead its page.
+--- Returns `found` ordered for a reader: an example named for the symbol (`Example.read` for [`Fs.read`]) comes
+--- first. Remaining examples sort by call count (most first), earliest call, shortest body, then file and line. An
+--- example attaches to every symbol it calls, so one built around `truncate` also matches [`Fs.read`] and must not
+--- lead its page.
 function Search.ranked_examples(found: {Example}, symbol: string): {Example}
   local last = symbol:match("([%w_]+)$") or symbol
   local keys: mut {Example: Rank} = {}
@@ -82,13 +80,10 @@ function Search.ranked_examples(found: {Example}, symbol: string): {Example}
   return out
 end
 
---- The modules that document themselves whose last dotted name is
---- `query` (`json` for `cosmic.json`, `util` for a project's
---- `myproj.util`), as their own rows, a project's own ahead of the
---- standard library's. A module
---- under `internal.cosmic`, a test module and an example module are
---- never one, whatever database is read, as in [`Doc.index`], so a bare
---- name means what a user of a library means by it. A public source has no guide for those working on the tree
+--- Returns the module rows for self-documenting modules whose last dotted segment is `query` (`json` for
+--- `cosmic.json`, `util` for `myproj.util`), with project modules before the standard library. Modules under
+--- `internal.cosmic`, test modules, and example modules are always excluded, as in [`Doc.index`], so a bare name
+--- matches what a library user expects. A public source also excludes guides for working on the tree
 --- ([`symbols.is_public_guide`]).
 function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local guides = if public then " AND (d.module NOT GLOB 'doc.guides.*' OR " .. symbols.guide_module("d.module") ..
@@ -103,10 +98,8 @@ function Search.modules_ending(db: Sqlite.Handle, public: boolean, query: string
   return entries_of(rows)
 end
 
---- What a lookup of its name finds for a module with no documentation
---- row of its own: the symbol it hands out, which carries the module's
---- comment (a `cmd/<name>/main.tl` that returns a function has no
---- record to hold it). `module` is the module's whole name.
+--- Returns the symbol carrying the comment for a module with no documentation row of its own. For example, a
+--- `cmd/<name>/main.tl` that returns a function has no record to hold its comment. `module` is the full module name.
 function Search.module_symbol(db: Sqlite.Handle, public: boolean,
                               module: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
@@ -119,13 +112,11 @@ function Search.module_symbol(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- `entries` less the definitions a field stands for. A function a
---- record declares as a field and its file defines (`function
---- RunDb.years`) has the field's row, exported, and the definition's,
---- private (kind "function"), which lent the field its signature and doc
---- ([`internal.build.syntax_analyzer`]): one declaration, so the private row goes,
---- as a link to it resolves once ([`internal.build.symbol_index`]). Other rows of
---- one source symbol stay: the overloads of a field are a row each.
+--- Returns `entries` without private definitions that duplicate a record field. When a record declares a function
+--- field and the file defines it (`function RunDb.years`), the database holds an exported field row and a private
+--- function row that supplied its signature and doc ([`internal.build.syntax_analyzer`]). Both come from one
+--- declaration, so the private row is dropped, matching how links resolve ([`internal.build.symbol_index`]). Other
+--- rows sharing a source symbol stay, such as each overload of a field.
 local function one_per_declaration(entries: {Entry}): {Entry}
   local exported: mut {string: boolean} = {}
   for _, entry in ipairs(entries) do
@@ -147,8 +138,8 @@ end
 --- The columns of `examples` (alias `e`) that [`example_entries`] reads, in its order.
 local example_columns <const> = "e.module, e.name, e.text, e.file, e.line, e.source"
 
---- `rows` of [`example_columns`], each an entry of kind "example" that
---- stands for the worked example itself.
+--- Converts `rows` of [`example_columns`] into entries of kind "example", each representing the worked example
+--- itself.
 local function example_entries(rows: Sqlite.Rows): {Entry}
   local out: mut {Entry} = {}
   for _, row in ipairs(rows) do
@@ -164,13 +155,10 @@ local function example_entries(rows: Sqlite.Rows): {Entry}
   return out
 end
 
---- The rows named `query` exactly: a symbol as declared ([`Fs.read`]), a
---- symbol's last name alone (`read`, matching every `X.read` and
---- `X:read`), or a module's own row ([`cosmic.fs`]), less a definition
---- its field stands for ([`one_per_declaration`]); where none is, each
---- worked example a lowercase name names by its own
---- (`records_interfaces_methods`, which the compiler's see-also hints
---- print), as itself.
+--- Returns rows matching `query` exactly: a declared symbol ([`Fs.read`]), a symbol's last name (`read`, matching
+--- every `X.read` and `X:read`), or a module's own row ([`cosmic.fs`]). Duplicate private definitions are removed
+--- with [`one_per_declaration`]. If nothing matches and `query` is lowercase, returns matching worked examples by
+--- name (`records_interfaces_methods`, as printed in compiler see-also hints).
 function Search.named(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.named_where("d") ..
@@ -194,10 +182,9 @@ function Search.named(db: Sqlite.Handle, public: boolean, query: string): ({Entr
   return example_entries(examples)
 end
 
---- The rows named exactly by one of `names` (`d.symbol IN (...)`), and
---- the own row of each module one of them names in full, in one query.
---- Unlike `named`, it matches only the symbol as declared, never a last
---- name: a caller passing several names already knows what each one is.
+--- Returns the rows matching any name in `names` (`d.symbol IN (...)`) and the module row for any full module name,
+--- in one query. Unlike `named`, this matches only the declared symbol, never a bare last name, because a caller
+--- passing several names already knows each one.
 function Search.named_all(db: Sqlite.Handle, public: boolean,
                           names: {string}): ({Entry}) | (nil, Failure)
   local placeholders: mut {string} = {}
@@ -218,25 +205,16 @@ function Search.named_all(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- The symbols a module offers, for the listing under a module's own
---- documentation: everything its returned value reaches, and every type
---- it declares, since those are the names its signatures are written
---- in. A private helper function is left out -- a reader scanning the
---- module wants what they can call -- but `cosmic docs <name>` still
---- finds it.
---- A `local` declaration is left out too, whichever source is read: it
---- is not the module's surface, though `cosmic docs <name>` finds it in
---- a source that covers the module's internals.
---- A call the module's own record declares as a field of function type
---- (`lstat: function(...)` in [`cosmic.sys`]'s syscall table) is listed
---- too, as a function; a record's plain data field, and any field of a
---- nested record (its symbol is dotted), is not. Nor is a field typed
---- `function` without parentheses, a generic one (`function<T>(...)`),
---- or an alias of a function type: only the literal `name: function(`
---- form is. A `metamethod` of the module's own record (`__call` of a
---- module that is itself callable) is listed too, by its signature; one
---- of a nested record (its `__close`) is that record's, as its other
---- fields are.
+--- Returns the symbols listed under a module's own documentation: everything its returned value reaches and every
+--- type it declares, since signatures use those types. Private helper functions are excluded because a reader
+--- scanning the module wants what they can call, though `cosmic docs <name>` still finds them. `local` declarations
+--- are also excluded regardless of source, though `cosmic docs <name>` finds them in a source that covers module
+--- internals. A function-typed field on the module's own record (`lstat: function(...)` in [`cosmic.sys`]'s syscall
+--- table) is listed as a function. Plain data fields and fields of nested records (dotted symbols) are excluded. Only
+--- the literal `name: function(` form matches: fields typed `function` without parentheses, generic ones
+--- (`function<T>(...)`), and function-type aliases are excluded. A `metamethod` on the module's own record (`__call`
+--- for a callable module) is listed by its signature. A metamethod on a nested record (`__close`) belongs to that
+--- record, like its other fields.
 function Search.declared_in(db: Sqlite.Handle, public: boolean, module: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 " ..
@@ -254,12 +232,10 @@ function Search.declared_in(db: Sqlite.Handle, public: boolean, module: string):
   return entries_of(rows)
 end
 
---- The fields of every record and interface in `module`, and the values
---- of every enum, in declaration order: what a page lists under each.
---- With `parent`, those of the declaration of that source symbol, and of what is declared under it, alone. None says how
---- many examples it has: `examples` is 0.
---- A field of a `local` record, or one named `_...`, is left out of a
---- public source, as it is from every other view of it.
+--- Returns the fields of every record and interface and the values of every enum in `module`, in declaration order.
+--- When `parent` is given, returns only the members of that source symbol and what is declared under it. Each entry
+--- has `examples` set to 0. In a public source, fields of `local` records and fields named `_...` are excluded, as in
+--- every other view.
 function Search.members_of(db: Sqlite.Handle, public: boolean,
                            module: string, parent?: string): ({Entry}) | (nil, Failure)
   local args: mut {Sqlite.Value} = { text(module) }
@@ -275,9 +251,8 @@ function Search.members_of(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- Every module's own documentation row, and every documented record
---- a module declares at its top: one of them says what a module is for
---- when its opening comment sits on it rather than above it.
+--- Returns every module's own documentation row and every documented top-level record. A top-level record carries the
+--- module's description when the opening comment sits on the record rather than above the module.
 function Search.modules_of(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE (d.symbol = '' OR " ..
@@ -290,9 +265,8 @@ function Search.modules_of(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil
   return entries_of(rows)
 end
 
---- A GLOB matching documentation that spells `word` as code: in
---- backticks, alone or leading a command line ("which", "mkdir -p").
---- Matched against lowercased text, so it is lowercased too.
+--- Returns a GLOB matching documentation that spells `word` as code: in backticks, alone or leading a command line
+--- ("which", "mkdir -p"). The pattern is lowercased to match lowercased text.
 local function spelled_as_code(word: string): string
   return "*`" .. word:lower() .. "[` ]*"
 end
@@ -301,10 +275,9 @@ end
 --- is shown, as `docs_fts` holds it, less its `@entry` lines.
 local SHOWN_TEXT <const> = link_text.untagged_sql("d.text")
 
---- An SQL condition true when function `d` spells `?2` as code and `?3`
---- (lowercase) is not one of its own parameters: documentation backticks its
---- parameters (`path`, `name`) everywhere, so only a name that is not
---- one says what the function stands in for.
+--- SQL condition that is true when function `d` spells `?2` as code and `?3` (lowercase) is not one of its own
+--- parameters. Documentation backticks parameter names (`path`, `name`) everywhere, so only a non-parameter name
+--- indicates what the function stands in for.
 local STANDS_IN_SQL =
   "(d.kind IN ('function', 'method') AND lower(" .. SHOWN_TEXT .. ") GLOB ?2 AND NOT (d.signature GLOB '*(' || ?3 || '[?:]*' " ..
   "OR d.signature GLOB '*, ' || ?3 || '[?:]*'))"
@@ -318,11 +291,9 @@ local STOP_WORDS: {string:boolean} = {
 }
 Search.STOP_WORDS = STOP_WORDS
 
---- The words of `query` a search matches. A word of one letter is left
---- out when there are others: it is almost always a flag ("cp -r",
---- "rm -f") that no documentation spells alone, and requiring it would
---- find nothing. A stop word is left out the same way, so "read from the
---- file" searches for "read" and "file".
+--- Returns the words of `query` that a search matches. Single-letter words are dropped when other words are present:
+--- they are usually flags ("cp -r", "rm -f") that no documentation spells alone, so requiring them would find
+--- nothing. Stop words are dropped the same way, so "read from the file" searches for "read" and "file".
 function Search.query_words(query: string): {string}
   local words: mut {string} = {}
   local short: mut {string} = {}
@@ -349,8 +320,8 @@ local function lead_word(query: string): string
   return query_words(query)[1] or ""
 end
 
---- `query`'s words as an FTS5 query every one of them must match, each
---- quoted so it reads as a literal rather than as FTS5 syntax.
+--- Returns `query`'s words as an FTS5 query requiring every word to match, with each word quoted as a literal rather
+--- than FTS5 syntax.
 function Search.fts_query(query: string): string
   local quoted: mut {string} = {}
   for _, word in ipairs(query_words(query)) do
@@ -360,9 +331,8 @@ function Search.fts_query(query: string): string
 end
 local fts_query = Search.fts_query
 
---- The functions outside [`cosmic.sys`] whose documentation spells
---- `name` as code: what a reader who looked up a raw binding
---- ("unlink", "getpid") most likely wanted instead.
+--- Returns functions outside [`cosmic.sys`] whose documentation spells `name` as code: what a reader who looked up a
+--- raw binding ("unlink", "getpid") most likely wanted instead.
 function Search.stand_ins(db: Sqlite.Handle, public: boolean,
                           name: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
@@ -376,12 +346,10 @@ function Search.stand_ins(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- For a qualified name that names nothing (`Proc.which`), what its
---- qualifier offers: the members whose documentation carries the last
---- name's words, best match first, or, when none does, every exported
---- function it declares. A reader who guessed the module right but the
---- name wrong sees the name they wanted among its neighbours, rather
---- than whatever elsewhere happens to use the word.
+--- Returns fallback matches within `qualifier` when a qualified name (`Proc.which`) has no exact match. Searches
+--- `qualifier`'s members for `name`'s words, best match first, or returns every exported function in `qualifier` if
+--- none matches. A reader who guessed the module right but the name wrong sees nearby symbols rather than unrelated
+--- matches elsewhere.
 function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
                        name: string): ({Entry}) | (nil, Failure)
   -- The build keeps a member's own name in `symbol` (`find`) and the
@@ -414,13 +382,11 @@ function Search.scoped(db: Sqlite.Handle, public: boolean, qualifier: string,
   return entries_of(rows)
 end
 
---- How the columns of `docs_fts` count toward relevance: a word in a
---- symbol's name says far more than one in its signature, and that more
---- than one somewhere in its prose, which is the longest by far.
+--- Relevance weights for `docs_fts` columns. A match in a symbol name weighs more than one in a signature, and both
+--- weigh more than one in prose, which is much longer.
 local DOCS_WEIGHTS = "10.0, 3.0, 1.0"
 
---- The most rows a search offers, and the most it offers of what
---- carries only some of the words.
+--- Maximum rows returned by a full search, and maximum rows returned by a partial-word match.
 local LIMIT = 20
 
 local CLOSEST = 5
@@ -432,17 +398,14 @@ local SECTIONS = 3
 
 local AHEAD = 3
 
---- How many of `count` words a row must carry to be offered when none
---- carries all: half of them, and at least two, so a query with one word
---- nothing knows never finds the rows of the other.
+--- Returns how many of `count` words a row must match when no row matches all. Requires half (at least two), so a
+--- query with one unknown word does not match rows containing only the other.
 local function bar(count: integer): integer
   return math.max(2, (count + 1) // 2)
 end
 
---- The rows whose symbol, signature or documentation carries at least
---- `bar(#words)` of `words`, at most `CLOSEST` of them, those carrying
---- more of the words first and, among equals, the better match by
---- relevance. Each row's last field is its id.
+--- Returns at most `CLOSEST` rows whose symbol, signature or documentation contains at least `bar(#words)` of
+--- `words`. Rows matching more words come first, with ties ordered by relevance. Each row's last field is its id.
 local function partly_searched(db: Sqlite.Handle, public: boolean,
                                words: {string}): (Sqlite.Rows) | (nil, Failure)
   local matched: mut {integer:integer} = {}
@@ -466,7 +429,7 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
     if count >= bar(#words) then ids[#ids + 1] = id end
   end
   table.sort(ids, function(x: integer, y: integer): boolean
-    -- Every id came from `matched`, and `score` is set wherever it is.
+    -- Every id comes from `matched`, and `score` is set for every key in `matched`.
     local matched_x = assert(matched[x], "every id was counted")
     local matched_y = assert(matched[y], "every id was counted")
     if matched_x ~= matched_y then return matched_x > matched_y end
@@ -498,10 +461,8 @@ local function partly_searched(db: Sqlite.Handle, public: boolean,
   return out
 end
 
---- `word` in lowercase without an ending that makes it a longer form of
---- a name: "reading" is "read", "files" is "file". The index stems words
---- exactly; this only lets a member named `read` count as named by
---- "reading".
+--- Returns `word` in lowercase with common endings stripped: "reading" becomes "read", "files" becomes "file". The
+--- index stems words exactly; this only lets a member named `read` match "reading".
 local function plain(word: string): string
   local lower = word:lower()
   for _, ending in ipairs({ "ing", "ed", "es", "s" }) do
@@ -512,10 +473,9 @@ local function plain(word: string): string
   return lower
 end
 
---- The rows whose symbol, signature or documentation carries every
---- word of `query`, best match first: those that spell its first word
---- as code, where it is not a parameter of theirs, then by relevance,
---- weighing a word in the name above one in the prose.
+--- Returns the rows whose symbol, signature or documentation contains every word of `query`, best match first. Rows
+--- that spell the first word as code (when it is not one of their parameters) come first. Remaining rows follow by
+--- relevance, weighing a word in the name above one in the prose.
 local function searched_docs(db: Sqlite.Handle, public: boolean,
                              query: string): ({Entry}) | (nil, Failure)
   local lead = lead_word(query)
@@ -540,23 +500,17 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
       hits[#hits + 1] = "?" .. tostring(#binds)
     end
   end
-  -- Then a comment that says the words together, as typed, and then a
-  -- member before a field: a field is a detail of a record, which is
-  -- likelier to be what was sought. A module's row stands on its own
-  -- relevance, as any row does: a module whose prose says the words
-  -- comes before a member that only has them in a parameter's type.
-  -- A row whose own name or prose carries every word comes before one
-  -- that carries them only in a signature, where a handle's parameter
-  -- (`db: Sqlite.Handle`) is the whole match: a module about databases
-  -- before each function that takes one.
+  -- Next come rows whose comment contains the words together as typed, then members before fields. A field is a
+  -- detail of a record, and the record is likelier to be what was sought. A module's row stands on its own relevance:
+  -- a module whose prose contains the words comes before a member that only has them in a parameter's type. A row
+  -- whose own name or prose contains every word comes before one that matches only in its signature, such as a handle
+  -- parameter (`db: Sqlite.Handle`). That puts a module about databases before each function that takes one.
   binds[#binds + 1] = text("{symbol text}: (" .. fts_query(query) .. ")")
   local said = "d.id IN (SELECT rowid FROM docs_fts WHERE docs_fts MATCH ?" .. tostring(#binds) .. ") DESC, "
-  -- With one word, which names a topic, the module about it comes before
-  -- a member that says it in passing; with several, which ask for
-  -- something to do, the member does.
-  -- It leads only when the word is in the module's name or the first
-  -- paragraph of its documentation, which says what the module is for: a
-  -- long module that mentions the word somewhere is not about it.
+  -- A single word names a topic, so the module about it comes before a member that mentions it in passing. Multiple
+  -- words ask for an action, so the member comes first. A module leads only when the word appears in its name or its
+  -- first paragraph, which states what the module is for. A long module that mentions the word elsewhere is not about
+  -- it.
   if #words == 1 then
     local like = text("%" .. lead:lower() .. "%")
     binds[#binds + 1] = like
@@ -587,8 +541,8 @@ local function searched_docs(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- The rows carrying some words of `query` when none carries them all,
---- at most `CLOSEST`; nothing when it has fewer than two words to carry.
+--- Returns at most `CLOSEST` rows that contain some words of `query` when no row contains them all. Returns an empty
+--- list if `query` has fewer than two words.
 function Search.closest(db: Sqlite.Handle, public: boolean,
                         query: string): ({Entry}) | (nil, Failure)
   local words = query_words(query)
@@ -602,10 +556,8 @@ function Search.closest(db: Sqlite.Handle, public: boolean,
   return entries_of(rows)
 end
 
---- Every worked example whose own name, comment, or checked source carries
---- every word of `query`. An example is returned as itself, not as one of
---- the symbols it calls: its source cannot say which of several calls is
---- its subject.
+--- Returns every worked example whose name, comment, or checked source contains every word of `query`. Each example
+--- is returned as itself rather than as a symbol it calls, because its source cannot say which call is its subject.
 local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string): ({Entry}) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT " .. example_columns .. " FROM examples_fts " ..
@@ -620,8 +572,8 @@ local function searched_examples(db: Sqlite.Handle, public: boolean, fts: string
   return example_entries(rows)
 end
 
---- Raises where `db` is a test's pure store, which leaves the documentation out: every query would find
---- nothing, or fail on a table it lacks, and a test would pass on the first.
+--- Raises if `db` is a test's pure store, which omits documentation. Without this check, queries would find nothing
+--- or fail on a missing table, and a test would pass when a query finds nothing.
 function Search.refuse_pure(db: Sqlite.Handle)
   local pure, _ = db:rows("SELECT 1 FROM meta WHERE key = 'pure_store'")
   if pure ~= nil and #pure > 0 then
@@ -630,8 +582,7 @@ function Search.refuse_pure(db: Sqlite.Handle)
   end
 end
 
---- Whether `db` holds the shipped tables at all: a database built
---- before they existed lacks them.
+--- Returns whether `db` contains the shipped tables. An older database may lack them.
 function Search.has_docs(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs'")
@@ -645,8 +596,7 @@ function Search.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   return has_docs(db)
 end
 
---- Whether `db` holds `links`: a database built before it existed has
---- no links to read.
+--- Returns whether `db` holds `links`. An older database lacks it.
 function Search.has_links(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'links'")
@@ -654,8 +604,8 @@ function Search.has_links(db: Sqlite.Handle): (boolean) | (nil, Failure)
   return #rows > 0
 end
 
---- The text of `word` a section is searched for: its stem, so "narrowing"
---- finds "narrows", but a short word whole.
+--- Returns the text of `word` used when searching a section: its stem (so "narrowing" finds "narrows"), or the whole
+--- word when it is short.
 local function stem(word: string): string
   if #word >= 4 then
     return plain(word)
@@ -663,9 +613,8 @@ local function stem(word: string): string
   return word:lower()
 end
 
---- How many times `word` (see [`stem`]) occurs in the lowercase `written`:
---- anywhere when `whole` is false, else only as a word of its own, so "db"
---- is not found in "sandbox" and "sort" not in "sorted".
+--- Returns how many times `word` (see [`stem`]) occurs in the lowercase `written`. Matches anywhere when `whole` is
+--- false, and only as a whole word otherwise, so "db" is not found in "sandbox" and "sort" not in "sorted".
 local function occurrences(written: string, word: string, whole: boolean): integer
   local pattern = word:gsub("%p", "%%%0")
   if whole or #word < 4 then
@@ -714,14 +663,11 @@ local function sections_of(guide: string): {Section}
   return out
 end
 
---- The sections of the guides whose text carries every word of `query`
---- in its heading (as its stem, so "narrowing" finds "narrowing a
---- value") or as a word of its own in the text, each as an entry of
---- kind `section` that names the guide and the heading, best first:
---- those with a word in the heading, then by how often the words occur.
---- Each guide is split here rather than indexed, since the index holds
---- one row for a whole page, which its length buries and a hit shows
---- only the opening of.
+--- Returns guide sections that contain every word of `query`, either stemmed in the heading (so "narrowing" finds
+--- "narrowing a value") or as a whole word in the text. Each result is an entry of kind `section` naming the guide
+--- and heading, ordered best first: sections with a word in the heading come first, then by word frequency. Each
+--- guide is split here rather than indexed because the index holds one row per page, where length buries matches and
+--- a hit shows only the opening.
 local function guide_sections(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local words: mut {string} = {}
   for _, word in ipairs(query_words(query)) do
@@ -775,8 +721,8 @@ local function guide_sections(db: Sqlite.Handle, public: boolean, query: string)
   return out
 end
 
---- [`searched_docs`] and [`searched_examples`] together. Each example is kept once
---- as itself; documentation rows retain their real symbol identity.
+--- Returns results from [`searched_docs`] and [`searched_examples`] together. Each example is kept once as itself,
+--- and documentation rows keep their real symbol identity.
 function Search.searched(db: Sqlite.Handle, public: boolean, query: string): ({Entry}) | (nil, Failure)
   local fts = fts_query(query)
   if fts == "" then
@@ -827,11 +773,9 @@ function Search.searched(db: Sqlite.Handle, public: boolean, query: string): ({E
   return out
 end
 
---- The first sentence of `documented`'s first paragraph, on one line:
---- up to the first `.`, `?` or `!` that a space or the end follows,
---- outside backticks and not closing "e.g" or "i.e". Of a guide that
---- opens with front matter, the first sentence of its `description`, or why
---- the front matter is refused.
+--- Returns the first sentence of `documented`'s first paragraph on one line. It stops at the first `.`, `?` or `!`
+--- followed by a space or the end of text, outside backticks and not closing "e.g" or "i.e". For a guide with front
+--- matter, returns the first sentence of its `description`, or the reason the front matter is refused.
 function Search.first_sentence(documented: string): string
   -- The first paragraph is cut out before its links are read: a module's whole text costs many times as much, and
   -- what is past the paragraph is never shown.
@@ -861,7 +805,7 @@ function Search.first_sentence(documented: string): string
 end
 local first_sentence = Search.first_sentence
 
---- `note` cut to `limit` bytes at a word, marked as cut.
+--- Returns `note` cut to `limit` bytes at a word boundary, marked as cut.
 function Search.clipped(note: string, limit: integer): string
   if #note <= limit then
     return note
@@ -876,19 +820,16 @@ local clipped = Search.clipped
 local NOTE_LIMIT <const> = 100
 Search.NOTE_LIMIT = NOTE_LIMIT
 
---- Whether a declared symbol is a call: a function, method or
---- metamethod, or a function-typed field.
+--- Returns whether a declared symbol is a call: a function, method, metamethod or function-typed field.
 function Search.is_call(item: Entry): boolean
   return item.kind == "function" or item.kind == "method" or item.kind == "metamethod" or
     (item.kind == "field" and item.signature:match("^[%w_]+: function%(") ~= nil)
 end
 local is_call = Search.is_call
 
---- What a listing shows of one declared symbol: a function, method or
---- metamethod by its signature (a function-typed field as `function`
---- and its name, then the signature's parameters and results), anything
---- else (a record's signature spans lines, and its fields follow it) by
---- kind and name.
+--- Returns how a listing shows one declared symbol. A function, method or metamethod is shown by its signature. A
+--- function-typed field is shown as `function`, its name, and its parameters and results. Anything else is shown by
+--- kind and name, because a record's signature spans lines and its fields follow it.
 function Search.shape(item: Entry): string
   if (item.kind == "function" or item.kind == "method" or
       item.kind == "metamethod") and
@@ -904,8 +845,8 @@ function Search.shape(item: Entry): string
   return item.kind .. " " .. item.source_symbol
 end
 
---- One declared symbol as a module's listing shows it: its [`Search.shape`],
---- a call's first sentence of what it says, then its uses and examples.
+--- Returns one declared symbol formatted for a module's listing: its [`Search.shape`], the first sentence of its
+--- documentation if it is a call, and its uses and examples.
 function Search.listed(item: Entry): string
   local marks: mut {string} = {}
   if item.uses > 0 then
@@ -922,14 +863,13 @@ function Search.listed(item: Entry): string
     (if #marks > 0 then "  (" .. table.concat(marks, ", ") .. ")" else "" end)
 end
 
---- The example an entry of kind "example" stands for.
+--- Returns the example that an entry of kind "example" stands for.
 function Search.example_of(entry: Entry): Example
   return (assert(entry.related[1], "an entry of kind example carries its example"))
 end
 local example_of = Search.example_of
 
---- An entry's first line as [`Doc.render`] prints it: what it is and
---- where.
+--- Returns an entry's first line as [`Doc.render`] prints it: what it is and where.
 function Search.heading(entry: Entry): string
   if entry.kind == "example" then
     local ex = example_of(entry)

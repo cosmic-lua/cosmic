@@ -1,5 +1,5 @@
---- The process's environment: the variables a process is started with and hands its children. And [`Env.chunk`],
---- the environment of a chunk of Lua text that `load` runs: the table of its globals.
+--- The process environment: the variables a process starts with and passes to its children. Also provides
+--- [`Env.chunk`], the globals table for a Lua chunk run by `load`.
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -10,16 +10,18 @@ local record Env
   enum Name
     --- "0" refuses a stale tool where it would boot.
     "COSMIC_AUTO_BOOT"
-    --- "1" has a boot write no tool from a tree with any refused file, a test's among them, as CI does.
+    --- "1" prevents a boot from writing a tool when the tree has any refused file, including tests, as CI does.
     "COSMIC_BOOT_WHOLE"
-    --- The files a `cosmic fix` that started a boot names, a line each, whose refused ones the boot rewrites.
+    --- File paths, one per line, named by a `cosmic fix` that started a boot. The boot rewrites any of them that are
+    --- refused.
     "COSMIC_BOOT_MENDS"
-    --- "0" has a boot leave the tests uncompiled: the `cosmic test` of named files that started it compiles those it runs.
+    --- "0" leaves tests uncompiled during a boot. The `cosmic test` invocation on named files that started the boot
+    --- compiles only the tests it runs.
     "COSMIC_BOOT_TESTS"
     --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
-    --- The process id of a `cosmic lsp` that listened and was replaced, whose place its successor takes, and the files it
-    --- was replaced for.
+    --- The process id of a replaced listening `cosmic lsp` whose place the successor takes, and the files that
+    --- triggered the replacement.
     "COSMIC_LSP_LISTENER"
     --- "0" turns the build's caches off.
     "COSMIC_BUILD_CACHE"
@@ -49,7 +51,7 @@ local record Env
     "COSMIC_CA_ROOTS"
     --- The lock's path, handed to a child that would take it.
     "COSMIC_REBUILD_LOCK_HANDED"
-    --- "0" has the tool work out the identities its stamps hold, reading none.
+    --- "0" makes the tool compute the identities its stamps hold instead of reading any stamps.
     "COSMIC_STAMPS"
     --- "1" runs every test.
     "COSMIC_TEST_ALL"
@@ -67,8 +69,8 @@ local record Env
     "COSMIC_TEST_COMPILER_SALT"
     --- For a test of the runner alone: stands in for a processor of other features.
     "COSMIC_TEST_CPU_SALT"
-    --- For a test of the runner alone: "1" holds a project that is not cosmic's own tree to the check
-    --- that a test entering processor-selected code declares `cpu_features`.
+    --- For a test of the runner alone: "1" checks that a test entering processor-selected code declares
+    --- `cpu_features`, even outside cosmic's own tree.
     "COSMIC_TEST_DISPATCH_CHECK"
     --- For a test of the runner alone: stands in for the harness epoch.
     "COSMIC_TEST_HARNESS_EPOCH"
@@ -80,7 +82,7 @@ local record Env
     "COSMIC_TEST_LAUNCHER"
     --- The CI leg's name.
     "COSMIC_TEST_LEG"
-    --- "1" stands on no shared verdict, "unsandboxed" on none where no worker is sandboxed.
+    --- "1" uses no shared verdict. "unsandboxed" uses none when no worker is sandboxed.
     "COSMIC_TEST_NO_SHARED"
     --- "0" leaves the tests that need the checked core not applicable, and builds no such core for them.
     "COSMIC_TEST_ON_CHECKED"
@@ -99,10 +101,10 @@ local record Env
     "COSMIC_TEST_STORE_SALT"
     --- The seconds a test may run.
     "COSMIC_TEST_TIMEOUT"
-    --- How many times slower than the tree's reference host this host runs a test, a whole number: each test's
-    --- deadline is that many times its seconds.
+    --- A whole number: how many times slower this host runs a test than the tree's reference host. Each test's
+    --- deadline is multiplied by this number.
     "COSMIC_TEST_SLOWDOWN"
-    --- Where a run writes which lines of the module COSMIC_TEST_REACHED_FILE names, by its file, each test reached:
+    --- Where a run writes the lines each test reached in the module COSMIC_TEST_REACHED_FILE names, by its file.
     --- `cosmic test --mutate` sets both for the runs it starts.
     "COSMIC_TEST_REACHED"
     "COSMIC_TEST_REACHED_FILE"
@@ -116,7 +118,7 @@ local record Env
     "FUZZ_ITERS"
     --- The seconds a fuzz property may draw inputs for.
     "FUZZ_SECONDS"
-    --- A directory that goes when the test ends (a test worker's own tmpfs): a fuzz report of an input kept under it
+    --- A directory removed when the test ends (a test worker's own tmpfs). A fuzz report for an input kept under it
     --- shows the input instead.
     "FUZZ_DIR_GOES"
     --- "1" makes an unheld sandbox a failure.
@@ -132,38 +134,32 @@ local record Env
   end
 end
 
---- One variable, or nil when it is not set; this is the os.getenv
---- operation, C's `getenv`. Any name is read: a program of its own
---- reads its own variables here, and the tree reads its own through
---- [`Env.read`]. A default goes at the call: `Env.get("PORT") or "8080"`.
+--- Returns the value of `name`, or nil if it is not set (the os.getenv operation, C's `getenv`). Reads any name: use
+--- this for your own variables, while the tree reads its own through [`Env.read`]. Put a default at the call:
+--- `Env.get("PORT") or "8080"`.
 function Env.get(name: string): string?
   return sys.getenv(name)
 end
 
---- One variable the tree reads, or nil when it is not set. A name not
---- in [`Env.Name`] is a checker error.
+--- Returns a variable the tree reads, or nil if it is not set. A name not in [`Env.Name`] is a checker error.
 function Env.read(name: Env.Name): string?
   return sys.getenv(name)
 end
 
---- Sets the variable `name` of this process to `value`, or unsets it
---- where `value` is nil; C's `setenv` and `unsetenv`. A child started
---- after with no environment of its own is handed it, and [`Env.get`]
---- reads it. A name that is empty or holds "=" fails, EINVAL.
+--- Sets this process's variable `name` to `value`, or unsets it when `value` is nil (C's `setenv` and `unsetenv`). A
+--- child started later without its own environment inherits the change, and [`Env.get`] reads it. Fails with EINVAL
+--- if `name` is empty or holds "=".
 function Env.set(name: string, value?: string): (true) | (nil, Failure)
   local ok, _, number = sys.setenv(name, value)
   if not ok then return nil, Failure.system(number, name) end
   return true
 end
 
---- Moves the value of the variable `name` of this process out of the
---- memory it started with, where Linux's /proc/<pid>/environ and macOS's
---- KERN_PROCARGS2 show it to another process (any process of its user
---- that no sandbox holds): it is set again to the same
---- value ([`Env.set`]), whose old bytes are written over. [`Env.get`] and
---- a child handed the environment still see it. True where it was set,
---- false where not. One set before, by [`Env.set`] or C, is gone from
---- that memory already. Raises for a name that is empty or holds "=".
+--- Moves this process's variable `name` out of its initial memory, where Linux's /proc/<pid>/environ and macOS's
+--- KERN_PROCARGS2 expose it to any unsandboxed process of the same user. Sets `name` again to the same value with
+--- [`Env.set`] and overwrites the old bytes. [`Env.get`] and children that inherit the environment still see the
+--- value. Returns true if `name` was set, or false if not. A variable already set by [`Env.set`] or C is already gone
+--- from that memory. Raises if `name` is empty or holds "=".
 function Env.hide(name: string): boolean
   if name == "" or name:find("=", 1, true) ~= nil then
     error("env: variable name cannot be empty or contain \"=\": " .. name, 2)
@@ -174,10 +170,9 @@ function Env.hide(name: string): boolean
   return true
 end
 
---- Runs `f` with the variable `name` of this process set to `value`, or
---- unset where `value` is nil, and puts back what it was after, though
---- `f` raises; what `f` raised is raised again. A test sets a variable
---- for one call this way. Fails as [`Env.set`] does, before `f` runs.
+--- Runs `f` with this process's variable `name` set to `value`, or unset when `value` is nil, then restores its
+--- previous value. If `f` raises, restores `name` and raises the same error again. Tests use this to set a variable
+--- for one call. Fails as [`Env.set`] does, before `f` runs.
 function Env.with(name: string, value: string?, f: function()): (true) | (nil, Failure)
   local before = sys.getenv(name)
   local set, why = Env.set(name, value)
@@ -189,8 +184,8 @@ function Env.with(name: string, value: string?, f: function()): (true) | (nil, F
   return true
 end
 
---- Every variable the process has, in a table of the caller's own: it may be changed (a child's environment is built that
---- way) without changing the process's.
+--- Returns a copy of all variables in this process. You can change the returned table (for example, to build a
+--- child's environment) without changing the process's environment.
 function Env.all(): mut {string:string}
   local copy: mut {string:string} = {}
   for name, value in pairs(sys.environ()) do
@@ -205,10 +200,10 @@ local function put(env: mut {string: any}, name: string, value: any)
   env[name] = value
 end
 
---- The environment of a chunk of Lua text that `load` runs: a new table holding `values`, which the chunk reads as its
---- globals and assigns the globals it defines into. `load` takes this type alone, since a table of one value type
---- (`{string: integer}`) would hold whatever the chunk assigns. The new table is a shallow copy of `values`, without
---- its metatable, and `values` is not changed. A table of values of several types is given as a `{string: any}`.
+--- Returns a new environment table for a Lua chunk run by `load`. The table holds `values` as the chunk's globals and
+--- receives any globals the chunk defines. `load` takes only this type, because a table of one value type
+--- (`{string: integer}`) would hold whatever the chunk assigns. The returned table is a shallow copy of `values`
+--- without its metatable, leaving `values` unchanged. Pass a `{string: any}` when `values` holds several types.
 ---
 ---   local chunk = load("x = answer + 2", "=example", "t", Env.chunk({ answer = 40 }))
 function Env.chunk<V>(values: {string: V}): mut {string: any}

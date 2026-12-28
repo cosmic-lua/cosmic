@@ -4,65 +4,68 @@
 ---     local name = Plist.get(value, "CFBundleName")
 ---     local xml = assert(Plist.encode(value, { form = "xml" }))
 ---
---- [`Plist.decode`] reads either form, told apart by the first bytes, and [`Plist.encode`] writes the form it
---- is asked for, the binary one when it is not told. [`Plist.form`] says which form bytes are in.
+--- [`Plist.decode`] reads either form and tells them apart by the first bytes. [`Plist.encode`] writes the requested
+--- form, defaulting to binary. [`Plist.form`] reports which form bytes are in.
 ---
---- A value is a [`Plist.Value`] and not a plain Lua table, because a table cannot say what a property list
---- says: a dict keeps the order of its keys, text and data are two types, as are an integer and a real, and
---- there are dates and UIDs. `kind` names the type and one field holds what it is. A value is written as a
---- literal, `{ kind = "string", text = "x" }`, or made by the function named for its kind ([`Plist.string`]).
+--- Values use [`Plist.Value`] rather than plain Lua tables, because Lua tables cannot represent every property list
+--- type. A dict keeps key order, text and data are separate types, integers and reals are separate types, and
+--- property lists also have dates and UIDs. `kind` names the type and one field holds the value. Write a value as a
+--- literal (`{ kind = "string", text = "x" }`) or call the constructor for its kind ([`Plist.string`]).
 ---
---- The types, and what each form holds of them:
+--- The types, and how each form represents them:
 ---
---- - A boolean, and a string of UTF-8.
---- - An integer from -2^63 to 2^64 - 1. One of 2^63 or more has `unsigned` set and its 64 bits in `integer`.
---- - A real: a double. The binary form's 4-byte reals read as the double they equal.
---- - Data: bytes of any value.
---- - A date: seconds from 2001-01-01T00:00:00Z, with a fraction, which is the double the binary form holds,
----   so that a date read is written back as the same bytes. [`Plist.reference_date`] is that moment in
----   seconds from 1970, to add for the time `os.time` counts, and [`Plist.date`] takes such a time. The XML
----   form holds whole seconds of the years 0001 to 9999: a fraction is dropped when it is written.
---- - An array, and a dict, whose keys are strings and whose entries stay in their order.
---- - A UID, the reference of a keyed archive (NSKeyedArchiver), from 0 to 2^63 - 1. The XML form has no
----   element for one, so it is written there as Apple's tools write it, a dict of the one key `CF$UID` and an
----   integer, and such a dict reads from XML as a UID. A dict of that shape that was not a UID becomes one by
----   passing through XML.
+--- - A boolean, and a UTF-8 string.
+--- - An integer from -2^63 to 2^64 - 1. Values of 2^63 or more have `unsigned` set and store their 64 bits in
+---   `integer`.
+--- - A real: a double. Binary 4-byte reals decode as the double they equal.
+--- - Data: arbitrary bytes.
+--- - A date: seconds since 2001-01-01T00:00:00Z, with a fractional part. That matches the binary double, so a decoded
+---   date encodes back to the same bytes. [`Plist.reference_date`] is that epoch in seconds from 1970 (add it for
+---   `os.time` timestamps), and [`Plist.date`] accepts such a timestamp. XML holds only whole seconds from years 0001
+---   to 9999 and drops any fraction when encoding.
+--- - An array, and a dict with string keys whose entries stay in order.
+--- - A UID: a keyed archive (NSKeyedArchiver) reference from 0 to 2^63 - 1. XML has no UID element, so encoding
+---   writes it as Apple's tools do: a dict with the single key `CF$UID` and an integer. Decoding XML reads such a
+---   dict as a UID, so a non-UID dict of that shape becomes a UID if passed through XML.
 ---
---- [`Plist.encode`] lays the bytes out as Python's `plistlib` does, so they can be compared with what it
---- writes for the same value with `sort_keys=False` (`sort_keys` here sorts as it does). In the binary form
---- that is the order of the objects, with equal scalars written once, the width of each integer, length and
---- reference, and a string as ASCII where it is and as UTF-16 otherwise. In the XML form it is the header,
---- the tabs and the lines of base64. Four things differ. Three keep what `plistlib` loses: -0.0 is written
---- apart from 0.0 in the binary form, a carriage return in a string is written as `&#13;` in the XML form,
---- and a UID is written to XML at all. The fourth is a refusal: U+FFFE and U+FFFF, which `plistlib` writes
---- to XML and no XML reader takes. And where `plistlib` rounds a date to a microsecond before it drops the
---- fraction for XML, this drops the fraction as it is, so a date within half a microsecond of the next second
---- is written a second apart.
+--- [`Plist.encode`] matches Python's `plistlib` byte layout, so output compares directly with `plistlib` using
+--- `sort_keys=False` (`sort_keys` here sorts the same way). In binary form, that covers object order, writing equal
+--- scalars once, integer, length and reference widths, and encoding strings as ASCII when possible or UTF-16
+--- otherwise. In XML form, it covers the header, tabs and base64 lines.
 ---
---- [`Plist.decode`] takes bytes from anywhere. No bytes make it raise, it reads no byte outside what it is
---- given, and its work and memory stay near the size of the input. What it refuses, with nil and why:
+--- Four things differ. Three keep what `plistlib` loses:
+--- - binary form writes -0.0 separately from 0.0,
+--- - XML writes a carriage return in a string as `&#13;`, and
+--- - XML supports writing UIDs.
 ---
---- - Binary: a trailer, an offset or a reference that leads outside the bytes or the objects; a length or a
----   count that its bytes could not hold; an array or dict that holds itself; an integer outside the range
----   above (a 16-byte integer inside it is read); a date that is not a number; a UID of 2^63 or more; a null,
----   a set, or any object property lists of this version do not have; a string that is not ASCII or UTF-16
----   as its type says; and a version other than `bplist00`.
---- - XML: text that is not well-formed, as [`cosmic.xml`] reads it (which refuses declared entities), a root that is not `plist` with one value, an element that is not a property list's, text between
----   the elements of an array or a dict, an integer, real or date that is not written as one (an integer may
----   be hexadecimal after `0x`), and data that is not base64.
---- - In both: a dict that holds a key twice, since readers disagree about which stands; a key that is not a
----   string; and nesting deeper than `max_depth`.
+--- The fourth is a refusal: [`Plist.encode`] rejects U+FFFE and U+FFFF in XML, which `plistlib` writes but no XML
+--- reader accepts. In addition, `plistlib` rounds dates to a microsecond before dropping the fraction for XML, while
+--- [`Plist.encode`] drops the fraction as is, so a date within half a microsecond of the next second differs by one
+--- second.
 ---
---- In the binary form one object may stand in several places. It is read once, and the [`Plist.Value`] it
---- reads as is the same table at each place. A value is refused when, walked as a tree, it would hold more
---- values than the input has bytes, so that objects shared at every level cannot make a small input a large
---- value. For the same reason the strings and data of a value hold no more bytes than the input has, which
---- objects that overlap, or many offsets that lead to one object, would. A writer that shares arrays and
---- dicts, as `plistlib` does for one list held in many places, can write a file the first limit refuses.
+--- [`Plist.decode`] accepts untrusted bytes. No input makes it raise, it never reads outside the input, and its work
+--- and memory stay near the input size. It refuses the following, returning nil and a Failure:
 ---
---- The limits hold what is read, not what is then written. A string that stands in many places is one
---- object in the binary form and is written at each place in the XML form, so the XML of a value can be far
---- larger than the binary it was read from: `max_bytes` bounds what [`Plist.encode`] writes.
+--- - Binary: a trailer, offset or reference outside the bytes or objects; a length or count too large for its bytes;
+---   an array or dict that contains itself; an integer outside the range above (a 16-byte integer within that range
+---   is accepted); a date that is not a number; a UID of 2^63 or more; a null, set or other object type absent from
+---   this version; a string that is not valid ASCII or UTF-16 for its type; and any version other than `bplist00`.
+--- - XML: text that is not well-formed under [`cosmic.xml`] (which refuses declared entities); a root other than
+---   `plist` with one value; an unknown element; text between array or dict elements; a malformed integer, real or
+---   date (integers may be hexadecimal after `0x`); and invalid base64 in data.
+--- - Both: a duplicate dict key (since readers disagree on which wins); a non-string key; and nesting deeper than
+---   `max_depth`.
+---
+--- In binary form, one object can appear in several places. Decoding reads it once and returns the same
+--- [`Plist.Value`] table at each place. To stop shared objects from expanding a small input into a huge value,
+--- decoding refuses a value whose tree walk visits more values than the input has bytes. For the same reason, it
+--- refuses a value whose strings and data total more bytes than the input, which overlapping objects or repeated
+--- offsets can cause. A writer that shares arrays and dicts, as `plistlib` does for a list held in many places, can
+--- produce a file that hits the first limit.
+---
+--- These limits bound decoding, not encoding. A string shared in many places is one object in binary form but is
+--- written at each place in XML, so the XML can be far larger than the binary input. `max_bytes` bounds what
+--- [`Plist.encode`] writes.
 --- @computes
 
 local raw = require("internal.cosmic.xml")
@@ -136,23 +139,23 @@ local record Plist
     value: Value
   end
 
-  --- What [`Plist.decode`] may be told. Every field is optional.
+  --- Options for [`Plist.decode`]. Every field is optional.
   record DecodeOptions
-    --- How many arrays and dicts may nest, 1 to 1000 (default 64). Outside that range raises.
+    --- Maximum nesting depth of arrays and dicts, 1 to 1000 (default 64). A value outside that range raises.
     max_depth?: integer
   end
 
-  --- What [`Plist.encode`] may be told. Every field is optional.
+  --- Options for [`Plist.encode`]. Every field is optional.
   record EncodeOptions
     --- The form to write (default "binary").
     form?: Form
-    --- Write each dict's entries in the order of their keys' bytes, which is the order of their characters,
-    --- and not in the order they are held (default false).
+    --- Whether to write each dict's entries in key byte order (which matches character order) instead of their stored
+    --- order (default false).
     sort_keys?: boolean
-    --- How many arrays and dicts may nest, 1 to 1000 (default 64). Outside that range raises.
+    --- Maximum nesting depth of arrays and dicts, 1 to 1000 (default 64). A value outside that range raises.
     max_depth?: integer
-    --- Refuse a value once what is written of it passes this many bytes (default no limit). For writing what
-    --- was read from bytes that are not trusted.
+    --- Refuses a value once its output exceeds this many bytes (default no limit). Use when encoding values read from
+    --- untrusted bytes.
     max_bytes?: integer
   end
 
@@ -176,7 +179,7 @@ local DEPTH_LIMIT <const> = 1000
 local HEADER <const> = 8
 local TRAILER <const> = 32
 
---- The real that is not a number, with the bits Python's `float("nan")` has.
+--- NaN with the same bits as Python's `float("nan")`.
 local NAN <const>: number = string.unpack(">d", "\x7F\xF8\0\0\0\0\0\0")
 
 --- Adds `piece` to the pieces of what is being written.
@@ -184,7 +187,7 @@ local function put(out: mut {string}, piece: string)
   out[#out + 1] = piece
 end
 
---- The `max_depth` an options record asks for, or the default. Raises when it is out of range.
+--- Returns `max_depth` or the default. Raises if `max_depth` is out of range.
 local function depth_of(max_depth: integer?): integer
   if max_depth == nil then return DEFAULT_DEPTH end
   if max_depth < 1 or max_depth > DEPTH_LIMIT then
@@ -203,7 +206,7 @@ local function days_from_civil(year: integer, month: integer, day: integer): int
   return era * 146097 + day_of_era - 719468
 end
 
---- The year, month and day that many days from 1970-01-01.
+--- Returns the year, month and day for `days` from 1970-01-01.
 local function civil_from_days(days: integer): integer, integer, integer
   local z = days + 719468
   local era = z // 146097
@@ -219,7 +222,7 @@ end
 
 local MONTH_DAYS <const>: {integer} = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
 
---- The seconds from 2001 that an XML date's text names, `YYYY-MM-DDTHH:MM:SSZ`; nil when it is not one.
+--- Returns seconds from 2001 for an XML date (`YYYY-MM-DDTHH:MM:SSZ`), or nil if invalid.
 local function date_of(text: string): number?
   local year_text, month_text, day_text, hour_text, minute_text, second_text =
     text:match("^%s*(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z%s*$")
@@ -257,8 +260,8 @@ local function real_text(real: number): string
   if x == math.huge then return "inf" end
   if x == -math.huge then return "-inf" end
   local sign, digits, exponent = "", "0", 0
-  -- A decimal of 15 digits or fewer that reads as `x` is what 15 digits of `x` spell, with zeros after it,
-  -- but for a subnormal `x`, which holds fewer digits than that.
+  -- Any decimal of 15 or fewer digits that reads back as `x` is 15 digits of `x` with trailing zeros, except for
+  -- subnormal `x`, which holds fewer digits.
   for precision = if math.abs(x) >= 2.2250738585072014e-308 then 14 else 0 end, 16 do
     local text = ("%." .. tostring(precision) .. "e"):format(x)
     if tonumber(text) == x then
@@ -280,8 +283,8 @@ local function real_text(real: number): string
   return sign .. digits:sub(1, exponent + 1) .. "." .. digits:sub(exponent + 2)
 end
 
---- The real an XML real's text names: a decimal, with or without an exponent, or `inf`, `infinity` or `nan`
---- in any case. Nil when it is none of them.
+--- Parses an XML real: a decimal (with or without an exponent) or `inf`, `infinity` or `nan` in any case. Returns nil
+--- otherwise.
 local function real_of(text: string): number?
   -- The text less the whitespace around it, each end found in one pass: a lazy match between two runs of
   -- whitespace would try every pair of ends.
@@ -310,8 +313,8 @@ local function real_of(text: string): number?
   return value * 1.0
 end
 
---- The integer an XML integer's text names, decimal or hexadecimal after `0x`, with a sign or none; nil when
---- it is not one or is outside -2^63 to 2^64 - 1.
+--- Parses an XML integer (decimal or `0x` hexadecimal, with an optional sign). Returns nil if invalid or outside
+--- -2^63 to 2^64 - 1.
 local function integer_of(text: string): Plist.Value?
   local sign, body = text:match("^%s*([+-]?)(%w+)%s*$")
   if sign == nil or body == nil then return nil end
@@ -358,8 +361,8 @@ local function refuse(index: integer, why: string): string
   return "plist: object " .. tostring(index) .. " " .. why
 end
 
---- A binary object that was read: its value, how many values it holds when walked as a tree, itself
---- included, and how many arrays and dicts nest in it, itself included.
+--- A binary object that was read: its value, how many values it holds as a tree, and how many arrays and dicts nest
+--- in it (both including itself).
 local record Read
   value: Plist.Value
   nodes: integer
@@ -382,10 +385,10 @@ local record Binary
   read: mut {integer: Read}
   --- The arrays and dicts being read, by number: a reference to one is a cycle.
   open: mut {integer: boolean}
-  --- Where an object's bytes go on after its marker and length, set by [`length_of`].
+  --- Where an object's bytes start after its marker and length, set by [`length_of`].
   mut pos: integer
-  --- The bytes of the strings and data read so far. Objects that overlap, or many offsets that lead to one
-  --- object, would make more of them than the input holds.
+  --- Total bytes of strings and data read so far. Overlapping objects or shared offsets could otherwise produce more
+  --- bytes than the input holds.
   mut payload: integer
 end
 
@@ -460,7 +463,7 @@ local function from_utf16(data: string, first: integer, units: integer): string?
   return table.concat(out)
 end
 
---- `text`, which is UTF-8, as big-endian UTF-16, and how many 16-bit units that is.
+--- Converts UTF-8 `text` to big-endian UTF-16 and returns the bytes and the count of 16-bit units.
 local function to_utf16(text: string): string, integer
   local out: mut {string} = {}
   local units = 0
@@ -477,7 +480,7 @@ local function to_utf16(text: string): string, integer
   return table.concat(out), units
 end
 
---- The object of a type that holds no other, whose marker is at `at`; nil and why.
+--- Reads a scalar object whose marker is at `at`, or returns nil and a reason.
 local function read_scalar(b: Binary, index: integer, at: integer, high: integer, low: integer): Plist.Value?, string
   local data = b.data
   if high == 0x0 then
@@ -564,9 +567,9 @@ end
 --- The functions that read a binary object, which call each other.
 local record Objects end
 
---- The object `ref` names from inside object `index`, read at `depth`, added to `nodes`: the object, and
---- the count with it. Nil and why when the reference leads nowhere, the object does not read, or the value
---- holds more than the input's bytes could.
+--- Reads object `ref` from inside object `index` at `depth`, adds its count to `nodes`, and returns the object with
+--- the updated count. Returns nil and an error if the reference is out of range, the object fails to read, or the
+--- total exceeds the input's byte count.
 local function follow(b: Binary, index: integer, ref: integer, depth: integer, nodes: integer): Read?, string
   if ref < 0 or ref >= b.count then
     return nil, refuse(index, "refers to an object the list does not have")
@@ -694,8 +697,8 @@ local function decode_binary(data: string, max_depth: integer): Plist.Value?, st
   return made.value, ""
 end
 
---- An XML property list being read: the limit, and the keys and indexes that lead to the element being
---- read, for a refusal to name.
+--- An XML property list being read: the depth limit, and the keys and indexes leading to the current element for
+--- error messages.
 local record Reading
   max_depth: integer
   path: mut {string}
@@ -794,7 +797,7 @@ function Elements.read(r: Reading, element: Xml.Element, depth: integer): Plist.
     if children == nil then
       return nil, misplaced(r, "text between the elements of <" .. name .. ">")
     end
-    -- The dict that spells a UID is no level of nesting: a UID is none in the binary form.
+    -- A dict that spells a UID adds no nesting level, matching the binary form.
     local first = children[1]
     local second = children[2]
     local spells_uid = name == "dict" and #children == 2 and first ~= nil and first.name == "key" and
@@ -859,7 +862,7 @@ local function decode_xml(text: string, max_depth: integer): Plist.Value?, strin
   return Elements.read(r, only, 0)
 end
 
---- What [`Plist.encode`] writes with, either form.
+--- State for [`Plist.encode`] in either form.
 local record Writing
   sort_keys: boolean
   max_depth: integer
@@ -870,7 +873,7 @@ local record Writing
   mut size: integer
 end
 
---- Why what `w` has written is too much, or "".
+--- Returns an error message if `w` exceeds its byte limit, or "".
 local function too_much(w: Writing): string
   if w.size <= w.max_bytes then return "" end
   return "plist: the value takes more bytes than max_bytes allows (" .. tostring(w.max_bytes) .. ")"
@@ -928,7 +931,8 @@ local function unfit(value: Plist.Value): string
   return ""
 end
 
---- Opens the array or dict `value`, `depth` arrays and dicts inside the top one: "" or why it cannot be.
+--- Opens the array or dict `value` at `depth` arrays and dicts inside the top one: "" or a reason if it cannot be
+--- opened.
 local function enter(w: Writing, value: Plist.Value, depth: integer): string
   if w.open[value] == true then return "plist: an array or a dict holds itself" end
   if depth >= w.max_depth then return "plist: nested deeper than " .. tostring(w.max_depth) end
@@ -1236,17 +1240,17 @@ local function encode_binary(w: Writing, value: Plist.Value): string?, string
   return table.concat(out), ""
 end
 
---- Which form `bytes` are in, by how they begin: "binary" after `bplist`, "xml" where the first character is
---- `<`, after a byte order mark or whitespace or neither, and nil for anything else. It reads no further, so
---- bytes it names may still not decode.
+--- Returns the form of `bytes` from how they begin: "binary" after `bplist`, "xml" when the first character after any
+--- byte order mark or whitespace is `<`, or nil otherwise. It reads no further, so matching bytes may still fail to
+--- decode.
 function Plist.form(bytes: Codec.Bytes): Plist.Form?
   if bytes:sub(1, 6) == "bplist" then return "binary" end
   if bytes:find("^[%s\0\xEF\xBB\xBF\xFE\xFF]*<") ~= nil then return "xml" end
   return nil
 end
 
---- The value `bytes` hold, in whichever form they are; nil and a [`Failure`] when they are in neither or are refused,
---- as the module's doc lists.
+--- Decodes `bytes` from binary or XML form into a value. Returns nil and a [`Failure`] if `bytes` are in neither form
+--- or are refused, as the module's doc lists.
 function Plist.decode(bytes: Codec.Bytes, opts?: Plist.DecodeOptions): (Plist.Value) | (nil, Failure)
   local max_depth = depth_of(if opts == nil then nil else opts.max_depth end)
   local form = Plist.form(bytes)
@@ -1262,16 +1266,15 @@ function Plist.decode(bytes: Codec.Bytes, opts?: Plist.DecodeOptions): (Plist.Va
   return value
 end
 
---- `value` as the bytes of a property list, in the binary form or the one `opts.form` names, laid out as the
---- module's doc says. Nil and a [`Failure`] for what no property list holds: a value whose `kind` names a field it
---- lacks, a string or a key that is not UTF-8, a date that is not a number, a negative UID, a dict that holds
---- a key twice, an array or a dict that holds itself, nesting deeper than `max_depth`, and a value that takes
---- more than `max_bytes`. The XML form also refuses what it cannot carry: a string or a key with a control
---- character other than tab, line feed and carriage return, or with U+FFFE or U+FFFF, and a date outside
---- the years 0001 to 9999.
+--- Encodes `value` as a property list in binary form, or the form `opts.form` names, laid out as the module's doc
+--- describes. Returns nil and a [`Failure`] for any invalid input: a value whose `kind` names a missing field, a
+--- non-UTF-8 string or key, a date that is not a number, a negative UID, a dict with a duplicate key, a
+--- self-referencing array or dict, nesting deeper than `max_depth`, or output larger than `max_bytes`.
 ---
---- The binary form writes a table that stands in several places once, as one object. The XML form writes it
---- at each place.
+--- The XML form also refuses a string or key containing U+FFFE, U+FFFF, or a control character other than tab, line
+--- feed and carriage return, and a date outside the years 0001 to 9999.
+---
+--- The binary form writes a shared table once as a single object. The XML form writes it at each occurrence.
 function Plist.encode(value: Plist.Value, opts?: Plist.EncodeOptions): (Codec.Bytes) | (nil, Failure)
   local w: Writing = {
     sort_keys = opts ~= nil and opts.sort_keys == true,
@@ -1300,8 +1303,8 @@ function Plist.integer(value: integer): Plist.Value
   return { kind = "integer", integer = value }
 end
 
---- The integer that `value`'s 64 bits spell unsigned, so `Plist.unsigned(-1)` is 2^64 - 1. It is how a plist
---- holds an integer of 2^63 or more.
+--- Returns an integer value from `value`'s 64 bits as unsigned, so `Plist.unsigned(-1)` is 2^64 - 1. This is how a
+--- plist holds an integer of 2^63 or more.
 function Plist.unsigned(value: integer): Plist.Value
   if value < 0 then return { kind = "integer", integer = value, unsigned = true } end
   return { kind = "integer", integer = value }
@@ -1312,38 +1315,38 @@ function Plist.real(value: number): Plist.Value
   return { kind = "real", real = value * 1.0 }
 end
 
---- A string of `text`, which is UTF-8.
+--- Returns a string value from UTF-8 `text`.
 function Plist.string(text: string): Plist.Value
   return { kind = "string", text = text }
 end
 
---- Data of `bytes`.
+--- Returns a data value from `bytes`.
 function Plist.data(bytes: Codec.Bytes): Plist.Value
   return { kind = "data", data = bytes }
 end
 
---- A date, `seconds` from 1970-01-01T00:00:00Z, as `os.time` counts them. The value holds them from 2001:
---- whole seconds are exact, and a fraction is as near as a double from 2001 holds it.
+--- Returns a date value for `seconds` from 1970-01-01T00:00:00Z, as `os.time` counts them. The value holds seconds
+--- from 2001: whole seconds are exact, and a fraction is as near as a double from 2001 holds it.
 function Plist.date(seconds: number): Plist.Value
   return { kind = "date", date = seconds - REFERENCE_DATE + 0.0 }
 end
 
---- An array of `items`.
+--- Returns an array value containing `items`.
 function Plist.array(items: {Plist.Value}): Plist.Value
   return { kind = "array", items = items }
 end
 
---- A dict of `entries`, in their order.
+--- Returns a dict value with `entries` in their given order.
 function Plist.dict(entries: {Plist.Entry}): Plist.Value
   return { kind = "dict", entries = entries }
 end
 
---- A UID of `number`, from 0.
+--- Returns a UID value for `number`, which is 0 or more.
 function Plist.uid(number: integer): Plist.Value
   return { kind = "uid", uid = number }
 end
 
---- The value of `key` in `dict`; nil when it has no such key, or `dict` is not a dict.
+--- Returns the value of `key` in `dict`, or nil if `dict` is not a dict or has no such key.
 function Plist.get(dict: Plist.Value, key: string): Plist.Value?
   for _, entry in ipairs(dict.entries or {}) do
     if entry.key == key then return entry.value end

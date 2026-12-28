@@ -1,8 +1,6 @@
---- Worked examples for [`cosmic.http`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table. A test has no network,
---- so each client one gets its response from [`Http.Options.script`], a canned
---- reply; a real call leaves `script` out.
+--- Worked examples for [`cosmic.http`]. `cosmic docs` shows each example under the symbol it demonstrates, and
+--- `cosmic test` runs it like any other test (see the `examples` table in doc/design.md). Tests have no network, so
+--- each client example gets a canned reply from [`Http.Options.script`]. A real call leaves `script` out.
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
@@ -13,9 +11,8 @@ local Stream = require("cosmic.stream")
 local record Example
 end
 
---- A small body fetched whole. A status that is not 2xx is a response,
---- not a failure: check `status`. `script` is a field for tests only,
---- standing in for the server here; a real call leaves it out:
+--- A small body fetched whole. A status that is not 2xx is a response, not a failure, so check `status`. `script` is
+--- a test-only field that stands in for the server here. A real call leaves it out:
 --- `Http.get("https://example.com/status", { timeout_ns = Clock.seconds(30) })`.
 function Example.get()
   local reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" ..
@@ -45,11 +42,9 @@ function Example.pace()
   assert(took >= Clock.ms(100), tostring(took))
 end
 
---- A status that is not 2xx, checked by hand: the call succeeds, since
---- a response came, and hands back the body sent with its 404 (here
---- `script`'s). `assert` on the call refuses only a request that got no
---- response at all. A real call leaves `script` out:
---- `Http.get("https://example.com/missing", { timeout_ns = Clock.seconds(30) })`.
+--- A status that is not 2xx, checked by hand. Because a response arrived, the call succeeds and returns the 404 body
+--- (here from `script`). `assert` on the call fails only when a request gets no response at all. A real call leaves
+--- `script` out: `Http.get("https://example.com/missing", { timeout_ns = Clock.seconds(30) })`.
 function Example.status()
   local reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n" ..
     "Connection: close\r\n\r\nno widget"
@@ -76,10 +71,9 @@ function Example.request()
   assert(put.status == 201 and gone.status == 204)
 end
 
---- A body sent whole, here a gzip of a string, with the method and
---- headers it needs; the response is read from the handle `open`
---- returns, and closed by its `<close>` variable. A real call leaves
---- `script` out: `Http.open("https://example.com/upload", { timeout_ns = Clock.seconds(30), method = "PUT", body = gzip })`.
+--- A body sent whole (here a gzipped string) with its method and headers. The response is read from the handle `open`
+--- returns and closed by its `<close>` variable. A real call leaves `script` out:
+--- `Http.open("https://example.com/upload", { timeout_ns = Clock.seconds(30), method = "PUT", body = gzip })`.
 function Example.open()
   local reply = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"
   local gzip = assert(Stream.run(assert(Compress.encoder("gzip")), string.rep("sent whole\n", 1000)))
@@ -90,8 +84,8 @@ function Example.open()
   assert(response.status == 201)
 end
 
---- JSON sent, and the reply read as JSON. With a body and no `method`, the
---- request is a POST; the canned reply here comes whatever is sent.
+--- JSON sent, and the reply read as JSON. With a body and no `method`, the request is a POST. The canned reply here
+--- is returned regardless of what is sent.
 function Example.fetch()
   local reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n" ..
     '{"id":7,"name":"tea"}'
@@ -104,9 +98,8 @@ function Example.fetch()
   assert(got.status == 200 and item["id"] == 7 and not got.cut)
 end
 
---- A status of 400 or more fails, unlike [`Http.get`]'s, so a program cannot
---- take an error page for its data. `fail_status = false` returns it instead, for a
---- program that reads the error's body.
+--- Unlike [`Http.get`], a status of 400 or more fails so a program cannot mistake an error page for data. Set
+--- `fail_status = false` to return the response instead when a program reads the error body.
 function Example.fetch_fail_status()
   local reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nno widget"
   local none, why = Http.fetch("http://example.test/widget", { script = { reply } })

@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.child`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.child`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -11,19 +10,16 @@ local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
---- What the examples start, as a program would: this program
---- itself, past its launcher ([`Proc.relaunch_command`]), so no start
---- takes a shell. The `false` each gives leaves out a file run's own script,
---- which would else be what the child runs.
+--- The examples start this program itself, past its launcher ([`Proc.relaunch_command`]), so no start uses a shell.
+--- Passing `false` leaves out a file run's own script, which the child would otherwise run.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local record Example
 end
 
---- Several children at once, and Ctrl-C ends them before it ends this
---- process: the guard holds SIGHUP, SIGINT and SIGTERM while they run, each
---- round asks whether one came, and leaving the guard's scope delivers
---- it again once every child is gone.
+--- Runs several children at once so Ctrl-C ends them before ending this process. The guard holds SIGHUP, SIGINT and
+--- SIGTERM while they run. Each round checks whether a signal arrived, and leaving the guard's scope delivers it
+--- again once every child is gone.
 function Example.guard()
   local guard <close> = assert(Signal.guard())
   local running: mut {Child.Handle} = {}
@@ -53,12 +49,10 @@ function Example.guard()
   end
 end
 
---- A supervisor that reports what it was running when a signal
---- interrupts it: it asks the guard after each round, closes the
---- handles still running, which ends their children, and releases the
---- guard rather than closing it, so the signal does not end this
---- process before its report is out. The SIGTERM it sends itself
---- stands in for a Ctrl-C or a `kill`.
+--- A supervisor that reports what was running when a signal interrupts it. It checks the guard after each round and
+--- closes the handles still running, which ends their children. It releases the guard instead of closing it so the
+--- signal does not end this process before its report is out. The SIGTERM it sends itself stands in for a Ctrl-C or a
+--- `kill`.
 function Example.supervisor()
   local guard <close> = assert(Signal.guard())
   local running: mut {Child.Handle} = {}
@@ -97,17 +91,14 @@ function Example.supervisor()
   for _, line in ipairs(report) do
     print(line)
   end
-  -- A program would exit with this status, as a shell's does for a
-  -- command a signal ended.
+  -- A program would exit with this status, as a shell does for a command ended by a signal.
   local status = if caught ~= 0 then 128 + caught else 0 end
   assert(status == 128 + sys.SIGTERM, tostring(status))
 end
 
---- One child supervised as a shell supervises a command: each signal
---- sent to this process alone is passed on to the child, and releasing
---- the guard, rather than closing it, re-raises the last one only if
---- the child died of it or never got it -- a child that handled Ctrl-C
---- and exited 0 leaves this process running. The last take follows the
+--- Supervises one child as a shell supervises a command. Each signal sent to this process alone is passed on to the
+--- child. Releasing the guard instead of closing it re-raises the last signal only if the child died of it or never
+--- received it. A child that handled Ctrl-C and exited 0 leaves this process running. The last take follows the
 --- release, which keeps a signal that lands between them.
 function Example.release()
   local guard <close> = assert(Signal.guard())
@@ -135,9 +126,8 @@ function Example.release()
   print(tostring(finished.code))
 end
 
---- A child's output read as it comes rather than once it has exited:
---- a filter fed through its stdin stream while its stdout stream is
---- read, neither side stalling on the other however much goes through.
+--- Reads a child's output as it arrives instead of waiting for exit. Feeds a filter through its stdin stream while
+--- reading its stdout stream, so neither side stalls regardless of volume.
 function Example.start()
   -- cosmic again, past its launcher, as a filter: stdin to
   -- stdout, upper-cased, until stdin ends.
@@ -158,9 +148,8 @@ end]] }, nil, nil, false)
   assert(assert(h:wait()).ok)
 end
 
---- A child's output shown as it comes and kept as well, as `tee` does:
---- stdout is a "stream", read a line at a time, and each line is printed
---- the moment the child writes it and collected for after the wait.
+--- Shows and collects a child's output as it arrives, like `tee`. Stdout is a "stream" read one line at a time. Each
+--- line is printed the moment the child writes it and collected for after the wait.
 function Example.tee()
   -- cosmic again, past its launcher, writing two lines.
   local argv, env, fds = Proc.relaunch_command({ "-e", [[

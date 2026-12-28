@@ -1,4 +1,5 @@
---- The lookup of what a query names: exact names, near names and the words of a search of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
+--- Resolves queries for [`cosmic.doc`]: exact names, near names and word searches. Use [`cosmic.doc`] instead; this
+--- module is separate only to keep it smaller.
 
 local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -58,25 +59,25 @@ function Resolve.lookup(entries: {Entry}, exact: boolean, count: integer,
 end
 local lookup = Resolve.lookup
 
---- `written` as FTS5's default tokenizer reads it, closely enough for a
---- match: lowercased, each run of anything but letters and digits (`_`
---- among them) one space, and a space at each end, so a phrase is found
---- as " phrase " and never inside a longer word.
+--- Normalizes `written` to approximate FTS5's default tokenizer. It lowercases the text, replaces each run of
+--- non-alphanumeric characters (including `_`) with one space, and pads both ends with a space so phrases match as "
+--- phrase " and never inside a longer word.
 local function tokens_of(written: string): string
   local spaced = written:lower():gsub("[^%w]+", " ")
   return " " .. String.trim(spaced) .. " "
 end
 
---- The commands whose symbol, prose and help together carry every word of `query`, as the entries that document
---- them (`cmd.cosmic.help.<verb>` for the tool's): the search reads doc comments, and what a command's help says -- its
---- `about`, `usage`, `options` and `examples` ([`Command`]) -- is data, so it is matched here instead, as the
---- documented binary has it and `render` shows it. Each word is a phrase, as [`fts_query`] quotes it:
---- `COSMIC_TEST_TIMEOUT` must be those three tokens in a row. They come after what the index found, as the lesser
---- match: most of what a verb's options say is said again, closer, by the code they drive. Those whose row,
---- `about` and `usage` carry the words come first, then those that needed their options or examples, each in the
---- order of the rows; where no command says more than its options, as the tool's verbs do, all are in the order
---- of the rows. A usage or example line is matched without the program's name it opens with, which every one
---- holds. A command `found` already holds is not repeated.
+--- Returns the entries documenting commands (`cmd.cosmic.help.<verb>` for the tool's verbs) whose symbol, prose and
+--- help together contain every word of `query`. The search index reads only doc comments, whereas command help
+--- (`about`, `usage`, `options` and `examples` in [`Command`]) is data, so this matches it as the documented binary
+--- holds it and `render` shows it. Each word is matched as a phrase, as [`fts_query`] quotes it:
+--- `COSMIC_TEST_TIMEOUT` must appear as those three tokens in a row.
+---
+--- These results come after index matches because most verb options are described more directly by the code they
+--- drive. Commands matching in their row, `about` or `usage` come first, then those needing their options or
+--- examples, each in row order. When no command has more than options, as with the tool's verbs, all results stay in
+--- row order. Usage and example lines are matched without their leading program name, which every line has. Commands
+--- already in `found` are not repeated.
 local function by_help(view: View, query: string,
                        found: {Entry}): ({Entry}) | (nil, Failure)
   local wanted: mut {string} = {}
@@ -113,8 +114,8 @@ local function by_help(view: View, query: string,
     end
     return true
   end
-  -- A line a command is typed as opens with the program's name and the command's word, which every such line
-  -- holds alike: what a search matches of it is the rest.
+  -- A command line opens with the program name and the command word, which every such line shares. Search matches
+  -- only the rest of the line.
   local function typed_rest(lines?: string): string
     if lines == nil then
       return ""
@@ -132,7 +133,7 @@ local function by_help(view: View, query: string,
     end
     return table.concat(out, "\n")
   end
-  -- The tool's verbs say nothing but their options: they keep the order of their rows, as they always have.
+  -- The tool's verbs carry only options, so they keep their row order.
   local ranked = false
   for _, command in ipairs(view.commands) do
     if command.about ~= nil or command.usage ~= nil or command.examples ~= nil then
@@ -142,7 +143,7 @@ local function by_help(view: View, query: string,
   local first: mut {Entry} = {}
   local after: mut {Entry} = {}
   for _, entry in ipairs(fields) do
-    -- A row of the name that documents no command has no help to speak of.
+    -- A row with that name that does not document a command has no help.
     local key = entry.module .. "\n" .. entry.symbol
     local command = commands[key]
     if command ~= nil and held[key] ~= true then
@@ -183,13 +184,12 @@ local function documented_word(view: View, word: string): (boolean) | (nil, Fail
   return false
 end
 
---- The word of the documentation a mistyped `word` most likely meant, or "" when none is within reach
---- ([`Distance.reach`]): of the words the databases of `view` list (`docs_words`), the one the fewest edits from
---- `word`, then the one more rows carry, counted over every database, then by spelling. A `word` under four
---- letters has none, being near too many. A word a search never
---- requires ([`STOP_WORDS`]) is never returned, and a database written before it listed its words offers none. The
---- words are those of every row, a public source's private rows among them: a word only those hold is searched
---- for and finds nothing, and none of them is shown.
+--- Returns the documented word a mistyped `word` most likely meant, or "" if none is within [`Distance.reach`]. Among
+--- the words in `docs_words` across `view`'s databases, it picks the fewest edits from `word`, then the highest row
+--- count across all databases, then alphabetical order. A `word` under four letters returns "" because too many words
+--- are near it. Words in [`STOP_WORDS`] are never returned, and a database without `docs_words` contributes none.
+--- `docs_words` includes private rows from public sources; a word present only in those rows is searched and yields
+--- no results, and no private row is shown.
 local function nearest_word(view: View, word: string): (string) | (nil, Failure)
   local lower = word:lower()
   local reach = Distance.reach(lower)
@@ -230,9 +230,9 @@ local function nearest_word(view: View, word: string): (string) | (nil, Failure)
   return best
 end
 
---- `query` with each word no documentation holds taken for the nearest word one does ([`nearest_word`]), or ""
---- when no word of it changes. Only a word of letters is respelled: a name with a digit or an underscore is
---- code, which is looked up as written.
+--- Returns `query` with each undocumented word replaced by its nearest documented word ([`nearest_word`]), or "" if
+--- no word changes. Only words made of letters are respelled; a name with a digit or an underscore is code and is
+--- looked up as written.
 local function respelled(view: View, query: string): (string) | (nil, Failure)
   local words: mut {string} = {}
   local changed = false
@@ -259,28 +259,20 @@ local function respelled(view: View, query: string): (string) | (nil, Failure)
   return if changed then table.concat(words, " ") else "" end
 end
 
---- What `query` names, across `databases`, by the first rule that
---- matches:
---- - the public module a bare lowercase name ends (`json`, `fs`, the
----   guide `command-line`), with
----   its verb, if it is one (`test`), as a see-also line after it;
---- - its exact matches, when it names a symbol or a module, a member of
----   a type an alias stands for, or a module's member written in full
----   ([`cosmic.fs.read`]) or from its last name (`Cli.order`);
---- - a field of a global [`cosmic.removed`] lists as withheld, which no
----   live row covers (`os.getenv`): what to write instead, as the
----   compiler says it (see [`Members.removed_by`]);
---- - for a qualified name that names nothing, what its qualifier offers
----   (see `scoped`);
---- - the documentation that carries all its words, and the verbs whose
----   help does (see [`by_help`]).
---- - Where nothing carries them, what the words a misspelling of them meant
----   name or are documented by (see [`respelled`]), then the rows that carry
----   some of them.
+--- Resolves `query` across `databases` by the first rule that matches:
+--- - the public module whose name ends with a bare lowercase name (`json`, `fs`, the guide `command-line`), with its
+---   verb (`test`) as a see-also line if it is also a verb;
+--- - exact matches for a symbol, a module, a member of a type an alias stands for, or a module's member written in
+---   full ([`cosmic.fs.read`]) or from its last name (`Cli.order`);
+--- - a global field listed as withheld by [`cosmic.removed`] with no live row (`os.getenv`), showing what to write
+---   instead as the compiler reports it (see [`Members.removed_by`]);
+--- - for a qualified name that matches nothing, what its qualifier offers (see `scoped`);
+--- - documentation carrying all words of `query`, plus verbs whose help does (see [`by_help`]);
+--- - if nothing carries all words, matches for the respelled words (see [`respelled`]), then rows carrying some of
+---   the words.
 function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean): (Lookup) | (nil, Failure)
-  -- A bare lowercase name (`command-line` for a guide) that ends a public module's name is that
-  -- module (`json` is `cosmic.json`, not the internal record `json`);
-  -- the symbols it names exactly follow the module (`string` is
+  -- A bare lowercase name (`command-line` for a guide) that ends a public module's name resolves to that module
+  -- (`json` is `cosmic.json`, not the internal record `json`). Exact symbol matches follow the module (`string` gives
   -- [`cosmic.string`], then [`Shape.string`]).
   local modules: {Entry} = {}
   if query:match("^%l[%w_%-]*$") ~= nil then
@@ -301,17 +293,14 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     return nil, exact_trouble
   end
   if #modules > 0 then
-    -- What only shares the module's name, an internal record (`json`),
-    -- is not another result.
+    -- An internal record (`json`) that only shares the module's name is not a separate result.
     local seen: mut {string: boolean} = {}
     for _, entry in ipairs(modules) do
       seen[entry.module .. "\n" .. entry.symbol] = true
     end
-    -- With a library module of the name, the module comes first, then
-    -- the other symbols, and the verb `cosmic <query>` names is a
-    -- see-also line after the modules. Otherwise (a tool's or a
-    -- project's own module of the name) the verb comes first, as
-    -- `cosmic docs sql` says it does.
+    -- When a library module has this name, the module comes first, followed by other symbols. The `cosmic <query>`
+    -- verb appears as a see-also line after the modules. For a tool or project module of the same name, the verb
+    -- comes first, as `cosmic docs sql` states.
     local answers: mut {Entry} = {}
     local rest: mut {Entry} = {}
     local verb: Entry? = nil
@@ -383,9 +372,8 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
         exact[#exact + 1] = entry
       end
     end
-    -- An environment variable's declaration ([`Env.Name.COSMIC_TEST_TIMEOUT`])
-    -- is not all there is to say of it: the verbs whose options carry it
-    -- follow, as for a search.
+    -- After an environment variable's declaration ([`Env.Name.COSMIC_TEST_TIMEOUT`]), list the verbs whose options
+    -- use it, as in a search.
     local answers: mut {Entry} = {}
     for _, entry in ipairs(exact) do
       answers[#answers + 1] = entry
@@ -405,7 +393,8 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     end
     return lookup(answers, true, named_count)
   end
-  -- A field of a withheld global resolves to what replaces it, before a search offers another module's member of the same name.
+  -- A field of a withheld global resolves to what replaces it, before a search offers another module's member of the
+  -- same name.
   local gone = Members.removed_by(query)
   if gone ~= nil then
     return lookup({ gone }, true, 1)
@@ -480,8 +469,8 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
       found = ruled
     end
     if #found == 0 then
-      -- Nothing holds the words as given: look up the words a misspelling of them meant, as that query alone
-      -- would be, its closest matches among them.
+      -- No match for the words as given: respell the query and look up the corrected words, including their closest
+      -- matches.
       local again = ""
       if as_respelled ~= true then
         local meant, meant_trouble = respelled(view, query)

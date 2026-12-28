@@ -1,10 +1,6 @@
---- GitHub's REST API, as much of it as a program needs that pushes a
---- branch, opens a pull request, reads how it stands and comments on it,
---- or reads, makes and publishes a repository's releases and their
---- assets.
---- A token is one of two kinds: a fine-grained personal token the
---- caller holds, or a GitHub App's installation token, which
---- [`Github.installation_token`] makes and narrows to one repository.
+--- GitHub's REST API for pushing branches, opening and commenting on pull requests, reading pull request state, and
+--- managing releases and their assets. A token is either a fine-grained personal token or a GitHub App installation
+--- token. [`Github.installation_token`] creates an installation token and narrows it to one repository.
 ---
 ---     local repo = assert(Github.repository("https://github.com/owner/name.git"))
 ---     local opts = { timeout_ns = Clock.seconds(30) }
@@ -15,8 +11,8 @@
 ---     }, opts))
 ---     print(pull.url)
 ---
---- A release's asset is fetched by its API URL with the token, and the
---- redirect GitHub answers with is followed to its blob store without it:
+--- Asset downloads request the API URL with the token and follow GitHub's redirect to the blob store without the
+--- token:
 ---
 ---     local release = assert(Github.latest_release(token, repo, opts))
 ---     for _, asset in ipairs(release.assets) do
@@ -25,17 +21,15 @@
 ---       end
 ---     end
 ---
---- A release is published as a draft first, its assets uploaded to it,
---- and then made public, so no one sees it half made:
+--- Create a release as a draft, upload its assets, and then publish it so no one sees it half-made:
 ---
 ---     local draft = assert(Github.create_release(token, repo, { tag = "v1.2.0", target = commit, draft = true }, opts))
 ---     assert(Github.upload_asset(token, repo, draft, "tool", assert(Fs.read("o/tool")), opts))
 ---     assert(Github.publish_release(token, repo, draft, opts))
 ---
---- No error names a token: what GitHub answers is shown, and what was
---- sent is not; a transport error that holds one has it cut out. A read
---- of a public repository may take `""` for the token: it is sent with no
---- Authorization, against GitHub's lower limit of requests for those.
+--- Errors never include a token. They show what GitHub returned, not what was sent, and strip any token from
+--- transport errors. Reads of a public repository accept `""` as the token, sending no Authorization header against
+--- GitHub's lower unauthenticated rate limit.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -65,15 +59,12 @@ local record Github
     request?: Request
     --- Downloads an asset: [`Http.download`] when nil. A test hands its own.
     download?: Download
-    --- Whether each request takes a classical key exchange too
-    --- ([`Http.Options.classical`]): true when nil, since GitHub's hosts
-    --- offer no hybrid ML-KEM one, so the token and what is read rest on a
-    --- classical key exchange. This holds for every call of this module.
-    --- False fails at api.github.com until it offers one.
+    --- Whether to allow a classical key exchange ([`Http.Options.classical`]). Defaults to true because GitHub's
+    --- hosts do not offer hybrid ML-KEM, so tokens and responses rely on a classical key exchange for every call in
+    --- this module. Setting this to false fails at api.github.com until it offers hybrid ML-KEM.
     classical?: boolean
-    --- The most bytes of an API reply read, past which the call fails:
-    --- 8 MiB when nil. A page of 100 long comments or check runs, or a
-    --- large blob, may need more. An asset's bytes take their own.
+    --- Maximum bytes read from an API reply before the call fails (8 MiB when nil). A page of 100 long comments or
+    --- check runs, or a large blob, may need more. Asset downloads use their own limit.
     max_bytes?: integer
   end
 
@@ -164,8 +155,8 @@ local record Github
     id: integer
     --- Its file name: `cosmic`, `SHA256SUMS`.
     name: string
-    --- Its address on the API. [`Github.download_asset`] asks for the
-    --- one its id makes on the repository's API, not this.
+    --- The asset's API URL. [`Github.download_asset`] builds the URL from the asset's id on the repository's API
+    --- instead of using this field.
     api_url: string
     --- Where a browser downloads it:
     --- `https://github.com/owner/name/releases/download/<tag>/<name>`.
@@ -260,13 +251,10 @@ local API <const> = "https://api.github.com"
 
 local refuse <const> = Failure.refuser("github")
 
---- The repository `url` names: `https://github.com/owner/name`, with or
---- without `.git` or a trailing slash, or an SSH remote of it,
---- `git@github.com:owner/name.git` or `ssh://git@github.com/owner/name`
---- (its `url` is the HTTPS one, which a push takes). A host named in
---- `enterprise` (`git.example.com`) is a GitHub Enterprise host, read
---- the same way. A URL with credentials in it, or on another host, is
---- refused.
+--- Parses `url` into a repository. Accepts `https://github.com/owner/name` (with or without `.git` or a trailing
+--- slash) or an SSH remote (`git@github.com:owner/name.git` or `ssh://git@github.com/owner/name`); the returned `url`
+--- is always the HTTPS URL used for pushing. Treats any host in `enterprise` (such as `git.example.com`) as a GitHub
+--- Enterprise host. Fails if `url` contains credentials or uses another host.
 function Github.repository(url: string, enterprise?: {string}): (Github.Repository) | (nil, Failure)
   -- An SSH remote's one `@` follows its user, git; any other is
   -- credentials, which no error names.
@@ -311,15 +299,14 @@ local function on_host(opts: Github.Options, repo: Github.Repository): Github.Op
     classical = opts.classical, max_bytes = opts.max_bytes }
 end
 
---- The headers a git push to github.com sends with `token`.
+--- Returns the headers a git push to github.com sends with `token`.
 function Github.push_headers(token: string): {string:string}
   return { Authorization = "Basic " .. Codec.base64("x-access-token:" .. token) }
 end
 
---- A JWT (RS256) that proves the App to GitHub for nine minutes from
---- `now` (Unix seconds; the clock's when nil), within GitHub's ten. It
---- is backdated a minute, as GitHub asks, for a clock that runs behind
---- GitHub's. A key that is not RSA is refused: GitHub takes no other.
+--- Returns an RS256 JWT that authenticates `app` to GitHub for nine minutes from `now` (Unix seconds, or the current
+--- time when nil), within GitHub's ten-minute limit. Backdates the token by one minute, as GitHub asks, for a clock
+--- that runs behind GitHub's. Fails if the key is not RSA, since GitHub accepts no other.
 function Github.app_jwt(app: Github.App, now?: integer): (string) | (nil, Failure)
   if app.key.alg ~= "rsa" then
     return refuse("a GitHub App's key is RSA, and this one is " .. app.key.alg)
@@ -356,14 +343,13 @@ local function repo_path(repo: Github.Repository): string
   return "/repos/" .. repo.owner .. "/" .. repo.name
 end
 
---- The Failure for a request `label` (`GET /repos/o/n`) that GitHub answered
---- with `response`: what GitHub said, its `code` the status, so a caller can
---- tell a 404 from a 403.
+--- Returns a Failure for a request `label` (`GET /repos/o/n`) that GitHub refused with `response`. The failure
+--- carries GitHub's error text and sets `code` to the status so a caller can tell a 404 from a 403.
 function Github.refusal(label: string, response: Http.Reply): Failure
   return Failure.coded("github: " .. label .. ": " .. said(response), response.status)
 end
 
---- [`Github.refusal`] as a call's answer.
+--- Returns nil and [`Github.refusal`] for `label` and `response`.
 local function refused(label: string, response: Http.Reply): (nil, Failure)
   return nil, Github.refusal(label, response)
 end
@@ -371,16 +357,14 @@ end
 --- The version of the REST API each request asks for.
 local VERSION <const> = "2022-11-28"
 
---- The most bytes of an API reply read where [`Options.max_bytes`] is nil.
+--- The maximum bytes read from an API reply when [`Options.max_bytes`] is nil.
 local API_MOST <const> = 8 * 1024 * 1024
 
 -- TODO: take strict post-quantum TLS with GitHub by default once api.github.com and its asset hosts offer a hybrid
 -- ML-KEM key exchange.
---- How GitHub answered `method` on `url`, with `text` as the body of
---- type `content_type` and `token` (none for `""`): a failure where its
---- status is not one of `want` (any when nil). Never follows a redirect,
---- so the token goes to `url`'s origin alone. `label` names it in an
---- error.
+--- Sends `method` to `url` with `text` as the body of type `content_type` and `token` (omitted when `""`). Fails if
+--- the status is not in `want` (any status is accepted when nil). Never follows redirects, so the token goes only to
+--- `url`'s origin. `label` identifies the request in errors.
 local function send_bytes(method: string, url: string, label: string, token: string, text: string?,
                           content_type: string, opts: Github.Options, want?: {integer}): (Http.Reply) | (nil, Failure)
   return JsonApi.send({
@@ -391,8 +375,7 @@ local function send_bytes(method: string, url: string, label: string, token: str
   })
 end
 
---- How GitHub answered `method` on `path` under the API's root, with
---- `body` as JSON, as [`send_bytes`] does.
+--- Sends `method` to `path` under the API root with `body` encoded as JSON, using [`send_bytes`].
 local function send(method: string, path: string, token: string, body: Json.Value?, opts: Github.Options,
                     want?: {integer}): (Http.Reply) | (nil, Failure)
   local text: string? = nil
@@ -405,8 +388,8 @@ local function send(method: string, path: string, token: string, body: Json.Valu
   return send_bytes(method, root .. path, path, token, text, "application/json", opts, want)
 end
 
---- What GitHub returned for `method` on `path`, any JSON value (`{}` for
---- an empty body), or a failure when its status is not `want`.
+--- Sends `method` to `path` and returns the decoded JSON value (`{}` for an empty body). Fails if the status is not
+--- `want`.
 local function call_value(method: string, path: string, token: string, body: Json.Value?, want: integer,
                           opts: Github.Options): (Json.Value) | (nil, Failure)
   local response, trouble = send(method, path, token, body, opts, { want })
@@ -421,8 +404,8 @@ local function call(method: string, path: string, token: string, body: Json.Valu
   return JsonApi.object("github", method .. " " .. path, value)
 end
 
---- Whether `path` has a `.` or `..` segment before its query, which
---- [`cosmic.http`] takes out, so that it would reach another path than it names.
+--- Returns true if `path` has a `.` or `..` segment before its query. [`cosmic.http`] removes those segments, which
+--- would send the request to a different path.
 local function dotted(path: string): boolean
   local before_query = path:match("^[^?#]*") or ""
   for segment in (before_query .. "/"):gmatch("([^/]*)/") do
@@ -432,10 +415,9 @@ local function dotted(path: string): boolean
   return false
 end
 
---- Sends `method` to `path` under the API's root (`/user`) with `token`
---- (none for `""`): the reply's JSON object, `{}` for a 204.
---- A status but `want` (200) fails, the failure's `code` the status. A
---- path that does not start with `/`, or has a `.` or `..` segment, fails.
+--- Sends `method` to `path` under the API root (`/user`) with `token` (omitted when `""`), and returns the reply's
+--- JSON object (or `{}` for a 204). Any status other than `want` (200 by default) fails, with `code` set to the
+--- status. Fails if `path` does not start with `/` or has a `.` or `..` segment.
 function Github.api(method: string, path: string, token: string, opts: Github.Options,
                     want?: integer): ({string: Json.Value}) | (nil, Failure)
   if path:sub(1, 1) ~= "/" or dotted(path) then
@@ -444,9 +426,8 @@ function Github.api(method: string, path: string, token: string, opts: Github.Op
   return call(method, path, token, nil, want or 200, opts)
 end
 
---- An installation token of `app` for `repo` alone, with `permissions`
---- (by default `contents` and `pull_requests` to write, what a push and
---- a pull request need). The App must be installed on the repository.
+--- Returns an installation token of `app` scoped to `repo` with `permissions` (by default write access to `contents`
+--- and `pull_requests`, as needed for a push and a pull request). The App must be installed on the repository.
 function Github.installation_token(app: Github.App, repo: Github.Repository, permissions?: {string:string},
                                    given: Github.Options): (Github.Token) | (nil, Failure)
   local opts = on_host(given, repo)
@@ -491,7 +472,7 @@ function Github.create_pull(token: string, repo: Github.Repository, pull: Github
   return { number = number, url = url }
 end
 
---- A comment GitHub sent, or nil where it lacks a field.
+--- Parses a GitHub comment from `value`, or returns nil if a required field is missing.
 local function comment_of(value: Json.Value): Github.Comment?
   local object = Json.object_of(value)
   if object == nil then return nil end
@@ -517,8 +498,7 @@ function Github.comment(token: string, repo: Github.Repository, number: integer,
   return comment
 end
 
---- The comments on the conversation of issue or pull request `number`
---- of `repo`, oldest first: the first 100.
+--- Returns the first 100 comments on issue or pull request `number` of `repo`, oldest first.
 -- TODO: follow the Link header past 100 once a caller needs a long conversation whole.
 function Github.comments(token: string, repo: Github.Repository, number: integer,
                          given: Github.Options): ({Github.Comment}) | (nil, Failure)
@@ -537,8 +517,8 @@ function Github.comments(token: string, repo: Github.Repository, number: integer
   return out
 end
 
---- How pull request `number` of `repo` stands, and the check runs on
---- its head commit. It fails only when the pull request cannot be read.
+--- Returns the state of pull request `number` of `repo` and the check runs on its head commit. Fails only when the
+--- pull request cannot be read.
 function Github.pull_state(token: string, repo: Github.Repository, number: integer,
                            given: Github.Options): (Github.PullState) | (nil, Failure)
   local opts = on_host(given, repo)
@@ -578,10 +558,9 @@ function Github.pull_state(token: string, repo: Github.Repository, number: integ
   }
 end
 
---- What GitHub answered for a GET of `path` of `repo` (relative to it:
---- `git/matching-refs/tags`, `commits?sha=main`, `""` for `repo` itself), with `token`: any
---- JSON value. A status but 200 fails, the failure's `code` the status,
---- and so does a reply past `max_bytes` (8 MiB): a large blob needs more.
+--- Sends a GET request for `path` under `repo` (such as `git/matching-refs/tags`, `commits?sha=main`, or `""` for
+--- `repo` itself) with `token` and returns the decoded JSON value. Any status other than 200 fails, with `code` set
+--- to the status. A reply larger than `max_bytes` (8 MiB by default) also fails. Set a higher limit for a large blob.
 function Github.get(token: string, repo: Github.Repository, path: string,
                     given: Github.Options): (Json.Value) | (nil, Failure)
   if path:sub(1, 1) == "/" or dotted(path) then
@@ -590,7 +569,7 @@ function Github.get(token: string, repo: Github.Repository, path: string,
   return call_value("GET", repo_path(repo) .. (if path == "" then "" else "/" .. path end), token, nil, 200, on_host(given, repo))
 end
 
---- The asset GitHub sent, or nil and the field it lacks.
+--- Parses a GitHub asset from `value`, or returns nil and the missing field.
 local function asset_of(value: Json.Value): Github.Asset?, string
   local object = Json.object_of(value)
   if object == nil then return nil, "an asset is not an object" end
@@ -601,7 +580,7 @@ local function asset_of(value: Json.Value): Github.Asset?, string
     state = Json.string_of(object["state"]) or "", content_type = Json.string_of(object["content_type"]) or "" }, ""
 end
 
---- The release GitHub sent, or nil and the field it lacks.
+--- Parses a GitHub release from `value`, or returns nil and the missing field.
 local function release_of(value: Json.Value): Github.Release?, string
   local object = Json.object_of(value)
   if object == nil then return nil, "the release reply is not an object" end
@@ -625,7 +604,7 @@ local function release_of(value: Json.Value): Github.Release?, string
   }, ""
 end
 
---- The release `path` of `repo` names, or false where GitHub answers 404.
+--- Returns the release at `path` under `repo`, or false if GitHub returns 404.
 local function release_at(token: string, repo: Github.Repository, path: string,
                           opts: Github.Options): (Github.Release | false) | (nil, Failure)
   local label = "GET " .. repo_path(repo) .. path
@@ -640,9 +619,8 @@ local function release_at(token: string, repo: Github.Repository, path: string,
   return release
 end
 
---- The latest release of `repo`: the newest published one that is not
---- a prerelease or a draft, unless one was made the latest by hand. A
---- repository with none fails, its `code` 404.
+--- Returns the latest release of `repo`: the newest published release that is not a prerelease or a draft, unless
+--- another was marked as latest by hand. Fails with `code` 404 if the repository has none.
 function Github.latest_release(token: string, repo: Github.Repository,
                                given: Github.Options): (Github.Release) | (nil, Failure)
   local found, trouble = release_at(token, repo, "/releases/latest", on_host(given, repo))
@@ -653,26 +631,24 @@ function Github.latest_release(token: string, repo: Github.Repository,
   return found
 end
 
---- The release of `tag` on `repo`, or false where it has none. A draft
---- is not found by its tag: GitHub answers 404 for one, as for a tag
---- with no release. An empty tag, `.` or `..` is refused.
+--- Returns the release for `tag` on `repo`, or false if it has none. Drafts are not found by tag because GitHub
+--- returns 404 for them, just as for a tag with no release. Fails if `tag` is empty, `.` or `..`.
 function Github.release_by_tag(token: string, repo: Github.Repository, tag: string,
                                given: Github.Options): (Github.Release | false) | (nil, Failure)
   if tag == "" or tag == "." or tag == ".." then return refuse("not a tag: '" .. tag .. "'") end
   return release_at(token, repo, "/releases/tags/" .. Url.escape(tag), on_host(given, repo))
 end
 
---- The API's URL of `asset` of `repo`, made from its id: never the URL
---- the reply named, so the token goes to the API's own origin alone.
+--- Builds the API URL for `asset` of `repo` from its id, ignoring the URL in the reply so the token goes only to the
+--- API origin.
 local function asset_url(repo: Github.Repository, asset: Github.Asset, opts: Github.Options): string
   local root = ((opts.api or API):gsub("/+$", ""))
   return root .. repo_path(repo) .. "/releases/assets/" .. tostring(asset.id)
 end
 
---- The options of asking for an asset's bytes with `token` (none for
---- `""`): the API's one redirect followed, to https only. [`Http`] drops
---- the Authorization on a redirect to another origin, which GitHub's
---- blob store is, so the token never reaches it.
+--- Returns request options for fetching an asset's bytes with `token` (omitted when `""`). Follows the API's single
+--- redirect to https only. [`Http`] drops the Authorization header on a cross-origin redirect, so the token never
+--- reaches GitHub's blob store.
 local function asking_bytes(token: string, opts: Github.Options): Http.RequestOptions
   local headers: mut {string:string} = { Accept = "application/octet-stream", ["X-GitHub-Api-Version"] = VERSION,
     ["User-Agent"] = "cosmic" }
@@ -681,14 +657,11 @@ local function asking_bytes(token: string, opts: Github.Options): Http.RequestOp
     redirect_protocols = { "https" }, classical = opts.classical ~= false }
 end
 
---- Downloads `asset` of `repo` to `path`, with `token` (`""` for a
---- public repository's). It is asked for at its API URL, made from its
---- id, with the token; GitHub's redirect to its blob store is followed
---- once, to https only, without the token. The file appears whole at
---- `path` or not at all ([`Http.download`]), no longer than the
---- `asset.size` GitHub gave, its SHA-256 checked against
---- `sha256` (hex) where it is given: a mismatch fails, of kind
---- "mismatch". A status but 2xx fails, its `code` the status.
+--- Downloads `asset` of `repo` to `path` with `token` (`""` for a public repository). Requests the asset at its API
+--- URL (built from its id) with the token, then follows GitHub's single redirect to its blob store over https without
+--- the token. The file appears whole at `path` or not at all ([`Http.download`]) and is limited to `asset.size`. If
+--- `sha256` (hex) is given, the download checks the file's SHA-256 and fails with kind "mismatch" if it does not
+--- match. Any status other than 2xx fails, with `code` set to the status.
 function Github.download_asset(token: string, repo: Github.Repository, asset: Github.Asset, path: string,
                                given: Github.Options, sha256?: string): (true) | (nil, Failure)
   if asset.state == "open" then
@@ -715,12 +688,11 @@ function Github.download_asset(token: string, repo: Github.Repository, asset: Gi
   return refuse(label .. ": " .. JsonApi.scrub(tostring(failure), token))
 end
 
---- The most bytes [`Github.asset_bytes`] reads when not told: 1 MiB.
+--- The default byte limit for [`Github.asset_bytes`]: 1 MiB.
 local SMALL <const> = 1024 * 1024
 
---- The bytes of `asset` of `repo`, a small one (checksums, a
---- signature), asked for as [`Github.download_asset`] asks: at most
---- `max_bytes` of them (1 MiB by default), past which it fails.
+--- Returns the bytes of a small `asset` of `repo` (such as checksums or a signature), requested the same way as
+--- [`Github.download_asset`]. Reads at most `max_bytes` (1 MiB by default) and fails if the asset is larger.
 function Github.asset_bytes(token: string, repo: Github.Repository, asset: Github.Asset,
                             given: Github.Options, max_bytes?: integer): (string) | (nil, Failure)
   local opts = on_host(given, repo)
@@ -753,9 +725,8 @@ function Github.create_release(token: string, repo: Github.Repository, new: Gith
   return release
 end
 
---- Publishes the draft `release` of `repo`: it is a draft no longer,
---- and GitHub makes its tag where it does not exist yet. Returns it as
---- GitHub holds it now.
+--- Publishes the draft `release` of `repo` and returns the updated release. GitHub creates the release's tag if it
+--- does not exist yet.
 function Github.publish_release(token: string, repo: Github.Repository, release: Github.Release,
                                 given: Github.Options): (Github.Release) | (nil, Failure)
   local path = repo_path(repo) .. "/releases/" .. tostring(release.id)
@@ -766,11 +737,9 @@ function Github.publish_release(token: string, repo: Github.Repository, release:
   return published
 end
 
---- Where the API at `root` takes a release's uploads: on an Enterprise
---- host (a root ending `/api/v3`) `/api/uploads` on the same host, else
---- the `api.` host's `uploads.` sibling (`https://uploads.github.com`,
---- the same port and path), else the API's own root. A root with user
---- info is refused: its host is not plain to see.
+--- Returns the upload root for the API at `root`. An Enterprise root ending in `/api/v3` maps to `/api/uploads` on
+--- the same host. An `api.` host maps to its `uploads.` sibling (`https://uploads.github.com`, keeping the port and
+--- path). Any other root is returned as is. Fails if `root` contains user info, because its host is not plain to see.
 local function uploads_root(root: string): (string) | (nil, Failure)
   local parts, bad = Url.parse(root)
   if parts == nil then return refuse("the API's root is not a URL: " .. tostring(bad)) end
@@ -785,16 +754,12 @@ local function uploads_root(root: string): (string) | (nil, Failure)
   return parts.scheme .. "://" .. host .. port .. parts.path
 end
 
---- Uploads `bytes` as the asset `name` of `release` on `repo`, of type
---- `content_type` (`application/octet-stream` when nil), and returns it
---- as GitHub stored it. The URL is made from the release's id on the
---- upload host of the repository's API, never from the release's
---- `upload_url`, so the token goes to GitHub's own upload host alone. A
---- name the release holds already fails, with GitHub's 422 as its code:
---- [`Github.delete_asset`] the old one first to replace it. GitHub
---- renames a name it will not hold (a space, say) as it stores it. The
---- upload takes `opts.timeout_ns` as every request does, so a large
---- asset needs one to match.
+--- Uploads `bytes` as asset `name` of `release` on `repo` with `content_type` (`application/octet-stream` when nil),
+--- and returns the stored asset. The request uses a URL built from the release's id on the API's upload host, never
+--- the release's `upload_url`, so the token goes only to GitHub's upload host. Fails with `code` 422 if the release
+--- already has an asset with that name. Call [`Github.delete_asset`] first to replace it. GitHub renames names
+--- containing characters it does not allow (such as spaces). The upload uses `opts.timeout_ns`, so set a timeout
+--- large enough for the asset.
 function Github.upload_asset(token: string, repo: Github.Repository, release: Github.Release, name: string,
                              bytes: string, given: Github.Options, content_type?: string): (Github.Asset) | (nil, Failure)
   if name == "" then return refuse("an asset needs a name") end

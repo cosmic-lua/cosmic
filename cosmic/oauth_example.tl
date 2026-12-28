@@ -1,8 +1,6 @@
---- Worked examples for [`cosmic.oauth`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any other
---- test -- see doc/design.md's `examples` table. A test has no network, so
---- each request goes to a stand-in for the token endpoint,
---- [`Oauth.PostOptions.request`]; a real call leaves `request` out.
+--- Worked examples for [`cosmic.oauth`], shown by `cosmic docs` under the symbol each one demonstrates and run by
+--- `cosmic test` like any other test. See doc/design.md's `examples` table. Tests have no network, so each request
+--- uses [`Oauth.PostOptions.request`] as a stand-in for the token endpoint. A real call omits `request`.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -33,9 +31,8 @@ function Example.pkce()
   assert(url:find(pkce.verifier, 1, true) == nil)
 end
 
---- The code the browser came back with, traded for tokens. One that comes
---- with another `state` than the client sent is refused before it is traded:
---- it may be a sign-in someone else began.
+--- Trades the code returned by the browser for tokens. If `state` does not match what the client sent, refuse the
+--- callback before trading the code, because someone else may have started the sign-in.
 function Example.tokens()
   local pkce = assert(Oauth.pkce())
   local state = assert(Oauth.random(16))
@@ -90,9 +87,9 @@ function Example.tokens()
   assert(tokens.access_token == "at-1" and tokens.refresh_token == "rt-1" and #scopes == 2)
 end
 
---- A refresh the server refuses. [`Oauth.post`] returns the reply whatever its
---- status; [`Oauth.error_of`] reads its code, for a program that acts on it
---- (here, to sign in again), and [`Oauth.tokens`] fails with words for a person.
+--- A refresh the server refuses. [`Oauth.post`] returns the reply regardless of status. [`Oauth.error_of`] reads the
+--- error code for a program to act on (here, to sign in again), and [`Oauth.tokens`] fails with a message for a
+--- person.
 function Example.error_of()
   local function endpoint(_method: string, _url: string, _how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     return { status = 400, headers = {}, body = '{"error":"invalid_grant","error_description":"the token was revoked"}' }

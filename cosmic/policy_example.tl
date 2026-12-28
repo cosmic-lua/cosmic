@@ -7,10 +7,8 @@ local PolicyJson = require("cosmic.policy")
 local record Example
 end
 
---- A policy read from JSON is checked as it is read: a letter out of
---- order, or a key the policy does not have, is a failure naming the
---- field by its path, never a program that runs with more than
---- its author meant.
+--- A policy is checked as it is read from JSON. An out-of-order letter or an unknown key fails with the field's path,
+--- so a program never runs with more than its author meant.
 function Example.decode()
   local policy = assert(PolicyJson.decode('{"grants":[{"path":"data","letters":"rx"},{"env":"HOME"}],"setup":{"tmp":true}}'))
   local env, grants, setup = Sandbox.env(policy), Sandbox.paths(policy), assert(policy.setup)
@@ -26,10 +24,9 @@ function Example.decode()
   assert(tostring(trouble):find("$.network", 1, true), trouble)
 end
 
---- A merged policy as canonical text, the same for the same policy, for
---- a key or a report: a variable set shows as a digest, so the text shows
---- that its value changed and not what it is, and decoding the text gives a
---- policy that encodes to it again.
+--- A merged policy encodes as canonical text that is the same for the same policy, suitable for a key or a report. A
+--- set variable shows as a digest, so the text shows that its value changed without showing the value. Decoding the
+--- text gives a policy that encodes to the same text.
 function Example.encode()
   local merged = assert(Sandbox.union({ grants = { { calls = "jit" }, { calls = "fork" } }, setup = { set_env = { TOKEN = "s3cret" } } }))
   local text = PolicyJson.encode(merged)
