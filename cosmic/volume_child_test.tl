@@ -36,14 +36,16 @@ local function test_a_child_has_the_volumes_and_the_directory_of_its_parent(tmp:
   assert(sys.chdir(before))
 end
 
---- One that becomes another program ([`Proc.exec`]) leaves it both too.
+--- One that becomes another program ([`Proc.exec`]) leaves it both too, and the key of a volume that has one.
 local function test_what_a_child_becomes_has_the_volumes_and_the_directory(tmp: string)
   local program = child(tmp)
   local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  local sealed <close> = assert(Volume.open(tmp .. "/sealed.db", { key = ("k"):rep(32) }))
   assert(volume:mount(tmp .. "/v"))
   assert(Fs.mkdirs(tmp .. "/v/d"))
-  local ran = assert(Child.run({ program, "become", "made" }, { cwd = tmp .. "/v/d", input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
-  assert(ran.ok and Fs.read(tmp .. "/v/d/made") == "text", tostring(ran.stdout) .. tostring(ran.stderr))
+  assert(sealed:mount(tmp .. "/v/d/s"))
+  local ran = assert(Child.run({ program, "become", "s/made" }, { cwd = tmp .. "/v/d", input = "text", stdout = "capture", stderr = "capture", timeout_ns = LONG }))
+  assert(ran.ok and Fs.read(tmp .. "/v/d/s/made") == "text", tostring(ran.stdout) .. tostring(ran.stderr))
 end
 
 local function test_a_program_in_a_volume_runs(tmp: string)

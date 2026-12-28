@@ -392,15 +392,39 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   if path == nil then error("proc: argv is empty", 2) end
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
   local mounted = Mounts.now
+  -- The pipe with the keys of the volumes, open to be passed on.
+  local passed: integer? = nil
   if mounted ~= nil then
+    local handed = mounted.handed()
+    if handed.refused ~= nil then return Failure.new("the current directory: " .. handed.refused, path) end
+    local told = ""
+    if handed.keys ~= nil then
+      local reader, trouble = Mounts.pipe_of(handed.keys)
+      if reader == nil then return Failure.new("the keys of the mounted volumes: " .. trouble, path) end
+      -- A descriptor closes as another program starts, but for one that dup2 made.
+      local kept, why, errno = sys.dup(reader)
+      if kept == nil then
+        local _, _ = sys.close(reader)
+        return Failure.of_errno(errno, why, path)
+      end
+      local made, made_why, made_errno = sys.dup2(reader, kept)
+      local _, _ = sys.close(reader)
+      if not made then
+        local _, _ = sys.close(kept)
+        return Failure.of_errno(made_errno, made_why, path)
+      end
+      passed = kept
+      told = Mounts.told(kept) or ""
+    end
     local given: mut {string: string} = {}
     for name, value in pairs(environment) do
       given[name] = value
     end
-    given[Mounts.VARIABLE] = mounted.handed().text
+    given[Mounts.VARIABLE] = told .. ";" .. handed.text
     environment = given
   end
   local _, _, errno = sys.execve(path, argv, environment)
+  if passed ~= nil then local _, _ = sys.close(passed) end
   return Failure.system(errno, path)
 end
 
