@@ -1,7 +1,6 @@
---- Reads what a request carries -- its query, an urlencoded form body, a
---- JSON body -- and binds it to a [`cosmic.shape`] spec, collecting the
---- error of every field. A typed route ([`Web.typed`]) calls these before a handler
---- runs; a handler on a plain route calls them itself.
+--- Reads request input (query, urlencoded form body, or JSON body) and binds it to a [`cosmic.shape`] spec,
+--- collecting every field error. A typed route ([`Web.typed`]) calls these functions before a handler runs. A handler
+--- on a plain route calls them itself.
 ---
 ---     local record Signup
 ---       email: string
@@ -16,48 +15,40 @@
 ---       return render(req, bad)   -- bad.errors lists every field at once
 ---     end
 ---
---- A failure is data, an [`Input.Invalid`]: a status, a one-line message,
---- every [`Input.FieldError`], and the values submitted. The statuses are
---- those of the whole package: 400 for input that cannot be decoded (a bad
---- percent-escape, malformed JSON or multipart), 413 for a body over its limit, 415 for
---- a wrong Content-Type, and 422 for a value that decodes but fails its
---- spec.
+--- A failure is an [`Input.Invalid`] value with a status, a one-line message, every [`Input.FieldError`], and the
+--- submitted values. The statuses match the rest of the package:
 ---
---- A form, a query and a path carry text, so the binder coerces by the
---- spec; the rules are fixed here:
+--- - 400: input that cannot be decoded (a bad percent-escape, malformed JSON, or malformed multipart).
+--- - 413: a body over its limit.
+--- - 415: a wrong Content-Type.
+--- - 422: a value that decodes but fails its spec.
 ---
---- - A scalar takes the last value sent for its name, so a hidden `0`
----   before a checkbox's `1` works. [`Input.Options.repeated`] = "error"
----   refuses a repeat.
---- - `integer` is optional sign and digits, spaces and tabs trimmed, and
----   fits an integer; no hex, no `1e3`, no `1.0`. `number` is digits with
----   an optional fraction and exponent, finite. `boolean` is `true on 1
----   yes` or `false off 0 no ""`, in any case. `one_of` compares text, or
----   the listed number or boolean read as its own kind.
---- - An absent `boolean` is false, since an unchecked box sends nothing;
----   `optional(boolean)` makes it nil. A value of `""` is nil for an
----   optional field of any kind but `string`, and "required" for a
----   required one but `string` and `boolean`.
---- - A `list` takes every value of its name, in the order sent, each read
----   as the list's element; none is the empty list. An element's error is
----   named `tags.0`, counted from 0 as a JSON Pointer counts.
---- - A nested record reads `parent.child`, up to three levels below the
----   top; an optional one is nil unless some name starts with `parent.`.
----   A `map`, and a `list` of records or lists, cannot be carried by a
----   form: [`Input.check_spec`] refuses them.
---- - A string with a NUL is refused. A name the spec does not list is
----   ignored, so `is_admin=1` binds nothing; only a strict record
----   ([`Shape.Typed.strict`]) refuses one, except `csrf_token`.
+--- A form, a query, and a path carry text, so the binder coerces values according to the spec:
 ---
---- `csrf_token` is exempt from a strict record only at the top level, and
---- a list element's name (`tags.0`) is not checked for strictness. A `one_of`
---- that lists `""` never binds from text: an empty value is "required" (or
---- nil if optional) before the list is consulted.
+--- - A scalar takes the last value sent for its name, so a hidden `0` before a checkbox's `1` works.
+---   [`Input.Options.repeated`] = "error" refuses a repeat.
+--- - `integer` accepts an optional sign and digits (with spaces and tabs trimmed) that fit in an integer. Hex, `1e3`,
+---   and `1.0` are refused. `number` accepts finite digits with an optional fraction and exponent. `boolean` accepts
+---   `true on 1 yes` or `false off 0 no ""`, in any case. `one_of` compares text, or reads a listed number or boolean
+---   as its own kind.
+--- - An absent `boolean` is false because an unchecked box sends nothing. `optional(boolean)` makes it nil. A value
+---   of `""` is nil for any optional field except `string`, and "required" for any required field except `string` and
+---   `boolean`.
+--- - A `list` takes every value of its name in the order sent, reading each as the list's element. No values produce
+---   an empty list. An element's error is named `tags.0`, counted from 0 like a JSON Pointer.
+--- - A nested record reads `parent.child`, up to three levels below the top. An optional nested record is nil unless
+---   a name starts with `parent.`. A form cannot carry a `map` or a `list` of records or lists. [`Input.check_spec`]
+---   refuses them.
+--- - A string with a NUL is refused. Names not listed by the spec are ignored, so `is_admin=1` binds nothing. Only a
+---   strict record ([`Shape.Typed.strict`]) refuses unknown names, except `csrf_token`.
 ---
---- A JSON body is checked as [`Shape.into`] checks it, and each value that
---- does not fit is an error, up to [`Shape.MOST_MISSES`]; only the first is
---- for a lenient record ([`Shape.Typed.lenient`]). A JSON client should read an error's `pointer`, not
---- its `field`: the dotted `field` is ambiguous for a key that holds a `.`.
+--- `csrf_token` is exempt from a strict record only at the top level, and a list element's name (`tags.0`) is not
+--- checked for strictness. A `one_of` that lists `""` never binds from text: an empty value is "required" (or nil if
+--- optional) before the list is checked.
+---
+--- A JSON body is checked like [`Shape.into`]. Each value that does not fit is an error, up to [`Shape.MOST_MISSES`].
+--- A lenient record ([`Shape.Typed.lenient`]) reports only the first error. In a JSON client, read an error's
+--- `pointer` instead of `field`, because the dotted `field` is ambiguous for a key containing `.`.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -106,9 +97,8 @@ local record Input
     --- The client's filename cut to its last path component: to show a
     --- person, never to name a file or build a path.
     filename: string
-    --- The Content-Type the client claimed ("text/plain" when it sent none):
-    --- a claim, not a fact about the bytes, to be checked before it is
-    --- served back as the file's type.
+    --- The Content-Type the client claimed ("text/plain" when absent). It is a claim, not a fact about the bytes.
+    --- Check it before serving the file with this type.
     content_type: string
     --- How many bytes the file holds.
     size: integer
@@ -154,9 +144,8 @@ local DEFAULT_FIELD_MAX <const> = 1024 * 1024
 local DEFAULT_FILES <const> = 10
 local DEFAULT_PARTS <const> = 100
 
---- What a body read that passed its limit leaves on the request as
---- `body_failure`, in the shape of the server's own for the same fault:
---- code 413. A read of [`counted`] fails with this very table.
+--- Stored on the request as `body_failure` when a body read exceeds its limit. Uses code 413 to match the server's
+--- own limit failure. A read of [`counted`] fails with this exact table.
 local OVER_LIMIT <const> = Failure.coded("http: the body is longer than limits.body_bytes", 413)
 
 --- The deepest nesting of records below the top one a form can carry.
@@ -221,8 +210,8 @@ local function utf8_charset(params: {string:string}): boolean
   return charset == nil or charset:lower() == "utf-8"
 end
 
---- The 415 for a body of another type than `kind` ("form", "json" or "multipart"), or
---- nil when it is that type, in UTF-8 or no charset.
+--- Returns a 415 if the body is not `kind` ("form", "json", or "multipart"), or nil if it matches (in UTF-8 or with
+--- no charset).
 local function wrong_type(req: Types.Request, kind: string): Types.Invalid?
   local type_ = Input.media_type(req)
   local media, params = type_.essence, type_.params
@@ -249,8 +238,8 @@ local function wrong_type(req: Types.Request, kind: string): Types.Invalid?
     ("a Content-Type of " .. wanted .. " is needed, not " .. media) end)
 end
 
---- The status and code a failed body read has, from the failure's code
---- (the server's 413 past its limit) and kind, not its words.
+--- Maps a failed body read to an Invalid status and code using the failure's code (the server's 413 past its limit)
+--- and kind, not its text.
 local function read_failed(why: Failure): Types.Invalid
   if why.code == 413 then
     return stop(413, "body", "", "too_large", "the body is too large")
@@ -264,9 +253,8 @@ local function too_large(limit: integer): Types.Invalid
   return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
 end
 
---- The body of `req` as text, read at most `limit` bytes, kept on the
---- request, and put back for a later reader; nil and why when the body is
---- the wrong kind, too long or unreadable.
+--- Reads at most `limit` bytes of the body of `req` as text, keeps it on the request, and puts it back for a later
+--- reader. Returns nil and why when the body is the wrong kind, too long, or unreadable.
 local function body_text(req: Types.Request, kind: string, opts: Types.InputOptions?
 ): string?, Types.Invalid?
   local limit = (opts and opts.max_bytes) or DEFAULT_MAX
@@ -315,9 +303,8 @@ local function shown(name: string): string
   return plain .. (if #name > 40 then "..." else "" end)
 end
 
---- The status and code a failed read of a multipart body has: the
---- parser's own refusal is the client's malformed body; one the body's
---- source gave (`of_source`) is that source's (see [`read_failed`]).
+--- Maps a failed multipart body read to an Invalid status and code. A parser refusal is a malformed client body. A
+--- failure from the body's source (`of_source`) uses that source's error (see [`read_failed`]).
 local function multipart_failed(why: Failure, limit: integer, of_source: boolean): Types.Invalid
   if why == OVER_LIMIT then
     return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
@@ -395,11 +382,9 @@ local record Spooled
   mut made?: string
 end
 
---- The multipart body of `req`, at most `limit` bytes, read once and kept.
---- The text parts are held in memory, each file part is spooled to disk
---- as it arrives, and a part over its cap ends the read at once: memory
---- is bounded by the parser's buffer and the text parts' caps, not by the
---- body.
+--- Reads and caches the multipart body of `req`, up to `limit` bytes. Text parts stay in memory, and each file part
+--- spools to disk as it arrives. A part over its cap ends the read at once. Memory is bounded by the parser's buffer
+--- and the text parts' caps, not by the body size.
 local function read_multipart(req: Types.Request, limit: integer, opts: Types.InputOptions?
 ): Types.Parsed<Input.Multipart>
   local cached = req:get(MULTIPART)
@@ -480,9 +465,8 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
     m:discard()
     return remember({ invalid = invalid_ })
   end
-  -- The body could not be read: a later reader of the bytes is told the
-  -- same where the source failed (its limit, a timeout), and that they
-  -- are read already where the parser refused them.
+  -- Records a source failure (limit or timeout) for later body readers. If the parser refused the bytes, later
+  -- readers keep the already-read failure.
   local function read_stopped(why: Failure): Types.Parsed<Input.Multipart>
     local of_source = why == passed.failure
     if req.body_text == nil and of_source then
@@ -625,10 +609,8 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
   return remember({ value = m })
 end
 
---- The query string of `req`, decoded. A query is not read leniently.
---- Without `opts` the decode is kept on the request and shared with
---- [`Types.Request.query`]. `opts` is what [`Url.decode_query`] takes.
---- Returns the query, or status 400.
+--- Returns the decoded query string of `req`, or status 400. A query is not read leniently. Without `opts`, the
+--- decoded query is kept on `req` and shared with [`Types.Request.query`]. `opts` is what [`Url.decode_query`] takes.
 function Input.query(req: Types.Request, opts?: Url.QueryOptions): Types.Parsed<Url.Query>
   local q, why: Url.Query?, Failure?
   if opts == nil then
@@ -640,14 +622,11 @@ function Input.query(req: Types.Request, opts?: Url.QueryOptions): Types.Parsed<
   return { value = q }
 end
 
---- The urlencoded body of `req`, decoded, with a Content-Type of
---- `application/x-www-form-urlencoded` (charset UTF-8 or none) and at most
---- `opts.max_bytes` (64 KiB). The body is read once: the decode is kept
---- under [`Input.FORM`], the bytes in `req:bytes()` and `req.raw.body`, so
---- a middleware and a handler both read it. A request with no body is an
---- empty form. A `multipart/form-data` body is read as [`Input.multipart`]
---- reads it, at most `opts.max_bytes` (64 KiB) here too, and its text parts
---- are the form. Returns the form, or status 400, 408, 413 or 415.
+--- Decodes the form body of `req` and returns it, or status 400, 408, 413 or 415. It accepts
+--- `application/x-www-form-urlencoded` (charset UTF-8 or none) up to `opts.max_bytes` (64 KiB). The body is read
+--- once. The decoded form is kept under [`Input.FORM`], and the bytes in `req:bytes()` and `req.raw.body`, so
+--- middleware and handlers can both read it. A request with no body is an empty form. A `multipart/form-data` body is
+--- read with [`Input.multipart`], also up to `opts.max_bytes` (64 KiB), and its text parts become the form.
 function Input.form(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Url.Query>
   if has_body(req) and Input.media_type(req).essence == "multipart/form-data" then
     local seen = req:get(Input.FORM)
@@ -669,49 +648,44 @@ function Input.form(req: Types.Request, opts?: Types.InputOptions): Types.Parsed
   return { value = q }
 end
 
---- The multipart body of `req` (`multipart/form-data`), read once and kept
---- on the request, at most `opts.max_bytes` (16 MiB): the text
---- parts as a form's pairs, each file part spooled to a file of its own as
---- it arrives, so memory holds the parser's buffer and the text parts, not
---- the upload. The files go when the handler returns (the app closes the
---- request's bodies), or, for a reply that streams a Reader body ([`Web.stream`]),
---- once the server has written and closed it, so a handler may stream an
---- upload back; or at [`Input.Multipart.discard`]. A handler that keeps
---- one moves it first. Nothing the client sent names a file.
+--- Reads the `multipart/form-data` body of `req` once, up to `opts.max_bytes` (16 MiB), and keeps the result on
+--- `req`. Text parts become form pairs. Each file part is spooled to its own file as it arrives, so memory holds only
+--- the parser buffer and text parts, not the upload.
 ---
---- Refused: 415 for another Content-Type; 400 for a body that is not
---- well-formed multipart (a missing, repeated or bad boundary, a part
---- without a name, a header or filename the parser refuses, a text part
---- that is not UTF-8, a body that ends early); 413 over `max_bytes`, a file
---- over `max_file_bytes` (8 MiB), a text part over `max_field_bytes`
---- (1 MiB), more than `max_files` (10) files or `max_parts` (100) parts;
---- 408 for a body that came too slowly. A text part in ISO-8859-1 is
---- converted; another charset is 415. The body is spent by the read:
---- `req:bytes()` afterward fails, unless it was read first.
+--- The app removes spooled files when the handler returns and closes the request's bodies, or when
+--- [`Input.Multipart.discard`] is called. For a reply that streams a Reader body ([`Web.stream`]), the files stay
+--- until the server writes and closes the reply, so a handler can stream an upload back. A handler that keeps a file
+--- must move it first. Nothing the client sends names a file.
 ---
---- The server's own limit comes first: it responds 413 to a body above it
---- before any handler runs, so `max_bytes` above it changes nothing. It is
---- the route's `body_limit` ([`Web.RouteOptions`]), or [`Web.serve`]'s
---- `limits.body_bytes` (1 MiB) for a route without one: give an upload
---- route a `body_limit` as high as its `max_bytes`.
+--- Refused statuses:
+--- - 415 for another Content-Type.
+--- - 400 for a malformed multipart body: a missing, repeated or bad boundary, a part without a name, a header or
+---   filename the parser refuses, a text part that is not UTF-8, or a body that ends early.
+--- - 413 over `max_bytes`, a file over `max_file_bytes` (8 MiB), a text part over `max_field_bytes` (1 MiB), more
+---   than `max_files` (10) files, or more than `max_parts` (100) parts.
+--- - 408 for a body that arrives too slowly.
 ---
---- A body read past a limit is spent: a reader with a higher limit after a
---- lower one that passed it (an [`Input.form`] before this, on a body with no
---- Content-Length) is refused 413 naming the earlier limit. A body whose
---- Content-Length is over a limit is refused without being read, so a later
---- reader with a higher limit still takes it. `opts` are the limits and `dir`.
+--- A text part in ISO-8859-1 is converted. Another charset is refused with 415. Reading spends the body:
+--- `req:bytes()` fails afterward unless it was read first.
+---
+--- The server's own limit applies first. The server responds 413 before any handler runs if a body exceeds it, so a
+--- higher `max_bytes` has no effect. That limit is the route's `body_limit` ([`Web.RouteOptions`]), or
+--- [`Web.serve`]'s `limits.body_bytes` (1 MiB) if the route sets none. Give an upload route a `body_limit` at least
+--- as high as its `max_bytes`.
+---
+--- A body read past a limit is spent. If an earlier reader with a lower limit hits that limit (for example,
+--- [`Input.form`] on a body without Content-Length), a later reader with a higher limit still gets 413 naming the
+--- earlier limit. If a body's Content-Length is over a limit, it is refused without being read, so a later reader
+--- with a higher limit can still read it. `opts` sets the limits and `dir`.
 function Input.multipart(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Input.Multipart>
   return read_multipart(req, (opts and opts.max_bytes) or DEFAULT_MULTIPART_MAX, opts)
 end
 
---- The JSON body of `req`, decoded by [`Json.decode`] with `null` read as
---- [`Json.null`] (which [`Shape.into`] counts as missing) and nesting
---- limited to 32. The Content-Type is `application/json` or
---- `application/*+json`, charset UTF-8 or none: a cross-site HTML form
---- cannot send one, so a JSON endpoint that insists on it is out of reach
---- of a form post. The body is read once and kept as [`Input.form`]'s is,
---- the decode under [`Input.JSON`]. Returns the value, or status 400, 408, 413, 415, or 422 for an
---- empty body.
+--- Decodes the JSON body of `req` with [`Json.decode`], reading `null` as [`Json.null`] (which [`Shape.into`] treats
+--- as missing) and limiting nesting to 32. The Content-Type must be `application/json` or `application/*+json` with
+--- charset UTF-8 or none. A cross-site HTML form cannot send that Content-Type, so a JSON endpoint that requires it
+--- cannot be triggered by a form post. The body is read once and kept on `req` like [`Input.form`], with the decoded
+--- value under [`Input.JSON`]. Returns the value, or status 400, 408, 413, 415, or 422 for an empty body.
 function Input.json(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Json.Value>
   local text, bad = body_text(req, "json", opts)
   if text == nil then return { invalid = bad } end
@@ -866,9 +840,8 @@ local function bind_list(w: Walk, field: string, spec: Shape.Node): Json.Value?
     if spec.optional then return nil end
     return Json.array()
   end
-  -- An item that is absent without an error (an optional element read
-  -- from empty text) is null, which a spec reads as a missing one:
-  -- [`Shape.sparse_list`] admits it and handlers see it at its position.
+  -- An item absent without an error (an optional element read from empty text) becomes null, which a spec treats as
+  -- missing. [`Shape.sparse_list`] admits it, and handlers see it at its position.
   local out: mut {Json.Value} = {}
   local of = assert(spec.of)
   for i, text in ipairs(values) do
@@ -942,8 +915,8 @@ local SCALARS <const>: {string:boolean} = {
 
 --- Why `spec` cannot be carried by `source`, or "" when it can.
 local function check_node(spec: Shape.Node, field: string, source: string, depth: integer): string
-  -- A spec built by a caller the checker does not read may hold any kind, so the kind is read as text: no narrowing
-  -- of it by the tests below is taken as proved.
+  -- A spec built by unchecked code may hold any kind. Converting it to text keeps the checks below from relying on
+  -- type narrowing.
   local kind = tostring(spec.kind)
   local at = if field == "" then "the spec" else ("field " .. field) end
   if not (SCALARS[kind] == true or kind == "map" or kind == "record" or kind == "list") then
@@ -981,8 +954,9 @@ local function check_node(spec: Shape.Node, field: string, source: string, depth
   return ""
 end
 
---- The node `spec` describes: the fields a record's text is bound from. Only [`Shape.record_of`] builds a spec that
---- describes one; the binders run the spec's check over what they bind last, so the type of a result never rests on it.
+--- Returns the node `spec` describes, giving the fields a record's text is bound from. Only [`Shape.record_of`]
+--- builds a spec that describes a node. The binders run the spec's check on the result last, so the result's type
+--- never relies on this node.
 function Input.described<T>(spec: Shape.Spec<T>, what?: string): Shape.Node
   local describe = spec.describe
   if describe == nil then
@@ -992,13 +966,15 @@ function Input.described<T>(spec: Shape.Spec<T>, what?: string): Shape.Node
   return describe()
 end
 
---- Raises, naming the field, unless `spec` is one a `source` can carry: a
---- record of strings, integers, numbers, booleans, `one_of`, lists of
---- those, and records of the same nested three deep. A `map`, a list of
---- records and a spec of another kind cannot be read from text; a path holds only a string, integer,
---- boolean or `one_of` per name, none optional. A "body" (JSON) carries
---- any spec. A typed route ([`Web.typed`]) calls it when a route is registered, so a
---- spec text cannot satisfy fails at startup. `source`: "path", "query", "form" or "body".
+--- Raises, naming the field, unless `source` can carry `spec`. `source` is "path", "query", "form" or "body".
+---
+--- - "query" and "form" carry a record of strings, integers, numbers, booleans, `one_of`, lists of those, and records
+---   of the same nested three deep. A `map`, a list of records, and any other kind cannot be read from text.
+--- - "path" carries only a string, integer, boolean or `one_of` per name, none optional.
+--- - "body" (JSON) carries any spec.
+---
+--- A typed route ([`Web.typed`]) calls this when a route is registered, so a spec that text cannot satisfy fails at
+--- startup.
 function Input.check_spec(spec: Shape.Node, source: string)
   if source ~= "path" and source ~= "query" and source ~= "form" and source ~= "body" then
     error(("input: %q is not a source: path, query, form or body"):format(tostring(source)), 2)
@@ -1025,8 +1001,8 @@ local function missed(miss: Shape.Miss, source: string, pointer?: string): Types
   return { source = source, field = dotted(miss.steps), code = miss.code, message = miss.message, pointer = pointer }
 end
 
---- Binds the decoded `value` to `spec` by its check, as the result or an error for each value that does not fit: the
---- first alone where the spec cannot say more.
+--- Checks the decoded `value` against `spec` and returns the result, or an error for each failing value (only the
+--- first if `spec` cannot report more).
 local function bind_json<T>(value: any, spec: Shape.Spec<T>): Types.Parsed<T>
   local fits, found = spec.check(value)
   if not fits then
@@ -1050,13 +1026,10 @@ local function with_source(opts: Types.InputOptions?, source: string): Types.Inp
   return { max_bytes = given.max_bytes, secret = given.secret, repeated = given.repeated, source = source }
 end
 
---- Binds the text of `q` to `spec`, a record, coercing by the rules in the
---- module's description and collecting every field's error. The result's
---- type is the spec's, as [`Shape.into`]'s is; the tree is
---- checked by the spec last, so what comes back is what it makes.
---- `opts.source` ("form" by default) is what each error's `source` says.
---- `opts`: `source`, `repeated`, `secret`. Returns the record, or status
---- 422 and every error.
+--- Binds the text of `q` to the record `spec`, coercing by the module's rules and collecting every field error. The
+--- result has `spec`'s type, like [`Shape.into`]. The bound tree is checked by `spec` last, so `spec` produces the
+--- returned value. `opts.source` (default "form") sets each error's `source`. `opts` accepts `source`, `repeated` and
+--- `secret`. Returns the record, or status 422 with every error.
 function Input.bind_strings<T>(q: Url.Query, spec: Shape.Spec<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local node = Input.described(spec)
   if node.kind ~= "record" then
@@ -1077,10 +1050,9 @@ function Input.bind_strings<T>(q: Url.Query, spec: Shape.Spec<T>, opts?: Types.I
   return { value = found }
 end
 
---- The query of `req` bound to `typed` by [`Input.bind_strings`], with
---- `source` "query". A failure to decode is 400, a value that fails the
---- spec 422. `opts`: `repeated`, `secret`. Returns the record, or why
---- not.
+--- Decodes the query of `req` and binds it to `typed` with [`Input.bind_strings`] (`source` "query"). Returns the
+--- record, status 400 if decoding fails, or status 422 if a value fails the spec. `opts` accepts `repeated` and
+--- `secret`.
 function Input.query_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.query(req)
   local read_invalid = read.invalid
@@ -1089,10 +1061,9 @@ function Input.query_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, 
   return out
 end
 
---- The urlencoded body of `req` read by [`Input.form`] and bound to
---- `typed` by [`Input.bind_strings`]. 400, 408, 413 or 415 for a body that
---- cannot be read, 422 for a value that fails the spec. `opts`:
---- `max_bytes`, `repeated`, `secret`. Returns the record, or why not.
+--- Reads the urlencoded body of `req` with [`Input.form`] and binds it to `typed` with [`Input.bind_strings`].
+--- Returns the record, status 400, 408, 413 or 415 if the body cannot be read, or status 422 if a value fails the
+--- spec. `opts` accepts `max_bytes`, `repeated` and `secret`.
 function Input.form_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.form(req, opts)
   local read_invalid = read.invalid
@@ -1101,20 +1072,19 @@ function Input.form_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, o
   return out
 end
 
---- Removes the files [`Input.multipart`] spooled into `dir` (its
---- `opts.dir`) and left there: the orphans of a run that ended before its
---- handler returned, whole (32 lowercase hex digits) or still being
---- written (that name and `.writing.<pid>.<n>`). Only such a name, a
---- regular file itself (not a link), last changed more than
---- `older_than_ns` ago, is removed; anything else in `dir` stays. A file
---- being written changes with each write, so it stays; a whole one a
---- handler still holds stays only for `older_than_ns` after its last
---- write: choose a window longer than any handler keeps an upload, or call
---- it once as the app starts, before it serves. For an app's lifespan,
---- or a task of it on a timer. Returns how many it removed; nil and a
---- [`Failure`] where `dir` cannot be listed. A file that cannot be removed
---- is passed over. `older_than_ns` is how long ago a file last changed, at least, to be an
---- orphan.
+--- Removes orphan files left in `dir` by [`Input.multipart`] (`opts.dir`) when a run ended before its handler
+--- returned.
+---
+--- A file is removed only if it is a regular file (not a link), was last changed more than `older_than_ns` ago, and
+--- matches an upload name: 32 lowercase hex digits, or that name followed by `.writing.<pid>.<n>`. Everything else in
+--- `dir` stays.
+---
+--- A file being written changes on each write, so it stays. A finished file held by a handler stays only for
+--- `older_than_ns` after its last write. Choose `older_than_ns` longer than any handler keeps an upload, or call this
+--- once at startup before serving. Run it on a timer or for the app's lifespan.
+---
+--- Returns the number of files removed, or nil and a [`Failure`] if `dir` cannot be listed. Files that cannot be
+--- removed are skipped.
 function Input.sweep_uploads(dir: string, older_than_ns: integer): (integer) | (nil, Failure)
   if math.type(older_than_ns) ~= "integer" or older_than_ns < 0 then
     error("web: Input.sweep_uploads takes a whole number of nanoseconds, 0 or more", 2)
@@ -1139,13 +1109,10 @@ function Input.sweep_uploads(dir: string, older_than_ns: integer): (integer) | (
   return removed
 end
 
---- The text parts of the multipart body of `req`, read by
---- [`Input.multipart`], bound to `typed` by [`Input.bind_strings`] as a
---- form's fields are, with the same errors; the files are in
---- `Input.multipart(req).value.files`. The statuses are
---- [`Input.multipart`]'s, and 422 for a value that fails the spec.
---- `opts` are the limits, `repeated`, `secret`. Returns the record, or
---- why not.
+--- Reads the multipart body of `req` with [`Input.multipart`] and binds its text parts to `typed` with
+--- [`Input.bind_strings`], as a form's fields, with the same errors. Uploaded files are in
+--- `Input.multipart(req).value.files`. Returns the record, [`Input.multipart`]'s error status, or status 422 if a
+--- value fails the spec. `opts` accepts the limits, `repeated` and `secret`.
 function Input.multipart_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.multipart(req, opts)
   local read_invalid = read.invalid
@@ -1167,9 +1134,8 @@ function Input.json_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, o
   return out
 end
 
---- The path parameters of `req` (`req.params`, text) bound to `typed` by
---- [`Input.bind_strings`], with `source` "path". Returns the record, or
---- status 422.
+--- Binds the path parameters of `req` (`req.params`, text) to `typed` with [`Input.bind_strings`] and `source`
+--- "path". Returns the record, or status 422.
 function Input.path_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local sorted: mut {Url.Pair} = {}
   for name, value in pairs(req.params) do
@@ -1185,18 +1151,17 @@ function Input.path_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, o
   return out
 end
 
---- An [`Input.Invalid`] of status 422 with the one error `message` on
---- `field`, over the form already read by [`Input.form`] (or without
---- values where none was), for a fault no spec can catch, such as an
---- email already taken, so that the handler re-renders by the same path.
+--- Returns an [`Input.Invalid`] with status 422 and the single error `message` on `field`. It includes the form
+--- values already read by [`Input.form`], or none if no form was read. Use it for a fault no spec can catch, such as
+--- an email already taken, so the handler re-renders by the same path.
 function Input.fail(req: Types.Request, field: string, message: string, opts?: Types.InputOptions): Types.Invalid
   local q = req:get(Input.FORM)
   local errors: {Types.FieldError} = { { source = "form", field = field, code = "invalid", message = message } }
   return invalid(422, errors, if q ~= nil then without(q, opts and opts.secret) else nil end)
 end
 
---- The messages of `bad` by field, several joined with "; ", for a
---- form to show beside each input. A field with none is absent.
+--- Returns the error messages of `bad` keyed by field, for a form to show beside each input. Multiple messages for a
+--- field are joined with "; ", and a field with no error is absent.
 function Input.errors_by_field(bad: Types.Invalid): {string:string}
   local joined: mut {string:string} = {}
   for _, e in ipairs(bad.errors) do
@@ -1206,8 +1171,8 @@ function Input.errors_by_field(bad: Types.Invalid): {string:string}
   return joined
 end
 
---- The last value submitted for `name` in `bad`, "" when none was or
---- the name is secret. Returns the value, to put back in the input.
+--- Returns the last value submitted for `name` in `bad`, to put back in the input. Returns "" if no value was
+--- submitted or `name` is secret.
 function Input.value(bad: Types.Invalid, name: string): string
   local submitted = bad.submitted
   if submitted == nil then return "" end

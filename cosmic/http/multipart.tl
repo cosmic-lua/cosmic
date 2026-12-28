@@ -1,9 +1,6 @@
---- A streaming `multipart/form-data` parser (RFC 7578, with RFC 2046's
---- boundary rules), for a body that comes from a client that is not to be
---- trusted. It knows nothing of a web framework: it reads a
---- [`cosmic.stream`] Reader and yields the parts one at a time, each with
---- its own Reader, holding no more than a buffer of 16 KiB however large a
---- part is.
+--- A streaming `multipart/form-data` parser (RFC 7578, with RFC 2046 boundary rules) for a body from an untrusted
+--- client. It does not depend on a web framework. It reads a [`cosmic.stream`] Reader and yields parts one at a time,
+--- each with its own Reader. It holds at most a 16 KiB buffer regardless of part size.
 ---
 ---     local reader = assert(Multipart.reader(req.body, { boundary = boundary }))
 ---     while true do
@@ -14,38 +11,33 @@
 ---       print(part.name, part.filename, #data)
 ---     end
 ---
---- What it refuses, with a [`Failure`] whose message begins `multipart: `:
+--- The parser fails with a [`Failure`] whose message begins `multipart: ` on:
 ---
---- - a boundary that is empty, longer than 70 bytes or outside the RFC's
----   set (a long one makes the delimiter scan costly);
---- - a body that ends before the closing delimiter, a delimiter line with
----   anything but `--` or a line end after it, and a part header block
----   longer than `max_header_bytes`, of more than `max_header_lines` lines,
----   with a bare CR or LF, a folded line, a control byte, or a header named
----   twice;
---- - a part with no `Content-Disposition: form-data` carrying a `name`, a
----   `name` or `filename` given twice, a name or filename that holds a
----   control byte or is not UTF-8, a filename over 255 bytes once reduced
----   to its last path component or one that reduces to nothing (`dir/`), and a `Content-Transfer-Encoding` other
----   than `binary`, `7bit` or `8bit` (RFC 7578 4.7 retired the rest);
+--- - a boundary that is empty, longer than 70 bytes, or outside the RFC 2046 set (a long boundary makes the delimiter
+---   scan costly);
+--- - a body that ends before the closing delimiter, or a delimiter line followed by anything other than `--` or a
+---   line end;
+--- - a part header block longer than `max_header_bytes`, with more than `max_header_lines` lines, a bare CR or LF, a
+---   folded line, a control byte, or a duplicate header;
+--- - a part without `Content-Disposition: form-data` carrying a `name`, or with a duplicate `name` or `filename`;
+--- - a `name` or `filename` that holds a control byte or is not UTF-8;
+--- - a `filename` longer than 255 bytes after reduction to its last path component, or one that reduces to nothing
+---   (`dir/`);
+--- - a `Content-Transfer-Encoding` other than `binary`, `7bit`, or `8bit` (RFC 7578 4.7 retired the rest);
 --- - more than `max_parts` parts.
 ---
---- Text before the first delimiter is discarded (at most `max_header_bytes`
---- of it) and text after the closing delimiter is never read.
+--- The parser discards text before the first delimiter (at most `max_header_bytes`) and never reads text after the
+--- closing delimiter.
 ---
---- The parser is stricter than RFC 2046 where leniency would let two
---- parsers disagree about one body: a delimiter is followed at once by
---- `--` or CRLF (no transport padding of spaces or tabs), and a line end is
---- CRLF everywhere (a bare LF is part of a body, and in a header block
---- an error).
+--- The parser is stricter than RFC 2046 where leniency would let two parsers disagree about a body. A delimiter must
+--- be followed immediately by `--` or CRLF, with no spaces or tabs. Every line end is CRLF: a bare LF is body data,
+--- and is an error in a header block.
 ---
---- A part's `filename` is what the client claimed: it is cut to the text
---- after the last `/` or `\`, so `../../etc/passwd` is `passwd`, and is
---- fit only to show a person, never to name a file. A quoted `name` or
---- `filename` follows the WHATWG form encoding browsers write: the text
---- between the quotes is literal (a backslash is no escape), with `%22`, `%0D`
---- and `%0A` standing for a quote and the line ends. `filename*` (RFC 8187)
---- is read when there is no `filename`.
+--- A part's `filename` is what the client sent, cut to the text after the last `/` or `\` (so `../../etc/passwd`
+--- becomes `passwd`). Show it to a person if needed, but never use it to name a file. A quoted `name` or `filename`
+--- follows the WHATWG form encoding that browsers write. The text between quotes is literal (a backslash is not an
+--- escape), with `%22`, `%0D`, and `%0A` standing for a quote and the line ends. The parser reads `filename*` (RFC 8187)
+--- when there is no `filename`.
 --- @public
 
 local Failure = require("cosmic.failure")
@@ -87,10 +79,9 @@ local record Multipart
 
   --- A parser over a body.
   interface Reader
-    --- The next part, skipping what is unread of the last one; false
-    --- after the closing delimiter, nil and a [`Failure`] when the body is
-    --- malformed or its source fails (the source's own Failure, as it gave
-    --- it). A failure is kept: every later call returns the same one.
+    --- Returns the next part, skipping any unread bytes of the previous part. Returns false after the closing
+    --- delimiter, or nil and a [`Failure`] if the body is malformed or the source fails (forwarding the source's own
+    --- Failure). The parser keeps a failure, so every later call returns the same one.
     next: function(Reader): (Part | false) | (nil, Failure)
     --- Ends the parser; it does not close the source.
     close: function(Reader): (true) | (nil, Failure)
@@ -117,8 +108,8 @@ local function fail(p: Parser, why: Failure): nil, Failure
   return nil, why
 end
 
---- Reads more of the source into the buffer; nil and why when it fails.
---- At the end of the source `eof` is set and nothing is added.
+--- Reads more of the source into the buffer, or returns nil and a failure. At the end of the source, sets `eof` and
+--- adds nothing.
 local function fill(p: Parser): (true) | (nil, Failure)
   if p.eof then return true end
   local chunk, why = p.source:read(CHUNK)
@@ -139,8 +130,7 @@ local function fill(p: Parser): (true) | (nil, Failure)
   return true
 end
 
---- The refusal for a preamble over the cap, the same however the source
---- chunks the body.
+--- Returns the failure for a preamble over the cap, independent of how the source chunks the body.
 local function no_boundary(p: Parser): Failure
   return Failure.new(("multipart: no boundary within the first %s"):format(String.counted(p.max_header_bytes, "byte")))
 end
@@ -148,8 +138,7 @@ end
 --- Moves to the first delimiter, dropping the preamble. The preamble is
 --- the bytes before the delimiter, at most `max_header_bytes`.
 local function seek_first(p: Parser): (true) | (nil, Failure)
-  -- The buffer starts with the two bytes of a line end that are no
-  -- preamble.
+  -- The buffer starts with the two bytes of a line end that are not part of the preamble.
   local dropped = -2
   local keep = #p.delim - 1
   while true do
@@ -190,13 +179,13 @@ local function has_control(text: string): boolean
   return text:find("[%c\127]") ~= nil
 end
 
---- `text` with the escapes a browser writes in a quoted name undone.
+--- Returns `text` with browser quoted-name escapes undone.
 local function unescape(text: string): string
   return (text:gsub("%%22", '"'):gsub("%%0[Dd]", "\r"):gsub("%%0[Aa]", "\n"))
 end
 
---- The bytes of the RFC 8187 value `text`, `charset'language'escaped`,
---- as UTF-8; nil and why for another charset or a bad escape.
+--- Returns the UTF-8 bytes of the RFC 8187 value `text` (`charset'language'escaped`), or nil and a failure for
+--- another charset or a bad escape.
 local function ext_value(text: string): (string) | (nil, Failure)
   local charset, escaped = text:match("^([%w-]+)'[%w-]*'(.*)$")
   if charset == nil or escaped == nil then
@@ -223,8 +212,8 @@ local function ext_value(text: string): (string) | (nil, Failure)
   return nil, Failure.new("multipart: filename* is in a charset other than UTF-8 and ISO-8859-1")
 end
 
---- The parameters of a Content-Disposition value after `form-data`, by
---- lowercase name; nil and why when it is malformed or names one twice.
+--- Returns the parameters of a Content-Disposition value after `form-data`, by lowercase name, or nil and a failure
+--- if it is malformed or repeats a parameter.
 local function disposition_params(value: string): ({string:string}) | (nil, Failure)
   local _, head, kind = value:find("^[ \t]*(" .. Fields.TOKEN .. ")[ \t]*")
   if head == nil or kind == nil or kind:lower() ~= "form-data" then
@@ -237,8 +226,8 @@ local function disposition_params(value: string): ({string:string}) | (nil, Fail
   return params
 end
 
---- `raw`, a client's filename, reduced to its last path component; nil and
---- why when it holds a control byte, is not UTF-8 or is too long.
+--- Returns `raw`, a client's filename, reduced to its last path component, or nil and a failure if it holds a control
+--- byte, is not UTF-8, or is too long.
 local function clean_filename(raw: string): (string) | (nil, Failure)
   if has_control(raw) then return nil, Failure.new("multipart: a filename holds a control byte") end
   -- Cut at the last separator by a scan from the end: `[^/\\]*$` retries at
@@ -256,8 +245,7 @@ local function clean_filename(raw: string): (string) | (nil, Failure)
   return base
 end
 
---- The part the header block `block` (without its last line end) describes
---- apart from its body.
+--- Parses header block `block` (without its last line end) into a part with `body`.
 local function parse_headers(p: Parser, block: string, body: Stream.Reader): (Multipart.Part) | (nil, Failure)
   if block == "" then return nil, Failure.new("multipart: a part has no headers") end
   local headers: mut {string:string} = {}
@@ -329,8 +317,8 @@ local function parse_headers(p: Parser, block: string, body: Stream.Reader): (Mu
     content_type = headers["content-type"] or "text/plain", body = body }
 end
 
---- Reads the header block after a delimiter's line end and the part it
---- describes; `at` is left at the start of the body.
+--- Reads the header block after a delimiter's line end and returns the part it describes, leaving `at` at the start
+--- of the body.
 local function read_part_headers(p: Parser, body: Stream.Reader): (Multipart.Part) | (nil, Failure)
   local from = p.at
   while true do
@@ -355,10 +343,8 @@ local function read_part_headers(p: Parser, body: Stream.Reader): (Multipart.Par
   end
 end
 
---- The next bytes of the body of the current part, at most `max`; "" when
---- the part is over, with the delimiter at `at` of the buffer. The bytes
---- handed out are not cut from the buffer: `at` moves past them, and a
---- whole buffer that is safe goes out as it is, uncopied.
+--- Returns up to `max` bytes of the current part's body, or "" when the part ends (with the delimiter at `at` in the
+--- buffer). Returned bytes stay in the buffer as `at` advances, and a safe full buffer is returned uncopied.
 local function take(p: Parser, max: integer): (string) | (nil, Failure)
   while true do
     if p.safe > 0 then
@@ -442,16 +428,14 @@ local class BodyReader is Stream.Reader
   end
 end
 
---- What the parser is in: "start" (nothing read), "headers" (a delimiter is
---- consumed up to its line end), "body" (inside a part), "delimited" (a
---- part's end delimiter is at `at` of the buffer), "done" (after the
---- closing delimiter or a close) or "failed".
+--- Parser states: "start" (nothing read), "headers" (delimiter consumed up to its line end), "body" (inside a part),
+--- "delimited" (a part's end delimiter is at `at` in the buffer), "done" (after the closing delimiter or close), or
+--- "failed".
 local class Parser is Multipart.Reader
   source: Stream.Reader
   delim: string
   mut buf: string
-  --- Where the bytes of `buf` not yet taken start: what is read of it
-  --- moves this, and [`fill`] cuts what is behind it.
+  --- Start index of unread bytes in `buf`. Reading advances `at`, and [`fill`] drops bytes before it.
   mut at: integer
   --- Whether the source has ended.
   mut eof: boolean
@@ -515,9 +499,8 @@ local function good_boundary(boundary: string): boolean
     boundary:sub(-1) ~= " "
 end
 
---- A parser over `source`. Raises on an option that is not a positive integer.
---- `opts` is the boundary and limits. Returns the parser, or nil; the second
---- value is why not: the boundary is unusable.
+--- Returns a parser over `source` using the boundary and limits in `opts`, or nil and a failure if the boundary is
+--- unusable. Raises if an option is not a positive integer.
 function Multipart.reader(source: Stream.Reader, opts: Multipart.Options): (Multipart.Reader) | (nil, Failure)
   for field, v in pairs({ max_parts = opts.max_parts, max_header_bytes = opts.max_header_bytes,
       max_header_lines = opts.max_header_lines }) do

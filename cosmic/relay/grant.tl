@@ -1,33 +1,25 @@
---- A policy's `connect` target, read once: the one grammar [`cosmic.sandbox`]
---- validates a `connect` entry by, the sandbox's starter plans the relay
---- from, and the relay matches a request against. A target is `host:port`;
---- the host is one of
+--- Parses a policy's `connect` target using one shared grammar. [`cosmic.sandbox`] validates `connect` entries with
+--- this grammar, the sandbox starter plans the relay from it, and the relay matches requests against it.
 ---
---- - a DNS name: labels of letters, digits and inner hyphens, 63 bytes at
----   most and 253 in all, with no final label an `inet_aton` would read as a
----   number. It is lower-cased and loses a trailing dot, so `API.Example.com.`
----   and `api.example.com` are one grant;
+--- A target has the form `host:port`. The host is one of:
+---
+--- - a DNS name: labels of letters, digits and inner hyphens, at most 63 bytes per label and 253 bytes in total, with
+---   no final label that `inet_aton` would read as a number. Names are lower-cased and a trailing dot is removed, so
+---   `API.Example.com.` and `api.example.com` are the same grant;
 --- - an IPv4 address of four decimal octets with no leading zero;
---- - an IPv6 address in brackets (`[::1]`), in any spelling the strict
----   grammar reads, canonical in RFC 5952's form;
---- - `*`, which grants every name (never an address, private or numeric:
----   those need a grant that names them).
+--- - an IPv6 address in brackets (`[::1]`), in any spelling the strict grammar accepts, normalized to RFC 5952 form;
+--- - `*`, which grants every name (never an address, private or numeric. Those need a grant that names them).
 ---
---- A target of the machine's tailnet, `tag:db:5432` or
---- `user:will@example.com:*`, is read by [`Grant.tailnet`] instead: it
---- names nodes, whose addresses the sandbox's start grants.
+--- The port is a decimal number from 1 to 65535 with no leading zero, or `*` for any port. A pattern such as
+--- `*.example.com` is refused because the relay matches whole names, so that grant would open nothing. Every host
+--- accepted here except `*` can be carried as a request host by the relay's CONNECT and SOCKS readers.
 ---
---- and the port is a decimal number from 1 to 65535 with no leading zero,
---- or `*` for any. A pattern such as `*.example.com` is none of these: the
---- relay matches whole names, so a grant of it would open nothing, and it is
---- refused. Every host a target accepts, but `*`, is one the relay's CONNECT
---- and SOCKS readers can carry as a request's.
+--- A tailnet target (`tag:db:5432` or `user:will@example.com:*`) is parsed by [`Grant.tailnet`] instead. It names
+--- tailnet nodes whose addresses the sandbox grants at startup.
 ---
---- The name grammar is this module's alone, and the numeric one is the
---- strict grammar every cosmic module reads an address by: the relay's
---- readers and its address checks read through both, so a host the policy
---- accepts is read the same way wherever it is met. Everything here is a
---- pure function of its argument and never raises.
+--- The name grammar belongs to this module alone, and the numeric grammar is the strict address grammar used across
+--- cosmic. The relay's readers and address checks use both, so any host the policy accepts is parsed the same way
+--- everywhere. Every function in this module is pure and never raises.
 ---
 ---     local target = assert(Grant.parse("API.Example.com.:443"))
 ---     print(target.kind, target.text) -- name  api.example.com:443
@@ -46,7 +38,7 @@ local record Grant
     "ipv6"
   end
 
-  --- One `connect` target, read.
+  --- A parsed `connect` target.
   record Target
     --- What the host is.
     kind: Kind
@@ -71,10 +63,9 @@ local record Grant
     "user"
   end
 
-  --- One `connect` target that names nodes of the machine's tailnet, read:
-  --- `tag:<tag>:<port>` or `user:<login>:<port>`. It opens nothing itself:
-  --- the sandbox's start asks tailscaled which nodes it names and grants
-  --- their addresses ([`cosmic.sandbox.tailnet`]).
+  --- A parsed `connect` target that names nodes of the machine's tailnet: `tag:<tag>:<port>` or
+  --- `user:<login>:<port>`. It opens nothing itself. When the sandbox starts, it asks tailscaled which nodes the
+  --- target names and grants their addresses ([`cosmic.sandbox.tailnet`]).
   record Tailnet
     --- What it names.
     kind: TailnetKind
@@ -93,16 +84,15 @@ end
 local MAX_NAME <const> = 253
 local MAX_LABEL <const> = 63
 
---- Whether `label`, the last of a name's, is one a resolver may read as a
---- number: all digits, or `0x` and hex digits (`inet_aton`'s forms).
+--- Returns true if `label` (a name's final label) can be read as a number by a resolver: all digits, or `0x` followed
+--- by hex digits (the `inet_aton` forms).
 local function numeric(label: string): boolean
   return label:find("^%d+$") ~= nil or label:find("^0x%x*$") ~= nil
 end
 
---- `text` as a DNS name in canonical form (lower-case, a trailing dot
---- removed), or nil and a [`Failure`] that says why. A name is labels
---- of letters, digits and inner hyphens, 63 bytes at most each and 253
---- in all, whose last is no number.
+--- Returns `text` as a canonical DNS name (lower-case, trailing dot removed), or nil and a [`Failure`] explaining why
+--- it is invalid. A valid name consists of labels of letters, digits and inner hyphens, at most 63 bytes each and 253
+--- bytes in total, whose final label is not a number.
 function Grant.name(text: string): (string) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a host name is text") end
   if text:sub(-1) == "." then
@@ -134,8 +124,8 @@ function Grant.name(text: string): (string) | (nil, Failure)
   return text
 end
 
---- A decimal port from 1 to 65535 with no leading zero, or nil and a
---- [`Failure`] that says why.
+--- Parses a decimal port from 1 to 65535 with no leading zero, or returns nil and a [`Failure`] explaining why it is
+--- invalid.
 function Grant.port(text: string): (integer) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a port is text") end
   local why = "port is not a decimal number from 1 to 65535 without leading zeros"
@@ -155,10 +145,9 @@ local function text_of(kind: Grant.Kind, host: string, port: integer): string
   return host .. ":" .. (if port == 0 then "*" else tostring(port) end)
 end
 
---- A `connect` target `text` read, or nil and a [`Failure`] that says
---- why: the host a name, an IPv4 address, an IPv6 address in brackets or
---- "*", then ":" and a port or "*" (see the module's header). The Failure names the first thing wrong,
---- without the target. `text` is the target, `host:port`.
+--- Parses a `connect` target `text` (`host:port`), or returns nil and a [`Failure`] naming the first error without
+--- repeating the target. The host is a DNS name, an IPv4 address, an IPv6 address in brackets or "*", followed by ":"
+--- and a port or "*" (see the module's header).
 function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a target is text") end
   local host, at = text:match("^(.+):([^:]+)$")
@@ -204,12 +193,10 @@ end
 --- The most bytes of a tag's name or a login name.
 local MAX_TAILNET_NAME <const> = 256
 
---- A tailnet `connect` target `text` read, or nil and a [`Failure`] that
---- says why: `tag:` then a letter and letters, digits and hyphens, as an
---- ACL tag is written, or `user:` then a login name (`will@example.com`,
---- `alice@github`), then ":" and a port or "*". False for a text that is
---- neither kind (`tag:443` is a host named `tag`), so the caller reads it
---- as a [`Grant.parse`] target instead.
+--- Parses a tailnet `connect` target `text`, or returns nil and a [`Failure`] explaining why it is invalid. A tailnet
+--- target is either `tag:` followed by a letter and letters, digits and hyphens (as an ACL tag is written), or
+--- `user:` followed by a login name (`will@example.com`, `alice@github`), then ":" and a port or "*". Returns `false`
+--- if `text` is neither kind (`tag:443` is a host named `tag`), so the caller parses it with [`Grant.parse`] instead.
 function Grant.tailnet(text: string): (Grant.Tailnet | false) | (nil, Failure)
   if type(text) ~= "string" then return false end
   -- A host named `tag` or `user` (`tag:443`) is a name, for Grant.parse:

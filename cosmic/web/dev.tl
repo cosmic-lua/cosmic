@@ -1,12 +1,8 @@
---- The development loop of a web app: a supervisor that restarts the
---- program when its files change, and, in the app, a page reload when the
---- program comes back and a stylesheet swap when only a `.css` file under
---- `static/` changed.
+--- The development loop of a web app. A supervisor restarts the program when its files change. In the app, a page
+--- reloads when the program comes back, and stylesheets swap when only a `.css` file under `static/` changes.
 ---
---- The app's side is [`Dev.app`], a [`Web.app`] that turns development mode
---- on when the environment variable `COSMIC_WEB_DEV` is `1` (the
---- supervisor sets it) and is the plain app otherwise, so one program
---- is both:
+--- The app's side is [`Dev.app`], a [`Web.app`] that enables development mode when the environment variable
+--- `COSMIC_WEB_DEV` is `1` (set by the supervisor). Otherwise it is the plain app, so one program serves both:
 ---
 ---     local Dev = require("cosmic.web.dev")
 ---     local app = Dev.app{ routes = {
@@ -14,31 +10,24 @@
 ---       Web.get("/", home),
 ---     } }
 ---
---- In development mode the app shows a fault's stack ([`Web.AppSpec`]'s
---- `debug`), serves `static/` from disk with `Cache-Control: no-store`
---- ([`Dev.static`]), adds one `<script src="/_web/dev.js" defer>` to every
---- `text/html` page with a `</body>`, and handles two paths for that
---- script under `/_web/dev`. The script reloads the page when the process it
---- reached is not the one it first met, and swaps the stylesheets when the
---- event stream says only `.css` moved. Since such an app shows source
---- paths and values to whoever asks, [`Web.serve`] refuses it a listener
---- beyond the loopback, a socket file (how a proxy reaches an app) or a
---- `trusted_proxy`, and unless the app names `trusted_hosts` it responds
---- only to the names of this machine (`"loopback"` of
---- [`Types.AppSpec.trusted_hosts`], any port), so a page of another site
---- cannot reach it by a name that resolves to the loopback (DNS
---- rebinding); the script and the stream honour the same check.
+--- In development mode, the app shows a fault's stack ([`Web.AppSpec`]'s `debug`) and serves `static/` from disk with
+--- `Cache-Control: no-store` ([`Dev.static`]). It adds one `<script src="/_web/dev.js" defer>` to every `text/html`
+--- page with a `</body>`, and handles two paths for that script under `/_web/dev`. The script reloads the page when
+--- the process it reaches is not the one it first met, and swaps stylesheets when the event stream reports only
+--- `.css` changes.
 ---
---- The supervisor is [`Dev.supervise`], run as a program of its own,
---- `cosmic dev.tl` with a `dev.tl` of
---- `return function() assert(Dev.supervise{}) end`: it starts
---- `cosmic app.tl`, compares the files' sizes and times every 300 ms, and
---- replaces the process on a change, SIGTERM first, so the app's graceful
---- stop runs. Templates compile into modules when the tree is built, so a
---- restart is what a template edit needs; files under `static/`, and under
---- a program's own `cmd/<name>/static/`, are served from disk and so never
---- restart anything. Files the supervisor does not
---- follow into (`node_modules`, build output) are named in `ignore`.
+--- Because a development app exposes source paths and values to whoever asks, [`Web.serve`] refuses a listener beyond
+--- the loopback, a socket file (how a proxy reaches an app), or a `trusted_proxy`. Unless the app sets
+--- `trusted_hosts`, it responds only to names of this machine (`"loopback"` of [`Types.AppSpec.trusted_hosts`], any
+--- port). That blocks another site from reaching it through a name that resolves to the loopback (DNS rebinding). The
+--- script and the stream enforce the same check.
+---
+--- The supervisor is [`Dev.supervise`], run as its own program (`cosmic dev.tl`, where `dev.tl` is
+--- `return function() assert(Dev.supervise{}) end`). It starts `cosmic app.tl`, compares file sizes and times every
+--- 300 ms, and replaces the process on a change, sending SIGTERM first so the app's graceful stop runs. Templates
+--- compile into modules when the tree is built, so a template edit needs a restart. Files under `static/` and under a
+--- program's own `cmd/<name>/static/` are served from disk and never trigger a restart. Entries the supervisor does
+--- not follow into (`node_modules`, build output) are listed in `ignore`.
 --- @public
 
 local Assets = require("cosmic.web.assets")
@@ -68,16 +57,14 @@ local record Dev
     --- Whether development mode is on; nil reads `COSMIC_WEB_DEV` (on for
     --- `1`, and for nothing else).
     enabled?: boolean
-    --- The directory the page's stylesheets come from and whose changes
-    --- the browser follows ("static" by default, with the program's own
-    --- `cmd/<name>/static/` beside it: [`Assets.own_static`]).
+    --- The directory the page's stylesheets come from and whose changes the browser follows. Defaults to "static",
+    --- with the program's own `cmd/<name>/static/` beside it ([`Assets.own_static`]).
     static?: string
     --- How often the open event streams look at `static` (250 ms by
     --- default).
     interval_ns?: integer
-    --- What tells a page its process is not the one it met: nil reads
-    --- `COSMIC_WEB_BOOT`, which the supervisor counts up, else a token
-    --- made when the app is.
+    --- Token that tells a page its process changed. When nil, reads `COSMIC_WEB_BOOT` (which the supervisor counts
+    --- up), or creates a token when the app is created.
     boot?: string
   end
 
@@ -86,34 +73,28 @@ local record Dev
     --- The program to run, as an argument list: this program on `app.tl`
     --- (`cosmic app.tl`) by default.
     command?: {string}
-    --- Starts the program given its whole environment, in place of
-    --- [`Child.start`] on `command` with that environment; for a program that
-    --- needs more than an argument list. Nil and a Failure where it cannot start.
+    --- Starts the program with its full environment, instead of [`Child.start`] on `command`, for a program that
+    --- needs more than an argument list. Returns nil and a Failure if it cannot start.
     start?: function(env: {string:string}): (Child.Handle) | (nil, Failure)
     --- Directories whose files are watched (the working directory by
     --- default). A change to one's size or time, or an added or removed
     --- file, restarts the program.
     watch?: {string}
-    --- Files left out, by glob (`*` and `?`): one without a "/" is matched
-    --- against a file's or directory's name, one with it against its path
-    --- from the watched directory, and one that begins with "/" against
-    --- that path from its start. By default the hidden files, databases
-    --- and their journals, editors' backups, `node_modules`, the root's
-    --- `static` directory (see `static`) and, where `static` is left out,
-    --- each program's own `cmd/<name>/static`. Giving `ignore` replaces that
-    --- list.
+    --- Glob patterns (`*` and `?`) for files to ignore. A pattern without "/" matches a file or directory name. A
+    --- pattern with "/" matches the path from the watched directory. A pattern starting with "/" anchors to that
+    --- path's start. By default, ignores hidden files, databases and their journals, editor backups, `node_modules`,
+    --- the root's `static` directory (see `static`), and, when `static` is omitted, each program's own
+    --- `cmd/<name>/static`. Giving `ignore` replaces that list.
     ignore?: {string}
-    --- The directory (from the watched root) whose changes the browser
-    --- follows without a restart and the default `ignore` leaves out:
-    --- "static" by default; the `static` of [`Dev.app`]'s options.
+    --- The directory (from the watched root) whose changes the browser follows without a restart and that the default
+    --- `ignore` leaves out. Defaults to "static", matching `static` in [`Dev.app`]'s options.
     static?: string
     --- How often the files are looked at (300 ms by default). A change
     --- restarts the program once a look finds nothing further moved.
     interval_ns?: integer
-    --- How long a program has to stop after SIGTERM before SIGKILL (3
-    --- seconds by default). It holds when the supervisor itself is
-    --- signalled too; a second SIGHUP, SIGINT or SIGTERM during it cuts it
-    --- short with SIGKILL, as a second Ctrl-C.
+    --- How long a program has to stop after SIGTERM before SIGKILL (3 seconds by default). This grace period also
+    --- applies when the supervisor itself is signalled. A second SIGHUP, SIGINT or SIGTERM during the grace period
+    --- sends SIGKILL right away, like a second Ctrl-C.
     grace_ns?: integer
     --- Where the supervisor's lines go (standard error by default).
     log?: function(text: string)
@@ -129,9 +110,8 @@ end
 local DEFAULT_INTERVAL_NS <const> = Clock.ms(250)
 local SUPERVISE_INTERVAL_NS <const> = Clock.ms(300)
 local DEFAULT_GRACE_NS <const> = Clock.seconds(3)
--- How long a program that outlasted its grace has to be gone once SIGKILL
--- is sent, for a host slow to tear a process down (macOS under load),
--- before it is closed, which waits as long again.
+-- How long to wait after SIGKILL for a program that outlasted its grace to exit, for hosts slow to tear processes
+-- down (macOS under load). Closing the handle waits as long again.
 local KILLED_NS <const> = Clock.seconds(10)
 -- How often a grace looks for a second signal, which cuts it short.
 local GRACE_SLICE_NS <const> = Clock.ms(50)
@@ -144,11 +124,9 @@ local DEFAULT_IGNORE <const>: {string} = {
 
 local LOCAL_HOSTS <const>: {string} = { "loopback" }
 
---- The browser's half: a reload when the process changed, a swap of the
---- stylesheets when the stream says css. The script itself is not inline
---- (it is served from `/_web/dev.js`); the tag that loads it carries the
---- request's CSP nonce ([`Headers.NONCE`]) when the app draws one, as a CSP
---- that requires a nonce refuses an element without it.
+--- The browser's half: reloads when the process changes, and swaps stylesheets when the stream sends css. The script
+--- is served from `/_web/dev.js`, not inline. Its script tag carries the request's CSP nonce ([`Headers.NONCE`]) when
+--- the app draws one, because a nonce-requiring CSP refuses elements without it.
 -- The guard keeps a second copy of the script (htmx runs the scripts of a
 -- swapped page) from opening another stream.
 local SCRIPT <const> = [==[
@@ -280,11 +258,9 @@ end
 -- TODO: watch with inotify (Linux) and kqueue (macOS) once cosmic.fs has a
 -- watch binding, and sleep until an event instead of looking at every file's
 -- size and time each interval.
---- What each file under `roots` looks like now, by its path: size and
---- modification time to the nanosecond, following links. Nil and a Failure where
---- a root cannot be listed; a root that is not there is empty when
---- `absent_ok`. A file that vanishes between the listing and its stat is
---- left out, as it is a change.
+--- Returns each file under `roots` mapped by path to its size and nanosecond modification time, following links.
+--- Returns nil and a Failure if a root cannot be listed. A missing root is treated as empty when `absent_ok` is true.
+--- A file that vanishes between listing and stat is left out, as it is a change.
 local function scan(roots: {string}, ignored: function(string, string): boolean,
                     absent_ok?: boolean): ({string:string}) | (nil, Failure)
   local found: mut {string:string} = {}
@@ -309,8 +285,7 @@ local function scan(roots: {string}, ignored: function(string, string): boolean,
   return found
 end
 
---- The paths that are in one of `before` and `after` and not the other or
---- differ between them, sorted.
+--- Returns the sorted paths that were added, removed, or changed between `before` and `after`.
 local function changed(before: {string:string}, after: {string:string}): {string}
   local paths: mut {string} = {}
   for path, state in pairs(after) do
@@ -325,8 +300,8 @@ end
 
 -- The event stream of a page.
 
---- An event source that looks at a directory while a stream waits and says
---- what moved: "css" when every change is to a stylesheet, "reload" else.
+--- An event source that watches a directory while a stream waits and reports changes: "css" when every change is to a
+--- stylesheet, otherwise "reload".
 local record Watch is Sse.EventSource
   roots: {string}
   ignored: function(string, string): boolean
@@ -357,10 +332,9 @@ local function event_for(paths: {string}): Sse.Event
   return Sse.text(if css then "css" else "reload" end, table.concat(shown, "\n"))
 end
 
---- Looks at the directory once, queueing an event for what moved.
---- A directory that is not there is empty, so its creation and removal are
---- changes; one that cannot be read keeps what was last seen (and is said
---- once), and a first look that failed only sets the baseline.
+--- Looks at the directory once and queues an event for what changed. A missing directory counts as empty, so creating
+--- or removing it is a change. An unreadable directory keeps what was last seen and logs the error once. If the first
+--- scan failed, the next successful scan only sets the baseline.
 local function look(self: Watch)
   local now, why = scan(self.roots, self.ignored, true)
   if now == nil then
@@ -428,9 +402,8 @@ end
 
 -- The app's half.
 
---- `res` with the script's tag (what `tag` makes of `nonce`) before its
---- last `</body>`, as a copy; `res` itself where it is no page of markup
---- in a string, or has no end of body.
+--- Returns a copy of `res` with the script tag (what `tag` makes of `nonce`) inserted before its last `</body>`.
+--- Returns `res` unchanged if it is not an HTML string response or has no `</body>`.
 local function injected(res: Types.Response, nonce: string?): Types.Response
   local body = res.body
   if not body is string then return res end
@@ -461,10 +434,9 @@ local function host_ok(req: Types.Request): boolean
   return Request.trusts_host(req.app.spec.trusted_hosts or {}, req.host)
 end
 
---- The middleware of development mode: the script, its event stream, and
---- the tag in the pages. It handles the two paths only for a host the app
---- trusts, and passes the rest on; a page already swapped in by htmx
---- (`HX-Request`) gets no second tag.
+--- The development mode middleware: serves the script and its event stream, and injects the tag into pages. It
+--- handles the two paths only for hosts the app trusts and passes other requests through. A page already swapped in
+--- by htmx (`HX-Request`) gets no second tag.
 local function reload(boot: string, static: {string}, interval_ns: integer): Types.Middleware
   return function(inner: Types.Handler): Types.Handler
     return function(req: Types.Request): Types.Response
@@ -501,10 +473,9 @@ local function checked_options(opts: Dev.Options?, level: integer)
   counted(opts.interval_ns, "dev: interval_ns", 1)
 end
 
---- A [`Web.app`] that is in development mode when the environment says
---- so, else the plain app: see the module. Raises as [`Web.app`] does,
---- and for an `opts` value out of range. `opts` is whether development mode is on,
---- and where `static` is.
+--- Returns a [`Web.app`] in development mode when the environment says so, or the plain app otherwise; see the
+--- module. Raises as [`Web.app`] does, and when an `opts` value is out of range. `opts` controls whether development
+--- mode is on and where `static` is.
 function Dev.app(spec: Types.AppSpec, opts?: Dev.Options): Types.App
   checked_options(opts, 3)
   if not is_enabled(opts) then return App.new(spec) end
@@ -531,11 +502,10 @@ function Dev.app(spec: Types.AppSpec, opts?: Dev.Options): Types.App
   })
 end
 
---- A route serving `static/` under `prefix` ("/static" by default),
---- named "static" ([`StaticFiles.mount`]): from disk and never cached in
---- development mode, the program's own files otherwise. From disk, a
---- program's own `cmd/<name>/static/` is laid over `static/` where
---- `opts.static` is left out, as [`Assets.default`] lays it.
+--- Returns a route named "static" ([`StaticFiles.mount`]) that serves `static/` under `prefix` ("/static" by
+--- default). In development mode it serves from disk with no caching; otherwise it serves the program's own files.
+--- From disk, when `opts.static` is omitted, the program's own `cmd/<name>/static/` overlays `static/`, as in
+--- [`Assets.default`].
 function Dev.static(prefix?: string, opts?: Dev.Options): Types.Route
   checked_options(opts, 3)
   local mount = prefix or "/static"
@@ -566,15 +536,11 @@ local record Program
   mut boot: integer
 end
 
---- Runs the program and restarts it on a change until a SIGHUP, SIGINT or
---- SIGTERM arrives or `stop` says so: a closed terminal ends the program
---- with the supervisor. The program inherits the supervisor's
---- standard streams and gets `COSMIC_WEB_DEV=1` and `COSMIC_WEB_BOOT=<n>`
---- (1 for the first start) beside the supervisor's environment. A
---- program that exits (a compile error exits at once) is left be until
---- the next change, not started again in a loop. Returns true when
---- stopped, or nil and why where the watched directories cannot be read
---- or the signals cannot be held.
+--- Runs the program and restarts it on a change until SIGHUP, SIGINT or SIGTERM arrives or `stop` returns true. A
+--- closed terminal ends both the program and the supervisor. The program inherits the supervisor's standard streams
+--- and environment, plus `COSMIC_WEB_DEV=1` and `COSMIC_WEB_BOOT=<n>` (starting at 1). A program that exits (for
+--- example, on a compile error) is not restarted until the next change. Returns true when stopped, or nil and a
+--- Failure if the watched directories cannot be read or the signals cannot be held.
 function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
   local given: Dev.SuperviseOptions = opts or {}
   counted(given.interval_ns, "dev.supervise: interval_ns", 1)
@@ -645,11 +611,9 @@ function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
     local h = handle
     program.handle = nil
     local _, _ = h:stop()
-    -- Not `h:wait(grace_ns)`: it stops at the guard's pending signal, the
-    -- one that is ending this supervisor, and skips the grace. `wait_any`
-    -- is not ended by the guard and returns the program reaped. It waits
-    -- in slices, so that a second signal -- counting the one that is
-    -- ending this supervisor, whenever it came -- cuts the grace short.
+    -- Do not use `h:wait(grace_ns)`: it stops on the guard's pending signal (the one ending this supervisor) and
+    -- skips the grace period. `wait_any` is not ended by the guard and returns the reaped program. Waiting in slices
+    -- lets a second signal (counting the one ending this supervisor, whenever it came) cut the grace period short.
     local deadline = Clock.monotonic_ns() + grace_ns
     local gone = false
     while true do

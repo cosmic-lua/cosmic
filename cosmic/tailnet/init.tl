@@ -1,9 +1,7 @@
---- A node of a tailnet in this process, as Go's `tsnet` runs one: no
---- tailscaled, no root, no TUN device. It registers with a control
---- server (Tailscale's, or headscale), follows the network map control
---- streams, and carries the tailnet's packets over WireGuard to a
---- userspace TCP/IP stack ([`cosmic.netstack`]), so the program listens,
---- dials and knows who each peer is.
+--- A node of a tailnet in this process, like Go's `tsnet`: no tailscaled, no root, no TUN device. It registers with a
+--- control server (Tailscale's or headscale) and follows the network map control streams. It carries the tailnet's
+--- packets over WireGuard to a userspace TCP/IP stack ([`cosmic.netstack`]), so the program can listen, dial and
+--- identify each peer.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "worker", state = "/var/lib/worker/tailnet" })
@@ -13,22 +11,18 @@
 ---       node:close()
 ---     end)
 ---
---- [`Tailnet.start`] is [`Tailnet.new`] and [`Node.up`]: `up` connects
---- to control ([`cosmic.tailnet.control`]), registers (with `auth_key`,
---- or by a URL a person visits, given to [`on_login_url`]), and runs the
---- node's tasks in the caller's run of [`Poll.run`] until
+--- [`Tailnet.start`] combines [`Tailnet.new`] and [`Node.up`]. `up` connects to control ([`cosmic.tailnet.control`]),
+--- registers (with `auth_key`, or with a login URL passed to [`on_login_url`]), and runs the node's tasks in the
+--- caller's [`Poll.run`] until
 --- [`Node.close`]: the map poll, the WireGuard device's timers
---- ([`cosmic.wireguard.device`]), the stack's, and the socket that
---- moves WireGuard's datagrams (magicsock: direct UDP and DERP). It
---- returns once the first network map has given the node its addresses
---- and, waiting at most 5 seconds more, the node is on its home DERP
---- region and control has taken that region (or the node's map names
---- it), so a peer dialing at once gets through.
+--- ([`cosmic.wireguard.device`]), the stack's timers, and the socket that moves WireGuard's datagrams (magicsock:
+--- direct UDP and DERP). It returns once the first network map gives the node its addresses. It then waits up to 5
+--- seconds more until the node is on its home DERP region and control has accepted that region (or the node's map
+--- names it), so a peer dialing at once gets through.
 ---
---- A server listens before the node is up: [`Node.listen`] returns an
---- acceptor at once, which takes connections once the node is up, so a
---- [`cosmic.web`] app, whose [`Web.serve`] runs a [`Poll.run`] of its
---- own, brings the node up in its lifespan:
+--- A server can listen before the node is up. [`Node.listen`] returns an acceptor at once, which accepts connections
+--- once the node is up. A [`cosmic.web`] app, whose [`Web.serve`] runs its own [`Poll.run`], can therefore bring the
+--- node up in its lifespan:
 ---
 ---     local node = Tailnet.new{ hostname = "wiki", state = "/var/lib/wiki/tailnet" }
 ---     local app = Web.app{
@@ -41,26 +35,21 @@
 ---     }
 ---     assert(Web.serve(app, { server = { listening = { assert(node:listen(80)) } } }))
 ---
---- [`Web.tailnet`] with `node` names who each request comes from by the
---- node's own map ([`Node.whois`]): the connection's address on the
---- tailnet, which WireGuard vouches for, never a header.
+--- [`Web.tailnet`] with `node` identifies each request's sender from the node's own map ([`Node.whois`]). It uses the
+--- connection's tailnet address, which WireGuard verifies, never a header.
 ---
---- What the node keeps between runs is in `state` ([`cosmic.tailnet.store`]):
---- the machine key, made once, and the node key, so a node that starts
---- again is the same node and needs no auth key. A new node key is kept
---- twice: before control hears of it, for a node that stops there, and
---- once control has registered it. The disco key is drawn afresh each run, as Go draws it.
---- An ephemeral node registers anew each time it starts.
+--- The node stores its persistent state in `state` ([`cosmic.tailnet.store`]): the machine key (created once) and the
+--- node key, so a restarted node stays the same node and needs no auth key. A new node key is saved twice: before
+--- control hears of it (in case the node stops there), and once control registers it. The disco key is generated
+--- fresh on each run, as in Go. An ephemeral node registers anew each time it starts.
 ---
---- Each map sets the WireGuard peers (a peer's AllowedIPs are its own
---- addresses and the services' it hosts), the socket's peers and DERP map, and the packet filter
---- ([`cosmic.tailnet.node_filter`]) incoming packets are held to.
+--- Each map updates the WireGuard peers (each peer's AllowedIPs hold its own addresses and the addresses of services
+--- it hosts), the socket's peers and DERP map, and the packet filter ([`cosmic.tailnet.node_filter`]) applied to
+--- incoming packets.
 ---
---- A tagged node hosts a Tailscale Service, as Go's tsnet `ListenService`
---- does: [`Node.listen_service`] advertises the service and a port to
---- control, which once the service is approved for the node (by an admin
---- or an auto-approver) gives it the service's addresses, and the
---- listener takes connections there:
+--- A tagged node can host a Tailscale Service, like Go's tsnet `ListenService`. [`Node.listen_service`] advertises
+--- the service and a port to control. Once an admin or auto-approver approves the service for the node, control
+--- assigns the service's addresses and the listener accepts connections there:
 ---
 ---     local node = Tailnet.new{ hostname = "wiki-1", state = "/var/lib/wiki/tailnet",
 ---       hostinfo = { RequestTags = { "tag:wiki" } } }
@@ -73,25 +62,20 @@
 ---     }
 ---     assert(Web.serve(app, { server = { listening = { assert(node:listen_service("svc:wiki", 80)) } } }))
 ---
---- [`Node.listen_funnel`] takes connections of the public internet,
---- through Tailscale Funnel.
+--- [`Node.listen_funnel`] accepts connections from the public internet through Tailscale Funnel.
 ---
---- A node reaches the internet through an exit node of the tailnet once
---- the program names one, as `exit_node` ([`Options.exit_node`]) or by
---- [`Node.use_exit_node`], and never of itself:
+--- A node reaches the internet only through an exit node of the tailnet, never on its own. Name the exit node in
+--- `exit_node` ([`Options.exit_node`]) or call [`Node.use_exit_node`]:
 ---
 ---     local node = assert(Tailnet.start{ hostname = "worker", state = dir, exit_node = "home" })
 ---     local conn <close> = assert(node:dial("example.com", 443))
 ---
---- [`Node.dial`] then takes a name or an address of the internet too. The
---- exit node looks the name up, sees every host reached and carries what
---- is sent: TLS keeps the contents from it. With no exit node such a dial
---- fails, and it never goes out by the machine's own network.
+--- [`Node.dial`] then also accepts an internet name or address. The exit node resolves the name, sees every host the
+--- node reaches, and carries what is sent. TLS keeps the contents from the exit node. Without an exit node, that dial
+--- fails and never uses the machine's own network.
 ---
---- One node hosts several: a listener for each goes in `listening`, one
---- [`Node.certs`] with `domains` certifies each name, and
---- [`Web.tailnet`] with the node gives a caller the capabilities granted
---- at the service it reached.
+--- One node hosts several: a listener for each goes in `listening`. One [`Node.certs`] with `domains` certifies each
+--- name. [`Web.tailnet`] with the node gives a caller the capabilities granted at the service it reached.
 --- @public
 
 -- TODO: a self address that changes under a running node (control
@@ -155,8 +139,7 @@ local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.wireguard.device")
 local Tickers = require("internal.cosmic.ticker")
 
---- The last labels of names that no public DNS server is to be asked:
---- this machine's, its link's (RFC 6761, RFC 6762), Tor's (RFC 7686).
+--- Last labels of names never sent to public DNS: this machine and its link (RFC 6761, RFC 6762), and Tor (RFC 7686).
 local NOT_PUBLIC <const>: {string: boolean} = { localhost = true, ["local"] = true, onion = true }
 
 --- The control server of a node that names none: Tailscale's.
@@ -180,11 +163,9 @@ local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- takes about 30 s. Go gives the whole issuance 10
 --- minutes (issuanceTimeout in tailscale's feature/acme).
 local SET_DNS_NS <const> = Clock.minutes(5)
---- How long one load of certificates waits, in all, for a node that is
---- reconnecting to control to have a connection: past a login that
---- fails, the longest wait after it (RETRY_MOST_NS) and the login that
---- follows, each of LOGIN_WAIT_NS. The wait a rate-limited answer asks
---- for may be longer, and is then left to the load's own next try.
+--- Total time a certificate load waits for a reconnecting node to reach control. This covers a failed login
+--- (LOGIN_WAIT_NS), the maximum backoff (RETRY_MOST_NS), and the next login (LOGIN_WAIT_NS). A rate-limited response
+--- can ask for a longer wait, which is left to the load's next attempt.
 local RECONNECT_WAIT_NS <const> = Clock.minutes(3)
 --- How long a set-dns whose connection failed waits for the map poll,
 --- on the same connection, to end too.
@@ -194,9 +175,8 @@ local DROPPED_WAIT_NS <const> = Clock.seconds(5)
 local SERVICE_HOST <const> = "service-host"
 --- ChromeOS's VM range, one of Tailscale's that Go's IsTailscaleIP leaves out.
 local CHROMEOS_VM <const> = assert(Ip.prefix("100.115.92.0/23"))
---- How long [`Node.up`] waits, past the first map, for the node to be
---- reachable through its home DERP region and for control to know it:
---- where DERP is out of reach, direct paths may still serve.
+--- How long [`Node.up`] waits after the first map for the node to be reachable through its home DERP region and for
+--- control to know it. If DERP is unreachable, direct paths may still work.
 local REACHABLE_WAIT_NS <const> = Clock.seconds(5)
 --- How long looking a name up at the exit node takes at most, where the
 --- dial that asks has no limit of its own.
@@ -205,8 +185,8 @@ local EXIT_DNS_NS <const> = Clock.seconds(15)
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
 local CONTROL_URL <const> = "control_url"
---- The node key last made, after its control server and a space: kept before control hears of it, so that a node that
---- stops between its registration and the write of [`NODE`] is the same node when it starts again.
+--- The last generated node key, stored after its control server and a space. It is saved before control hears of it,
+--- so a node that stops between registration and writing [`NODE`] is the same node when it starts again.
 local MADE <const> = "made_node"
 
 --- One peer as the socket is told of it ([`Sock.set_peers`]):
@@ -224,27 +204,25 @@ local interface Sock
   set_derp_map: function(Sock, map: DerpMap.Map)
   --- Takes the peers, all of them each time.
   set_peers: function(Sock, peers: {SockPeer})
-  --- Sends `datagram` to the peer whose node key is `public`, or with
-  --- `public` nil to `endpoint`, a string `receive` was given (a
-  --- WireGuard cookie reply names no peer): false where it has no path.
+  --- Sends `datagram` to the peer with node key `public`. If `public` is nil, sends to `endpoint`, a string from
+  --- `receive` (a WireGuard cookie reply names no peer). Returns false if there is no path.
   send: function(Sock, datagram: string, public?: string, endpoint?: string): boolean
   --- The node's own endpoints as found so far.
   endpoints: function(Sock): {Magicsock.Endpoint}
   --- The node's home DERP region, 0 before one is chosen.
   home_derp: function(Sock): integer
-  --- Whether a peer sending to the home DERP region reaches the node:
-  --- the socket is connected there, or there is no DERP map yet or no
-  --- region in it can be home.
+  --- Returns true if a peer sending to the home DERP region can reach the node. This holds when the socket is
+  --- connected there, when there is no DERP map yet, or when no region in the map can be home.
   home_up: function(Sock): boolean
   --- Datagrams this node dropped to keep to the rate each DERP region's
   --- server set, by region id.
   derp_drops: function(Sock): {integer: integer}
-  --- How many more datagrams to the peer whose node key is `public` it
-  --- takes now without dropping one ([`cosmic.tailnet.magicsock.Socket.room`]);
-  --- once 0, the socket calls `on_room` when there is room again.
+  --- Returns how many more datagrams the socket can take for the peer with node key `public` without dropping one
+  --- ([`cosmic.tailnet.magicsock.Socket.room`]). Once this reaches 0, the socket calls `on_room` when room opens
+  --- again.
   room: function(Sock, public: string): integer
-  --- The UDP path, `ip:port`, the peer whose node key is `public` is
-  --- sent to alone now; nil while its datagrams go over DERP.
+  --- The UDP path (`ip:port`) that datagrams for the peer with node key `public` use alone now, or nil while they go
+  --- over DERP.
   path: function(Sock, public: string): string?
   --- Pings the peer whose node key is `public` by disco
   --- ([`cosmic.tailnet.magicsock.Socket.ping`]).
@@ -259,46 +237,37 @@ end
 local record Options
   --- The host name the node asks control for: `cosmic` where nil.
   hostname?: string
-  --- A pre-authorized key, which registers the node with no person:
-  --- `TS_AUTHKEY` (or `TS_AUTH_KEY`) from the environment where nil,
-  --- as tsnet reads it. A node its store holds as registered needs none.
+  --- Pre-authorized key to register the node without a person. When nil, reads `TS_AUTHKEY` (or `TS_AUTH_KEY`) from
+  --- the environment, matching tsnet. A node already registered in its store needs no key.
   auth_key?: string
   --- The control server: `TS_CONTROL_URL` from the environment where
   --- nil, else `https://controlplane.tailscale.com`.
   control_url?: string
-  --- The control server's Noise key, from its `/key` where nil. An
-  --- `http` control URL to a host that is not loopback needs it (headscale
-  --- run in the clear): a key fetched in the clear could be anyone's.
-  --- A program in a web page needs it for any server but Tailscale's
-  --- own, whose key is built in.
+  --- The control server's Noise key, fetched from `/key` when nil. An `http` control URL to a non-loopback host (such
+  --- as headscale in the clear) requires it, because a key fetched in the clear could be anyone's. A program in a web
+  --- page requires it for any server except Tailscale's own, whose key is built in.
   control_key?: Key.Public
-  --- Whether control at an `https` URL with no port is tried in the
-  --- clear at port 80 where the upgrade at 443 fails
-  --- ([`Control.Options.cleartext_fallback`]), which drops the
-  --- post-quantum TLS around it: false where nil.
+  --- Whether to fall back to cleartext on port 80 when an `https` control URL with no port fails to upgrade on port
+  --- 443 ([`Control.Options.cleartext_fallback`]). This drops the post-quantum TLS wrapper. Defaults to false.
   control_cleartext_fallback?: boolean
-  --- Where the node keeps its keys: a directory ([`Store.dir`]) or a
-  --- [`Store.State`]. Nil only for an ephemeral node, which then keeps
-  --- them in memory; otherwise it raises.
+  --- Where the node keeps its keys: a directory ([`Store.dir`]) or a [`Store.State`]. May be nil only for an
+  --- ephemeral node, which then keeps keys in memory. Otherwise, nil raises.
   state?: string | Store.State
   --- Registers the node as ephemeral: control removes it once it goes
   --- offline.
   ephemeral?: boolean
-  --- Called with the URL a person must visit to add the node, where
-  --- control returns one (no auth key); the line goes to `log` where nil.
-  --- It is an https URL of printable ASCII (http where the control
-  --- server's own is): a login with any other fails.
+  --- Called with the URL a person must visit to add the node when control returns one (with no auth key). When nil,
+  --- the line goes to `log`. The URL is an https URL of printable ASCII (or http if the control server's URL is
+  --- http). A login with any other URL fails.
   on_login_url?: function(url: string)
   --- Where the node says what it does (a reconnect, a failure); to
   --- standard error where nil. Control characters in a line, which may
   --- quote what control sent, are written `\xHH`.
   log?: function(line: string)
-  --- More fields of the Hostinfo sent to control (`OS`, `RequestTags`).
-  --- A node that names no `RequestTags` asks, once logged in, for the tags
-  --- its last map gave it: Tailscale's control expires the key of a tagged
-  --- node that asks for none, or for tags its own may not give. A login
-  --- asks only for the tags named here, so name them where a person logs
-  --- the node in, or it joins as their own device.
+  --- Extra fields for the Hostinfo sent to control (`OS`, `RequestTags`). Once logged in, a node that omits
+  --- `RequestTags` asks for the tags from its last map. Tailscale's control expires the key of a tagged node that
+  --- asks for no tags, or for tags its own tags cannot grant. A login asks only for the tags listed here, so set them
+  --- when a person logs the node in, or it joins as their own device.
   hostinfo?: {string: Json.Value}
   --- The exit node to reach the internet through, as
   --- [`Node.use_exit_node`] names it: none where nil. That machine sees
@@ -306,32 +275,26 @@ local record Options
   exit_node?: string
   --- The UDP port magicsock binds: one the system picks where nil.
   port?: integer
-  --- Dials DERP servers over plain HTTP at their `DERPPort`, as Go's
-  --- `TS_DEBUG_USE_DERP_HTTP` does: for a development server (`derper
-  --- -dev`, headscale's embedded DERP). That variable, read as a
-  --- boolean, where nil. Unsafe past a development setup: DERP frames
-  --- go unencrypted and the server unauthenticated, so anyone on the
-  --- path can read the node's DERP login, see who it talks to, and drop
-  --- or delay its packets (WireGuard still seals what they carry). The
-  --- node logs a warning when the variable turns it on.
+  --- Dials DERP servers over plain HTTP at their `DERPPort`, like Go's `TS_DEBUG_USE_DERP_HTTP`, for a development
+  --- server (`derper -dev`, headscale's embedded DERP). When nil, reads that variable as a boolean. Unsafe outside
+  --- development: DERP frames are unencrypted and the server is unauthenticated. Anyone on the path can read the
+  --- node's DERP login, see who it talks to, and drop or delay its packets (WireGuard still seals what they carry).
+  --- The node logs a warning when the variable enables this.
   derp_http?: boolean
   --- Makes the socket that carries WireGuard's datagrams:
   --- [`Magicsock.new`] where nil. A test gives a stand-in that hands
   --- datagrams straight to another node, or binds magicsock on loopback.
   sock?: function(SockOptions): (Sock) | (nil, Failure)
-  --- Handshake messages a second past which WireGuard answers each with
-  --- a cookie reply first ([`Wireguard.Options.under_load`]): 128 where
-  --- nil. A test lowers it.
+  --- Handshake messages per second above which WireGuard replies to each with a cookie first
+  --- ([`Wireguard.Options.under_load`]). Defaults to 128. A test lowers it.
   under_load?: integer
   --- How long a TCP connection over the tailnet is quiet before a
   --- keepalive probe ([`Netstack.Options.keepalive_ns`]): 60 s where
   --- nil, 0 for none.
   keepalive_ns?: integer
-  --- How long one wait on control for a person's approval of a login
-  --- URL lasts, from 1 ns, before the login waits again at once on a new
-  --- connection: 60 s where nil. The wait is a request control holds
-  --- open; a connection that dies quietly meanwhile would leave it
-  --- waiting with no end.
+  --- How long one wait on control for a person's login URL approval lasts before waiting again at once on a new
+  --- connection. Minimum 1 ns; 60 s when nil. Control holds the request open, so a connection that dies quietly would
+  --- leave it waiting forever.
   followup_ns?: integer
   --- Connects to control: [`Control.connect`] where nil. A test gives
   --- a stand-in.
@@ -380,11 +343,9 @@ local record CertOptions
   --- served by the name a client asks for: a node hosting more than one
   --- Service. In place of `domain`; raises with both.
   domains?: {string}
-  --- Where the account key and the certificate are kept, so a restart
-  --- asks the CA for nothing while it is valid: `certs/<domain>` in the
-  --- node's `state` directory where nil, which a node whose state is
-  --- no directory needs. With `domains`, each name's, an account of its
-  --- own among them, are kept in `<dir>/<domain>`.
+  --- Directory for the account key and certificate, so a restart does not ask the CA while the certificate is valid.
+  --- Defaults to `certs/<domain>` in the node's `state` directory; required when the node's state is not a directory.
+  --- With `domains`, each name's certificate and its own account key go in `<dir>/<domain>`.
   dir?: string
   --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
   --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
@@ -414,10 +375,9 @@ local record CertOptions
   pause?: function(ns: integer): (true) | (nil, Failure)
 end
 
---- The services a node hosts as Go's `[]*tailcfg.VIPService` encodes,
---- sorted by name, each with its ports in ranges, active; and the hex
---- SHA-256 of that JSON and a newline, Go's `ServicesHash`, which
---- tells control to ask the node for the list. Both "" for none.
+--- Returns the services a node hosts as Go's `[]*tailcfg.VIPService` JSON (sorted by name, active, with ports in
+--- ranges) and the hex SHA-256 of that JSON plus a newline. That hash is Go's `ServicesHash`, which tells control to
+--- ask the node for the list. Returns "", "" when there are none.
 local function services_json(services: {string: {integer: boolean}}): string, string
   local names: mut {string} = {}
   for name in pairs(services) do
@@ -458,10 +418,9 @@ local function checked_port(port: integer)
   end
 end
 
---- Whether the address `bytes` is one of Tailscale's, as Go's
---- IsTailscaleIP says. One alone in a peer's AllowedIPs, past its own, is
---- a service's it hosts, and is reached through it, as Go routes it
---- without RouteAll.
+--- Whether `bytes` is a Tailscale address, as Go's IsTailscaleIP defines it. A single Tailscale address in a peer's
+--- AllowedIPs beyond the peer's own addresses belongs to a service that peer hosts, and is reached through that peer
+--- (matching Go without RouteAll).
 local function tailscale_address(bytes: string): boolean
   return Ip.tailscale(bytes) and not Ip.contains(CHROMEOS_VM, bytes)
 end
@@ -491,9 +450,8 @@ end
 local BAD_LOGIN_URL <const> = "tailnet: control's login URL is neither https nor printable ASCII; " ..
   "check the server's own URL setting: "
 
---- Whether a login's register failed in a way worth asking again:
---- anything but a cancel or control's refusal, a code of 400 to 499
---- other than 408, 410 and 429 ([`Control.REFUSED`] is one).
+--- Whether a login registration failed in a way worth retrying: anything except a cancel or control's refusal (a 400
+--- to 499 code other than 408, 410 and 429; [`Control.REFUSED`] is one).
 local function lapsed(why: Failure): boolean
   if why.kind == "cancelled" then return false end
   local code = why.code
@@ -511,9 +469,8 @@ local function host_of(address: string): string?
   return Ip.text(bytes)
 end
 
---- `text` with each control character (C0, DEL and C1, which a terminal
---- may act on) as `\xHH`, a byte each; in text that is no UTF-8, each
---- byte past ASCII too, as a lone C1 byte is one.
+--- Returns `text` with each control character (C0, DEL and C1, which a terminal may act on) escaped as `\xHH` per
+--- byte. In invalid UTF-8, each non-ASCII byte is escaped too, since a lone C1 byte is non-ASCII.
 local function shown(text: string): string
   local function hex(bytes: string): string
     return (bytes:gsub(".", function(c: string): string return ("\\x%02X"):format(c:byte()!) end))
@@ -522,9 +479,8 @@ local function shown(text: string): string
   return (text:gsub("[%z\1-\31\127]", hex):gsub("\194[\128-\159]", hex))
 end
 
---- Whether `url`, which control sent, is one to have a person visit:
---- https, or http where `control` is, with a host, and of printable
---- ASCII, so that it can act on no terminal.
+--- Whether `url` from control is safe for a person to visit: https (or http when `control` is http), with a host, and
+--- printable ASCII only so it cannot act on a terminal.
 local function visitable(url: string, control: string): boolean
   if url:find("[^\33-\126]") ~= nil then return false end
   local scheme = url:match("^(%a+)://[^/?#]")
@@ -554,10 +510,8 @@ end
 --- it takes connections once the node is up, and a service's once
 --- control has given the node its addresses.
 local class Listener is Net.Acceptor
-  --- Where it listens: `0.0.0.0` and the port, for every address of the
-  --- node (or of the service), which a listener made before the node is
-  --- up cannot name. A connection it takes names the address it came to
-  --- in its `listener`.
+  --- Where it listens: `0.0.0.0` and the port, for every address of the node or service (which a listener made before
+  --- the node is up cannot name). Each accepted connection holds the address it arrived on in its `listener`.
   address: Net.Address
   --- The Tailscale Service it listens for (`svc:wiki`); nil for the node's own addresses.
   service?: string
@@ -585,9 +539,8 @@ local class Listener is Net.Acceptor
   --- Internal: whether it still listens.
   mut open: boolean
 
-  --- Internal: listens on `stack`, at the node's addresses, or with
-  --- `addresses` at those alone, in place of where it listened (none
-  --- leaves it listening nowhere).
+  --- Internal: listens on `stack` at the node's addresses, or only at `addresses` when given, replacing the previous
+  --- binding. An empty `addresses` leaves it listening nowhere.
   function bind(self, stack: Netstack.Stack, addresses?: {string})
     if not self.open then return end
     local inner = self.inner
@@ -611,9 +564,8 @@ local class Listener is Net.Acceptor
     self.inner = made
   end
 
-  --- The next connection, waiting as long as `wait_ns` (nil for the
-  --- listener's own limit, of [`Netstack.ListenOptions.timeout_ns`]),
-  --- the wait for the node to come up included.
+  --- Returns the next connection, waiting up to `wait_ns` (or [`Netstack.ListenOptions.timeout_ns`] when nil),
+  --- including the wait for the node to come up.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "tailnet", "wait_ns", 2)
     local limit = wait_ns
@@ -687,7 +639,7 @@ local class Node is WebTailnet.Node
   --- Internal: the public node key control expired, while the key that
   --- replaces it is not yet registered; each register names it.
   mut renew_from?: Key.Public
-  --- Internal: a key made for control to register by a run that stopped before it knew it registered.
+  --- Internal: a key made for registration by a run that stopped before learning whether control registered it.
   mut made_key?: Key.Secret
   --- Internal: the public node key the device and the socket run under.
   mut plane_key: string
@@ -703,8 +655,8 @@ local class Node is WebTailnet.Node
   mut wall_ahead_ns: integer
   --- Internal: the task that ends the map poll at the key expiry.
   mut expiry_task?: Poll.Task
-  --- Internal: counts the expiry watches armed; a task whose count is no
-  --- longer the last does nothing, as a cancel may come after it woke.
+  --- Internal: counts the expiry watches armed; a task whose count is not the latest does nothing, since a cancel may
+  --- arrive after it wakes.
   mut expiry_armed: integer
   --- Internal: when the next key expiry among the last map's peers
   --- passes on control's clock, as this one's time; nil for none.
@@ -729,8 +681,8 @@ local class Node is WebTailnet.Node
   mut sock?: Sock
   --- Internal: the packet filter.
   mut filter: NodeFilter.Filter
-  --- Internal: `filter` with no rules, for a packet from past the
-  --- tailnet's addresses: only an answer to the node's own comes in.
+  --- Internal: `filter` with no rules, for packets from outside the tailnet's addresses; only replies to the node's
+  --- own packets come in.
   answers: NodeFilter.Filter
   --- Internal: the exit node chosen, as the program named it; "" for none.
   mut exit_name: string
@@ -758,16 +710,15 @@ local class Node is WebTailnet.Node
   --- Internal: what listens for Tailscale's ingress servers, while one of
   --- `by_port` may take connections.
   mut peerapi?: Netstack.Listener
-  --- Internal: how many requests to it are being read.
+  --- Internal: how many peerapi requests are being read.
   mut peerapi_reads: integer
-  --- Internal: the TSMP pings out, by their data.
+  --- Internal: in-flight TSMP pings, keyed by their data.
   tsmp_asked: mut {string: TsmpAsked}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
-  --- Internal: the DERP map last given the socket.
+  --- Internal: the DERP map last given to the socket.
   mut derp_map?: DerpMap.Map
-  --- Internal: the login URL a person is to visit, while the node waits
-  --- on them; "" else.
+  --- Internal: the login URL a person must visit while the node waits on them, or "" otherwise.
   mut auth_url: string
   --- Internal: the endpoints the socket last reported.
   mut endpoints: {Control.Endpoint}
@@ -776,8 +727,7 @@ local class Node is WebTailnet.Node
   --- Internal: the home DERP region of the last report control took, 0
   --- for none.
   mut reported_home: integer
-  --- Internal: whether control has yet to take a report of what the
-  --- node now is.
+  --- Internal: whether control still needs a report of the node's current state.
   mut report_owed: boolean
   --- Internal: what wakes [`reporter`], once it runs.
   mut report_notifier?: Poll.Notifier
@@ -786,18 +736,16 @@ local class Node is WebTailnet.Node
   --- Internal: whether a map has come since the last login. A report
   --- waits for it, as the tags may have changed with the login.
   mut mapped: boolean
-  --- Internal: that the node key expired, and why, until the node is
-  --- logged in again; "" else.
+  --- Internal: the reason the node key expired, until the node logs in again, or "" otherwise.
   mut expired_why: string
-  --- Internal: listeners made by [`listen`] and [`listen_service`], and open.
+  --- Internal: open listeners created by [`listen`] and [`listen_service`].
   listeners: mut {Listener: boolean}
-  --- Internal: the services it hosts: by name, the ports a listener is open at.
+  --- Internal: services hosted by this node, mapping each service name to its open listener ports.
   services: mut {string: mut {integer: boolean}}
-  --- Internal: the addresses the stack's listeners name each connection
-  --- they take by ([`Net.Conn`]'s listener), the tables themselves:
-  --- what [`owns`] knows a connection of the node's by. Weak keys.
+  --- Internal: the address tables the stack's listeners set as [`Net.Conn`]'s listener, stored by table identity.
+  --- [`owns`] checks this set to identify the node's connections. Weak keys.
   owned: mut {Net.Address: boolean}
-  --- Internal: the tasks it runs that have not ended.
+  --- Internal: the node's tasks that have not ended.
   tasks: mut {Poll.Task: boolean}
   --- Internal: tasks waiting for the node to come up or close.
   ready: Poll.Waiters
@@ -808,9 +756,8 @@ local class Node is WebTailnet.Node
   --- Internal: whether [`up`] ran.
   mut started: boolean
 
-  --- Internal: runs `fn` as a task of the node's, which [`close`]
-  --- cancels; it forgets the task once it ends. Returns the task, nil
-  --- when it ended at once.
+  --- Internal: runs `fn` as a node task that [`close`] cancels, and removes the task once it ends. Returns the task,
+  --- or nil if it ended at once.
   function spawn(self, fn: function()): Poll.Task?
     local task: Poll.Task? = nil
     local ended = false
@@ -825,7 +772,7 @@ local class Node is WebTailnet.Node
     return task
   end
 
-  --- Internal: the Hostinfo fields sent beside the host name.
+  --- Internal: returns the Hostinfo fields sent beside the host name.
   function hostinfo(self): mut {string: Json.Value}
     local out: mut {string: Json.Value} = {}
     for k, v in pairs(self.options.hostinfo or {}) do
@@ -851,19 +798,18 @@ local class Node is WebTailnet.Node
     return out
   end
 
-  --- Internal: the services the node tells control it hosts: none
-  --- until its map says it is tagged, as Go refuses one before it is told.
+  --- Internal: returns the services the node advertises to control. Returns an empty table until the map reports that
+  --- the node is tagged, because Go refuses advertised services before then.
   function advertised(self): {string: {integer: boolean}}
     if #self.tags == 0 then return {} end
     return self.services
   end
 
-  --- Internal: answers control's request to the node (c2n), as Go
-  --- answers it: `GET /vip-services`, the services it hosts; `/echo`,
-  --- its body; 400 else.
+  --- Internal: handles a control-to-node (c2n) request, matching Go. Returns the hosted services for
+  --- `GET /vip-services`, the request body for `/echo`, and 400 otherwise.
   function c2n(self, request: Message.Request): Message.ResponseParts
     local path = request.target:match("^[^?]*")
-    -- Control's own check that c2n works, as Go answers it.
+    -- Control's own check that c2n works, matching Go.
     if path == "/echo" then
       return { status = 200, body = request.body }
     end
@@ -876,11 +822,11 @@ local class Node is WebTailnet.Node
     return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = body }
   end
 
-  --- Internal: the map options of a poll or an update.
+  --- Internal: returns the map options for a poll or an update.
   function map_options(self, timeout_ns?: integer, on_netmap?: function(ControlMap.NetMap)): Control.MapOptions
     local hostinfo: mut {string: Json.Value} = self:hostinfo()
-    -- Control takes other tags than the node has, or last asked for, as a
-    -- wish to change them, and expires the key where it may not.
+    -- Control treats any difference from the node's current or last-requested tags as a request to change them, and
+    -- expires the key if the change is not allowed.
     if hostinfo["RequestTags"] == nil and #self.tags > 0 then
       hostinfo["RequestTags"] = Json.array(self.tags)
     end
@@ -893,7 +839,7 @@ local class Node is WebTailnet.Node
     }
   end
 
-  --- Internal: reads the keys from the store, making those it lacks.
+  --- Internal: reads the keys from the store and generates any that are missing.
   function load(self): (true) | (nil, Failure)
     local text, why = self.store:read(MACHINE)
     if text == nil then return nil, why end
@@ -911,8 +857,8 @@ local class Node is WebTailnet.Node
     if node_text == nil then return nil, why3 end
     local url, why4 = self.store:read(CONTROL_URL)
     if url == nil then return nil, why4 end
-    -- A node key is the registration of one control server: another
-    -- server, or an ephemeral node, which control forgets, starts anew.
+    -- A node key belongs to one control server. A different server, or an ephemeral node that control forgets, starts
+    -- with a new key.
     if node_text ~= false and url == self.control_url and self.options.ephemeral ~= true then
       local parsed, why5 = TailKey.parse_private(node_text)
       if parsed == nil then return nil, Failure.within(why5, "tailnet: the stored node key") end
@@ -926,7 +872,8 @@ local class Node is WebTailnet.Node
     if made_text ~= nil and server == self.control_url and self.options.ephemeral ~= true then
       local parsed, why7 = TailKey.parse_private(made_text)
       if parsed == nil then return nil, Failure.within(why7, "tailnet: the stored node key") end
-      -- The node may have stopped as it registered this key, perhaps in place of an expired one: control may know it.
+      -- The node may have stopped while registering this key (perhaps to replace an expired one), so control may
+      -- already know it.
       local registered = self.node_key
       if registered == nil or registered.public.bytes ~= parsed.public.bytes then
         self.made_key = parsed
@@ -940,8 +887,8 @@ local class Node is WebTailnet.Node
     return true
   end
 
-  --- Internal: gives the node a new key for control to register, kept first: the one it stopped with, where there is
-  --- one.
+  --- Internal: sets a new node key for control to register, reusing a saved key from a stopped run if one exists, or
+  --- generating and saving one first.
   function make_key(self): (true) | (nil, Failure)
     local waiting = self.made_key
     local made = waiting or TailKey.generate()
@@ -955,36 +902,29 @@ local class Node is WebTailnet.Node
     return true
   end
 
-  --- Internal: what [`Control.connect`] takes for this node, each
-  --- attempt limited to `timeout_ns` (nil for the default).
+  --- Internal: returns [`Control.connect`] options for this node, with each attempt limited to `timeout_ns` (or the
+  --- default when nil).
   function control_options(self, timeout_ns?: integer): Control.Options
     return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key,
       cleartext_fallback = self.options.control_cleartext_fallback, timeout_ns = timeout_ns }
   end
 
-  --- Internal: connects to control and registers the node key, by
-  --- `deadline` (nil for none). Where a person must visit a login URL,
-  --- the login waits on them until `person_deadline`, asking control
-  --- again with backoff, on a new connection, while its answers lapse.
-  ---
-  --- Before a URL, a failure ends the login. After one, only a refusal,
-  --- a cancel, a close or `person_deadline` does: Tailscale's control can
-  --- end a followup's wait with an error as the person approves (410
-  --- "auth path not found"), or answer it with the same login URL. A
-  --- plain register with the same key then has control answer the node
-  --- registered, or a login URL to wait on.
+  --- Internal: connects to control and registers the node key before `deadline` (or with no deadline when nil). If a
+  --- person must visit a login URL, waits until `person_deadline`, retrying on a new connection with backoff while
+  --- responses lapse. Before a URL arrives, any failure ends the login; after one, only a refusal, cancellation,
+  --- close, or `person_deadline` does. Tailscale's control can end a followup wait with 410 "auth path not found" as
+  --- the person approves, or return the same login URL; a plain register with the same key then returns either a
+  --- registered node or a login URL.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
     local conn: Control.Client? = nil
-    -- The login URL last told, "" before one, and the one the next
-    -- register waits on, nil for a plain register.
+    -- The last login URL reported ("" if none), and the URL the next register waits on (nil for a plain register).
     local told = ""
     local followup: string? = nil
     local renewed = false
-    -- Whether the key in use is the one a run that stopped had made.
+    -- Whether the current key was generated by a previous run that stopped.
     local leftover = false
     local wait = RETRY_FIRST_NS
-    -- When the register under way must end, and whether the next goes on
-    -- with it, a rate-limited answer's wait being over.
+    -- Deadline for the current register attempt, and whether the next iteration resumes it after a rate-limit wait.
     local until_ns: integer? = nil
     local resumed = false
     local function bounded(ns: integer): integer
@@ -1007,10 +947,9 @@ local class Node is WebTailnet.Node
       end
       if conn ~= nil then
         if not resumed then
-          -- A followup has its own limit: control's answer comes on a
-          -- connection silent until then, which may have died. So has a
-          -- plain register after a URL, as `deadline` may have passed
-          -- while the person took their time.
+          -- A followup has its own timeout because control's response arrives on an otherwise silent connection that
+          -- may have died. A plain register after a login URL also has its own timeout, because `deadline` may have
+          -- passed while waiting for the person.
           local limit = if followup ~= nil then bounded(self.options.followup_ns or FOLLOWUP_WAIT_NS)
             elseif told ~= "" then bounded(LOGIN_WAIT_NS) else Clock.left(deadline) end
           until_ns = Clock.deadline(limit)
@@ -1028,11 +967,10 @@ local class Node is WebTailnet.Node
         if url ~= "" and not visitable(url, self.control_url) then
           return ended(Failure.new(BAD_LOGIN_URL .. shown(url)))
         elseif told == "" and not renewed and (reg.node_key_expired or (url ~= "" and self.made_key ~= nil)) then
-          -- As Go does, a key control expired is replaced by a new one, which
-          -- names the first expired key until control registers one; a
-          -- running node's device and socket take it then. Control that asks
-          -- for a login may know the key made for that by a run that stopped.
-          -- That key may have expired since, and then a new one replaces it.
+          -- Matches Go: an expired key is replaced by a new one that references the first expired key until control
+          -- registers a key, at which point a running node's device and socket switch to it. If control asks for a
+          -- login, it may already know a key saved by an earlier stopped run; if that key has expired too, a new one
+          -- replaces it.
           if reg.node_key_expired and self.expired_why == "" then
             self.expired_why = self:why_expired()
           end
@@ -1070,8 +1008,8 @@ local class Node is WebTailnet.Node
         local person_left = Clock.left(person_deadline)
         if conn ~= nil and limited > 0 and not self.closed and
             (until_ns == nil or Clock.monotonic_ns() + limited < until_ns) then
-          -- A rate-limited answer is asked again once its wait is out, as
-          -- Go does, while the wait ends before the register's own limit.
+          -- Matches Go: retries a rate-limited response after its wait, as long as the wait ends before the
+          -- register's own timeout.
           self.log(why.message)
           if not self:pause(limited) then
             return ended(Failure.cancelled("tailnet: the node closed"))
@@ -1080,8 +1018,8 @@ local class Node is WebTailnet.Node
         elseif told == "" or self.closed or not lapsed(why) then
           return ended(why)
         elseif conn ~= nil and followup ~= nil and why.kind == "timeout" and person_left ~= 0 then
-          -- The followup's own limit, no failure: the same one again at
-          -- once, on a new connection, the person perhaps mid-approval.
+          -- The followup timed out on its own limit, not a failure. Retry the same followup immediately on a new
+          -- connection in case the person is mid-approval.
           local _, _ = conn:close()
           conn = nil
         else
@@ -1089,8 +1027,7 @@ local class Node is WebTailnet.Node
           if person_left ~= nil and person_left <= pause then
             return ended(Failure.timeout("tailnet: timed out waiting for a person to log in (" .. tostring(why) .. ")"))
           end
-          -- A 410 is how Tailscale's control ends the wait as the person
-          -- approves (above): no news.
+          -- Tailscale's control uses 410 to end the wait as the person approves (see above), so do not log it.
           if why.code ~= 410 then
             self.log("the login's wait ended (" .. tostring(why) .. "); asking control again")
           end
@@ -1124,11 +1061,9 @@ local class Node is WebTailnet.Node
     return true
   end
 
-  --- Internal: remakes the WireGuard device and the socket under the
-  --- node key that replaced an expired one. The stack stays, and with it
-  --- the connections, whose peers handshake again with the new key; the
-  --- next map configures the peers. The old socket closes first, so that
-  --- the new one may take its port.
+  --- Internal: recreates the WireGuard device and socket under the node key that replaced an expired one. The network
+  --- stack and its connections stay up, and peers handshake again with the new key once the next map configures them.
+  --- Closes the old socket first so the new socket can reuse its port.
   function rekey(self): (true) | (nil, Failure)
     local old_device, old_sock = self.device, self.sock
     self.device, self.sock = nil, nil
@@ -1150,9 +1085,8 @@ local class Node is WebTailnet.Node
     return true
   end
 
-  --- Internal: the moment the key expiry `text` (RFC 3339) names; nil
-  --- for "" and Go's zero time, which are none, and for text it cannot
-  --- read.
+  --- Internal: parses an RFC 3339 key expiry `text` into a timestamp. Returns nil for "", Go's zero time, or
+  --- unparseable text.
   function expiry_of(self, text: string): integer?
     local _ = self
     if text == "" or text:sub(1, 5) == "0001-" then return nil end
@@ -1160,40 +1094,36 @@ local class Node is WebTailnet.Node
     return at
   end
 
-  --- Internal: the time on control's clock: this one's moved by the
-  --- skew the last `ControlTime` showed.
+  --- Internal: returns the current time on control's clock, adjusted by the skew from the last `ControlTime`.
   function control_now(self): integer
     return Clock.now_ns() + self.skew_ns
   end
 
-  --- Internal: takes the skew of control's clock from `map`'s
-  --- `ControlTime`, where it gives one.
+  --- Internal: updates the clock skew against control from `map`'s `ControlTime`, if present.
   function take_control_time(self, map: ControlMap.NetMap)
     if map.control_time == "" then return end
     local at, _ = Time.parse_rfc3339(map.control_time)
-    -- A time before 1970 or past 2116 is no clock's, and its skew would not add up to an integer.
+    -- Ignore times before 1970 or after 2116, as they are not valid clock times and their skew could overflow an
+    -- integer.
     if at == nil or at < 0 or at > math.maxinteger // 2 then return end
     local skew = at - Clock.now_ns()
-    -- A skew that moved arms the expiry watch again, at the new moment.
+    -- If the skew shifted, re-arm the expiry watch at the new time.
     if math.abs(skew - self.skew_ns) > Clock.seconds(1) then self.expiry_text = "" end
     self.skew_ns = skew
     self.wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns()
   end
 
-  --- Internal: whether `map`'s KeyExpiry has passed on control's clock.
-  --- Control may say a node's own key expired by this alone, without
-  --- the `Expired` flag.
+  --- Internal: returns whether `map`'s KeyExpiry has passed on control's clock. Control may signal that a node's own
+  --- key expired through KeyExpiry alone, without setting `Expired`.
   function expiry_passed(self, map: ControlMap.NetMap): boolean
     self:take_control_time(map)
     local at = self:expiry_of(map.self.key_expiry)
     return at ~= nil and at <= self:control_now()
   end
 
-  --- Internal: ends the map poll when the key expiry `text` the map
-  --- gives passes on control's clock, so that the login that follows
-  --- renews the key. Once it has, the next map arms it again, so that
-  --- each map past the expiry ends the poll until control expires the
-  --- key.
+  --- Internal: schedules ending the map poll when the key expiry `text` passes on control's clock, so the next login
+  --- renews the key. Once triggered, each subsequent map past the expiry re-arms the watch and ends the poll until
+  --- control expires the key.
   function watch_expiry(self, text: string)
     if text == self.expiry_text then return end
     self.expiry_text = text
@@ -1229,10 +1159,9 @@ local class Node is WebTailnet.Node
     end)
   end
 
-  --- Internal: drops every peer of a running node whose key control
-  --- expired, or whose login waits on a person, as Go does: no map comes
-  --- until control registers the node again, so none would say that it
-  --- has removed a peer, or cut it off. The next map puts the peers back.
+  --- Internal: drops all peers of a running node when control expires its key or its login waits on a person,
+  --- matching Go. No map arrives until control registers the node again, so the node would not learn of removed or
+  --- cut-off peers. The next map restores the peers.
   function drop_peers(self)
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return end
@@ -1251,10 +1180,8 @@ local class Node is WebTailnet.Node
     if self.closed or at == nil or map == nil then return end
     local ahead = Clock.now_ns() - Clock.monotonic_ns()
     if math.abs(ahead - self.wall_ahead_ns) > Clock.seconds(60) then
-      -- The wall clock was set, or the machine slept: the skew of
-      -- control's clock is known no more, and may be off by as much. A
-      -- new poll's map gives it; without one in a minute, the clock as
-      -- it now stands decides.
+      -- The wall clock jumped or the machine slept, so the skew against control's clock is unknown and may be off by
+      -- as much. Start a new map poll to refresh it. If no map arrives within a minute, use the current clock.
       self.wall_ahead_ns = ahead
       self.peer_expiry = Clock.now_ns() + Clock.seconds(60)
       local client = self.client
@@ -1268,8 +1195,8 @@ local class Node is WebTailnet.Node
     self:configure(map)
   end
 
-  --- Internal: logs an error the stack raised, at most one a minute: a
-  --- peer may be able to cause each.
+  --- Internal: logs an error raised by the stack, rate-limited to once a minute because a peer may be able to trigger
+  --- it.
   function stack_error(self, message: string)
     local now = Clock.monotonic_ns()
     local last = self.stack_error_at
@@ -1278,8 +1205,8 @@ local class Node is WebTailnet.Node
     self.log("the network stack dropped a packet or a connection on an error: " .. message)
   end
 
-  --- Internal: waits `ns`, unless the node closes or the wait is
-  --- cancelled first: then false.
+  --- Internal: waits `ns` nanoseconds and returns true, or returns false if the node closes or the wait is cancelled
+  --- first.
   function pause(self, ns: integer): boolean
     local until_ns = Clock.monotonic_ns() + ns
     while not self.closed do
@@ -1297,12 +1224,11 @@ local class Node is WebTailnet.Node
     local wait = RETRY_FIRST_NS
     while not self.closed do
       local client = self.client
-      -- The wait a rate-limited answer asked for, which the backoff
-      -- leaves alone, as Go's.
+      -- The wait requested by a rate-limited response, which backoff does not change (matching Go).
       local limited = 0
       if client == nil then
-        -- Control that never answers is left at LOGIN_WAIT_NS, and tried
-        -- again; a person who must visit a login URL is waited for.
+        -- Time out an unresponsive control server after LOGIN_WAIT_NS and retry, while still waiting for a person who
+        -- must visit a login URL.
         local ok, why = self:login(Clock.monotonic_ns() + LOGIN_WAIT_NS)
         if ok == nil then
           if why.kind == "cancelled" or self.closed then return end
@@ -1339,9 +1265,8 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: the connection to control, waited for at most `most_ns`
-  --- while [`polling`] makes a new one; nil and a [`Failure`] where none
-  --- comes, or the node closes.
+  --- Internal: returns the connection to control, waiting at most `most_ns` for [`polling`] to establish one. Returns
+  --- nil and a [`Failure`] if none arrives in time or the node closes.
   function connected(self, most_ns: integer): (Control.Client) | (nil, Failure)
     local deadline = Clock.monotonic_ns() + most_ns
     while not self.closed do
@@ -1355,11 +1280,9 @@ local class Node is WebTailnet.Node
     return nil, self.failure or Failure.new("tailnet: the node is closed")
   end
 
-  --- Internal: whether `client`, on which a request failed as `why`
-  --- says, is no longer the node's connection: a request on a connection
-  --- that broke fails a little before the map poll does. A failure whose
-  --- code is an HTTP status is control's answer, so the connection held;
-  --- HTTP/2's own codes, all under 100, may be of a connection that ended.
+  --- Internal: returns whether `client` has been replaced as the node's connection after a request failed with `why`.
+  --- A request on a broken connection fails slightly before the map poll does. An HTTP status code (100 or above)
+  --- came from control, so the connection held; HTTP/2 codes under 100 may indicate a dropped connection.
   function dropped(self, client: Control.Client, why: Failure): boolean
     if (why.code or 0) >= 100 or why.kind == "cancelled" then return false end
     local deadline = Clock.monotonic_ns() + DROPPED_WAIT_NS
@@ -1369,26 +1292,22 @@ local class Node is WebTailnet.Node
     return not self.closed
   end
 
-  --- Internal: owes control a report of the endpoints, home region and
-  --- services, which [`reporter`] sends. It needs no task, so a listener
-  --- closed anywhere (outside a task, or in the `<close>` of one being
-  --- killed) is told.
+  --- Internal: marks a report of endpoints, home region, and services as owed to control so [`reporter`] sends it.
+  --- Needs no task, so a listener closed anywhere (outside a task or in `<close>` of a cancelled task) is reported.
   function report(self)
     self.report_owed = true
     self:wake_reporter()
   end
 
-  --- Internal: has [`reporter`], once it runs, look again.
+  --- Internal: wakes [`reporter`] if it is running.
   function wake_reporter(self)
     local notifier = self.report_notifier
     if notifier ~= nil then notifier:notify_all() end
   end
 
-  --- Internal: the task that sends control each report owed, one update
-  --- at a time. One that fails is tried again with backoff, or at once
-  --- where what it reports changes. With no connection to control, the
-  --- report stays owed until [`polling`] has connected and a map has
-  --- come. Control reads none of these from the poll itself.
+  --- Internal: sends owed reports to control, one update at a time. Failed updates retry with backoff, or immediately
+  --- if the reported data changes. Without a connection, reports stay owed until [`polling`] connects and a map
+  --- arrives, because control does not read these fields from the poll itself.
   function reporter(self)
     local notifier = Poll.notifier()
     self.report_notifier = notifier
@@ -1405,7 +1324,7 @@ local class Node is WebTailnet.Node
         local ok, why = client:update(self:map_options(Clock.seconds(30)))
         if ok ~= nil then
           wait = RETRY_FIRST_NS
-          -- A client replaced meanwhile spoke for an old key or session.
+          -- A client replaced in the meantime spoke for an old key or session.
           if self.client == client then
             self.reported_home = home
             self.ready:wake()
@@ -1414,7 +1333,7 @@ local class Node is WebTailnet.Node
           self.report_owed = true
           if why.kind == "cancelled" then return end
           self.log("telling control the endpoints: " .. why.message)
-          -- A rate-limited answer's wait holds against a change, as Go's.
+          -- A rate-limit wait is not cut short by a data change, matching Go.
           local limited = Control.retry_after(why)
           if limited > 0 then
             if not self:pause(limited) then return end
@@ -1428,18 +1347,17 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: a packet the stack sends, in two parts: its head, and the
-  --- bytes `first` to `last` of `rest`, which WireGuard seals after it
-  --- with no join (a TCP segment's data). Only UDP flows are noted, and
-  --- those come whole.
+  --- Internal: sends an outbound packet from the stack in two parts: `head`, and bytes `first` to `last` of `rest`
+  --- (such as TCP segment data), which WireGuard seals without copying. Only UDP flows are noted in the filter, and
+  --- those arrive whole.
   function outbound(self, head: string, rest: string, first: integer, last: integer)
     if last < first then NodeFilter.note_out(self.filter, head) end
     local device = self.device
     if device ~= nil then device:send(head, rest, first, last) end
   end
 
-  --- Internal: how many more packets to `destination` the socket takes
-  --- now, on the path to the peer WireGuard sends them to.
+  --- Internal: returns how many more packets to `destination` the socket can accept now on the path to its WireGuard
+  --- peer.
   function room(self, destination: string): integer
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return math.maxinteger end
@@ -1448,12 +1366,12 @@ local class Node is WebTailnet.Node
     return sock:room(public)
   end
 
-  --- Internal: a packet a peer sent, which WireGuard has already
-  --- matched to the peer's AllowedIPs.
+  --- Internal: handles an inbound packet from a peer, already matched to the peer's AllowedIPs by WireGuard.
   function inbound(self, packet: string)
     local header = Packet.parse(packet)
     if header == nil then return end
-    -- What the exit node carries in from the internet opens nothing here, whatever the rules say of "*".
+    -- Traffic forwarded from the internet by an exit node cannot open inbound connections here, regardless of "*"
+    -- rules.
     if self.by_address[header.source] == nil and not tailscale_address(header.source) then
       local stack = self.stack
       if stack ~= nil and NodeFilter.allows_in(self.answers, header) then
@@ -1477,10 +1395,9 @@ local class Node is WebTailnet.Node
     if stack ~= nil then stack:input(packet, header) end
   end
 
-  --- Internal: whether `header` is of a segment that opens a connection
-  --- to the node's peerapi. An ingress server's comes in whatever the
-  --- filter's rules say, and no other peer's does, so that none can fill
-  --- the listener's backlog; Go lets in any peer, to refuse its request.
+  --- Internal: returns whether `header` is a segment that opens a connection to the node's peerapi. An ingress server
+  --- can connect regardless of the filter rules. No other peer can, so other peers cannot fill the listener's
+  --- backlog. Go lets in any peer and refuses its request.
   function for_peerapi(self, header: Packet.Header): boolean
     local peerapi = self.peerapi
     if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 13 then
@@ -1500,8 +1417,7 @@ local class Node is WebTailnet.Node
     return here ~= nil and NodeFilter.caps(self.filter, source, here)[Ingress.CAPABILITY] ~= nil
   end
 
-  --- Internal: a TSMP message a peer sent: a ping is answered, and a
-  --- pong wakes the ping it answers.
+  --- Internal: handles a TSMP message from a peer. Sends a pong for a ping, and wakes the waiting ping for a pong.
   function on_tsmp(self, header: Packet.Header)
     local message = Tsmp.parse(Packet.payload(header))
     if message == nil then return end
@@ -1520,10 +1436,9 @@ local class Node is WebTailnet.Node
     asked.notifier:notify_all()
   end
 
-  --- Internal: has `listener` listen on `stack`, and notes the addresses
-  --- its connections name. A service's listener listens at the addresses
-  --- the last map gives the service, moving where they change; it fails
-  --- on a node that is not tagged, as Go's does.
+  --- Internal: has `listener` listen on `stack` and notes the addresses its connections name. A service listener
+  --- listens on the addresses the last map gives the service, moving when they change. It fails on an untagged node,
+  --- as in Go.
   function bind(self, listener: Listener, stack: Netstack.Stack)
     local name = listener.service
     if name == nil then
@@ -1559,9 +1474,8 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: has each open listener listen on `stack`. One the stack
-  --- refused is tried again once the rest have moved, as two services may
-  --- trade addresses in one map.
+  --- Internal: has each open listener listen on `stack`. Retries any listener the stack refused once the rest have
+  --- moved, because two services can trade addresses in one map.
   function bind_all(self, stack: Netstack.Stack)
     for listener in pairs(self.listeners) do
       self:bind(listener, stack)
@@ -1569,9 +1483,8 @@ local class Node is WebTailnet.Node
     self:bind_refused(stack)
   end
 
-  --- Internal: judges each Funnel listener by the last map, and has the
-  --- peerapi listen while one may take connections, telling control as
-  --- that changes.
+  --- Internal: checks each Funnel listener against the last map. Keeps the peerapi listening while at least one
+  --- Funnel listener can take connections, and reports changes to control.
   function check_funnels(self)
     local map, stack = self.map, self.stack
     if map == nil or stack == nil then return end
@@ -1666,8 +1579,8 @@ local class Node is WebTailnet.Node
     return out
   end
 
-  --- Internal: notes that a listener of `name` at `port` opened (or,
-  --- with `open` false, closed), for control to be told.
+  --- Internal: records that a listener for `name` on `port` opened (or closed when `open` is false) and reports the
+  --- change to control.
   function advertise(self, name: string, port: integer, open: boolean)
     local ports: mut {integer: boolean} = self.services[name] or {}
     if open then ports[port] = true else ports[port] = nil end
@@ -1695,9 +1608,8 @@ local class Node is WebTailnet.Node
     self:spawn(function() stack:run() end)
     self:spawn(function() self:reporter() end)
     self:spawn(function()
-      -- The key expiries are wall-clock times, which a sleep of the
-      -- machine or a step of its clock brings nearer: looked at again
-      -- each minute at least.
+      -- Key expiries are wall-clock times, so machine sleep or a clock step can bring them nearer. Check again at
+      -- least once a minute.
       self.peer_ticker:run(Clock.now_ns, function(): integer?
         local at = self.peer_expiry
         if at == nil then return nil end
@@ -1768,9 +1680,8 @@ local class Node is WebTailnet.Node
     return true
   end
 
-  --- Internal: says that the node key expired, and names the tags the
-  --- program asked for where the node is known to have others, a likely
-  --- cause.
+  --- Internal: returns a message that the node key expired. When the node is known to have other tags, it also lists
+  --- the tags the program requested as a likely cause.
   function why_expired(self): string
     local told = "the node key expired"
     local named = (self.options.hostinfo or {})["RequestTags"]
@@ -1820,7 +1731,7 @@ local class Node is WebTailnet.Node
     end
     if self.stack == nil then
       local addresses = map.self.ips
-      -- A map before control has numbered the node (awaiting approval) waits.
+      -- Control has not assigned addresses to the node yet (awaiting approval), so wait for a later map.
       if #addresses == 0 then return end
       local ok, why = self:build(addresses)
       if ok == nil then
@@ -1855,11 +1766,10 @@ local class Node is WebTailnet.Node
     self.ready:wake()
   end
 
-  --- Internal: gives the device and the socket the peers of `map`, the
-  --- last, whose keys hold, and removes the others. A key holds until
-  --- control flags it expired or its KeyExpiry passes on control's
-  --- clock, whichever is first, as in Go's expiry manager: control may
-  --- leave the second to the node, which may be cut off from it.
+  --- Internal: configures the device and socket with the peers from `map` (the latest map) whose keys are still
+  --- valid, and removes the others. A key stays valid until control flags it expired or its KeyExpiry passes on
+  --- control's clock, whichever comes first, as in Go's expiry manager. Control may leave the clock check to the
+  --- node, which can be cut off from control.
   function configure(self, map: ControlMap.NetMap)
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return end
@@ -1875,13 +1785,13 @@ local class Node is WebTailnet.Node
     local past: mut {string: boolean} = {}
     local restarted: mut {string} = {}
     local now = self:control_now()
-    -- How long the first expiry to come has left.
+    -- Time left until the soonest peer key expires.
     local soonest: integer? = nil
     for _, p in ipairs(map.peers) do
       local expiry = self:expiry_of(p.key_expiry)
       local left_ns = if expiry == nil then math.maxinteger elseif expiry <= now then 0 else expiry - now end
-      -- One left out stays out while its expiry is under a minute off: the
-      -- skew of control's clock moves by how late each map comes.
+      -- A peer already dropped stays dropped while its expiry is less than a minute away, because control's clock
+      -- skew shifts with map latency.
       local was_out = self.lapsed[p.key] == true
       if p.key ~= "" and not p.expired and (left_ns <= 0 or (was_out and left_ns < Clock.seconds(60))) then
         past[p.key] = true
@@ -1900,14 +1810,14 @@ local class Node is WebTailnet.Node
         end
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
-        -- A peer whose disco key changed has restarted, and forgotten its
-        -- WireGuard sessions, but for one it made before this map came.
+        -- A peer whose disco key changed has restarted and forgotten its WireGuard sessions, except for any session
+        -- it made before this map arrived.
         local was = self.discos[p.key]
         if was ~= nil and was ~= p.disco_key and p.disco_key ~= "" then
           restarted[#restarted + 1] = p.key
         end
-        -- A map that leaves the key out keeps the last: a peer that comes
-        -- back with another restarted all the same.
+        -- Keep the previous disco key when a map omits it, so a peer that returns with a new key is still detected as
+        -- restarted.
         if p.disco_key ~= "" then self.discos[p.key] = p.disco_key end
         if self.configured[p.key] ~= signature then
           local ok, why = device:set_peer(p.key, { allowed_ips = allowed, hybrid = hybrid })
@@ -1930,8 +1840,8 @@ local class Node is WebTailnet.Node
       if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
-    -- Once the socket has the new disco keys: a handshake begun here
-    -- takes no path to the process before.
+    -- Once the socket has the new disco keys, so a handshake started here does not use paths from the previous
+    -- process.
     for _, public in ipairs(restarted) do
       device:restarted(public)
     end
@@ -1940,28 +1850,22 @@ local class Node is WebTailnet.Node
     if soonest == nil then
       self.peer_expiry = nil
     else
-      -- At most a day on, which no expiry control may send overflows.
+      -- Cap at one day so no expiry from control can overflow.
       local at = Clock.now_ns() + math.min(soonest, Clock.hours(24))
       self.peer_expiry = at
       self.peer_ticker:armed(at)
     end
   end
 
-  --- Connects to control, registers, and runs the node's tasks in the
-  --- caller's run, returning once the first network map has given the
-  --- node its addresses and peers can reach it: the socket is on its
-  --- home DERP region and control has taken that region, or the node's
-  --- map names it. That last
-  --- wait ends after 5 seconds or at `timeout_ns`, logged, and `up` then
-  --- returns true, since direct paths may serve where DERP cannot.
+  --- Connects to control, registers, and runs the node's tasks in the caller's run. Returns once the first network
+  --- map gives the node its addresses and peers can reach it: the socket is on its home DERP region, and either
+  --- control has accepted that region or the node's map names it. That reachability wait ends after 5 seconds or at
+  --- `timeout_ns`. It logs a message and `up` still returns true, because direct paths may work where DERP cannot.
   ---
-  --- True, or nil and a [`Failure`] where control cannot be reached,
-  --- refuses the registration, or `timeout_ns` passes before the first
-  --- map (no limit where nil: a login URL waits on a person), or the
-  --- node is closed or the task cancelled meanwhile. Runs in a task of
-  --- [`Poll.run`]; the run goes on until [`close`]. Where it fails
-  --- before control has registered the node, `up` may be called again;
-  --- where it fails after, the node is closed.
+  --- Returns true, or nil and a [`Failure`] if control cannot be reached, control refuses registration, `timeout_ns`
+  --- passes before the first map, the node closes, or the task is cancelled. A nil `timeout_ns` sets no limit,
+  --- because a login URL waits on a person. Runs in a task of [`Poll.run`], and the run continues until [`close`]. If
+  --- `up` fails before control registers the node, you can call `up` again. If it fails after, the node is closed.
   function up(self, timeout_ns?: integer): (true) | (nil, Failure)
     if not Poll.in_task() then error("tailnet: up runs in a task of Poll.run", 2) end
     Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
@@ -2003,15 +1907,12 @@ local class Node is WebTailnet.Node
   -- control (todo http-tailnet-interop-headscale) shows that delay,
   -- have the peer send a pending handshake again once a path appears.
 
-  --- Internal: waits, at most REACHABLE_WAIT_NS and to `deadline`, until
-  --- a peer can reach the node: the socket is on its home DERP region,
-  --- and control has taken a report of that region, or the node's own
-  --- map names it. Tailscale's control names a node's home only in its
-  --- peers' maps; a peer may get its map with the home a little after
-  --- control takes it (see the TODO below). A peer that sends before
-  --- loses its first handshake.
-  --- True once reached or past the wait (logged); nil and a [`Failure`]
-  --- where the node closes or the task is cancelled meanwhile.
+  --- Internal: waits at most REACHABLE_WAIT_NS (and not past `deadline`) until a peer can reach the node. A peer can
+  --- reach it once the socket is on its home DERP region and either control has accepted a report of that region or
+  --- the node's own map names it. Tailscale's control names a node's home only in its peers' maps, so a peer may get
+  --- that map slightly after control accepts it (see the TODO below). A peer that sends before then loses its first
+  --- handshake. Returns true once reached or after the wait expires (logged), or nil and a [`Failure`] if the node
+  --- closes or the task is cancelled.
   function reachable(self, deadline?: integer): (true) | (nil, Failure)
     local until_ns = Clock.monotonic_ns() + REACHABLE_WAIT_NS
     if deadline ~= nil and deadline < until_ns then until_ns = deadline end
@@ -2060,11 +1961,9 @@ local class Node is WebTailnet.Node
     return Cert.domains(map.dns)
   end
 
-  --- The certificate of one of the node's ts.net names, for
-  --- [`Net.ServeSpec.tls`] (or [`Web.serve`]'s `server.tls`) beside a
-  --- listener of [`listen`] in `listening`, as tsnet's ListenTLS. The
-  --- name is the map's, so the node is up before the server's first
-  --- load: in the app's lifespan, which runs first.
+  --- Returns certificates for one of the node's ts.net names, for [`Net.ServeSpec.tls`] (or [`Web.serve`]'s
+  --- `server.tls`) beside a [`listen`] listener in `listening`, like tsnet's ListenTLS. The name comes from the map,
+  --- so bring the node up before the server's first load, such as in the app's lifespan, which runs first.
   ---
   ---     local node = Tailnet.new{ hostname = "wiki", state = "/var/lib/wiki/tailnet" }
   ---     local app = Web.app{
@@ -2076,25 +1975,17 @@ local class Node is WebTailnet.Node
   ---     }
   ---     assert(Web.serve(app, { server = { listening = { assert(node:listen(443)) }, tls = node:certs({ ca_classical = true }) } }))
   ---
-  --- Each load serves the one kept in `opts.dir` while it is valid, and
-  --- otherwise has Let's Encrypt issue one by dns-01, whose TXT record
-  --- control publishes for the node; the server that holds it renews
-  --- it. A first load is tried again where control did not publish the
-  --- record, the CA did not answer or its check failed
-  --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
-  --- names, as a Service's is until control lists the node as its host.
-  --- A load that must issue while the node has lost its connection to
-  --- control waits up to 3 minutes, for all its names together, for the
-  --- node to reconnect.
-  --- With `opts.domains`, a load gets each name's in turn (an issue
-  --- waits about a minute on control and the CA), and serves the names it
-  --- got: one that fails keeps the certificate last served for it until
-  --- that expires, and is reported and asked for again as
-  --- [`Tls.CertsOptions.lacking`] says, while the others are served and
-  --- renewed. A load that gets none fails.
-  --- A first load fails for good, saying what to do, where the node is
-  --- not up, the tailnet gives it no name to certify (HTTPS certificates off),
-  --- or there is no directory to keep it in.
+  --- Each load serves the certificate stored in `opts.dir` while it is valid. Otherwise, it has Let's Encrypt issue
+  --- one via dns-01, with control publishing the TXT record for the node, and the server renews it. A first load
+  --- retries if control did not publish the record, the CA did not respond or its check failed ([`Acme.Auto.again`]),
+  --- or `opts.domain` is not yet in the map's names (as with a Service until control lists the node as its host). If
+  --- a load must issue while the node has lost its connection to control, it waits up to 3 minutes total across all
+  --- names for the node to reconnect. With `opts.domains`, a load fetches each name's certificate in turn (issuing
+  --- waits about a minute on control and the CA) and serves the names it got. A name that fails keeps its last served
+  --- certificate until that expires, and is reported and retried as [`Tls.CertsOptions.lacking`] describes, while the
+  --- other names are served and renewed. A load that gets no certificates fails. A first load fails permanently,
+  --- saying what to do, if the node is not up, the tailnet gives it no name to certify (HTTPS certificates off), or
+  --- there is no directory to store the certificate.
   -- TODO: a wildcard certificate (`*.<name>`), which tailscaled gets
   -- where the map grants the dns-subdomain-resolve capability; waits on
   -- a caller that serves a node's subdomains.
@@ -2123,10 +2014,8 @@ local class Node is WebTailnet.Node
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
-    -- Whether a name the last load failed to get may come at a later one:
-    -- its issuer says so ([`Acme.Auto.again`]), or it is not yet among
-    -- the map's names, as a Service's is until control lists the node as
-    -- its host, which a map after the first may do.
+    -- Whether a failed name may succeed on a later load: its issuer says so ([`Acme.Auto.again`]), or the name is not
+    -- yet in the map (as with a Service until a later map lists the node as its host).
     local passing = false
     -- How long the load under way may still wait for the node to
     -- reconnect to control, for all its names together.
@@ -2279,20 +2168,17 @@ local class Node is WebTailnet.Node
     }
   end
 
-  --- The node's status, shaped as tailscaled's ([`cosmic.tailscale.Status`]),
-  --- so a reader of a [`TsNode.Source`] takes either: its state
-  --- (`NoState` before [`up`], `NeedsLogin` while a person is to visit
-  --- `auth_url`, `Starting` until the first map, `Running`, `Stopped`
-  --- once closed), itself, and each peer with the DERP region it is
-  --- homed at (`relay`), the direct path its datagrams take where they
-  --- do (`direct`), whether WireGuard holds a session with it now
-  --- (`active`: a session lives up to 3 minutes past its handshake, where
-  --- tailscaled's Active means traffic in about the last 2), its last
-  --- handshake and whether control says it is
-  --- online. `health` names what keeps peers from reaching the node: a
-  --- node key control expired, no connection to control, or to its home
-  --- DERP region, or a service's or Funnel listener that may take no
-  --- connection; and why the exit node chosen carries nothing. Never fails.
+  --- Returns the node's status in the same shape as tailscaled ([`cosmic.tailscale.Status`]), so a [`TsNode.Source`]
+  --- reader accepts either. Includes the node's state (`NoState` before [`up`], `NeedsLogin` while waiting for a
+  --- person to visit `auth_url`, `Starting` until the first map, `Running`, or `Stopped` once closed), the node
+  --- itself, and each peer. For each peer, includes its home DERP region (`relay`), its direct datagram path when
+  --- used (`direct`), whether WireGuard currently holds a session (`active`), its last handshake, and whether control
+  --- reports it online. Here `active` means a session within 3 minutes of its handshake, whereas tailscaled's Active
+  --- means traffic in about the last 2 minutes.
+  ---
+  --- `health` lists what keeps peers from reaching the node: a node key expired by control, no connection to control
+  --- or to the home DERP region, or a service or Funnel listener that cannot take connections. It also lists why the
+  --- chosen exit node carries nothing. Never fails.
   function status(self): (TsNode.Status) | (nil, Failure)
     local map = self.map
     local state = "NoState"
@@ -2361,20 +2247,19 @@ local class Node is WebTailnet.Node
     }
   end
 
-  --- Pings the peer at `target`, a tailnet address (a service's too) or
-  --- a MagicDNS name ([`lookup`]), as `kind` says. "disco", where nil, is
-  --- what `tailscale ping` does by default: over DERP and to each direct
-  --- path at once, returning the first pong, which says whether the peer
-  --- answered directly (`endpoint`) or through a DERP region
-  --- (`derp_region`). A pong over a direct path makes it the one traffic
-  --- takes, so pinging again until `endpoint` is set is how `tailscale
-  --- ping` waits for a direct path. "TSMP" is `tailscale ping --tsmp`:
-  --- through the WireGuard tunnel, with a handshake first where there is no
-  --- session, and the pong says only how long it took. Waits at most
-  --- `timeout_ns`, 5 s where nil. Nil and a [`Failure`]
-  --- before the node is up, for a target no peer is, a peer with no disco
-  --- key (for "disco"), or where no pong came. Runs in a task of
-  --- [`Poll.run`].
+  --- Pings the peer at `target`, a tailnet address (including a service address) or a MagicDNS name ([`lookup`]),
+  --- using `kind`.
+  ---
+  --- "disco" (the default when `kind` is nil) matches `tailscale ping`. It probes over DERP and each direct path at
+  --- once, returning the first pong. The pong sets `endpoint` for a direct reply or `derp_region` for a DERP reply. A
+  --- direct pong switches traffic to that path, so pinging until `endpoint` is set is how `tailscale ping` waits for
+  --- a direct path.
+  ---
+  --- "TSMP" matches `tailscale ping --tsmp`. It pings through the WireGuard tunnel, completing a handshake first if
+  --- there is no session, and the pong reports only how long it took.
+  ---
+  --- Waits at most `timeout_ns` (5 s when nil). Returns nil and a [`Failure`] if the node is not up, no peer matches
+  --- `target`, the peer has no disco key (for "disco"), or no pong arrives. Runs in a task of [`Poll.run`].
   function ping(self, target: string, kind?: PingKind, timeout_ns?: integer): (Ping) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "tailnet", "timeout_ns", 2)
     local sock, device = self.sock, self.device
@@ -2401,8 +2286,8 @@ local class Node is WebTailnet.Node
     }
   end
 
-  --- Internal: how long a TSMP ping of the peer at `address`, its bytes,
-  --- takes, waiting as long as `timeout_ns`.
+  --- Internal: returns the latency of a TSMP ping to the peer at `address` (raw IP bytes), waiting at most
+  --- `timeout_ns`.
   function tsmp_ping(self, device: Wireguard.Device, address: string, timeout_ns: integer): (integer) | (nil, Failure)
     local own = self:own_address(#address)
     if own == nil then return nil, Failure.new("the node has no address of the same family") end
@@ -2428,8 +2313,8 @@ local class Node is WebTailnet.Node
     return latency_ns
   end
 
-  --- Internal: the bytes of the node's own address of `length` bytes, 4
-  --- or 16; nil before the first map, or where it has none.
+  --- Internal: returns the raw bytes of the node's own address of `length` bytes (4 or 16), or nil before the first
+  --- map or if it has none.
   function own_address(self, length: integer): string?
     local map = self.map
     if map == nil then return nil end
@@ -2439,21 +2324,18 @@ local class Node is WebTailnet.Node
     return nil
   end
 
-  --- Datagrams this node dropped, unsent, to keep to the rate each DERP
-  --- region's server set, by region id ([`cosmic.tailnet.magicsock.Socket.derp_drops`]); none
-  --- before the node is up.
+  --- Returns the count of unsent datagrams this node dropped to match each DERP region's rate limit, keyed by region
+  --- id ([`cosmic.tailnet.magicsock.Socket.derp_drops`]). Returns an empty table before the node is up.
   function derp_drops(self): {integer: integer}
     local sock = self.sock
     if sock == nil then return {} end
     return sock:derp_drops()
   end
 
-  --- Listens for TCP connections at `port` (1 to 65535) on each of the
-  --- node's addresses: an acceptor for [`Net.ServeSpec.listening`], usable
-  --- before the node is up (it takes connections from then). Nil and a
-  --- [`Failure`] where the node is up and the port is taken; raises for
-  --- a port out of range or `opts.addresses` ([`listen_service`]
-  --- listens at a service's).
+  --- Listens for TCP connections at `port` (1 to 65535) on each of the node's addresses. Returns an acceptor for
+  --- [`Net.ServeSpec.listening`]. Usable before the node is up, taking connections once the node is up. Returns nil
+  --- and a [`Failure`] if the node is up and the port is taken. Raises if `port` is out of range or `opts.addresses`
+  --- is set (use [`listen_service`] for a service's addresses).
   function listen(self, port: integer, opts?: Netstack.ListenOptions): (Listener) | (nil, Failure)
     checked_port(port)
     if opts ~= nil and opts.addresses ~= nil then
@@ -2463,8 +2345,8 @@ local class Node is WebTailnet.Node
     return self:listener(port, opts)
   end
 
-  --- Internal: a listener at `port`, of the service `name` where given,
-  --- bound at once where the node is up.
+  --- Internal: creates a listener at `port` (for service `name` when given) and binds it immediately if the node is
+  --- up.
   function listener(self, port: integer, opts?: Netstack.ListenOptions, name?: string): (Listener) | (nil, Failure)
     local listener: Listener = {
       address = Net.tcp("0.0.0.0", port), service = name, bound_at = "", on_close = nil, ready = self.ready,
@@ -2482,21 +2364,19 @@ local class Node is WebTailnet.Node
     return listener
   end
 
-  --- Hosts the Tailscale Service `name` (`svc:wiki`) at `port` (1 to
-  --- 65535), as Go's tsnet `ListenService` does: tells control the node
-  --- serves it there (Hostinfo `ServicesHash`, and the list control asks
-  --- for), and returns an acceptor for [`Net.ServeSpec.listening`] that
-  --- takes TCP connections to the service's addresses at `port` once
-  --- control has approved the node as the service's host and given them;
-  --- until then `accept` waits. Usable before the node is up; where the
-  --- node's map then says it is not tagged, `accept` fails. A service of
-  --- several ports takes a listener of each, and closing one withdraws
-  --- its port. Nil and a [`Failure`] for a name that is not `svc:` and
-  --- a DNS label, a port of the service a listener already holds, a
-  --- node that is closed, or one whose map says it is not tagged (only
-  --- tagged nodes host services); raises for a port out of range or
-  --- `opts.addresses`, which the service's are.
-  --- The service is reached at `<label>.<tailnet's domain>` ([`service_fqdn`]).
+  --- Hosts the Tailscale Service `name` (such as `svc:wiki`) at `port` (1 to 65535), like Go's tsnet `ListenService`.
+  --- It advertises the service to control (via Hostinfo `ServicesHash` and the list control requests) and returns an
+  --- acceptor for [`Net.ServeSpec.listening`]. Once control approves the node as host and assigns the service's
+  --- addresses, the acceptor takes TCP connections at `port`; until then, `accept` waits.
+  ---
+  --- Usable before the node is up; if the map then shows the node is not tagged, `accept` fails. A service with
+  --- several ports needs one listener per port, and closing a listener withdraws its port. The service is reached at
+  --- `<label>.<tailnet's domain>` ([`service_fqdn`]).
+  ---
+  --- Returns nil and a [`Failure`] if `name` is not `svc:` followed by a DNS label, another listener already holds
+  --- that port for the service, the node is closed, or the map shows the node is not tagged (only tagged nodes host
+  --- services). Raises if `port` is out of range or `opts.addresses` is set, since the service provides its own
+  --- addresses.
   function listen_service(self, name: string, port: integer, opts?: Netstack.ListenOptions):
       (Listener) | (nil, Failure)
     checked_port(port)
@@ -2516,7 +2396,7 @@ local class Node is WebTailnet.Node
     if listener == nil then return nil, why end
     listener.on_close = function()
       self:advertise(name, port, false)
-      -- The address and port it held may be what another was refused for.
+      -- Another listener may have been refused for the address and port this one held.
       local on = self.stack
       if on ~= nil and not self.closed then self:bind_refused(on) end
     end
@@ -2524,30 +2404,25 @@ local class Node is WebTailnet.Node
     return listener
   end
 
-  --- Listens for connections of the public internet at `port` through
-  --- Tailscale Funnel, as Go's tsnet `ListenFunnel` with `FunnelOnly`: an
-  --- acceptor for [`Net.ServeSpec.listening`], usable before the node is
-  --- up. Funnel opens ports 443, 8443 and 10000, and carries TLS alone, to
-  --- the node's first name of [`cert_domains`], so the server presents its
-  --- certificate ([`certs`]); it stands beside a listener of [`listen`]
-  --- where the tailnet is to reach the site too:
+  --- Listens for public internet connections at `port` through Tailscale Funnel, like Go's tsnet `ListenFunnel` with
+  --- `FunnelOnly`. Returns an acceptor for [`Net.ServeSpec.listening`], usable before the node is up.
+  ---
+  --- Funnel opens ports 443, 8443 and 10000 and carries TLS only, for the first name in [`cert_domains`], so the
+  --- server must present its certificate ([`certs`]). Pair it with [`listen`] to serve the tailnet too:
   ---
   ---     assert(Web.serve(app, { server = {
   ---       listening = { assert(node:listen(443)), assert(node:listen_funnel(443)) },
   ---       tls = node:certs({ ca_classical = true }),
   ---     } }))
   ---
-  --- The peer of a connection is the client's own address on the
-  --- internet, as Tailscale's ingress server names it. It is no node, so
-  --- [`Web.tailnet`] gives its requests no identity, and refuses them
-  --- but with `required = false`; [`Web.tailnet_funnel`] tells them apart.
+  --- A connection's peer is the client's public internet address, as reported by Tailscale's ingress server. Because
+  --- the client is not a tailnet node, [`Web.tailnet`] gives these requests no identity and refuses them unless
+  --- `required = false`. Use [`Web.tailnet_funnel`] to tell them apart.
   ---
-  --- The tailnet must have HTTPS certificates on, and its policy give the
-  --- node the `funnel` attribute with the port. Nil and a [`Failure`]
-  --- where the node is up and its map says otherwise, where a Funnel
-  --- listener already holds the port, or where the node is closed; where
-  --- the map comes later and says so, `accept` fails. Raises for a port
-  --- out of range or `opts.addresses`.
+  --- The tailnet must enable HTTPS certificates and grant this node the `funnel` attribute for the port. Returns nil
+  --- and a [`Failure`] if the node is up and its map lacks permission, a Funnel listener already holds the port, or
+  --- the node is closed. If the map arrives later and lacks permission, `accept` fails. Raises if the port is out of
+  --- range or `opts.addresses` is set.
   function listen_funnel(self, port: integer, opts?: Netstack.ListenOptions): (Ingress.Listener) | (nil, Failure)
     checked_port(port)
     local o: Netstack.ListenOptions = opts or {}
@@ -2574,9 +2449,8 @@ local class Node is WebTailnet.Node
     return listener
   end
 
-  --- The MagicDNS suffix of the node's tailnet (`example.ts.net`): its own
-  --- name past the first label, or the name where it has one label alone
-  --- (Go's MagicDNSSuffix); "" before the first map.
+  --- Returns the MagicDNS suffix of the node's tailnet (`example.ts.net`): the node's own name after the first label,
+  --- or the whole name if it has only one label (like Go's MagicDNSSuffix). Returns "" before the first map.
   function suffix(self): string
     local map = self.map
     if map == nil then return "" end
@@ -2584,9 +2458,8 @@ local class Node is WebTailnet.Node
     return own:match("^[^.]+%.(.+)$") or own
   end
 
-  --- The name the Tailscale Service `name` is reached at, as Go's tsnet
-  --- names it: `wiki.example.ts.net` for `svc:wiki`. Nil before the
-  --- node's first map, or for a name that is no service's.
+  --- Returns the DNS name for the Tailscale Service `name`, matching Go's tsnet (for example, `wiki.example.ts.net`
+  --- for `svc:wiki`). Returns nil before the node's first map or if `name` is not a valid service name.
   function service_fqdn(self, name: string): string?
     if not TsNode.service_name_ok(name) then return nil end
     local suffix = self:suffix()
@@ -2594,13 +2467,12 @@ local class Node is WebTailnet.Node
     return name:sub(5) .. "." .. suffix
   end
 
-  --- The address of `name`, a MagicDNS name of the map (`db.example.ts.net`,
-  --- a final dot or not, any case, or `db`, a name of one label, under
-  --- the node's own MagicDNS suffix alone, as Go resolves it), or of a
-  --- numeric address as it is: IPv4 where the node has an IPv4 address.
-  --- A name no node has is looked up in the DNS configuration's A and
-  --- AAAA extra records, where a Tailscale Service's name is. Nil where
-  --- the map names none.
+  --- Returns the address of `name`, or returns `name` as-is if it is already a numeric address. `name` can be a full
+  --- MagicDNS name (`db.example.ts.net`, with or without a trailing dot, in any case) or a single label (`db`) under
+  --- the node's own MagicDNS suffix only, as Go resolves it. Prefers IPv4 when the node has an IPv4 address.
+  ---
+  --- If no node matches, checks the DNS configuration's A and AAAA extra records, where Tailscale Service names
+  --- appear. Returns nil if the map has no match.
   function lookup(self, name: string): string?
     if host_of(name) ~= nil and name:find("]", 1, true) == nil then return name end
     local map = self.map
@@ -2621,7 +2493,7 @@ local class Node is WebTailnet.Node
         return n.ips[1]
       end
     end
-    -- The DNS configuration's own records: a Tailscale Service's name.
+    -- Check DNS ExtraRecords, which hold Tailscale Service names.
     local dns = map.dns
     local records = if dns ~= nil then Json.array_of(dns["ExtraRecords"]) else nil end
     local fallback: string? = nil
@@ -2641,8 +2513,8 @@ local class Node is WebTailnet.Node
     return fallback
   end
 
-  --- Internal: the peer chosen to carry traffic to the internet; nil and
-  --- a [`Failure`] where the last map has no such peer, or it may not.
+  --- Internal: returns the peer chosen as the exit node, or nil and a [`Failure`] if the last map has no such peer or
+  --- does not allow it to be an exit node.
   function exit_peer(self): (ControlMap.Node) | (nil, Failure)
     local name = self.exit_name
     local map = self.map
@@ -2670,8 +2542,7 @@ local class Node is WebTailnet.Node
     return n
   end
 
-  --- Internal: [`exit_peer`], or nil and a [`Failure`] too where its node
-  --- key has expired, so that it carries nothing.
+  --- Internal: like [`exit_peer`], but also returns nil and a [`Failure`] if the peer's node key has expired.
   function exit_node(self): (ControlMap.Node) | (nil, Failure)
     local n, why = self:exit_peer()
     if n == nil then return nil, why end
@@ -2691,20 +2562,18 @@ local class Node is WebTailnet.Node
     end, "tailnet: the exit node stopped carrying this connection")
   end
 
-  --- Reaches the internet through the peer `name`, an exit node of the
-  --- tailnet: its MagicDNS name, that name's first label, or an address of
-  --- it. In place of any chosen before; nil for none, the start's state
-  --- unless [`Options.exit_node`] names one. [`dial`] then takes public
-  --- names and addresses. The exit node sees each host reached, so it is
-  --- one the program's user chose. Before the node is up, and while the
-  --- peer is away or not allowed to be one, the choice stands and such a
-  --- dial fails. The choice is of that machine, not of its name: renamed
-  --- it serves on, and another that takes the name does not serve. A
-  --- connection through the exit node is reset once another carries the
-  --- traffic, or none.
+  --- Routes internet traffic through the exit node `name`, replacing any previous choice. `name` can be the peer's
+  --- MagicDNS name, its first label, or one of its addresses. Pass nil to clear the exit node (the initial state
+  --- unless [`Options.exit_node`] sets one).
   ---
-  --- True, or nil and a [`Failure`] where the last map has no such peer or
-  --- control does not let it be one; what was chosen before then stands.
+  --- With an exit node set, [`dial`] accepts public names and addresses. The exit node sees every host reached, so
+  --- use a peer the user chose. If called before the node is up, or while the peer is absent or not allowed as an
+  --- exit node, the choice stays set and internet dials fail. The choice pins the machine rather than its name: if
+  --- that peer is renamed it still serves, and a different peer taking the old name does not. Switching or clearing
+  --- the exit node resets existing connections carried through the old one.
+  ---
+  --- Returns true, or nil and a [`Failure`] if the last map has no such peer or control does not allow it as an exit
+  --- node; on failure, the previous choice stands.
   function use_exit_node(self, name?: string): (true) | (nil, Failure)
     local before, before_id = self.exit_name, self.exit_id
     self.exit_name, self.exit_id = name or "", ""
@@ -2717,19 +2586,20 @@ local class Node is WebTailnet.Node
         return nil, why
       end
     end
-    -- Not while this node may have no peers: the next map puts them back.
+    -- Skip configuring while peerless; the next map restores peers.
     if not self.peerless then self:configure(map) end
     return true
   end
 
-  --- Connects to `host` at `port` over the tailnet: `host` is a numeric
-  --- address or a MagicDNS name of the map ([`lookup`]). With an exit node
-  --- chosen ([`use_exit_node`]), a public address is reached through it,
-  --- and so is a name of two labels or more that is not under the
-  --- tailnet's own suffix, which the exit node looks up. Waits for the
-  --- handshake, and that lookup, as long as `opts.timeout_ns`. Nil and a
-  --- [`Failure`] where the node is not up, the name is no node's, the
-  --- address is neither the tailnet's nor public, or the connection fails.
+  --- Connects to `host` at `port` over the tailnet. `host` is a numeric address or a MagicDNS name from the map
+  --- ([`lookup`]).
+  ---
+  --- With an exit node set ([`use_exit_node`]), public addresses route through it. Names with two or more labels
+  --- outside the tailnet's own suffix also route through the exit node, which resolves them. Waits at most
+  --- `opts.timeout_ns` for both the lookup and the handshake.
+  ---
+  --- Returns nil and a [`Failure`] if the node is not up, no node matches the name, the address is neither a tailnet
+  --- nor a public address, or the connection fails.
   function dial(self, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
     local stack = self.stack
     if stack == nil or self.closed then return nil, Failure.new("tailnet: the node is not up") end
@@ -2737,7 +2607,7 @@ local class Node is WebTailnet.Node
     if address == nil then
       local name = host:lower():gsub("%.$", "")
       local suffix = self:suffix()
-      -- A name under the tailnet's suffix is no one else's to answer, or to hear of.
+      -- Never forward a name under the tailnet's suffix to an exit node.
       if self.exit_name == "" or name:find(".", 1, true) == nil or name == suffix or
           name:sub(-#suffix - 1) == "." .. suffix then
         return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
@@ -2762,8 +2632,8 @@ local class Node is WebTailnet.Node
     return stack:dial(address, port, opts)
   end
 
-  --- Internal: connects to `name`, a host of the internet, through the
-  --- exit node: to each of its public addresses in turn until one answers.
+  --- Internal: connects to internet host `name` through the exit node, trying each of its public addresses in turn
+  --- until one connects.
   function dial_out(self, stack: Netstack.Stack, name: string, port: integer,
                     opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
     local limit = if opts ~= nil then opts.timeout_ns else nil end
@@ -2785,9 +2655,8 @@ local class Node is WebTailnet.Node
     return nil, last
   end
 
-  --- Internal: the public addresses of `name`, as the exit node looks it
-  --- up: its IPv4 ones, or where it has none the IPv6 ones, of the
-  --- families this node has.
+  --- Internal: resolves the public addresses of `name` through the exit node. Returns IPv4 addresses if available,
+  --- otherwise IPv6, limited to the address families this node has.
   function lookup_out(self, stack: Netstack.Stack, name: string, timeout_ns: integer): ({string}) | (nil, Failure)
     local out, why = self:exit_node()
     if out == nil then return nil, why end
@@ -2819,8 +2688,8 @@ local class Node is WebTailnet.Node
     return public
   end
 
-  --- [`dial`] with a plain timeout, for a sandbox's relay: the
-  --- connection as a [`Stream.Duplex`] ([`TsNode.Dialer`]).
+  --- Calls [`dial`] with a plain timeout for a sandbox relay, returning the connection as a [`Stream.Duplex`]
+  --- ([`TsNode.Dialer`]).
   function dial_duplex(self, host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
     local conn, failure = self:dial(host, port, { timeout_ns = timeout_ns })
     if conn == nil then return nil, failure end
@@ -2828,27 +2697,25 @@ local class Node is WebTailnet.Node
     return duplex
   end
 
-  --- Binds a UDP socket at `port` (0 for one the stack chooses) on the
-  --- node's addresses. Nil and a [`Failure`] where the node is not up or
-  --- the port is taken.
+  --- Binds a UDP socket at `port` (0 to let the stack choose) on the node's addresses. Returns nil and a [`Failure`]
+  --- if the node is not up or the port is taken.
   function datagram(self, port: integer): (Netstack.Datagram) | (nil, Failure)
     local stack = self.stack
     if stack == nil or self.closed then return nil, Failure.new("tailnet: the node is not up") end
     return stack:datagram(port)
   end
 
-  --- Who `address` is on the tailnet (`100.101.102.103`, with a port or
-  --- not, IPv6 in brackets with one), by the node's own map: the node,
-  --- its user (`tagged-devices` for a tagged node), and the capabilities
-  --- the policy grants it on this node. With `at`, the address here
-  --- the peer reached (a connection's `listener`, as a Tailscale
-  --- Service's address), the capabilities are those granted at that
-  --- address, as Go's `PeerCapsForIP`: a grant whose `dst` is the
-  --- Service (`svc:wiki`) gives them there, and one whose `dst` names the
-  --- node or its tag does not. An `at` that is no address of the peer's
-  --- family has no capabilities. False where no node of the map has it;
-  --- nil and a [`Failure`] where the map has no profile of the user of
-  --- a node that is not tagged, as Go's WhoIs fails.
+  --- Identifies the tailnet peer at `address` from the node's map. `address` is an IP such as `100.101.102.103`, with
+  --- or without a port (IPv6 with a port must be in brackets). Returns the peer node, its user (`tagged-devices` for
+  --- a tagged node), and the capabilities the policy grants it on this node.
+  ---
+  --- When `at` gives the local address the peer reached (such as a connection's `listener` for a Tailscale Service),
+  --- capabilities are those granted at `at`, matching Go's `PeerCapsForIP`. A grant whose `dst` is the Service
+  --- (`svc:wiki`) applies there, while one whose `dst` names the node or its tag does not. An `at` that is not a
+  --- valid address of the peer's family grants no capabilities.
+  ---
+  --- Returns false if no node in the map owns `address`. Returns nil and a [`Failure`] if an untagged node's user has
+  --- no profile in the map, matching Go's WhoIs.
   function whois(self, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     local host = host_of(address)
     local map = self.map
@@ -2858,8 +2725,8 @@ local class Node is WebTailnet.Node
     if n == nil then return false end
     local here: string? = nil
     if at ~= nil then
-      -- No address, or one of the other family, reaches nothing here:
-      -- no grants, never the node's in place of a Service's.
+      -- An invalid address, or one from the other family, grants nothing: never fall back to the node's own address
+      -- in place of a Service's.
       local reached = host_of(at)
       local reached_bytes = if reached ~= nil then Packet.address(reached) else nil end
       if reached_bytes ~= nil and #reached_bytes == #bytes then here = reached_bytes end
@@ -2885,26 +2752,23 @@ local class Node is WebTailnet.Node
     }
   end
 
-  --- Whether `address`, a connection's listener ([`Net.Conn`]'s,
-  --- [`Web.Request`]'s `raw.listener`), says one of the node's own
-  --- listeners took it: what [`Web.tailnet`] asks before it asks
-  --- [`whois`]. The table itself counts, not the address it names: a
-  --- socket of the system's listening at the same address (a tailscaled
-  --- of another tailnet numbered alike) is not the node's.
+  --- Reports whether `address` (a connection's listener from [`Net.Conn`] or [`Web.Request`]'s `raw.listener`)
+  --- belongs to one of this node's own listeners. [`Web.tailnet`] checks this before calling [`whois`].
+  ---
+  --- Matches by table identity rather than the address value, so a system socket on the same address (such as
+  --- tailscaled on another tailnet with overlapping IPs) is not treated as this node's.
   function owns(self, address: Net.Address): boolean
     return self.owned[address] == true
   end
 
-  --- Whether `address`, a connection's listener as [`owns`] takes it, is a
-  --- listener of [`listen_funnel`]: what [`Web.tailnet_funnel`] says of a
-  --- request.
+  --- Reports whether `address` (a connection's listener, as in [`owns`]) belongs to a [`listen_funnel`] listener.
+  --- Used by [`Web.tailnet_funnel`].
   function funnels(self, address: Net.Address): boolean
     return self.funnel_addresses[address] == true
   end
 
-  --- Leaves the tailnet: ends the node's tasks, closes its listeners and
-  --- connections and the connection to control. Safe to call more than
-  --- once. An ephemeral node is removed by control once it sees it gone.
+  --- Leaves the tailnet: ends the node's tasks, and closes its listeners, connections and connection to control. Safe
+  --- to call more than once. Control removes an ephemeral node once it sees the node is gone.
   function close(self)
     if self.closed then return end
     self.closed = true
@@ -2951,8 +2815,8 @@ end
 local record Tailnet
   --- What a node keeps between runs: see [`cosmic.tailnet.store`].
   type State = Store.State
-  --- Who an address of the tailnet is: [`cosmic.tailscale.WhoIs`], the
-  --- shape tailscaled's whois has, so [`Web.tailnet`] reads either.
+  --- The identity of a tailnet address: [`cosmic.tailscale.WhoIs`]. It matches tailscaled's whois shape, so
+  --- [`Web.tailnet`] reads either.
   type WhoIs = Tailscale.WhoIs
   --- What [`Sock`] carries datagrams by: see [`cosmic.tailnet.magicsock`].
   type SockPeer = SockPeer
@@ -2971,9 +2835,8 @@ local record Tailnet
   type FunnelListener = Ingress.Listener
 end
 
---- A node as `opts` says, which does nothing until [`Node.up`]: it may
---- be made outside a run. Raises for a node with no `state` that is not
---- ephemeral, or a `followup_ns` out of range.
+--- Creates a node from `opts`. The node does nothing until [`Node.up`], so you can create it outside a run. Raises if
+--- `state` is nil on a non-ephemeral node, or if `followup_ns` is out of range.
 function Tailnet.new(opts: Options): Node
   Poll.checked_ns(opts.followup_ns, "tailnet", "opts.followup_ns", 2)
   if opts.followup_ns == 0 then error("tailnet: opts.followup_ns must be at least 1", 2) end
@@ -3008,9 +2871,8 @@ function Tailnet.new(opts: Options): Node
   }
 end
 
---- A node as `opts` says, brought up ([`Node.up`]) in the caller's run,
---- waiting at most `timeout_ns` (no limit where nil): nil and a
---- [`Failure`] where it does not come up, the node closed. Runs in a
+--- Creates a node from `opts` and brings it up ([`Node.up`]) in the caller's run, waiting at most `timeout_ns`
+--- (unlimited if nil). Returns nil and a [`Failure`] if the node does not come up, and closes the node. Must run in a
 --- task of [`Poll.run`].
 function Tailnet.start(opts: Options, timeout_ns?: integer): (Node) | (nil, Failure)
   if not Poll.in_task() then error("tailnet: start runs in a task of Poll.run", 2) end

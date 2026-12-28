@@ -1,7 +1,5 @@
---- Internal: how much a transfer moves, against the limits of the request
---- it belongs to: its end, and the stall guard of
---- [`Http.Options.low_speed_bytes`]. The exchanges of [`cosmic.http.h1`]
---- and [`cosmic.http.h2`] each hold one.
+--- Internal transfer meter. Tracks bytes moved against a request's deadline and the stall guard of
+--- [`Http.Options.low_speed_bytes`]. Each exchange in [`cosmic.http.h1`] and [`cosmic.http.h2`] holds one.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -16,8 +14,7 @@ local record Meter
   record Limits
     --- The [`Clock.monotonic_ns`] the whole request ends at; nil for none.
     deadline?: integer
-    --- The least bytes a second a transfer moves, over `low_speed_ns`
-    --- straight; either 0 for no such limit.
+    --- Minimum transfer rate in bytes per second, sustained over `low_speed_ns`. Set either to 0 to disable.
     low_speed_bytes: integer
     low_speed_ns: integer
   end
@@ -25,15 +22,14 @@ local record Meter
   --- What [`Meter.new`] returns.
   type Gauge = Measure
 
-  --- Why a request took longer than its limits allow.
+  --- Error message when a request exceeds its time limit.
   TOO_LONG: string
 end
 
 Meter.TOO_LONG = "http: the request took longer than opts.timeout_ns"
 
---- How much a transfer moved, against its [`Meter.Limits`]. Its clock
---- runs only while the exchange waits for the peer: neither a caller that
---- reads slowly nor a body that is slow to come from it is a stall.
+--- Tracks transfer progress against [`Meter.Limits`]. Its clock runs only while the exchange waits for the peer, so
+--- neither a slow reader nor a slow request body from the caller counts as a stall.
 local class Measure
   limits: Meter.Limits
   --- The stretch one average covers; nil with no stall guard.
@@ -42,21 +38,20 @@ local class Measure
   mut moved: integer
   --- How long the peer was waited for, up to `seen`.
   mut waited: integer
-  --- The [`Clock.monotonic_ns`] `waited` is of.
+  --- The [`Clock.monotonic_ns`] timestamp of `waited`.
   mut seen: integer
-  --- The exchange waits, for the peer or the caller's Reader.
+  --- Whether the exchange is waiting for the peer or the caller's Reader.
   mut waiting: boolean
-  --- The caller's Reader is asked for more of the request's body.
+  --- Whether the caller's Reader is being asked for more of the request body.
   mut asking: boolean
-  --- How much of the request's body is queued and not yet taken by the
-  --- peer, where a queue holds it: the peer is waited for while there is
-  --- any, whatever the Reader does.
+  --- Bytes of the request body queued and not yet taken by the peer. While any bytes are queued, the exchange is
+  --- waiting on the peer regardless of the Reader.
   mut unsent: integer
   --- What `waited` was when the stretch being averaged began, and `moved`
   --- then.
   mut since: integer
   mut before: integer
-  --- How long, straight, the stretches before it were too slow.
+  --- Consecutive duration of preceding stretches that were too slow.
   mut slow_ns: integer
 
   --- Brings `waited` up to `now`.
@@ -67,43 +62,43 @@ local class Measure
     self.seen = now
   end
 
-  --- A wait begins, at `now`.
+  --- Starts a wait at `now`.
   function enter(self, now: integer)
     self:tick(now)
     self.waiting = true
   end
 
-  --- A wait ends.
+  --- Ends the current wait.
   function leave(self)
     self:tick(Clock.monotonic_ns())
     self.waiting = false
   end
 
-  --- The caller's Reader is asked for more, until it has [`given`].
+  --- Marks that the caller's Reader is being asked for more data, until [`given`] is called.
   function ask(self)
     self:tick(Clock.monotonic_ns())
     self.asking = true
   end
 
-  --- The caller's Reader answered.
+  --- Marks that the caller's Reader returned.
   function given(self)
     self:tick(Clock.monotonic_ns())
     self.asking = false
   end
 
-  --- `n` bytes of the body are queued.
+  --- Records that `n` bytes of the body are queued.
   function queue(self, n: integer)
     self:tick(Clock.monotonic_ns())
     self.unsent = self.unsent + n
   end
 
-  --- The peer took `n` of the bytes queued.
+  --- Records that the peer took `n` queued bytes.
   function took(self, n: integer)
     self:tick(Clock.monotonic_ns())
     self.unsent, self.moved = self.unsent - n, self.moved + n
   end
 
-  --- Whether the transfer is within its limits at `now`; nil and why not.
+  --- Returns true if the transfer is within its limits at `now`, or nil and a failure.
   function holds(self, now: integer): (true) | (nil, Failure)
     self:tick(now)
     local limits = self.limits
@@ -122,8 +117,8 @@ local class Measure
         :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
   end
 
-  --- How long, from `now`, a wait may last before [`holds`], called at
-  --- `now` too, has anything new to say; nil for ever.
+  --- Returns how long from `now` a wait may last before [`holds`] (when also called at `now`) has a new result, or
+  --- nil if there is no limit.
   function patience(self, now: integer): integer?
     local rest = self.window
     if rest ~= nil and (not self.asking or self.unsent > 0) then
@@ -136,8 +131,7 @@ local class Measure
   end
 end
 
---- A meter of a transfer held to `limits`, which waits for the peer from
---- `now` on.
+--- Returns a meter for a transfer held to `limits`, waiting for the peer starting at `now`.
 function Meter.new(limits: Meter.Limits, now: integer): Meter.Gauge
   local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
   local meter: Measure = {

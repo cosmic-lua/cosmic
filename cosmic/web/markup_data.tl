@@ -1,7 +1,6 @@
---- What the markup cosmic.web writes itself is given: the records of its
---- templates (`error_page.tmpl`, `csrf_field.tmpl`, `csrf_meta.tmpl`,
---- `htmx_head.tmpl`, `dev_tag.tmpl`), apart so that a template's import
---- of its record is no cycle.
+--- Data records for the templates that cosmic.web renders itself (`error_page.tmpl`, `csrf_field.tmpl`,
+--- `csrf_meta.tmpl`, `htmx_head.tmpl`, `dev_tag.tmpl`). Kept in a separate module so templates can import their
+--- records without creating a cycle.
 
 local type Html = require("cosmic.html")
 

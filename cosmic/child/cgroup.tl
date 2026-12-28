@@ -1,5 +1,5 @@
---- The cgroup of a sandbox's own that [`cosmic.child`] starts a program in where its policy limits what all its
---- processes use together (`limits.memory_bytes`, `limits.cpu_percent`). Use [`cosmic.child`].
+--- Per-sandbox cgroup management for [`cosmic.child`] when a policy limits combined resource use across processes
+--- (`limits.memory_bytes`, `limits.cpu_percent`). Use [`cosmic.child`].
 
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
@@ -12,8 +12,7 @@ local ROOT <const> = "/sys/fs/cgroup"
 local record Made
   --- Its directory.
   path: string
-  --- Its cgroup.procs, open for writing: the child joins by it, so it is in
-  --- the cgroup before it runs anything.
+  --- Open write descriptor for cgroup.procs, so the child joins the cgroup before running anything.
   procs: integer
 end
 
@@ -21,7 +20,7 @@ local record Cgroup
   type Made = Made
 end
 
---- The controllers `limits` need, or none for a policy no cgroup holds.
+--- Returns the cgroup controllers required by `limits`, or an empty list if no cgroup is needed.
 function Cgroup.controllers(limits?: Sandbox.Limits): {string}
   local given = limits or {}
   local needed: mut {string} = {}
@@ -30,9 +29,8 @@ function Cgroup.controllers(limits?: Sandbox.Limits): {string}
   return needed
 end
 
---- Where the cgroups of version 2 are mounted, in the text of
---- /proc/self/mountinfo: [`ROOT`], and each other place, since one bound
---- elsewhere shows the same files.
+--- Returns the version 2 cgroup mount points found in `mountinfo` (the text of /proc/self/mountinfo). Always includes
+--- [`ROOT`] and each other mount point, because one bound elsewhere shows the same files.
 function Cgroup.mounts(mountinfo: string): {string}
   local points: mut {string} = { ROOT }
   for line in mountinfo:gmatch("[^\n]+") do
@@ -46,9 +44,8 @@ function Cgroup.mounts(mountinfo: string): {string}
   return points
 end
 
---- Why a grant to write the host's `path` cannot stand beside a cgroup, or
---- "": a program that may write the cgroups' files, which are at `points`,
---- may raise its own limit.
+--- Returns an error message if a write grant on host `path` overlaps any cgroup mount in `points`, or "". A program
+--- that can write cgroup files could raise its own limits.
 function Cgroup.reached(path: string, points: {string}): string
   local real, _ = sys.realpath(path)
   local at = (real or path):gsub("/+$", "") .. "/"
@@ -62,14 +59,10 @@ function Cgroup.reached(path: string, points: {string}): string
   return ""
 end
 
---- The directory beside this process's own cgroup, in the one above it, or
---- nil and why it is not one to make a sandbox's cgroup in. `line` is the
---- text of /proc/self/cgroup.
----
---- A cgroup with processes in it can give no controller to one beneath it, so a
---- sandbox's stands beside this process's own and not beneath it. systemd
---- alone changes what is directly in a slice, and may take a controller from
---- it at any time, which would end the limit.
+--- Returns the parent directory of this process's cgroup (parsed from /proc/self/cgroup `line`) for creating sibling
+--- sandbox cgroups, or nil and a reason it cannot be used. A cgroup with processes cannot delegate controllers to
+--- child cgroups, so a sandbox cgroup must be a sibling of this process's cgroup. Direct children of a systemd slice
+--- are managed by systemd, which may remove controllers at any time and drop the limit.
 function Cgroup.beside(line: string): string?, string
   local own = line:match("^0::(/[^\n]*)") or line:match("\n0::(/[^\n]*)")
   if own == nil then return nil, "this process is in no cgroup of version 2" end
@@ -84,8 +77,8 @@ function Cgroup.beside(line: string): string?, string
   return ROOT .. above, ""
 end
 
---- Writes `value` to the control file `path`, or why not. A control file is
---- never made: open with no O_CREAT.
+--- Writes `value` to control file `path` and returns "" on success or an error message. Opens without O_CREAT so it
+--- never creates a control file.
 local function put(path: string, value: string): string
   local fd, why = sys.open(path, sys.O_WRONLY)
   if fd == nil then return path .. ": " .. why end
@@ -101,12 +94,12 @@ local function there(path: string): boolean
   return status ~= nil and status.exists
 end
 
---- Whether the list of controllers `text` names `name`.
+--- Whether the controller list `text` contains `name`.
 local function lists(text: string, name: string): boolean
   return (" " .. text:gsub("%s+", " ") .. " "):find(" " .. name .. " ", 1, true) ~= nil
 end
 
---- Has the cgroup `dir` give the ones in it each of `needed`, or why not.
+--- Enables each controller in `needed` for child cgroups of `dir`, returning "" or an error message.
 local function enable(dir: string, needed: {string}): string
   local file = dir .. "/cgroup.subtree_control"
   for _, name in ipairs(needed) do
@@ -120,28 +113,25 @@ local function enable(dir: string, needed: {string}): string
   return ""
 end
 
---- Ends every process in the cgroup `path` with SIGKILL, and lifts its CPU
---- limit, which would hold up their ending.
+--- Kills every process in cgroup `path` with SIGKILL and lifts its CPU limit so exiting is not throttled.
 function Cgroup.kill(path: string)
   local _ = put(path .. "/cgroup.kill", "1")
   if there(path .. "/cpu.max") then local _ = put(path .. "/cpu.max", "max 100000") end
 end
 
---- Removes the cgroup `path`: "" once it is gone, or why it is still there,
---- EBUSY while a process in it is ending.
+--- Removes cgroup `path`, returning "" when gone or an error message (EBUSY while a process is still exiting).
 function Cgroup.remove(path: string): string
   local gone, why, errno = sys.rmdir(path)
   if gone or errno == sys.ENOENT then return "" end
   return why
 end
 
---- The least memory a cgroup allows while its child starts. Until the child
---- executes its program it shares this process's memory, so the kernel, which
---- ends every process that shares a victim's, would end this one with it.
+--- Minimum memory limit while a child starts. Before exec, the child shares this process's memory, so an OOM kill on
+--- the child would also kill this process.
 local STARTING <const> = 256 << 20
 
---- Readies the new cgroup `path` for a start under `limits`, or why not:
---- [`Cgroup.hold`] sets the limits themselves.
+--- Prepares the new cgroup `path` for startup under `limits`, returning "" or an error message. [`Cgroup.hold`]
+--- applies the actual limits after exec.
 local function ready(path: string, limits: Sandbox.Limits): string
   local memory = limits.memory_bytes
   if memory == nil then return "" end
@@ -159,13 +149,12 @@ local function ready(path: string, limits: Sandbox.Limits): string
     end
   end
   if why ~= "" then return why end
-  -- Past the limit the sandbox ends whole, not one process of it.
+  -- Kill the whole sandbox on OOM, not just one process.
   return put(path .. "/memory.oom.group", "1")
 end
 
---- Holds the cgroup `path` to `limits`, or why not, once its child has
---- executed its program. What it uses past them by then is taken back, or
---- ends it.
+--- Applies `limits` to cgroup `path` after the child executes its program, returning "" or an error message. Excess
+--- memory already in use is reclaimed or triggers OOM.
 function Cgroup.hold(path: string, limits: Sandbox.Limits): string
   local memory, cpu = limits.memory_bytes, limits.cpu_percent
   if memory ~= nil then
@@ -179,8 +168,8 @@ end
 --- How many cgroups this process has made, which names the next.
 local made = 0
 
---- Makes the cgroup that [`Cgroup.hold`] holds to `limits`, or nil and why this
---- process cannot: `limits.memory_bytes: ...`.
+--- Creates a cgroup for [`Cgroup.hold`] to apply `limits` to, or returns nil and a reason
+--- (`limits.memory_bytes: ...`).
 function Cgroup.make(limits: Sandbox.Limits): Made?, string
   local function refused(why: string): nil, string
     return nil, "limits." .. (if limits.memory_bytes ~= nil then "memory_bytes" else "cpu_percent" end) ..
@@ -192,8 +181,8 @@ function Cgroup.make(limits: Sandbox.Limits): Made?, string
   if line == nil then return refused(tostring(line_why)) end
   local dir, dir_why = Cgroup.beside(line)
   if dir == nil then return refused(dir_why) end
-  -- The kernel lets a process move only between cgroups beneath one whose
-  -- cgroup.procs its mover may write.
+  -- The kernel only allows moving a process between cgroups under a common ancestor whose cgroup.procs the mover can
+  -- write.
   local above, above_why = sys.open(dir .. "/cgroup.procs", sys.O_WRONLY)
   if above == nil then return refused(dir .. "/cgroup.procs: " .. above_why) end
   local _, _ = sys.close(above)

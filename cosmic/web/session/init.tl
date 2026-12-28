@@ -20,42 +20,31 @@
 ---       },
 ---     }
 ---
---- The middleware is lazy: a request that never touches the session reads
---- no cookie, queries nothing and sends no `Set-Cookie` and no `Vary`. A
---- request that reads it gets `Vary: Cookie` (and `Cache-Control: private`
---- unless the response sets its own); one that changes it gets a
---- `Set-Cookie`, and one that only reads gets none. A tampered, expired or
---- unknown cookie is an anonymous session, never an error, and is expired
---- on the way out. A handler that raises, which the app has turned into a 500
---- by the time the middleware sees it, saves nothing; a 4xx keeps what the
---- handler changed, as a handler may flash and return 422 on purpose.
+--- The middleware is lazy: a request that never touches the session reads no cookie, queries nothing and sends no
+--- `Set-Cookie` and no `Vary`. A request that reads the session gets `Vary: Cookie`, and `Cache-Control: private`
+--- unless the response sets its own. A request that changes the session gets a `Set-Cookie`. One that only reads gets
+--- none. A tampered, expired or unknown cookie is an anonymous session, never an error, and is expired on the way
+--- out. A handler that raises (which the app turns into a 500 before the middleware sees it) saves nothing. A 4xx
+--- response keeps what the handler changed, because a handler may flash and return 422 on purpose.
 ---
---- Values are [`Json.Value`]s, so the checker refuses any other at the call;
---- `set` still raises for one that nests too deep, is not UTF-8 or holds a NaN
---- or an infinity, so the trace is the handler's. A [`Json.null`] kept in the session
---- reads back as [`Json.null`] from either store. A nested table that `get`
---- returns is the session's own: change it, then `set` it again, or the
---- change is not saved. Two requests that change the session at once (htmx
---- loading three fragments) race: the signed cookie keeps whichever
---- response the browser applied last, the SQLite store merges the keys each
---- wrote.
+--- Values are [`Json.Value`]s, so the checker refuses any other type at the call site. `set` still raises for a value
+--- that nests too deep, is not UTF-8, or holds a NaN or an infinity, so the stack trace points to the handler. A
+--- [`Json.null`] kept in the session reads back as [`Json.null`] from either store. A nested table that `get` returns
+--- is the session's own: change it, then `set` it again, or the change is not saved. Two requests that change the
+--- session at once (for example, htmx loading three fragments) race. The signed cookie keeps whichever response the
+--- browser applied last, while the SQLite store merges the keys each wrote.
 ---
---- After the middleware has built the response the handle is frozen, and a
---- write raises: a streamed response's head is already sent, so make every
---- change before returning.
+--- After the middleware builds the response, the handle is frozen and any write raises. A streamed response's head is
+--- already sent, so make every change before returning.
 ---
---- The cookie is `Secure` and named `__Host-session` (`__Secure-session`
---- with a `domain`) unless `secure = false` is given, whatever scheme the
---- request came over, since behind a proxy that ends TLS the app may see
---- http. The prefix makes a browser refuse a cookie of that name from a page
---- over http or from a sibling subdomain, so none can be planted in its place.
---- An app in development mode ([`Dev.app`]) follows the request's scheme
---- instead, so its session works over plain http. [`Web.serve`] serves such
---- an app on the loopback alone and refuses it a `trusted_proxy`; one served
---- through [`Server.serve`] directly skips that guard, and its cookie goes
---- without `Secure` over http wherever it listens. A browser sends a `Secure` cookie only over https: an app
---- served over plain http beyond development passes `secure = false`, and its
---- cookie is named `session`.
+--- Unless `secure = false` is given, the cookie is `Secure` and named `__Host-session` (`__Secure-session` with a
+--- `domain`). This holds for any request scheme, because an app behind a TLS-terminating proxy may see http. The
+--- prefix makes a browser refuse a cookie of that name from a page over http or from a sibling subdomain, so none can
+--- be planted in its place. An app in development mode ([`Dev.app`]) follows the request's scheme instead, so its
+--- session works over plain http. [`Web.serve`] serves a development app on loopback alone and refuses
+--- `trusted_proxy`. Serving it through [`Server.serve`] directly skips that guard, so its cookie goes without
+--- `Secure` over http wherever it listens. A browser sends a `Secure` cookie only over https. An app served over
+--- plain http outside development passes `secure = false`, and its cookie is named `session`.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -86,8 +75,8 @@ local record Session
     --- Set by a store that read the session under a key it is retiring: the
     --- middleware saves it again, signed by the newest.
     stale?: boolean
-    --- When a store that notes use ([`Store.seen`]) last noted this
-    --- session in use, in seconds since the epoch; nil where it never has.
+    --- When a store with [`Store.seen`] last recorded this session in use, in seconds since the epoch, or nil if it
+    --- never has.
     seen_at?: integer
   end
 
@@ -103,10 +92,9 @@ local record Session
     cleared?: boolean
     --- Whether the session is to take a new id, keeping its data.
     mut regenerated?: boolean
-    --- The user the app bound the session to ([`Handle.bind_subject`]), for
-    --- a store that can find sessions by it; nil when not bound. Who
-    --- [`Web.oidc`] or [`Web.passkeys`] logged in is not here but in the
-    --- session's values.
+    --- The user the app bound the session to ([`Handle.bind_subject`]), for a store that can find sessions by user,
+    --- or nil when not bound. The user logged in by [`Web.oidc`] or [`Web.passkeys`] is in the session's values, not
+    --- here.
     mut subject?: string
     --- The label the session was given, "" to remove it; nil when not
     --- changed.
@@ -116,14 +104,12 @@ local record Session
   --- Where a session is kept. `cookie` is the name of the session cookie
   --- the token travels in, for a store that binds one to the other.
   record Store
-    --- The data `token` names; false when it names none (absent,
-    --- tampered, unknown, expired), which makes the request anonymous.
-    --- Nil and a [`Failure`] when the store itself failed, which is a 500.
+    --- Returns the data for `token`. Returns false when `token` is absent, tampered, unknown or expired, which makes
+    --- the request anonymous. Returns nil and a [`Failure`] when the store fails, which results in a 500.
     load: function(Store, token: string, now: integer, cookie: string): (Data | false) | (nil, Failure)
-    --- Keeps `data`, the session as the request saw it with its changes
-    --- applied, and returns the token to send. `previous` is the token the
-    --- request came with, "" for a new session. Nil and a Failure when it cannot
-    --- (the cookie store when the token is too big), which is a 500.
+    --- Saves `data` (the session as the request saw it with its changes applied) and returns the token to send.
+    --- `previous` is the token the request came with, or "" for a new session. Returns nil and a Failure when the
+    --- store cannot save (such as the cookie store when the token is too big), which results in a 500.
     save: function(Store, previous: string, data: Data, changes: Changes, now: integer,
         cookie: string): (string) | (nil, Failure)
     --- Revokes `token` where the store can.
@@ -131,17 +117,13 @@ local record Session
     --- Whether `destroy` revokes: false for a signed cookie, which
     --- lives until it expires wherever it was copied.
     revocable: boolean
-    --- Whether what a session holds stays on the server, its token being an
-    --- id: nil for a store that puts it in the cookie, signed or encrypted,
-    --- also where that one can revoke. [`Handle.on_server`] says it.
+    --- Whether session data stays on the server with the token as an id. Nil for a store that puts the data in a
+    --- signed or encrypted cookie, even if that store can revoke. Exposed by [`Handle.on_server`].
     on_server?: boolean
-    --- Notes that the session `token` names was used at `now`, from the
-    --- client address `from` ("" where none is known), for a store that
-    --- keeps when each session was last seen. `data` is the session as the
-    --- request loaded it, so a store can skip a note it made recently. The
-    --- middleware calls it after a request that read or saved a session
-    --- and was not a 500; a store that fails to note it loses the note, not
-    --- the request.
+    --- Records that the session for `token` was used at `now` from client address `from` ("" if unknown), for stores
+    --- that track when each session was last seen. `data` is the session as the request loaded it, so the store can
+    --- skip a recent update. The middleware calls this after a non-500 request that read or saved a session. A store
+    --- that fails to record it drops the update without failing the request.
     seen?: function(Store, token: string, data: Data, now: integer, from: string)
   end
 
@@ -150,26 +132,24 @@ local record Session
     --- Where sessions are kept. Required: the choice, and its key, are
     --- visible at the top of the app.
     store: Store
-    --- The cookie's name ("session"), which a `Secure` cookie carries after
-    --- "__Host-" ("__Secure-" with a `domain`). A name given with either
-    --- prefix raises: the middleware adds it.
+    --- The cookie's name ("session"). A `Secure` cookie prefixes it with "__Host-", or "__Secure-" when `domain` is
+    --- set. Passing a name with either prefix raises, because the middleware adds it.
     cookie_name?: string
-    --- The lifetime from the session's start, in nanoseconds, at least a
-    --- second (14 days). It counts in whole seconds: a fraction is dropped.
+    --- The session lifetime from creation in nanoseconds, at least one second (default 14 days). Counts in whole
+    --- seconds, dropping any fraction.
     max_age_ns?: integer
-    --- Extend the lifetime on use (false): once less than half of
-    --- `max_age_ns` is left, a request that reads the session renews it, so
-    --- it writes at most about twice a period.
+    --- Whether to extend the lifetime on use (default false). Once less than half of `max_age_ns` remains, a request
+    --- that reads the session renews it, writing at most about twice per lifetime.
     rolling?: boolean
-    --- The cookie's path ("/"); a `Secure` cookie without a `domain`,
-    --- being `__Host-`, takes "/" alone.
+    --- The cookie's path (default "/"). A `Secure` cookie without a `domain` uses the `__Host-` prefix and only
+    --- allows "/".
     path?: string
     --- The cookie's domain (none: host-only).
     domain?: string
     --- "Lax" by default.
     same_site?: Cookies.SameSite
-    --- The cookie's `Secure`: true unless false is given, and nil follows
-    --- the request's scheme in an app in development mode ([`Dev.app`]).
+    --- The cookie's `Secure` attribute. Defaults to true, except in development mode ([`Dev.app`]) where nil follows
+    --- the request's scheme.
     secure?: boolean
     --- The time in seconds since the epoch, for a test.
     now?: function(): integer
@@ -185,10 +165,8 @@ local record Session
     get_integer: function(Handle, key: string): integer?
     --- The value at `key` when it is a boolean.
     get_boolean: function(Handle, key: string): boolean?
-    --- Keeps `value` at `key`; a nil value removes the key, as `delete` does.
-    --- Raises when the value is not JSON or nests past [`Session.MAX_DEPTH`],
-    --- when the key is empty or the reserved "_flash", and after the response
-    --- has been built.
+    --- Stores `value` at `key`. A nil `value` removes `key`, as `delete` does. Raises if `value` is not JSON or nests
+    --- past [`Session.MAX_DEPTH`], if `key` is empty or the reserved "_flash", or after the response is built.
     set: function(Handle, key: string, value: Json.Value?)
     --- Removes `key`.
     delete: function(Handle, key: string)
@@ -196,56 +174,48 @@ local record Session
     pop: function(Handle, key: string): Json.Value?
     --- Removes every value.
     clear: function(Handle)
-    --- Gives the session a new id (and a new lifetime), keeping its data
-    --- but the CSRF secret, which the next [`Csrf.token`] draws anew: call it
-    --- at login and on any change of privilege. A signed cookie
-    --- cannot revoke the old one.
+    --- Gives the session a new id and lifetime, keeping its data except the CSRF secret (which the next
+    --- [`Csrf.token`] draws anew). Call this at login and on any change of privilege. A signed cookie cannot revoke
+    --- the old token.
     regenerate: function(Handle)
-    --- Revokes the session and expires the cookie (logout), even when the
-    --- response turns out to be a 500: a logout that errors afterwards still
-    --- logs out. The handle is then an empty anonymous session that may be
-    --- written again, which starts a new one (saved only if the response is
-    --- not a 500).
+    --- Revokes the session and expires the cookie (logout), even if the response is a 500, so a failing logout still
+    --- logs out. The handle becomes an empty anonymous session that can be written again to start a new session
+    --- (saved only if the response is not a 500).
     invalidate: function(Handle)
-    --- Adds a message for the next page: at most 10 are kept (the oldest
-    --- go) of at most 500 bytes. Raises for a kind or text that is not UTF-8.
+    --- Adds a message of at most 500 bytes for the next page. At most 10 messages are kept, dropping the oldest.
+    --- Raises if `kind` or `text` is not UTF-8.
     flash: function(Handle, kind: string, text: string)
     --- The pending messages, removed: each is shown once.
     take_flashes: function(Handle): {Flash}
     --- Whether the request came without a valid session.
     fresh: function(Handle): boolean
-    --- Whether what the session holds stays on the server
-    --- ([`Store.on_server`]): false for a signed cookie, which the browser
-    --- can read and which has little room.
+    --- Whether session data stays on the server ([`Store.on_server`]). False for a signed cookie, which the browser
+    --- can read and which has limited space.
     on_server: function(Handle): boolean
     --- The session's id where the store has one (SQLite), else "". It is a
     --- credential: never log it.
     id: function(Handle): string
-    --- Binds the session to a user, so a store that can ([`cosmic.web.session.sqlite`])
-    --- ends all of one user's sessions at once; a no-op on a signed cookie.
-    --- It takes the place of the user bound before. It is for the app's own
-    --- login or account key: that store finds a login of [`Web.oidc`] or
-    --- [`Web.passkeys`] with no binding, by who logged in, and by this too.
-    --- A later login of either leaves the binding, as it leaves the app's
-    --- values: where it may be another person's, bind the session again.
+    --- Binds the session to a user so a supporting store ([`cosmic.web.session.sqlite`]) can end all of that user's
+    --- sessions at once. A no-op on a signed cookie. Replaces any previously bound user.
+    ---
+    --- This is for the app's own login or account key. The SQLite store already finds [`Web.oidc`] and
+    --- [`Web.passkeys`] logins by who logged in without a binding, and by this binding too. A later login of either
+    --- leaves this binding in place, just as it leaves the app's values. If it may be a different person, bind the
+    --- session again.
     bind_subject: function(Handle, subject: string)
-    --- Gives the session a label to show in a list of sessions ("M's
-    --- iPad"), or removes it with ""; a no-op on a signed cookie. Raises for
-    --- a label that is not UTF-8 or is longer than [`Session.MAX_LABEL`]
-    --- bytes.
+    --- Sets a label for the session to show in a session list ("M's iPad"), or removes it when `text` is "". A no-op
+    --- on a signed cookie. Raises if `text` is not UTF-8 or is longer than [`Session.MAX_LABEL`] bytes.
     label: function(Handle, text: string)
   end
 
   --- The key the middleware keeps the request's [`Session.Handle`] under.
   KEY: Types.Key<Handle>
-  --- The key [`cosmic.web.csrf`] keeps its secret under ("_csrf"). The session
-  --- drops it at `regenerate`, `clear` and `invalidate`: a token belongs to one
-  --- identity of the session, so what a login changes, and a fixed session
-  --- cookie planted before it, cannot carry a token across.
+  --- The key where [`cosmic.web.csrf`] stores its secret ("_csrf"). The session drops it on `regenerate`, `clear` and
+  --- `invalidate`. A token belongs to one session identity, so neither a login nor a fixed session cookie planted
+  --- before login can carry a token across.
   CSRF_KEY: string
-  --- How many arrays and objects a session may nest, counting the object
-  --- that holds the values (16): `set` refuses a deeper value and a store
-  --- refuses to save, or to load, one.
+  --- Maximum nesting depth of arrays and objects in a session, including the root values object (16). `set` refuses
+  --- deeper values, and stores refuse to save or load them.
   MAX_DEPTH: integer
   --- The longest label a session may be given, in bytes (200).
   MAX_LABEL: integer
@@ -445,8 +415,8 @@ local function make_handle(st: State): Session.Handle
     regenerate = function(_: Session.Handle)
       writable(st)
       delete_value(st, Session.CSRF_KEY)
-      -- Named as removed though this request saw none: a store that merges
-      -- may hold one another request drew since, with a planted cookie.
+      -- Mark as removed even if this request saw none: a merging store may hold a secret that another request drew
+      -- since, using a planted cookie.
       remove_key(st.changes.removed, Session.CSRF_KEY)
       st.changes.removed[#st.changes.removed + 1] = Session.CSRF_KEY
       st.changes.regenerated = true
@@ -556,9 +526,8 @@ local function expire(res: Types.Response, cookie: string, opts: Session.Options
   Response.add_header(res, "Set-Cookie", line)
 end
 
---- Builds the middleware that gives each request a lazy session: see this
---- module's description. Raises for an option that cannot work, naming it,
---- before the app serves. `opts` is the store and the cookie.
+--- Builds the middleware that gives each request a lazy session (see the module description). Raises before the app
+--- serves if an option is invalid, naming it. `opts` configures the store and the cookie.
 function Session.middleware(opts: Session.Options): Types.Middleware
   local max_age_ns = opts.max_age_ns or Clock.seconds(14 * DAY)
   if max_age_ns < Clock.seconds(1) then

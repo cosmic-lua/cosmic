@@ -17,9 +17,8 @@ local Web = require("cosmic.web")
 local record Example
 end
 
---- A page behind a login: a visit with nobody logged in is sent to the
---- provider, and the provider's response logs in and comes back. The
---- provider here is a stand-in that logs in anyone as `ada`.
+--- A page behind a login: an unauthenticated visit redirects to the provider, and the callback logs the user in and
+--- returns to the page. The provider here is a stand-in that logs everyone in as `ada`.
 function Example.oidc()
   local issuer = "https://id.example.com"
   local nonce: mut {string: string} = {}

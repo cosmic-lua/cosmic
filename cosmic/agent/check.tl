@@ -1,14 +1,10 @@
 --- @public
---- Checks to set as an agent's `before` ([`Agent.Before`]): each says
---- why a call may not run, or nil. They are one layer of policy, the
---- agent's own, over what a call means to do; the sandbox (`sandbox`,
---- cosmic.agent.policy) holds what code that runs can do, whatever it
---- means.
+--- Checks to use as an agent's `before` hook ([`Agent.Before`]). Each returns a reason to block a call, or nil to
+--- allow it. These checks form the agent's policy layer over what a call intends to do. The sandbox (`sandbox`,
+--- cosmic.agent.policy) enforces what running code can actually do.
 ---
---- Each sees the model's tool calls and a snippet's calls of the agent
---- (`caller` "code", named history, mcp.servers, mcp.tools
---- or mcp.call) alike: name a snippet's calls too where it is
---- to make them.
+--- Each check sees both the model's tool calls and a snippet's calls into the agent (`caller` "code", named history,
+--- mcp.servers, mcp.tools or mcp.call). Include those snippet call names if snippets are allowed to make them.
 ---
 ---     agent.before = Check.all({
 ---       Check.only({ "run", "history" }),
@@ -22,7 +18,7 @@ local String = require("cosmic.string")
 local record Check
 end
 
---- Each of `checks` in turn: the first reason blocks the call.
+--- Runs each check in `checks` in order and returns the first reason that blocks the call.
 function Check.all(checks: {Agent.Before}): Agent.Before
   return function(call: Agent.Call): string?
     for _, c in ipairs(checks) do
@@ -33,10 +29,9 @@ function Check.all(checks: {Agent.Before}): Agent.Before
   end
 end
 
---- Blocks a call of any name not in `names`: a tool, or a snippet's call
---- of the agent, so `{ "run" }` lets a snippet make none, and
---- `{ "run", "history", "mcp.servers", "mcp.tools", "mcp.call" }`
---- lets it query and reach the MCP servers.
+--- Blocks any call whose name is not in `names`, covering both tools and snippet calls into the agent. For example,
+--- `{ "run" }` blocks all snippet calls, while `{ "run", "history", "mcp.servers", "mcp.tools", "mcp.call" }` lets
+--- snippets query and reach the MCP servers.
 function Check.only(names: {string}): Agent.Before
   local named: mut {string: boolean} = {}
   for _, n in ipairs(names) do
@@ -48,11 +43,10 @@ function Check.only(names: {string}): Agent.Before
   end
 end
 
---- Blocks the calls of each tool in `counts` past its count: they are
---- counted from when the check is made, so make one an agent. A call it
---- lets by is counted, so put it last in [`Check.all`], where the checks
---- before it have let the call by too. It counts by name, whoever calls:
---- a tool and a snippet's call of the agent (history, for one) are counted apart.
+--- Blocks calls to each name in `counts` once its limit is reached. Counts start when the check is created, so create
+--- one per agent. Because every allowed call is counted, put this check last in [`Check.all`] so earlier checks run
+--- first. Calls are counted by name regardless of caller, so tools and snippet calls (such as history) have separate
+--- counts.
 ---
 ---     agent.before = Check.budget({ run = 20, write = 5 })
 function Check.budget(counts: {string: integer}): Agent.Before
@@ -69,18 +63,16 @@ function Check.budget(counts: {string: integer}): Agent.Before
   end
 end
 
---- Blocks a call that touches a path (each tool's `paths`) that
---- `policy` does not permit ([`Sandbox.permits`], from the call's
---- directory): each path by its real name, a file made asking `c` of its
---- directory. A tool that says no paths
---- passes, and run says none, though its snippets reach what the
---- sandbox lets them: hold those with the sandbox, or [`Check.only`]. A
---- snippet's call of the agent has none.
+--- Blocks a call if `policy` does not permit any path in the tool's `paths` ([`Sandbox.permits`], relative to the
+--- call's directory). Each path is checked by its real path, and creating a file requires `c` on its directory. Tools
+--- that report no paths pass, including run, whose snippets can still reach whatever the sandbox allows; restrict
+--- those with the sandbox or [`Check.only`]. Snippet calls into the agent have no paths.
 ---
 ---     agent.before = Check.paths({ grants = { { path = cwd, letters = "rwc" }, { path = "/usr", letters = "r" } } })
 function Check.paths(policy: Sandbox.Policy): Agent.Before
   return function(call: Agent.Call): string?
-    -- As the tools ask: each action of a path at the real name the one before gave.
+    -- Matches what the tools do: check each subsequent action on a path against the real path returned by the
+    -- previous check.
     local real_of: mut {string: string} = {}
     for _, t in ipairs(call.paths) do
       local real, why = Sandbox.permits(policy, real_of[t.path] or t.path, t.action, call.cwd)
@@ -93,7 +85,7 @@ function Check.paths(policy: Sandbox.Policy): Agent.Before
   end
 end
 
---- Blocks a call unless `yes` says it may run: a UI asks the user in it.
+--- Blocks a call unless `yes` returns true, allowing a UI to prompt the user.
 function Check.ask(yes: function(call: Agent.Call): boolean): Agent.Before
   return function(call: Agent.Call): string?
     if yes(call) then return nil end

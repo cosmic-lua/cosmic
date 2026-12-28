@@ -48,9 +48,8 @@ function Example.load_and_filter()
   assert(db:close())
 end
 
---- A large corpus is searched in two passes with `candidates`: the sign
---- bits of each dimension pick that many rows cheaply, and only those are
---- scored exactly. It is approximate, so measure its recall on your data.
+--- Search a large corpus in two passes with `candidates`: the sign bits of each dimension pick that many rows
+--- cheaply, and only those rows are scored exactly. The result is approximate, so measure recall on your data.
 function Example.binary_first_pass()
   local corpus = Vector.corpus(4)
   for id = 1, 100 do

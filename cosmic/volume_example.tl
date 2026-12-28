@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.volume`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.volume`], shown by `cosmic docs` under the symbol each demonstrates and run by
+--- `cosmic test` like any other test. See the `examples` table in doc/design.md.
 
 local Fs = require("cosmic.fs")
 local Volume = require("cosmic.volume")
@@ -24,7 +23,7 @@ function Example.open()
   assert(Fs.remove_tree(dir))
 end
 
---- Files that are gone with the program, at a path that the disk does not have.
+--- In-memory files at a path not on disk, discarded when the program exits.
 function Example.memory()
   local scratch <close> = assert(Volume.memory())
   assert(scratch:mount("/scratch"))
@@ -32,7 +31,7 @@ function Example.memory()
   assert(table.concat(assert(Fs.list("/scratch")), " ") == "draft")
 end
 
---- A moment marked before a change, what the change did, and the way back.
+--- Taking a snapshot before a change, listing the changes, and restoring the snapshot.
 function Example.snapshot()
   local home <close> = assert(Volume.memory())
   assert(home:mount("/home"))
@@ -45,7 +44,7 @@ function Example.snapshot()
   assert(changes[2]!.what == "changed" and changes[2]!.path == "/plan.txt")
   local undone = assert(home:restore(before.id))
   assert(Fs.read("/home/plan.txt") == "first")
-  -- The return is itself a change to undo.
+  -- Restoring is itself a change that can be undone.
   assert(home:restore(undone.id))
   assert(Fs.read("/home/plan.txt") == "second")
 end

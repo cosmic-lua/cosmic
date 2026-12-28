@@ -8,30 +8,24 @@
 ---     --
 ---     -- Ask [the **shop**](https://example.com/shop).
 ---
---- It is for a program or a model that reads pages. The whole page is written, menus and all: for its main part alone,
---- hand it `HtmlTree.elements(page, "main")[1]` where there is one.
+--- It is for a program or a model that reads pages. The whole page is written, menus and all. To write only the main
+--- part, pass `HtmlTree.elements(page, "main")[1]` when present.\n\nThe output includes the text from
+--- [`HtmlTree.text`] and image `alt` text. Words that look like Markdown are escaped, so a page cannot write a
+--- heading, a link, or raw HTML that it does not have. (A reader that links bare URLs and addresses, as GitHub's
+--- does, still links them.) Only `http`, `https`, `mailto`, and relative URLs become links. Other URLs and in-page
+--- anchors (`#notes`) are written as plain text. The text itself is still untrusted.\n\nWhat Markdown cannot
+--- represent is simplified:\n\n- A heading or a cell is one line, so the blocks in it run together separated by a
+--- space.\n- A table is treated as layout, with its rows written one under another, if it has a single column, a
+--- single row with no header, or a cell or caption containing a table, list, heading, `<pre>`, quote, or second
+--- paragraph. A table whose first row is not a header gets an empty header row. A cell spanning several columns or
+--- rows is written once.\n- Quotes and lists nest at most 10 deep, and deeper nesting stays at that depth.\n- A link
+--- around several blocks applies to the first block only. Links in a `<pre>` and emphasis that Markdown cannot parse
+--- back are omitted.
 ---
---- What the page shows is what [`HtmlTree.text`] gives, and the `alt` words of its images. Words that look like Markdown
---- are escaped, so a page cannot write a heading, a link or raw HTML that it does not have. (A reader that makes links of
---- bare URLs and addresses, as GitHub's does, still makes them.) A link is written only to `http`, `https`, `mailto` or a
---- relative URL; any other is its words alone, as is one to a place in the page (`#notes`). The words themselves are
---- still a stranger's.
----
---- What Markdown cannot say is left simpler:
----
---- - A heading or a cell is one line, so the blocks in it run together with a space between.
---- - A table with a table, a list, a heading, a `<pre>`, a quote or a second paragraph in a cell or its caption is there
----   for layout: its rows are written one under another. So is one with a single column, or a single row and no header. A table whose
----   first row is no header gets an empty one. A cell over several columns or rows is written once.
---- - Quotes and lists nest at most 10 deep, and what is deeper stands at that depth.
---- - A link around several blocks goes on the first, and one in a `<pre>` is left out. So is emphasis where Markdown
----   could not read it back.
----
---- Each line of a list or a quote repeats what opens it, so a page made for it can be some 100 times as long in Markdown.
---- The URLs, which a long `<base>` repeats, are at most 10 MB, and at most 20 MB of the base are read to resolve them. A
---- link past either is its words alone.
----
---- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
+--- Each line of a list or a quote repeats what opens it, so a crafted page can expand about 100 times in Markdown.
+--- Written URLs are capped at 10 MB in total (since a long `<base>` repeats across links), and at most 20 MB of the
+--- base are read to resolve them. Links past either limit are written as plain text.\n\nThe dialect is CommonMark
+--- with the tables and `~~` of GitHub Flavored Markdown (GFM), which [`cosmic.markdown`] also reads.
 --- @public
 --- @computes
 
@@ -41,8 +35,9 @@ local Url = require("cosmic.url")
 
 local record HtmlMarkdown
   record Options
-    --- The page's own URL, so that relative links and images are written whole. Without it they stay as the page has
-    --- them. A `<base>` counts too where it is in what is written: the one in a page's head is not in its `<main>`.
+    --- The page's URL, used to turn relative links and images into full URLs. Without it, they stay as written on the
+    --- page. A `<base>` element also counts when it is inside the converted content. One in the page's head is not in
+    --- its `<main>`.
     base?: string
   end
 end
@@ -59,14 +54,14 @@ local MAX_URL <const> = 2000
 local MAX_URLS <const> = 10000000
 --- The most bytes of the base read, over all relative URLs resolved against it.
 local MAX_RESOLVED <const> = 20000000
---- The longest `href`, `src` or `class` read; a longer one is as none. A look into a table compares the whole of a long
---- string, so one a browser makes again in each paragraph costs its length each time.
+--- The longest `href`, `src`, or `class` read; longer values are ignored. Table lookup compares the whole string, so
+--- a long value repeated in each paragraph costs its length each time.
 local MAX_ATTRIBUTE <const> = 2 * MAX_URL
 --- The most empty cells written, over all tables: `colspan` makes many of a few bytes.
 local MAX_PADDING <const> = 20000
 
---- What a page as a whole may still have written, and what is known of its attributes. A browser makes a `<b>` or an `<a>`
---- that is left open again in each paragraph, with the same attributes, so what each says is kept.
+--- Remaining page-wide budgets and cached attribute results. A browser repeats an unclosed `<b>` or `<a>` in each
+--- paragraph with the same attributes, so parsed attribute values are cached.
 local record Limits
   mut urls: integer
   mut resolved: integer
@@ -88,7 +83,7 @@ local record Style
   strong: boolean
   em: boolean
   strike: boolean
-  --- They are code.
+  --- Whether the words are code.
   code: boolean
   link?: Link
 end
@@ -104,8 +99,8 @@ end
 
 -- Text -------------------------------------------------------------------------------------------------------------------
 
---- `text` with a `\` ahead of each character that Markdown would read. What matters only where a line begins is left to
---- [`guarded`]. In a `cell` a `|` is one of them.
+--- Returns `text` with a `\` before each character that Markdown would interpret. Line-start syntax is left to
+--- [`guarded`]. When `cell` is true, `|` is escaped too.
 local function escaped(text: string, cell: boolean): string
   return (text:gsub("()([\\`*_%[%]<&~|!])", function(at: integer, c: string): string
     local bare = false
@@ -127,7 +122,8 @@ local function escaped(text: string, cell: boolean): string
   end))
 end
 
---- `line`, the first of a block or one after a line break, with a `\` ahead of what would make it another block.
+--- Returns `line` (at the start of a block or after a line break) with a `\` before syntax that would start another
+--- block.
 local function guarded(line: string): string
   if line:find("^[-+*#>=|:]") ~= nil then
     if line:find("^[-+*]%f[%s%z]") ~= nil or line:find("^#+%f[%s%z]") ~= nil or line:find("^>") ~= nil or
@@ -141,9 +137,9 @@ local function guarded(line: string): string
   return line
 end
 
---- `text` as a code span, or nil where a `cell` could not hold it: a `|` there is written `\|`, which a `\` ahead of it
---- would undo. Nor may one `in_link` hold `]:`, since `[a]: b` at the start of a line names a link and shows nothing,
---- whatever its `]` stands in.
+--- Returns `text` as a code span, or nil if it cannot be written safely. In a `cell`, each `|` is written `\|`, which
+--- a preceding `\` would undo. When `in_link` is true, `text` cannot contain `]:`. `[a]: b` at the start of a line
+--- defines a link and shows nothing, no matter what contains its `]`.
 local function code_span(text: string, cell: boolean, in_link: boolean): string?
   if in_link and text:find("]:", 1, true) ~= nil then return nil end
   if cell then
@@ -159,17 +155,17 @@ local function code_span(text: string, cell: boolean, in_link: boolean): string?
   return fence .. pad .. text .. pad .. fence
 end
 
---- What a character is where emphasis opens or closes by it. Readers do not agree on which characters outside ASCII are
---- punctuation or symbols: "other" is one that may be.
+--- Character class next to an emphasis mark. Readers do not agree on which characters outside ASCII are punctuation
+--- or symbols, so "other" covers any character that may be.
 local enum Class "space" "mark" "letter" "other" end
 
---- How the letters begin that often have emphasis in the middle of a word, or have no spaces between words: those of
---- Latin, Greek, Cyrillic, kana, Han and Hangul. None is punctuation or a symbol to any reader.
+--- Leading byte patterns for letters that often have emphasis inside a word or have no spaces between words: Latin,
+--- Greek, Cyrillic, kana, Han and Hangul. No reader treats them as punctuation or symbols.
 local LETTERS <const>: {string} = { "^%w", "^[\xC4-\xCA\xD0\xD1\xD3\xE5-\xE9\xEB\xEC]", "^\xC3[^\x97\xB7]", "^\xCE[\x88-\xBF]",
   "^\xCF[^\xB6]", "^\xE3\x81", "^\xE3\x82[^\x9B\x9C\xA0]", "^\xE3\x83[^\xBB]", "^\xE4[^\xB7]", "^\xEA[\xB0-\xBF]",
   "^\xED[\x80-\x9D]" }
 
---- The class of the character that is `bytes`.
+--- Returns the class of the character in `bytes`.
 local function class_of(bytes: string): Class
   local first = bytes:byte()
   if first == nil or first == 32 or first == 10 then return "space" end
@@ -188,28 +184,29 @@ local function last_class(text: string): Class
   return class_of(text:match("[%z\1-\127\192-\255][\128-\191]*$", math.max(1, #text - 3)) or "\xFF")
 end
 
---- An emphasis that is open: its marks, and where in the output they stand.
+--- An open emphasis: its marks and their position in the output.
 local record Mark
   marks: string
   at: integer
 end
 
---- Writes one line of runs, or one of each line break, and puts emphasis only where it is read as such: a mark opens
---- where a letter follows it, or where it follows a space or a mark, and closes the other way round.
+--- Writes a line of runs, split on line breaks, and emits emphasis only where readers parse it as emphasis. A mark
+--- opens before a letter or after a space or mark, and closes in the opposite position.
 local class Line
   out: mut {string}
   open: mut {Mark}
   --- The class of the character written last.
   mut behind: Class
-  --- Whether a code span was written last: another would run into it, and marks between may yet be taken back.
+  --- Whether a code span was written last. Another code span would run into it, and marks between them may still be
+  --- removed.
   mut code: boolean
 
   function put(self, text: string)
     self.out[#self.out + 1] = text
   end
 
-  --- Closes each emphasis that `style` does not have, and each in it, where `ahead` is the class of the next character.
-  --- True where a mark was written.
+  --- Closes each open emphasis that `style` lacks, and any nested inside it, with `ahead` as the class of the next
+  --- character. Returns true if it wrote a mark.
   function close(self, style: Style?, ahead: Class): boolean
     local keep = 0
     for _, mark in ipairs(self.open) do
@@ -238,7 +235,7 @@ local class Line
     return closes
   end
 
-  --- Opens what `style` has and is not open, where `ahead` is the class of the next character.
+  --- Opens each emphasis that `style` has and is not yet open, with `ahead` as the class of the next character.
   function start(self, style: Style, ahead: Class)
     local wanted: mut {string} = {}
     local has: mut {string: boolean} = {}
@@ -262,8 +259,8 @@ local class Line
     end
   end
 
-  --- Writes `written`, which shows in `style`, after `gap`; `plain` stands for it where it is a code span and would run
-  --- into another.
+  --- Writes `written` in `style` after `gap`. Uses `plain` instead when `written` is a code span that would run into
+  --- the previous one.
   function add(self, gap: string, written: string, style: Style, plain?: string)
     local ahead = first_class(written)
     local closed = self:close(style, if gap ~= "" then "space" else ahead end)
@@ -285,7 +282,7 @@ local class Line
   end
 end
 
---- `runs` in Markdown. In a `cell` it is for a table.
+--- Returns `runs` as Markdown, formatted for a table cell when `cell` is true.
 local function spelled(runs: {Run}, limits: Limits, cell: boolean, in_link: boolean): string
   local line: Line = { out = {}, open = {}, behind = "space", code = false }
   local at = 1
@@ -294,7 +291,7 @@ local function spelled(runs: {Run}, limits: Limits, cell: boolean, in_link: bool
     if run == nil then break end
     local link = run.style.link
     if link ~= nil and not in_link and not link.written and #link.url <= limits.urls then
-      -- The runs of one link, which open the emphasis they all have outside it.
+      -- Collect the runs of one link so emphasis shared by all of them opens outside the link.
       link.written = true
       limits.urls = limits.urls - #link.url
       local held: mut {Run} = {}
@@ -350,18 +347,18 @@ local SPACES <const>: {string} = { "\xC2[\x85\xA0]", "\xE1\x9A\x80", "\xE2\x80[\
 --- A byte order mark, which shows nothing. A reader may drop one at the start, with what it kept from being markup.
 local ORDER_MARK <const> = "\u{FEFF}"
 
---- `text` with each byte as `%` and its number.
+--- Returns `text` with each byte encoded as `%` and two hex digits.
 local function percent(text: string): string
   return (text:gsub(".", function(c: string): string
     return ("%%%02X"):format(c:byte()!)
   end))
 end
 
---- `url`, of the page at `base`, as it is written between a link's parentheses; nil where it is not one to follow, or
---- `limits` leave no room to resolve it.
+--- Returns `url`, resolved against `base`, formatted for a Markdown link target. Returns nil if the URL cannot be
+--- followed or `limits` leave no room to resolve it.
 local function target(url: string?, base: string?, limits: Limits): string?
   if url == nil or #url > MAX_ATTRIBUTE then return nil end
-  -- As a browser reads it: line breaks go wherever they are, and spaces and control characters at the ends.
+  -- Match browser URL parsing: strip line breaks everywhere, and strip spaces and control characters at both ends.
   local whole = url:gsub("[\t\n\r]", ""):gsub("^[%z\1-\32]+", "")
   local stop = #whole
   while stop > 0 and whole:byte(stop)! <= 32 do stop = stop - 1 end
@@ -394,8 +391,8 @@ local function target(url: string?, base: string?, limits: Limits): string?
   return whole
 end
 
---- What `known` holds of `value`, an attribute's; or else what `read` says of it, which it then holds.
---- Nil for a value over `MAX_ATTRIBUTE`.
+--- Returns the cached result for attribute `value` in `known`, calling `read` and storing it if missing. Returns nil
+--- if `value` is nil or longer than `MAX_ATTRIBUTE`.
 local function once(known: mut {string: string | false}, value: string?, read: function(string): string?): string?
   if value == nil or #value > MAX_ATTRIBUTE then return nil end
   local held = known[value]
@@ -412,33 +409,34 @@ local record List
   ordered: boolean
   --- The number of the next item.
   mut number: integer
-  --- What ends an item's marker, or is one: another than that of a list just ahead, which would take this one's items.
+  --- The item marker, or the character ending an ordered marker. Differs from an adjacent preceding list's marker so
+  --- Markdown does not merge them.
   mut mark: string
   --- The items written, and whether an empty line stands between two.
   mut count: integer
   mut loose: boolean
   --- The last block written in it.
   mut last: integer
-  --- How far its last item's text stands in.
+  --- The indentation of its last item's text.
   mut width: integer
 end
 
---- An open quote (of no list) or an item of a list.
+--- An open blockquote (with no list) or a list item.
 local record Container
   list?: List
-  --- What goes ahead of its first line, and of the rest.
+  --- The prefix for its first line and for the remaining lines.
   first: string
   rest: string
   --- Nothing is written in it yet.
   mut fresh: boolean
-  --- The last list that stood in it.
+  --- The last list written in this container.
   mut listed?: List
 end
 
 --- What sort of block was written last.
 local enum Block "paragraph" "other" end
 
---- Writes blocks, each apart from the last by an empty line, or by none in a list whose items are one line.
+--- Writes blocks separated by an empty line, except in a list whose items are one line.
 local class Page
   lines: mut {string}
   containers: mut {Container}
@@ -447,17 +445,18 @@ local class Page
   mut blocks: integer
   mut last: Block
 
-  --- The innermost container.
+  --- Returns the innermost container.
   function inside(self): Container
     return self.containers[#self.containers] or self.root
   end
 
-  --- Whether the first item to be written, of container `at`, may follow the last block with no empty line between.
+  --- Returns whether the first item of container `at` can follow the last block without an empty line.
   function joins(self, at: integer): boolean
     local list = self.containers[at]!.list
     if list == nil then return false end
     if list.count > 0 then return not list.loose and list.last == self.blocks end
-    -- A list under its item's words. One that does not begin at 1 would be more of them.
+    -- A nested list under its parent item's text. An ordered list not starting at 1 would be parsed as part of that
+    -- text.
     local outer = if at > 1 then self.containers[at - 1]!.list else nil end
     return outer ~= nil and outer.last == self.blocks and self.last == "paragraph" and
       (not list.ordered or list.number == 2)
@@ -507,7 +506,7 @@ local class Page
     end
   end
 
-  --- Opens an item of `list`; false where it would stand too deep.
+  --- Opens an item of `list`. Returns false if it would exceed the maximum nesting depth.
   function item(self, list: List): boolean
     if #self.containers >= MAX_DEPTH then return false end
     if list.mark == "" then
@@ -531,16 +530,16 @@ end
 
 -- Tables -----------------------------------------------------------------------------------------------------------------
 
---- What makes a table one for layout, where a cell or its caption holds it.
+--- Elements that mark a table as a layout table when found inside a cell or caption.
 local LAYOUT <const> = ShownElements.set(
   "table ul ol menu dir dl pre listing plaintext xmp blockquote hr h1 h2 h3 h4 h5 h6")
 
---- Whether `node` shows nothing.
+--- Returns whether `node` renders nothing.
 local function is_hidden(node: Element): boolean
   return ShownElements.HIDDEN[node.name] == true or node.attributes["hidden"] ~= nil
 end
 
---- A table as rows of cells; false stands for a place with none of its own.
+--- A table as rows of cells. A false entry marks a slot with no cell of its own.
 local record Grid
   caption: mut {Element}
   rows: mut {{Element | false}}
@@ -549,7 +548,7 @@ local record Grid
   header: boolean
 end
 
---- The elements in `node` that a page shows.
+--- Returns the visible child elements of `node`.
 local function shown_in(node: Element): {Element}
   local out: mut {Element} = {}
   for _, child in ipairs(node.children) do
@@ -558,7 +557,7 @@ local function shown_in(node: Element): {Element}
   return out
 end
 
---- Whether `cell`, a cell or a caption, holds no more than a line of a table can.
+--- Returns whether `cell` (a cell or caption) fits on one line of a table.
 local function is_plain(cell: Element): boolean
   local paragraphs = 0
   local rest: mut {Element} = { cell }
@@ -576,14 +575,15 @@ local function is_plain(cell: Element): boolean
   end
 end
 
---- The value of a `colspan` or a `rowspan`.
+--- Returns the numeric value of a `colspan` or `rowspan` attribute.
 local function span(value: string?): integer
   local digits = (value or ""):match("^%s*(%d+)")
   if digits == nil then return 1 end
   return math.max(1, math.min(1000, if #digits < 5 then math.tointeger(tonumber(digits)) or 1 else 1000 end))
 end
 
---- `element`, a `<table>`, as a grid; nil where it is for layout, or needs more empty cells than `limits` allow.
+--- Returns `<table>` `element` as a grid. Returns nil if it is a layout table or needs more empty cells than `limits`
+--- allow.
 local function grid_of(element: Element, limits: Limits): Grid?
   local role = (element.attributes["role"] or ""):lower()
   if role == "presentation" or role == "none" then return nil end
@@ -604,8 +604,8 @@ local function grid_of(element: Element, limits: Limits): Grid?
   local rows: mut {{Element | false}} = {}
   local width = 0
   local header = in_head
-  -- Takes `n` empty cells of those the page may have. A table that turns out to be for layout has used them all the same,
-  -- since they are its work too.
+  -- Deducts `n` empty cells from the page's budget. Cells spent on a table that turns out to be for layout stay
+  -- spent, since inspecting it did that work.
   local short = false
   local function spend(n: integer): boolean
     if n > limits.padding then
@@ -622,7 +622,7 @@ local function grid_of(element: Element, limits: Limits): Grid?
     if #cells > 0 then
       local row: mut {Element | false} = {}
       local heads = true
-      -- Fills the next place where it has no cell of its own: a cell above reaches it, or `always`.
+      -- Fills the next slot when it has no cell of its own, because a cell above spans into it or `always` is true.
       local function skip(always: boolean): boolean
         local down = reach[#row + 1] or 0
         if (down <= 0 and not always) or not spend(1) then return false end
@@ -671,14 +671,14 @@ local CODE <const> = ShownElements.set("code kbd samp tt")
 
 local PLAIN <const>: Style = { strong = false, em = false, strike = false, code = false }
 
---- `style` in an element of `name`, and of `link` where it is one.
+--- Returns `style` updated for an element `name`, with `link` if given.
 local function styled(style: Style, name: string, link?: Link): Style
   return { strong = style.strong or STRONG[name] == true, em = style.em or EM[name] == true,
     strike = style.strike or STRIKE[name] == true, code = style.code or CODE[name] == true, link = link or style.link }
 end
 
---- The words of `text` run together, and whether a space is at each end; "" where it has no words. A space outside ASCII
---- is a plain one here.
+--- Returns `text` with runs of spaces collapsed to one, plus whether it had leading or trailing space. Returns "" if
+--- `text` has no words. Non-ASCII spaces count as plain spaces.
 local function words_of(text: string): string, boolean, boolean
   if text:find("[\xC2\xE1-\xE3\xEF]") ~= nil then
     text = text:gsub(ORDER_MARK, "")
@@ -693,7 +693,7 @@ local function words_of(text: string): string, boolean, boolean
   return if ends then words:sub(1, -2) else words end, from > 1, ends
 end
 
---- The language that a `class` names, as highlighters write it: `language-lua`.
+--- Returns the language named by a `class` attribute, as highlighters write it (`language-lua`).
 local function language(class_: string): string?
   for word in class_:gmatch("%S+") do
     local name = word:match("^language%-([%w_+#.-]+)$") or word:match("^lang%-([%w_+#.-]+)$")
@@ -710,7 +710,7 @@ local record Kept
   mut at: integer
 end
 
---- The lines of `element`, a `<pre>`, in a fence.
+--- Returns the lines of `<pre>` `element` in a fenced code block.
 local function fenced(element: Element, languages: mut {string: string | false}): {string}?
   local parts: mut {string} = {}
   local lang = once(languages, element.attributes["class"], language)
@@ -782,12 +782,12 @@ local class Reader
   base?: string
   runs: mut {Run}
   mut gap: string
-  --- How many elements are open whose words are one line: a heading, or a cell read by itself.
+  --- Count of open elements whose words stay on one line: headings and table cells read on their own.
   mut flat: integer
-  --- Whether it reads a cell.
+  --- Whether the reader is reading a table cell.
   cell: boolean
 
-  --- [`target`] of `url`, an attribute of an element.
+  --- Returns [`target`] for element attribute `url`.
   function target(self, url: string?): string?
     return once(self.limits.targets, url, function(one: string): string?
       return target(one, self.base, self.limits)
@@ -808,7 +808,7 @@ local class Reader
     self.gap = if after then " " else "" end
   end
 
-  --- The words read since the last block, as Markdown.
+  --- Returns the words read since the last block as Markdown.
   function line(self): string
     local text = spelled(self.runs, self.limits, self.cell, false)
     while #self.runs > 0 do table.remove(self.runs) end
@@ -816,7 +816,7 @@ local class Reader
     return text
   end
 
-  --- The edge of a block: the words ahead of it are a paragraph, or a heading.
+  --- Ends the current block, writing the pending words as a paragraph or a heading.
   function edge(self, heading: integer)
     if self.flat > 0 then
       if self.gap == "" then self.gap = " " end
@@ -840,7 +840,7 @@ local class Reader
     end
   end
 
-  --- A table's lines.
+  --- Writes the lines of a table.
   function rows(self, grid: Grid)
     for _, caption in ipairs(grid.caption) do
       self:read(caption.children)
@@ -903,7 +903,7 @@ local class Reader
     end
   end
 
-  --- Begins `element`, which stands in `outer`: what is to be read of it, or nil where that is done.
+  --- Enters `element` inside `outer`. Returns the open state to read next, or nil if `element` is already handled.
   function enter(self, element: Element, outer: Open): Open?
     local name = element.name
     local style = outer.style
@@ -971,7 +971,7 @@ local class Reader
           end
           list = nil
         elseif name == "ul" or name == "ol" or name == "menu" or name == "dir" then
-          -- A list in a list, and not in an item of it: a page shows it under the last item.
+          -- A list directly inside another list (not inside an item) renders under the previous item.
           if list ~= nil and list.count > 0 and list.last == page.blocks and #page.containers < MAX_DEPTH then
             local ahead = (" "):rep(list.width)
             page.containers[#page.containers + 1] = { list = list, first = ahead, rest = ahead, fresh = false }
@@ -1001,9 +1001,9 @@ local class Reader
   end
 end
 
---- What a page shows of `node`, a page or an element of one, in Markdown, with no line feed at its end.
+--- Returns the visible content of `node` (a document or an element) as Markdown, with no trailing line feed.
 ---
---- `node` itself is never left out, as with [`HtmlTree.text`].
+--- `node` itself is never omitted, as with [`HtmlTree.text`].
 function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: HtmlMarkdown.Options): string
   local base = if opts ~= nil then opts.base else nil end
   local limits: Limits = { urls = MAX_URLS, resolved = MAX_RESOLVED, padding = MAX_PADDING, targets = {}, languages = {} }
@@ -1012,7 +1012,7 @@ function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: H
     if own.namespace == "html" and own.attributes["href"] ~= nil then
       local href = target(own.attributes["href"], base, limits)
       if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then
-        -- Without the `\` for a reader of Markdown.
+        -- Remove the `\` escape added for Markdown readers.
         base = href:gsub("\\&", "&")
       end
       break

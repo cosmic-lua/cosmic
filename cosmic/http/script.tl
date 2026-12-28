@@ -1,6 +1,5 @@
---- Internal: the connections of [`Http.Options.script`], for tests: each
---- takes whatever is written to it and reads as one canned reply, with
---- no socket and no peer.
+--- Internal: test connections for [`Http.Options.script`]. Each accepts whatever is written to it and reads as one
+--- canned reply, with no socket and no peer.
 
 local Connection = require("internal.cosmic.connection")
 local Failure = require("cosmic.failure")
@@ -9,14 +8,14 @@ local type Stream = require("cosmic.stream")
 
 --- What a script's connections share.
 local class Script
-  --- The replies, each a connection's.
+  --- The canned replies, one per connection.
   replies: {string}
   --- How many are taken.
   mut opened: integer
   --- What was written, to every connection in turn.
   mut written: mut {string}
 
-  --- What was written to the connections so far.
+  --- Returns everything written to the connections so far.
   function sent(self): string
     return table.concat(self.written)
   end
@@ -87,12 +86,12 @@ local record Scripts
   type Script = Script
 end
 
---- A script of `replies` from the `first`.
+--- Creates a script from `replies`, starting at index `first`.
 function Scripts.new(replies: {string}, first: integer): Script
   return { replies = { table.unpack(replies, math.max(first, 1)) }, opened = 0, written = {} }
 end
 
---- The next connection of `script`; nil and why once every reply is taken.
+--- Returns the next connection of `script`, or nil and a failure once every reply is taken.
 function Scripts.connect(script: Script): (Net.Conn) | (nil, Failure)
   local reply = script.replies[script.opened + 1]
   if reply == nil then

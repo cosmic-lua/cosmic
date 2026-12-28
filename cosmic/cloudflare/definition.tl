@@ -1,4 +1,4 @@
---- What an application at Cloudflare is ([`cosmic.cloudflare`], which gives these types), and which one cannot be there.
+--- Types for a Cloudflare application (re-exported by [`cosmic.cloudflare`]) and validation of its definition.
 
 local Failure = require("cosmic.failure")
 
@@ -7,7 +7,7 @@ local record definition
   enum Copies
     --- One for the whole world, which keeps its files in /data.
     "one"
-    --- One for each place where people come in at Cloudflare, as near as it hosts them. None keeps a file.
+    --- One copy per Cloudflare location near incoming requests. None keeps files.
     "near"
   end
 
@@ -19,51 +19,54 @@ local record definition
     "none"
   end
 
-  --- What answers where there is no file: `not_found_handling` of Cloudflare's static assets.
+  --- How requests for missing files are handled: `not_found_handling` of Cloudflare's static assets.
   enum NotFoundHandling
     "none"
     "404-page"
     "single-page-application"
   end
 
-  --- A Worker: a program, or files. It has `program` or `files`, and the other fields of that kind.
+  --- A Worker: either a program or files. Set `program` or `files` and the other fields for that kind.
   record Worker
     --- Its name at Cloudflare, and in its address: `https://<name>.<subdomain>.workers.dev`.
     name: string
 
-    --- The directory of a web server of the project, as `cmd/api`, which is built for wasm.
+    --- Directory of a project web server to build for wasm, such as `cmd/api`.
     program?: string
     --- Which copies of it run: `one` when nil.
     copies?: Copies
-    --- The variables of the program whose values are secret. The value is not here: a deploy takes it from the
-    --- environment where the Worker lacks it, and where `--secret` asks for a new one.
+    --- Secret environment variable names for the program. Values are not stored here: a deploy reads them from the
+    --- environment when the Worker lacks a secret or when `--secret` updates it.
     secrets?: {string}
-    --- The variables of the program whose values anyone may read who sees the program that deploys it.
+    --- Non-secret environment variables for the program. Anyone who can read the deploy program can read their
+    --- values.
     variables?: {string:string}
-    --- The D1 databases of the program: the variable that [`cosmic.cloudflare.d1`] opens, and the database's name.
+    --- D1 databases for the program, mapping the environment variable name that [`cosmic.cloudflare.d1`] opens to the
+    --- database name.
     d1?: {string:string}
-    --- The KV namespaces of the program: the variable that [`cosmic.cloudflare.kv`] opens, and the namespace's name.
+    --- KV namespaces for the program, mapping the environment variable name that [`cosmic.cloudflare.kv`] opens to
+    --- the namespace name.
     kv?: {string:string}
 
-    --- The directory of files that the Worker answers with. Its files `_headers` and `_redirects` are rules of Cloudflare's.
-    --- A link in it, or a name that begins with a dot, but `.well-known`, stops the deploy.
+    --- Directory of static files that the Worker serves. `_headers` and `_redirects` are Cloudflare rules. Any
+    --- symlink or dot-prefixed name other than `.well-known` stops the deploy.
     files?: string
     --- `auto-trailing-slash` when nil.
     html_handling?: HtmlHandling
     --- `none` when nil.
     not_found_handling?: NotFoundHandling
 
-    --- Whether anybody reaches it at its address on workers.dev: yes when nil. With `false`, only a route or a domain that
-    --- Cloudflare has for it leads there.
+    --- Whether the Worker is reachable on workers.dev (true when nil). When `false`, only a configured Cloudflare
+    --- route or domain reaches it.
     workers_dev?: boolean
   end
 
   --- What a project has at Cloudflare.
   record App
-    --- What tells its Workers from those of other projects in the account. Keep it: another name is another app, which may not
-    --- touch the Workers of this one.
+    --- App name that distinguishes this project's Workers from others in the account. Do not change it: a different
+    --- name creates a separate app that cannot touch these Workers.
     name: string
-    --- In the order in which they are put there.
+    --- Workers to deploy, in deployment order.
     workers: {Worker}
   end
 end
@@ -71,17 +74,18 @@ end
 --- The variables that the Worker's own scripts give a program.
 local TAKEN <const>: {string:boolean} = { PROGRAM = true, COPIES = true, HOME = true, PWD = true, CLOUDFLARE_STORES_KEY = true }
 
---- Whether `name` may be that of a Worker, which is a part of a host name.
+--- Returns whether `name` is valid for a Worker (a valid hostname label).
 local function hostly(name: string): boolean
   return #name <= 63 and name:find("^[a-z0-9][a-z0-9-]*$") ~= nil and name:sub(-1) ~= "-"
 end
 
---- Whether `name` may be that of a database or a namespace: Cloudflare takes more, but a line names it too.
+--- Returns whether `name` is valid for a database or namespace. Cloudflare allows more characters, but the command
+--- line also names them.
 local function plain(name: string): boolean
   return #name <= 64 and name:find("^[%w_][%w_-]*$") ~= nil
 end
 
---- Why `worker` is no Worker, or nil.
+--- Returns an error message if `worker` is invalid, or nil.
 local function wrong(worker: definition.Worker): string?
   if not hostly(worker.name) then
     return "its name has at most 63 lower-case letters, digits and hyphens, with no hyphen at an end"
@@ -126,7 +130,7 @@ local function wrong(worker: definition.Worker): string?
   return nil
 end
 
---- `made` where it can be put at Cloudflare, or nil and why not.
+--- Validates `made` for Cloudflare and returns it, or nil and a failure.
 function definition.check(made: definition.App): (definition.App) | (nil, Failure)
   if not hostly(made.name) then
     return nil, Failure.new("cloudflare: the app's name has at most 63 lower-case letters, digits and hyphens, with no hyphen at an end")

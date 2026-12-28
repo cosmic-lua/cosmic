@@ -1,9 +1,6 @@
---- The policy layer cosmic.sandbox and cosmic.sandbox.seatbelt share: the types
---- of a policy, the check of its values, the profiles it names and the
---- merge of policies into one. Use [`cosmic.sandbox`], which offers all of
---- it under its own name and documents it there. Apart from cosmic.sandbox
---- only so that cosmic.sandbox.seatbelt, which cosmic.sandbox requires, can require
---- this.
+--- The policy layer shared by cosmic.sandbox and cosmic.sandbox.seatbelt: policy types, value checks, named profiles,
+--- and policy merging. Use [`cosmic.sandbox`], which re-exports and documents all of it. This module is separate from
+--- cosmic.sandbox only so cosmic.sandbox.seatbelt (which cosmic.sandbox requires) can require it.
 
 local Failure = require("cosmic.failure")
 local FieldPath = require("internal.cosmic.field_path")
@@ -20,22 +17,22 @@ local uname <const> = sys.uname
 local stat <const> = sys.stat
 
 local record rules
-  --- How far a program is isolated from the host: `file` gives it a root
-  --- of its own holding only what is granted, `proc` a process space and a
-  --- /proc of its own.
+  --- How far a program is isolated from the host. `file` gives it its own root holding only what is granted. `proc`
+  --- gives it its own process space and /proc.
   enum Isolate
     "file"
     "proc"
   end
 
-  --- A part of what a program may do beyond its basics (memory, time,
-  --- threads, the descriptors it was handed, the files its grants allow,
-  --- running programs): `fork` starts processes, `jit` maps executable
-  --- memory that is no file's, `fattr` changes a file's mode, times,
-  --- owner and attributes, `nest` builds a sandbox of its own, `setid`
-  --- gives a file the setuid or setgid bit where a call that sets a mode
-  --- is allowed already (creating a file, and with `fattr` changing a
-  --- mode): without it the filter refuses those bits on Linux.
+  --- What a program may do beyond its basics (memory, time, threads, the descriptors it was handed, the files its
+  --- grants allow, running programs):
+  ---
+  --- - `fork` starts processes.
+  --- - `jit` maps executable memory that belongs to no file.
+  --- - `fattr` changes a file's mode, times, owner and attributes.
+  --- - `nest` builds a sandbox of its own.
+  --- - `setid` gives a file the setuid or setgid bit where a call that sets a mode is already allowed (creating a
+  ---   file, and with `fattr` changing a mode). Without `setid`, the filter refuses those bits on Linux.
   enum Promise
     "fork"
     "jit"
@@ -49,24 +46,22 @@ local record rules
     --- The path as the program sees it, relative to the directory it
     --- runs in. It must exist when the program starts.
     path: string
-    --- What the program may do there, letters of "rwxcu" in that order: `r`
-    --- reads files and lists directories, `w` writes and truncates files
-    --- (a truncation that opens no descriptor to write, as truncate(2)
-    --- does, needs Landlock ABI 3, and is refused below it and under
-    --- `nest`), `x` runs files, `c` creates and removes what is in a
-    --- directory, never the path itself, so on a file it gives nothing
-    --- (another grant of `c` above gives it a file's path, and on Linux
-    --- without `isolate` file a directory's too), `u` connects to
-    --- the unix socket at the path (Landlock ABI 9; below it only under
-    --- `isolate` file, and only where no grant is a directory or a socket
-    --- not granted `u`, since nothing else tells the granted socket from
-    --- the root's others). A grant on a directory reaches what is beneath
-    --- it, so a grant beneath another takes nothing away: a cap does. Only
-    --- under `isolate` file does one that may not be written, or not run,
-    --- hold its path so beneath one that may (not one shown there `from`
-    --- elsewhere), and the directories between
-    --- the two may then not be renamed or removed, and a file renamed out
-    --- of one is copied (EXDEV), as with those above a cap.
+    --- What the program may do at `path`, using letters from "rwxcu" in that order:
+    ---
+    --- - `r` reads files and lists directories.
+    --- - `w` writes and truncates files. Truncation that opens no descriptor to write, as truncate(2) does, needs
+    ---   Landlock ABI 3, and is refused below ABI 3 and under `nest`.
+    --- - `x` runs files.
+    --- - `c` creates and removes what is in a directory, never the path itself, so on a file it gives nothing. A
+    ---   grant of `c` above covers a file's path, and on Linux without `isolate` file a directory's path too.
+    --- - `u` connects to the unix socket at the path. This needs Landlock ABI
+    ---   9. Below ABI 9 it works only under `isolate` file, and only where no grant is a directory or a socket
+    ---      without `u`, since nothing else tells the granted socket from the root's others.
+    ---
+    --- A grant on a directory reaches what is beneath it, so a grant beneath another takes nothing away. A cap does.
+    --- Only under `isolate` file does a grant without `w` or without `x` hold its path so beneath a grant that allows
+    --- writing or running (not one shown there `from` elsewhere). The directories between the two grants then cannot
+    --- be renamed or removed, and a file renamed out of one is copied (EXDEV), as with directories above a cap.
     letters: string
     --- The host's path, when it differs from `path`: the program sees this
     --- file or directory under another name. Needs `isolate` file.
@@ -74,19 +69,22 @@ local record rules
   end
 
   --- The most the other grants give at a path and beneath it, as a [`rules.Grant`]:
-  --- `{ at_most = ".git", letters = "r" }`. It grants nothing of its own: a grant of the
-  --- path or of one beneath it is cut to these letters, and so is what a grant of a
-  --- directory above it reaches there, so a tree granted `rwxc` may hold a part it
-  --- only reads. Its letters are `r` or `rx`. The path must exist when the program
-  --- starts, as a grant's must. Where a grant above it gives more (it is "live",
-  --- [`rules.live_caps`]), Linux holds it by a read-only mount at its path in a root
-  --- of the program's own, so it needs `isolate` file there, and it is refused beneath
-  --- a grant of `u`, since a read-only mount does not stop a connect; macOS holds it
-  --- by Seatbelt rules that deny writes and connects, and runs where `x` is not given, there.
-  --- Since either holds the path by name, no directory between a live cap and the
-  --- topmost grant above it may be renamed or removed, nor made anew at its name: Linux
-  --- binds each over itself (a rename of a file out of one is then across mounts), and
-  --- macOS denies it. [`Sandbox.restrict`] refuses a live one: Landlock only adds rights.
+  --- `{ at_most = ".git", letters = "r" }`. It grants nothing of its own. A grant of the path, a grant beneath it,
+  --- and what a grant above it reaches there are all cut to these letters, so a tree granted `rwxc` can hold a part
+  --- the program only reads. Its letters are `r` or `rx`. The path must exist when the program starts, as a grant's
+  --- path must.
+  ---
+  --- A cap is "live" ([`rules.live_caps`]) when a grant above it gives more:
+  ---
+  --- - On Linux, a live cap is held by a read-only mount at its path in the program's own root, so it needs `isolate`
+  ---   file. It is refused beneath a grant of `u`, because a read-only mount does not stop a connect.
+  --- - On macOS, a live cap is held by Seatbelt rules that deny writes and connects there, and deny runs when `x` is
+  ---   not given.
+  ---
+  --- Because both hold the path by name, no directory between a live cap and the topmost grant above it can be
+  --- renamed, removed, or recreated at its name. Linux binds each directory over itself (so renaming a file out of
+  --- one crosses mounts), and macOS denies the operation. [`Sandbox.restrict`] refuses a live cap, because Landlock
+  --- only adds rights.
   record Cap
     --- The path, as a grant's: relative to the directory the program runs in.
     at_most: string
@@ -102,31 +100,34 @@ local record rules
 
   --- A host a program may reach through the sandbox's relay, as a [`rules.Grant`]: `{ connect = "github.com:443" }`.
   record Connect
-    --- The target, "host:port", where the host or the port is "*" for any. A host is a DNS name, an IPv4 address or
-    --- an IPv6 address in brackets, and a name is read lower-case without a final dot; a pattern, an underscore and
-    --- anything else the relay's readers refuse is refused here too ([`cosmic.relay.grant`]). A target may name nodes
-    --- of the machine's tailnet instead: `tag:db:5432` grants every address of each peer tagged `tag:db`, and
-    --- `user:will@example.com:*` of each untagged peer that user owns, as tailscaled lists them when the sandbox
-    --- starts ([`cosmic.sandbox.tailnet`]).
+    --- The target, "host:port", where the host or port can be "*" for any. A host is a DNS name, an IPv4 address, or
+    --- an IPv6 address in brackets. A DNS name is read in lower case without a final dot. A pattern, an underscore,
+    --- and anything else the relay's readers refuse are refused here too ([`cosmic.relay.grant`]).
+    ---
+    --- A target may name nodes of the machine's tailnet instead, as tailscaled lists them when the sandbox starts
+    --- ([`cosmic.sandbox.tailnet`]). For example, `tag:db:5432` grants every address of each peer tagged `tag:db`,
+    --- and `user:will@example.com:*` grants every address of each untagged peer that user owns.
     connect: string
   end
 
-  --- A secret of the caller's environment that a program uses at one host and never holds, as a [`rules.Grant`]:
-  --- `{ credential = "GH_TOKEN", host = "api.github.com" }`. The program's own variable of that name is a
-  --- placeholder, new for each start. The program sends its requests to `https://api.github.com`, or `http://`, through
-  --- the sandbox's relay as its proxy variables say; the relay reads each request and makes it again, over TLS to that
-  --- host's port 443, with the value in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key`
-  --- header, whole or after a scheme (`Bearer`), or as the user or the password of a `Basic` one (a password beside a
-  --- user of at most 16 bytes). No other host is sent the value: a redirect goes back to the program, and the value in
-  --- a reply is put as the placeholder again, in base64 too. A compressed reply is refused, and the program gets no
-  --- part of a body (a range), so no download resumes. The host is trusted not to show a part of the value, or another
-  --- form of it. The relay reads all of the program's requests to such a host, a [`rules.Connect`] to it or not.
+  --- A secret from the caller's environment that a program uses at one host and never holds, as a [`rules.Grant`]:
+  --- `{ credential = "GH_TOKEN", host = "api.github.com" }`. The program's own variable of that name holds a
+  --- placeholder, new for each start. The program sends its requests to `https://api.github.com`, or `http://`,
+  --- through the sandbox's relay as its proxy variables direct. The relay reads each request and sends it again over
+  --- TLS to that host's port 443, replacing the placeholder with the secret value. It does so only in an
+  --- `Authorization` or `X-Api-Key` header: as the whole value, after a scheme (`Bearer`), or as the user or password
+  --- of a `Basic` header (for a password, the user is at most 16 bytes). No other host receives the value. A redirect
+  --- goes back to the program, and the value in a reply is replaced with the placeholder again, including in base64.
+  --- A compressed reply is refused, and the program gets no part of a body (a range), so no download resumes. The
+  --- host is trusted not to return a part of the value or another form of it. The relay reads all of the program's
+  --- requests to that host, whether or not a [`rules.Connect`] grants it.
   ---
-  --- To read `https://`, the relay ends the program's own TLS, with a certificate made for this start and these hosts
-  --- alone. The program trusts it by a file that `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`,
-  --- `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` name, which also holds the roots this program carries and the
-  --- certificates that this process's own `SSL_CERT_FILE` names, and each other of these that `env` passes on. One of these that `set_env` sets stays as it is. A program that reads its
-  --- trust from elsewhere (one written in Go, on macOS) can send `http://` alone.
+  --- To read `https://`, the relay ends the program's own TLS using a certificate made for this start and these hosts
+  --- alone. The program trusts it through a file named by `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`,
+  --- `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE`. That file also holds the roots this program carries, the
+  --- certificates named by this process's own `SSL_CERT_FILE`, and those named by any other of these variables that
+  --- `env` passes on. Any of these variables that `set_env` sets stays as it is. A program that reads its trust from
+  --- elsewhere (such as one written in Go on macOS) can send `http://` instead.
   record Credential
     --- The variable's name.
     credential: string
@@ -136,9 +137,11 @@ local record rules
 
   --- A named set of grants a program is given, as a [`rules.Grant`]: `{ profile = "system" }`.
   record Profile
-    --- Its name: "system" (what a dynamically linked program needs to start), "programs" (the host's programs,
-    --- run; a shell needs `{ calls = "fork" }` beside it to start them) or "proc" (the host's
-    --- /proc, read). [`Sandbox.union`] puts its grants in its place.
+    --- The profile's name. [`Sandbox.union`] replaces it with the profile's grants:
+    ---
+    --- - "system": what a dynamically linked program needs to start.
+    --- - "programs": the host's programs, runnable. A shell also needs `{ calls = "fork" }` to start them.
+    --- - "proc": read access to the host's /proc.
     profile: string
   end
 
@@ -154,13 +157,17 @@ local record rules
     loopback: string
   end
 
-  --- One thing a program may do: reach a path (`{ path = "data", letters = "r" }`, [`rules.Path`]), make system
-  --- calls beyond its basics (`{ calls = "fork" }`, [`rules.Calls`]), reach a host (`{ connect = "github.com:443" }`,
-  --- [`rules.Connect`]), use a secret at a host without holding it
-  --- (`{ credential = "GH_TOKEN", host = "api.github.com" }`, [`rules.Credential`]), have a profile's grants (`{ profile = "system" }`, [`rules.Profile`]), read a variable of the
-  --- caller's (`{ env = "HOME" }`, [`rules.Env`]) or use an address of its own network
-  --- (`{ loopback = "127.0.0.2" }`, [`rules.Loopback`]), or cut what the others give beneath a path
-  --- (`{ at_most = ".git", letters = "r" }`, [`rules.Cap`]). Each is told by the field it alone has.
+  --- One thing a program may do, identified by the field it alone has:
+  ---
+  --- - reach a path (`{ path = "data", letters = "r" }`, [`rules.Path`])
+  --- - make system calls beyond its basics (`{ calls = "fork" }`, [`rules.Calls`])
+  --- - reach a host (`{ connect = "github.com:443" }`, [`rules.Connect`])
+  --- - use a secret at a host without holding it (`{ credential = "GH_TOKEN", host = "api.github.com" }`,
+  ---   [`rules.Credential`])
+  --- - include a profile's grants (`{ profile = "system" }`, [`rules.Profile`])
+  --- - read a variable from the caller's environment (`{ env = "HOME" }`, [`rules.Env`])
+  --- - use an address of its own network (`{ loopback = "127.0.0.2" }`, [`rules.Loopback`])
+  --- - cap what other grants give beneath a path (`{ at_most = ".git", letters = "r" }`, [`rules.Cap`])
   type Grant = Path | Calls | Connect | Credential | Profile | Env | Loopback | Cap
 
   --- Resource limits on every process the program starts. Nil is the
@@ -176,151 +183,120 @@ local record rules
     --- limit are the same, so a process past it is ended by SIGKILL, with
     --- no SIGXCPU to catch first.
     mut cpu_seconds?: integer
-    --- The most processes and threads of the whole sandbox, counted by
-    --- the user namespace it runs in (at least 1): a child's, with
-    --- `isolate` "proc" or "file", on a Linux kernel from 5.17.
+    --- The most processes and threads of the whole sandbox, counted by the user namespace it runs in (at least 1).
+    --- Applies to a child with `isolate` "proc" or "file" on Linux 5.17 or later.
     mut processes?: integer
     --- The size in bytes of the sandbox's own /tmp, which `setup.tmp` makes
     --- under `isolate` "file" (at least 1): 256 MiB when nil. The kernel
     --- holds it in memory, in whole pages.
     mut tmp_bytes?: integer
-    --- The most bytes of memory the whole sandbox may use, its processes, their
-    --- page cache and its own /tmp together (at least 1): past it, every
-    --- process of the sandbox is ended by SIGKILL. A child's, on Linux, held
-    --- by a cgroup, which this process must be allowed to make
-    --- ([`Child.Options.policy`] says where it is); a start that cannot fails.
-    --- While it starts, before the start returns, up to 256 MiB is allowed.
-    --- No sandbox maps the host's reserved huge pages, which a cgroup does
-    --- not count, but for a file of a hugetlbfs mount that a grant reaches,
-    --- or a descriptor of such pages it is handed.
+    --- The most bytes of memory the whole sandbox may use, counting its processes, their page cache and its own /tmp
+    --- together (at least 1). Past this limit, every process in the sandbox is ended by SIGKILL. Applies to a child
+    --- on Linux, enforced by a cgroup that this process must be allowed to create ([`Child.Options.policy`] says
+    --- where it is). If this process cannot create the cgroup, the start fails. While the child starts, before the
+    --- start returns, up to 256 MiB is allowed. No sandbox maps the host's reserved huge pages (which a cgroup does
+    --- not count), except through a file on a hugetlbfs mount that a grant reaches or a descriptor for such pages
+    --- handed to it.
     mut memory_bytes?: integer
-    --- The most CPU time the whole sandbox may use, as a percentage of one
-    --- processor's (from 1 to 1,000,000): 50 is half of one, 200 is two whole. Past
-    --- it the sandbox waits. Held as `memory_bytes` is.
+    --- Maximum CPU time the whole sandbox may use, as a percentage of one processor (from 1 to 1,000,000). 50 is half
+    --- a processor and 200 is two. Past this limit, the sandbox waits. Held the same way as `memory_bytes`.
     mut cpu_percent?: integer
   end
 
   --- What a program is held to; every field is optional, and what a policy
   --- leaves out it does not have.
   record Policy
-    --- What the program may do: the paths it reaches, the system calls it may make beyond its basics, the hosts it
-    --- reaches, the profiles it has, the variables it reads of the caller's and the addresses of its own network.
+    --- What the program may do. Grants cover the paths and hosts it reaches, system calls beyond the basics,
+    --- profiles, caller variables it reads, and addresses of its own network.
     grants?: {Grant}
-    --- How far it is isolated from the host. With "file", a writable grant on a tree that user does not own (`/etc`
-    --- as `rwc`, say) is mounted so that it is the tree's owner there: it
-    --- writes the owner's files, root's included, through that mount.
+    --- How far the program is isolated from the host. With "file", a writable grant on a tree the program's user does
+    --- not own (such as `/etc` as `rwc`) is mounted so the program is the tree's owner there. It can write the
+    --- owner's files, including root's, through that mount.
     isolate?: {Isolate}
-    --- What the start sets up for the program, which is not a right: the
-    --- variables it sets, its temporary directory, the user and group it
-    --- runs as, and the database it runs on ([`rules.Setup`]).
+    --- Setup for the program, separate from rights ([`rules.Setup`]). Covers environment variables to set, the
+    --- temporary directory, the user and group to run as, and the database to run on.
     setup?: Setup
     --- The resources it may spend.
     limits?: Limits
   end
-  --- What a start sets up for a program, which is not a right
-  --- ([`rules.Policy`]'s `setup`): a policy's grants alone give rights.
-  --- [`Sandbox.union`] refuses two different values of a field, and
-  --- [`Sandbox.intersect`] joins them as a union does.
+  --- Setup for a program ([`rules.Policy`]'s `setup`). Only a policy's grants give rights. [`Sandbox.union`] refuses
+  --- two different values for the same field, and [`Sandbox.intersect`] joins fields the same way as a union.
   record Setup
-    --- The variables set, by name. With `env` grants, the program's whole
-    --- environment, plus PWD on macOS; a name in both is set. On macOS a
-    --- start sets PWD to the program's directory where neither names it, so
-    --- a shell finds the directory the profile lets it stat but not read.
+    --- Environment variables to set, by name. Together with `env` grants (and PWD on macOS), these form the program's
+    --- entire environment; `set_env` wins if a name is in both. On macOS, if neither names PWD, startup sets it to
+    --- the program's directory so a shell finds a directory the profile lets it stat but not read.
     set_env?: {string:string}
-    --- What a decoded, encoded policy holds in place of `set_env`'s
-    --- values: for each name, the SHA-256 of its value in lowercase
-    --- hex. [`PolicyJson.encode`] writes these, so the text shows a value
-    --- changed without showing it; a policy that holds one, and no value
-    --- for the name, cannot start a program.
+    --- Lowercase hex SHA-256 digests that replace `set_env` values in a decoded policy, keyed by variable name.
+    --- [`PolicyJson.encode`] writes these so encoded output shows when a value changes without exposing the value. A
+    --- policy with a digest but no matching value cannot start a program.
     set_env_digests?: {string:string}
-    --- Whether the program has a fresh temporary directory of its own,
-    --- named by `TMPDIR`, that it may write. Under `isolate` file it is
-    --- the root's own /tmp, which a grant of "/tmp" with no `from` and the
-    --- letters `rwxc` lets the program run files from (`rwc`, the default,
-    --- does not), and a `set_env` TMPDIR beneath /tmp is kept, for a
-    --- directory the program makes there. So is one, with `isolate`
-    --- file or not, in a directory granted `w` and `c`.
+    --- Whether the program gets a fresh, writable temporary directory named by `TMPDIR`. Under `isolate` file, this
+    --- is the root's own /tmp. Its default is `rwc`; granting "/tmp" with no `from` and `rwxc` lets the program run
+    --- files from it. Under `isolate` file, a `set_env` TMPDIR beneath /tmp is kept for a directory the program
+    --- creates there. With or without `isolate` file, a `set_env` TMPDIR inside a directory granted `w` and `c` is
+    --- also kept.
     tmp?: boolean
-    --- Whether the start must be held whole on Linux: refused where a
-    --- descriptor handed to the program is a socket that this kernel's
-    --- Landlock ABI does not let the hold govern -- a TCP socket below
-    --- ABI 4, a UDP one below ABI 10, either under a network of the
-    --- program's own, an inet socket of another protocol, a socket of
-    --- another family, and a unix one that is not a connected or
-    --- listening stream below ABI 6, or below ABI 9 where the root shows
-    --- the host's socket files. The rest of a hold has a stand-in on an
-    --- older kernel (the promises filter holds truncation, device ioctls
-    --- and signals; a `u` grant is refused), so the default, false, starts
-    --- the program held as well as the kernel can. A program with the `nest`
-    --- calls grant, which gives Landlock up, is refused such a socket
-    --- whatever this says ([`Child.start`]). It is checked at the
-    --- start: a socket a connected unix socket passes in later is not.
-    --- Two policies join to true where either is. Seatbelt holds a socket
-    --- by its profile, so macOS checks nothing more.
+    --- Whether Linux startup must fail if a descriptor handed to the program is a socket that the kernel's Landlock
+    --- ABI cannot restrict. That includes:
+    --- - a TCP socket below ABI 4 or a UDP socket below ABI 10,
+    --- - either TCP or UDP under a network of the program's own,
+    --- - an inet socket of another protocol or a socket of another family,
+    --- - a unix socket that is not a connected or listening stream below ABI 6, or below ABI 9 when the root shows
+    ---   the host's socket files.
+    ---
+    --- Other restrictions have fallbacks on older kernels (the promises filter handles truncation, device ioctls, and
+    --- signals; a `u` grant is refused), so the default (false) starts the program restricted as far as the kernel
+    --- allows. A program with the `nest` calls grant gives up Landlock and is refused such a socket regardless of
+    --- this field ([`Child.start`]). This check runs only at startup; a socket passed later over a connected unix
+    --- socket is not checked. Merging two policies yields true if either is true. On macOS, Seatbelt restricts
+    --- sockets by profile, so no extra check runs.
     whole?: boolean
-    --- The user a child runs as (1 to 4294967294, never root, nor the
-    --- overflow ids 65534 and 65535), in place of the one of its own a root
-    --- caller's child is given from a pool ([`Sandbox.user_id`]): the same
-    --- one every start, which may own the files it works on, and which
-    --- may not be one of that pool's. Only a root caller chooses one; any
-    --- other may name only itself, which changes nothing. On macOS no caller
-    --- chooses one, since Seatbelt changes no credentials: a user other
-    --- than the caller's is refused, and so is a root caller.
+    --- The user ID a child runs as (1 to 4294967294; never root, or the overflow ids 65534 and 65535). For a root
+    --- caller, this replaces the user assigned from a pool ([`Sandbox.user_id`]). It stays the same on every start,
+    --- may own the files the child works on, and may not be a pool user. Only a root caller can choose another user;
+    --- any other caller may name only itself, which changes nothing. On macOS, Seatbelt changes no credentials, so
+    --- any user other than the caller is refused, and a root caller is refused.
     ---
-    --- A user named so is shared with whatever else runs as it on the
-    --- host, which a pool's user never is: every process of that user,
-    --- sandboxed or not, may read the child's environment (`set_env`'s
-    --- values among it) and reopen its descriptors through /proc, ptrace
-    --- it where the host's Yama allows, and use the directory `tmp` makes.
-    --- Name a user nothing else runs as where the child holds a secret.
+    --- Unlike a pool user, a named user is shared with whatever else runs as it on the host. Every process of that
+    --- user, sandboxed or not, can read the child's environment (including `set_env` values), reopen its descriptors
+    --- through /proc, ptrace it if the host's Yama allows, and use the directory `tmp` creates. If the child holds a
+    --- secret, name a user that nothing else runs as.
     ---
-    --- Under `isolate` "file", a grant it cannot use but as the grant's
-    --- owner is mounted so the owner's files are its own; its own files
-    --- beneath, if any, then show as the owner's, reached as their mode
-    --- lets everyone (and the group too where their group is the grant
-    --- owner's), and stay its own on the host. Any other user's there
-    --- show as owned by the overflow id: read and run as their mode lets
-    --- everyone (or its group, where theirs is the owner's), never written.
+    --- Under `isolate` "file", a grant the child can use only as the grant's owner is mounted so the owner's files
+    --- appear as the child's own. Any files the child owns beneath that grant then appear as the owner's, stay owned
+    --- by the child on the host, and are reached as their mode allows everyone (and the group, if their group is the
+    --- grant owner's). Any other user's files there appear as owned by the overflow id: they can be read and run as
+    --- their mode allows everyone (or the child's group, if their group is the grant owner's), but never written.
     user?: integer
-    --- The group a child runs as, with `user`: for a root caller, `user`'s
-    --- own number where it is left out; for any other, its own group. On
-    --- macOS only the caller's own group is met, as for `user`.
+    --- The group a child runs as, paired with `user`. For a root caller, it defaults to `user`'s own number if
+    --- omitted; for any other caller, it is the caller's own group. On macOS, only the caller's own group is allowed,
+    --- as with `user`.
     group?: integer
-    --- A database the program runs on, by its absolute path ([`rules.Database`]): the program
-    --- is this program's core started on that database
-    --- (`core --database <path>`), so what it can `require` is the
-    --- modules the file holds and nothing of the tree or of this
-    --- program's own file. A file [`Store.seal`] wrote, whose `main` names what runs. It
-    --- is a regular file with no ".." in its path, which
-    --- [`Sandbox.check`] refuses otherwise. [`Child.start`] runs
-    --- only this program so, where it is a cosmic core (a host program has none), grants the
-    --- file read-only and the core, and refuses a grant that reaches this
-    --- program's own file, which holds modules the database leaves out.
-    --- [`Sandbox.restrict`] refuses it: a running process cannot change
-    --- its program. Two different databases do not
-    --- merge. The "system" profile cannot be joined with it where this
-    --- program is installed under a directory the profile grants (/usr):
-    --- the grant reaches the program's own file, and the start fails, naming
-    --- it. With a `sha256`, [`Child.start`] runs the program only on a
-    --- file of that digest, and [`PolicyJson.encode`] writes it, so the
-    --- text holds what the database is and not only where; merging keeps
-    --- it.
+    --- A database the program runs on, by absolute path ([`rules.Database`]). The program runs as this program's core
+    --- started on that database (`core --database <path>`), so it can `require` only the modules in that file and
+    --- nothing from the tree or this program's own file. The file is written by [`Store.seal`], with `main` naming
+    --- what runs. It must be a regular file with no ".." in its path, or [`Sandbox.check`] refuses it.
+    ---
+    --- [`Child.start`] runs only this program this way, when it is a cosmic core (a host program has no database). It
+    --- grants the database file read-only and grants the core, and refuses any grant reaching this program's own file
+    --- (which holds modules the database leaves out). For the same reason, the "system" profile cannot be combined
+    --- with a database when this program is installed under a directory the profile grants (/usr); startup fails and
+    --- names the file. [`Sandbox.restrict`] refuses a database because a running process cannot change its program.
+    --- Two different databases do not merge. With a `sha256`, [`Child.start`] runs only on a file with that digest;
+    --- [`PolicyJson.encode`] writes the digest so the text records content as well as path, and merging keeps it.
     database?: rules.Database
-    --- The name that finds the program and all it starts on macOS once the
-    --- run that started them is over ([`Sandbox.mark`]): its profile lets
-    --- it look up the Mach service of that name, which no one serves, so
-    --- it gains nothing, and no other grant gives that right. Two
-    --- different marks do not merge. Elsewhere it does nothing.
+    --- A name used on macOS to find the program and any processes it starts after the parent run ends
+    --- ([`Sandbox.mark`]). The profile lets the program look up the Mach service of that name. Because no one serves
+    --- it, the program gains no capability, and no other grant gives that right. Two different marks do not merge.
+    --- Ignored on other platforms.
     mark?: string
   end
 
-  --- A database a policy names: its absolute `path`, and the SHA-256 of
-  --- its bytes (`sha256`, 64 lowercase hex digits) where the policy is to
-  --- run only on a file of that digest. The two travel together through
-  --- copies, [`Sandbox.union`] and [`PolicyJson.encode`], so a digest is never
-  --- apart from the path it was taken at. With no `sha256` the policy
-  --- names a file and not its content: [`Sandbox.database`] takes the
-  --- digest of one now.
+  --- A database that a policy names: its absolute `path`, and the SHA-256 of its bytes (`sha256`, 64 lowercase hex
+  --- digits). `path` and `sha256` travel together through copies, [`Sandbox.union`] and [`PolicyJson.encode`], so a
+  --- digest is never apart from the path it was taken at. With `sha256`, the policy runs only on a file with that
+  --- digest. Without `sha256`, the policy names a file and not its content. [`Sandbox.database`] takes the digest of
+  --- a file now.
   record Database
     --- The file's absolute path, with no "..".
     path: string
@@ -328,58 +304,46 @@ local record rules
     sha256?: string
   end
 
-  --- The kernel layers a child is held by: what [`Child.start`] hands
-  --- its spawn ([`Child.layers`]), told with nothing applied.
+  --- The kernel layers that hold a child: what [`Child.start`] passes to its spawn, reported by [`Child.layers`]
+  --- without applying anything.
   record Layers
-    --- The paths of the Landlock ruleset the process is held by first,
-    --- each with its letters. A child's holds the start's own grants too:
-    --- `rx` on the program and its loaders, or on this program's core for a
-    --- cosmic child; the directory `tmp` makes; and, for one unveiled, its
-    --- own /proc to read and the /tmp `tmp` mounts. Empty under the `nest`
-    --- calls grant, which gives Landlock up: the root's binds hold the
-    --- paths then.
+    --- The paths in the first Landlock ruleset holding the process, each with its letters. For a child, this includes
+    --- startup grants: `rx` on the program and its loaders (or on this program's core for a cosmic child), the
+    --- directory `tmp` creates, and for an unveiled child its own /proc to read and the /tmp that `tmp` mounts. Empty
+    --- under the `nest` calls grant, which gives up Landlock and relies on the root's bind mounts instead.
     landlock: {rules.Path}
-    --- The paths of a second ruleset a cosmic child's core applies to
-    --- itself at boot, before any module loads: the policy's grants
-    --- without the start's `rx` on that core, so the kernel holds the
-    --- child to the policy alone; under `isolate` file by the names the
-    --- root binds the grants at, with the root's own /proc and /tmp. Empty
-    --- where there is none: a host program and `nest`.
+    --- The paths in a second Landlock ruleset that a cosmic child's core applies at boot, before any module loads. It
+    --- holds the policy's grants without startup's `rx` on the core, so the kernel holds the child to the policy
+    --- alone. Under `isolate` file, it uses the paths where the root binds the grants, plus the root's own /proc and
+    --- /tmp. Empty for a host program or under `nest`.
     boot: {rules.Path}
     --- The groups of system calls a seccomp filter allows beyond the
     --- basics.
     calls: {rules.Promise}
-    --- Whether a filter of its own refuses execve and execveat: no `x`
-    --- in the last ruleset (`boot` where there is one). A host program
-    --- and a child of `nest` keep `rx` on their start files, so it is
-    --- false for them.
+    --- Whether a dedicated filter refuses execve and execveat, which happens when the last ruleset (`boot` if
+    --- present) has no `x`. False for a host program or a `nest` child, since they keep `rx` on their startup files.
     exec_refused: boolean
     --- The socket families the filter lets the process make: "unix" for a
     --- child with a `u` grant, "inet" for one with a loopback or a
     --- connect grant.
     sockets: {rules.Socket}
-    --- The namespaces a child starts in, of its own: "user", "pid",
-    --- "mount" and "ipc" for one unveiled (`isolate`, or a root caller's
-    --- policy that makes a namespace), "user" and "net" for one with a
-    --- network of its own (a loopback, connect or `u` grant), all
-    --- five for both.
+    --- The namespaces a child creates for itself at startup. An unveiled child (`isolate`, or a root caller's policy
+    --- that creates a namespace) gets "user", "pid", "mount", and "ipc". A child with its own network (a loopback,
+    --- connect, or `u` grant) gets "user" and "net". A child with both gets all five.
     namespaces: {rules.Namespace}
-    --- Whether the child's files are a root of its own (`isolate` file),
-    --- which binds only what is granted.
+    --- Whether the child has its own root (`isolate` file), which binds only what is granted.
     root: boolean
     --- The hosts the relay reaches for the child: its connect grants.
     relay: {string}
     --- The secrets the relay puts in for the child, each "NAME@host": its credential grants.
     credentials: {string}
-    --- The addresses of 127/8 the policy declares for the child's own
-    --- network (its loopback grants); the relay's own listeners there are not among
-    --- them.
+    --- The 127/8 addresses the policy declares for the child's own network (its loopback grants). The relay's own
+    --- listeners are not included.
     loopback: {string}
     --- The resource limits, by the names spawn and restriction take
     --- ([`rules.rlimits`]); a child's `nproc` among them.
     rlimits: {string:integer}
-    --- What a cgroup of the child's own holds all its processes to
-    --- together; nil for no cgroup.
+    --- Limit shared across all processes in the child's own cgroup, or nil for no cgroup.
     memory_bytes?: integer
     cpu_percent?: integer
   end
@@ -389,18 +353,19 @@ local record rules
   record Verdict
     --- Whether the answer is yes.
     ok: boolean
-    --- Why not, under the module's name ("sandbox: ..."); "" where `ok`, never nil.
+    --- The reason when `ok` is false, under the module's name ("sandbox: ..."). Empty string when `ok` is true, never
+    --- nil.
     why: string
   end
 
-  --- A cap that a grant above it gives more than ([`rules.live_caps`]): what a
-  --- kernel holds apart, since the grant alone would reach the cap's path whole.
+  --- A cap that allows less than a grant above it ([`rules.live_caps`]). The kernel holds it apart because the grant
+  --- alone would cover the cap's path.
   record Live
     --- The cap.
     cap: Cap
-    --- The letters the grants above it give that it leaves out, in the order of "rwxcu".
+    --- The letters from grants above the cap that the cap omits, in "rwxcu" order.
     over: string
-    --- The deepest grant above it: the one whose mount the cap's lies on, under `isolate` file.
+    --- The deepest grant above the cap. Under `isolate` file, the cap's mount lies on this grant's mount.
     under: Path
   end
 
@@ -420,19 +385,16 @@ local record rules
   end
 end
 
---- What a function returns for a failure of this module: nil and `why`
---- under the name "sandbox", as [`cosmic.sandbox`]'s own failures are.
+--- Returns nil and a Failure for `why` under the name "sandbox", matching [`cosmic.sandbox`].
 local refuse <const> = Failure.refuser("sandbox")
 
 local LETTERS <const> = "rwxcu"
 
---- [`canonical_letters`] of each string of letters it took: a policy names
---- few sets of letters, and a start with thousands of grants asks for each.
---- Only strings of "rwxcu", 8 at most, are kept, so it is bounded.
+--- Caches [`canonical_letters`] results. A policy uses few letter sets, while a start with thousands of grants checks
+--- each one. Only strings of "rwxcu" of length at most 8 are kept, so the cache is bounded.
 local canonical_of: mut {string: string} = {}
 
---- `letters` as a set in the order of "rwxcu", each letter once; nil for
---- none or a letter outside it.
+--- Returns `letters` deduplicated in "rwxcu" order, or nil if `letters` is empty or contains another letter.
 local function canonical_letters(letters: string): string?
   local known = canonical_of[letters]
   if known ~= nil then return known end
@@ -453,8 +415,7 @@ local function canonical_letters(letters: string): string?
   return canonical
 end
 
---- Whether `path` has a ".." segment, which the kernel reads past a link
---- and not lexically.
+--- Returns true if `path` has a ".." segment, which the kernel resolves past a link rather than lexically.
 local function climbs(path: string): boolean
   if path:find("..", 1, true) == nil then return false end
   for segment in path:gmatch("[^/]+") do
@@ -470,7 +431,7 @@ end
 
 local PROFILES <const>: {string} = { "proc", "programs", "system" }
 
---- Why "cosmic", a profile no more, is none: what to write in its place.
+--- Refusal message for the nonexistent "cosmic" profile, explaining what to write instead.
 local NO_COSMIC <const> = "there is no profile \"cosmic\": a start of this program runs its core with no grant, " ..
   "as it runs any program with what it needs to start; a program that runs this program again grants its file by name"
 
@@ -483,8 +444,8 @@ local function listed(name: string, names: {string}): boolean
   return false
 end
 
---- The path of the value `steps` name from the root: a string is a member, an
---- integer a list element by its Lua index.
+--- Returns the field path for `steps` from the root. A string names a field; an integer names a list element by its
+--- Lua index.
 local function path_of(steps: {string | integer}): string
   local path = FieldPath.root
   for _, step in ipairs(steps) do
@@ -493,18 +454,17 @@ local function path_of(steps: {string | integer}): string
   return path
 end
 
---- Why the limit `name`, nil for none, is below `least`, or "".
+--- Returns a refusal message for limit `name` if `value` is below `least`, or "" if `value` is nil or at least
+--- `least`.
 local function below(name: string, value: integer?, least: integer): string
   if value == nil or value >= least then return "" end
   return path_of({ "limits", name }) .. ": a limit is at least " .. tostring(least)
 end
 
---- Why `loopback` and `connect` may not be held together, or "": a
---- `loopback` address is the program's own network, which `NO_PROXY` keeps
---- direct, while a `connect` target of it names the host's service, which
---- the program reaches through the relay. `NO_PROXY` is by host, so the
---- port does not tell them apart. Names the loopback grant's path where `places` gives its index; a merged
---- policy's addresses come from many grants, so its failure names `$.grants` and the address.
+--- Returns a refusal message if `loopback` and `connect` conflict, or "". A `loopback` address is the program's own
+--- network, kept direct by `NO_PROXY`, while a `connect` target on that address names a host service reached through
+--- the relay. Because `NO_PROXY` matches by host, the port cannot tell them apart. Uses the loopback grant's path
+--- when `places` gives its index; for a merged policy, names `$.grants` and the address.
 local function loopback_conflict(loopback: {string}, places: {integer}?, connect: {string}): string
   for i, address in ipairs(loopback) do
     local target = RelayConfig.naming(connect, address)
@@ -524,18 +484,16 @@ local function refused_at(steps: {string | integer}, why: string): string
   return path_of(steps) .. ": " .. why
 end
 
---- What [`invalid_grant`] gathers across a policy's grants for the
---- checks that take them all: its `connect` targets, and its `loopback`
---- addresses with the index of the grant of each.
+--- Grants gathered by [`invalid_grant`] for whole-policy checks: `connect` targets, and `loopback` addresses with
+--- each grant's index.
 local record Gathered
   connects: mut {string}
   loopback: mut {string}
   places: mut {integer}
 end
 
---- The first thing wrong in grant `i` of a policy, `grant`, or "", as
---- [`invalid`] says it; a `connect` or `loopback` grant is added to
---- `found`.
+--- Returns the first error in `grant` (at index `i`) in [`invalid`] format, or "". Adds any `connect` or `loopback`
+--- grant to `found`.
 local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, found: Gathered): string
   if grant is rules.Profile then
     local name = grant.profile
@@ -639,16 +597,14 @@ local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, fou
   return ""
 end
 
---- Whether `name` is of the form [`Sandbox.mark`] makes, "cosmic.mark." and
---- 32 lowercase hex digits. No other name is a mark: a policy would let
---- its program reach a real service of that name, and
---- [`Sandbox.end_marked`] would end every process that may.
+--- Returns true if `name` has the form [`Sandbox.mark`] produces: "cosmic.mark." followed by 32 lowercase hex digits.
+--- No other name counts as a mark, because otherwise a policy could reach a real service of that name and
+--- [`Sandbox.end_marked`] would end every process allowed to reach it.
 function rules.is_mark(name: string): boolean
   return #name == 44 and name:find("^cosmic%.mark%.[0-9a-f]+$") ~= nil
 end
 
---- The first thing wrong in a policy's `setup`, or "", as [`invalid`]
---- says it.
+--- Returns the first error in `setup` in [`invalid`] format, or "".
 local function invalid_setup(setup: rules.Setup): string
   for name, value in pairs(setup.set_env or {}) do
     if not env_name_ok(name) then
@@ -712,8 +668,7 @@ local function invalid_setup(setup: rules.Setup): string
   return ""
 end
 
---- The first thing wrong in a policy's `limits`, or "", as [`invalid`]
---- says it.
+--- Returns the first error in `limits` in [`invalid`] format, or "".
 local function invalid_limits(limits: rules.Limits): string
   for _, why in ipairs({
       below("open_files", limits.open_files, 1), below("cpu_seconds", limits.cpu_seconds, 1),
@@ -730,11 +685,9 @@ local function invalid_limits(limits: rules.Limits): string
   return ""
 end
 
---- The first thing wrong in a policy's values, as `$.grants[0].letters:
---- why`, or "" when none is: the field's types are Teal's, and these are the
---- values a type does not hold. With `exact`, a grant's letters must be
---- already in the order of "rwxcu", each once, as [`Sandbox.check`] with
---- `exact` takes them.
+--- Returns the first invalid value in `p` (formatted like `$.grants[0].letters: why`), or "" if all values are valid.
+--- Teal checks the field types; this checks constraints the types do not express. When `exact` is true, each grant's
+--- letters must already be in "rwxcu" order without duplicates, as [`Sandbox.check`] requires.
 local function invalid(p: rules.Policy, exact: boolean): string
   local found: Gathered = { connects = {}, loopback = {}, places = {} }
   for i, grant in ipairs(p.grants or {}) do
@@ -748,21 +701,18 @@ local function invalid(p: rules.Policy, exact: boolean): string
   return invalid_limits(p.limits or {})
 end
 
---- Whether the values of `p` are ones a policy may hold: [`Sandbox.check`],
---- which says how.
+--- Returns a Verdict on whether `p`'s values are valid. See [`Sandbox.check`].
 function rules.check(p: rules.Policy, exact?: boolean): rules.Verdict
   local bad = invalid(p, exact == true)
   if bad ~= "" then return { ok = false, why = "sandbox: " .. bad } end
   return { ok = true, why = "" }
 end
 
---- `path` written once: no repeated or trailing "/" and no "." segment.
---- A ".." segment is not cleaned, since lexically it is not what the
---- kernel reads after a link; [`invalid`] refuses it. An empty result
---- is "." (relative) or "/".
+--- Returns `path` without repeated or trailing "/" or "." segments. Does not clean ".." segments, because the kernel
+--- resolves them past a link rather than lexically; [`invalid`] refuses them. An empty result becomes "." (relative)
+--- or "/".
 local function clean_path(path: string): string
-  -- Most paths are written once already: no "//", no "." segment, and no
-  -- trailing "/" but the root's.
+  -- Fast path: most paths are already clean (no "//", no "." segment, and no trailing "/" except "/").
   if path == "/" or (path ~= "" and path:sub(-1) ~= "/" and path:find("//", 1, true) == nil and
       path ~= "." and path:find("^%./") == nil and path:find("/%./") == nil and path:find("/%.$") == nil) then
     return path
@@ -777,9 +727,8 @@ local function clean_path(path: string): string
   return joined
 end
 
---- Whether `inner` is `outer` or a path beneath it, both cleaned: an
---- absolute path is never beneath a relative one, nor one beneath the
---- other.
+--- Returns true if `inner` is `outer` or beneath it (both cleaned). An absolute path is never beneath a relative one,
+--- and a relative path is never beneath an absolute one.
 function rules.within(inner: string, outer: string): boolean
   if inner == outer or (outer == "/" and inner:sub(1, 1) == "/") then return true end
   if outer == "." then return inner:sub(1, 1) ~= "/" end
@@ -787,7 +736,7 @@ function rules.within(inner: string, outer: string): boolean
 end
 local within = rules.within
 
---- The letters of "rwxcu" both `a` and `b` hold, in that order; "" for none.
+--- Returns the letters of "rwxcu" present in both `a` and `b`, in that order, or "".
 local function common_letters(a: string, b: string): string
   local out: mut {string} = {}
   for i = 1, #LETTERS do
@@ -797,7 +746,7 @@ local function common_letters(a: string, b: string): string
   return table.concat(out)
 end
 
---- The members of every list given, each once, in byte order.
+--- Returns the unique elements of all given lists, in byte order.
 local function sorted_set<T is Key>(...: {T}): {T}
   local seen: mut {T:boolean} = {}
   local out: mut {T} = {}
@@ -813,8 +762,7 @@ local function sorted_set<T is Key>(...: {T}): {T}
   return out
 end
 
---- Why `held` and `incoming`, two values for the limit `name` (either nil
---- for none), disagree, or "" when they do not.
+--- Returns a refusal message if `held` and `incoming` both exist and differ for limit `name`, or "".
 local function limit_conflict(name: string, held: integer?, incoming: integer?): string
   if held ~= nil and incoming ~= nil and held ~= incoming then
     return path_of({ "limits", name }) .. ": given two values, " .. tostring(held) .. " and " .. tostring(incoming)
@@ -828,22 +776,17 @@ local record Joined
   letters: mut {string:boolean}
 end
 
---- The paths of the "system" profile on Linux and what each is for, read and
---- run, or read, or written, before the host's are filtered to those that exist.
+--- The "system" profile paths and permissions on Linux, before filtering to paths that exist on the host.
 local LINUX_SYSTEM_PATHS <const>: {{string}} = {
-  -- The programs and libraries of the system, read: a library is mapped
-  -- by the loader, which needs no `x`, and a program a policy runs is
-  -- granted by the start ([`Child.start`]) or by a grant naming it. No
-  -- `x` stops an execve, not code run by mapping what is read (the ELF
-  -- loader runs any program it can read).
-  -- Everything installed under /usr is reachable, /usr/local included;
-  -- /opt, /home and /var are not. /bin and the /lib directories are links into /usr on
-  -- a merged-usr host, and are granted where they are directories of their own.
+  -- System programs and libraries, read-only. The loader maps libraries without `x`, and any program a policy runs is
+  -- granted by [`Child.start`] or its own grant. Omitting `x` blocks execve, not code run by mapping readable files
+  -- (the ELF loader can run any program it can read). Everything under /usr is reachable, including /usr/local; /opt,
+  -- /home and /var are not. On a merged-usr host /bin and the /lib directories are links into /usr; they are listed
+  -- for hosts where they are separate directories.
   { "/usr", "r" }, { "/bin", "r" }, { "/lib", "r" }, { "/lib32", "r" },
   { "/lib64", "r" }, { "/libx32", "r" },
-  -- What a libc reads as a program starts: the loader's cache and preload
-  -- list, the name-service switch, the accounts (a program asking who it is
-  -- runs as), and the time zone.
+  -- Files libc reads at program startup: the loader's cache and preload list, name-service switch, accounts (when a
+  -- program asks who it runs as), and time zone.
   { "/etc/ld.so.cache", "r" }, { "/etc/ld.so.preload", "r" },
   { "/etc/nsswitch.conf", "r" }, { "/etc/passwd", "r" }, { "/etc/group", "r" },
   { "/etc/localtime", "r" },
@@ -866,31 +809,30 @@ local DARWIN_SYSTEM_PATHS <const>: {{string}} = {
   { "/private/var/db/dyld", "r" },
   -- /bin/sh reads its own selection from here.
   { "/private/var/select", "r" },
-  -- The system's TLS library ends curl and git over https where it may not read its
-  -- configuration, and they trust the certificates of the other. Both are public.
+  -- The system TLS library aborts curl and git over HTTPS if it cannot read /etc/ssl/openssl.cnf, and they trust the
+  -- certificates in /etc/ssl/cert.pem. Both files are public.
   { "/etc/ssl/openssl.cnf", "r" }, { "/etc/ssl/cert.pem", "r" },
-  -- No /dev/tty: as on Linux, a child opens no terminal by name, and the
-  -- start gives it a session with none besides. One started with a pty
-  -- is granted its slave and /dev/tty by the terminal option of the Seatbelt backend.
+  -- No /dev/tty: as on Linux, a child cannot open a terminal by name, and starts in a session with no controlling
+  -- terminal. A child started with a pty gets its slave device and /dev/tty from the Seatbelt backend's terminal
+  -- option.
   { "/dev/null", "rw" }, { "/dev/dtracehelper", "rw" }, { "/dev/zero", "r" },
   { "/dev/random", "r" }, { "/dev/urandom", "r" },
 }
 
---- The paths of the "programs" profile on Linux: the host's programs and
---- the loader they start by, run. "system" reads them; this runs them.
+--- The "programs" profile paths on Linux: host programs and their loader, with execute permission. "system" grants
+--- read; this grants read and execute.
 local LINUX_PROGRAM_PATHS <const>: {{string}} = {
   { "/usr", "rx" }, { "/bin", "rx" }, { "/sbin", "rx" }, { "/lib", "rx" }, { "/lib32", "rx" },
   { "/lib64", "rx" }, { "/libx32", "rx" },
 }
 
---- The paths of the "programs" profile on macOS: the host's programs, run.
+--- The "programs" profile paths on macOS: host programs, with read and execute permission.
 local DARWIN_PROGRAM_PATHS <const>: {{string}} = {
   { "/usr", "rx" }, { "/bin", "rx" }, { "/sbin", "rx" },
 }
 
---- The paths of the profile `name`, "system" or "programs", for `host`,
---- "darwin" or "linux", whether or not this host has them; nil for
---- another name, whose grants are not a list of host paths.
+--- Returns the path entries for profile `name` ("system" or "programs") on `host` ("darwin" or "linux"), regardless
+--- of what exists on this host. Returns nil for other profiles whose grants are not a list of host paths.
 function rules.profile_paths(name: string, host: string): {{string}}?
   if name == "programs" then
     return if host == "darwin" then DARWIN_PROGRAM_PATHS else LINUX_PROGRAM_PATHS end
@@ -899,27 +841,23 @@ function rules.profile_paths(name: string, host: string): {{string}}?
   return nil
 end
 
---- The paths of the "system" profile for `host`, "darwin" or "linux",
---- whether or not this host has them: the one list [`rules.profile`] and
---- the Seatbelt backend both read, so a profile means the same raw, merged
---- or through JSON.
+--- Returns the "system" profile path entries for `host` ("darwin" or "linux"), regardless of what exists on this
+--- host. Both [`rules.profile`] and the Seatbelt backend read this list so the profile is identical raw, merged, or
+--- via JSON.
 function rules.system_paths(host: string): {{string}}
   if host == "darwin" then return DARWIN_SYSTEM_PATHS end
   return LINUX_SYSTEM_PATHS
 end
 
---- Whether this host is macOS, which holds a process by Seatbelt and
---- has neither Landlock, seccomp nor namespaces.
+--- Returns true if this host is macOS, which sandboxes with Seatbelt and has no Landlock, seccomp, or namespaces.
 function rules.on_macos(): boolean
   local names, _ = uname()
   return names ~= nil and names.sysname == "Darwin"
 end
 
---- The "system" profile of `host` ("darwin" or "linux"): what the host
---- gives a dynamically linked program to run. A path of that host's list is
---- granted when `exists` finds it, so the same profile fits a host with and
---- without a /lib64. Apart from [`rules.profile`], which asks this host, only
---- a test of the other host's list calls it.
+--- Returns the "system" profile for `host` ("darwin" or "linux"): the paths a dynamically linked program needs to
+--- run. Each path in the host's list is granted only if `exists` returns true, so one profile fits hosts with and
+--- without /lib64. Besides [`rules.profile`], only tests for the other host call this directly.
 function rules.system_profile(host: string, exists: function(string): boolean, name?: string): rules.Policy
   local grants: mut {rules.Grant} = {}
   for _, entry in ipairs(rules.profile_paths(name or "system", host) or {}) do
@@ -938,17 +876,14 @@ local function present(path: string): boolean
   return found ~= nil
 end
 
---- The "proc" profile: `r` on the host's /proc where there is one (Linux),
---- the kernel's process information, and nothing on macOS, where sysctl
---- reports it with no file to grant. As the "system" profile does, it grants
---- only a path the host has, so a Linux host with no /proc mounted gets none.
+--- Returns the "proc" profile: `r` on /proc on Linux (when /proc exists), and an empty policy on macOS (where sysctl
+--- reports process information with no file to grant). Like "system", it grants /proc only if it exists on the host.
 local function proc_profile(): rules.Policy
   if rules.on_macos() or not present("/proc") then return {} end
   return { grants = { { path = "/proc", letters = "r" } } }
 end
 
---- What the profile `name` holds on this host: [`Sandbox.profile`], which
---- says how.
+--- Returns the policy for profile `name` on this host. See [`Sandbox.profile`].
 function rules.profile(name: string): (rules.Policy) | (nil, Failure)
   if name == "proc" then return proc_profile() end
   if name == "system" or name == "programs" then
@@ -959,16 +894,15 @@ function rules.profile(name: string): (rules.Policy) | (nil, Failure)
       table.concat(PROFILES, ", ") .. ")")
 end
 
---- The database at `path`, with the SHA-256 of its bytes now:
---- [`Sandbox.database`], which says how.
+--- Returns the database at `path` with the SHA-256 of its current bytes. See [`Sandbox.database`].
 function rules.database(path: string): (rules.Database) | (nil, Failure)
   local bytes, why = Fs.read(path)
   if bytes == nil then return refuse("database " .. tostring(why)) end
   return { path = path, sha256 = Hash.hex_sha256(bytes) }
 end
 
---- What `of` picks of each grant of `p`, in its order: the one loop the
---- accessors below share.
+--- Returns the non-nil values returned by `of` for each grant of `p`, in order. Shared helper for the accessors
+--- below.
 local function picked<T>(p: rules.Policy, of: function(rules.Grant): T?): {T}
   local out: mut {T} = {}
   for _, grant in ipairs(p.grants or {}) do
@@ -978,47 +912,47 @@ local function picked<T>(p: rules.Policy, of: function(rules.Grant): T?): {T}
   return out
 end
 
---- The grants of `p` that name a path, in its order.
+--- Returns the path grants of `p`, in `p`'s order.
 function rules.paths(p: rules.Policy): {rules.Path}
   return picked(p, function(grant: rules.Grant): rules.Path?
     return if grant is rules.Path then grant else nil end
   end)
 end
 
---- The caps of `p` ([`rules.Cap`]), in its order.
+--- Returns the caps of `p` ([`rules.Cap`]), in `p`'s order.
 function rules.caps(p: rules.Policy): {rules.Cap}
   return picked(p, function(grant: rules.Grant): rules.Cap?
     return if grant is rules.Cap then grant else nil end
   end)
 end
 
---- The hosts the grants of `p` reach, "host:port", in its order.
+--- Returns the "host:port" connect targets of `p`, in `p`'s order.
 function rules.connects(p: rules.Policy): {string}
   return picked(p, function(grant: rules.Grant): string?
     return if grant is rules.Connect then grant.connect else nil end
   end)
 end
 
---- The credential grants of `p`, in its order.
+--- Returns the credential grants of `p`, in `p`'s order.
 function rules.credentials(p: rules.Policy): {rules.Credential}
   return picked(p, function(grant: rules.Grant): rules.Credential?
     return if grant is rules.Credential then grant else nil end
   end)
 end
 
---- Whether a program of `p` needs the network relay: a connect or a credential grant.
+--- Returns true if `p` needs the network relay (has a connect or credential grant).
 function rules.relayed(p: rules.Policy): boolean
   return #rules.connects(p) > 0 or #rules.credentials(p) > 0
 end
 
---- The system calls the grants of `p` give beyond a program's basics, in its order.
+--- Returns the system-call promises granted by `p` beyond the basics, in `p`'s order.
 function rules.calls(p: rules.Policy): {rules.Promise}
   return picked(p, function(grant: rules.Grant): rules.Promise?
     return if grant is rules.Calls then grant.calls else nil end
   end)
 end
 
---- [`cosmic.sandbox`]'s `nests`.
+--- Returns true if `p` allows nesting ([`cosmic.sandbox`]'s `nests`).
 function rules.nests(p: rules.Policy): boolean
   for _, promise in ipairs(rules.calls(p)) do
     if promise == "nest" then return true end
@@ -1026,21 +960,21 @@ function rules.nests(p: rules.Policy): boolean
   return false
 end
 
---- The profiles the grants of `p` name, in its order.
+--- Returns the profile names granted by `p`, in `p`'s order.
 function rules.profiles(p: rules.Policy): {string}
   return picked(p, function(grant: rules.Grant): string?
     return if grant is rules.Profile then grant.profile else nil end
   end)
 end
 
---- The variables of the caller's environment the grants of `p` pass through, in its order.
+--- Returns the caller environment variable names passed through by `p`, in `p`'s order.
 function rules.env(p: rules.Policy): {string}
   return picked(p, function(grant: rules.Grant): string?
     return if grant is rules.Env then grant.env else nil end
   end)
 end
 
---- The addresses of 127/8 the grants of `p` give its own network, in its order.
+--- Returns the 127/8 loopback addresses granted by `p` for the child's own network, in `p`'s order.
 function rules.loopback(p: rules.Policy): {string}
   return picked(p, function(grant: rules.Grant): string?
     return if grant is rules.Loopback then grant.loopback else nil end
@@ -1059,8 +993,7 @@ local record MergedSetup
   mut mark?: string
 end
 
---- Joins `setup` into `into`, or why the two hold different values of
---- a field.
+--- Joins `setup` into `into`, or returns why the two hold different values of a field.
 local function merge_setup(into: MergedSetup, setup: rules.Setup): string
   local named = setup.database
   if named ~= nil then
@@ -1107,8 +1040,7 @@ local function merge_setup(into: MergedSetup, setup: rules.Setup): string
   return ""
 end
 
---- Joins `own` into `into`, or why the two hold different values of a
---- limit.
+--- Joins `own` into `into`, or returns why the two hold different values of a limit.
 local function merge_limits(into: rules.Limits, own: rules.Limits): string
   local why = limit_conflict("open_files", into.open_files, own.open_files)
   if why == "" then why = limit_conflict("file_bytes", into.file_bytes, own.file_bytes) end
@@ -1127,9 +1059,8 @@ local function merge_limits(into: rules.Limits, own: rules.Limits): string
   return why
 end
 
---- The grants [`rules.merge`] has joined so far: each path's letters, in
---- the order first given, each cap's path (cleaned) to the letters every
---- cap of it leaves, and the sets of the other kinds.
+--- The grants [`rules.merge`] has joined so far. Holds each path's letters in the order first given, each cleaned cap
+--- path mapped to the letters every cap on it leaves, and the sets of the other kinds.
 local record MergedGrants
   joined: mut {string:Joined}
   order: mut {Joined}
@@ -1142,8 +1073,7 @@ local record MergedGrants
   mut env: {string}
 end
 
---- Joins `grants` into `into`. A profile's grants were joined in its
---- place before.
+--- Joins `grants` into `into`. A profile's grants are already joined before this call.
 local function merge_grants(into: MergedGrants, grants: {rules.Grant})
   for _, grant in ipairs(grants) do
     if grant is rules.Connect then
@@ -1153,7 +1083,7 @@ local function merge_grants(into: MergedGrants, grants: {rules.Grant})
     elseif grant is rules.Calls then
       into.promises = sorted_set(into.promises, { grant.calls })
     elseif grant is rules.Profile then
-      -- Joined in its place, above: no other field of it grants anything.
+      -- Already joined above; no other field of a profile grants anything.
     elseif grant is rules.Env then
       into.env = sorted_set(into.env, { grant.env })
     elseif grant is rules.Loopback then
@@ -1178,10 +1108,8 @@ local function merge_grants(into: MergedGrants, grants: {rules.Grant})
   end
 end
 
---- The grants `m` joined, as a merged policy lists them: the paths in
---- order, each held to the caps above it, then the calls, the hosts, the
---- variables, the addresses and the caps in theirs; or why one path holds
---- no letter.
+--- Returns the grants joined in `m`, as a merged policy lists them: paths in order (each limited by the caps above
+--- it), then calls, hosts, variables, addresses and caps in their own order. Fails if a path holds no letter.
 local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
   local paths: mut {rules.Path} = {}
   for _, held in ipairs(m.order) do
@@ -1194,7 +1122,7 @@ local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
     if canonical == nil then
       return refuse(path_of({ "grants" }) .. ": the grant of " .. held.path .. " holds no letter of \"" .. LETTERS .. "\"")
     end
-    -- A grant at a cap or beneath one keeps what the cap leaves; one left nothing grants nothing.
+    -- A grant at or beneath a cap keeps only the letters the cap leaves. A grant left with none is dropped.
     for cap_at, cap_letters in pairs(m.capped) do
       if within(held.path, cap_at) then canonical = common_letters(canonical, cap_letters) end
     end
@@ -1203,7 +1131,7 @@ local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
     end
   end
   local caps: mut {rules.Cap} = {}
-  -- Each cap leaves "r" at least ([`invalid`]), so their common letters are never none.
+  -- Each cap leaves at least "r" ([`invalid`]), so their common letters are never empty.
   for cap_at, cap_letters in pairs(m.capped) do
     caps[#caps + 1] = { at_most = cap_at, letters = cap_letters }
   end
@@ -1242,8 +1170,7 @@ local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
   return grants
 end
 
---- What the policies given hold together: [`Sandbox.union`], which says
---- how.
+--- Merges the given policies; [`Sandbox.union`] describes the rules.
 function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   local flat: mut {rules.Policy} = {}
   local given: {rules.Policy} = { ... }
@@ -1272,7 +1199,7 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   end
   local grants, trouble = merged_grants(joining)
   if grants == nil then return nil, trouble end
-  -- `file` implies `proc`: written out, so the two spellings are one policy.
+  -- `file` implies `proc`. Writing it out makes both spellings produce the same policy.
   local implied: rules.Isolate = "proc"
   local has_file, has_proc = false, false
   for _, kind in ipairs(isolate) do
@@ -1299,11 +1226,10 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
   return result
 end
 
---- The most open files a process under a policy may hold unless its
---- `open_files` says.
+--- The default maximum open files for a process when the policy omits `open_files`.
 local DEFAULT_OPEN_FILES <const> = 1024
 
---- The size in bytes of the /tmp of a sandbox's own: the policy's, or 256 MiB.
+--- Returns the size in bytes of a sandbox's own /tmp: the policy's `tmp_bytes`, or 256 MiB.
 function rules.tmp_bytes(limits?: rules.Limits): integer
   return (limits or {}).tmp_bytes or (256 * 1024 * 1024)
 end
@@ -1321,10 +1247,9 @@ local function common<T is Key>(a: {T}, b: {T}): {T}
   return out
 end
 
---- A `connect` target read for a meet: its kind ("any", "name", "ipv4",
---- "ipv6", or "tag" and "user" for the tailnet's), its host in canonical
---- form, and its port, 0 for any. Nil for a target neither reader takes,
---- which [`rules.merge`] has already refused.
+--- A `connect` target parsed for a meet: its kind ("any", "name", "ipv4", "ipv6", or tailnet "tag" and "user"), its
+--- canonical host, and its port (0 for any). Nil for a target neither reader accepts, which [`rules.merge`] has
+--- already refused.
 local record Reach
   kind: string
   host: string
@@ -1341,7 +1266,7 @@ local function reach_of(target: string): Reach?
   return { kind = read.kind, host = read.host, port = read.port }
 end
 
---- `reach` written as a `connect` target again, canonical.
+--- Formats `reach` as a canonical `connect` target.
 local function target_of(reach: Reach): string
   local port = if reach.port == 0 then "*" else tostring(reach.port) end
   if reach.kind == "user" then return "user:" .. reach.host .. ":" .. port end
@@ -1349,11 +1274,9 @@ local function target_of(reach: Reach): string
   return reach.host .. ":" .. port
 end
 
---- What two `connect` targets both reach, as the relay reads them, or nil
---- for nothing: a "*" host reaches every name and never an address or a
---- tailnet's node ([`cosmic.relay.grant`]), so it meets a name and leaves
---- the rest; any other host meets only itself, compared canonical; a port
---- of 0 (any) meets every port.
+--- Returns what two `connect` targets both reach, as the relay reads them, or nil if they do not overlap. A "*" host
+--- reaches every name and never an address or tailnet node ([`cosmic.relay.grant`]), so it meets a name and nothing
+--- else. Any other host meets only itself in canonical form. A port of 0 (any) meets every port.
 local function meet_targets(a: string, b: string): string?
   local ra, rb = reach_of(a), reach_of(b)
   if ra == nil or rb == nil then return nil end
@@ -1378,9 +1301,8 @@ local function lower(a: integer?, b: integer?): integer?
   return math.min(a, b)
 end
 
---- Why two values of a field that is not a right, either nil, disagree,
---- or "": a layer's `user`, `group` or `database` is what the start sets
---- up, so stacked layers must name the same one.
+--- Returns a conflict message if two values of a non-right setup field disagree, or "" if they match or either is
+--- nil. A layer's `user`, `group` or `database` is set up at start, so stacked layers must name the same one.
 local function setup_conflict(name: string, a: string?, b: string?): string
   if a ~= nil and b ~= nil and a ~= b then
     return path_of({ "setup", name }) .. ": layers give two values, " .. a .. " and " .. b ..
@@ -1389,7 +1311,7 @@ local function setup_conflict(name: string, a: string?, b: string?): string
   return ""
 end
 
---- What two merged policies hold stacked: what both allow.
+--- Returns the intersection of two merged policies: what both allow.
 local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) | (nil, Failure)
   local grants: mut {rules.Grant} = {}
   for _, ga in ipairs(rules.paths(a)) do
@@ -1463,8 +1385,7 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
   local tmp = sa.tmp == true and sb.tmp == true
   local la, lb = a.limits or {}, b.limits or {}
   local limits: rules.Limits = {
-    -- A start holds a layer with no `open_files` to the default, so the
-    -- lower of the two is taken against it.
+    -- A layer with no `open_files` uses the default at start, so take the lower of the two against that default.
     open_files = if la.open_files == nil and lb.open_files == nil then nil
       else lower(la.open_files or DEFAULT_OPEN_FILES, lb.open_files or DEFAULT_OPEN_FILES) end, file_bytes = lower(la.file_bytes, lb.file_bytes),
     cpu_seconds = lower(la.cpu_seconds, lb.cpu_seconds), processes = lower(la.processes, lb.processes),
@@ -1472,8 +1393,8 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     tmp_bytes = if not tmp or (la.tmp_bytes == nil and lb.tmp_bytes == nil) then nil
       else math.min(rules.tmp_bytes(la), rules.tmp_bytes(lb)) end,
   }
-  -- What is not a right joins as a merge joins it: the variables set, and
-  -- one user, group, database and mark, refused where the two disagree.
+  -- Fields that are not rights join as in a merge: the variables set, plus a single user, group, database and mark
+  -- (refused if the two disagree).
   local result: rules.Policy = {
     grants = grants, isolate = sorted_set(a.isolate or {}, b.isolate or {}),
     limits = limits,
@@ -1542,8 +1463,7 @@ function rules.allows(p: rules.Policy, path: string, letters: string): rules.Ver
   return { ok = false, why = "sandbox: no grant gives " .. missing .. " on " .. at }
 end
 
---- `path` cleaned, and named beneath `base` where it is relative and a
---- `base` is given.
+--- Returns `path` cleaned, joined beneath `base` when `path` is relative and `base` is given.
 local function named_beneath(path: string, base?: string): string
   local at = clean_path(path)
   if base == nil or at:sub(1, 1) == "/" then return at end
@@ -1551,13 +1471,10 @@ local function named_beneath(path: string, base?: string): string
   return clean_path(base .. "/" .. at)
 end
 
---- `p` with each relative path of its grants, the `from` of a grant and
---- the `at_most` of a cap, named beneath `base`, the absolute directory
---- the program runs in; every other field as it is. The merge meets
---- paths by name ([`rules.merge`]), so a cap and a grant of one
---- directory, one named relative and one absolute, meet only once both
---- are named so: merged as written, the grant keeps letters the cap
---- takes away.
+--- Returns a copy of `p` with each relative grant path, grant `from`, and cap `at_most` joined beneath `base` (the
+--- absolute directory the program runs in). Every other field stays unchanged. Because [`rules.merge`] matches paths
+--- by name, a relative path and an absolute path for the same directory meet only after both are named beneath
+--- `base`. Merged as written, the grant would keep letters the cap removes.
 function rules.named(p: rules.Policy, base: string): rules.Policy
   local grants: mut {rules.Grant} = {}
   for _, grant in ipairs(p.grants or {}) do
@@ -1573,11 +1490,10 @@ function rules.named(p: rules.Policy, base: string): rules.Policy
   return { ...p, grants = grants }
 end
 
---- The caps of the merged policy `merged` that a grant above gives more than, each with
---- the letters it cuts and the deepest such grant ([`rules.Live`]), in its order. A
---- cap with none above it is held by the grants alone, which [`rules.merge`] has cut.
---- With `base`, the absolute directory the program runs in, a relative path is named
---- beneath it, so a relative cap under an absolute grant is found too.
+--- Returns the caps of `merged` where a grant above allows more than the cap, in cap order. Each [`rules.Live`] entry
+--- holds the letters the cap removes and the deepest such grant. A cap with no grant above it is already held by the
+--- grants alone, which [`rules.merge`] cut. When `base` (the absolute directory the program runs in) is given,
+--- relative paths are joined beneath it so a relative cap under an absolute grant is found too.
 function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
   local function named(path: string): string return named_beneath(path, base) end
   local out: mut {rules.Live} = {}
@@ -1607,23 +1523,17 @@ function rules.live_caps(merged: rules.Policy, base?: string): {rules.Live}
   return out
 end
 
---- A mount of /proc/self/mountinfo: its id and its parent's, its device
---- (`major:minor`), the directory of that device it shows (`root`), and
---- where (`point`); and the host paths whose files it shows besides its
---- device's (`sources`): an overlay's lower, upper and data directories, a
---- FUSE mount's source where it names a path (bindfs) or several apart at
---- each `:` (a union of branches), the directory an ecryptfs or shiftfs
---- mount shows, a loop device's backing file. Each source is its real path
---- where it is there to read. `kind` is its file system's type, `readonly`
---- whether this mount takes no write, and `written` those of its sources a
---- write there changes in place: an overlay's upper directory (a file of a
---- lower one is copied up first), and each that is no overlay's or loop
---- device's. `beneath` is the mounts that this one's file system alone
---- hides, with what lies on it, and, for a hidden one, those beneath the
---- one that hides it: they were there as it was mounted, so its sources may
---- lie on them. `over` is the devices of the file systems that hide it, or
---- hide one that does: they may not have been there yet, so a source may lie
---- on what they hide as well.
+--- A mount from /proc/self/mountinfo. `id` and `parent` are the mount's id and its parent's id, `dev` is its device
+--- (`major:minor`), `root` is the directory on that device it shows, and `point` is where it is mounted. `kind` is
+--- its file system type and `readonly` is whether it accepts no writes. `sources` lists the host paths whose files it
+--- shows besides its device's, each as its real path when readable: an overlay's lower, upper and data directories; a
+--- FUSE mount's source when it names a path (bindfs) or `:`-separated branches; an ecryptfs or shiftfs directory; and
+--- a loop device's backing file. `written` lists the `sources` that a write to the mount changes in place: an
+--- overlay's upper directory (lower files are copied up first) and every source that is not an overlay's or a loop
+--- device's. `beneath` holds the mounts hidden by this mount's file system (and what lies on it), plus for a hidden
+--- mount, those beneath the mount that hides it; they were present when this mount was created, so its sources may
+--- lie on them. `over` holds the devices of the file systems that hide this mount, or hide one that does; they may
+--- not have been present yet, so a source may lie on what they hide as well.
 local record Mount
   id: string
   parent: string
@@ -1638,35 +1548,27 @@ local record Mount
   mut over: {string:boolean}
 end
 
--- TODO: a source named relative to the directory it was mounted from,
--- through a link that a mount hides now, or renamed, removed or hidden by
--- another's mount since, is no path here, and
--- what it shows is not told (a container's root overlay names its
--- layers in the runtime's namespace, so failing closed on one would
--- refuse every grant); nor are the sources of aufs (branches in
--- /sys/fs/aufs), NFS of this host, and a FUSE mount whose source is no
--- path (fuse-overlayfs, mergerfs, which shortens its branches' names);
--- nor is the plain name of a file an encrypting mount shows from a
--- capped one, a capped file that is a hard link of a loop mount's backing file, a source of a mount
--- hidden by a later one, though an overlay may be made of it (where its
--- path leads elsewhere now, that is taken for it), or the name in an
--- overlay's lower directory of a directory renamed in it (`redirect_dir`).
--- Waits on a way to ask the kernel which directory a mount shows
+-- TODO: Some mount sources cannot be resolved here: a source named relative to its mount-time directory, through a
+-- symlink now hidden by a mount, or renamed, removed or hidden by another mount since (a container's root overlay
+-- names its layers in the runtime's namespace, so failing closed would refuse every grant). Also not detected: aufs
+-- sources (branches in /sys/fs/aufs); NFS of this host; FUSE mounts whose source is not a path (fuse-overlayfs,
+-- mergerfs, which shortens its branch names); the plain name of a file an encrypting mount shows from a capped one; a
+-- capped file that is a hard link of a loop mount's backing file; a source of a mount hidden by a later one, even if
+-- an overlay uses it (when its path now leads elsewhere, that target is used); and the lower-directory name of a
+-- directory renamed in an overlay (`redirect_dir`). Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
 
---- `text`, a mountinfo field, with its octal escapes (`\040` a space,
---- `\134` a backslash, `\054` a comma in an option) read.
+--- Decodes octal escapes in a mountinfo field `text` (such as `\040` for space, `\134` for backslash, and `\054` for
+--- a comma in an option).
 local function mount_field(text: string): string
   return (text:gsub("\\(%d%d%d)", function(octal: string): string
     return string.char(tonumber(octal, 8)!)
   end))
 end
 
---- The directories an overlay's super options name, as mountinfo shows
---- them: options apart at each comma (one within a value shows as
---- `\054`); `upperdir=`, `lowerdir+=` and `datadir+=` each name one
---- directory as given, and `lowerdir=` names several apart at each `:`,
---- where a `\` keeps the character after it.
+--- Returns the directories named in an overlay's mountinfo super options. Options are separated by commas (a comma
+--- inside a value appears as `\054`). `upperdir=`, `lowerdir+=` and `datadir+=` each name one directory as given.
+--- `lowerdir=` lists directories separated by `:`, where `\` escapes the next character.
 local function overlay_dirs(options: string): mut {string}
   local out: mut {string} = {}
   for option in options:gmatch("[^,]+") do
@@ -1695,10 +1597,9 @@ local function overlay_dirs(options: string): mut {string}
   return out
 end
 
---- The files behind the block device whose directory in /sys is `block`,
---- as the kernel names them: a loop device's, a partition of one's, and
---- those of the devices it is made of (a device-mapper target's or an
---- array's `slaves`), whatever they are made of in turn.
+--- Returns the backing files behind the block device at /sys directory `block`, as the kernel names them. Follows a
+--- loop device, a partition of a loop device, and any underlying devices in `slaves` (such as device-mapper targets
+--- or arrays) recursively.
 function rules.backing_files(block: string): mut {string}
   local out: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -1725,12 +1626,10 @@ function rules.backing_files(block: string): mut {string}
   return out
 end
 
---- The host paths a mount of type `kind` from `source` (mountinfo's field)
---- of device `dev` with super options `options` shows besides its device's
---- ([`Mount`]). A block device is told by its number, whatever name it was
---- mounted by, and by its name where the file system has a number of its
---- own (btrfs). The second list is the mount's `written`, and the others are
---- the two as the mount names them, whether or not a name leads anywhere now.
+--- Returns the host paths shown by a mount of type `kind`, mountinfo `source`, device `dev`, and super options
+--- `options` besides its device's ([`Mount`]). A block device is identified by its device number regardless of mount
+--- name, or by its name when the file system uses its own device number (such as btrfs). Returns four lists: resolved
+--- `sources`, resolved `written`, and the same two as named by the mount whether or not each path currently exists.
 local function sources_of(kind: string, source: string, dev: string, options: string): ({string}, {string}, {string}, {string})
   local named: mut {string} = {}
   local in_place = true
@@ -1748,8 +1647,9 @@ local function sources_of(kind: string, source: string, dev: string, options: st
   elseif kind == "ecryptfs" or kind == "shiftfs" then
     named = { mount_field(source) }
   elseif kind == "fuse" or kind:sub(1, 5) == "fuse." then
-    -- Whole, since a name may hold a `:`, and apart at each where it starts as a path: `host:/dir` is another host's.
-    -- A union names a branch's mode past its path (`/dir=RW`), which a directory's own name may hold as well.
+    -- Keep the whole source because a name may contain `:`. Split at each `:` only when the source starts as a path,
+    -- because `host:/dir` is on another host. A union puts a branch's mode after its path (`/dir=RW`), which a
+    -- directory's own name may also contain.
     local whole = mount_field(source)
     named = { whole }
     if whole:sub(1, 1) == "/" then
@@ -1780,17 +1680,14 @@ local function sources_of(kind: string, source: string, dev: string, options: st
     if in_place then named else upper_named end
 end
 
--- TODO: a loop device whose backing file /sys cannot tell (no /sys in this
--- root, or a directory of it that cannot be read), or one that btrfs
--- joins to the device it was mounted by, is not told; waits on a caller
--- that needs caps where /sys is not mounted.
+-- TODO: Does not detect a loop device whose backing file /sys cannot report (no /sys in this root, or an unreadable
+-- /sys directory), or a loop device that btrfs adds to the mounted device. Waits on a caller that needs caps where
+-- /sys is not mounted.
 
---- The ids of the mounts of `all` that no other hides: one is hidden by a
---- mount made on it at its own point, and by one made at a directory above
---- its point on the mount it lies on; and so is each that lies on a hidden
---- one, but for the mount that hides it. Of the mounts that lie on another,
---- wherever that is, it hides none. Those of the device `without`, and what
---- lies on them, are taken not to be there.
+--- Returns the ids of mounts in `all` that no other mount hides. A mount is hidden by a mount stacked on it at its
+--- own mount point, or by a sibling mount at an ancestor directory on the same parent mount. A mount lying on a
+--- hidden mount is also hidden, except the mount that hides it. A parent mount never hides mounts lying on it. Mounts
+--- of device `without`, and mounts lying on them, are treated as absent.
 local function shown_ids(all: {Mount}, by_id: {string:Mount}, without?: string): {string:boolean}
   -- The points of the mounts that lie on each mount, by its id.
   local on: mut {string:mut {string:boolean}} = {}
@@ -1802,7 +1699,7 @@ local function shown_ids(all: {Mount}, by_id: {string:Mount}, without?: string):
       on[mount.parent] = siblings
     end
   end
-  -- Whether a directory above the point of `mount` has a mount of its own on the one `mount` lies on.
+  -- Returns whether an ancestor directory of `mount.point` has a sibling mount on `mount`'s parent.
   local function covered(mount: Mount): boolean
     local siblings = on[mount.parent] or {}
     local at = mount.point
@@ -1832,7 +1729,7 @@ local function shown_ids(all: {Mount}, by_id: {string:Mount}, without?: string):
   return out
 end
 
---- The mount of `beneath` ([`Mount`]) that holds `path` nearest, or nil.
+--- Returns the deepest mount in `beneath` ([`Mount`]) that contains `path`, or nil.
 local function hidden_holder(path: string, beneath: {Mount}): Mount?
   local out: Mount? = nil
   for _, mount in ipairs(beneath) do
@@ -1841,8 +1738,8 @@ local function hidden_holder(path: string, beneath: {Mount}): Mount?
   return out
 end
 
---- `path`, which may lead nowhere now, cleaned and with each `..` taken by
---- name, as though it went through no link.
+--- Returns `path` cleaned, with each `..` resolved lexically as if it crosses no symlink (even if `path` leads
+--- nowhere).
 local function plain_path(path: string): string
   local at = clean_path(path)
   if path:sub(1, 1) ~= "/" or at:find("/..", 1, true) == nil then return at end
@@ -1857,14 +1754,14 @@ local function plain_path(path: string): string
   return "/" .. table.concat(parts, "/")
 end
 
---- This process's mounts, but for those another hides ([`shown_ids`]),
---- which show nothing. Nil where /proc cannot tell.
+--- Returns this process's mounts, excluding those hidden by another mount ([`shown_ids`]), which show nothing.
+--- Returns nil if /proc cannot be read.
 local function mounts_of(): {Mount}?
   local text, _ = Fs.read("/proc/self/mountinfo")
   if text == nil then return nil end
   local all: mut {Mount} = {}
   local by_id: mut {string:Mount} = {}
-  -- By its device, what a mount with sources names them, and those it writes.
+  -- Maps each device to the sources its mounts list, and to those they write.
   local named: mut {string:{string}} = {}
   local named_written: mut {string:{string}} = {}
   for line in text:gmatch("[^\n]+") do
@@ -1917,7 +1814,8 @@ local function mounts_of(): {Mount}?
       beneath[mount.dev] = only
     end
   end
-  -- What is beneath a mount was there as one it hides was mounted, so the sources of that one may lie there too.
+  -- What is beneath a mount was already there when a mount it hides was mounted, so the hidden mount's sources may
+  -- lie there too.
   local pending: mut {string} = {}
   for dev in pairs(beneath) do
     pending[#pending + 1] = dev
@@ -1942,7 +1840,8 @@ local function mounts_of(): {Mount}?
       end
     end
   end
-  -- By its device, those of the file systems that hide it, and then those that hide them too (`over`).
+  -- Maps each device to the devices of the file systems that hide it, and then to the devices that hide those too
+  -- (`over`).
   local hiders: mut {string:mut {string:boolean}} = {}
   for dev, under in pairs(beneath) do
     for _, hidden in ipairs(under) do
@@ -1967,8 +1866,8 @@ local function mounts_of(): {Mount}?
     end
     over_of[dev] = all_over
   end
-  -- By its device, the mounts of a file system that names sources, but for one at /, and where one of them is whole: a
-  -- container's root names those of the host, and so does a bind of a part of it.
+  -- Maps each device to the mounts of a file system that lists sources, excluding any mount at /, when at least one
+  -- of them is whole. A container's root lists host sources, and so does a bind of part of it.
   local own: mut {string:mut {Mount}} = {}
   local whole: mut {string:boolean} = {}
   for _, mount in ipairs(all) do
@@ -1983,8 +1882,8 @@ local function mounts_of(): {Mount}?
       own[mount.dev] = same
     end
   end
-  -- `paths` and those of `names` that the mounts of `dev` hide, being above them or above what holds them, which lead
-  -- elsewhere now, or nowhere.
+  -- Returns `paths` plus each path in `names` hidden by the mounts of `dev`. Those mounts lie above the path or above
+  -- what holds it, so the name now leads elsewhere or nowhere.
   local function with_hidden(paths: {string}, names: {string}, dev: string): {string}
     local out: mut {string} = {}
     local has: mut {string:boolean} = {}
@@ -2018,14 +1917,14 @@ local function mounts_of(): {Mount}?
   return out
 end
 
---- `path`, which is `within` `outer`, past it: "" for `outer` itself.
+--- Returns the part of `path` after `outer` (`path` is `within` `outer`), or "" for `outer` itself.
 local function tail_of(path: string, outer: string): string
   if path == outer then return "" end
   if outer == "/" then return path end
   return path:sub(#outer + 1)
 end
 
---- `outer` and `rest` ("" or a path from /) as one path.
+--- Returns `outer` and `rest` ("" or a path from /) joined as one path.
 local function joined(outer: string, rest: string): string
   if rest == "" then return outer end
   if outer == "/" then return rest end
@@ -2039,13 +1938,13 @@ local record Place
   file: string
 end
 
---- A place that holds files of a cap ([`cap_aliases`]): the file systems
---- passed on the way to it (`through`), so that none is passed twice;
---- whether it is behind the cap (a source of what the cap shows);
---- whether a write there leaves the cap's files as they are (`copied`);
---- whether a FUSE mount led to it by a name (`crossed`); and, for a source,
---- whether it is where the cap's files are rather than all that may hold
---- them (`exact`).
+--- A place that holds files of a cap ([`cap_aliases`]):
+---
+--- - `through`: the file systems passed on the way to it, so none is passed twice.
+--- - `behind`: whether it is behind the cap (a source of what the cap shows).
+--- - `copied`: whether a write there leaves the cap's files as they are.
+--- - `crossed`: whether a FUSE mount led to it by a name.
+--- - `exact`: for a source, whether it is where the cap's files are rather than all that may hold them.
 local record Holding
   place: Place
   through: {string:boolean}
@@ -2055,10 +1954,8 @@ local record Holding
   exact?: boolean
 end
 
---- A place that a source of a cap's files may be ([`cap_aliases`]): whose
---- source it is, by the device of the mount that names it and its path as
---- that names it (`source`); and `exact` ([`Holding`]) and `nearest`
---- ([`Source`]).
+--- A place where a source of a cap's files may be ([`cap_aliases`]). `source` keys it by the device of the mount that
+--- names it and the path that mount gives it. `exact` is as in [`Holding`], and `nearest` is as in [`Source`].
 local record Sought
   source: string
   path: string
@@ -2067,10 +1964,12 @@ local record Sought
   nearest: boolean
 end
 
---- Another name of a cap ([`cap_aliases`]); whether a write there is
---- copied, and so leaves the cap's files as they are; and whether the files
---- there are those the cap's are made of (an overlay's directory), which
---- have other names of their own: those alone, or others too (`exact`).
+--- Another name for a cap ([`cap_aliases`]):
+---
+--- - `copied`: whether a write there is copied, leaving the cap's files as they are.
+--- - `made_of`: whether the files there are those the cap's files are made of (an overlay's directory), which have
+---   other names of their own.
+--- - `exact`: whether the alias covers those files alone rather than others too.
 local record Alias
   path: string
   copied: boolean
@@ -2078,17 +1977,19 @@ local record Alias
   exact: boolean
 end
 
---- A directory that a cap's files are made of and no name shows whole now:
---- the path its mount names it by, and its device.
+--- A directory that a cap's files are made of, when no name shows it whole now: the path its mount names it by, and
+--- its device.
 local record Unseen
   path: string
   dev: string
 end
 
---- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
---- `sources`), a place it may be, whether that is one its name leads to
---- but for the file system's own mounts (`nearest`), rather than one another
---- mount hides, whether it is a file (a loop device's), and whether a write to the file system changes it in place.
+--- A host path that file system `dev` of type `kind` shows ([`Mount`]'s `sources`), with a `place` it may be:
+---
+--- - `nearest`: whether its name leads to `place` except for the file system's own mounts, rather than to a place
+---   hidden by another mount.
+--- - `is_file`: whether it is a file (a loop device's).
+--- - `written`: whether a write to the file system changes it in place.
 local record Source
   dev: string
   kind: string
@@ -2099,9 +2000,11 @@ local record Source
   written: boolean
 end
 
---- The mounts as [`cap_aliases`] asks them: by device and by point; what
---- each file system shows, by its device; and all of that by the place it
---- is ([`place_key`]), and by each directory that holds it.
+--- The mounts indexed for [`cap_aliases`]:
+---
+--- - `by_dev` and `by_point`: mounts by device and by mount point.
+--- - `sources`: what each file system shows, by its device.
+--- - `at_place` and `beneath`: those sources by their place ([`place_key`]) and by each directory that holds them.
 local record Shown
   by_dev: {string:mut {Mount}}
   by_point: {string:mut {Mount}}
@@ -2112,7 +2015,7 @@ end
 
 local function place_key(dev: string, file: string): string return dev .. " " .. file end
 
---- The place `path` is, or nil where no mount shows it.
+--- Returns the place of `path`, or nil if no mount shows it.
 local function place_of(path: string, by_point: {string:mut {Mount}}): Place?
   local at = path
   while true do
@@ -2126,11 +2029,10 @@ local function place_of(path: string, by_point: {string:mut {Mount}}): Place?
   end
 end
 
---- The places `path`, a source of the file system `mount` is of, may have
---- been as that was mounted, each with whether it is `nearest` ([`Source`]):
---- there in each mount that holds it, since a mount made later, its own
---- among them, may hide the one it was read from. Those its own hides
---- ([`Mount`]'s `beneath`) are told, so what lies above them is not nearest.
+--- Returns the places that `path` (a source of `mount`'s file system) may have pointed to when that file system was
+--- mounted, each with whether it is `nearest` ([`Source`]). It checks every mount that holds `path`, because a later
+--- mount (including `mount`'s own) may hide the one `path` was read from. Mounts hidden by `mount`'s own file system
+--- ([`Mount`]'s `beneath`) are known, so anything above them is not `nearest`.
 local function source_places(path: string, mount: Mount, by_point: {string:mut {Mount}}): {{place: Place, nearest: boolean}}
   local out: mut {{place: Place, nearest: boolean}} = {}
   local hidden = hidden_holder(path, mount.beneath)
@@ -2154,7 +2056,7 @@ local function source_places(path: string, mount: Mount, by_point: {string:mut {
   end
 end
 
---- `mounts` as [`cap_aliases`] asks them.
+--- Indexes `mounts` for [`cap_aliases`].
 local function shown_by(mounts: {Mount}): Shown
   local by_dev: mut {string:mut {Mount}} = {}
   local by_point: mut {string:mut {Mount}} = {}
@@ -2174,8 +2076,8 @@ local function shown_by(mounts: {Mount}): Shown
     list[#list + 1] = source
     into[key] = list
   end
-  -- One mount of each file system, which shows the same sources as its others: those of a hidden one that another is
-  -- made of too.
+  -- One mount per file system, since all mounts of a file system show the same sources. This includes hidden file
+  -- systems that another is made of.
   local firsts: mut {string:Mount} = {}
   local pending: mut {Mount} = {}
   for _, mount in ipairs(mounts) do
@@ -2220,25 +2122,20 @@ local function shown_by(mounts: {Mount}): Shown
   return { by_dev = by_dev, by_point = by_point, sources = sources, at_place = at_place, beneath = beneath }
 end
 
---- The other names, as absolute paths, by which the mounts `shown` reach
---- the files the cap at `at` (a real path) holds, or some of them:
+--- Returns the other absolute paths by which the mounts in `shown` reach all or some of the files held by the cap at
+--- `at` (a real path):
 ---
---- - Each mount of the device the cap's directory is on, or a mount
----   beneath it, whose root holds what the cap does there, or lies beneath
----   it, shows it at its point (a bind of the cap, of one above it, or of
----   what it holds).
---- - A cap on a mount that shows host paths ([`Mount`]'s `sources`) holds
----   what they hold at its place: an overlay's directories, a loop
----   device's file. Such a place is `behind` the cap.
---- - A mount that shows a host path beneath the cap, or holding it, shows
----   the cap's files at its point: an overlay whose upper directory lies
----   beneath it, a bindfs of it, a loop mount of a file beneath it. An
----   overlay that shares a directory behind the cap shows the same files,
----   but copies one written there, unless the directory is its upper one.
+--- - Each mount on the cap's device, or beneath the cap, whose root holds or lies beneath what the cap holds there
+---   shows it at its mount point. This includes a bind of the cap, of a directory above it, or of what it holds.
+--- - A cap on a mount that shows host paths ([`Mount`]'s `sources`) holds what those sources hold at its place, such
+---   as an overlay's directories or a loop device's file. Such a place is `behind` the cap.
+--- - A mount that shows a host path beneath or holding the cap shows the cap's files at its mount point (such as an
+---   overlay whose upper directory lies beneath the cap, a bindfs of it, or a loop mount of a file beneath it). An
+---   overlay that shares a directory behind the cap shows the same files, but copies a file written there unless that
+---   directory is its upper directory.
 ---
---- Each place found is followed in turn, by the file it is; a FUSE mount
---- shows what its source's names lead to, mounts beneath it too, so it is
---- followed by name as well, once on a way.
+--- Each place found is followed in turn by its file. A FUSE mount shows what its source's names lead to, including
+--- mounts beneath it, so it is also followed by name, once along a chain.
 local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
   if at == "/" then return {}, {} end
   local found: mut {Holding} = {}
@@ -2263,7 +2160,8 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     end
     return through
   end
-  -- The names of `place`, those a mount hides among them: what is hidden may be an overlay's own directory.
+  -- Returns the names of `place`, including those hidden by a mount, because a hidden path may be an overlay's own
+  -- directory.
   local function names(place: Place): {string}
     local out: mut {string} = {}
     for _, mount in ipairs(shown.by_dev[place.dev] or {}) do
@@ -2277,24 +2175,25 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     return out
   end
   local sought: mut {Sought} = {}
-  -- Where a cap's place is on its way: a source of the file system it is on.
+  -- Records a source behind the file system `from` is on.
   local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean, nearest: boolean)
     if from.through[dev] ~= nil then return end
     local place: Place = { dev = dev, file = file }
-    -- Kept for each file system that names it: one may lead to the place where another's name leads elsewhere now.
+    -- Keyed by each file system that names it, because one file system's name may still lead to the place while
+    -- another's leads elsewhere.
     local named = place_key(from.place.dev, source)
     sought[#sought + 1] = { source = named, path = source, place = place, exact = exact, nearest = nearest }
     add({ place = place, through = passed(from, from.place.dev), behind = true, copied = false, crossed = false,
       exact = exact })
   end
-  -- What shows a cap's place: `file` of the file system `source` is of.
+  -- Records `file` on `source`'s file system as showing `from`'s place.
   local function shows(from: Holding, source: Source, file: string, by_name: boolean)
     if source.dev == from.place.dev or from.through[source.dev] ~= nil then return end
     add({ place = { dev = source.dev, file = file }, through = passed(from, source.dev), behind = from.behind,
       copied = from.copied or (from.behind and not source.written), crossed = from.crossed or by_name })
   end
-  -- What a cap holds, it holds in the mounts beneath it as well, but for what hides a file or directory of it: a
-  -- device, such as /dev/null, and the empty ones systemd keeps for that.
+  -- A cap also holds the mounts beneath it, except those that hide a file or directory of it: devices such as
+  -- /dev/null, and the empty mounts systemd keeps for that.
   local own = place_of(at, shown.by_point)
   if own ~= nil then
     add({ place = own, through = {}, behind = false, copied = false, crossed = false })
@@ -2404,8 +2303,8 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
   return out, unseen
 end
 
---- Whether `grant` gives a letter `cap` leaves out, but for `w` and `c`
---- where what is written is `copied` ([`Alias`]).
+--- Returns true if `grant` gives a letter that `cap` leaves out, ignoring `w` and `c` when writes are `copied`
+--- ([`Alias`]).
 local function gives_more(grant: rules.Path, cap: rules.Cap, copied: boolean): boolean
   for letter in grant.letters:gmatch(".") do
     if not cap.letters:find(letter, 1, true) and not (copied and (letter == "w" or letter == "c")) then
@@ -2415,11 +2314,13 @@ local function gives_more(grant: rules.Path, cap: rules.Cap, copied: boolean): b
   return false
 end
 
---- A name of a file that has more than one ([`names_beneath`]): its path,
---- the file it names (`key`, its device and inode), how many names the
---- file has, the file system it is on (`on`: the mount's device, or the
---- file's own where the mounts are not known), and where the name is there
---- (`place`), which two mounts of one directory show alike.
+--- A name of a file that has more than one name ([`names_beneath`]):
+---
+--- - `path`: the path of the name.
+--- - `key`: the file it names (its device and inode).
+--- - `nlink`: how many names the file has.
+--- - `on`: the file system it is on (the mount's device, or the file's own device when mounts are not known).
+--- - `place`: where the name is on that file system, which is the same across two mounts of one directory.
 local record LinkedName
   path: string
   key: string
@@ -2428,9 +2329,9 @@ local record LinkedName
   place: string
 end
 
---- A directory [`names_beneath`] could not read, the file system it is on
---- and its place there, as a name's are, and whether this process may still
---- reach what it holds by name, or may make it readable, being its owner.
+--- A directory [`names_beneath`] could not read, with its file system (`on`) and its location there (`place`). `open`
+--- is true if this process can still reach what the directory holds by name, or owns the directory and can make it
+--- readable.
 local record Unread
   path: string
   on: string
@@ -2450,8 +2351,7 @@ end
 local ONE_NAME: {string:boolean} = { proc = true, sysfs = true, cgroup = true, cgroup2 = true, devpts = true,
   tracefs = true, debugfs = true, securityfs = true, bpf = true }
 
---- The mount of `by_point` (each by its point) that shows the absolute
---- path `path`, or nil.
+--- Returns the mount in `by_point` (keyed by mount point) that shows the absolute path `path`, or nil.
 local function mount_at(path: string, by_point: {string:Mount}): Mount?
   local at = path
   while true do
@@ -2461,8 +2361,8 @@ local function mount_at(path: string, by_point: {string:Mount}): Mount?
   end
 end
 
---- The mounts beneath each of `tops` (absolute paths), not at it, by the
---- top. Each mount climbs its own path once, so many tops cost no more.
+--- Returns the mounts strictly beneath each absolute path in `tops`, keyed by that path. Each mount climbs its own
+--- path once, so many tops cost no more.
 local function mounts_beneath(tops: {string}, mounts: {Mount}): {string:mut {Mount}}
   local out: mut {string:mut {Mount}} = {}
   for _, top in ipairs(tops) do
@@ -2479,10 +2379,9 @@ local function mounts_beneath(tops: {string}, mounts: {Mount}): {string:mut {Mou
   return out
 end
 
---- What a walk leaves out ([`names_beneath`]), as the names in each
---- directory: the points of the mounts `by_point`, and the absolute paths
---- `capped`. A mount's own files are read with it, and a file one is
---- mounted on is not to be asked at all: its server may not answer.
+--- Returns the entry names to skip in each directory during [`names_beneath`]: the mount points in `by_point` and the
+--- absolute paths in `capped`. A mount's own files are read with that mount, and a file with a mount on it must not
+--- be queried at all because its server may not respond.
 local function skipped_names(by_point: {string:Mount}, capped: {string}): {string:{string:boolean}}
   local out: mut {string:mut {string:boolean}} = {}
   local function add(path: string)
@@ -2501,11 +2400,9 @@ local function skipped_names(by_point: {string:Mount}, capped: {string}): {strin
   return out
 end
 
---- The names at and beneath `root` of files with more than one, but for
---- those at or beneath a path of `skip` ([`skipped_names`]; `root` itself
---- is read), and the directories that cannot be read. No link is followed.
---- `mount` is the mount `root` is on, or nil where the mounts are not
---- known (macOS).
+--- Returns the names at and beneath `root` of files with more than one name, along with the directories that cannot
+--- be read. Entries in `skip` ([`skipped_names`]) and everything beneath them are skipped, though `root` itself is
+--- read. No link is followed. `mount` is the mount `root` is on, or nil when mounts are not known (macOS).
 local function names_beneath(root: string, mount: Mount?, skip: {string:{string:boolean}}): LinkedNames
   local out: LinkedNames = { names = {}, unread = {} }
   local function place_on(path: string, on: string): string
@@ -2521,7 +2418,8 @@ local function names_beneath(root: string, mount: Mount?, skip: {string:{string:
   local function unread(dir: string, errno: integer)
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return end
     local st, _, st_errno = sys.lstat(dir)
-    -- One that cannot be asked of lies in one that lists its names but is not entered: that one is told.
+    -- A directory that cannot be queried lies in a parent that lists its names but cannot be entered; record that
+    -- parent instead.
     if st == nil and (st_errno == sys.EACCES or st_errno == sys.EPERM) and dir ~= "/" then
       return unread(Fs.dirname(dir), st_errno)
     end
@@ -2563,10 +2461,13 @@ local function names_beneath(root: string, mount: Mount?, skip: {string:{string:
   return out
 end
 
---- A directory or file a grant writes: its path, the mount that is on, the
---- path the grant shows it by (`shown`), and the mount that writes it there
---- where it is one's source (`by`), with the points of the mounts that hide it,
---- or a part of it, from every name but those `by` shows (`hidden_at`).
+--- A directory or file that a grant writes:
+---
+--- - `path`: its path.
+--- - `mount`: the mount `path` is on.
+--- - `shown`: the path the grant shows it by.
+--- - `by`: the mount that writes it there, when it is a mount's source.
+--- - `hidden_at`: the points of mounts that hide it, or part of it, from every name except those `by` shows.
 local record Root
   path: string
   mount: Mount?
@@ -2575,9 +2476,8 @@ local record Root
   hidden_at?: {string}
 end
 
---- Where a write at `path`, on `mount`, changes the mount's sources in
---- place: at the same place in each, or, where none has it (an encrypting
---- mount names it otherwise), somewhere in them.
+--- Returns where a write at `path` on `mount` changes the mount's sources in place: at the same place in each source,
+--- or somewhere in them when none has it (an encrypting mount names it differently).
 local function written_at(path: string, mount: Mount): {string}
   local tail = tail_of(joined(mount.root, tail_of(path, mount.point)), "/")
   local out: mut {string} = {}
@@ -2593,14 +2493,12 @@ local function written_at(path: string, mount: Mount): {string}
   return if kept then out else mount.written end
 end
 
---- What `mount` writes in place where it writes `source` ([`written_at`]),
---- shown at `shown`. A FUSE server follows names, so its source is what the
---- name leads to now. Any other mount writes the directory it was mounted
---- from, whatever a mount beneath that, or its own, now shows by the name:
---- the source is then on the mount that holds that directory, and
---- `hidden_at` names what hides it or a part of it. That mount may be one
---- `mount`'s own file system hides whole ([`Mount`]'s `beneath`). A mount of
---- the very directory it lies on hides nothing, and is read as well.
+--- Returns the roots that `mount` writes in place when it writes `source` ([`written_at`]), shown at `shown`. A FUSE
+--- server follows names, so its source is what the name leads to now. Any other mount writes the directory it was
+--- mounted from, regardless of what a mount beneath that directory or `mount`'s own now shows at that name. The
+--- source is then on the mount that holds that directory, and `hidden_at` lists what hides it or part of it. That
+--- mount may be one that `mount`'s own file system hides whole ([`Mount`]'s `beneath`). A mount of the very directory
+--- it lies on hides nothing, and is read as well.
 local function roots_of(source: string, shown: string, mount: Mount, by_point: {string:Mount}, mounts: {Mount}): {Root}
   if mount.kind:sub(1, 4) == "fuse" then
     return { { path = source, mount = mount_at(source, by_point), shown = shown, by = mount } }
@@ -2644,20 +2542,17 @@ local function roots_of(source: string, shown: string, mount: Mount, by_point: {
   return out
 end
 
---- Why a grant that writes files (`w`, which every cap leaves out) reaches
---- a file a cap holds by another of the file's names (a hard link), or nil.
---- `names` and `reals` are each of `grants`' paths, as named and real.
---- `mounts` is empty where the mounts are not known (macOS), and a walk
---- then crosses them. `made_of` is where the files are that the capped ones
---- are made of ([`Alias`]), and `unseen` those of them that cannot be read.
+--- Returns the reason a write grant (`w`, which every cap leaves out) reaches a capped file through another name (a
+--- hard link), or nil. `names` and `reals` hold the named and real paths of `grants`. `mounts` is empty where mounts
+--- are not known (macOS), so the walk crosses mounts. `made_of` lists where the files backing the capped ones live
+--- ([`Alias`]). `unseen` lists the ones that cannot be read.
 ---
---- The files beneath the caps are read first, on the file systems a grant
---- writes: only where one has more names than the caps hold, or a
---- directory there cannot be read, are the grants' directories read for the
---- rest. So the common policy costs a stat of each file it caps.
+--- Reads the files beneath the caps first, on file systems that a grant writes. Reads the grants' directories only
+--- when a capped file has more names than the caps hold, or when a capped directory cannot be read. The common policy
+--- therefore costs only a stat of each capped file.
 ---
---- A name made after this looks, by a program no sandbox holds, is not
---- met; one a sandbox holds cannot link a file its own caps hold.
+--- A hard link made after this check by an unsandboxed program is not caught. A sandboxed program cannot link a file
+--- that its own caps hold.
 local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
                                      mounts: {Mount}, made_of: {Alias}, unseen: {Unseen},
                                      named: function(string): string): string?
@@ -2670,7 +2565,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   local over: mut {integer} = {}
   local over_reals: mut {string} = {}
   for i, grant in ipairs(grants) do
-    -- One beneath another that shows the same directory by the same name is read with it.
+    -- A grant beneath another that shows the same directory by the same name is read with it.
     local covered = false
     local at = names[i]!
     while at ~= "/" and at ~= "." and names[i] == reals[i] and not covered do
@@ -2937,11 +2832,10 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   return nil
 end
 
---- Why another grant that gives more than a cap reaches the directory a
---- grant shows from elsewhere (`from`) at the cap's name or beneath it, by
---- its own name or another mount's (`shown`), or nil: the cap holds that
---- directory only where the first grant shows it. A cap of the name reached
---- that gives no more holds it there too.
+--- Returns why another grant that gives more than a cap reaches a directory that a grant shows from elsewhere
+--- (`from`) at or beneath the cap's name, either by its own name or by another mount's (`shown`), or nil. The cap
+--- holds that directory only where the first grant shows it. A cap on the reached name that gives no more holds it
+--- there too.
 local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
                                       shown: Shown, named: function(string): string): string?
   for i, path in ipairs(names) do
@@ -2987,24 +2881,24 @@ local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, rea
   return nil
 end
 
---- Why the merged policy `merged`'s caps cannot be held by what its grants
---- reach, or nil where they can. A cap must name a directory or file that
---- is there by its real path, no link on the way: a bind and a rule hold
---- the file a name reaches, not the name. The caps meet the grants by name
---- (the merge, [`rules.live_caps`]), but a Landlock rule or a bind holds
---- the file a grant reaches: through a link, or from `from`. One whose
---- real path lies beneath a cap, or above one, where its name does not,
---- and that gives a letter the cap leaves out, would give what the cap
---- takes back. So would a grant of another mount of a capped directory
---- (a bind of it, of one above it, or of what it holds: the cap's device
---- and directory read from /proc/self/mountinfo; or an overlay, FUSE or
---- loop mount that shows a path beneath it), or of another name of a
---- capped file (a hard link), itself or in a directory granted, or of the
---- directory another grant shows at a cap's name (`from`). Seatbelt
---- holds grants and caps by their real paths, so macOS refuses none of
---- those but the hard link. A relative path is named beneath `base`, the
---- absolute directory the program runs in: this process's own where
---- it is not given.
+--- Returns why the caps in `merged` cannot be enforced against what its grants reach, or nil if they can. A cap must
+--- name an existing directory or file by its real path, with no link on the way. A bind or rule holds the file a name
+--- reaches, not the name itself.
+---
+--- The merge matches caps to grants by name ([`rules.live_caps`]), but a Landlock rule or a bind holds the file a
+--- grant reaches, including through a link or `from`. A grant gives what a cap takes back if it grants a letter the
+--- cap leaves out and reaches a capped file through any of these:
+---
+--- - A real path beneath or above a cap where the grant's name is not.
+--- - Another mount of a capped directory: a bind of it, of a directory above it, or of what it holds (read from the
+---   cap's device and directory in /proc/self/mountinfo), or an overlay, FUSE or loop mount that shows a path beneath
+---   it.
+--- - Another name (a hard link) of a capped file, granted itself or in a granted directory.
+--- - The directory another grant shows at a cap's name (`from`).
+---
+--- Seatbelt holds grants and caps by their real paths, so macOS refuses only the hard link. A relative path is
+--- resolved beneath `base`, the absolute directory the program runs in. Defaults to this process's working directory
+--- if `base` is nil.
 function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   local here = base
   if here == nil then
@@ -3038,10 +2932,10 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   if rules.on_macos() then
     return linked_name_meets_cap(grants, names, reals, caps, {}, {}, {}, named)
   end
-  -- A bind of the cap, of one above it or of what it holds, or a mount from a path beneath it, shows the capped
-  -- files at another name, which the merge does not meet; a grant of that name, or of one above it, reaches them
-  -- with its own letters, unless a cap of that name, giving no more, holds it there too. Where the mounts cannot
-  -- be read nothing is told of them, so the caps are not taken as held.
+  -- A bind of a cap, of a directory above it, or of what it holds, or a mount from a path beneath it, shows the
+  -- capped files at another name that the merge does not match. A grant on that name or above it reaches those files
+  -- with its own letters, unless a cap on that name gives no more and holds it there too. If the mounts cannot be
+  -- read, nothing is known about them, so the caps are not treated as held.
   local mounts = mounts_of()
   if mounts == nil then
     return "cap \"" .. caps[1]!.at_most .. "\": cannot read /proc/self/mountinfo to check if another mount " ..
@@ -3101,9 +2995,8 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   return linked_name_meets_cap(grants, names, reals, caps, mounts, made_of, unseen, named)
 end
 
---- `p` with `connect` in place of its own: what [`Child.start`] runs a
---- merged policy as once its tailnet targets are resolved
---- ([`cosmic.sandbox.tailnet`]).
+--- Returns `p` with `connect` replacing its existing connect grants. [`Child.start`] uses this on a merged policy
+--- once its tailnet targets are resolved ([`cosmic.sandbox.tailnet`]).
 function rules.with_connect(p: rules.Policy, connect: {string}): rules.Policy
   local grants: mut {rules.Grant} = {}
   for _, grant in ipairs(p.grants or {}) do
@@ -3115,11 +3008,13 @@ function rules.with_connect(p: rules.Policy, connect: {string}): rules.Policy
   return { ...p, grants = grants }
 end
 
---- The rlimits `limits` hold a process to, by the names spawn and
---- restriction take: `nofile` its `open_files`, or 1024 -- lowered to this
---- process's own hard limit, since a default is no reason to fail -- `core`
---- 0, so no core is dumped, and `fsize` and `cpu` where it gives them.
---- `processes` is the caller's to count.
+--- Returns the rlimits for `limits` using the names spawn and restriction expect:
+---
+--- - `nofile`: `open_files`, or 1024 lowered to this process's hard limit (a default is no reason to fail).
+--- - `core`: 0, to disable core dumps.
+--- - `fsize` and `cpu`: set when `limits` gives them.
+---
+--- The caller counts `processes`.
 function rules.rlimits(limits?: rules.Limits): mut {string:integer}
   local given = limits or {}
   local open_files = given.open_files

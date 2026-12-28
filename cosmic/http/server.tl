@@ -1,9 +1,8 @@
---- An HTTP/1.1 and HTTP/2 server, over [`Net.serve`]: [`Server.serve`] calls a handler
---- with each [`Request`], its body a Reader, and writes the [`Reply`] it
---- returns. [`Server.range`] and [`Server.none_match`] read a request's
---- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
---- and [`Transport.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
---- client, so a program that only fetches does not carry a server.
+--- An HTTP/1.1 and HTTP/2 server over [`Net.serve`]. [`Server.serve`] calls a handler with each [`Request`] (whose
+--- body is a Reader) and writes the [`Reply`] it returns. [`Server.range`], [`Server.none_match`], and
+--- [`Server.encoding`] parse a request's Range, If-None-Match, and Accept-Encoding headers, and
+--- [`Transport.compress`] compresses replies. This module is separate from [`cosmic.http`], the client, so a program
+--- that only fetches does not carry a server.
 ---
 ---     local Net = require("cosmic.net")
 ---     local Server = require("cosmic.http.server")
@@ -37,42 +36,31 @@ local record Server
   --- One request [`Server.serve`] hands its handler. Its head is read
   --- whole; its body is not read yet.
   record Request
-    --- The method, case-sensitive: "GET", "PUT". A HEAD is passed on as
-    --- itself: handle it as GET, and the server sends the head the GET's
-    --- reply has, its Content-Length (or `Transfer-Encoding: chunked`)
-    --- included, and no body; or, without the bytes, give the size alone,
-    --- with no body: `{ status = 200, headers = { ["Content-Length"] =
-    --- tostring(size) } }`.
+    --- The method, case-sensitive: "GET", "PUT". A HEAD request is passed as HEAD. Handle it as GET, and the server
+    --- sends the reply's head, including its Content-Length (or `Transfer-Encoding: chunked`), with no body. Or
+    --- return the size alone with no body: `{ status = 200, headers = { ["Content-Length"] = tostring(size) } }`.
     method: string
     --- The request target as sent: "/items/a%20b?full=1".
     target: string
-    --- The target's path, still %-escaped -- [`Url.segments`] decodes
-    --- it -- or an absolute-form target's ("/" when it names none), or
-    --- "*" for `OPTIONS *`.
+    --- The target's path, still %-escaped (use [`Url.segments`] to decode it). For an absolute-form target, this is
+    --- its path ("/" when none is given); for `OPTIONS *`, it is "*".
     path: string
     --- What follows the target's first "?", still escaped; "" when none.
     query: string
     --- "HTTP/1.1", "HTTP/1.0" or "HTTP/2".
     version: string
-    --- The headers, by lowercased name; a name sent more than once has
-    --- its values joined with ", ", but `cookie`'s with "; " (RFC
-    --- 6265 5.4). For an absolute-form target, `host`
-    --- is the target's host and port, whatever Host said.
+    --- The headers, keyed by lowercased name. Repeated headers have their values joined with ", ", except `cookie`,
+    --- which uses "; " (RFC 6265 5.4). For an absolute-form target, `host` is the target's host and port, regardless
+    --- of the Host header.
     headers: {string:string}
-    --- The body, read as it arrives: a Content-Length's bytes, or a
-    --- chunked body decoded, and nothing for a request with neither.
-    --- [`Stream.read_all`] reads it whole, for the common case; it
-    --- holds at most `limits.body_bytes`, or what
-    --- [`Server.ServeSpec.body_limit`] gives its route. A read past that fails, and
-    --- the server sends 413 in place of the handler's reply; a chunked
-    --- body malformed fails the same way, and gets 400. The failure's
-    --- `code` is that status ([`Failure.coded`]). A read that waited too
-    --- long fails with kind "timeout", and gets 408. So a handler may
-    --- simply `assert` the read; a reply of its own that has the same
-    --- status is sent as it is. A body the handler
-    --- leaves unread is read and dropped after its reply, the
-    --- connection closed instead where it fails. Closing it does
-    --- nothing more than end the handler's reads.
+    --- The request body, read as it arrives: the Content-Length bytes, a decoded chunked body, or empty when the
+    --- request has neither. Use [`Stream.read_all`] to read it whole. It holds at most `limits.body_bytes`, or the
+    --- limit [`Server.ServeSpec.body_limit`] sets for its route. Reading past that limit fails, and the server sends
+    --- 413 in place of the handler's reply. A malformed chunked body fails the same way and gets 400. In both cases,
+    --- the failure's `code` is that status ([`Failure.coded`]). A read that times out fails with kind "timeout" and
+    --- gets 408. A handler can `assert` the read, or return its own reply with that same status, which the server
+    --- sends as given. Any unread body is read and dropped after the reply, or the connection is closed if that
+    --- fails. Closing it only ends the handler's reads.
     mut body: Stream.Reader
     --- Why the server takes no body for this request: set for
     --- [`Server.ServeSpec.refuse`] alone, a Failure of `code` 413.
@@ -80,50 +68,35 @@ local record Server
     --- The Content-Length: the body's size, 0 for a request with no
     --- body, nil for a chunked one.
     length?: integer
-    --- Where the request came from: the numeric TCP address of the
-    --- connection's far end, as the kernel names it, and the proxy's
-    --- where one sits between (no header is read); over a unix socket a
-    --- "unix" address, whose `path` is empty for a client bound nowhere.
-    --- Nil where the connection has none ([`Net.Conn`]'s `peer` says
-    --- when).
+    --- The numeric TCP address of the connection's far end, as the kernel reports it. If a proxy sits in between,
+    --- this is the proxy's address (no header is read). Over a unix socket, this is a "unix" address whose `path` is
+    --- empty for an unbound client. Nil when the connection has no peer ([`Net.Conn`]'s `peer` says when).
     peer?: Net.Address
     --- The listener that accepted the connection, as
     --- [`cosmic.http.server.ServeSpec.listeners`] names it: how a handler tells a request
     --- that came to one socket from another.
     listener?: Net.Address
-    --- Who the peer is, as the process that handed the connection over
-    --- said ([`cosmic.net.passage`]): the JSON of its whois, or `null`
-    --- for no node of the tailnet; nil where nothing was said.
-    --- [`cosmic.web.Web.tailnet`] reads it.
+    --- The peer's identity from the process that handed over the connection ([`cosmic.net.passage`]): its whois JSON,
+    --- `null` if it is not a tailnet node, or nil if none was provided. [`cosmic.web.Web.tailnet`] reads it.
     whois?: string
-    --- The id of the user who connected, where the request came over a
-    --- unix socket and the kernel says ([`Net.Conn`]'s `peer_user`);
-    --- nil over TCP, or where it cannot be told. A proxy's requests are
-    --- its own user's.
+    --- The user ID of the connecting process over a unix socket, when the kernel provides it ([`Net.Conn`]'s
+    --- `peer_user`). Nil over TCP or when unavailable. Requests from a proxy carry the proxy's user ID.
     peer_user?: integer
-    --- Whether the client has gone: closed the connection, ended what
-    --- it sends, or reset it, as [`Net.Conn`]'s `gone` sees it. It
-    --- reads nothing and waits for nothing, so a reply that streams
-    --- (a Reader that waits for events) asks it between waits and
-    --- ends where it is true, rather than finding out at its next
-    --- write. A request the client sent after this one, not yet read,
-    --- does not make it true; a client that then ends what it sends
-    --- (a half-close) is gone, as one that closes is. Asked after its
-    --- reply, it speaks for the connection, not the request.
+    --- Returns whether the client has gone: closed the connection, ended what it sends, or reset it, as
+    --- [`Net.Conn`]'s `gone` sees it. It reads nothing and waits for nothing, so a streaming reply (a Reader waiting
+    --- for events) can check it between waits and stop when true instead of finding out at the next write. A later
+    --- unread request from the client does not make it true, but a half-close or close does. Called after the reply,
+    --- it reflects the connection rather than the request.
     gone: function(): boolean
-    --- Waits until the client has gone, as `gone` sees it, at most
-    --- `timeout_ns` nanoseconds (no limit when nil), as [`Net.Conn`]'s
-    --- [`wait_gone`] does: true once it has, false once the time
-    --- passes, the task is cancelled or the connection is closed here.
-    --- A handler that works a long time before it replies can wait on
-    --- it in a task of its own ([`Poll.spawn`]) and give up once it
-    --- returns true; a stream of events needs none, as the server closes
-    --- it when the client goes ([`Reply.until_gone`]). A request the client
-    --- sends meanwhile does not end it.
+    --- Waits up to `timeout_ns` nanoseconds (no limit when nil) for the client to be gone, as `gone` and
+    --- [`Net.Conn`]'s [`wait_gone`] define it. Returns true once the client is gone, or false if the timeout expires,
+    --- the task is cancelled, or the server closes the connection. A long-running handler can call this in a separate
+    --- task ([`Poll.spawn`]) to stop early when it returns true. Event streams do not need it, because the server
+    --- closes them when the client goes ([`Reply.until_gone`]). Another request sent by the client meanwhile does not
+    --- end the wait.
     wait_gone: function(timeout_ns?: integer): boolean
-    --- What the connection's TLS handshake settled -- its version, the
-    --- protocol ALPN chose, the host the client asked for (SNI) --
-    --- where [`Server.ServeSpec.tls`] serves it; nil in the clear.
+    --- Details from the connection's TLS handshake (version, ALPN protocol, and client SNI host) when served with
+    --- [`Server.ServeSpec.tls`]; nil in the clear.
     tls?: Tls.Info
   end
 
@@ -133,212 +106,172 @@ local record Server
     --- The connection, past the 101's head. Its timeout is the server's
     --- `timeout_ns`; the server closes it once `upgrade` returns.
     conn: Net.Conn
-    --- The bytes the client sent after its request that the server
-    --- read with it: the new protocol's first, read before any from
-    --- `conn`. Often "".
+    --- Bytes the client sent after its request that the server already read. These are the start of the new protocol
+    --- and must be read before `conn`. Often "".
     buffered: string
     --- The request that asked for the upgrade.
     request: Request
-    --- Set by the protocol: called once, in a task of its own, as the
-    --- server begins to stop, so that the protocol tells its peer it
-    --- goes away (a WebSocket's close 1001) and `upgrade` returns
-    --- within [`Server.ServeSpec.grace_ns`]. What it raises goes to
-    --- `on_error`. A protocol that sets it once `stopped` is true calls
-    --- it itself: the server began to stop before it was set.
+    --- Callback set by the protocol. Called once in its own task when the server begins to stop, so the protocol can
+    --- notify its peer (such as a WebSocket close 1001) and let `upgrade` return within
+    --- [`Server.ServeSpec.grace_ns`]. Any error it raises goes to `on_error`. If `stopped` is already true when you
+    --- set it, call it yourself because shutdown has already begun.
     mut on_stop?: function()
     --- Whether the server has begun to stop.
     mut stopped: boolean
   end
 
-  --- What a handler returns. The server writes `Date`,
-  --- `Content-Length` (or `Transfer-Encoding: chunked`) and
-  --- `Connection` itself. A handler may give `Content-Length` too, as
-  --- `length` or a header: it must be the body's size, and the server
-  --- writes it once. A reply naming `Date`, `Connection` or
-  --- `Transfer-Encoding`, a header line [`Fields.sendable`] refuses (a
-  --- name that is no token, a value holding a control byte), a
-  --- Content-Length that is no digits, past 18 of them, named twice in
-  --- different cases, other than `length`, given a 204, or not the
-  --- body's size, a body for a 204 or 304, or anything but such a
-  --- record, is replaced by a 500 and reported to
-  --- [`Server.ServeSpec.on_error`].
+  --- What a handler returns. The server writes `Date`, `Content-Length` (or `Transfer-Encoding: chunked`), and
+  --- `Connection` itself. A handler may also provide `Content-Length` via `length` or a header; it must match the
+  --- body's size, and the server writes it once.
+  ---
+  --- The server replaces the reply with a 500 and reports it to [`Server.ServeSpec.on_error`] if the handler returns
+  --- anything other than a valid reply record, including:
+  ---
+  --- - `Date`, `Connection`, or `Transfer-Encoding` in headers
+  --- - a header line [`Fields.sendable`] refuses (a non-token name or a value with a control byte)
+  --- - a `Content-Length` that is not digits, exceeds 18 digits, appears twice in different cases, differs from
+  ---   `length`, is set on a 204, or does not match the body's size
+  --- - a body on a 204 or 304 reply
   record Reply
     --- The status, from 200 to 999: the server sends `100 Continue`
     --- itself, and no other 1xx but a 101 with `upgrade`.
     mut status: integer
-    --- Headers, name to value, written as given, but for a
-    --- `Content-Length` (any case of the name), which is the body's size
-    --- as `length` is: digits, equal to a string body's length, and
-    --- naming the size of a Reader body. Without a body (nil or "") it
-    --- is 0, but in a reply to HEAD, where it is the size of the body a
-    --- GET would get, sent with no bytes; and in a 304, where RFC 9110
-    --- 8.6 has it the size of a 200's body, and it is passed on
-    --- unchecked. A 204 has none. A list value writes one line per
-    --- element, in order: use it for Set-Cookie, which cannot be joined
-    --- with ", " (RFC 6265 3, RFC 9110 5.3). An empty list writes
-    --- nothing; a list of Content-Length is refused.
+    --- Response headers, mapped from name to value and written as given. A `Content-Length` header (in any case) acts
+    --- like `length`: it must be digits matching a string body's length, or giving the size of a Reader body. Without
+    --- a body (nil or ""), it must be 0, with two exceptions: on a HEAD reply it gives the size a GET would return
+    --- (with no bytes sent), and on a 304 it gives the size of a 200's body (RFC 9110 8.6) and is passed through
+    --- unchecked. A 204 reply cannot have a `Content-Length`. A list value writes one header line per element in
+    --- order, which is needed for Set-Cookie since it cannot be joined with ", " (RFC 6265 3, RFC 9110 5.3). An empty
+    --- list writes nothing. A list value for Content-Length is refused.
     mut headers?: {string: string | {string}}
-    --- nil for none, the bytes, or a Reader, which the server reads to
-    --- its end (or to `length`) as it writes and then closes, read or
-    --- not.
+    --- Nil for none, the bytes, or a Reader. The server reads a Reader to its end (or to `length`) as it writes, and
+    --- closes it even if it is not read.
     mut body?: string | Stream.Reader
-    --- The body's size in bytes, as a `Content-Length` header gives it:
-    --- the two, given both, must agree. A Reader without either goes
-    --- chunked, or, to an HTTP/1.0 client, until the connection closes.
+    --- The body's size in bytes, like a `Content-Length` header. If both are given, they must agree. A Reader without
+    --- either is sent chunked, or until the connection closes for an HTTP/1.0 client.
     mut length?: integer
     --- Close the connection after this reply.
     mut close?: boolean
-    --- The Reader body is a stream that lasts as long as its client (a
-    --- stream of events): the server closes it, from another task, as
-    --- soon as the client goes, as the request's `gone` sees it -- a
-    --- half-close of the client's sending side counted as going -- and
-    --- the reply is cut short with no report. Its read, waiting for an
-    --- event, must then return the end, so a quiet stream ends with its
-    --- client and not at its next write. Its close may come twice: from
-    --- that task, then as the reply ends. A request the client sends
-    --- after this one is no going. Not for a body that must arrive
-    --- whole: a client that half-closes and still reads would lose the
-    --- rest. The task that closes it is the connection's no longer once
-    --- it has begun: a close that waits (an `on_close`) runs to its end
-    --- after the server stops. A [`cosmic.web`] response sets it on the
-    --- response a constructor returns (`res.until_gone = true`), as
-    --- [`Sse.EventStream`] does.
+    --- Marks a Reader body as a stream that lasts as long as its client (such as an event stream). The server closes
+    --- the Reader from another task as soon as the client disconnects, as the request's `gone` sees it. A half-close
+    --- of the client's sending side counts as disconnecting, and the reply is cut short without reporting an error.
+    ---
+    --- A read waiting for an event must then return the end, so a quiet stream ends with its client rather than at
+    --- its next write. Close may be called twice: from that task, and again when the reply ends. Another request sent
+    --- after this one does not count as disconnecting.
+    ---
+    --- Do not use this for a body that must arrive whole, because a client that half-closes while still reading loses
+    --- the rest. Once the closing task starts, it is detached from the connection, so a close that waits (an
+    --- `on_close`) runs to completion after the server stops. A [`cosmic.web`] response sets this on the response a
+    --- constructor returns (`res.until_gone = true`), as [`Sse.EventStream`] does.
     mut until_gone?: boolean
-    --- Switches the connection to another protocol (RFC 9110 7.8), as
-    --- [`cosmic.http.websocket`]'s `accept` does: the reply is a 101
-    --- that names the protocol in an `Upgrade` header, with no body
-    --- and no length, and the server writes `Connection: Upgrade`
-    --- itself. Once the head is sent, `upgrade` runs in the
-    --- connection's task, and the connection is its own until it
-    --- returns, when the server closes it; what it raises goes to
-    --- `on_error`. Only a GET (or other method but HEAD) of HTTP/1.1
-    --- with no body is upgraded: another, and a request that comes as
-    --- the server stops, gets 500 or 503 in place of the 101. The
-    --- connection counts against `limits.connections` while it lasts,
-    --- and against `limits.upgrades`, past which a request gets 503.
+    --- Switches the connection to another protocol (RFC 9110 7.8), as [`cosmic.http.websocket`]'s `accept` does. The
+    --- reply must be a 101 with an `Upgrade` header naming the protocol, no body, and no length. The server adds
+    --- `Connection: Upgrade` itself.
+    ---
+    --- After the head is sent, `upgrade` runs in the connection's task and owns the connection until it returns. The
+    --- server then closes the connection, and anything `upgrade` raises goes to `on_error`.
+    ---
+    --- Only an HTTP/1.1 request with no body and a method other than HEAD (such as GET) can upgrade. Any other
+    --- request, or a request arriving as the server stops, gets 500 or 503 instead of 101. While open, the connection
+    --- counts against `limits.connections` and `limits.upgrades`. Past `limits.upgrades`, a request gets 503.
     mut upgrade?: function(Upgraded)
   end
 
-  --- What a server takes on at most; a field left nil has its default.
+  --- Maximum limits for a server. A nil field uses its default.
   record Limits
-    --- The most connections open at once (256). At the limit, a
-    --- client that comes is served in the place of the connection
-    --- idle longest, which is closed (see [`Server.serve`]).
+    --- Maximum open connections at once (256). At the limit, the server closes the longest-idle connection to serve a
+    --- new client (see [`Server.serve`]).
     connections?: integer
-    --- The most bytes of a request's head (64 KiB), past which it
-    --- gets 431, and of the head with a chunked body's chunk
-    --- extensions and trailers, past which 413.
+    --- Maximum bytes in a request head (64 KiB). A larger head gets 431. The same limit covers the head plus a
+    --- chunked body's chunk extensions and trailers, which gets 413 when exceeded.
     head_bytes?: integer
-    --- The most bytes of one line of a head (8 KiB), its CRLF
-    --- included, past which 431; and of a chunked body's size line or
-    --- trailer, past which 413. Over HTTP/2 a field given more than
-    --- once is one line, its values joined.
+    --- Maximum bytes in one head line, including CRLF (8 KiB). A longer line gets 431. The same limit applies to a
+    --- chunked body's size line or trailer, which gets 413. Over HTTP/2, a repeated field counts as one line with its
+    --- values joined.
     line_bytes?: integer
-    --- The most header lines of a head (100), past which 431.
+    --- Maximum header lines in a request head (100). More than this gets 431.
     max_headers?: integer
-    --- The most bytes of a request's body (1 MiB); past it, 413. See
-    --- [`Server.ServeSpec.body_limit`] for a route's own.
+    --- Maximum bytes in a request body (1 MiB). A larger body gets 413. See [`Server.ServeSpec.body_limit`] for a
+    --- per-route limit.
     body_bytes?: integer
-    --- The most requests an HTTP/2 connection has in flight at once
-    --- (100): a handler running, or its reply being sent. A stream
-    --- the client resets counts until its handler returns. Past it,
-    --- a new stream is refused (REFUSED_STREAM), which a client sends
-    --- again.
+    --- Maximum in-flight requests on one HTTP/2 connection (100), counting both running handlers and replies being
+    --- sent. A stream reset by the client still counts until its handler returns. Past this limit, the server refuses
+    --- new streams with REFUSED_STREAM so a client retries them.
     streams?: integer
-    --- The most connections a 101 has handed to another protocol
-    --- ([`Server.Reply.upgrade`]: WebSockets) at once: half of
-    --- `connections` by default. Such a connection is never idle, so
-    --- none closes to make room, and ordinary requests keep the rest.
+    --- Maximum connections upgraded with 101 to another protocol (such as WebSockets via [`Server.Reply.upgrade`]) at
+    --- once. Defaults to half of `connections`. Upgraded connections are never idle and are not closed to make room,
+    --- so this reserves the remaining slots for ordinary requests.
     upgrades?: integer
   end
 
-  --- What a caller of a server sets, however the server is made:
-  --- [`Server.ServeSpec`] has these, and so does the `server` of
-  --- [`cosmic.web.ServeOptions`].
+  --- Server settings shared by [`Server.ServeSpec`] and the `server` field of [`cosmic.web.ServeOptions`].
   interface Transport
     --- Where to listen, as [`Net.ServeSpec.listeners`].
     listeners?: {Net.Address}
-    --- Listeners already open, as [`Net.ServeSpec.listening`]: a
-    --- [`cosmic.netstack`] stack's, to serve over a tunnel. One or the
-    --- other of `listeners` and this names at least one.
+    --- Already-open listeners, as in [`Net.ServeSpec.listening`], such as from a [`cosmic.netstack`] stack to serve
+    --- over a tunnel. Either `listeners` or `listening` must provide at least one listener.
     listening?: {Net.Acceptor}
     --- How each of `listeners` and `clear` is listened at, as
     --- [`Net.ServeSpec.listen`]: a private socket file is
     --- `{ mode = 0x180, stale = "replace" }`.
     listen?: Net.ListenOptions
-    --- Bounds on what the server takes on; nil for every default.
+    --- Server limits. Nil uses all defaults.
     limits?: Limits
-    --- Serves HTTPS, presenting these certificates: see
-    --- [`Net.ServeSpec.tls`]. Nil to serve in the clear. A client is
-    --- served HTTP/2 where it chooses `h2` by ALPN, which it can only
-    --- where these offer it: `Tls.certs(source, { alpn = { "h2",
-    --- "http/1.1" } })`.
+    --- Certificates for serving HTTPS (see [`Net.ServeSpec.tls`]). Nil serves plain HTTP. A client uses HTTP/2 when
+    --- it selects `h2` via ALPN, which requires offering `h2` here:
+    --- `Tls.certs(source, { alpn = { "h2", "http/1.1" } })`.
     tls?: Tls.Certs
-    --- Where to serve plain HTTP beside `listeners`, which `tls`
-    --- serves: see [`Net.ServeSpec.clear`]. A request that came this way
-    --- has no `tls`.
+    --- Addresses for plain HTTP alongside TLS `listeners` (see [`Net.ServeSpec.clear`]). Requests arriving here have
+    --- no `tls`.
     clear?: {Net.Address}
-    --- How long any one wait of a body's read, or any one write of a
-    --- reply (64 KiB at most), takes once a request's head is in (30
-    --- seconds); see [`Net.ServeSpec.timeout_ns`].
+    --- Maximum wait for a single body read or reply write (up to 64 KiB) after the request head arrives (30 seconds).
+    --- See [`Net.ServeSpec.timeout_ns`].
     timeout_ns?: integer
-    --- As [`Net.ServeSpec.grace_ns`]: how long requests in flight have
-    --- to finish once the server stops; nil to wait for every one.
+    --- How long in-flight requests have to finish after the server stops (see [`Net.ServeSpec.grace_ns`]). Nil waits
+    --- for all of them.
     grace_ns?: integer
-    --- How long a connection waits for the first byte of a request, its
-    --- first or the next after a reply, before it is closed (5 seconds).
+    --- How long a connection waits for the first byte of its first or next request before closing (5 seconds).
     idle_ns?: integer
-    --- How long a request's head may take to arrive whole, from its
-    --- first byte (30 seconds): past it, 408 and the connection closed,
-    --- so a client sending a head a byte at a time holds a connection
-    --- no longer.
+    --- Maximum time for a complete request head to arrive, measured from its first byte (30 seconds). Past this
+    --- limit, the server sends 408 and closes the connection, so a client sending a head one byte at a time cannot
+    --- hold a connection longer.
     head_ns?: integer
-    --- How long a request's body may take (30 seconds), however steadily
-    --- its bytes come. The time runs from the handler's first read of
-    --- the body, so a handler working before it reads costs the client
-    --- none; the server's own drop of a body the handler left unread
-    --- has a window of its own. Past it the read fails as a
-    --- [`Poll.TIMEOUT`] does and the server sends 408 in place of the
-    --- handler's reply and closes, so a client sending a body a byte
-    --- at a time holds a connection no longer; a body that was unread
-    --- and is not dropped in time closes the connection after the
-    --- handler's reply. A request with no body has none. A server taking
-    --- uploads past what 30 seconds carry raises it.
+    --- Maximum total time for a request body to arrive (30 seconds), even if bytes arrive steadily. The timer starts
+    --- at the handler's first body read, so handler work before reading does not count against the client. Draining a
+    --- body the handler left unread gets its own window.
+    ---
+    --- Past the limit, the read fails like [`Poll.TIMEOUT`]. The server sends 408 instead of the handler's reply and
+    --- closes the connection, so a client sending a body one byte at a time cannot hold a connection longer. If an
+    --- unread body is not drained in time, the server closes the connection after sending the handler's reply.
+    ---
+    --- Requests with no body have no body timeout. Increase this value for servers that accept uploads taking longer
+    --- than 30 seconds.
     body_ns?: integer
-    --- Compresses replies for the `Accept-Encoding` the request sent:
-    --- `true` for the defaults, or a [`Server.Compression`]; a table
-    --- with a field it has no name for raises. See [`Server.serve`].
-    --- Nil leaves every reply as the handler made it.
+    --- Compresses replies according to the request's `Accept-Encoding` header. Set `true` for the defaults, or pass a
+    --- [`Server.Compression`]. An unknown field raises. Nil leaves replies uncompressed. See [`Server.serve`].
     ---
-    --- Compression and secrets: a reply that holds a secret (a CSRF
-    --- token, session data) beside input the client chose and the page
-    --- reflects can give the secret away through its compressed length
-    --- (BREACH), to a script that tries guesses and measures. Leave
-    --- `compress` off for a server whose replies mix the two, or have
-    --- the handler of such a reply opt out with `Cache-Control:
-    --- no-transform`, which the server leaves as it is and obeys.
+    --- Compression and secrets: a reply that mixes a secret (such as a CSRF token or session data) with reflected
+    --- client input can leak the secret through its compressed length (BREACH) to a script that guesses and measures.
+    --- Leave `compress` off if your replies mix the two, or opt out per reply with `Cache-Control: no-transform`,
+    --- which the server preserves and obeys.
     ---
-    --- A 406 is sent only where a reply would otherwise have been
-    --- compressed, for a client that refuses identity and each coding
-    --- the server writes; any other reply goes out identity, whatever
-    --- the client refused. A Reader body is compressed as it is read
-    --- but the compressor holds back what it has until it has a block,
-    --- so a Reader that yields slowly (a log followed, a stream of
-    --- events of a type other than `text/event-stream`) reaches the
-    --- client late: give it `no-transform`, or a type that is not
-    --- compressed.
+    --- The server sends 406 only for a reply that would otherwise be compressed, when the client refuses both
+    --- identity and every coding the server supports. Any other reply is sent uncompressed regardless of what the
+    --- client refused.
+    ---
+    --- A Reader body is compressed as it is read, but the compressor buffers output until it has a full block. A slow
+    --- Reader (such as a followed log or an event stream not using `text/event-stream`) reaches the client late. Give
+    --- it `no-transform` or a content type that is not compressed.
     compress?: boolean | Compression
     --- As [`Net.ServeSpec.on_ready`].
     on_ready?: function(addresses: {Net.Address}, server: Net.Server)
     --- As [`Net.ServeSpec.on_listen`].
     on_listen?: function(addresses: {Net.Address}, server: Net.Server)
-    --- As [`Net.ServeSpec.on_stop`]: called once, as the server begins
-    --- to stop, in a task of its run. The server has by then marked
-    --- itself stopping (a reply in flight is sent with `Connection:
-    --- close`) and closed the connections idle between requests, so it
-    --- is where a long-lived reply, a stream, is told to end. What it
-    --- raises goes to [`Server.ServeSpec.on_error`] and the server stops
-    --- all the same.
+    --- Called once in a server task when the server begins to stop (see [`Net.ServeSpec.on_stop`]). By then, the
+    --- server is marked stopping (in-flight replies get `Connection: close`) and idle connections are closed. Use
+    --- this callback to end long-lived replies such as streams. Anything it raises goes to
+    --- [`Server.ServeSpec.on_error`], and the server still stops.
     on_stop?: function(server: Net.Server)
   end
 
@@ -347,39 +280,33 @@ local record Server
   record Options is Transport
   end
 
-  --- What [`Server.serve`] takes: a [`Server.Transport`] and these. A field
-  --- of the wrong shape, or one not named here, raises, naming it.
+  --- Configuration for [`Server.serve`], extending [`Server.Transport`]. An unknown field or a field of the wrong
+  --- shape raises with the field's name.
   record ServeSpec is Transport
     --- Handles one request, in the connection's task: see [`Server.serve`].
     handle: function(Request): Reply
-    --- The most bytes of the body of `req`, in place of
-    --- `limits.body_bytes`, which nil keeps: so an upload route takes
-    --- more than the rest, or a form route less. Called for a request
-    --- that has a body (a Content-Length of 0 says it has none), in the
-    --- connection's task once the head is read, before the body, with
-    --- the request the handler then gets: its method, path, headers,
-    --- peer and `tls`, so a request the app refuses anyway (a host it
-    --- does not answer to, a request in the clear) keeps the server's
-    --- limit. Its body reads nothing yet: a read fails; and it must not
-    --- call [`wait_gone`]. A
-    --- Content-Length past the limit gets 413 at once, before a client
-    --- waiting with `Expect: 100-continue` sends the body, and a
-    --- chunked body 413 once past it. What it raises, or a value but
-    --- nil or an integer from 0, gets 500, and goes to `on_error`. It
-    --- must not wait: a head with a large Content-Length is held by
-    --- nothing else until it returns.
+    --- Returns the maximum body size in bytes for `req`, overriding `limits.body_bytes` (nil keeps the default). Use
+    --- it to allow more on an upload route or less on a form route.
+    ---
+    --- Called in the connection's task after the head is read and before the body, only for requests that have a body
+    --- (a Content-Length of 0 has none). It receives the same `req` the handler gets (method, path, headers, peer,
+    --- and `tls`), so a request the app will refuse anyway (an unknown host, or a request in the clear) can keep the
+    --- server's limit.
+    ---
+    --- Reading the body here fails, and the callback must not call [`wait_gone`]. A Content-Length past the limit
+    --- gets 413 immediately, before a client using `Expect: 100-continue` sends the body. A chunked body gets 413
+    --- once it exceeds the limit. Raising, or returning anything other than nil or an integer >= 0, sends 500 and
+    --- reports to `on_error`. Do not wait in this callback, because nothing else bounds a head with a large
+    --- Content-Length until it returns.
     body_limit?: function(req: Request): integer?
-    --- Answers a request whose Content-Length is past its limit (or,
-    --- over HTTP/2, whose body already came that far), in place of `handle` and of the server's own 413 in plain text: so
-    --- an app gives it the form of its other errors. `req.body_refused`
-    --- says why, and a read of its body fails with that. The reply is
-    --- sent whatever its status, and the connection then closes (an
-    --- HTTP/2 stream alone ends).
+    --- Handles a request whose Content-Length exceeds its limit (or, over HTTP/2, whose body has already exceeded
+    --- it). Runs instead of `handle` and the server's plain-text 413, so the app can format the error like its other
+    --- errors. `req.body_refused` gives the reason, and reading the body fails with it. The server sends the reply
+    --- regardless of status and then closes the connection (or ends only that stream over HTTP/2).
     refuse?: function(req: Request): Reply
-    --- As [`Net.ServeSpec.on_start`]: called once in a task of the
-    --- server's run, before any listener opens; it may wait on
-    --- [`cosmic.poll`], and a [`Failure`] it returns stops
-    --- [`Server.serve`] before it listens, which returns it.
+    --- As [`Net.ServeSpec.on_start`]: called once in a task of the server's run before any listener opens. It may
+    --- wait on [`cosmic.poll`]. If it returns a [`Failure`], [`Server.serve`] stops before listening and returns that
+    --- failure.
     on_start?: function(): (true) | (nil, Failure)
     --- As [`Net.ServeSpec.on_end`].
     on_end?: function()
@@ -391,9 +318,8 @@ local record Server
 
   --- How [`Server.ServeSpec.compress`] compresses.
   record Compression
-    --- The smallest body to compress, in bytes (1024): a reply whose
-    --- size is known and below it is sent as it is. A Reader body
-    --- without a size is compressed, whatever its length turns out.
+    --- The smallest body to compress, in bytes (1024). A reply whose size is known and below this limit is sent as it
+    --- is. A Reader body without a size is compressed regardless of its length.
     min_bytes?: integer
   end
 
@@ -413,27 +339,24 @@ local record Server
     kind: RangeKind
     --- The span's first byte, counted from 0; set only for "span".
     first?: integer
-    --- The span's last byte, counted from 0 and sent with it; set only
-    --- for "span".
+    --- The span's last byte, counted from 0 and inclusive; set only for "span".
     last?: integer
   end
 
 end
 
--- The server. Each connection is a task of [`Net.serve`]'s, reading one
--- request after another from a [`wire.Input`] over it, so the bytes of a
--- pipelined request read with the one before stay for it.
+-- The server. Each connection runs in a [`Net.serve`] task, reading requests from a [`wire.Input`] so bytes of a
+-- pipelined request read with the previous one stay buffered for the next.
 
 local KIB <const> = 1024
 
---- How long a closing connection is read, and what it sends dropped,
---- after a reply that left part of the request unread, so the client
---- reads the reply before the close: closed with bytes unread, a TCP
---- connection resets, and the reset can reach the client first.
+--- How long a closing connection is read and its incoming data dropped after a reply leaves part of the request
+--- unread, so the client reads the reply before the close. Closing a TCP connection with unread bytes sends a reset
+--- that can reach the client first.
 local LINGER_NS <const> = Clock.seconds(1)
 local LINGER_BYTES <const> = 256 * KIB
---- How long a connection that sent `LINGER_BYTES` is held before its close, which may be a reset: a client that
---- reads as it sends, and is near, has the time to read the reply.
+--- How long a connection that sent `LINGER_BYTES` is held before closing (which may reset it). This gives a nearby
+--- client that reads as it sends time to read the reply.
 local LINGER_LAST_NS <const> = Clock.ms(10)
 
 local SPEC_FIELDS <const>: {string:boolean} = {
@@ -458,16 +381,15 @@ local function spec_error(field: string, wanted: string): never
   error("http: spec." .. field .. " must be " .. wanted, 4)
 end
 
---- `v` as a table, or nil when it is none.
+--- Returns `v` as a table, or nil if it is not one.
 local function table_of(v: any): {any: any}?
   if v is {any: any} then return v end
   return nil
 end
 
---- Raises, naming the field, where `spec` is no [`Server.ServeSpec`]; an
---- address [`Net.serve`] checks itself. Raises in a task too, where no
---- server can run. `serving` where it is
---- [`Server.serving`]'s, which sets the fields of an [`Ends`] itself.
+--- Raises, naming the field, if `spec` is not a valid [`Server.ServeSpec`] ([`Net.serve`] checks addresses itself).
+--- Also raises inside a task, where no server can run. Pass `serving` as true for [`Server.serving`], which sets the
+--- [`Ends`] fields itself.
 local function checked_spec(spec: any, serving: boolean)
   if not spec is {any: any} then
     error("http: " .. (if serving then "serving" else "serve" end) .. " takes a spec table", 3)
@@ -575,12 +497,12 @@ end
 
 --- A server's state for the length of its run.
 local record Serving
-  --- What is served, but for `ends`' fields, which are read there.
+  --- What is served, except for the fields stored and read in `ends`.
   spec: Server.ServeSpec
   ends: Ends
   limits: wire.Limits
-  --- What a head is read under: `limits`, but with [`body_limit`] no
-  --- Content-Length is refused before the route's own limit is known.
+  --- Limits used when reading a request head: `limits`, except that with [`body_limit`] set, Content-Length is not
+  --- refused before the route's own limit is known.
   head_limits: wire.Limits
   timeout_ns: integer
   idle_ns: integer
@@ -591,12 +513,10 @@ local record Serving
   compress_from?: integer
   --- How many replies with a Reader body are being compressed.
   mut encoding: integer
-  --- Each connection waiting for its next request's first byte, and
-  --- since when: stopping closes them at once, and a full server the
-  --- one idle longest.
+  --- Each connection waiting for its next request's first byte, mapped to the time it went idle. Stopping closes all
+  --- of them at once; a full server closes the one idle longest.
   idle: mut {Net.Conn: integer}
-  --- Each of `idle` that has sent nothing yet: a full server leaves it
-  --- [`wire.FRESH_NS`] to.
+  --- Each connection in `idle` that has sent nothing yet. A full server gives it [`wire.FRESH_NS`] to send something.
   fresh: mut {Net.Conn: boolean}
   --- Makes room once one of `fresh` has had that time.
   mut later?: Poll.Task
@@ -605,9 +525,8 @@ local record Serving
   --- How many `upgraded` holds, and the most it may.
   mut upgrades: integer
   max_upgrades: integer
-  --- Set where the server was full, a connection waiting, and none was
-  --- idle: the next reply sent says it closes, or the next connection
-  --- to go idle closes, unless a connection opens first.
+  --- Set when the server is full, a connection is waiting, and no connection is idle. The next reply sent says it
+  --- closes, or the next connection to go idle closes, unless a connection opens first.
   mut wanted: boolean
   --- What ends each HTTP/2 connection gracefully: a GOAWAY, then its
   --- streams finishing.
@@ -662,10 +581,9 @@ local function answer(s: Serving, conn: Net.Conn, head: wire.Head?, status: inte
   })
 end
 
---- Ends what `conn` sends and reads what it still sends, dropping it,
---- for at most `LINGER_NS` and `LINGER_BYTES`, so the reply just written
---- reaches the client before the close, and holds one that sent all of
---- `LINGER_BYTES` for `LINGER_LAST_NS` more.
+--- Shuts down writes on `conn` and reads and drops incoming bytes for at most `LINGER_NS` and `LINGER_BYTES`, so the
+--- reply reaches the client before the close. If the client sends all `LINGER_BYTES`, holds the connection for
+--- `LINGER_LAST_NS` more.
 local function linger(conn: Net.Conn)
   local _, _ = conn:shutdown("write")
   local deadline = Clock.monotonic_ns() + LINGER_NS
@@ -681,8 +599,7 @@ local function linger(conn: Net.Conn)
   local _, _ = Clock.sleep(LINGER_LAST_NS)
 end
 
---- True, or nil and a Failure saying why `reply`, what a handler returned,
---- is no reply the server can send.
+--- Returns true if `reply` (returned by a handler) can be sent, or nil and a Failure explaining why not.
 local function reply_trouble(reply: any): (true) | (nil, Failure)
   if not reply is {any: any} then
     return nil, Failure.new("the handler returned " .. type(reply) .. ", not a Server.Reply")
@@ -741,19 +658,19 @@ local function reply_trouble(reply: any): (true) | (nil, Failure)
   return true
 end
 
---- Closes the Reader body of `reply`, what a handler returned, where it
---- has one the server will not send: checked as it runs, since the
---- handler's result is a [`Reply`] only by its declaration.
+--- Closes the Reader body of a handler's `reply` when the server will not send it. Types are checked at runtime
+--- because the handler's result is a [`Reply`] only by declaration.
 local function drop_body(reply: Server.Reply?)
   if type(reply) ~= "table" then return end
   local body = reply.body
   if body == nil or body is string then return end
-  -- Protected: a close that raised once, in the reply's send, may again, and so does a body that has none.
+  -- Protected: a close that raised while sending the reply may raise again, and a body without a close method also
+  -- raises.
   local _, _ = pcall(function() local _, _ = body:close() end)
 end
 
---- `reply`, what a handler returned for a request of `method`, as [`wire.send`] takes it; or nil and why the server
---- cannot send it.
+--- Returns a handler's `reply` for a `method` request in the form [`wire.send`] takes, or nil and a Failure
+--- explaining why the server cannot send it.
 local function checked_reply(reply: Server.Reply, method: string?): (wire.Reply) | (nil, Failure)
   local fine, trouble = reply_trouble(reply)
   if not fine then return nil, trouble end
@@ -780,12 +697,10 @@ local function checked_reply(reply: Server.Reply, method: string?): (wire.Reply)
   return out
 end
 
---- Why the server cannot send `reply`, what a handler returned for a request
---- of `method` (GET when nil), or "": the checks it makes before it
---- writes one, and for which it sends 500 instead -- a field the
---- [`Server.Reply`] lacks, a header that cannot be written, a body or a
---- Content-Length that disagree. A test that calls a handler without a
---- server asks it what the server would.
+--- Checks whether the server can send `reply`, returned by a handler for a `method` request (GET when nil). Runs the
+--- same checks the server makes before writing a reply, where a failure sends 500 instead: a field [`Server.Reply`]
+--- lacks, a header that cannot be written, or a body and Content-Length that disagree. A test that calls a handler
+--- without a server can run the same checks.
 ---
 ---     assert(Server.check({ status = 200, body = "hi" }))
 ---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
@@ -819,27 +734,21 @@ local LIST_BYTES <const> = 1024
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
 
---- Chooses the content coding of a reply from the request's
---- Accept-Encoding `header` (nil where it sent none), as RFC 9110
---- section 12.5.3 says: the one of `offered` (best first; "zstd" then
---- "gzip" when nil) with the greatest qvalue, the first of them on a
---- tie, and "identity" where none has a qvalue above 0. Returns nil
---- where the client accepts neither: it refused identity, by
---- `identity;q=0` or by `*;q=0` with no `identity` of its own.
+--- Chooses the content coding for a reply from the request's Accept-Encoding `header` (nil if absent), per RFC 9110
+--- section 12.5.3. Picks the coding in `offered` (best first; "zstd" then "gzip" when nil) with the highest qvalue,
+--- breaking ties by order, or "identity" if none has a qvalue above 0. Returns nil if the client accepts neither,
+--- having refused identity with `identity;q=0` or `*;q=0` without an explicit `identity`.
 ---
 ---     assert(Server.encoding("gzip, zstd;q=0.5") == "gzip")
 ---     assert(Server.encoding("*;q=0") == nil)
 ---     assert(Server.encoding(nil) == "identity")
 ---
---- Coding names compare in any case, `x-gzip` is `gzip`, and `*` stands
---- for every coding not named. A coding named twice has its first
---- weight. An element that is no coding, or whose weight is no
---- qvalue, is ignored, as are parameters other than the weight. A
---- client naming `identity` with a weight above every coding's is
---- given "identity"; one that leaves it unnamed is given a
---- coding it accepts before it. An empty header accepts identity alone.
---- `offered` is the codings the caller can write. Of a header past
---- 1024 bytes only the elements that end within them are read.
+--- Coding names are case-insensitive, `x-gzip` is `gzip`, and `*` stands for every coding not named. A coding named
+--- twice uses its first weight. An element that is not a coding, or whose weight is not a qvalue, is ignored, as are
+--- parameters other than the weight. A client naming `identity` with a weight above every other coding's gets
+--- "identity"; one that leaves `identity` unnamed gets an accepted coding before "identity". An empty header accepts
+--- identity alone. `offered` lists the codings the caller can write. For a header longer than 1024 bytes, only
+--- elements that end within the first 1024 bytes are read.
 function Server.encoding(header: string?, offered?: {string}): string?
   local choices = offered or CODINGS
   if header == nil then return "identity" end
@@ -896,9 +805,8 @@ local COMPRESSIBLE <const>: {string: boolean} = {
   ["application/wasm"] = true, ["image/svg+xml"] = true,
 }
 
---- Whether a body of Content-Type `content_type` is worth compressing:
---- text but a stream of events, whose chunks must not wait on a
---- compressor, and the structured formats above and any `+json` or `+xml`.
+--- Returns whether a body of Content-Type `content_type` is worth compressing: text/* except text/event-stream (whose
+--- chunks must not wait on a compressor), the structured formats above, and any `+json` or `+xml` type.
 local function compressible(content_type: string): boolean
   local media = Fields.trim(content_type:match("^[^;]*") or content_type):lower()
   if media == "text/event-stream" then return false end
@@ -906,9 +814,8 @@ local function compressible(content_type: string): boolean
     media:find("%+json$") ~= nil or media:find("%+xml$") ~= nil
 end
 
---- `headers` copied, but for the Content-Length, which a compressed
---- body changes, and with `Accept-Encoding` among the Vary: added to
---- the Vary as [`Fields.vary`] merges it.
+--- Returns a copy of `headers` without Content-Length when `drop_length` is true (a compressed body changes it), and
+--- with `Accept-Encoding` merged into Vary via [`Fields.vary`].
 local function varied(headers: {string: string | {string}}, drop_length: boolean):
     mut {string: string | {string}}
   local copy: mut {string: string | {string}} = {}
@@ -928,10 +835,9 @@ local function weakened(headers: mut {string: string | {string}})
   end
 end
 
---- A 304 for a request of `accepts`, with the Vary and the weak ETag
---- the 200 it stands for would carry (RFC 9110 section 15.4.5) where
---- that 200 would be compressed: a coding is chosen, and the reply is
---- not marked no-transform or of a type that is left alone.
+--- Returns a 304 `reply` for `accepts` with the Vary and weak ETag that the corresponding 200 would carry (RFC 9110
+--- section 15.4.5). Applies only when that 200 would be compressed: a coding is chosen, and the reply is neither
+--- marked no-transform nor of an uncompressible type.
 local function revalidated(accepts: string?, reply: Server.Reply): Server.Reply
   local headers = reply.headers or {}
   local content_type = joined(headers, "content-type")
@@ -953,9 +859,8 @@ end
 --- taken the whole reply.
 local MOST_ENCODING <const> = 32
 
---- A Reader body as `encoder` writes it. The first close frees the
---- encoder and closes the body, and the server closes every reply's
---- Reader; another, after a close that raised, does nothing.
+--- A Reader body compressed through `encoder`. The first close frees the encoder and closes the body (the server
+--- closes every reply's Reader); any further close, such as after one that raised, does nothing.
 local class EncodedReader is Stream.Reader
   s: Serving
   encoder: Compress.Stream
@@ -976,8 +881,8 @@ local class EncodedReader is Stream.Reader
   end
 end
 
---- `reply` for a request of `accepts` (its Accept-Encoding) compressed
---- as [`Server.serve`] describes, or as it is where it is not to be.
+--- Returns `reply` compressed for `accepts` (the request's Accept-Encoding) as [`Server.serve`] describes, or
+--- unchanged when it is not compressed.
 local function compressed(s: Serving, accepts: string?, reply: Server.Reply): Server.Reply
   local status, body = reply.status, reply.body
   if status == 304 then return revalidated(accepts, reply) end
@@ -1030,7 +935,7 @@ local function compressed(s: Serving, accepts: string?, reply: Server.Reply): Se
   return { status = status, headers = out_headers, body = smaller, close = reply.close, until_gone = reply.until_gone }
 end
 
---- The body [`Server.ServeSpec.body_limit`] and [`Server.ServeSpec.refuse`] see: no read is theirs.
+--- The body [`Server.ServeSpec.body_limit`] and [`Server.ServeSpec.refuse`] see; they cannot read it.
 local class Unread is Stream.Reader
   --- Why a read fails.
   why: Failure
@@ -1051,14 +956,14 @@ local class Unread is Stream.Reader
   end
 end
 
---- The body of a request whose limit is not chosen yet.
+--- Returns the body of a request whose limit is not chosen yet.
 local function unlimited(): Unread
   return { skip = nil, why = Failure.new("http: body_limit reads no body: it is chosen before the body is read") }
 end
 
---- The most bytes of the body of `request` (its body not yet given it):
---- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
---- it gives nil; or nil and why it gave no limit, which is reported.
+--- Returns the maximum body size in bytes for `request` (before its body is attached). Uses
+--- [`Server.ServeSpec.body_limit`], or the server's limit when that returns nil. Returns nil and the reason, which is
+--- reported, when no limit is given.
 local function chosen_limit(s: Serving, request: Server.Request): (integer) | (nil, string)
   local choose = s.spec.body_limit
   if choose == nil then return s.limits.body_bytes end
@@ -1076,11 +981,9 @@ local function chosen_limit(s: Serving, request: Server.Request): (integer) | (n
   return if chosen is integer then chosen else s.limits.body_bytes end
 end
 
---- Sends `reply`, a 101 that [`Server.check`] passed, and hands the
---- connection to `upgrade` until it returns: false, as the connection
---- then closes. A request that cannot be upgraded gets 500 (one of
---- HTTP/1.0, a HEAD, one with a body) or 503 (as the server stops, or
---- holds its most) instead.
+--- Sends `reply` (a 101 that passed [`Server.check`]) and hands the connection to `upgrade` until it returns. Returns
+--- false because the connection then closes. Sends 500 for a request that cannot be upgraded (HTTP/1.0, HEAD, or one
+--- with a body), or 503 when the server is stopping or at its limit.
 local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wire.Head,
                         request: Server.Request, reply: Server.Reply, upgrade: function(Server.Upgraded)): boolean
   local where = head.method .. " " .. head.target
@@ -1106,7 +1009,7 @@ local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     answer(s, conn, head, 503, "too many upgraded connections")
     return false
   end
-  -- Known to a stop from before the 101 is written, which may wait.
+  -- Registered before writing the 101, which may block, so a stop sees this connection.
   local handed: Server.Upgraded = {
     conn = conn, buffered = input.buf:sub(input.at), request = request, on_stop = nil, stopped = false,
   }
@@ -1128,9 +1031,8 @@ local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   return false
 end
 
---- A handler's reply as the server sends it: checked, and compressed
---- where [`Server.ServeSpec.compress`] asks; and the body the handler
---- gave, which `until_gone` closes once the client goes.
+--- A handler's reply prepared for sending: checked, and compressed when [`Server.ServeSpec.compress`] requests it.
+--- Also holds the body the handler gave, which `until_gone` closes once the client goes.
 local record Settled
   reply: Server.Reply
   --- `reply` as [`wire.send`] takes it.
@@ -1138,12 +1040,10 @@ local record Settled
   handed?: string | Stream.Reader
 end
 
---- What the server sends for `reply`, what a handler returned for the
---- request `where` names, of `method` with the Accept-Encoding
---- `accepts`; nil where it cannot be sent: why is reported, and the
---- reply's Reader closed, and the server answers 500 in its place.
+--- Prepares a handler's `reply` for `where` (with `method` and Accept-Encoding `accepts`) for sending. Returns nil if
+--- it cannot be sent; the reason is reported, the reply's Reader is closed, and the server sends 500 in its place.
 local function settled(s: Serving, where: string, reply: Server.Reply?, method: string, accepts: string?): Settled?
-  -- A handler is a Reply only by its declaration: it may return nothing.
+  -- A handler's type promises a Reply, but it may still return nil.
   local out: wire.Reply?
   local trouble: Failure?
   if reply == nil then
@@ -1158,9 +1058,8 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
     return nil
   end
   local given: Server.Reply = reply
-  -- The handler's own Reader, which the server closes once the client
-  -- goes (`until_gone`): not the encoder compression wraps it in, whose
-  -- read is the one waiting.
+  -- The handler's own Reader, which `until_gone` closes when the client goes, not the compression wrapper whose read
+  -- is waiting.
   local handed = reply.body
   if s.compress_from ~= nil and reply.upgrade == nil then
     local compressing, result = xpcall(compressed, traced, s, accepts, given)
@@ -1179,7 +1078,7 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
   return { reply = given, out = out, handed = handed }
 end
 
---- [`Server.Request.peer_user`] of a request `conn` brought from `peer`.
+--- Returns [`Server.Request.peer_user`] for a request on `conn` from `peer`.
 local function unix_user(conn: Net.Conn, peer: Net.Address?): integer?
   if peer == nil or peer.kind ~= "unix" then return nil end
   local uid, _ = conn:peer_user()
@@ -1190,7 +1089,7 @@ end
 --- for the connection, not for each request.
 local record Link
   conn: Net.Conn
-  --- The connection read under the deadlines, which `input` reads.
+  --- The connection wrapped with deadlines that `input` reads from.
   timed: Timed
   input: wire.Input
   --- The client's address; nil where the connection has none.
@@ -1202,16 +1101,15 @@ local record Link
   span: function(data: string, from: integer, last: integer): (true) | (nil, Failure)
 end
 
---- Writes `reply` to the connection, dated now: called protected, as its
---- Reader's `read`, and the date's, may raise.
+--- Writes `reply` to the connection with the current date. Call protected because the Reader's `read` and the date
+--- function may raise.
 local function send_reply(link: Link, reply: wire.Reply): wire.Sent
   reply.date = now_date()
   return wire.send(link.conn, reply, link.span)
 end
 
---- What the server answers in the handler's place where the request's
---- body stands at `state` for `failure`; nil where its connection or
---- stream is gone, and nothing is sent.
+--- Returns the refusal the server sends in place of the handler when the request body is at `state` with `failure`.
+--- Returns nil when the connection or stream is gone and nothing is sent.
 local function body_refusal(state: wire.BodyState, failure: Failure): wire.Refusal?
   if failure.kind == "timeout" then
     return { status = 408, why = "the body came slower than body_ns or timeout_ns" }
@@ -1220,13 +1118,13 @@ local function body_refusal(state: wire.BodyState, failure: Failure): wire.Refus
   return { status = if state == "over" then 413 else 400 end, why = (tostring(failure):gsub("^http: ", "")) }
 end
 
---- Sends `reply`, which the handler or [`Server.ServeSpec.refuse`] made for a request whose body is refused, saying that
---- the connection closes: false where it cannot be sent, which is reported.
+--- Sends `reply` (from the handler or [`Server.ServeSpec.refuse`]) for a request with a refused body, marking the
+--- connection to close. Returns false and reports the error if it cannot be sent.
 local function closing_reply(s: Serving, link: Link, head: wire.Head, where: string, reply: Server.Reply?): boolean
   local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
   if done == nil then return false end
   local out = done.out
-  -- Closed where the send is killed or raises, as well as where it ends: a second close does nothing.
+  -- Closes the body if the send ends, raises, or is killed; a second close does nothing.
   local _dropping <close> = Defer.new(function() drop_body(done.reply) end)
   if done.reply.upgrade ~= nil or done.reply.until_gone == true then
     report(s, "http: " .. where .. ": a request whose body is refused gets no upgrade, and no reply that lasts until the client goes")
@@ -1243,11 +1141,9 @@ local function closing_reply(s: Serving, link: Link, head: wire.Head, where: str
   return true
 end
 
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives `request`, its body not yet given it: true where the request
---- may go on; false where it is answered (by [`Server.ServeSpec.refuse`]
---- or a 413, or with 500 for a limit it could not take) and the
---- connection closes.
+--- Applies [`Server.ServeSpec.body_limit`] to `head`'s body for `request` (before its body is attached). Returns true
+--- if the request may continue. Returns false if the server replies (with [`Server.ServeSpec.refuse`], 413, or 500
+--- for an invalid limit) and closes the connection.
 local function limited(s: Serving, link: Link, head: wire.Head, request: Server.Request): boolean
   local conn = link.conn
   local bytes = chosen_limit(s, request)
@@ -1277,18 +1173,17 @@ local function limited(s: Serving, link: Link, head: wire.Head, request: Server.
   return false
 end
 
---- Whether `reply`, what a handler returned, is itself the refusal of `status`.
+--- Returns true if a handler's `reply` is a refusal with `status`.
 local function refuses(reply: Server.Reply?, status: integer): boolean
   return type(reply) == "table" and reply.status == status
 end
 
---- Serves the request `head` read from the connection's input: calls the
---- handler and writes its reply, or the server's own. True where the
---- connection stays open for the next request.
+--- Serves the request `head` from the connection's input by calling the handler and writing its reply (or the
+--- server's own). Returns true if the connection stays open for the next request.
 local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local conn, input, timed = link.conn, link.input, link.timed
-  -- Whether `100 Continue` went, and whether the final head has: an
-  -- interim reply after it would be read as the final reply's body.
+  -- Tracks whether `100 Continue` or the final response head has been sent. An interim reply after the final head
+  -- would be read as the final reply's body.
   local continued, replied = false, false
   -- Both nil for a request with no body, as most are: nothing reads one,
   -- and a client expects no `100 Continue` it would act on.
@@ -1303,8 +1198,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
       end
     end
     go_on = continue_once
-    -- The body's deadline starts at the handler's first read, so the
-    -- handler's own time before it is the client's no more.
+    -- The body's deadline starts at the handler's first read, so handler time before that does not count against the
+    -- client.
     begun = function()
       timed.deadline = Clock.monotonic_ns() + s.body_ns
       continue_once()
@@ -1327,9 +1222,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   end
   local ok, reply = xpcall(s.spec.handle, traced, request)
   local where = head.method .. " " .. head.target
-  -- A body that failed sets the status, whatever the handler made of
-  -- it: its raise, or its reply, followed from the failed read. A reply
-  -- of that status is the handler's own words for it.
+  -- A failed body sets the status regardless of what the handler raised or returned, since both followed from the
+  -- failed read. If the handler returned that same status, use the handler's reply.
   local failure = body.failure
   if failure ~= nil then
     local refusal = body_refusal(body.state, failure)
@@ -1368,9 +1262,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local handed = done.handed
   local close = given.close == true or head.close or s.stopping
   local ended = false
-  -- A task killed while it sends (a slow client when the server stops
-  -- past its grace) runs only its `<close>` locals: the Reader body is
-  -- closed there, so what its close releases (an upload's files) goes.
+  -- A task killed while sending (for example, a slow client past the server's stop grace) runs only its `<close>`
+  -- locals. Closing the Reader body there ensures its resources (such as an upload's files) are released.
   local dropping = NOTHING_TO_DROP
   if given.body ~= nil and not given.body is string then
     dropping = Defer.new(function()
@@ -1378,10 +1271,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     end)
   end
   local _dropping <close> = dropping
-  -- A client still waiting for `100 Continue` sends its body only once
-  -- told to, or not at all. A Reader reply may read the request's body
-  -- as it goes, so the client is told now; after another, what follows
-  -- on the connection is unknown, and it closes.
+  -- A client waiting for `100 Continue` sends its body only if told to. A Reader reply may read the request body as
+  -- it streams, so send `100 Continue` now. For any other reply, the connection state is unknown, so close it.
   if head.continue and not continued and body.state == "open" then
     local given_body = given.body
     local sends_body = head.method ~= "HEAD" and given.status ~= 204 and given.status ~= 304
@@ -1391,9 +1282,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
       close = true
     end
   end
-  -- Full, a client waiting, and none idle: this reply says it closes,
-  -- and the connection makes room once the client has read it. After
-  -- `100 Continue` is decided, so a Reader reply still gets its body.
+  -- When the server is full with a client waiting and no idle connections, mark this reply to close so the connection
+  -- makes room after the client reads it. Decide this after `100 Continue` so a Reader reply still gets its body.
   local making_room = s.wanted and not close
   if making_room then
     s.wanted = false
@@ -1401,9 +1291,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   end
   replied = true
   conn:set_timeout(s.timeout_ns)
-  -- While a stream that lasts as long as its client is sent, a task waits
-  -- for the client to go and closes the Reader then, which ends a read
-  -- that waits for events.
+  -- For an `until_gone` stream, spawn a task that waits for the client to go and then closes the Reader, unblocking
+  -- any read waiting for events.
   local watcher: Poll.Task? = nil
   local left = false
   local sends_body = head.method ~= "HEAD" and given.status >= 200 and given.status ~= 204 and given.status ~= 304
@@ -1411,8 +1300,8 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     local reader: Stream.Reader = handed
     watcher = Poll.spawn(function()
       local gone, _ = conn:wait_gone()
-      -- A watcher first run after the reply ended (one sent without a
-      -- wait) leaves the Reader alone.
+      -- If the watcher runs only after the reply has already ended (for example, a reply sent without waiting), leave
+      -- the Reader alone.
       if not gone or ended then return end
       left = true
       local closing, raised = pcall(function() local _, _ = reader:close() end)
@@ -1445,22 +1334,20 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     report(s, "http: " .. where .. ": the reply's body: " .. result.body_failure)
   end
   if result.close then
-    -- A client making room may have sent its next request already:
-    -- closed unread, it would reset what was sent before it.
+    -- When closing to make room, the client may have already sent its next request. Closing with unread bytes would
+    -- reset the connection and discard the reply just sent.
     if result.write_failure == "" and (body.state == "open" or making_room) then linger(conn) end
     return false
   end
-  -- A reply Reader that read the request's body may have ended cleanly
-  -- where the body failed: what follows it on the connection is no
-  -- request to read.
+  -- A reply Reader that read the request body may have ended cleanly even though the body failed. What follows on the
+  -- connection is not a valid next request.
   if failed then
     if body.state ~= "failed" then linger(conn) end
     return false
   end
-  -- What of the body the handler left is dropped, so the next request
-  -- starts where this one ends.
+  -- Drain any unread request body so the next request starts on a clean boundary.
   if body.state == "open" then
-    -- A window of its own: the handler's time, and its reads', are spent.
+    -- Give draining its own deadline because the handler's time and reads are already spent.
     timed.deadline = Clock.monotonic_ns() + s.body_ns
   end
   if body.state == "open" and not body:drain() then
@@ -1470,7 +1357,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   return true
 end
 
---- [`body_refusal`] of an HTTP/2 request's `body`, as a reply.
+--- Returns [`body_refusal`] for an HTTP/2 request's `body` as a reply.
 local function h2_refused(body: h2_server.Body): h2_server.Reply?
   local h2 = require("cosmic.http.h2_server")
   local failure = body.failure
@@ -1479,8 +1366,8 @@ local function h2_refused(body: h2_server.Body): h2_server.Reply?
   return h2.own(refusal.status, refusal.why)
 end
 
---- `reply`, what a handler returned for the HTTP/2 request `head`, as its stream sends it; nil where it cannot be sent,
---- which is reported.
+--- Prepares a handler's `reply` for the HTTP/2 request `head` for its stream. Returns nil and reports the reason if
+--- it cannot be sent.
 local function h2_settled(s: Serving, head: h2_server.Head, reply: Server.Reply?): h2_server.Reply?
   local where = head.method .. " " .. head.target
   local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
@@ -1499,9 +1386,8 @@ local function h2_settled(s: Serving, head: h2_server.Head, reply: Server.Reply?
     watched = watched }
 end
 
---- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
---- the server's own as an HTTP/1 request's would be; nil where the
---- stream is gone and nothing is sent.
+--- Returns the reply for the HTTP/2 request `call` on `conn`: the handler's reply, or the server's own as in HTTP/1.
+--- Returns nil when the stream is gone and nothing is sent.
 local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2_server.Call): h2_server.Reply?
   local h2 = require("cosmic.http.h2_server")
   local head = call.head
@@ -1547,7 +1433,7 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   return h2_settled(s, head, reply) or h2.own(500, "")
 end
 
---- Serves HTTP/2 on `conn`, `first` the bytes of it read already.
+--- Serves HTTP/2 on `conn`, with `first` holding any bytes already read from it.
 local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Address?)
   local h2 = require("cosmic.http.h2_server")
   conn:set_timeout(s.timeout_ns)
@@ -1581,8 +1467,8 @@ local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Add
   s.idle[conn] = nil
 end
 
---- Closes the connection idle longest, or where none is idle, the next
---- that can: the server is full, and a client waits.
+--- Closes the connection idle the longest, or the next connection that can close if none is idle, when the server is
+--- full and a client is waiting.
 local function make_room(s: Serving)
   -- The one idle longest is the least likely to be sending a request.
   local oldest: Net.Conn? = nil
@@ -1610,8 +1496,7 @@ local function make_room(s: Serving)
       end)
       return
     end
-    -- An HTTP/2 connection busy with requests makes room once they
-    -- end: it is told GOAWAY now.
+    -- Send GOAWAY now to a busy HTTP/2 connection so it closes once its current requests finish.
     for _, stop in pairs(s.stops) do
       stop()
       break
@@ -1627,9 +1512,8 @@ local function make_room(s: Serving)
   end
 end
 
---- Whether `input` begins with HTTP/2's preface: true once it holds
---- all of it, false once it holds a byte that differs, nil where the
---- connection ended or failed first. Reads until it can say.
+--- Returns true if `input` starts with the HTTP/2 preface, false if a byte differs, or nil if the connection ends or
+--- fails first. Reads until it can decide.
 local function prior_knowledge(input: wire.Input): boolean?
   local preface = wire.H2_PREFACE
   while true do
@@ -1681,9 +1565,8 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   while true do
     if not wire.buffered(input) then
       if s.stopping then return end
-      -- Room wanted after this connection's reply was framed: it has
-      -- nothing in flight now, and makes room. One that has only shaken
-      -- hands has its time to ask first.
+      -- If room was requested after this connection's reply was framed, it has nothing in flight and closes now. A
+      -- fresh connection that has only completed its handshake gets time to send its first request.
       if s.wanted and not first then
         s.wanted = false
         linger(conn)
@@ -1728,8 +1611,7 @@ local function serve_conn(s: Serving, conn: Net.Conn)
   end
 end
 
---- Serves `spec`, checked, with `ends` in place of its own fields of those
---- names, as [`Server.serve`] says.
+--- Serves a validated `spec`, using `ends` in place of its matching fields, as [`Server.serve`] describes.
 local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Failure)
   local listeners = ends.listeners or {}
   local limits = spec.limits or {}
@@ -1767,9 +1649,9 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     stops = {},
     max_streams = limits.streams or 100,
   }
-  -- What a request makes is garbage once it is answered, beside a program
-  -- that stays: the collector's generational mode frees the one without
-  -- walking the other. The program's own mode comes back as the server ends.
+  -- Request allocations become garbage as soon as a request finishes, while the rest of the program stays live.
+  -- Generational GC collects short-lived request garbage without scanning live program data, and the previous GC mode
+  -- is restored when the server stops.
   local mode = collectgarbage("generational")
   local _collector <close> = Defer.new(function()
     if mode == "incremental" then
@@ -1811,8 +1693,8 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
       for _, conn in ipairs(idle) do
         local _, _ = conn:close()
       end
-      -- Each upgraded connection's protocol tells its peer it goes, in a
-      -- task of its own, so that one that waits holds back no other.
+      -- Run each upgraded connection's `on_stop` in its own task to notify its peer, so one that blocks does not
+      -- delay the others.
       for _, handed in pairs(s.upgraded) do
         handed.stopped = true
         local going = handed.on_stop
@@ -1828,9 +1710,8 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
       local on_stop = spec.on_stop
       if on_stop ~= nil then on_stop(server) end
     end,
-    -- Full, with a client waiting: a connection idle between requests
-    -- makes room for it. A client reopens one closed while idle, and
-    -- sends again a request it had just sent there (RFC 9112 9.3.1).
+    -- When full with a client waiting, an idle connection closes to make room. A client reopens a connection closed
+    -- while idle and retries any request just sent on it (RFC 9112 9.3.1).
     on_full = function() make_room(s) end,
     on_error = ends.on_error,
   }
@@ -1838,14 +1719,11 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
   return true
 end
 
---- Serves HTTP/1.1 at each of `spec.listeners`, calling `spec.handle`
---- for each request, until the server stops: [`Net.serve`], whose
---- connections, signals and stopping it shares, speaking HTTP. It
---- returns when [`Net.serve`] does: true, or nil and its
---- [`Failure`]. It raises for a spec of the wrong shape, naming
---- the field, and when called in a task of a [`Poll.run`]. What
---- `spec.on_ready` or `spec.on_error` raises, it raises, as [`Net.serve`]
---- does.
+--- Serves HTTP/1.1 on each of `spec.listeners`, calling `spec.handle` for each request until the server stops. It
+--- builds on [`Net.serve`] and shares its connection, signal, and stopping behavior. It returns when [`Net.serve`]
+--- does: true, or nil and a [`Failure`]. It raises if `spec` has the wrong shape (naming the field), or if called
+--- inside a [`Poll.run`] task. Any error raised by `spec.on_ready` or `spec.on_error` propagates, as in
+--- [`Net.serve`].
 ---
 ---     assert(Server.serve{
 ---       listeners = { Net.tcp("127.0.0.1", 8080) },
@@ -1856,115 +1734,103 @@ end
 ---       end,
 ---     })
 ---
---- A connection serves one request after another (keep-alive), and
---- handles requests pipelined on it in order; it closes after a reply
---- to HTTP/1.0, to `Connection: close`, with [`Reply.close`], and once the server is
---- stopping; a 4xx or 5xx reply keeps it open (a handler wanting it
---- closed says `close`), unless the request's body was left unread and
---- could not be dropped (past `limits.body_bytes`, malformed, or slower
---- than `body_ns`), or the server replied for the handler: its own
---- 4xx and 5xx close the connection. It closes once idle
---- for `idle_ns` too, and at once when the server stops: a request in
---- flight then finishes, its reply carrying `Connection: close`. At
---- `limits.connections`, with a client waiting, the connection idle
---- longest closes at once to make room for it, but one that has sent
---- nothing yet has 250 ms to, from its handshake where it has one; where none is idle, the
---- next reply sent says `Connection: close`.
+--- A connection serves requests one after another (keep-alive) and handles pipelined requests in order. It closes
+--- after a reply to HTTP/1.0, a `Connection: close` request, a reply with [`Reply.close`], or once the server is
+--- stopping. A 4xx or 5xx reply from the handler keeps the connection open (set `close` to close it), unless the
+--- unread request body cannot be drained (past `limits.body_bytes`, malformed, or slower than `body_ns`). The
+--- server's own 4xx and 5xx replies always close the connection.
 ---
---- The server refuses for the handler what HTTP/1.1 (RFC 9112) says to:
---- a malformed request line or header, no Host or more than one in
---- HTTP/1.1, a Host or an absolute-form target that is no host and
---- port, a request holding both Content-Length and Transfer-Encoding, an
---- empty transfer coding, or a transfer coding other than a last chunked
---- (400, or 501 for a coding it does not decode); a version but 1.0 or
---- 1.1 (505); a head past `limits.head_bytes`, a line past
---- `limits.line_bytes` or more than `limits.max_headers` headers (431); a head slower than
---- `head_ns` (408), or a body slower than `body_ns` or one of its reads
---- slower than `timeout_ns` (408; over HTTP/2 a read waits for a whole
---- frame, of at most 64 KiB); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
---- says so, before a client waiting with `Expect: 100-continue` sends
---- it, and in the words of [`Server.ServeSpec.refuse`] where one is given); any other expectation (417). A client sending that expectation
---- is sent `100 Continue` when the handler first reads the body.
+--- An idle connection closes after `idle_ns`, and closes immediately when the server stops. A request in flight
+--- finishes first, with `Connection: close` on its reply. At `limits.connections` with a client waiting, the
+--- connection idle the longest closes immediately to make room. A connection that has not sent anything yet gets 250
+--- ms first (from its handshake, if it has one). If no connection is idle, the next reply carries
+--- `Connection: close`.
 ---
---- A 500 goes out for a handler that raises, or returns what [`Reply`]
---- refuses, and what it raised, with its stack, or why its reply
---- was refused, goes to [`Server.ServeSpec.on_error`]. A HEAD's reply is the
---- GET's head, its framing headers with it, and no body: a handler
---- handles HEAD as it would GET, and a Reader body is closed unread; or
---- it gives the size alone, as a `Content-Length` header and no body (see
+--- The server rejects invalid HTTP/1.1 requests (RFC 9112) before calling the handler:
+---
+--- - 400 (or 501 for an unsupported transfer coding): a malformed request line or header; a missing or duplicate Host
+---   in HTTP/1.1; a Host or absolute-form target that is not a host and port; both Content-Length and
+---   Transfer-Encoding; an empty transfer coding; or a transfer coding other than a final chunked.
+--- - 505: a version other than 1.0 or 1.1.
+--- - 431: a head past `limits.head_bytes`, a line past `limits.line_bytes`, or more than `limits.max_headers`
+---   headers.
+--- - 408: a head slower than `head_ns`, a body slower than `body_ns`, or a body read slower than `timeout_ns` (over
+---   HTTP/2, a read waits for a whole frame of at most 64 KiB).
+--- - 413: a body past `limits.body_bytes` or its route's [`body_limit`], using [`Server.ServeSpec.refuse`] if set.
+---   When Content-Length exceeds the limit, the server replies immediately before a client waiting with
+---   `Expect: 100-continue` sends the body.
+--- - 417: any expectation other than `100-continue`.
+---
+--- For `Expect: 100-continue`, the server sends `100 Continue` when the handler first reads the body.
+---
+--- If a handler raises or returns a reply that [`Reply`] refuses, the server sends 500. It passes the raised value
+--- with its stack, or the reason the reply was refused, to [`Server.ServeSpec.on_error`]. For HEAD, the server sends
+--- the GET headers (including framing headers) and no body. A handler can handle HEAD like GET, and the server closes
+--- a Reader body unread. Or the handler can return only a `Content-Length` header and no body (see
 --- [`Server.Request.method`]).
 ---
---- With `compress`, a reply is compressed for the request's
---- `Accept-Encoding`, as [`Server.encoding`] chooses: zstd, or gzip,
---- by the client's weights, or identity. The server then sets
---- `Content-Encoding`, drops the `Content-Length` (a whole body gets
---- the compressed size, a Reader goes chunked), makes a strong `ETag`
---- weak, and adds `Accept-Encoding` to `Vary`, merged into the one the
---- handler wrote; a body that compressed no smaller is sent as it was,
---- and so is a Reader past the 32 that are compressed at once, HEAD or
---- GET, even where the client refused identity. One counts until it
---- ends: a Reader that waits for events is best `no-transform`.
---- A reply is left alone, and gets no `Vary`, where it has a
---- `Content-Encoding`, a `Content-Range` or the status 206 (so a range
---- from [`Server.range`] is of the bytes the handler gave), no body, a
---- `Cache-Control: no-transform`, a body below `min_bytes` (1024) of
---- known size, or a `Content-Type` that is not text, JSON, XML,
---- JavaScript, SVG or WebAssembly (and not `text/event-stream`, whose
---- events must not wait on a compressor). A HEAD whose reply has a
---- body gets the head its GET gets; one that gives the size alone is
---- sent as given. A client that refuses identity and everything the
---- server writes gets 406, where the reply would have been
---- compressed. A reply that mixes a secret with input the client
---- chose can leak the secret through its compressed length (BREACH):
---- see [`Server.ServeSpec.compress`], and mark such a reply
---- `Cache-Control: no-transform`. A 304 carries the `Vary` and weak
---- `ETag` the 200 it stands for would, where a coding would be chosen.
+--- With `compress`, the server compresses replies for `Accept-Encoding`, using [`Server.encoding`] to pick zstd, gzip
+--- (by the client's weights), or identity. When it compresses a reply, the server sets `Content-Encoding`, drops
+--- `Content-Length` (setting the compressed size for a whole body, or chunking a Reader), weakens a strong `ETag`,
+--- and merges `Accept-Encoding` into `Vary`. If a body does not shrink when compressed, the server sends it
+--- uncompressed. The server compresses at most 32 Readers at once (HEAD or GET) and sends any more uncompressed, even
+--- if the client refused identity. A Reader holds a slot until it ends, so mark a Reader that waits for events
+--- `no-transform`.
 ---
---- HTTP/2 (RFC 9113) is served to a client that chooses `h2` by ALPN
---- over [`Server.ServeSpec.tls`], and in the clear to one that sends HTTP/2's
---- preface first (prior knowledge; the `Upgrade: h2c` of HTTP/1.1 is
---- not taken). Its handler, its [`Request`] (`version` "HTTP/2", `host`
---- the `:authority`) and its [`Reply`] are HTTP/1.1's, and so are the
---- limits, timeouts, [`body_limit`], compression and replies the server
---- makes for the handler; `close` does nothing, and the fields only
---- HTTP/1.1 has (Keep-Alive, Upgrade, Proxy-Connection) are left out of
---- a reply. Each request runs in a task of its own, up to
---- `limits.streams` at once on a connection; a malformed request is
---- reset (PROTOCOL_ERROR) rather than answered. A connection with no
---- request in flight closes after `idle_ns`, and one sending frames that
---- do no work faster than the server allows ends (ENHANCE_YOUR_CALM).
---- Where the replies of a connection wait for the client's window for
---- `timeout_ns`, their waits added and the time none waited taken off,
---- before it has taken 64 KiB more of them, those that waited for most of
---- it are reset (CANCEL), and the connection ends once the other requests
---- in flight do.
---- A body that is a string is held until the client has taken it, one for
---- each of `limits.streams`: give a large one as a Reader. `head_ns` bounds
---- no head here: a client that sends part of one is closed by `idle_ns`,
---- once no request is in flight.
---- Stopping sends GOAWAY: requests in flight finish, and no new one starts.
+--- A reply is left uncompressed, with no `Vary`, if any of these hold:
 ---
---- While it serves, Lua's collector runs in its generational mode
---- (`collectgarbage`), and goes back to the mode it had as it ends.
+--- - it has `Content-Encoding`, `Content-Range`, or status 206 (so a range from [`Server.range`] matches the bytes
+---   the handler gave);
+--- - it has no body, or has a known size below `min_bytes` (1024);
+--- - it sets `Cache-Control: no-transform`;
+--- - its `Content-Type` is not text, JSON, XML, JavaScript, SVG, or WebAssembly, or is `text/event-stream` (whose
+---   events must not wait on a compressor).
 ---
---- Every handler runs in the task of its connection (over HTTP/2, of its
---- stream), and the server
---- serves the next only while one waits on the run: a read of
---- `req.body`, a [`cosmic.net`] wait, [`Http.get`] to another server,
---- [`Clock.sleep`]. A handler that blocks the thread -- a
---- [`cosmic.sqlite`] query, a long computation -- stalls every
---- connection until it returns.
+--- A HEAD reply with a body gets the same headers as its GET. A HEAD reply with only a size is sent as given. If a
+--- reply would be compressed but the client refuses identity and every coding the server supports, the server sends 406.
+--- A reply that mixes a secret with client-chosen input can leak the secret through its compressed length (BREACH):
+--- mark such a reply `Cache-Control: no-transform` (see [`Server.ServeSpec.compress`]). A 304 carries the `Vary` and
+--- weak `ETag` that its 200 would have when a coding would be chosen.
+---
+--- The server speaks HTTP/2 (RFC 9113) to a client that chooses `h2` by ALPN over [`Server.ServeSpec.tls`], and in
+--- the clear to one that sends the HTTP/2 preface first (prior knowledge). It does not accept HTTP/1.1
+--- `Upgrade: h2c`.
+---
+--- HTTP/2 uses the same handler, [`Request`] (`version` "HTTP/2", `host` from `:authority`), [`Reply`], limits,
+--- timeouts, [`body_limit`], compression, and server-generated replies as HTTP/1.1. `close` does nothing, and
+--- HTTP/1.1-only headers (Keep-Alive, Upgrade, Proxy-Connection) are omitted from replies.
+---
+--- Each request runs in its own task, up to `limits.streams` at once on a connection. A malformed request is reset
+--- (PROTOCOL_ERROR) rather than answered. A connection with no request in flight closes after `idle_ns`. A connection
+--- sending frames that do no work faster than the server allows closes (ENHANCE_YOUR_CALM).
+---
+--- If replies on a connection wait for the client's window for `timeout_ns` (summing their waits and subtracting time
+--- when none waited) before the client consumes 64 KiB more, the server resets the streams that waited for most of it
+--- (CANCEL) and closes the connection once the other requests in flight finish.
+---
+--- A string body stays in memory until the client takes it, up to one per `limits.streams`, so pass a large body as a
+--- Reader. `head_ns` does not bound headers here: a client that sends a partial header block is closed by `idle_ns`
+--- once no request is in flight. Stopping sends GOAWAY: requests in flight finish, and no new ones start.
+---
+--- While serving, Lua's garbage collector runs in generational mode (`collectgarbage`) and returns to its previous
+--- mode when the server stops.
+---
+--- Each handler runs in the task of its connection (or its stream over HTTP/2). The server runs another handler only
+--- while the current one yields to the loop: reading `req.body`, waiting on [`cosmic.net`], calling [`Http.get`], or
+--- calling [`Clock.sleep`]. A handler that blocks the thread, such as a [`cosmic.sqlite`] query or a long
+--- computation, stalls every connection until it returns.
 function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
   checked_spec(spec, false)
   return serve_with(spec, { listeners = spec.listeners, on_ready = spec.on_ready, on_error = spec.on_error })
 end
 
---- Serves `spec` on the loopback, at a port the kernel chooses, while `fn` runs with the address it listens on, and
---- stops when `fn` returns: for a test, or a program that answers requests of its own making. `spec`'s `listeners`,
---- [`on_ready`] and `on_error` are this call's own: a `spec` that gives one raises,
---- as does a call in a task of a [`Poll.run`]. What `fn` raises ends the
---- server at once, as a raise in [`on_ready`] does, and is raised again; a string raised has what had gone to
---- `on_error` added, which is often its cause.
+--- Serves `spec` on loopback at a kernel-chosen port while `fn` runs with the listening address, and stops when `fn`
+--- returns. Use this for tests or programs that serve their own requests.
+---
+--- This call owns `spec`'s `listeners`, [`on_ready`], and `on_error`: passing any of them in `spec` raises, as does
+--- calling this inside a [`Poll.run`] task. If `fn` raises, the server stops at once (as when [`on_ready`] raises)
+--- and re-raises the error. When `fn` raises a string, any `on_error` messages are appended to it, as they often show
+--- its cause.
 ---
 ---     local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
 ---       return { status = 200, body = "hi" }
@@ -1975,8 +1841,8 @@ end
 ---     end))
 ---     assert(#said == 0)
 ---
---- `spec` is the server, as [`Server.serve`] takes it but for those three fields. Returns what the server passed to
---- `on_error`, in order; nil and a failure where it could not serve.
+--- `spec` configures the server as in [`Server.serve`], except for those three fields. Returns the messages passed to
+--- `on_error` in order, or nil and a failure if it could not serve.
 function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
   checked_spec(spec, true)
   local troubles: mut {string} = {}
@@ -2002,7 +1868,7 @@ end
 -- What a handler reads of a request's Range and If-None-Match, as RFC
 -- 9110 sections 13 and 14 say.
 
---- Decimal `digits` without the zeros that lead them, but the last.
+--- Returns decimal `digits` without leading zeros, keeping the last digit.
 local function significant(digits: string): string
   local from = 1
   while from < #digits and digits:byte(from) == 48 do from = from + 1 end
@@ -2017,9 +1883,8 @@ end
 
 local MOST <const> = tostring(math.maxinteger)
 
---- The count in [`significant`] `digits`, or math.maxinteger where it
---- is more: no size is, so a count compared with a size or clamped to
---- one comes out the same either way.
+--- Returns the integer value of [`significant`] `digits`, clamped to math.maxinteger. No size exceeds
+--- math.maxinteger, so comparisons and clamps against a size give the same result.
 local function count(digits: string): integer
   if fewer(MOST, digits) then return math.maxinteger end
   return assert(Number.integer(digits))
@@ -2107,9 +1972,8 @@ local record EntityTag
   opaque: string
 end
 
---- Where the entity tag that starts at `at` in `text` ends, and its
---- opaque tag, quotes and all, which a weak comparison compares; nil
---- where none starts there.
+--- Returns the end index and quoted opaque tag of the entity tag starting at `at` in `text` (for weak comparison), or
+--- nil if none starts there.
 local function entity_tag(text: string, at: integer): EntityTag?
   local from = at
   if text:sub(at, at + 1) == "W/" then from = at + 2 end
@@ -2118,25 +1982,19 @@ local function entity_tag(text: string, at: integer): EntityTag?
   return { last = last, opaque = text:sub(from, last) }
 end
 
---- Whether the If-None-Match `header` (nil where none was sent) names
---- `etag`, the entity tag the server sends for the representation
---- (`"v1"`, or `W/"v1"` for a weak one), as RFC 9110 section 13.1.2
---- says: `*` names any, and a list names each tag in it, compared
---- weakly -- `W/"v1"` and `"v1"` name the same. Where it does, the
---- request's condition fails, and a handler returns 304 Not Modified
---- for a GET or HEAD, with the ETag and no body, and 412 for any other
---- method.
+--- Returns whether the If-None-Match `header` (nil if absent) matches `etag`, the entity tag for the representation
+--- (`"v1"`, or `W/"v1"` for a weak tag), per RFC 9110 section 13.1.2. `*` matches any tag, and a list matches each
+--- tag in it using weak comparison (`W/"v1"` and `"v1"` match). When it matches, the condition fails: return 304 Not
+--- Modified with the ETag and no body for GET or HEAD, or 412 for any other method.
 ---
 ---     local etag = '"' .. version .. '"'
 ---     if Server.none_match(req.headers["if-none-match"], etag) then
 ---       return { status = 304, headers = { ETag = etag } }
 ---     end
 ---
---- `*` names a representation that exists, so a handler asks only of
---- one it has. A list element that is no entity tag names nothing, and
---- the rest are still read. Past a list's first 1024 bytes `etag` is
---- only searched for, so it is found in what is no list, or across two
---- tags, too. An `etag` that is no entity tag raises.
+--- `*` matches any existing representation, so call this only when one exists. A list element that is not a valid
+--- entity tag is ignored, and the rest are still checked. Past the first 1024 bytes, `etag` is matched by substring
+--- search, which can match non-list text or across two tags. An invalid `etag` raises.
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then

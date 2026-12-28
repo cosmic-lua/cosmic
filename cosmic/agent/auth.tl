@@ -1,20 +1,16 @@
 --- @public
---- How `cosmic agent` signs its requests, in the order the SDKs look:
---- ANTHROPIC_API_KEY, else ANTHROPIC_AUTH_TOKEN, else Workload Identity
---- Federation, whose identity token (a JWT from the workload's identity
---- provider) is exchanged at /v1/oauth/token for a short-lived access
---- token, and exchanged again before that one expires.
+--- Signs `cosmic agent` requests in the order the SDKs look: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or Workload
+--- Identity Federation. Federation exchanges an identity token (a JWT from the workload's identity provider) at
+--- /v1/oauth/token for a short-lived access token. It repeats the exchange before the access token expires.
 ---
---- cosmic agent calls the Claude API, signed with the first of these that
---- is set:
+--- `cosmic agent` calls the Claude API, signed with the first of these that is set:
 ---
 ---     ANTHROPIC_API_KEY      an API key, sent as x-api-key
 ---     ANTHROPIC_AUTH_TOKEN   an OAuth token, sent as a bearer token
 ---     federation             Workload Identity Federation, below
 ---
---- Federation exchanges an identity token from the workload's identity
---- provider (a JWT) at /v1/oauth/token for a short-lived access token,
---- and exchanges again two minutes before that one expires. It needs:
+--- Federation exchanges an identity token (a JWT) from the workload's identity provider at /v1/oauth/token for a
+--- short-lived access token. It repeats the exchange two minutes before the access token expires. It needs:
 ---
 ---     ANTHROPIC_FEDERATION_RULE_ID    the rule (fdrl_...)
 ---     ANTHROPIC_ORGANIZATION_ID       the organization's UUID
@@ -24,14 +20,11 @@
 ---                                     rule has more than one
 ---     ANTHROPIC_SERVICE_ACCOUNT_ID    the service account (svac_...), optional
 ---
---- ANTHROPIC_BASE_URL, where set, replaces https://api.anthropic.com.
+--- When set, ANTHROPIC_BASE_URL replaces https://api.anthropic.com.
 ---
---- --model opus (the default) is claude-opus-5-6, --model sonnet is
---- claude-sonnet-5-6, and --model haiku is claude-haiku-5-5: the latest
---- of each. --effort is low for haiku and medium for the rest, unless it
---- says another.
---- Thinking is adaptive, and a refusal falls back to another model on
---- the server.
+--- --model opus (the default) selects claude-opus-5-6, --model sonnet selects claude-sonnet-5-6, and --model haiku
+--- selects claude-haiku-5-5, the latest of each. --effort defaults to low for haiku and medium for the other models.
+--- Thinking is adaptive, and a refusal falls back to another model on the server.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -44,23 +37,23 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 local record Auth
-  --- Sends one request: Http.request's shape, so a test can stand in.
+  --- Sends one request. Matches Http.request so a test can replace it.
   type Send = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-  --- The headers that sign the next request, or nil and why.
+  --- Returns the headers that sign the next request, or nil and a failure.
   type Sign = function(): ({string: string}) | (nil, Failure)
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
-  --- The variables that hold a secret of the agent's: the API's
-  --- credentials, the keys of OpenAI, OpenRouter and Google, and GitHub's token.
+  --- The environment variables that hold agent secrets: the API credentials, the OpenAI, OpenRouter and Google keys,
+  --- and the GitHub token.
   SECRETS: {string}
 
   --- What [`Auth.hand`] hands a child: its environment without the secrets, and the descriptor that holds them.
   record Handed
-    --- The child's whole environment ([`Child.Options`] `env`): this process's, without the secrets.
+    --- The child's full environment ([`Child.Options`] `env`): this process's environment without the secrets.
     env: {string: string}
     --- The child's descriptors ([`Child.Options`] `fds`).
     fds: {integer: integer}
-    --- Closes this process's own end, once the child has started or failed to.
+    --- Closes this process's end after the child starts or fails to start.
     release: function()
   end
   --- The variable that names the descriptor a child reads its secrets from.
@@ -86,7 +79,7 @@ local record Held
   until_ns: integer
 end
 
---- Exchanges the identity token for an access token, or nil and why.
+--- Exchanges the identity token for an access token, or returns nil and a failure.
 local function exchange(env: function(string): string?, base: string, send: Auth.Send): (Held) | (nil, Failure)
   local jwt = env("ANTHROPIC_IDENTITY_TOKEN")
   local file = env("ANTHROPIC_IDENTITY_TOKEN_FILE")
@@ -119,15 +112,15 @@ local function exchange(env: function(string): string?, base: string, send: Auth
   return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in_seconds or 3600) }
 end
 
---- What signs every request with `headers`.
+--- Returns a signer that signs every request with `headers`.
 local function fixed(headers: {string: string}): Auth.Sign
   return function(): ({string: string}) | (nil, Failure)
     return headers
   end
 end
 
---- What signs requests with the key in `variable`, sent alone in `header`, or with none as a bearer token; nil and why
---- where `env` reads none. `docs` is the module that says more.
+--- Returns a signer for the key `env` reads from `variable`. The signer sends the key alone in `header`, or as a
+--- bearer token if `header` is nil. If `env` returns no key, returns nil and a failure that cites the `docs` module.
 function Auth.keyed(env: function(string): string?, variable: string, docs: string, header?: string): (Auth.Sign) | (nil, Failure)
   local key = env(variable)
   if key == nil or key == "" then
@@ -136,7 +129,7 @@ function Auth.keyed(env: function(string): string?, variable: string, docs: stri
   return fixed(if header ~= nil then { [header] = key } else { authorization = "Bearer " .. key } end)
 end
 
---- The headers of a JSON request that `signed`, what a [`Auth.Sign`] gave, signs: a table of its own.
+--- Returns a new header table for a JSON request, copying the headers from `signed` (as returned by [`Auth.Sign`]).
 function Auth.headers(signed: {string: string}): mut {string: string}
   local out: mut {string: string} = { ["content-type"] = "application/json" }
   for name, value in pairs(signed) do
@@ -145,14 +138,14 @@ function Auth.headers(signed: {string: string}): mut {string: string}
   return out
 end
 
---- An API's root: what `env` reads for `variable`, less any slash at its end, else `root`.
+--- Returns the value of `variable` from `env` without trailing slashes, or `root` if unset or empty.
 function Auth.root(env: function(string): string?, variable: string, root: string): string
   local set = env(variable)
   return if set ~= nil and set ~= "" then (set:gsub("/+$", "")) else root end
 end
 
---- What signs requests, from the environment `env` reads: nil and why
---- where it holds no credential. `send` makes federation's exchange.
+--- Returns a signer from the credentials in `env`, or nil and a failure if none are set. `send` performs the
+--- federation exchange.
 function Auth.from(env: function(string): string?, base: string, send?: Auth.Send): (Auth.Sign) | (nil, Failure)
   local key = env("ANTHROPIC_API_KEY")
   if key ~= nil and key ~= "" then
@@ -181,21 +174,19 @@ function Auth.from(env: function(string): string?, base: string, send?: Auth.Sen
   end
 end
 
---- Moves each of [`Auth.SECRETS`] that is set out of the memory this
---- process started with ([`Env.hide`]): on macOS any process of its user
---- that no sandbox holds reads that memory (KERN_PROCARGS2). The
---- agent and the children it hands them to still read them; a tool's
---- policy hands none.
+--- Moves each set variable in [`Auth.SECRETS`] out of this process's initial memory ([`Env.hide`]). On macOS, any
+--- unsandboxed process owned by the same user can read that memory (KERN_PROCARGS2). The agent and children that
+--- receive secrets still read them; a tool's policy passes none.
 function Auth.hide_secrets()
   for _, name in ipairs(Auth.SECRETS) do
     local _ = Env.hide(name)
   end
 end
 
---- Hands each of [`Auth.SECRETS`] that is set to a child that calls [`Auth.take`], by a descriptor and not by its
---- environment, so that no secret is ever in the memory the child starts with: the child's own [`Auth.hide_secrets`]
---- moves one only once its code runs. Nil and why where they do not fit a pipe, which takes them whole before
---- the child is there to read them. `read`, where given, reads the secrets in the environment's place.
+--- Passes each set variable in [`Auth.SECRETS`] to a child that calls [`Auth.take`] through a descriptor instead of
+--- its environment. This keeps secrets out of the child's initial memory, because the child's own
+--- [`Auth.hide_secrets`] runs only after startup. Returns nil and a failure if the secrets do not fit in a pipe
+--- before the child reads them. When given, `read` supplies the secrets instead of the environment.
 ---
 ---     local handed = assert(Auth.hand())
 ---     local child = Child.start(argv, { env = handed.env, fds = handed.fds, timeout_ns = Child.FOREVER })
@@ -233,8 +224,8 @@ function Auth.hand(read?: function(string): string?): (Auth.Handed) | (nil, Fail
   end }
 end
 
---- Sets the variables of [`Auth.SECRETS`] that the process which started this one handed it ([`Auth.hand`]), and
---- closes the descriptor they came by. Nothing where it handed none; nil and why where they cannot be read.
+--- Sets the [`Auth.SECRETS`] variables passed by the parent process ([`Auth.hand`]) and closes their descriptor. Does
+--- nothing if none were passed, and returns nil and a failure if they cannot be read.
 function Auth.take(): (true) | (nil, Failure)
   local named = Env.get(Auth.KEYS_VARIABLE)
   if named == nil then return true end

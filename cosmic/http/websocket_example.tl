@@ -1,7 +1,6 @@
---- Worked examples for [`cosmic.http.websocket`], shown by `cosmic docs`
---- under the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table. The server and the
---- client share one program here, on the loopback, through [`Server.serving`].
+--- Worked examples for [`cosmic.http.websocket`]. `cosmic docs` shows each example under the symbol it demonstrates,
+--- and `cosmic test` runs them like other tests. See the `examples` table in doc/design.md. The server and client
+--- share one program on the loopback through [`Server.serving`].
 
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
@@ -13,10 +12,8 @@ Test.policy{ loopback = { "127.0.0.1" } }
 local record Example
 end
 
---- A server that sends each message back, and a client of it. A loop on
---- `receive` ends at nil, a connection that failed, or at the peer's "close".
---- A real server listens with [`Server.serve`], and a real client dials a
---- `wss://` URL.
+--- An echo server and its client. The `receive` loop stops on nil (a failed connection) or on the peer's "close"
+--- message. A real server listens with [`Server.serve`], and a real client dials a `wss://` URL.
 function Example.accept()
   local function handle(req: Server.Request): Server.Reply
     return WebSocket.accept(req, function(ws: WebSocket.Socket)
@@ -38,9 +35,8 @@ function Example.accept()
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- A subprotocol agreed on: the client offers those it speaks, and `protocol`
---- is the one both ends have. A server whose `serve` returns closes the
---- socket, which the client receives as a "close" with its code.
+--- Subprotocol negotiation: the client offers the protocols it supports, and `protocol` is the one both ends share.
+--- When the server's `serve` returns, it closes the socket, and the client receives a "close" with its code.
 function Example.protocols()
   local function handle(req: Server.Request): Server.Reply
     return WebSocket.accept(req, function(ws: WebSocket.Socket)

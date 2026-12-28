@@ -1,16 +1,12 @@
---- Tailscale Funnel's side at a node: the listener that takes
---- connections of the public internet ([`cosmic.tailnet.Node.listen_funnel`]),
---- and the request with which one of Tailscale's ingress servers hands the
---- node such a connection.
+--- Tailscale Funnel's node side: the listener that accepts connections from the public internet
+--- ([`cosmic.tailnet.Node.listen_funnel`]), and the request a Tailscale ingress server uses to hand the node a
+--- connection.
 ---
---- An ingress server is a peer to which the policy grants the capability
---- `https://tailscale.com/cap/ingress`. It connects over the tailnet to the
---- node's peerapi port, which the node's Hostinfo names, and sends `POST
---- /v0/ingress` with the client's address in `Tailscale-Ingress-Src` and
---- the name and port the client asked for in `Tailscale-Ingress-Target`.
---- After the 101 the connection carries the client's bytes, a TLS session
---- to the node's own name. This follows Go's `ipn/ipnlocal`
---- (`peerapi.go`, `serve.go`).
+--- An ingress server is a peer granted the `https://tailscale.com/cap/ingress` capability by policy. It connects over
+--- the tailnet to the node's peerapi port (from the node's Hostinfo) and sends `POST /v0/ingress`.
+--- `Tailscale-Ingress-Src` holds the client's address, and `Tailscale-Ingress-Target` holds the name and port the
+--- client requested. After the 101 response, the connection carries the client's bytes: a TLS session to the node's
+--- own name. This follows Go's `ipn/ipnlocal` (`peerapi.go`, `serve.go`).
 
 -- TODO: the rest of Go's peerapi (Taildrop's files, an exit node's DNS):
 -- answered 404; waits on a program that takes files or is an exit node.
@@ -26,9 +22,8 @@ local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
 
---- Asked each time before accept takes what is queued: one that finds
---- something there never waits, where a cancel is otherwise seen, and
---- one whose wait has ended may be cancelled before it goes on.
+--- Checked before `accept` takes a queued connection: a call that finds one queued never waits (where cancellation is
+--- normally checked), and a call whose wait just ended may be cancelled before it proceeds.
 local task_cancelled = assert(Waits.cancelled, "tailnet: cosmic.poll sets cancelled as it loads")
 
 --- Called before accept takes anything: a loop that always has
@@ -37,10 +32,9 @@ local give_way = assert(Waits.give_way, "tailnet: cosmic.poll sets give_way as i
 
 --- How long a peer has to send its request.
 local REQUEST_NS <const> = Clock.seconds(10)
---- Connections a listener holds that no `accept` has taken, where its
---- options do not say.
+--- Default number of queued connections a listener holds before `accept` takes them.
 local BACKLOG <const> = 128
---- The most bytes of a request's head, and of its body, which says nothing.
+--- Maximum bytes in a request's head and body (the body carries nothing).
 local HEAD_MOST <const> = 16 * 1024
 local BODY_MOST <const> = 1024
 
@@ -50,12 +44,10 @@ local HTTPS <const> = "https"
 local FUNNEL <const> = "funnel"
 local FUNNEL_PORTS <const> = "https://tailscale.com/cap/funnel-ports"
 
---- A listener for connections of the public internet, from
---- [`cosmic.tailnet.Node.listen_funnel`]. The peer of one is the client
---- on the internet, as the ingress server names it.
+--- A listener for connections from the public internet, returned by [`cosmic.tailnet.Node.listen_funnel`]. Each
+--- connection's peer is the client on the internet, as reported by the ingress server.
 local class FunnelListener is Net.Acceptor
-  --- `0.0.0.0` and the port. It is the `listener` of each connection
-  --- taken here, and none of those the node owns.
+  --- `0.0.0.0` and the port. It is the `listener` of each accepted connection, not one of the node's own addresses.
   address: Net.Address
   --- Internal: the port.
   port: integer
@@ -74,10 +66,9 @@ local class FunnelListener is Net.Acceptor
   --- Internal: the tasks waiting in `accept`.
   waiters: Poll.Waiters
 
-  --- The next connection, waiting as long as `wait_ns` (nil for the
-  --- listener's own limit), the wait for the node to come up included.
-  --- A cancelled task's call fails "cancelled" even where a connection
-  --- is there to take, and leaves it to the next call.
+  --- Returns the next connection, waiting up to `wait_ns` (nil uses the listener's own limit), including the wait for
+  --- the node to come up. A cancelled task fails with "cancelled" even if a connection is queued, leaving that
+  --- connection for the next call.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "tailnet", "wait_ns", 2)
     local limit = wait_ns or self.limit
@@ -99,7 +90,7 @@ local class FunnelListener is Net.Acceptor
     return self.open and self.failure == nil and #self.queue < self.backlog
   end
 
-  --- Internal: gives `accept` the connection `conn`, the client's at `client`.
+  --- Internal: queues `conn` for `accept`, with the client at `client`.
   function offer(self, conn: Net.Conn, client: Net.Address)
     conn:set_timeout(self.limit)
     local named = Connection.over(conn, self.address, self.limit, client)
@@ -107,8 +98,7 @@ local class FunnelListener is Net.Acceptor
     self.waiters:wake()
   end
 
-  --- Stops listening: connections not yet accepted are closed. Safe to
-  --- call more than once.
+  --- Stops listening and closes any connections not yet accepted. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     if not self.open then return true end
     self.open = false
@@ -130,13 +120,13 @@ end
 local record Ingress
   type Listener = FunnelListener
 
-  --- What a request is judged by: the node as it is when one comes.
+  --- Node state used to judge an incoming request.
   record Host
     --- Whether the policy grants the peer the ingress capability.
     granted: boolean
-    --- Whether an address, its bytes, is one of the node's own.
+    --- Whether the address `bytes` is one of the node's own.
     owns: function(bytes: string): boolean
-    --- Whether an address, its bytes, is one of Tailscale's.
+    --- Whether the address `bytes` is a Tailscale address.
     tailnet: function(bytes: string): boolean
     --- The node's ts.net name; nil where it has none.
     domain?: string
@@ -162,14 +152,14 @@ local record Ingress
 
   --- The capability a peer needs to hand the node a connection.
   CAPABILITY: string
-  --- The most requests read at a time.
+  --- Maximum number of requests read at a time.
   MOST: integer
 end
 
 Ingress.CAPABILITY = "https://tailscale.com/cap/ingress"
 Ingress.MOST = 64
 
---- A listener at `port`; `on_close` runs once as it closes.
+--- Returns a listener at `port`. `on_close` runs once when it closes.
 function Ingress.listener(port: integer, timeout_ns: integer?, backlog: integer?, on_close: function()): Ingress.Listener
   return {
     address = Net.tcp("0.0.0.0", port), port = port, limit = timeout_ns, backlog = backlog or BACKLOG, queue = {},
@@ -178,7 +168,7 @@ function Ingress.listener(port: integer, timeout_ns: integer?, backlog: integer?
   }
 end
 
---- Whether the ports `text` lists (`443,8443,10000-10010`) hold `port`.
+--- Returns whether `port` is in the port list `text` (such as `443,8443,10000-10010`).
 local function lists(text: string, port: integer): boolean
   for part in text:gmatch("[^,]+") do
     local first, last = part:match("^(%d+)%-(%d+)$")
@@ -192,9 +182,8 @@ local function lists(text: string, port: integer): boolean
   return false
 end
 
---- Whether a node with the attributes `cap_map` may use Funnel at
---- `port`: HTTPS is on, the policy gives it `funnel`, and lists the port.
---- Nil and a [`Failure`] that says what is missing.
+--- Returns true if a node with attributes `cap_map` may use Funnel at `port`: HTTPS is on, the policy grants
+--- `funnel`, and the policy lists `port`. Otherwise returns nil and a [`Failure`] stating what is missing.
 function Ingress.access(cap_map: {string: Json.Value}, port: integer): (true) | (nil, Failure)
   if cap_map[HTTPS] == nil then
     return nil, Failure.new("tailnet: Funnel needs HTTPS certificates: turn them on in the admin console (DNS, " ..
@@ -218,14 +207,13 @@ function Ingress.access(cap_map: {string: Json.Value}, port: integer): (true) | 
     if allowed == "" then "" else ": the policy allows " .. allowed end))
 end
 
---- The port a node whose address is `bytes` tries first for its peerapi:
---- the same at each start, so that a peer whose map is behind still
---- reaches it.
+--- Returns the port a node with address `bytes` tries first for its peerapi. It is the same on every start so a peer
+--- with a stale map can still reach it.
 function Ingress.port_of(bytes: string): integer
   return 0x8000 | string.unpack(">I2", bytes, #bytes - 1)
 end
 
---- What `request` asks of `host`, or why it is refused.
+--- Returns what `request` asks of `host`, or nil and why it is refused.
 function Ingress.judge(request: Message.Request, host: Ingress.Host): (Ingress.Ask) | (nil, Ingress.Refusal)
   local headers = request.headers
   -- A page in a peer's browser reaches nothing here, by name or address.
@@ -245,8 +233,8 @@ function Ingress.judge(request: Message.Request, host: Ingress.Host): (Ingress.A
   end
   bytes = Ip.unmapped(bytes)
   local source = Ip.text(bytes)
-  -- A program may ask who a connection's peer is on the tailnet, or trust
-  -- this machine's own: no client on the internet is either.
+  -- A program may look up a connection's peer on the tailnet or trust this machine's own addresses. No client on the
+  -- internet is either.
   if Ip.loopback(source) or host.tailnet(string.char(table.unpack(bytes))) then
     return nil, { status = 400, reason = "Tailscale-Ingress-Src is not an internet address" }
   end
@@ -261,7 +249,7 @@ function Ingress.judge(request: Message.Request, host: Ingress.Host): (Ingress.A
   return { client = Net.tcp(source, port), to = to }
 end
 
---- The request `conn` sends, read within `timeout_ns`; nil and why.
+--- Reads the request from `conn` within `timeout_ns`. Returns nil and a reason on failure.
 local function request_of(conn: Net.Conn, timeout_ns: integer): (Message.Request) | (nil, string)
   local deadline = Clock.monotonic_ns() + timeout_ns
   local reader = Message.request_reader({ head_bytes = HEAD_MOST, body_bytes = BODY_MOST })
@@ -274,16 +262,15 @@ local function request_of(conn: Net.Conn, timeout_ns: integer): (Message.Request
     if read.status == "refused" then return nil, read.reason end
     local request = read.request
     if read.status == "done" and request ~= nil then
-      -- They would be the client's, of a session not yet begun.
+      -- Extra bytes would belong to a client session that has not started yet.
       if read.next <= #chunk then return nil, "bytes past the request" end
       return request
     end
   end
 end
 
---- Serves `conn`, a connection of a peer to the node's peerapi: hands it
---- to the Funnel listener it asks for, or answers why not and closes it.
---- Returns what to log of a request refused, "" for nothing.
+--- Serves `conn`, a peer's connection to the node's peerapi. Hands it to the requested Funnel listener, or responds
+--- with a refusal and closes it. Returns a log message if the request was refused, or "" otherwise.
 function Ingress.serve(conn: Net.Conn, host: Ingress.Host): string
   local refusal: Ingress.Refusal? = nil
   if not host.granted then

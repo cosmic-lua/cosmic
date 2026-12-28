@@ -1,11 +1,9 @@
---- Writes Teal source for a parsed, annotated [`Types.Template`]. Private
---- to [`cosmic.template`].
+--- Writes Teal source for a parsed, annotated [`Types.Template`]. Private to [`cosmic.template`].
 ---
---- Every guarantee a template makes is the type checker's, about what
---- this writes: a template has no run-time engine. A slot's value is bound
---- to a local declared as the union of what the slot's place accepts, so
---- what the checker refuses there is what the place refuses, and then goes
---- through the helper of the place, a local the module declares first:
+--- A template has no run-time engine. Every guarantee it makes comes from the type checker checking the generated
+--- code. Each slot's value is bound to a local typed as the union that the slot's place accepts, so the checker
+--- enforces the place's types. The value then passes through the place's helper, declared as a local at the top of
+--- the module:
 ---
 ---     text  string | number | html.SafeHtml       escaped, or taken as it is
 ---     attr  string | number | html.SafeAttr       likewise, for an attribute
@@ -21,83 +19,71 @@
 ---     ftext string | number                       text in `<svg>`, `<math>`, `<select>`: likewise
 ---     plain string | number                       a `text` template: as it is
 ---
---- In an `html` template that function is one of [`cosmic.template.slots`],
---- which tells the members apart as it escapes and returns a plain string.
+--- In an `html` template that function is one of [`cosmic.template.slots`], which tells the members apart as it
+--- escapes and returns a plain string.
 ---
---- A `SafeHtml` is markup checked as plain HTML text, so only a `text`
---- slot takes one: inside `<svg>`, `<math>` or `<select>` the browser
---- reads markup by other rules.
+--- A `SafeHtml` is markup checked as plain HTML text, so only a `text` slot takes one. Inside `<svg>`, `<math>` or
+--- `<select>` the browser reads markup by other rules.
 ---
---- A number is written with `tostring`: no digit, sign, point, exponent
---- or `inf`/`nan` is a byte HTML treats as markup. A union of one userdata
---- type and others is one Teal can tell apart (`v is string`); a union of
---- two userdata types is not, which is why a slot is never given
---- `SafeHtml | SafeAttr`.
+--- Numbers are written with `tostring` because no digit, sign, point, exponent or `inf`/`nan` is a byte HTML treats
+--- as markup. Teal can narrow a union of one userdata type and other types (`v is string`), but not a union of two
+--- userdata types, so a slot never accepts `SafeHtml | SafeAttr`.
 ---
---- A stage returns one value. Each stage's call is the argument of `_one`,
---- an identity of one parameter, so the checker refuses a stage declared to
---- return a fixed number of values above one, whether a slot, a condition
---- or another stage takes it. Teal reads a variadic result (`T...`) as one
---- argument, so a stage declared so passes the checker, and what holds it
---- to one value is `_one` dropping the rest at run time.
+--- A stage returns one value. Each stage call is wrapped in `_one`, a one-parameter identity function. The checker
+--- therefore refuses any stage declared to return more than one fixed value, whether used in a slot, a condition or
+--- another stage. Teal treats a variadic result (`T...`) as one argument, so a variadic stage passes the checker and
+--- `_one` drops any extra values at run time.
 ---
---- The record's module is required with `local type`, which loads nothing
---- at run time, unless a stage reads it too: so a declaration (`.d.tl`)
---- can export the record, and a module's body does not run for its types.
---- The module must return the record type itself, as a `.d.tl` or `local
---- record M ... end return M` does: one that returns a value of it is
---- refused at the `{{type}}`'s line, since `require` then returns no
---- type.
+--- The record's module is required with `local type` unless a stage also reads it. That loads nothing at run time, so
+--- a `.d.tl` file can export the record and a module's body does not run just for its types. The module must return
+--- the record type itself, as a `.d.tl` or `local record M ... end return M` does. A module that returns a value of
+--- it is refused at the `{{type}}` line, because `require` then returns no type.
 ---
---- Line N of the template is line N of the module. The requires, the
---- helpers, `render`'s header and `local parts`, where there is a list, share the `{{type}}`'s
---- line, after a blank line for each blank line before it, so an error
---- in them (a refused require, an unknown record type) names that line;
---- each action is written on its line, with the
---- newlines of literal text, of a multi-line action and of trimmed
---- whitespace kept as blank ones; literal text and slots with no block
---- between them are joined to one piece where the last of them starts; the `return` is on the
---- template's last line. A template with `{{define}}`s is the record
---- `_Module`, declared in the head with `render` as its first function:
---- `render`'s `return` shares the first define's line, each define is
---- `function _Module.name` on its own lines with a `return` on its
---- `{{end}}`'s, and a stage `| name` calls `_Module.name`, which any
---- function of the record may, itself too, where a local function may
---- call only those made before it. A call reads the field when it runs;
---- the fields are not `mut`, so checked code cannot replace one. So a checker or run-time error names the
---- template's line. A column is the module's, not the template's: the
---- line is what the build maps back, and a column map is not worth its
---- cost until something reads columns.
+--- Line N of the template is line N of the generated module. The requires, helpers, `render`'s header and
+--- `local parts` (when a list is used) share the `{{type}}` line, preceded by one blank line for each blank line
+--- before `{{type}}`. An error in them (a refused require or an unknown record type) therefore names the `{{type}}`
+--- line. Each action is written on its own line, and newlines from literal text, multi-line actions and trimmed
+--- whitespace are kept as blank lines. Literal text and slots with no block between them are joined into one piece
+--- where the last of them starts. The `return` is on the template's last line.
 ---
---- The names the module declares are `render`, `parts`, `d` (the value
---- `render` or a define is given, which `$` names) and `d1`, `d2` and so on (dot in each
---- `range` and `with`, which a range's element variable names too, a
---- range's index variable, and the list of a `range` that has an `else`),
---- so a template's variable is never declared under its own name and can
---- shadow nothing; `v` (a slot's value, in a block of its own, and
---- `_one`'s parameter), `s1`, `s2` and so on (the text of each slot
---- that is joined to others or to literal text, or is all a function
---- makes), `T` (`_one`'s type parameter), and the helpers
---- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`,
---- `_sel`, `_wsel`, `_trig` and `_turl`; a module that
---- is required is named by the last word of its path, or that word, `_`
---- and a number when the name is taken, reserved, or a keyword, so a name
---- is never declared twice. A name a
---- loop or `with` does not read is written `_`, so that it is not unused.
---- A range's index is `ipairs`'s, an integer from 1.
+--- A template with `{{define}}`s becomes the record `_Module`, declared in the head with `render` as its first
+--- function. `render`'s `return` shares the first define's line, and each define is `function _Module.name` on its
+--- own lines with a `return` on its `{{end}}` line. A stage `| name` calls `_Module.name`, so any function on
+--- `_Module` can call any other or itself, whereas a local function can only call functions defined before it. Each
+--- call reads the field at run time, and the fields are not `mut`, so checked code cannot replace them.
+---
+--- Checker and run-time errors therefore name the template's line. Column numbers belong to the generated module, not
+--- the template: the build maps back only lines, and a column map is not worth its cost until something reads
+--- columns.
+---
+--- The generated module declares only these names, so a template variable is never declared under its own name and
+--- cannot shadow anything:
+---
+--- - `render` and `parts`.
+--- - `d` (the argument to `render` or a define, which `$` names).
+--- - `d1`, `d2`, ... (dot in each `range` and `with`, which a range's element variable also names, a range's index
+---   variable, and the list of a `range` that has an `else`).
+--- - `v` (a slot's value in its own block, and `_one`'s parameter).
+--- - `s1`, `s2`, ... (the text of each slot that is joined to others or to literal text, or that is all a function
+---   produces).
+--- - `T` (`_one`'s type parameter).
+--- - The helpers `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`, `_sel`, `_wsel`,
+---   `_trig` and `_turl`.
+---
+--- A required module is named after the last word of its path, or that word followed by `_` and a number if the name
+--- is taken, reserved or a keyword, so no name is declared twice. Any name a loop or `with` does not read is written
+--- `_` so it is not unused. A range's index comes from `ipairs`, an integer starting at 1.
 
 local types = require("cosmic.template.types")
 
---- The names generated code uses or that read as syntax, which a required
---- module is never named.
+--- Names that generated code uses or that read as syntax. A required module never takes one.
 local RESERVED <const>: mut {string: boolean} = {}
 for _, word in ipairs({
     "parts", "render", "d", "v", "T", "_", "_Module", "_module", "_one", "_sure", "_text", "_rtext", "_ftext", "_attr", "_url", "_lurl", "_part",
     "_json", "_sel", "_wsel", "_trig", "_turl", "record", "enum", "type", "global",
     "interface", "is", "as", "where", "self", "macroexp",
-    -- The standard library and its globals, which a required module must
-    -- not shadow (a module named `string` would break every `string.format`
-    -- the template's own stages call), and the types Teal reads by name.
+    -- Standard library globals and the types Teal reads by name. A required module must not shadow them: a module
+    -- named `string` would break every `string.format` the template's own stages call.
     "_G", "_ENV", "_VERSION", "arg", "assert", "bit32", "collectgarbage", "coroutine", "debug", "dofile",
     "error", "getmetatable", "io", "ipairs", "load", "loadfile", "loadstring", "math", "module", "must", "next", "os",
     "package", "pairs", "pcall", "print", "rawequal", "rawget", "rawlen", "rawset", "require", "select",
@@ -117,21 +103,21 @@ local HELPER <const>: {types.Slot: string} = {
   json = "_json", selector = "_sel", selector_whole = "_wsel", trigger = "_trig", url_trusted = "_turl",
 }
 
---- The function of [`cosmic.template.slots`] each helper is; `plain`, the slot of a `text` template, has none.
+--- The [`cosmic.template.slots`] function for each helper. `plain`, the slot of a `text` template, has none.
 local ESCAPER <const>: {types.Slot: string} = {
   text = "text", rtext = "plain", ftext = "plain", attr = "attr", url = "url", url_local = "local_url",
   urlpart = "url_part", json = "json", selector = "css", selector_whole = "selector", trigger = "trigger",
   url_trusted = "resource_url",
 }
 
---- What each place takes that is escaped for it.
+--- The types each place accepts and escapes.
 local TAKES <const>: {types.Slot: string} = {
   plain = "string | number", text = "string | number", rtext = "string | number", ftext = "string | number",
   attr = "string | number", url = "string", url_local = "string", urlpart = "string | number",
   selector = "string | number",
 }
 
---- The type of [`cosmic.html`] each place takes as it is.
+--- The [`cosmic.html`] type each place accepts as is.
 local SAFE <const>: {types.Slot: string} = {
   text = "SafeHtml", attr = "SafeAttr", url = "SafeUrl", url_local = "SafeUrl", urlpart = "SafeUrlPart",
   json = "SafeJson", selector_whole = "SafeSelector", trigger = "SafeTrigger", url_trusted = "SafeResourceUrl",
@@ -148,9 +134,8 @@ local record Dot
   mut used: boolean
 end
 
---- The modules the generated source requires, in the order first needed,
---- each with the name it is given, and those whose value it reads. The
---- rest it requires as `local type`, which loads nothing at run time.
+--- The modules the generated source requires, in the order first needed, with each module's alias and which ones it
+--- reads as values. It requires the rest as `local type`, which loads nothing at run time.
 local record Imports
   order: mut {string}
   alias_of: mut {string: string}
@@ -158,12 +143,11 @@ local record Imports
   as_value: mut {string: boolean}
 end
 
---- What generation carries: the text so far, the generated line it is
---- on, the modules and helpers needed, whether a stage needs `_one`, and
---- the name counter.
+--- Code generation state: the text so far, the current generated line, needed modules and helpers, whether a stage
+--- needs `_one`, and the name counter.
 local record Gen
   pieces: mut {string}
-  --- The pieces a header finished after its body replaces, by place in `pieces`.
+  --- Replacement text for headers finished after their body, keyed by index in `pieces`.
   patched: mut {integer: string}
   mut line: integer
   mut started: boolean
@@ -183,22 +167,21 @@ local record Gen
   mut root: Dot
   --- The template's variables in scope, by name without the `$`.
   vars: mut {string: Dot}
-  --- The local an `{{if}}` has bound a field path to, by the path as
-  --- written in the source (`d.error`), while the arm it guards is written.
+  --- Locals that an enclosing `{{if}}` bound to field paths, keyed by the source path (`d.error`), while writing the
+  --- guarded arm.
   bound: mut {string: Dot}
   --- The local each `{{define}}` is, by its name.
   defines: mut {string: string}
 end
 
---- The declaration of the output's pieces, which a function whose output
---- is more than one starts with.
+--- Declaration of the output buffer, emitted at the start of any function that produces more than one piece.
 local PIECES <const> = "local parts: mut {string} = {}"
 
 --- The start of a statement that adds to the output.
 local APPEND <const> = "parts[#parts + 1] = "
 
---- The most slots one piece joins: each holds a local while the piece is
---- made, and a register as it is joined, of which a function has 200 and 255.
+--- The most slots joined in one piece. Each slot holds a local while the piece is built and a register when joined; a
+--- function has 200 locals and 255 registers.
 local JOINED <const> = 16
 
 --- Quotes `text` as a Teal string literal.
@@ -210,8 +193,8 @@ local function quote(text: string): string
   end) .. '"'
 end
 
---- The name `module_path` is required as; required as a type unless
---- [`value_alias`] also asks for it.
+--- Returns the alias for requiring `module_path`. The module is required as a type unless [`value_alias`] also asks
+--- for it.
 local function alias_for(g: Gen, module_path: string): string
   local imports = g.imports
   local existing = imports.alias_of[module_path]
@@ -232,13 +215,13 @@ local function alias_for(g: Gen, module_path: string): string
   return alias
 end
 
---- The name `module_path` is required as, for its value.
+--- Returns the alias for requiring `module_path` as a value.
 local function value_alias(g: Gen, module_path: string): string
   g.imports.as_value[module_path] = true
   return alias_for(g, module_path)
 end
 
---- `base` then the field `name`: `.name`, or `["name"]` for a keyword.
+--- Returns `base` followed by field `name`: `.name`, or `["name"]` if `name` is a keyword.
 local function member(base: string, name: string): string
   if types.keywords[name] == true then
     return base .. '["' .. name .. '"]'
@@ -246,11 +229,10 @@ local function member(base: string, name: string): string
   return base .. "." .. name
 end
 
---- The expression for `pipe` at `dot`: its path of fields from its head,
---- each stage wrapped round what is before it and held to one value by
---- `_one`. A path an enclosing `{{if}}` tested is read from the local that
---- test bound, unless `raw` asks for the path itself: only a local is
---- narrowed, so the checker takes the guarded reads as the test's value.
+--- Returns the expression for `pipe` at `dot`: its field path from its head, with each stage wrapped around the
+--- previous value and held to one value by `_one`. When an enclosing `{{if}}` tested the path, reads the local bound
+--- by that test unless `raw` asks for the path itself. Only a local is narrowed, so the checker takes the guarded
+--- reads as the test's value.
 local function value(g: Gen, pipe: types.Pipeline, dot: Dot, raw?: boolean): string
   local head = dot
   if pipe.head == "root" then
@@ -263,8 +245,8 @@ local function value(g: Gen, pipe: types.Pipeline, dot: Dot, raw?: boolean): str
     head = variable
   end
   head.used = true
-  -- The path as the source writes it, which `g.bound` is keyed by, beside
-  -- the expression, in which a prefix an enclosing test bound is its local.
+  -- Track both the source path (which keys `g.bound`) and the emitted expression (where any prefix bound by an
+  -- enclosing test becomes its local).
   local written = head.name
   local expr = head.name
   for _, field in ipairs(pipe.path) do
@@ -310,16 +292,15 @@ local function to_line(g: Gen, line: integer)
   end
 end
 
---- Writes `code` as the next statement of the line, and returns where in
---- the pieces it went, for a header that is finished after its body.
+--- Writes `code` as the next statement on the current line and returns its index in `g.pieces`, for headers finished
+--- after their body.
 local function put(g: Gen, code: string): integer
   g.pieces[#g.pieces + 1] = (if g.started then " " else "" end) .. code
   g.started = true
   return #g.pieces
 end
 
---- The first arm of a range or with `node`, which the parser gives every
---- block.
+--- Returns the first arm of a range or with `node`, which the parser gives every block.
 local function first_branch(node: types.Node): types.Branch
   local arm = node.branches[1]
   if arm == nil then
@@ -332,7 +313,7 @@ end
 local record Body
 end
 
---- The type a slot at `ctx` accepts, as source.
+--- Returns the type a slot at `ctx` accepts, as source.
 local function accepts(g: Gen, ctx: types.Slot): string
   local plain, safe = TAKES[ctx], SAFE[ctx]
   if safe == nil then
@@ -341,16 +322,14 @@ local function accepts(g: Gen, ctx: types.Slot): string
   return (if plain ~= nil then plain .. " | " else "" end) .. g.html .. "." .. safe
 end
 
---- The name of [`cosmic.template.slots`], which a module requires once a slot or a condition asks for it.
+--- Returns the alias of [`cosmic.template.slots`], which a module requires once a slot or condition asks for it.
 local function slots_alias(g: Gen): string
   return value_alias(g, "cosmic.template.slots")
 end
 
---- The statement that gives `target` the text of `expr` at a slot. The value
---- is first bound to a local of the type the slot accepts: a mismatch is
---- then reported at the slot, in a message that spells the type, where an
---- argument of the helper alone would be reported, the first time its type
---- is met, where the field was declared, in another file.
+--- Returns the statement that gives `target` the text of `expr` at a slot. It first binds the value to a local of the
+--- slot's type, so a mismatch is reported at the slot and spells the type. An argument to the helper alone would be
+--- reported where the field was declared in another file, the first time its type is met.
 local function slot_statement(g: Gen, ctx: types.Slot, expr: string, target: string): string
   g.helpers[ctx] = true
   if ESCAPER[ctx] ~= nil then
@@ -365,7 +344,7 @@ local function new_dot(g: Gen): Dot
   return { name = "d" .. tostring(g.dots), used = false }
 end
 
---- The condition that `expr` holds in a template: it is not nil, not false and not empty (`""`, or a table with no
+--- Returns the condition that `expr` holds in a template: not nil, not false, and not empty (`""`, or a table with no
 --- key), as [`Slots.filled`] says.
 local function filled(g: Gen, expr: string): string
   return slots_alias(g) .. ".filled(" .. expr .. ")"
@@ -375,14 +354,11 @@ end
 local function block(g: Gen, node: types.Node, dot: Dot)
   to_line(g, node.line)
   if node.kind == "range" then
-    -- While its body runs, a range holds five of the function's locals (the
-    -- loop's three hidden ones, the index or `_`, and dot), six with an
-    -- `else`, and Lua allows a function 200: a module whose ranges nest
-    -- about 36 deep (30 with an `else`) does not load, Lua naming the
-    -- template's line ("too many local variables"). That stays: no template
-    -- nests so deep, and a function per body, which would lift the limit,
-    -- costs a closure each time a range runs. A `with`, and an `if` arm
-    -- that reads the path it tests, hold two (the value and its `_sure`).
+    -- While its body runs, a range holds five locals (the loop's three hidden ones, the index or `_`, and dot), or
+    -- six with an `else`. Lua allows a function 200 locals, so a module with ranges nested about 36 deep (30 with an
+    -- `else`) fails to load with "too many local variables" at the template's line. This limit stays: no template
+    -- nests that deep, and a function per body would cost a closure each time a range runs. A `with`, or an `if` arm
+    -- that reads the path it tests, holds two locals (the value and its `_sure`).
     local arm = first_branch(node)
     local other = node.branches[2]
     local inner = new_dot(g)
@@ -390,7 +366,7 @@ local function block(g: Gen, node: types.Node, dot: Dot)
     if arm.index ~= "" then
       index = new_dot(g)
     end
-    -- The list is read where the range stands, before its variables are.
+    -- The list is read where the range stands, before its variables are bound.
     local source = value(g, assert(arm.pipeline), dot)
     if arm.index ~= "" then
       g.vars[arm.index] = index
@@ -425,8 +401,7 @@ local function block(g: Gen, node: types.Node, dot: Dot)
     end
   elseif node.kind == "with" then
     local arm = first_branch(node)
-    -- The value is read once, tested, and then read in the arm as a local of the type it has where it holds: what
-    -- `filled` holds of is never nil.
+    -- The value is read once, tested, and then read in the arm as a non-nil local: `filled` never holds for nil.
     local held = new_dot(g).name
     local inner = new_dot(g)
     put(g, "do local " .. held .. " = " .. value(g, assert(arm.pipeline), dot) .. " if " .. filled(g, held) .. " then")
@@ -458,10 +433,9 @@ local function block(g: Gen, node: types.Node, dot: Dot)
     for _, arm in ipairs(node.branches) do
       any = any or bindable(arm.pipeline) ~= nil
     end
-    -- A chain with a bound arm is flat, one `do` block to an arm in a
-    -- `repeat` that each arm leaves by `break`, so that its depth does not
-    -- grow with the arms (the checker nests by block) and a path is read
-    -- only when the arms before it have failed.
+    -- A chain with a bound arm is emitted flat: one `do` block per arm inside a `repeat` loop that each arm exits
+    -- with `break`. This keeps nesting depth constant (the checker nests by block) and reads a path only after
+    -- earlier arms fail.
     local flat = any and #node.branches > 1
     local closing = ""
     for at, arm in ipairs(node.branches) do
@@ -514,8 +488,8 @@ local function block(g: Gen, node: types.Node, dot: Dot)
   end
 end
 
---- How many nodes of `body` from `from` on make one piece, literal text and at most [`JOINED`] slots, and how many of
---- them are slots.
+--- Returns how many nodes of `body` starting at `from` form one piece (literal text and at most [`JOINED`] slots),
+--- and how many of those nodes are slots.
 local function run_length(body: {types.Node}, from: integer): integer, integer
   local slots, length = 0, 0
   for at = from, #body do
@@ -530,8 +504,8 @@ local function run_length(body: {types.Node}, from: integer): integer, integer
   return length, slots
 end
 
---- Writes what makes the texts of the slots among the `length` nodes of `body` from `from` on, each a local on its
---- slot's line, and returns the expression that joins them to the literal text, for the line the last node starts on.
+--- Writes a local on each slot's line for the slots among the `length` nodes of `body` starting at `from`. Returns
+--- the expression that joins them to the literal text, for the line where the last node starts.
 local function joined(g: Gen, body: {types.Node}, dot: Dot, from: integer, length: integer): string
   local operands: mut {string} = {}
   local literal = ""
@@ -584,9 +558,9 @@ function Body.emit(g: Gen, body: {types.Node}, dot: Dot)
   end
 end
 
---- Writes `body` as all a function makes, and returns what starts the function, which is [`PIECES`] or nothing, and the
---- expression of its text: a body that is one piece is joined where it is returned, with no list, and one of blocks that
---- hold neither text nor a slot makes none.
+--- Writes `body` as a whole function body. Returns the function's opening ([`PIECES`] or empty) and the expression
+--- for its text. A single-piece body is joined at the return with no list, and blocks that hold neither text nor
+--- slots produce no list.
 local function whole(g: Gen, body: {types.Node}, dot: Dot): string, string
   local length, _ = run_length(body, 1)
   if length == #body then
@@ -599,8 +573,8 @@ local function whole(g: Gen, body: {types.Node}, dot: Dot): string, string
   return " " .. PIECES, "table.concat(parts)"
 end
 
---- The helper of the slots at `ctx`, as source: in an `html` template the function of [`cosmic.template.slots`] that
---- escapes for the place, which the code calls by a local.
+--- Returns the source for the slot helper at `ctx`. In an `html` template, this is a local alias for the
+--- [`cosmic.template.slots`] function that escapes for that place.
 local function helper(g: Gen, ctx: types.Slot): string
   local escaper = ESCAPER[ctx]
   if escaper == nil then
@@ -609,8 +583,8 @@ local function helper(g: Gen, ctx: types.Slot): string
   return "local " .. helper_name(ctx) .. " = " .. slots_alias(g) .. "." .. escaper
 end
 
---- Adds to `head` what a stage (`_one`) and a tested value (`_sure`) go through, where the template has one: in an
---- `html` template the functions of [`cosmic.template.slots`], and in a `text` one its own.
+--- Adds the `_one` and `_sure` helpers to `head` when the template uses them. An `html` template aliases the
+--- functions from [`cosmic.template.slots`]; a `text` template defines its own.
 local function value_helpers(g: Gen, head: mut {string})
   if g.staged then
     local one = if g.mode == "html" then "local _one = " .. slots_alias(g) .. ".one" else
@@ -624,17 +598,17 @@ local function value_helpers(g: Gen, head: mut {string})
   end
 end
 
---- The names of the generated code that are not fields, apart from the required modules' aliases: what an inline
---- template's function renames, so that none shadows a local where its call stands.
+--- Non-field names used by generated code, apart from required module aliases. An inline template renames these so
+--- none shadows a local at the call site.
 local OWN <const>: {string: boolean} = {
   parts = true, d = true, v = true, p = true, _one = true, _sure = true, _text = true, _rtext = true, _ftext = true,
   _attr = true, _url = true, _lurl = true, _part = true, _json = true, _sel = true, _wsel = true,
   _trig = true, _turl = true,
 }
 
---- `src`, generated source, with each name in `names` (and `d` or `s` followed by digits) given the prefix `__tpl_`, where it
---- stands as a name: not in a string literal (generated code writes only double-quoted ones) and not after a `.`
---- (a field).
+--- Returns generated source `src` with each name in `names` (and `d` or `s` followed by digits) prefixed with
+--- `__tpl_`. Only standalone identifiers are renamed: not text inside double-quoted string literals (the only kind
+--- generated code writes) and not field names after `.`.
 local function hygienic(src: string, names: {string: boolean}): string
   local out: mut {string} = {}
   local i, n = 1, #src
@@ -672,18 +646,16 @@ end
 local record Codegen
 end
 
---- Teal source for `template`.
---- The source is in the checker's grammar, which holds a project to what no
---- ceiling excuses: `parts` is a `mut {string}`, and the module returns a local declared with its record type, not a table
---- literal that no declaration describes. `template` is the tree, its slots' places set. Returns source that has as
---- many lines as the template.
+--- Returns Teal source for `template`, with as many lines as the template. `template` is the tree with its slots'
+--- places set. The source uses the checker's grammar, which holds a project to what no ceiling excuses. In
+--- particular, `parts` is a `mut {string}`, and the module returns a local declared with its record type rather than
+--- a table literal with no declaration.
 function Codegen.generate(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = template.line, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
     tested = false, dots = 0, slots = 0, listed = false, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
-  -- A template with defines is a record of functions, declared first,
-  -- which each function may call, itself too: a local function may call
-  -- only those made before it.
+  -- A template with defines uses a record of functions declared up front so any function can call any other,
+  -- including itself. A local function can call only functions declared before it.
   for _, define in ipairs(template.defines) do
     g.defines[define.name] = "_Module." .. define.name
   end
@@ -754,13 +726,13 @@ function Codegen.generate(template: types.Template): string
     table.concat(body) .. "\n"
 end
 
---- Teal source for `template`, a template given to [`Template.text`] or [`cosmic.template.html`] ([`Parse.inline`]): a
---- function literal of one parameter, dot, which the checker takes the type of from where it stands, returning the
---- text. Its requires and helpers are locals of its body, and line N of the template is line N of the source, as in
---- [`Codegen.generate`]. An `html` template's text is its markup, each slot escaped for its place; the function
---- returns it as a string, which [`cosmic.template.html`]'s `fill` makes the `SafeHtml` (the return type cannot name
---- a local of the body). `template` is the tree of a template with no header and no `{{define}}`, its slots' places
---- set.
+--- Returns Teal source for an inline `template` given to [`Template.text`] or [`cosmic.template.html`]
+--- ([`Parse.inline`]). The source is a function literal of one parameter, dot, whose type the checker takes from
+--- where it stands, returning the text. Its requires and helpers are locals inside the body, and line N of the
+--- template is line N of the source, as in [`Codegen.generate`]. An `html` template produces markup with each slot
+--- escaped for its place, returned as a string. [`cosmic.template.html`]'s `fill` wraps that string as `SafeHtml`,
+--- because the return type cannot name a local of the body. `template` is the tree of a template with no header and
+--- no `{{define}}`, with its slots' places set.
 function Codegen.inline(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,

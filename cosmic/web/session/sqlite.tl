@@ -1,44 +1,32 @@
---- The SQLite store of [`cosmic.web.session`]: the data stays on the
---- server under an unguessable id, which makes a session revocable
---- (logout is real, [`destroy_subject`] ends every session of a user) and
---- keeps its size and its contents from the browser.
+--- The SQLite store for [`cosmic.web.session`]. Session data stays on the server under an unguessable id, keeping its
+--- size and contents from the browser. Sessions are revocable: logout revokes the session, and [`destroy_subject`]
+--- ends every session of a user.
 ---
 ---     local db = assert(Sqlite.open("app.db", { writable = true }))
 ---     local store = assert(SessionSqlite.store(db))
 ---
---- The id is 256 random bits from the system's entropy source
---- ([`Rand.entropy`]), and the cookie holds only it: an unguessable id is
---- the credential, so there is nothing to sign. The table keeps the
---- SHA-256 of the id, so a copy of the database (a backup, an injection)
---- holds no live cookie. What the sessions hold is there as JSON, in the
---- clear.
+--- The id is 256 random bits from the system's entropy source ([`Rand.entropy`]), and the cookie holds only that id.
+--- Because the unguessable id is the credential, nothing needs signing. The table stores the SHA-256 of the id, so a
+--- copy of the database (such as a backup or an injection) holds no live cookie. Session data is stored as plaintext
+--- JSON.
 ---
---- Each session also has a public id, 96 random bits that are not a
---- credential and that a regeneration keeps, so an app can list the
---- sessions it holds ([`SessionSqlite.list`]) and end one by it
---- ([`SessionSqlite.destroy_id`]) without ever showing a cookie: a page of
---- "your devices" with a label each ([`Handle:label`]) and when and from
---- where each was last seen. Last-seen is noted only with
---- `seen_interval_ns`, at most once per interval for a session, after a
---- request that read or saved it.
+--- Each session also has a 96-bit random public id that is not a credential and survives regeneration. An app can
+--- list a user's sessions ([`SessionSqlite.list`]) and end one by public id ([`SessionSqlite.destroy_id`]) without
+--- exposing a cookie. This supports a "your devices" page with a label per session ([`Handle:label`]) and when and
+--- where each was last seen. Last-seen updates only when `seen_interval_ns` is set, at most once per interval for a
+--- session, after a request that read or saved it.
 ---
---- **Sqlite blocks the thread.** A session query runs inside the handler's
---- task and no other connection is served meanwhile. A point lookup or
---- insert on a WAL database is microseconds, which a handler can afford; an
---- fsync on a slow disk, a lock held by another process (`busy_timeout`,
---- 250 ms here, is a blocking sleep of the whole server) or a large delete
---- is where it hurts. So the store reads only by primary key, writes only
---- when a request changed the session, bounds its sweep of expired rows,
---- and wants one handle for the app and, if another process writes the
---- file, the sessions in a file of their own. A save is one transaction
---- that never yields, so it is atomic against the other requests of this
---- process and two requests that change different keys both land.
+--- **Sqlite blocks the thread.** A session query runs inside the handler's task, and no other connection is served
+--- while it runs. A point lookup or insert on a WAL database takes microseconds, which a handler can afford. An fsync
+--- on a slow disk, a lock held by another process (`busy_timeout`, 250 ms here, blocks the whole server) or a large
+--- delete is what hurts. To avoid that, the store reads only by primary key, writes only when a request changed the
+--- session, and bounds its sweep of expired rows. Use one handle for the app, and put sessions in their own file if
+--- another process writes the database. A save is one transaction that never yields, so it is atomic against other
+--- requests in this process and two requests that change different keys both land.
 --- @public
 
--- The queries stay on the serving thread: with 50,000 sessions in a file,
--- 99 in 100 loads and saves take under 0.5 ms, less than a hand-over to a
--- worker is worth. The save whose commit checkpoints the WAL, one in about
--- 1,000, takes some 15 ms.
+-- Queries stay on the serving thread. With 50,000 sessions in a file, 99 in 100 loads and saves take under 0.5 ms,
+-- less than a worker hand-over costs. About 1 in 1,000 saves checkpoints the WAL and takes about 15 ms.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -64,11 +52,9 @@ local record SessionSqlite
     --- Set journal mode WAL and a 250 ms busy timeout on the handle
     --- (true); false leaves the connection as it is.
     configure?: boolean
-    --- The least time between two notes of a session as seen, its time and
-    --- its client address, which [`SessionSqlite.list`] shows, in
-    --- nanoseconds, at least a second (none: not noted). It counts in whole
-    --- seconds: a fraction is dropped. Each note is a write, so a client
-    --- that polls every second costs one write per interval, not per request.
+    --- Minimum interval in nanoseconds between recording a session's last-seen time and client address for
+    --- [`SessionSqlite.list`] (nil: not recorded). Must be at least one second; fractions of a second are dropped.
+    --- Each update is a write, so a client that polls every second costs one write per interval, not per request.
     seen_interval_ns?: integer
   end
 
@@ -76,10 +62,8 @@ local record SessionSqlite
   record Info
     --- The public id, for [`SessionSqlite.destroy_id`]: not a credential.
     id: string
-    --- The users it is found by, each once: the one the app bound it to
-    --- ([`Handle:bind_subject`]), then who is logged in with [`Web.oidc`]
-    --- (`sub`) and with [`Web.passkeys`] (the user handle in base64url).
-    --- Empty for a session of nobody.
+    --- The users that match this session, each once: the subject bound by [`Handle:bind_subject`], then the
+    --- [`Web.oidc`] `sub` and [`Web.passkeys`] user handle in base64url. Empty for a session with no user.
     subjects: {string}
     --- Its label ([`Handle:label`]), or nil.
     label?: string
@@ -87,11 +71,9 @@ local record SessionSqlite
     created: integer
     --- When it ends, in seconds since the epoch.
     expires: integer
-    --- When it was last seen, in seconds since the epoch; nil where it
-    --- never was (`seen_interval_ns` unset).
+    --- When it was last seen, in seconds since the epoch; nil if never seen (`seen_interval_ns` unset).
     seen_at?: integer
-    --- The client address it was last seen from; nil where it never was
-    --- seen, "" where the address was not known.
+    --- The client address it was last seen from; nil if never seen, "" if the address was not known.
     seen_from?: string
   end
 
@@ -115,7 +97,7 @@ local record Backing
   mut swept: integer
 end
 
---- The backing of each store made here, which goes with the store.
+--- Weakly keyed by store so each backing is collected with its store.
 local backings: mut {Session.Store:Backing} = setmetatable({}, { __mode = "k" })
 
 local function backing(store: Session.Store): Backing
@@ -132,17 +114,15 @@ local ID_CHARS <const> = 43
 --- The bytes of a public id, 16 characters in base64url.
 local PUBLIC_BYTES <const> = 12
 
---- What a session is found by, as SQL: the app's binding, and who each
---- login in its data says is logged in. Read from the data rather than kept
---- beside it, so that no login or logout can leave the two apart. A row
---- whose data is no JSON, which no request can load, is found by no login.
+--- SQL expressions for a session's subjects: the app's bound `subject` column and each login's subject extracted from
+--- `data`. Extracting from `data` keeps login and logout in sync with the row. Rows with invalid JSON cannot be
+--- loaded by a request and match no login.
 local SUBJECTS: mut {string} = { "subject" }
 for _, path in ipairs(Login.SUBJECT_PATHS) do
   SUBJECTS[#SUBJECTS + 1] = ("CASE WHEN json_valid(data) THEN json_extract(data, '%s') END"):format(path)
 end
 
---- The SQL condition that a session is one of the user the parameter `n`
---- names. Each arm has an index ([`migrate`]).
+--- Returns a SQL condition matching sessions for the user in parameter `n`. Each arm has an index ([`migrate`]).
 local function is_subject(n: integer): string
   local arms: mut {string} = {}
   for i, sql in ipairs(SUBJECTS) do
@@ -170,21 +150,17 @@ local function delete_expired(store: Backing, now: integer, limit: integer): (in
   return store.db:changes()
 end
 
---- Deletes up to `limit` (the store's `sweep_limit` by default) expired
---- sessions, for a lifespan task that sweeps on a timer; a save sweeps on
---- its own every `sweep_interval_ns`. Returns how many it deleted. `now`
---- is the time in seconds since the epoch.
+--- Deletes up to `limit` expired sessions (default: the store's `sweep_limit`) and returns the number deleted. Use
+--- this for a timed lifespan task; saves sweep on their own every `sweep_interval_ns`. `now` is the time in seconds
+--- since the epoch.
 function SessionSqlite.sweep(store: Session.Store, now: integer, limit?: integer): (integer) | (nil, Failure)
   local b = backing(store)
   return delete_expired(b, now, limit or b.sweep_limit)
 end
 
---- Revokes every session of `subject`, whichever of its users that names
---- ([`Info.subjects`]): "sign out everywhere", for a password change.
---- Returns how many. A user with several names, such as an account key, a
---- provider's `sub` and a passkey's handle, may have sessions that only one
---- of them finds: call it with each. `subject` is the user: the key given to `bind_subject`, a `sub`, or a
---- user handle in base64url.
+--- Revokes every session matching `subject` in any of [`Info.subjects`] ("sign out everywhere", such as after a
+--- password change) and returns the number revoked. `subject` is a key passed to `bind_subject`, a `sub`, or a user
+--- handle in base64url. If a user has several identifiers, call this with each so no session is missed.
 function SessionSqlite.destroy_subject(store: Session.Store, subject: string): (integer) | (nil, Failure)
   local b = backing(store)
   local ok, why = b.db:run(("DELETE FROM %s WHERE %s"):format(b.table, is_subject(1)),
@@ -193,11 +169,9 @@ function SessionSqlite.destroy_subject(store: Session.Store, subject: string): (
   return b.db:changes()
 end
 
---- Runs `work` in a transaction that begins IMMEDIATE and commits when it
---- returns true ([`Sqlite.Handle.transact`]). When `work` returns nil or
---- raises, it rolls back. Called inside a transaction the caller opened on
---- the same handle, it is a savepoint of that one, and holds only the
---- locks the caller's own `BEGIN` took.
+--- Runs `work` in an IMMEDIATE transaction ([`Sqlite.Handle.transact`]). Commits when `work` returns true, and rolls
+--- back when `work` returns nil or raises. Inside an existing transaction on the same handle, this runs as a
+--- savepoint and holds only the locks the outer `BEGIN` took.
 local function immediate(db: Sqlite.Handle, work: function(): (true) | (nil, Failure)): (true) | (nil, Failure)
   return db:transact(work, "immediate")
 end
@@ -294,13 +268,10 @@ local function save_session(self: Session.Store, previous: string, data: Session
   local store = backing(self)
   -- The id the session is saved under when it was given a new one.
   local minted: mut {string} = {}
-  -- No yield between the first read and the commit: another request of
-  -- this process cannot interleave, and another process meets SQLite's lock.
-  -- The transaction begins IMMEDIATE, taking the write lock before the read:
-  -- a deferred one that read, then found another process had written,
-  -- would fail its write at once with SQLITE_BUSY_SNAPSHOT, which the busy
-  -- timeout does not wait out; waiting for the lock first is the busy
-  -- timeout's case.
+  -- No yield occurs between the first read and the commit, so requests in this process cannot interleave and other
+  -- processes meet SQLite's lock. The transaction begins IMMEDIATE to take the write lock before reading, so the busy
+  -- timeout waits for it. A deferred transaction that reads first and then hits a concurrent write fails immediately
+  -- with SQLITE_BUSY_SNAPSHOT, bypassing the busy timeout.
   local ok, why = immediate(store.db, function(): (true) | (nil, Failure)
     local found, find_why = find(store, previous, now)
     if found == nil then return nil, find_why end
@@ -412,12 +383,10 @@ end
 --- The columns [`info_of`] reads, in its order.
 local INFO_COLUMNS <const> = "public_id, label, created, expires, seen_at, seen_from, " .. table.concat(SUBJECTS, ", ")
 
---- The sessions that have not expired at `now`, all or one user's: the
---- one seen last first (one never seen by when it began), at most `limit`.
---- Never a token: each has its public id, for [`SessionSqlite.destroy_id`].
---- The query reads every live row (or every one of the user's), which a
---- list page can afford and a request on every page should not. `now` is
---- the time in seconds since the epoch.
+--- Returns up to `limit` sessions that have not expired at `now`, either all sessions or one user's. Orders most
+--- recently seen first, falling back to creation time for sessions never seen. Never includes tokens; each entry has
+--- its public id for [`SessionSqlite.destroy_id`]. Reads every live row (or every row for the user), so use it on a
+--- list page rather than on every request. `now` is the time in seconds since the epoch.
 function SessionSqlite.list(store: Session.Store, now: integer, opts?: SessionSqlite.ListOptions): ({SessionSqlite.Info}) | (nil, Failure)
   local b = backing(store)
   local o: SessionSqlite.ListOptions = opts or {}
@@ -444,10 +413,9 @@ function SessionSqlite.list(store: Session.Store, now: integer, opts?: SessionSq
   return out
 end
 
---- The info of the session `token` names, as [`SessionSqlite.list`] shows it,
---- so a page can mark the request's own session (`token` from
---- [`Handle:id`]); false where it names none that is live. `now` is the time
---- in seconds since the epoch.
+--- Returns the session info for `token` as [`SessionSqlite.list`] shows it, or false if no live session matches. Pass
+--- `token` from [`Handle:id`] so a page can mark the request's own session. `now` is the time in seconds since the
+--- epoch.
 function SessionSqlite.info(store: Session.Store, token: string, now: integer): (SessionSqlite.Info | false) | (nil, Failure)
   local b = backing(store)
   if not is_id(token) then return false end
@@ -470,11 +438,9 @@ local function scoped(sql: string, params: {Sqlite.Value}, subject?: string): st
   return sql .. " AND " .. is_subject(#out), out
 end
 
---- Revokes the session whose public id is `id` (from [`SessionSqlite.list`]):
---- "forget this device". Returns how many, 0 or 1. An app checks that the
---- user may end that session first, as the id is shown, not secret, or
---- passes `subject`, any of that user's [`Info.subjects`], which ends it
---- only where it is that user's.
+--- Revokes the session with public id `id` (from [`SessionSqlite.list`]), for "forget this device", and returns 0 or 1.
+--- Because `id` is not secret, check that the user may end the session first. Alternatively, pass `subject` (any of
+--- that user's [`Info.subjects`]) to revoke it only if it belongs to that user.
 function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   local sql, params = scoped(("DELETE FROM %s WHERE public_id = ?1"):format(b.table), { { text = id } }, subject)
@@ -483,10 +449,9 @@ function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: st
   return b.db:changes()
 end
 
---- Gives the session whose public id is `id` the label `text`, or removes
---- it with "": renaming a device from a list. Returns how many, 0 or 1.
---- Raises for a label [`Handle:label`] refuses. With `subject`, any of a
---- user's [`Info.subjects`], only a session of that user.
+--- Sets the label of the session with public id `id` to `text`, or clears it when `text` is "" (for renaming a device
+--- from a list). Returns 0 or 1. Raises if [`Handle:label`] refuses `text`. Pass `subject` (any of a user's
+--- [`Info.subjects`]) to update only a session belonging to that user.
 function SessionSqlite.label(store: Session.Store, id: string, text: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   if type(text) ~= "string" or #text > Session.MAX_LABEL or not utf8.len(text) then
@@ -499,16 +464,14 @@ function SessionSqlite.label(store: Session.Store, id: string, text: string, sub
   return b.db:changes()
 end
 
---- The columns a table made before public ids and last-seen lacks, with
---- their types: [`migrate`] adds them.
+--- Columns added by [`migrate`] to tables created before public ids and last-seen existed, with their SQL types.
 local ADDED <const>: {{string}} = {
   { "label", "TEXT" }, { "seen_at", "INTEGER" }, { "seen_from", "TEXT" }, { "public_id", "TEXT" },
 }
 
---- Makes the table, or brings one an earlier version made up to date:
---- adds the columns it lacks, gives each row without one a public id and
---- indexes them and who is logged in. Inside one IMMEDIATE transaction, so
---- two processes that open the file at once do not both alter it.
+--- Creates the table or upgrades an older one: adds missing columns, assigns a public id to rows without one, and
+--- indexes public ids and login subjects. Runs in one IMMEDIATE transaction so two processes opening the file at once
+--- do not both alter it.
 local function migrate(db: Sqlite.Handle, name: string): (true) | (nil, Failure)
   return immediate(db, function(): (true) | (nil, Failure)
     local ok, why = db:exec(([[
@@ -552,9 +515,10 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
     end
     local done, done_why = db:exec(("CREATE UNIQUE INDEX IF NOT EXISTS %s_public_id ON %s (public_id)"):format(name, name))
     if not done then return nil, done_why end
-    -- An earlier version kept who logged in as the binding, which now would name them still after another's login. Once
-    -- these indexes are there, a binding is taken for the app's, also one of the same text; one that an earlier version
-    -- running beside this one still writes stays until the session ends.
+    -- Older versions stored the logged-in user in `subject`, which would still match that user after another login.
+    -- Clear those entries once before creating the login indexes; afterward, `subject` is treated as the app's
+    -- binding even if it matches a login. Any `subject` written by an older process running alongside this one stays
+    -- until the session ends.
     local newest, newest_why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?1 COLLATE NOCASE", { { text = name .. "_login_1" } })
     if newest == nil then return nil, newest_why end
     if #newest == 0 then

@@ -5,14 +5,11 @@
 ---     local line = assert(Cookies.format("theme", "dark", { max_age_seconds = 86400 }))
 ---     -- theme=dark; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax
 ---
---- [`Cookies.format`] refuses, rather than lets a browser drop silently, a
---- name or value that is not a cookie's, a `__Host-` or `__Secure-` name
---- without the attributes its prefix needs, `SameSite=None` without
---- `Secure`, and a line over 4096 bytes. It returns `nil` and a [`Failure`], as any
---- failure of data does. Defaults are the safe ones: path `/`, `HttpOnly`,
---- `SameSite=Lax`, no `Domain` (a host-only cookie), and `Secure` only when
---- asked for: the function cannot know the scheme, so
---- [`cosmic.web.session`] decides it from the request.
+--- [`Cookies.format`] refuses cookies that a browser would silently drop: an invalid name or value, a `__Host-` or
+--- `__Secure-` name missing its required attributes, `SameSite=None` without `Secure`, or a line over 4096 bytes. It
+--- returns `nil` and a [`Failure`]. Defaults are path `/`, `HttpOnly`, `SameSite=Lax`, and no `Domain` (a host-only
+--- cookie). `Secure` is off by default because [`Cookies.format`] cannot know the scheme. [`cosmic.web.session`] sets
+--- it from the request.
 --- @public
 
 local Failure = require("cosmic.failure")
@@ -43,9 +40,8 @@ local record Cookies
     --- session cookie, which browsers may keep across restarts, so it is no
     --- reliable expiry.
     mut max_age_seconds?: integer
-    --- An absolute expiry in nanoseconds since the epoch, written as
-    --- `Expires` beside `Max-Age` for a client that ignores the latter
-    --- (never by default).
+    --- Absolute expiry in nanoseconds since the epoch (omitted by default). Written as `Expires` beside `Max-Age` for
+    --- clients that ignore `Max-Age`.
     expires_ns?: integer
     --- Hidden from script (true by default; pass false to turn it off).
     http_only?: boolean
@@ -92,14 +88,11 @@ local MAX_HEADER <const> = 8192
 --- The most cookies [`Cookies.parse`] returns.
 local MAX_COOKIES <const> = 100
 
---- The cookies in a `Cookie` header, by name. The first of a name wins
---- (browsers send the most specific path first). Pairs are split on `;`
---- alone: browsers keep a comma in a value, so a split on `,` would let a
---- cookie of any site that shares the host smuggle in a pair such as
---- `__Host-id=x` ahead of the real one. A piece without `=` or
---- with an empty name is skipped, a value in double quotes loses them, and
---- nothing is percent-decoded. At most 100 cookies and 8 KiB of the header
---- are read. It never raises.
+--- Returns the cookies in a `Cookie` header, keyed by name. The first cookie of a name wins, because browsers send
+--- the most specific path first. Pairs are split only on `;`. Browsers allow commas in values, so splitting on `,`
+--- would let another site on the same host smuggle a pair such as `__Host-id=x` ahead of the real one. Entries
+--- without `=` or with an empty name are skipped, surrounding double quotes are stripped from values, and nothing is
+--- percent-decoded. Reads at most 100 cookies and 8 KiB of the header. Never raises.
 function Cookies.parse(header: string?): {string:string}
   local out: mut {string:string} = {}
   if header == nil or header == "" then return out end
@@ -146,14 +139,16 @@ local function is_attribute_value(text: string): boolean
   return text ~= "" and text:find("[%c; ]") == nil
 end
 
---- The `Set-Cookie` line for a cookie, or nil and a [`Failure`] saying why: the name is no
---- token, the value holds a byte a cookie cannot, a `Path` or `Domain` is
---- unusable, `__Host-` lacks `Secure`, `Path=/` or is given a `Domain`,
---- `__Secure-` lacks `Secure`, `SameSite=None` or `Partitioned` lack
---- `Secure`, or the line is over 4096 bytes. Attributes come in a fixed
---- order: `Path`, `Max-Age`, `Expires`, `Domain`, `Secure`, `HttpOnly`,
---- [`SameSite`], `Partitioned`. `value` is the value: cookie-octets only; escape other
---- text.
+--- Returns the `Set-Cookie` line for a cookie, or nil and a [`Failure`]. Fails if:
+---
+--- - `name` is not a token or `value` contains an invalid byte
+--- - `Path` or `Domain` is invalid
+--- - `__Host-` lacks `Secure`, lacks `Path=/`, or sets `Domain`
+--- - `__Secure-`, `SameSite=None`, or `Partitioned` lacks `Secure`
+--- - the line is over 4096 bytes
+---
+--- Attributes are written in fixed order: `Path`, `Max-Age`, `Expires`, `Domain`, `Secure`, `HttpOnly`, [`SameSite`],
+--- `Partitioned`. `value` must contain cookie-octets only; escape other text first.
 function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes): (string) | (nil, Failure)
   local a: Cookies.Attributes = attrs or {}
   if not Fields.token(name) then
@@ -174,7 +169,7 @@ function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes)
     end
   end
   local same_site = a.same_site or "Lax"
-  -- Read as text: a caller the checker does not read may pass any value, and no narrowing of it is taken as proved.
+  -- Convert to text because unchecked callers can pass any value.
   local same_text = tostring(same_site)
   if same_text ~= "Lax" and same_text ~= "Strict" and same_text ~= "None" then
     error("cookies: same_site must be Lax, Strict or None", 2)
@@ -219,11 +214,9 @@ function Cookies.format(name: string, value: string, attrs?: Cookies.Attributes)
   return line
 end
 
---- A `Set-Cookie` line that deletes `name`: an empty value with
---- `Max-Age=0` and an `Expires` in 1970, for a client that ignores the
---- first. Its `path`, `domain`, `secure` and `partitioned` must be those
---- the cookie was set with, or the browser keeps it. Nil and a Failure as
---- [`Cookies.format`].
+--- Returns a `Set-Cookie` line that deletes `name`, using an empty value, `Max-Age=0`, and an `Expires` in 1970 for
+--- clients that ignore `Max-Age`. `path`, `domain`, `secure`, and `partitioned` must match the attributes the cookie
+--- was set with, or the browser keeps it. Returns nil and a Failure on the same errors as [`Cookies.format`].
 function Cookies.expire(name: string, attrs?: Cookies.Attributes): (string) | (nil, Failure)
   local given: Cookies.Attributes = attrs or {}
   local a: Cookies.Attributes = { path = given.path, domain = given.domain, http_only = given.http_only,
@@ -232,10 +225,8 @@ function Cookies.expire(name: string, attrs?: Cookies.Attributes): (string) | (n
   return Cookies.format(name, "", a)
 end
 
---- Appends the line [`Cookies.format`] makes to `res` as a `Set-Cookie`
---- header, after any already there (a second cookie keeps the first).
---- Nil and a Failure as `format` fails, with `res` unchanged. Returns
---- true when the cookie was added.
+--- Appends the line from [`Cookies.format`] to `res` as a `Set-Cookie` header, after any already there. Returns true
+--- when the cookie is added, or nil and a Failure if `format` fails, leaving `res` unchanged.
 function Cookies.set(res: Types.Response, name: string, value: string,
                      attrs?: Cookies.Attributes): (true) | (nil, Failure)
   local line, why = Cookies.format(name, value, attrs)
@@ -244,11 +235,9 @@ function Cookies.set(res: Types.Response, name: string, value: string,
   return true
 end
 
---- A `Set-Cookie` line read back as its parts, for the test client's
---- cookie jar and nothing else: it is lenient (an attribute it does not
---- know is skipped, a date it cannot read is nil) where a browser's
---- parsing is stricter in places. Nil and a Failure for a line with no
---- `name=value`. `line` is the header's value.
+--- Parses a `Set-Cookie` header value (`line`) into its parts. This is only for the test client's cookie jar: it is
+--- lenient where browsers are stricter, skipping unknown attributes and returning nil for unreadable dates. Returns
+--- nil and a Failure if `line` has no `name=value`.
 function Cookies.parse_set_cookie(line: string): (Cookies.Parsed) | (nil, Failure)
   local first, rest = line:match("^([^;]*)(.*)$")
   if first == nil or rest == nil then

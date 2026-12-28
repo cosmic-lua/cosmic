@@ -1,6 +1,6 @@
---- A Protocol Buffers message declared once, as a Teal record and the numbers of its fields, and read and written
---- as that record. [`cosmic.protobuf`] is the wire format with no schema; this module is the schema, and a program
---- that uses the wire codec alone does not carry it.
+--- Declare a Protocol Buffers message once as a Teal record with field numbers, then read and write it as that
+--- record. [`cosmic.protobuf`] provides the schemaless wire format. This module adds schemas, so a program that uses
+--- only the wire codec does not carry it.
 ---
 ---     local Schema = require("cosmic.protobuf.schema")
 ---
@@ -13,53 +13,60 @@
 ---     local bytes = assert(TRACK:encode({ title = "Blue", seconds = 215.5, tags = { "jazz" } }))
 ---     local track = assert(TRACK:decode(bytes))
 ---
---- The build writes a message's reader and writer from the record's own declaration and the table of the call
---- ([`message_of`]), so what `decode` returns is the record and a record literal is what `encode` takes.
+--- The build generates a message's reader and writer from the record declaration and the table passed to
+--- [`message_of`]. As a result, `decode` returns the record and `encode` takes a record literal.
 ---
---- A bare number takes the encoding the field's type gives, and a helper names another:
+--- A bare field number uses the default encoding for the field's type, and a helper chooses another:
 ---
---- - `integer`: a varint, which is `int32`, `int64`, `uint32` and `uint64`. [`sint`], [`fixed32`], [`fixed64`],
----   [`sfixed32`] and [`sfixed64`] name the others.
---- - `number`: a double. [`float`] is a float.
+--- - `integer`: a varint (`int32`, `int64`, `uint32` or `uint64`). Use [`sint`], [`fixed32`], [`fixed64`],
+---   [`sfixed32`] or [`sfixed64`] for the other encodings.
+--- - `number`: a double. Use [`float`] for a float.
 --- - `boolean`: a bool.
---- - `string`: any bytes, a `bytes`. [`string`] holds them to UTF-8, a `string` of a `.proto` file.
---- - an enum: [`enum`], with the codec [`enum_of`] returns for it.
---- - a record: [`message`], with the codec [`message_of`] returns for it, or [`self`] for the record's own.
---- - `{T}`: a repeated field of `T`'s encoding, written one field for each element and read packed or not.
----   `{ packed = true }` writes numbers, booleans and enums packed.
---- - [`Unknown`]: what the record keeps of a message without understanding it. It takes no number.
+--- - `string`: arbitrary bytes (`bytes`). Use [`string`] to require UTF-8 (a `.proto` `string`).
+--- - an enum: use [`enum`] with the codec returned by [`enum_of`].
+--- - a record: use [`message`] with the codec returned by [`message_of`], or [`self`] for the record itself.
+--- - `{T}`: a repeated field using `T`'s encoding, written as one field per element and read either packed or
+---   unpacked. `{ packed = true }` writes numbers, booleans and enums packed.
+--- - [`Unknown`]: holds what the record keeps of a message without understanding it. It takes no field number.
 ---
---- Presence is the field's own declaration. `f?: T` is nil where the field is absent and is not written when nil.
---- `f: T` must be there: `decode` fails without it, and it is always written. `f: {T}` is an empty array where
---- absent, and `f?: {T}` nil. `{ implicit = true }` on a field declared `f: T` is proto3's field with no presence:
---- absent reads as zero, `""` or false, and that value is not written. `{ default = 0 }` on a field declared `f: T`
---- reads as proto2's `[default = 0]` does: absent reads as the default. Unlike proto2's, which has presence, the
---- field is always written, the default too. The default is a literal of the field's type: an integer, a
---- number, a boolean or a string.
+--- Presence follows the field's declaration:
 ---
---- A record that declares a field of [`Unknown`] keeps what it does not understand, so that a program which
---- decodes a message, changes a field and encodes it loses nothing of the rest: a field whose number the call
---- does not name, a field of a named number that arrives with another wire type, and an enum number the enum
---- does not name. The last two leave their field nil, and are written back while it is still nil; one of a
---- repeated field is always written back. A field declared `f: T` has no nil to be left as, so either fails
---- `decode` for it; a field of another wire type does not where the field has a default, which it reads as, and
---- what was held for it is not written, since the field is. A record with no such field drops the first and the
---- third and fails `decode` for the second.
+--- - `f?: T` is nil when absent and is not written when nil.
+--- - `f: T` is required: `decode` fails if it is absent, and `encode` always writes it.
+--- - `f: {T}` is an empty array when absent, and `f?: {T}` is nil.
+--- - `{ implicit = true }` on `f: T` matches proto3 implicit presence: an absent field reads as zero, `""` or false,
+---   and that value is not written.
+--- - `{ default = 0 }` on `f: T` reads an absent field as the default, like proto2 `[default = 0]`. Unlike proto2,
+---   which has presence, the field is always written, including the default value. The default must be a literal of
+---   the field's type: an integer, a number, a boolean or a string.
 ---
---- `decode` with `{ lenient = true }` ([`DecodeOptions`]) passes over a field of a named number that arrives with
---- another wire type, in that message and every one it holds, and reads the rest, as the reference implementations
---- do. The field reads as though it were absent: nil, its default, or zero where it is `implicit`. It is for a
---- schema that may be wrong about a field, such as one worked out from what a device sends. The reference
---- implementations keep such a field as an unknown one; a record with no [`Unknown`] keeps nothing of it and
---- writes nothing of it back, and a record with one holds it as without the option. A required field with no
---- default still fails for it.
+--- A record with an [`Unknown`] field keeps data it does not understand, so decoding, editing a field and re-encoding
+--- loses nothing of the rest. It keeps three things:
 ---
---- `decode` never raises, whatever the bytes, under the wire codec's bounds. It returns nil and the first thing that did not fit, by the path of
---- fields from the root: `protobuf: Album.tracks[2].title (field 1): not UTF-8`. The bounds are the wire
---- codec's ([`Protobuf.Options`]), and a bound that is no integer of 1 or more raises, as [`Protobuf.decode`]
---- raises for it. `encode` returns nil and why for a record the schema cannot write, such as an integer outside a
---- `fixed32`. A record that holds itself through its own fields, which no `decode` returns, has no bytes: `encode`
---- of one does not return.
+--- - a field whose number is not in the schema
+--- - a known field that arrives with another wire type
+--- - an enum value whose number is not in the enum
+---
+--- A wrong wire type or unknown enum value leaves an optional field nil and is written back while that field stays
+--- nil. In a repeated field, it is always written back. On a required field (`f: T`), which cannot be nil, either
+--- causes `decode` to fail. However, a wrong wire type does not fail when the field has a default: the field reads as
+--- its default, and the kept data is not written back because the field itself is written. A record with no
+--- [`Unknown`] field drops unknown field numbers and unknown enum values, and fails `decode` on a wrong wire type.
+---
+--- Calling `decode` with `{ lenient = true }` ([`DecodeOptions`]) skips any known field that arrives with another
+--- wire type, in the message and every nested message, and reads the rest, as the reference implementations do. The
+--- skipped field reads as absent: nil, its default, or zero when `implicit`. Use this when a schema may be wrong
+--- about a field, such as one worked out from what a device sends. The reference implementations keep such a field as
+--- unknown. Here, a record with no [`Unknown`] field drops it and does not write it back, and a record with
+--- [`Unknown`] keeps it as it does without `{ lenient = true }`. A required field with no default still fails
+--- `decode`.
+---
+--- `decode` never raises for any bytes. It returns nil and a failure for the first mismatch, with its field path from
+--- the root: `protobuf: Album.tracks[2].title (field 1): not UTF-8`. It uses the wire codec's bounds
+--- ([`Protobuf.Options`]) and raises if a bound is not an integer of 1 or more, as [`Protobuf.decode`] does. `encode`
+--- returns nil and a failure for a record the schema cannot write, such as an integer outside a `fixed32`. A record
+--- that references itself through its own fields (which `decode` never returns) has no valid encoding, and `encode`
+--- on one does not return.
 --- @public
 --- @computes
 
@@ -73,26 +80,26 @@ local record Schema
     packed?: boolean
     --- Read an absent field as zero, `""` or false, and do not write that value (default false).
     implicit?: boolean
-    --- What an absent field of a field declared `f: T` reads as; the field is always written. A literal of the
-    --- field's type, written in the call: an integer, a number, a boolean or a string (default none: the field
-    --- must be there). The build reads it from the call.
+    --- Value an absent field declared `f: T` reads as. The field is always written. Must be a literal of the field's
+    --- type written in the call: an integer, a number, a boolean or a string (default none: the field must be
+    --- present). The build reads it from the call.
     default?: number | boolean | string
   end
 
-  --- What a codec's `decode` may be told. Every field is optional.
+  --- Options for a codec's `decode`. Every field is optional.
   record DecodeOptions
     --- How deep messages may nest, as [`Protobuf.Options`]' `max_depth`.
     max_depth?: integer
     --- How many fields one message may hold, as [`Protobuf.Options`]' `max_fields`.
     max_fields?: integer
-    --- Pass over a field of a named number that arrives with another wire type, here and in every message this
-    --- one holds, where without it `decode` fails (default false). A record that keeps what it does not
-    --- understand holds such a field with the option or without it.
+    --- Skip a field with a named number and a different wire type, in this message and every message it holds
+    --- (default false). Without this option, `decode` fails. A record that keeps what it does not understand holds
+    --- such a field either way.
     lenient?: boolean
   end
 
-  --- A field's entry in the table of [`message_of`]: its number and how it is encoded. The build reads the call
-  --- that makes one, written `Schema.float(6)` where the table is; a program has no other use for it.
+  --- A field's entry in the table of [`message_of`]: its number and encoding. The build reads the call (such as
+  --- `Schema.float(6)`) written directly in that table. A program has no other use for it.
   record Entry
     --- The field's number.
     number: integer
@@ -103,8 +110,8 @@ local record Schema
   record Unknown
     --- The fields whose numbers the record's call does not name, in the order of the bytes.
     fields: {Protobuf.Field}
-    --- The fields of a named number that were set aside: one of another wire type than its encoding, and an
-    --- enum number the enum does not name. Each is written back while its field is nil.
+    --- Fields with a named number that were set aside: a different wire type than its encoding, or an enum number the
+    --- enum does not name. Each is written back while its field is nil.
     held: {Protobuf.Field}
   end
 
@@ -116,9 +123,9 @@ local record Schema
 
   --- An enum and its numbers, which [`enum_of`] returns.
   record Enum<E>
-    --- The value of that number, or nil where the enum names none, or for nil.
+    --- Returns the value for `number`, or nil if `number` is nil or the enum has no value for it.
     name: function(number: integer?): E?
-    --- The number of a value.
+    --- Returns the number for `value`.
     number: function(value: E): integer
   end
 
@@ -126,16 +133,16 @@ local record Schema
   record Codec<T is Some>
     --- The record's name, as [`message_of`] was given it.
     name: string
-    --- The bytes of `value`, or nil and why the schema cannot write it.
+    --- Returns the bytes of `value`, or nil and a failure if the schema cannot write it.
     encode: function(self: Codec<T>, value: T): (string) | (nil, Failure)
-    --- The message in `bytes`, which may come from anywhere, or nil and the first thing that did not fit. It
-    --- never raises for any bytes.
+    --- Decodes a message from `bytes`, which may come from anywhere. Returns the message, or nil and a failure for
+    --- the first thing that did not fit. Never raises for any bytes.
     decode: function(self: Codec<T>, bytes: string, opts?: DecodeOptions): (T) | (nil, Failure)
-    --- What the build wrote to read the record: the record of a message that was read, or nil and a failure with
-    --- no root, a path from this message and why. `lenient` is [`DecodeOptions`]' (default false).
+    --- Generated reader for the record. Returns the decoded record for `message`, or nil and a failure with no root,
+    --- a path from this message, and a reason. `lenient` matches [`DecodeOptions`]' `lenient` (default false).
     read: function(message: Protobuf.Message, lenient: boolean): (T) | (nil, Failure)
-    --- What the build wrote to write the record: its bytes, or nil and a failure with no root. With `into`, the
-    --- writing of the message that holds this one, the fields go to it in place and it returns "".
+    --- Generated writer for the record. Returns the bytes of `value`, or nil and a failure with no root. When `into`
+    --- (the enclosing message's writing) is given, writes the fields into `into` in place and returns "".
     write: function(value: T, into?: Writing): (string) | (nil, Failure)
   end
 
@@ -147,8 +154,8 @@ local record Schema
     names: {integer: string}
     --- The named numbers, least first.
     numbers: {integer}
-    --- Each named number's wire types as [`Protobuf.Message`]'s `unfit` takes them: a field of another, or of
-    --- a number that is not named, is one the record does not understand.
+    --- Each named number's allowed wire types, in the form [`Protobuf.Message`]'s `unfit` takes. A field with another
+    --- wire type or an unnamed number is one the record does not understand.
     fits: {integer: integer}
   end
 
@@ -158,7 +165,8 @@ local record Schema
     message: Protobuf.Message
     --- Whether the record keeps what it does not understand.
     keeps: boolean
-    --- Whether a field of a named number and another wire type is passed over, in the messages this one holds too.
+    --- Whether to skip a field with a named number and a different wire type, in this message and every message it
+    --- holds.
     lenient: boolean
     --- What becomes the record's [`Unknown`]: its `fields`.
     unknown: mut {Protobuf.Field}
@@ -178,29 +186,31 @@ local record Schema
     mut depth: integer
   end
 
-  --- What the code the build writes for [`message_of`] calls. Nothing else has a use for them.
+  --- Helpers called by the code the build generates for [`message_of`]. Nothing else uses them.
   record Build
-    --- What a codec's reader keeps of the record's fields: `wires` holds each named number's wire type, plus 8
-    --- where a packed field of that number fits too, and `names` its field.
+    --- Builds a plan for a codec's reader. `wires` maps each named number to its wire type (plus 8 if a packed field
+    --- also fits), and `names` maps each number to its field name.
     plan: function(wires: {integer: integer}, names: {integer: string}): Plan
-    --- A reading of `message`. `enums` says of each enum field's number whether the enum names a number. Where
-    --- the record keeps, what it does not understand is set aside; where it drops, a field of a named number
-    --- and another wire type is the reading's failure, unless the reading is `lenient`.
+    --- Starts a reading of `message`. `enums` maps each enum field number to a function that reports whether the enum
+    --- names a number. If `keeps` is true, fields the record does not understand are set aside. Otherwise, a named
+    --- number with a different wire type records a failure unless `lenient` is true.
     open: function(message: Protobuf.Message, plan: Plan, enums: {integer: function(integer): boolean},
       keeps: boolean, lenient: boolean): Reading
-    --- `value`, a required field's, or `zero` and a failure where it is nil.
+    --- Returns `value` for a required field. If `value` is nil, records a failure in `r` and returns `zero`.
     need: function<V>(r: Reading, number: integer, field: string, value: V?, zero: V): V
-    --- A field held to UTF-8: its text, or nil, and a failure where its bytes are no UTF-8.
+    --- Returns a UTF-8 field's text, or nil if absent. Records a failure in `r` if the bytes are not valid UTF-8.
     text: function(r: Reading, number: integer, field: string): string?
     --- An embedded message, read by `read`, or nil where the number has none.
     message: function<T is Some>(r: Reading, number: integer, field: string,
       read: function(Protobuf.Message, lenient: boolean): (T) | (nil, Failure)): T?
-    --- A required enum field: the value `named`, or `first` and a failure where the field is missing or the enum
-    --- names no such number. `first` is a value of the enum, which stands where there is none to return.
+    --- Returns `named` for a required enum field. If the field is missing or the enum does not name its number,
+    --- records a failure in `r` and returns `first` (a fallback enum value).
     need_enum: function<E>(r: Reading, number: integer, field: string, named: E?, first: E): E
-    --- `value`, or `zero` where it is nil: a field with no presence, or with a default, which `zero` is then.
+    --- Returns `value`, or `zero` if `value` is nil. Used for a field without presence or a field with a default
+    --- (passed as `zero`).
     or_zero: function<V>(value: V?, zero: V): V
-    --- Why a required message is not there: the reading's failure, or that the field is missing.
+    --- Returns why a required message is absent: the reading's failure if one is recorded, or a missing-field
+    --- failure.
     missing: function(r: Reading, number: integer, field: string): Failure
     --- A repeated field of integers of that kind, packed or not.
     integers: function(r: Reading, number: integer, field: string, kind: string): {integer}
@@ -224,10 +234,11 @@ local record Schema
     --- `value`, or nil and the reading's failure.
     done: function<T is Some>(r: Reading, value: T): (T) | (nil, Failure)
 
-    --- A message to write: `into` itself where it is given, whose writer has the message open.
+    --- Returns a writing state for a message. If `into` is given, returns `into` itself, whose writer already has the
+    --- message open.
     writer: function(into?: Writing): Writing
-    --- A varint field, where `value` is not nil. Each `put_` below writes its own kind the same way: nothing for
-    --- nil, and a failure kept in `w` for a value the kind cannot hold.
+    --- Writes a varint field when `value` is not nil. Each `put_` helper below works the same way: it does nothing
+    --- for nil and records a failure in `w` if the kind cannot hold `value`.
     put_int: function(w: Writing, number: integer, value: integer?)
     --- A `sint`.
     put_sint: function(w: Writing, number: integer, value: integer?)
@@ -266,40 +277,46 @@ local record Schema
     --- A repeated embedded message, each written by `write`.
     put_messages: function<T is Some>(w: Writing, number: integer, field: string, values: {T}?,
       write: function(T, into?: Writing): (string) | (nil, Failure))
-    --- The bytes written, with what the record keeps after them: every unknown field, and each held field
-    --- whose number `present`, which has every number the record names, does not say is set. Nil and why where a field could not be written: a path
-    --- from this message, `.field` for each level, then `: ` and the reason.
+    --- Returns the written bytes, followed by what the record keeps: every unknown field and each held field not
+    --- marked set in `present`. `present` holds every number the record names. If a field could not be written,
+    --- returns nil and a failure with a path from this message (`.field` per level), `: `, and the reason.
     close: function(w: Writing, unknown?: Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   end
 
-  --- The codec of the enum `name`, written by the build from the enum's declaration and `numbers`, which names
-  --- the number of each value: `Schema.enum_of("Module.Kind", { Play = 1, Pause = 2 })`. The numbers may be
-  --- zero or negative. The build refuses a value with no number, a number for no value, and two values of one
-  --- number. `name` is a string literal, as [`message_of`]'s is, and the last two arguments are the build's to
-  --- write.
+  --- Returns the codec for enum `name`. The build generates it from the enum's declaration and `numbers`, which maps
+  --- each value to its number: `Schema.enum_of("Module.Kind", { Play = 1, Pause = 2 })`. Numbers may be zero or
+  --- negative. The build refuses a value with no number, a number with no value, or two values with the same number.
+  --- `name` must be a string literal, as in [`message_of`]. The build supplies the last two arguments; do not pass
+  --- them.
   enum_of: function<E>(name: string, numbers: {string: integer}, name_of?: function(integer?): E?,
     number_of?: function(E): integer): Enum<E>
 
-  --- The codec of the Teal record `name`, written by the build from the record's own declaration and `fields`,
-  --- which names each field's number, or an entry a helper of this module makes for it.
+  --- Returns the codec for the Teal record `name`. The build generates it from the record's declaration and `fields`,
+  --- which maps each field to its number or to an entry from a helper in this module.
   ---
-  --- `name` is a string literal, read as [`Shape.record_of`]'s is: `Record` for a record declared above the
-  --- call, `module.Record` for one a required module declares. `fields` is a table written in the call, each
-  --- key a field of the record. The build refuses, where the call is: a field with no number, a number with no
-  --- field, a number given twice, outside 1 to 536870911 or among the 19000 to 19999 the format reserves, an
-  --- encoding that does not fit the field's type, a field of a type that has none (a function, a union, a
-  --- generic), a field named by a keyword, a default on a field not declared `f: T` of a number, a boolean or a
-  --- string, a default that is no literal of its field's type (or no `float`'s value), a default beside
-  --- `implicit`, a record that is also an array or implements an interface, two
-  --- records that hold each other, more than 150 required embedded messages, and, in a record that keeps what
-  --- it does not understand, a repeated enum (declare `{integer}`).
+  --- `name` is a string literal, read as in [`Shape.record_of`]: `Record` for a record declared above the call, or
+  --- `module.Record` for one declared by a required module. `fields` is a table written in the call, with each key
+  --- naming a field of the record. The build refuses, at the call site:
   ---
-  --- A Lua function captures 255 locals at most, and the record's reader captures each codec its fields name:
-  --- a message of more embedded types than that holds their codecs as fields of one record, which is one capture.
+  --- - a field with no number, or a number with no field
+  --- - a number used twice, outside 1 to 536870911, or in the reserved range 19000 to 19999
+  --- - an encoding that does not fit the field's type
+  --- - a field whose type has no encoding (a function, a union or a generic)
+  --- - a field named by a keyword
+  --- - a default on a field not declared `f: T` where `T` is a number, a boolean or a string
+  --- - a default that is not a literal of the field's type (or not a valid `float` value)
+  --- - a default combined with `implicit`
+  --- - a record that is also an array or implements an interface
+  --- - two records that hold each other
+  --- - more than 150 required embedded messages
+  --- - a repeated enum in a record that keeps what it does not understand (declare `{integer}`)
   ---
-  --- The build puts after `fields` the two functions that write and read the record (write neither). A call
-  --- it did not complete (through another name, in a chunk loaded by hand, in the Lua `cosmic compile` writes)
-  --- raises here.
+  --- A Lua function can capture at most 255 locals, and the record's reader captures each codec its fields reference.
+  --- If a message has more embedded types than that, hold their codecs as fields of one record so they count as one
+  --- capture.
+  ---
+  --- The build appends the write and read functions after `fields`; do not pass either. A call the build did not
+  --- complete (through another name, in a chunk loaded by hand, or in the Lua `cosmic compile` writes) raises.
   message_of: function<T is Some>(name: string, fields: {string: integer | Entry}, write?: function(T, into?: Writing): (string) | (nil, Failure),
     read?: function(Protobuf.Message, lenient: boolean): (T) | (nil, Failure)): Codec<T>
 
@@ -351,13 +368,13 @@ local function fail_wire(r: Schema.Reading, field: string, number: integer, why:
   fail(r, field, number, bare(why))
 end
 
---- A failure below the field `field`, which may be an element (`tracks[2]`): `inner` is what the read of the
---- message it holds returned, a path from that message and why.
+--- Records a failure below `field`, which may be an element (`tracks[2]`). `inner` is the failure from reading the
+--- embedded message, giving its path and reason.
 local function fail_below(r: Schema.Reading, field: string, inner: Failure)
   if r.bad == "" then r.bad = "." .. field .. inner.message end
 end
 
---- The bits of [`Protobuf.Message`]'s `wires` that fit a number whose entry of a plan's `wires` is `wire`.
+--- Returns the bits of [`Protobuf.Message`]'s `wires` that fit a field whose entry in a plan's `wires` is `wire`.
 local function fitting(wire: integer): integer
   local bits = 1 << (wire & 7)
   if wire >= 8 then bits = bits | (1 << LEN) end
@@ -366,7 +383,7 @@ end
 
 local MISFIT <const> = "its wire type does not match its encoding"
 
---- What a reading of a record that drops holds for what it would keep: nothing is ever put in it.
+--- Shared empty list for readings of records that drop unknown fields. Nothing is ever put in it.
 local NONE <const>: mut {Protobuf.Field} = {}
 
 local function plan(wires: {integer: integer}, names: {integer: string}): Schema.Plan
@@ -387,8 +404,7 @@ local function open(message: Protobuf.Message, planned: Schema.Plan,
   local wires = planned.wires
   local bad = ""
   if not keeps then
-    -- A lenient reading passes over a misfit with nothing more: every read by number passes over a field of
-    -- another wire type than it asks for.
+    -- A lenient reading skips misfits. Every read by number skips fields with another wire type than it asks for.
     if lenient then
       return { message = message, keeps = false, lenient = true, unknown = NONE, held = NONE, bad = bad }
     end
@@ -412,8 +428,8 @@ local function open(message: Protobuf.Message, planned: Schema.Plan,
       held[#held + 1] = f
     end
   end
-  -- An enum's number is its last varint, which is what a read of the field takes: an earlier one a later
-  -- field replaced is not what the message says, and holding it would bring it back.
+  -- An enum's number is its last varint, which is what reading the field takes. An earlier varint replaced by a later
+  -- field is not what the message says, and holding it would bring it back.
   for _, number in ipairs(planned.numbers) do
     local named = enums[number]
     if named ~= nil then
@@ -426,8 +442,8 @@ local function open(message: Protobuf.Message, planned: Schema.Plan,
   return { message = message, keeps = true, lenient = lenient, unknown = unknown, held = held, bad = bad }
 end
 
---- Why a required field has no value: none of its number is there, or those that are have another wire type,
---- which a record that keeps has set aside.
+--- Returns why a required field has no value. Either no field with `number` is present, or those present have another
+--- wire type that a record that keeps set aside.
 local function absent(r: Schema.Reading, number: integer): string
   if r.message:wires(number) == 0 then return "missing" end
   return MISFIT
@@ -647,9 +663,9 @@ local function put_enum<E>(w: Schema.Writing, number: integer, value: E?, number
   if value ~= nil then w.writer:int(number, number_of(value)) end
 end
 
---- Writes an embedded message in place: the writer opens it, `write` puts its fields and what it keeps there,
---- and closes it, so none of its bytes is copied. `write` is a codec's, which writes to the [`Writing`] it is given.
---- `index` is the element's place in a repeated field, or 0: the path is spelled only for a failure.
+--- Writes an embedded message in place without copying its bytes. The writer opens it, and `write` (a codec function)
+--- puts its fields and what it keeps into the [`Writing`] it receives and closes it. `index` is the element's place
+--- in a repeated field, or 0. The path is built only on failure.
 local function put_one<T is Some>(w: Schema.Writing, number: integer, field: string, index: integer, value: T,
                                   write: function(T, into?: Schema.Writing): (string) | (nil, Failure))
   -- A failure before this message is not one of its fields'.
@@ -774,8 +790,9 @@ end
 --- The bytes of what the record keeps, written after its fields, or nil and why.
 local function kept_bytes(kept: Schema.Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   local rest: mut {Protobuf.Field} = {}
-  -- `present` has every number the record names. An unknown field of one, which only a hand-built [`Unknown`]
-  -- holds, is left out: written after the field, a reader would take it over the field's value.
+  -- `present` has every field number the record declares. An unknown field with one of those numbers, which only a
+  -- hand-built [`Unknown`] can hold, is skipped. Written after the field, a reader would take it over the field's
+  -- value.
   for _, f in ipairs(kept.fields) do
     if present == nil or present[f.number] == nil then rest[#rest + 1] = f end
   end
@@ -785,8 +802,8 @@ local function kept_bytes(kept: Schema.Unknown, present?: {integer: boolean}): (
   return Protobuf.encode(rest)
 end
 
---- Ends the message `w` is writing, and returns "" for one written in place inside another, which is closed there,
---- and the bytes for the outermost.
+--- Ends the message `w` is writing. Returns "" for a message written in place inside another (which is closed there),
+--- and the bytes for the outermost message.
 local function close(w: Schema.Writing, kept?: Schema.Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   local nested = w.depth > 0
   if nested then w.depth = w.depth - 1 end

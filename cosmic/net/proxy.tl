@@ -1,9 +1,7 @@
---- A proxy: a port that takes HTTP CONNECT, plain HTTP to an absolute
---- `http://` URL and SOCKS5, and reaches each target by a function it is
---- given ([`Proxy.Dial`]): over a tailnet, a WireGuard tunnel, or both
---- ([`cosmic.net.router`]), say. A browser uses it by a
---- proxy setting or the PAC file it serves, a command line by `curl -x`,
---- `ssh -o ProxyCommand` or `ALL_PROXY`, and a program by [`Proxy.through`].
+--- A proxy port that accepts HTTP CONNECT, plain HTTP to an absolute `http://` URL, and SOCKS5. It reaches each
+--- target through a [`Proxy.Dial`] function, such as over a tailnet, a WireGuard tunnel, or both
+--- ([`cosmic.net.router`]). A browser uses the proxy through its proxy settings or the PAC file the proxy serves. A
+--- command line uses `curl -x`, `ssh -o ProxyCommand`, or `ALL_PROXY`, and a program uses [`Proxy.through`].
 ---
 ---     local function dial(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
 ---       return Net.dial(host, port, { timeout_ns = timeout_ns })
@@ -13,30 +11,23 @@
 ---       serve = function(conn: Net.Conn) Proxy.serve(conn, { dial = dial }) end,
 ---     })
 ---
---- Each connection is read as its first byte says: 5, SOCKS5's version,
---- is SOCKS5, and any other byte HTTP. The requests are read as the
---- sandbox relay ([`cosmic.sandbox`]) reads its own, and a refusal names
---- why. `GET /proxy.pac` asked of the proxy itself, not through it, gets
---- [`Options.pac`], `GET /status` gets [`Options.status`], and
---- `GET http://<the proxy's own name>/` made through it [`Options.home`].
+--- The first byte of a connection selects the protocol: 5 (SOCKS5's version) selects SOCKS5, and any other byte
+--- selects HTTP. The proxy reads requests the same way the sandbox relay ([`cosmic.sandbox`]) does, and every refusal
+--- states why. A direct `GET /proxy.pac` to the proxy returns [`Options.pac`], and `GET /status` returns
+--- [`Options.status`]. A `GET http://<the proxy's own name>/` through the proxy returns [`Options.home`].
 ---
---- With [`Options.password`] every connection presents it before
---- anything else: a CONNECT or plain request as the password of a Basic
---- `Proxy-Authorization` (any user name), and SOCKS5 by RFC 1929's
---- username and password (any user name), the only method then offered.
---- The PAC file is served all the same: a browser fetches it with no
---- credential, so it is to hold none. Without a password, whoever
---- reaches the port reaches what the proxy does: listen on the loopback
---- alone.
+--- When [`Options.password`] is set, every connection must present it first. CONNECT and plain HTTP requests send it
+--- as the password in Basic `Proxy-Authorization` with any user name. SOCKS5 uses RFC 1929 username and password
+--- authentication with any user name, which is the only method offered. The proxy still serves the PAC file without a
+--- password because browsers fetch it with no credential, so keep credentials out of the PAC file. Without a
+--- password, anyone who reaches the port can reach everything the proxy can, so listen on loopback only.
 ---
---- The first two pages are served to a request whose `Host` is a numeric
---- address or `localhost`, and not to another site's page: a request by
---- any other name gets a 421, and another site's script or fetch a 403.
+--- The proxy serves `/proxy.pac` and `/status` only when `Host` is a numeric address or `localhost`, and never to
+--- another site's page. Any other `Host` gets a 421, and a script or fetch from another site gets a 403.
 ---
---- The target's own protocol runs end to end through the tunnel: TLS is
---- between the client and the target, and the proxy reads none of it. A
---- plain HTTP request carries one exchange, its response told to close
---- the connection.
+--- The target's protocol runs end to end through the tunnel. TLS stays between the client and the target, and the
+--- proxy never reads it. A plain HTTP request carries one exchange, and the proxy marks the response to close the
+--- connection.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -53,27 +44,23 @@ local Tunnel = require("internal.cosmic.tunnel")
 local Wire = require("internal.cosmic.relay_wire")
 
 local record Proxy
-  --- An address no host has (RFC 5737), which [`Proxy.carries_out`] asks for: a
-  --- [`Proxy.Dial`] fails for it at once, [`Proxy.not_carried`] where it
-  --- carries public hosts and else [`Proxy.outside`].
+  --- An address that no host uses (RFC 5737), requested by [`Proxy.carries_out`]. A [`Proxy.Dial`] fails for it at
+  --- once: with [`Proxy.not_carried`] if it carries public hosts, or [`Proxy.outside`] otherwise.
   NO_HOST: string
-  --- Connects to `host` (a name or a numeric address, as the request
-  --- wrote it) at `port`, waiting at most `timeout_ns`: the connection,
-  --- or nil and a [`Failure`] whose message the client is shown.
+  --- Connects to `host` (a name or numeric address, as written in the request) at `port`, waiting at most
+  --- `timeout_ns`. Returns the connection, or nil and a [`Failure`] whose message is shown to the client.
   type Dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
 
   --- How long each wait may last, in nanoseconds; a nil field takes its
   --- default.
   record Timeouts
-    --- A request (and its credential) to be read whole, from the
-    --- connection's start, and a SOCKS5 request once its credential has
-    --- passed (10 seconds).
+    --- Time limit to read a full request and its credential from the start of the connection, and to read a SOCKS5
+    --- request after its credential passes (10 seconds).
     head_ns?: integer
-    --- A connection to the target to be made (15 seconds): one
-    --- through a relay takes a handshake or two.
+    --- Time limit to connect to the target (15 seconds). A connection through a relay takes a handshake or two.
     connect_ns?: integer
-    --- No byte in either direction of a tunnel (1 hour): a browser
-    --- holds a connection to a page open while it is shown.
+    --- Idle limit with no bytes in either direction of a tunnel (1 hour). A browser holds a connection open while a
+    --- page is shown.
     idle_ns?: integer
   end
 
@@ -89,35 +76,32 @@ local record Proxy
     --- password asked, to a client that names this proxy by a numeric
     --- address or `localhost`; nil for none.
     pac?: function(): string
-    --- Where a line goes for each connection refused or failed, never
-    --- holding a credential; nil for none.
+    --- Called with a log line for each refused or failed connection, never containing a credential; nil for none.
     log?: function(line: string)
     --- The status page served at `GET /status`, behind
     --- the password where there is one; nil for none.
     status?: function(): string
-    --- The home page served to a plain HTTP request
-    --- made through the proxy for a name `own` takes (the proxy node's
-    --- own, `http://laptop/`), behind the password as any request
-    --- through it; nil for none.
+    --- The home page served to a plain HTTP request through the proxy for a host `own` accepts (such as
+    --- `http://laptop/`). Protected by the password like any other proxied request; nil for none.
     home?: function(): string
-    --- Whether a host asked of the proxy is its own, whose `home` it
-    --- serves rather than dial it; nil for none.
+    --- Reports whether `host` is the proxy's own name, so the proxy serves `home` instead of dialing it; nil for
+    --- none.
     own?: function(host: string): boolean
-    --- What the proxy has done, counted across its connections: one
-    --- [`Stats`] given to each [`Proxy.serve`]; nil to count nothing.
+    --- Counters updated across connections. Pass the same [`Stats`] to each [`Proxy.serve`] call, or nil to count
+    --- nothing.
     stats?: Stats
     --- The waits' lengths.
     timeouts?: Timeouts
   end
 
-  --- What a proxy has done, which [`Proxy.serve`] counts as it goes.
+  --- Counters that [`Proxy.serve`] updates as it runs.
   record Stats
     --- Tunnels open now.
     mut open: integer
     --- Tunnels made in all.
     mut served: integer
-    --- Requests refused, or whose target could not be reached, as the
-    --- log tells them: not a request yet to send its password.
+    --- Requests refused or whose target could not be reached, matching what is logged. Excludes requests that have
+    --- not yet sent a password.
     mut refused: integer
     --- Bytes carried from clients to targets.
     mut up: integer
@@ -135,31 +119,31 @@ local CHUNK <const> = 16384
 local REALM <const> = "cosmic proxy"
 local target <const> = Ip.authority
 local send <const> = Front.send
---- The `code` of [`Proxy.outside`]: below 0, as no HTTP status is, so a dial that failed on an HTTP answer of 403 is
---- not taken for it, and its host dialed on the machine's own network ([`Proxy.or_direct`]).
+--- The `code` of [`Proxy.outside`]. It is below 0, unlike any HTTP status. That keeps [`Proxy.or_direct`] from
+--- mistaking an HTTP 403 dial failure for [`Proxy.outside`] and dialing the host on the machine's own network.
 local OUTSIDE_CODE <const> = -403
---- The `code` of [`Proxy.not_carried`], and the HTTP status that tells it to
---- [`Proxy.through`], which no other answer of the proxy has.
+--- The `code` of [`Proxy.not_carried`] and the HTTP status that signals it to [`Proxy.through`]. No other proxy
+--- response uses this status.
 local NOT_CARRIED_CODE <const> = -421
 local NOT_CARRIED_STATUS <const> = 421
 Proxy.NO_HOST = "192.0.2.1"
 
---- What a [`Proxy.Dial`] fails with for a host that is not its network's to
---- reach: [`Proxy.or_direct`] then dials it on the machine's own network.
+--- Returns the failure a [`Proxy.Dial`] uses for a host outside its network. [`Proxy.or_direct`] then dials that host
+--- on the machine's own network.
 function Proxy.outside(words: string): Failure
   return Failure.coded(words, OUTSIDE_CODE)
 end
 
---- What a [`Proxy.Dial`] that carries public hosts fails with for an
---- address that is neither its network's, nor public, nor local.
+--- Returns the failure a [`Proxy.Dial`] that carries public hosts uses for an address that is neither its network's,
+--- public, nor local.
 function Proxy.not_carried(words: string): Failure
   return Failure.coded(words, NOT_CARRIED_CODE)
 end
 
---- One connection's settings, each chosen.
+--- Resolved settings for one connection.
 local record Run
   dial: Proxy.Dial
-  --- What a request is held to, the password among it.
+  --- Request limits and credentials, including the password.
   terms: Front.Terms
   pac?: function(): string
   status?: function(): string
@@ -187,12 +171,12 @@ local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, a
   }, run.idle)
 end
 
---- Whether `why` is [`Proxy.outside`]'s.
+--- Returns true if `why` was created by [`Proxy.outside`].
 function Proxy.is_outside(why: Failure): boolean
   return why.kind == "library" and why.code == OUTSIDE_CODE
 end
 
---- The refusal that tells of a dial to `host` that failed with `why`.
+--- Returns the refusal for a dial to `host` that fails with `why`.
 local function failed(why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
@@ -203,10 +187,8 @@ local function failed(why: Failure): Front.Refusal
   return Front.unreached(words, if why.errno ~= 0 then sys.errno_message(why.errno) else "" end)
 end
 
---- The failure of a dial that another proxy answered with `status` and
---- `reason`, whose words alone say the cause. The client chose the
---- host's name, which must not pass for one: a cause is all that is past
---- the last ": ", and holds a space, as no host does.
+--- Converts another proxy's `status` and `reason` into a dial failure. Only the text after the last ": " is matched
+--- as a cause, so a client-chosen host name cannot pass for one (a cause holds a space, and no host name does).
 local function answered(status: string, reason: string): Failure
   if status == "504" then return Failure.timeout(reason) end
   local cause = (reason:match("^.*: (.*)$") or reason):lower()
@@ -216,21 +198,20 @@ local function answered(status: string, reason: string): Failure
   return Failure.new(reason)
 end
 
---- A reply of the proxy's own page, `body` of type `kind`.
+--- Returns an HTTP response for the proxy's own page, with `body` of type `kind`.
 local function page_reply(kind: string, body: string): string
   return ("HTTP/1.1 200 OK\r\nContent-Type: %s\r\n" ..
     "Content-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" ..
     "Cross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n%s"):format(kind, #body, body)
 end
 
---- The reply asking a browser for the password before the status page,
---- which it asks of the proxy as of a server, not through it.
+--- The reply that asks a browser for the password before serving the status page, which is requested from the proxy
+--- directly.
 local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
   "WWW-Authenticate: Basic realm=\"" .. REALM .. "\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
---- The whole head of a request whose first bytes, `seen`, are read: read
---- on until its empty line, at most CHUNK bytes, before `deadline`; nil
---- where it does not end so.
+--- Reads the rest of a request head after `seen` until the empty line, up to CHUNK bytes, before `deadline`. Returns
+--- nil if it does not end in time or within that limit.
 local function read_head(conn: Net.Conn, seen: string, deadline: integer): string?
   local head = seen
   while head:find("\r\n\r\n", 1, true) == nil do
@@ -242,16 +223,15 @@ local function read_head(conn: Net.Conn, seen: string, deadline: integer): strin
   return head
 end
 
---- Whether `host`, a Host header, names this machine by number or as
---- `localhost`: no name a page elsewhere could rebind.
+--- Returns true if the Host header `host` is a numeric address or `localhost`, rejecting names that another site
+--- could rebind.
 local function local_host(host?: string): boolean
   if host == nil then return false end
   local name = host:lower():match("^%[([%x:.]+)%]") or host:lower():gsub(":%d+$", "")
   return name == "localhost" or Ip.address(name) ~= nil
 end
 
---- The value of the header `name` (lower case) in `head`; nil where it
---- has none.
+--- Returns the value of header `name` (lower case) in `head`, or nil if absent.
 local function header_of(head: string, name: string): string?
   for line in head:gmatch("([^\r\n]*)\r\n") do
     if line == "" then break end
@@ -261,14 +241,14 @@ local function header_of(head: string, name: string): string?
   return nil
 end
 
---- Answers `conn` with `reply`, waiting at most `ns`, and ends it.
+--- Writes `reply` to `conn`, waiting at most `ns`, and closes it.
 local function answer(conn: Net.Conn, reply: string, ns: integer)
   local _ = send(conn, reply, ns)
   Front.close_refused(conn)
 end
 
---- Answers a request for one of the proxy's own pages, asked of it and not
---- through it, whose first bytes are `seen`: whether it was one.
+--- Handles a direct request for one of the proxy's own pages, given its first bytes `seen`. Returns true if the
+--- request was for one of those pages.
 local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: integer): boolean
   local page = seen:match("^GET (/[%w._-]*)[ ?]")
   local pac, report = run.pac, run.status
@@ -281,8 +261,7 @@ local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: inte
     answer(conn, Wire.connect_refusal(431, "request headers did not finish in time or exceeded 16 KB"), Clock.seconds(1))
     return true
   end
-  -- A page of another site must not read these, by a name rebound to
-  -- this address or by a script tag: the PAC file is a script, and
+  -- Another site must not read these pages through a rebound host name or a script tag. The PAC file is a script and
   -- names the network.
   if not local_host(header_of(head, "host")) then
     run.log("refused a proxy page requested using another host's name")
@@ -314,13 +293,11 @@ local function serve_page(run: Run, conn: Net.Conn, seen: string, deadline: inte
   return true
 end
 
---- How long the head of another proxy's answer may be.
+--- Maximum length of another proxy's response head.
 local ANSWER_MOST <const> = 4096
 
---- Dials through another process's proxy at `address`, by HTTP CONNECT:
---- the unix socket one listens at with no password, say. `password` is
---- the one it asks for, where it does. A host it refuses to reach fails
---- with [`Proxy.outside`].
+--- Returns a dialer that connects through another proxy at `address` using HTTP CONNECT, such as a unix socket with
+--- no password. Pass `password` if that proxy requires one. A host the proxy refuses fails with [`Proxy.outside`].
 function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
   local credential = if password ~= nil then
     "Proxy-Authorization: Basic " .. Codec.base64("cosmic:" .. password) .. "\r\n" else "" end
@@ -369,10 +346,9 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
   end
 end
 
---- Whether `dial`, or the proxy that [`Proxy.through`] made it of, carries
---- public hosts, as one of a tailnet with an exit node does; nil and a
---- [`Failure`] where it does not answer. It is asked for an address that
---- no host has, and dials nothing.
+--- Reports whether `dial` (or the proxy behind [`Proxy.through`]) carries public hosts, such as a tailnet with an
+--- exit node. Returns nil and a [`Failure`] if it does not respond. Probes with an address no host has, so nothing is
+--- dialed.
 function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (nil, Failure)
   local conn, why = dial(Proxy.NO_HOST, 9, timeout_ns)
   if conn ~= nil then
@@ -384,9 +360,9 @@ function Proxy.carries_out(dial: Proxy.Dial, timeout_ns: integer): (boolean) | (
   return nil, why
 end
 
---- `dial`, and for a host it says is outside ([`Proxy.outside`]), the machine's
---- own network: for a program that sends its every connection to one
---- proxy. `direct` stands in for [`Net.dial`] in a test.
+--- Returns a dialer that tries `dial` first and falls back to the machine's own network when `dial` fails with
+--- [`Proxy.outside`], for programs that send every connection through one proxy. `direct` replaces [`Net.dial`] in
+--- tests.
 function Proxy.or_direct(dial: Proxy.Dial, direct?: Proxy.Dial): Proxy.Dial
   local beside = direct or function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     return Net.dial(host, port, { timeout_ns = timeout_ns })
@@ -399,7 +375,7 @@ function Proxy.or_direct(dial: Proxy.Dial, direct?: Proxy.Dial): Proxy.Dial
   end
 end
 
---- The settings `opts` asks for, each chosen.
+--- Returns the resolved settings from `opts`, with defaults applied.
 local function chosen(opts: Proxy.Options): Run
   local password = opts.password
   if password ~= nil and (#password == 0 or #password > 255) then
@@ -424,10 +400,9 @@ local function chosen(opts: Proxy.Options): Run
   }
 end
 
---- Joins `conn`, a client that speaks its own protocol and no proxy's, to
---- `port` of `host` by `opts.dial` until both have ended what they send;
---- the caller closes `conn`. Of `opts` it reads `dial`, `log`, `stats`
---- and `timeouts`: it asks for no password.
+--- Forwards `conn` (a client speaking its own protocol, not a proxy protocol) to `host` at `port` using `opts.dial`
+--- until both sides finish sending. The caller closes `conn`. Reads only `dial`, `log`, `stats`, and `timeouts` from
+--- `opts`, and requires no password.
 function Proxy.forward(conn: Net.Conn, host: string, port: integer, opts: Proxy.Options)
   local run = chosen(opts)
   local far, why = run.dial(host, port, run.connect)

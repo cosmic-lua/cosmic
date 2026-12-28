@@ -1,9 +1,10 @@
---- A file system in one SQLite database: a tree of files, directories and links whose names and bytes are rows.
+--- A file system in one SQLite database: a tree of files, directories and links whose names and bytes are stored as
+--- rows.
 ---
---- [`Volume.open`] opens one, or makes it, and `volume:mount(directory)` puts it under a directory of this process. From
---- then on [`cosmic.fs`], and all that stands on it, reads and writes the volume's files by their paths there: the shell
---- ([`cosmic.shell`]), [`cosmic.git`], the checker. It is the same on Linux, on macOS and in a web page, and the whole
---- tree is one file to copy, to keep or to send.
+--- [`Volume.open`] opens or creates a volume, and `volume:mount(directory)` mounts it under a directory in this
+--- process. From then on, [`cosmic.fs`] and everything built on it reads and writes the volume's files under that
+--- directory, including the shell ([`cosmic.shell`]), [`cosmic.git`] and the checker. It works the same on Linux,
+--- macOS and in a web page, and the whole tree is one file to copy, keep or send.
 ---
 ---     local home <close> = assert(Volume.open("home.db"))
 ---     assert(home:mount("/home"))
@@ -11,34 +12,35 @@
 ---     assert(Fs.write("/home/notes/today.txt", "hello"))
 ---     print(Fs.read("/home/notes/today.txt"))  -- hello
 ---
---- Several programs can have one volume open at a time. Each change is a transaction of its own, so what one wrote the
---- others read at once, and a program that stops leaves no file half renamed. As on a disk, a change is sure to outlast a
---- loss of power once the file is synced ([`Fs.File.sync`]).
+--- Several programs can open the same volume at once. Each change is its own transaction, so other programs see
+--- writes right away, and a program that stops leaves no file half renamed. As on a disk, a change survives a power
+--- loss once the file is synced ([`Fs.File.sync`]).
 ---
---- It keeps history in the same file. `volume:snapshot()` marks a moment, `volume:changes(id)` tells what changed since,
---- `volume:restore(id)` goes back to it, which can itself be undone, and `volume:at(id)` is the volume of then, to mount and
---- read.
+--- The volume keeps history in the same file. `volume:snapshot()` marks a moment, and `volume:changes(id)` lists what
+--- changed since. `volume:restore(id)` reverts to that snapshot (and can itself be undone). `volume:at(id)` returns
+--- the volume as it was at that snapshot, to mount and read.
 ---
---- A SQLite database can be one of the files: [`cosmic.sqlite`] opens it by its path, several programs at a time, in
---- write-ahead mode too but for a volume in memory. Close it before the volume is unmounted. One that is open as the volume
---- goes back to a snapshot is read as it was, and open it again to have the one of then.
+--- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
+--- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume.
+--- If a database is open when the volume restores a snapshot, it still reads as it was; reopen it to read the
+--- restored state.
 ---
 --- What differs from a disk:
 ---
---- - Only cosmic programs see it. One that [`cosmic.child`] starts has the same volumes at the same places as its
----   parent, and the same current directory. One that lies in a volume runs from a copy beside it, whose path it is told. A volume in
----   memory is the process's own. A program of the system, such as an editor, does not see the files, though it can have
----   one as a standard stream; started in a directory of a volume, it is in one where it can make no file. One that a
----   policy holds has no volumes, and does not start in a directory of one.
---- - There are no hard links, named pipes or devices: to make one fails with EPERM.
---- - A file belongs to the user that runs the program, and its permission bits are kept but refuse nobody.
+--- - Only cosmic programs see a volume. A cosmic program started by [`cosmic.child`] inherits its parent's volumes at
+---   the same mount points and the same current directory. A program stored in a volume runs from a copy beside it
+---   and receives that copy's path. An in-memory volume belongs only to its process. A system program, such as an
+---   editor, does not see a volume's files, though it can receive one as a standard stream. If started in a volume's
+---   directory, it runs in a directory where it cannot create files. A program under a policy has no volumes and does
+---   not start in a volume's directory.
+--- - There are no hard links, named pipes or devices. Creating one fails with EPERM.
+--- - A file belongs to the user running the program. Its permission bits are stored but not enforced.
 --- - The time of the last access is that of the last change.
---- - A file that one program removes while another has it open can be used there for 10 seconds more.
+--- - If one program removes a file while another has it open, the open handle stays usable for 10 seconds.
 ---
---- Files whose names begin as the database's, such as `home.db-lock-7`, hold the locks of the volume's files for other
---- programs. They are empty, and can go once no program has the volume open.
----
---- The database's tables are `file`, a row for each with its `path`, and `piece`, the bytes, 16 KiB in each row.
+--- Files whose names start with the database's name, such as `home.db-lock-7`, hold locks on the volume's files for
+--- other programs. They are empty and can be removed once no program has the volume open. The database has two
+--- tables: `file` holds one row per file with its `path`, and `piece` holds the file bytes in 16 KiB rows.
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
@@ -49,7 +51,7 @@ local volume_files = require("internal.cosmic.volume_files")
 local volume_history = require("internal.cosmic.volume_history")
 local Wasm = require("internal.cosmic.wasm")
 
---- How many volumes in memory this process made, which tells their files apart.
+--- Count of in-memory volumes this process created, used to tell their files apart.
 local in_memory = 0
 
 --- An open volume. Hold it in a `<close>` variable, or close it with `close`.
@@ -59,9 +61,9 @@ local class Open
   --- Whether the volume is closed.
   mut closed: boolean
 
-  --- Puts the volume's root at `directory`, an absolute path, for this process. The directory above it must be there; one
-  --- at `directory` itself need not be, and is hidden while the volume is mounted. A volume can be mounted at several
-  --- directories, and within another volume.
+  --- Mounts the volume's root at `directory`, an absolute path, for this process. The parent directory must exist.
+  --- `directory` itself does not need to exist; if it does, it is hidden while the volume is mounted. A volume can be
+  --- mounted at several directories, and within another volume.
   function mount(self, directory: string): (true) | (nil, Failure)
     if self.closed then return nil, Failure.new("the volume is closed", directory) end
     local done, why, errno = volume_calls.mount(self.files, directory)
@@ -69,42 +71,44 @@ local class Open
     return true
   end
 
-  --- Takes the volume from `directory`; a failure where it is not mounted there. A file of it that is open stays so.
+  --- Unmounts the volume from `directory`. Fails if the volume is not mounted there. Open files on the volume stay
+  --- open.
   function unmount(self, directory: string): (true) | (nil, Failure)
     if volume_calls.unmount(self.files, directory) then return true end
     return nil, Failure.new("the volume is not mounted here", directory)
   end
 
-  --- Marks what the volume holds now, so that it can be looked at and gone back to later. It copies nothing: a change made
-  --- after it keeps what it replaces, 16 KiB of a file at a time, until the snapshot is dropped. `name` is for a person.
+  --- Records the volume's current state so you can inspect or restore it later. Copies nothing. Later changes keep
+  --- the 16 KiB file pieces they replace until the snapshot is dropped. `name` is for a person.
   function snapshot(self, name?: string): (Volume.Snapshot) | (nil, Failure)
     return volume_history.take(self.files.db, name or "")
   end
 
-  --- Every snapshot, the oldest first.
+  --- Returns every snapshot, oldest first.
   function snapshots(self): ({Volume.Snapshot}) | (nil, Failure)
     return volume_history.list(self.files.db)
   end
 
-  --- The files that differ between the snapshot `id` and now, by path. A directory is one only where it was made, removed,
-  --- moved or given another mode.
+  --- Returns the files that differ between snapshot `id` and now, by path. A directory appears only if it was
+  --- created, removed, moved or given a different mode.
   function changes(self, id: integer): ({Volume.Change}) | (nil, Failure)
     return volume_history.changes(self.files.db, id)
   end
 
-  --- Makes every file what it was at the snapshot `id`, in one transaction. It takes a snapshot first and returns it, so
-  --- that to restore that one undoes this. A file that is open stays open to the bytes it has then.
+  --- Restores every file to its state at snapshot `id` in one transaction. Takes and returns a snapshot first, so
+  --- restoring that snapshot undoes this restore. Open files stay open to the bytes they have at the time.
   function restore(self, id: integer): (Volume.Snapshot) | (nil, Failure)
     return volume_history.restore(self.files, id, "before a return to snapshot " .. tostring(id))
   end
 
-  --- Forgets the snapshot `id`, and what was kept for it alone. Other snapshots stay as they are.
+  --- Drops snapshot `id` and any data kept only for it. Other snapshots stay as they are.
   function drop(self, id: integer): (true) | (nil, Failure)
     return volume_history.drop(self.files.db, id)
   end
 
-  --- The volume as it was at the snapshot `id`, to mount beside the one of today and read. What would change it fails with
-  --- EROFS. It is closed apart from this one, and before the snapshot is dropped. A volume in memory has none.
+  --- Returns the volume as it was at snapshot `id`, which you can mount beside the current volume to read. Any write
+  --- fails with EROFS. Close it separately from this volume and before dropping the snapshot. Fails on an in-memory
+  --- volume.
   function at(self, id: integer): (Volume.Open) | (nil, Failure)
     local source = self.files.source
     if source == nil then
@@ -117,11 +121,12 @@ local class Open
       local _, _ = db:close()
       return nil, back_why
     end
-    -- Its files are not those of today, whatever number they share.
+    -- Give the snapshot a distinct device number so its files are not mistaken for today's, whatever number they
+    -- share.
     return { files = volume_files.new(db, self.files.device ~ (id << 40), source, nil, id), closed = false }
   end
 
-  --- Closes the files of the volume that are open, takes it from every directory, and closes its database. A second close
+  --- Closes all open files on the volume, unmounts it from every directory, and closes its database. A second close
   --- does nothing.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
@@ -137,15 +142,15 @@ local class Open
 end
 
 local record Volume
-  --- An open volume, as [`Volume.open`] gives it.
+  --- An open volume returned by [`Volume.open`].
   type Open = Open
-  --- A moment of a volume, as [`Volume.Open.snapshot`] takes it.
+  --- A snapshot of a volume returned by [`Volume.Open.snapshot`].
   type Snapshot = volume_history.Snapshot
-  --- How one file differs, as [`Volume.Open.changes`] tells it.
+  --- A single file change returned by [`Volume.Open.changes`].
   type Change = volume_history.Change
 end
 
---- The volume in `db`, whose file is at `path`, or that is in memory.
+--- Returns an open volume for `db`, backed by `path` or in memory.
 local function volume_of(db: volume_files.Files, path: string?, log: string?, device: integer): (Open) | (nil, Failure)
   local files = volume_files.new(db, device, path, log)
   local begun, why = volume_files.begin(files)
@@ -156,7 +161,8 @@ local function volume_of(db: volume_files.Files, path: string?, log: string?, de
   return { files = files, closed = false }
 end
 
---- Opens the volume in the database file `path`, and makes it where there is none. A database of anything else is refused.
+--- Opens the volume in the database file `path`, creating it if it does not exist. Refuses a database used for
+--- anything else.
 function Volume.open(path: string): (Volume.Open) | (nil, Failure)
   local opened, why = Sqlite.open(path, { writable = true, schema = volume_files.Files })
   if opened == nil then return nil, why end
@@ -169,11 +175,11 @@ function Volume.open(path: string): (Volume.Open) | (nil, Failure)
   if real == nil then return refused(Failure.of_errno(real_errno, real_why, path)) end
   local st, stat_why, stat_errno = sys.stat(real)
   if st == nil then return refused(Failure.of_errno(stat_errno, stat_why, path)) end
-  -- A commit is whole whenever the program stops, and `sync` of a file of the volume is what has the disk keep it.
+  -- Commits stay whole if the program stops, and `sync` on a file in the volume flushes it to disk.
   local log = real
   if Wasm.here then
-    -- A page has no shared memory for a write-ahead log. Its files change on the storage only as the program waits or
-    -- syncs, all at once, so the journal is for a program that stops in a transaction.
+    -- A page has no shared memory for a write-ahead log. Storage updates all at once when the program waits or syncs,
+    -- so the journal only guards against stopping mid-transaction.
     local set, set_why = db:exec("PRAGMA journal_mode = PERSIST; PRAGMA synchronous = OFF")
     if not set then return refused(set_why) end
   else
@@ -186,7 +192,7 @@ function Volume.open(path: string): (Volume.Open) | (nil, Failure)
   return volume_of(db, real, log, (1 << 60) | ((st.dev & 0xffffff) << 32) | (st.ino & 0xffffffff))
 end
 
---- A new volume in memory, gone once it is closed.
+--- Returns a new in-memory volume that is discarded when closed.
 function Volume.memory(): (Volume.Open) | (nil, Failure)
   local db, why = Sqlite.memory({ schema = volume_files.Files })
   if db == nil then return nil, why end
@@ -194,11 +200,11 @@ function Volume.memory(): (Volume.Open) | (nil, Failure)
   return volume_of(db, nil, nil, (1 << 61) | in_memory)
 end
 
---- The volumes that the program that started this one had mounted, open while this one runs.
+--- Volumes inherited from the parent process, kept open while this process runs.
 local inherited: mut {string: Volume.Open} = {}
 
---- Mounts what the variable of [`./internal/cosmic/mounts.tl`] names, and goes to the directory that it names. A program loads
---- this module before its main one where it has that variable (core/main.c).
+--- Mounts the volumes listed in the variable from [`./internal/cosmic/mounts.tl`] and changes to the directory it
+--- names. When that variable is set, a program loads this module before its main module (core/main.c).
 local function inherit(text: string)
   local fields = volume_calls.unpacked(text)
   for i = 2, #fields - 2, 3 do
@@ -223,7 +229,7 @@ end
 
 local handed = sys.getenv(Mounts.VARIABLE)
 if handed ~= nil then
-  -- A program that this one starts is given its own, by cosmic.child.
+  -- Child processes get their own value from cosmic.child.
   assert(sys.setenv(Mounts.VARIABLE, nil))
   inherit(handed)
 end

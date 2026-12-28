@@ -1,79 +1,78 @@
 --- @public
---- What a snippet that cosmic agent's `run` tool runs asks of the agent itself: the calls the worker cannot make in
---- its sandbox, which the agent serves in its own process. Each call goes out to the agent as a line beside the
---- worker's response line, and the snippet waits for the reply; the agent checks each call as it checks a tool's input, and
---- serves only what it offers.
+--- Host calls for snippets running in cosmic agent's `run` tool. These are calls the worker cannot make in its
+--- sandbox, so the agent serves them in its own process. Each call goes to the agent as a line beside the worker's
+--- response line, and the snippet waits for the reply. The agent checks each call like a tool input and serves only
+--- what it offers.
 ---
---- [`Host.call`] returns a failure. [`Host.describe`], [`Host.declaration`], [`Host.modules`], [`Host.docs`]
---- and [`Host.source`] return a plain string to print, which says why where they fail. Every other call raises where it fails:
---- its message begins "host:", or "mcp: <server>.<tool>:" for an MCP tool that failed or gave no
---- `structuredContent`. So a snippet reads its value with no assert:
+--- [`Host.call`] returns a failure. [`Host.describe`], [`Host.declaration`], [`Host.modules`], [`Host.docs`], and
+--- [`Host.source`] return a plain string to print, describing why if they fail. Every other call raises on failure.
+--- Its message starts with "host:", or "mcp: <server>.<tool>:" when an MCP tool fails or returns no
+--- `structuredContent`. A snippet reads their values without assert:
 ---
 ---     local Host = require("cosmic.agent.host")
 ---     local rows = Host.history("SELECT tool, count(*) AS n FROM outputs WHERE session = ?1 GROUP BY tool")
 ---     for _, row in ipairs(rows) do print(row["tool"], row["n"]) end
 ---
---- The MCP servers the agent was given ([`cosmic.agent.mcp`]) are reached the same way. A snippet requires a
---- server's module, whose functions are its tools, typed by their schemas ([`cosmic.agent.mcp_module`]):
+--- A snippet reaches the agent's MCP servers ([`cosmic.agent.mcp`]) the same way. It requires a server's module,
+--- whose functions are the server's tools, typed by their schemas ([`cosmic.agent.mcp_module`]):
 ---
 ---     local notes = require("mcp.notes")
 ---     print(notes.search({ query = "teal" }).text)
 ---
---- [`Host.search`] finds the tools that fit a task across every server, ranked, and [`Host.describe`] shows the Teal of
---- one, so a snippet reads what it needs rather than every server's module:
+--- [`Host.search`] finds and ranks tools that fit a task across all servers. [`Host.describe`] shows the Teal
+--- declaration for one tool, so a snippet reads only what it needs instead of every server's module:
 ---
 ---     local Host = require("cosmic.agent.host")
 ---     for _, found in ipairs(Host.search("open issues").found) do print(found.server, found.name, found.about) end
 ---     print(Host.describe("github", "list_issues"))
 ---
---- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.tools`] lists a server's tools, and
+--- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.tools`] lists a server's tools and
 --- [`Host.tool`] calls one with any arguments.
 ---
---- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints a line for each
---- function of one, a function's docs whole, as `cosmic docs` does, or a line for each function a word finds: both
---- read this binary's docs, with no call to the agent.
+--- [`Host.modules`] lists the modules a snippet can require. [`Host.docs`] formats a module's function summaries, a
+--- single function's full docs (like `cosmic docs`), or functions matching a search word. Both read this binary's
+--- docs without calling the agent.
 ---
---- With commands (--commands), a program runs too, in the snippet's sandbox, with a result a snippet reads as a value:
---- [`Host.bash`] runs a command and returns its output and how it ended:
+--- With commands (--commands), [`Host.bash`] runs a program in the snippet's sandbox and returns its output and exit
+--- status:
 ---
 ---     local ran = Host.bash("git status --short")
 ---     for line in ran.output:gmatch("[^\n]+") do print(line) end
 ---
---- Calls made from tasks of one run ([`Poll.run`]) are out at once, and the agent serves each as it can, so calls that
---- wait on a server overlap:
+--- Calls made from tasks in a single [`Poll.run`] run concurrently, and the agent serves each as it can so calls
+--- waiting on a server overlap:
 ---
 ---     local got: mut {integer: string} = {}
 ---     Poll.run(function()
 ---       for i = 1, 3 do local _ = Poll.spawn(function() got[i] = notes.get({ id = i }).text end) end
 ---     end)
 ---
---- A repository is read and committed with [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
---- and [`Host.git_commit`], which run [`cosmic.git`] in the snippet's own sandbox: no git program runs, and no hook or
---- filter does:
+--- [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`], and [`Host.git_commit`] read and
+--- commit a repository using [`cosmic.git`] in the snippet's sandbox. No git binary, hook, or filter runs:
 ---
 ---     Host.git_add({ "text.tl" })
 ---     print(Host.git_commit("text: note the trim rule"))
 ---
---- Where the agent's user set a GitHub credential, [`Host.git_push`] pushes HEAD to a branch of the origin and
---- [`Host.github_pr`] opens a draft pull request of it. The agent's own process does both, and the credential never
+--- If the agent's user configured a GitHub credential, [`Host.git_push`] pushes HEAD to a branch on the origin and
+--- [`Host.github_pr`] opens a draft pull request for it. The agent's own process runs both, so the credential never
 --- reaches the snippet:
 ---
 ---     Host.git_push("agent/trim")
 ---     print(Host.github_pr({ branch = "agent/trim", title = "Trim lines" }).url)
 ---
---- A file outside the working directory is closed to a snippet. [`Host.request_access`] asks the user to open it, where
---- `cosmic agent chat` or `--auto` runs held in its sandbox (Linux):
+--- A snippet cannot access files outside the working directory. On Linux, when `cosmic agent chat` or `--auto` runs
+--- in its sandbox, [`Host.request_access`] asks the user to grant access:
 ---
 ---     Host.request_access("/home/ada/data", "r")
 ---
---- A snippet reads files with the standard library, in its own process: [`Fs.read`], and [`Shell.find`], [`Shell.lines`]
---- and [`Shell.grep`], each taken with `!` (`local text = Fs.read(path)!`), which raises where it fails. For the rest of
---- what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), it requires the module of the same work:
---- [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. [`Host.source`] gives one declaration of a Teal file by its
---- name, in place of a range of lines. A file is changed with [`Host.edit`] (exact text) or
---- [`Host.write`] (the whole of it), which tell the agent what changed.
+--- A snippet reads files in its own process using the standard library: [`Fs.read`], [`Shell.find`], [`Shell.lines`],
+--- and [`Shell.grep`]. Append `!` (`local text = Fs.read(path)!`) to raise on failure. For other command-line tasks
+--- (sed, wc, sort, uniq, sqlite3, sha256sum), require the matching module: [`cosmic.shell`], [`cosmic.sqlite`], or
+--- [`cosmic.hash`]. [`Host.source`] returns a single declaration from a Teal file by name instead of a line range.
+--- Change files with [`Host.edit`] (exact text) or [`Host.write`] (whole file), which report the changes to the
+--- agent.
 ---
---- Outside a worker no agent replies, and each call raises so.
+--- Outside a worker, no agent replies and every call raises.
 
 local Check = require("cosmic.check")
 local Edit = require("cosmic.edit")
@@ -94,24 +93,24 @@ local String = require("cosmic.string")
 local Template = require("cosmic.template")
 
 local record Host
-  --- A row of [`Host.history`]: each column's name and its cell. An integer or a real is a number, NULL is
-  --- [`Json.null`], and a text or a blob is a string, as UTF-8 ([`String.as_utf8`]). Two columns of one name are one:
-  --- name each with `AS`.
+  --- A row from [`Host.history`], mapping column names to values. Integers and reals are numbers, NULL is
+  --- [`Json.null`], and text or blobs are UTF-8 strings ([`String.as_utf8`]). Duplicate column names collide, so
+  --- alias them with `AS`.
   type Row = {string: Json.Value}
 
-  --- What an MCP server replied for a call of one of its tools, as [`Host.tool`] reads it.
+  --- Reply from an MCP server tool call, as returned by [`Host.tool`].
   record Result
-    --- The text of its text blocks, one after another, each on lines of its own.
+    --- The text of all text blocks, one after another on separate lines.
     text: string
-    --- Its blocks, as the server gave them: a text one `{type = "text", text = ...}`.
+    --- Raw content blocks returned by the server, such as `{type = "text", text = ...}` for text.
     content: {{string: Json.Value}}
-    --- Its `structuredContent`, where it gave one.
+    --- The `structuredContent` field, if the server returned one.
     structured?: Json.Value
   end
 
   --- A tool [`Host.search`] found.
   record Found
-    --- The MCP server it is a tool of: `require("mcp." .. server)`.
+    --- The MCP server that provides the tool: `require("mcp." .. server)`.
     server: string
     --- Its name in that module.
     name: string
@@ -125,23 +124,23 @@ local record Host
 
   --- How [`Host.bash`] runs a command.
   record BashOptions
-    --- The most seconds it may run, 1 to 24 days; nil for no limit but the snippet's own.
+    --- Maximum run time in seconds, from 1 to 24 days. When nil, only the snippet's own limit applies.
     timeout?: integer
   end
 
-  --- What a command of [`Host.bash`] did.
+  --- The result of a [`Host.bash`] command.
   record Ran
-    --- What it wrote to standard output and standard error, as UTF-8: its last 16MB where it wrote more.
+    --- Combined standard output and standard error, as UTF-8. Keeps the last 16MB if the command wrote more.
     output: string
-    --- Whether it wrote more than `output` holds, so that its start was let go.
+    --- Whether the command wrote more than `output` holds and the start was discarded.
     cut: boolean
-    --- Its exit status; nil where a signal ended it.
+    --- The exit status, or nil if a signal ended the command.
     code?: integer
-    --- The signal that ended it; nil where it exited.
+    --- The signal that ended the command, or nil if it exited.
     signal?: integer
-    --- Whether it exited 0, in its time.
+    --- Whether the command exited 0 before timing out.
     ok: boolean
-    --- Whether it ran past its timeout, and was ended for it.
+    --- Whether the command ran past its timeout and was ended.
     timed_out: boolean
   end
 
@@ -153,7 +152,7 @@ local record Host
     oid: string
   end
 
-  --- A pull request [`Host.github_pr`] opens of a pushed branch.
+  --- A pull request for [`Host.github_pr`] to open from a pushed branch.
   record NewPull
     --- The branch [`Host.git_push`] pushed.
     branch: string
@@ -161,9 +160,9 @@ local record Host
     title: string
     --- Its description, in Markdown.
     body?: string
-    --- The branch to merge into: the origin's default where nil.
+    --- The branch to merge into, or the origin's default when nil.
     base?: string
-    --- Whether it opens as a draft: true where nil.
+    --- Whether to open as a draft. Defaults to true when nil.
     draft?: boolean
   end
 
@@ -175,7 +174,7 @@ local record Host
     url: string
   end
 
-  --- One replacement of [`Host.edit`]: `old`, which the file holds once, becomes `new`.
+  --- One replacement for [`Host.edit`]: replaces the single occurrence of `old` in the file with `new`.
   type Replacement = Edit.Replacement
 
   --- A line [`Host.uses`] found ([`Shell.Hit`]).
@@ -185,7 +184,7 @@ local record Host
   record Searched
     --- The tools that fit, best first.
     found: {Found}
-    --- Each server that could not list its tools, and why: its tools are not among those found.
+    --- Each server that could not list its tools, and why. Its tools are not in `found`.
     skipped: {string}
   end
 
@@ -193,15 +192,15 @@ local record Host
   record SearchOptions
     --- The one server to search; nil for every server.
     server?: string
-    --- The most tools it returns, 1 or more: 8 by default.
+    --- Maximum number of tools to return, 1 or more. Defaults to 8.
     limit?: integer
   end
 
-  --- How a call reaches the agent, and its reply: what the worker connects ([`Host.connect`]).
+  --- Sends a call to the agent and returns its reply. Connected by the worker with [`Host.connect`].
   type Transport = function(name: string, args: Json.Value): (Json.Value) | (nil, Failure)
 
-  --- A change Host.edit or Host.write made to the file `path`: the replacements of an edit, or the lines a write wrote.
-  --- It is for a person to see what a snippet changed, not a record of every write: a snippet writes with Fs too.
+  --- A change that Host.edit or Host.write made to `path`: either the replacements of an edit or the line count of a
+  --- write. It shows a person what a snippet changed, not every write, because a snippet can also write with Fs.
   record Change
     --- The file, as the snippet named it.
     path: string
@@ -211,33 +210,33 @@ local record Host
     lines?: integer
   end
 
-  --- What hears each change ([`Host.connect`]).
+  --- Callback that receives each change ([`Host.connect`]).
   type Noted = function(change: Host.Change)
 
-  --- What checks the Teal text of a file: the checker's lines, none where it passes, and then it may lay the file out
-  --- ([`Host.connect`]).
+  --- Checks the Teal text of a file and returns the checker's lines, or none when it passes ([`Host.connect`]). When
+  --- it passes, it may also lay the file out.
   type Checks = function(path: string, text: string): {string}
 end
 
 --- The way calls reach the agent; nil outside a worker.
 local transport: Host.Transport? = nil
 
---- What hears each change Host.edit and Host.write make; nil outside a worker.
+--- Callback that receives each change Host.edit and Host.write make; nil outside a worker.
 local noted: Host.Noted? = nil
 
 --- What checks a file's text; nil outside a worker.
 local checks: Host.Checks? = nil
 
---- Sends each later call by `through`, tells `changes` each file Host.edit and Host.write change, and checks a file for
---- [`Host.check`] by `check`: the worker calls it before it runs a snippet.
+--- Routes later calls through `through`, reports files changed by Host.edit and Host.write to `changes`, and checks
+--- files for [`Host.check`] with `check`. The worker calls it before running a snippet.
 function Host.connect(through: Host.Transport, changes?: Host.Noted, check?: Host.Checks)
   transport = through
   noted = changes
   checks = check
 end
 
---- The agent's reply to the call `name` with `args`, or why there is none: no agent, a call it does not serve, or
---- what the call failed with.
+--- Returns the agent's reply to `name` with `args`. Fails if no agent is connected, the agent does not serve the
+--- call, or the call fails.
 function Host.call(name: string, args: Json.Value): (Json.Value) | (nil, Failure)
   local through = transport
   if through == nil then
@@ -246,7 +245,7 @@ function Host.call(name: string, args: Json.Value): (Json.Value) | (nil, Failure
   return through(name, args)
 end
 
---- The agent's reply to `name` with `args` as a list of objects, or why there is none.
+--- Returns the agent's reply to `name` with `args` as a list of objects, or nil and a failure.
 local function objects(name: string, args: Json.Value): ({{string: Json.Value}}) | (nil, Failure)
   local answer, why = Host.call(name, args)
   if answer == nil then return nil, why end
@@ -265,29 +264,28 @@ local function objects(name: string, args: Json.Value): ({{string: Json.Value}})
   return out
 end
 
--- Every Host call but those that return a string to print raises where it fails, so a snippet needs no assert: what
--- raises ends the snippet, and the error is what it gives back. A failure whose message already names its call
--- ("host: ...", "mcp: ...") is raised with `!`.
+-- Every Host call except those that return a string to print raises on failure, so a snippet needs no assert. Raising
+-- ends the snippet and returns the error. A failure whose message already names its call ("host: ...", "mcp: ...") is
+-- raised with `!`.
 
---- Raises `why` as the failure of the call `name`, at the line of the snippet that called the Host function that
---- calls this.
+--- Raises `why` as the failure of `name`, attributed to the snippet line that called the Host function.
 local function raise(name: string, why: Failure | string): never
   error("host: " .. name .. ": " .. tostring(why), 3)
 end
 
---- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed", "http" or "socket") and
---- `description` where the config gives one. None where it was given none.
+--- Returns the MCP servers configured for the agent, or an empty list if none are configured. Each entry holds
+--- `name`, `reached` ("sandboxed", "unsandboxed", "http" or "socket"), and `description` when set in the config.
 local function servers_of(): ({{string: Json.Value}}) | (nil, Failure)
   return objects("mcp.servers", Json.null)
 end
 
---- The tools the MCP server `server` offers, as it lists them: each one's `name`, `description`, `inputSchema` and
---- more. The first call to a server starts it.
+--- Returns the tools offered by the MCP server `server`, including `name`, `description`, `inputSchema`, and other
+--- fields the server provides. The first call to a server starts it.
 local function tools_of(server: string): ({{string: Json.Value}}) | (nil, Failure)
   return objects("mcp.tools", { server = server })
 end
 
---- `value` with each null member taken out, as the client reads a null: absent.
+--- Returns `value` with every null member removed, matching how the client treats null as absent.
 local function without_nulls(value: Json.Value): Json.Value
   local object = Json.object_of(value)
   if object ~= nil and not Json.is_array(object) then
@@ -308,9 +306,10 @@ local function without_nulls(value: Json.Value): Json.Value
   return value
 end
 
---- What the MCP server `server` replied for the tool `tool` called with `arguments`, read: the text of its blocks, the blocks, and
---- its `structuredContent`. A tool that ran and failed (`isError`) is a failure, its text the message, as is a call the
---- server refused or one that got no reply. The functions of `require("mcp.<server>")` call it ([`cosmic.agent.mcp_module`]).
+--- Calls `tool` on the MCP server `server` with `arguments` and returns its parsed reply: the text of its blocks, the
+--- blocks, and `structuredContent`. Fails if the tool reports an error (`isError`, using its text as the message), if
+--- the server refuses the call, or if there is no reply. Called by the functions in `require("mcp.<server>")`
+--- ([`cosmic.agent.mcp_module`]).
 local function tool_of(server: string, tool: string, arguments?: {string: Json.Value}): (Host.Result) | (nil, Failure)
   local reply, why = Host.call("mcp.call", { server = server, tool = tool, arguments = arguments or {} })
   if reply == nil then return nil, why end
@@ -340,20 +339,22 @@ end
 --- How many bytes of a tool's description a found tool holds.
 local ABOUT <const> = 160
 
---- `name` as words: each run of letters and digits, and each capital that begins a word within one (listIssues).
+--- Splits `name` into space-separated words at punctuation, whitespace, and capital letters that start a word
+--- (listIssues).
 local function spoken(name: string): string
   local split = name:gsub("(%l)(%u)", "%1 %2"):gsub("[%p%s]+", " ")
   return split
 end
 
---- The tools of the MCP servers that best fit `query`, best first, ranked by BM25 over each tool's name, description
---- and server, each word of the query matched as a stem or a word's start: a word in none is let go. A server that
---- cannot list its tools is passed over and named in `skipped`; the search fails where none could, or none is
---- configured. Each server it searches is started, as [`Host.tools`] starts it. Raises where it fails, as "host: search: ...".
+--- Returns the MCP server tools that best match `query`, best first, ranked by BM25 over each tool's name,
+--- description, and server. Each query word matches as a stem or word prefix, and words matching no tool are ignored.
+--- Any server that cannot list its tools is skipped and listed in `skipped`. Each searched server is started, as
+--- [`Host.tools`] starts it. Raises as "host: search: ..." if no server is configured, none can list its tools, or
+--- the search fails.
 --- @entry an agent's snippet calls it by name
 function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   local words: mut {string} = {}
-  -- What is no space and no ASCII punctuation is a word's, so a letter beyond ASCII stays one.
+  -- Match anything except whitespace and ASCII punctuation so non-ASCII letters stay part of a word.
   for word in query:gmatch("[^%s%p]+") do
     words[#words + 1] = "\"" .. word .. "\"*"
   end
@@ -381,8 +382,8 @@ function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
       "tool UNINDEXED, fn UNINDEXED, about UNINDEXED, teal UNINDEXED, tokenize = 'porter unicode61')")
   if not made then raise("search", made_why) end
   local skipped: mut {string} = {}
-  -- The agent's session to each server keeps its list for as long as the server's ttlMs says ([`cosmic.mcp.client`]);
-  -- one that gives no ttl is listed anew.
+  -- Each server session caches its tool list for the duration of its ttlMs ([`cosmic.mcp.client`]). A server without
+  -- a ttl is listed again each time.
   for _, server in ipairs(names) do
     local tools, why = tools_of(server)
     if tools == nil then
@@ -412,9 +413,10 @@ function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   return { found = found, skipped = skipped }
 end
 
---- The Teal of the one function of `require("mcp." .. server)` that calls the tool `tool`, named as the server lists
---- it or as the module does, with the records it takes and returns, as [`Host.declaration`] shows the whole module.
---- A plain string, to print: where there is none, it says why.
+--- Returns the Teal declaration for the function in `require("mcp." .. server)` that calls `tool`, along with the
+--- records it takes and returns (like [`Host.declaration`] does for the whole module). `tool` may be the server's
+--- tool name or the module's function name. Returns a plain string for printing; on failure or if no such tool
+--- exists, returns the reason.
 --- @entry an agent's snippet calls it by name
 function Host.describe(server: string, tool: string): string
   local tools, why = tools_of(server)
@@ -425,10 +427,11 @@ function Host.describe(server: string, tool: string): string
   return "host: describe: the server " .. Json.quote(server) .. " lists no tool " .. Json.quote(tool)
 end
 
---- Runs `command` with bash, or sh where there is none, in the snippet's own sandbox and directory: what it wrote to standard output and standard error, together, and how it ended. A command that exits other
---- than 0 still gives a result, `ok` false; a call fails for a command that could not start, or for a timeout
---- outside 1 to [`Poll.MOST_SECONDS`], about 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
---- worker. It runs only where the session has commands (--commands).
+--- Runs `command` with bash, or sh if bash is not found, in the snippet's own sandbox and directory. Returns the
+--- combined standard output and standard error, and how the command ended. A command that exits other than 0 still
+--- returns a result with `ok` false. Raises "host: bash: ..." if the command cannot start, or if the timeout is
+--- outside 1 to [`Poll.MOST_SECONDS`] (about 24 days). A command still running when the snippet ends stops with its
+--- worker. Runs only when the session has commands (--commands).
 --- @entry an agent's snippet calls it by name
 function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
@@ -442,21 +445,22 @@ function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
     ok = res.ok, timed_out = res.timed_out }
 end
 
---- The modules of cosmic's library a snippet has no use for: the agent's own, and tooling's.
+--- Cosmic library modules omitted from snippets: the agent's own modules and tooling modules.
 local TOOLING <const>: {string: boolean} = {
   agent = true, cli = true, coverage = true, doc = true, entrypoint = true, layout = true, project = true, removed = true,
   store = true, test = true,
 }
 
---- The modules a snippet may require, from this binary's docs: a line each, `cosmic.<name>: ` and the start of what
---- it is for (its first clause, at most about 60 bytes), but the agent's own and tooling's. Some hold more under them (cosmic.web.csrf), which
---- [`Host.docs`] of the module names. A plain string, to print: where the docs cannot be read, it says why. `index`
---- stands in for the docs' index ([`Doc.index`]), for a test.
+--- Returns the modules a snippet may require, read from this binary's docs, excluding the agent's own and tooling
+--- modules. Each line gives `cosmic.<name>: ` followed by the module's first clause (at most about 60 bytes). Some
+--- modules have submodules (cosmic.web.csrf), which [`Host.docs`] lists for the parent module. Returns a plain string
+--- for printing, or an error message if the docs cannot be read. `index` overrides the docs index ([`Doc.index`]) for
+--- testing.
 function Host.modules(index?: {Doc.Summary}): string
   local Docs = require("cosmic.doc")
   if index == nil then
     local Store = require("cosmic.store")
-    -- The binary's own database alone, the last searched: a project's own would make the list differ by the project.
+    -- Use only the binary's own database (the last searched) so a project's database does not change the list.
     local databases = Store.databases()
     local own = databases[#databases]
     if own == nil then return "host: modules: this binary holds no database" end
@@ -469,15 +473,15 @@ function Host.modules(index?: {Doc.Summary}): string
   return Docs.library(index, TOOLING)
 end
 
---- The most bytes of a module's page, under the 4 KB a run's output is cut at, with room for what else it prints.
+--- Maximum bytes for a module's doc page, staying under the 4 KB run output limit with room for other output.
 local MODULE_BYTES <const> = 3600
 
---- The docs of `query`, from this binary's docs: functions (`"Fs.read"`, `"Fs.read Fs.write"`) whole, as `cosmic docs`
---- prints them, and a module (`"cosmic.fs"`, `"fs"`) as a line a function, short enough for a run's output
---- ([`Doc.compact`]). Where a word has no dot (a name several modules share, `"walk"`,
---- or words to search for), a line for each function found instead, `Module.name(signature) -- first sentence`, as
---- `cosmic docs --brief` prints it ([`Doc.listing`]), so one call finds a function across the modules. A plain
---- string, to print: where nothing is found, or the docs cannot be read, it says so.
+--- Returns docs matching `query` from this binary's docs. Functions (`"Fs.read"`, `"Fs.read Fs.write"`) are shown in
+--- full, as `cosmic docs` prints them. Modules (`"cosmic.fs"`, `"fs"`) are shown one line per function to fit a run's
+--- output ([`Doc.compact`]). When a word has no dot (a shared name like `"walk"`, or search words), returns one line
+--- per matching function in `Module.name(signature) -- first sentence` format, as `cosmic docs --brief` prints
+--- ([`Doc.listing`]). Returns a plain string for printing, or a message if nothing is found or the docs cannot be
+--- read.
 function Host.docs(query: string): string
   local words: mut {string} = {}
   local bare = false
@@ -493,7 +497,7 @@ function Host.docs(query: string): string
   local view, why = Docs.view(Store.databases())
   if view == nil then return "host: docs: " .. tostring(why) end
   if #words == 1 then
-    -- A guide is asked for by its name, whatever else the word finds.
+    -- Match a guide by name before searching for other results.
     local guide = Docs.guide(view, query:match("%S+") or "")
     if guide is string then return guide end
   end
@@ -513,11 +517,12 @@ function Host.docs(query: string): string
   return text
 end
 
---- The source of each declaration `names` holds, one name or more (`"Money.format"`, `"Money.format parse_cents"`), in
---- the files `paths` and the `.tl` files under a directory of `paths` (the working directory where none), as the files hold them now
---- ([`Doc.source`]): each with the comment above it, after a line `path:first-last` of its lines. Where a name has
---- several declarations too long to print together, a line for each instead. A plain string, to print: where a name is
---- declared nowhere, or a file cannot be read, it says so in that name's place.
+--- Returns the current source of one or more declarations in `names` (`"Money.format"`,
+--- `"Money.format parse_cents"`), searched in `paths` and any `.tl` files under directories in `paths` (defaulting to
+--- the working directory) ([`Doc.source`]). Each declaration includes its preceding comment and a `path:first-last`
+--- header line. If a name has multiple declarations that are too long to print together, returns one summary line per
+--- declaration instead. Returns a plain string for printing; if a name is not found or a file cannot be read, reports
+--- that in its place.
 --- @entry an agent's snippet calls it by name
 function Host.source(names: string, paths?: {string}): string
   if names:find("%S") == nil then return "host: source: name a declaration" end
@@ -561,9 +566,9 @@ function Host.source(names: string, paths?: {string}): string
   return table.concat(parts, "\n")
 end
 
---- Makes each of `edits` in the file `path` as [`Edit.file`] does, and tells the session's change list. Returns how many it
---- made; raises, naming the edit by its index in `edits` and how to fix it, where one does not match once, or the file
---- cannot be read or written, and then changes nothing.
+--- Applies each replacement in `edits` to `path` using [`Edit.file`] and records the change in the session's change
+--- list. Returns the number of edits made. Raises if an edit does not match exactly once or if the file cannot be
+--- read or written, naming the edit's index in `edits` and how to fix it, without changing the file.
 ---
 ---     Host.edit("notes.md", { { old = "teh", new = "the" }, { old = "## Todo", new = "## Done" } })
 function Host.edit(path: string, edits: {Host.Replacement}): integer
@@ -571,7 +576,7 @@ function Host.edit(path: string, edits: {Host.Replacement}): integer
   if made == nil then raise("edit", why) end
   local hears = noted
   if hears ~= nil then
-    -- A copy, so a list the snippet changes after the call shows what was written.
+    -- Copy the list so later mutations by the snippet do not alter what was recorded.
     local copy: mut {Host.Replacement} = {}
     for _, r in ipairs(edits) do
       copy[#copy + 1] = { old = r.old, new = r.new }
@@ -581,15 +586,15 @@ function Host.edit(path: string, edits: {Host.Replacement}): integer
   return made
 end
 
---- Checks the file `path` you wrote by its type, its extension in any case, and raises with what is wrong where it
---- does not pass, so that what follows in the snippet runs only for a file that passes; it runs no code. A `.tl` file
---- is checked as `cosmic check` checks a file of its tree: it reads the modules a snippet may require, and tells the
---- checker's lines for each module of a tree it requires too. One that passes is laid out as `cosmic fix` lays it out,
---- where it can be written, so its text may differ from what you wrote. `.json` is one value ([`Json.check`]); `.jsonl` and
---- `.ndjson` a value a line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header
---- ([`Csv.table`]), where a header alone or no text passes. Each of those raises with the one reason its module gives.
---- Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
---- checker is here (outside cosmic agent's worker). It is [`Check.file`], with the checker of the snippet's trees.
+--- Checks `path` according to its case-insensitive file extension without running any code. Raises with the error if
+--- the check fails, so later snippet code runs only for valid files. A `.tl` file is checked like `cosmic check`,
+--- reading modules the snippet may require and reporting checker diagnostics for required tree modules too. If a
+--- `.tl` file passes and is writable, it is laid out like `cosmic fix`, so its text may change. Checks `.json` as a
+--- single value ([`Json.check`]), `.jsonl` and `.ndjson` as one value per line ([`Json.decode_lines`]), and `.csv`
+--- and `.tsv` as records matching the header width ([`Csv.table`], where an empty file or header alone passes),
+--- raising with the reason from each module. Refuses any other extension before reading the file, and raises if the
+--- file cannot be read or if no `.tl` checker is available (outside cosmic agent's worker). Wraps [`Check.file`] with
+--- the checker for the snippet's trees.
 function Host.check(path: string)
   -- TODO: take the type as a second argument and pass it as Check.file's `kind` once the Host API's next additive change
   -- lands, so a snippet can check a file whose name gives none (the failure already tells it to name the type).
@@ -597,7 +602,7 @@ function Host.check(path: string)
   if why ~= nil then error("host: " .. tostring(why), 2) end
 end
 
---- What the agent's call `cosmic` ran (`cosmic <verb> <args>`), as [`Host.Ran`]; raises where it could not run.
+--- Runs `cosmic <verb> <args>` through the agent's `cosmic` call and returns [`Host.Ran`]. Raises if the call fails.
 local function cosmic_ran(verb: string, args: {string}): Host.Ran
   local words: mut {Json.Value} = {}
   for _, word in ipairs(args) do
@@ -612,8 +617,8 @@ local function cosmic_ran(verb: string, args: {string}): Host.Ran
     signal = Json.integer_of(got["signal"]), ok = got["ok"] == true, timed_out = got["timed_out"] == true }
 end
 
---- What `cosmic <verb> --json <first> <paths...>` did, and the JSON objects it printed, one a line: the lines of its
---- output that are none (its summary, a rebuild's note) are left out.
+--- Runs `cosmic <verb> --json <first> <paths...>` and returns the run result and the JSON objects printed one per
+--- line. Lines that are not JSON objects (such as the summary or a rebuild note) are skipped.
 local function cosmic_json(verb: string, first: string, paths?: {string}): Host.Ran, {{string: Json.Value}}
   local args: mut {string} = { "--json", first }
   for _, path in ipairs(paths or {}) do
@@ -631,12 +636,13 @@ local function cosmic_json(verb: string, first: string, paths?: {string}): Host.
   return ran, printed
 end
 
---- Every place under `paths` (all of the tree where none) that refers to `symbol`, as `cosmic uses` finds them: a
---- name as declared (`Money.format`) or by its last part (`format`), a module (`shop.money`), whose places are each
---- `require` of it and link to it, or a file (`doc/a.md`), which only links name.
---- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
---- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
---- nothing refers to it; raises where `cosmic uses` fails. `uses` builds the tree first where no build has.
+--- Returns every place under `paths` (or the whole tree if omitted) that refers to `symbol`, as `cosmic uses` finds
+--- them. `symbol` can be a declared name (`Money.format`) or its last part (`format`). It can also be a module
+--- (`shop.money`, matching each `require` and link to it) or a file (`doc/a.md`, matched only by links). It reads
+--- what the checker resolved, not text. A word in prose or a field of the same name elsewhere does not match, while a
+--- link in a comment does. Each hit has the shape of [`Shell.grep`], with the file's line as `text`. Returns an empty
+--- list if nothing refers to `symbol`, and raises if `cosmic uses` fails. `uses` builds the tree first if it has not
+--- been built.
 --- @entry an agent's snippet calls it by name
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   if symbol:sub(1, 1) == "-" then
@@ -644,7 +650,7 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   end
   local ran, places = cosmic_json("uses", symbol, paths)
   if ran.cut then error("host: uses: its answer was cut; name paths to narrow it", 2) end
-  -- It exits 1 saying "nothing refers to" where none does; anything else that is not ok is a failure.
+  -- Exit 1 with "nothing refers to" means no matches; any other non-ok result is a failure.
   if not ran.ok and not (ran.code == 1 and ran.output:find("nothing refers to", 1, true) ~= nil) then
     error("host: uses: " .. ran.output, 2)
   end
@@ -665,10 +671,9 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   return hits
 end
 
---- Each exported function under `paths` (all of the tree where none) that no code outside its own file uses, tests
---- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
---- `Module.name` (`Text.center`),
---- in file and line order; raises where `cosmic uses` fails.
+--- Returns each exported function under `paths` (or the whole tree if omitted) that no non-test code outside its own
+--- file uses, as `cosmic uses --unused` finds them. Excludes `main`. Results are formatted as `Module.name`
+--- (`Text.center`) in file and line order, showing what could be local or removed. Raises if `cosmic uses` fails.
 --- @entry an agent's snippet calls it by name
 function Host.unused(paths?: {string}): mut {string}
   local ran, found = cosmic_json("uses", "--unused", paths)
@@ -685,64 +690,65 @@ function Host.unused(paths?: {string}): mut {string}
   return names
 end
 
---- Renames `old`, a module's member, a record's field or a class's method as [`Host.uses`] names it (`Money.format`,
---- `Invoice.Line.name`), to `new`, a bare name (`render`), as `cosmic fix --rename old=new` does: at its declaration, at
---- each place `uses` finds, and at each table key, write or method call the checker refuses by the old name;
---- then it lays out and builds the tree. A line it could not tell apart is told in `output` and left. `ok` where the tree builds after.
+--- Renames `old` to `new` using `cosmic fix --rename old=new`. `old` is a module member, record field, or class
+--- method as [`Host.uses`] names it (`Money.format`, `Invoice.Line.name`), and `new` is a bare name (`render`). It
+--- updates the declaration, every place `uses` finds, and every table key, write, or method call that the checker
+--- rejects under the old name, then formats and builds the tree. Any ambiguous line is reported in `output` and left
+--- unchanged. `ok` is true if the tree builds afterward.
 --- @entry an agent's snippet calls it by name
 function Host.rename(old: string, new: string): Host.Ran
   return cosmic_ran("fix", { "--rename", old .. "=" .. new })
 end
 
---- The repository whose worktree holds the working directory; raises where there is none.
+--- Returns the repository whose worktree contains the working directory. Raises if there is none.
 local function repo_here(verb: string): Git.Repo
   local repo, why = Git.open(".")
   if repo == nil then error("host: " .. verb .. ": " .. tostring(why), 3) end
   return repo
 end
 
---- What `git status` reports of the repository here ([`Git.Status`]): the branch, `staged` (what a commit would
---- record), `unstaged`, `untracked` (ignore rules applied) and `filtered` (tracked files whose attributes ask for a
---- conversion this module does not run, which [`Host.git_add`] refuses). It runs no git program. Raises where the
---- directory is in no repository.
+--- Returns the repository status as [`Git.Status`], matching `git status` without running a git program. It includes
+--- the branch, `staged` (what a commit would record), `unstaged`, `untracked` (with ignore rules applied), and
+--- `filtered` (tracked files whose attributes require a conversion this module does not run, which [`Host.git_add`]
+--- refuses). Raises if the directory is not in a repository.
 function Host.git_status(): Git.Status
   local status, why = repo_here("git_status"):status()
   if status == nil then raise("git_status", why) end
   return status
 end
 
---- The newest `limit` commits (all where none) from HEAD, or from the revision `from` (`main`, `HEAD~2`), newest first,
---- as [`Git.Commit`]: `message`, `author.name`, `parents`. Raises where there is no such revision.
+--- Returns the newest `limit` commits (or all commits if `limit` is omitted) starting from HEAD or the revision
+--- `from` (`main`, `HEAD~2`), newest first. Each entry is a [`Git.Commit`] with `message`, `author.name`, and
+--- `parents`. Raises if the revision does not exist.
 function Host.git_log(limit?: integer, from?: string): {Git.Commit}
   local commits, why = repo_here("git_log"):log({ limit = limit, from = from })
   if commits == nil then raise("git_log", why) end
   return commits
 end
 
---- A unified diff of each changed file (those of `paths` where named: a file, or a directory for the changes under it;
---- each path is from the top of the worktree) of the working tree against HEAD, as `git diff HEAD` writes it
---- ([`Git.Repo.diff`]): new and deleted file modes, `index` lines, links, submodules, and a binary file as one
---- `Binary files` line. Untracked files are not in it (they are in `Host.git_status().untracked`). Raises where the
---- directory is in no repository.
+--- Returns a unified diff of the working tree against HEAD, as `git diff HEAD` writes it ([`Git.Repo.diff`]). If
+--- `paths` is given, limits the diff to those files or directories (each relative to the worktree root). Includes new
+--- and deleted file modes, `index` lines, links, submodules, and a single `Binary files` line for binary files.
+--- Untracked files are excluded (see `Host.git_status().untracked`). Raises if the directory is not in a repository.
 function Host.git_diff(paths?: {string}): string
   local text, why = repo_here("git_diff"):diff(paths)
   if text == nil then raise("git_diff", why) end
   return text
 end
 
---- Stages `paths` (each from the top of the worktree: a file, a link, or a path deleted from the tree), as
---- `git add` does; a directory is refused (name its files), and so is a file whose attributes ask for a conversion
---- cosmic does not run (an LFS pattern, ident, a line-ending conversion of a file with a carriage return).
---- Raises where it refuses, and then stages nothing.
+--- Stages `paths` (each relative to the worktree root: a file, link, or deleted path), as `git add` does. Refuses
+--- directories (name their files instead) and files whose attributes require a conversion cosmic does not run (an LFS
+--- pattern, ident, or a line-ending conversion on a file with a carriage return). Raises on refusal and stages
+--- nothing.
 --- @entry an agent's snippet calls it by name
 function Host.git_add(paths: {string})
   local added, why = repo_here("git_add"):add(paths)
   if added == nil then raise("git_add", why) end
 end
 
---- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, by whom git would name
---- where the agent was started (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is staged
---- or there is no identity.
+--- Commits the staged changes on top of HEAD without running hooks, as `git commit -m message` does, using the git
+--- identity from where the agent started (`user.name`, `user.email`). Returns the new commit's oid. Raises if nothing
+--- is staged or no identity is set.
 --- @entry an agent's snippet calls it by name
 function Host.git_commit(message: string): string
   local oid, why = repo_here("git_commit"):commit({ message = message })
@@ -750,9 +756,9 @@ function Host.git_commit(message: string): string
   return oid
 end
 
---- Pushes HEAD to the branch `branch` of the origin on GitHub, which starts with the agent's branch prefix
---- (`agent/`): a new branch, or one this session pushed, moved forward, never forced. Raises where it refuses, or
---- where no GitHub credential is set.
+--- Pushes HEAD to `branch` on the GitHub origin. `branch` must start with the agent's branch prefix (`agent/`) and be
+--- either a new branch or a fast-forward update to one this session pushed; force pushes are refused. Raises if the
+--- push is refused or no GitHub credential is set.
 --- @entry an agent's snippet calls it by name
 function Host.git_push(branch: string): Host.Pushed
   local got, why = Host.call("git.push", { branch = branch })
@@ -764,8 +770,8 @@ function Host.git_push(branch: string): Host.Pushed
   return { branch = name, oid = oid }
 end
 
---- Opens the pull request `pull` on the origin on GitHub, a draft unless `draft` is false. Raises where it refuses,
---- or where no GitHub credential is set.
+--- Opens the pull request `pull` on the GitHub origin, as a draft unless `draft` is false. Raises if the request is
+--- refused or no GitHub credential is set.
 --- @entry an agent's snippet calls it by name
 function Host.github_pr(pull: Host.NewPull): Host.Pull
   local args: mut {string: Json.Value} = { branch = pull.branch, title = pull.title }
@@ -781,10 +787,10 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
   return { number = number, url = url }
 end
 
---- Asks to have `path`, a file or directory outside the working directory, opened to the snippets: `letters` are of `r`
---- (read), `w` (write), `x` (run) and `c` (create and remove). The user decides, or the judge of auto mode for
---- them, which opens nothing to be written. It holds from the next tool call on, not in this snippet, and what this one left
---- running ends. Raises where it stays closed.
+--- Requests access to `path`, a file or directory outside the working directory. `letters` combines `r` (read), `w`
+--- (write), `x` (run), and `c` (create and remove). The user decides, or the auto-mode judge decides for them without
+--- granting write access. Granted access takes effect on the next tool call, not in the current snippet, and anything
+--- left running by this snippet ends. Raises if access is denied.
 --- @entry an agent's snippet calls it by name
 function Host.request_access(path: string, letters: string)
   local got, why = Host.call("access.request", { path = path, letters = letters })
@@ -793,18 +799,19 @@ function Host.request_access(path: string, letters: string)
   end
 end
 
---- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as
---- `cosmic test` runs them, in the snippet's sandbox: what it printed, and `ok` where every test passed. It runs
---- with commands or without, as only cosmic itself may run.
+--- Runs the tests in `paths` (test files or directories, or the whole tree if omitted) in the snippet's sandbox, as
+--- `cosmic test` does. Returns the output and `ok` true if every test passed. It runs with or without commands, as
+--- only cosmic itself may run.
 --- @entry an agent's snippet calls it by name
 function Host.test(paths?: {string}): Host.Ran
   local ran = cosmic_ran("test", paths or {})
   return ran
 end
 
---- Writes `text` to the file `path`, in place of what it held, as `>` does, a device itself too; a link
---- to a file is replaced, not followed. A list of lines is written one a line, each ending in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
---- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
+--- Writes `text` to `path`, replacing its contents as `>` does (including writing to a device). A symlink to a file
+--- is replaced, not followed. A list of lines is written one per line, each ending in a newline. If `text` is not
+--- valid UTF-8 (such as a raw digest), it writes nothing and raises with the offset of the first invalid byte; use
+--- Fs.write for arbitrary bytes. Also raises if the file cannot be written.
 function Host.write(path: string, text: string | {string})
   local body = if text is string then text elseif #text == 0 then "" else table.concat(text, "\n") .. "\n" end
   local _, bad = utf8.len(body)
@@ -812,7 +819,7 @@ function Host.write(path: string, text: string | {string})
     error("host: write: " .. path .. ": byte " .. tostring(bad) .. " is not UTF-8 text, so nothing is written (a digest " ..
         "from Hash.sha256 is raw bytes: Hash.hex_sha256 spells it as sha256sum does; Fs.write writes bytes)", 2)
   end
-  -- What goes into a device leaves no file to tell of.
+  -- Writes to a device do not leave a file to report.
   local device = Fs.in_place(path) == true
   local ok, why = Fs.write_output(path, body)
   if not ok then raise("write", why) end
@@ -823,8 +830,9 @@ function Host.write(path: string, text: string | {string})
   end
 end
 
---- The Teal of `require("mcp." .. server)`: the records and functions a snippet calls the server's tools by
---- ([`cosmic.agent.mcp_module`]). A plain string, to print: where there is none, it says why.
+--- Returns the Teal declaration for `require("mcp." .. server)`: the records and functions a snippet uses to call the
+--- server's tools ([`cosmic.agent.mcp_module`]). Returns a plain string suitable for printing, or an error message if
+--- unavailable.
 --- @entry an agent's snippet calls it by name
 function Host.declaration(server: string): string
   local tools, why = tools_of(server)
@@ -832,20 +840,21 @@ function Host.declaration(server: string): string
   return McpModule.made(server, tools).teal
 end
 
---- The rows of one read-only SQLite statement on the agent's sessions.db, whose tables [`cosmic.agent.sessions`]
---- names (`?1` is the session's id); at most 512KB of JSON, so narrow a large one with LIMIT and OFFSET. Raises where it fails, as "host: ...".
+--- Runs a read-only SQLite query on the agent's sessions.db and returns its rows (`?1` is the session's id; see
+--- [`cosmic.agent.sessions`] for table names). Replies are capped at 512KB of JSON, so narrow large queries with
+--- LIMIT and OFFSET. Raises on failure as "host: ...".
 function Host.history(query: string): {Host.Row}
   return objects("history", { query = query })!
 end
 
---- The characters of a kept output one history call reads: JSON takes a control character as six bytes, so a part
---- stays within the 512KB a reply holds.
+--- Maximum characters of a kept output read per history call. JSON encodes a control character as six bytes, so this
+--- keeps each part within the 512KB reply limit.
 local OUTPUT_PART <const> = 64 * 1024
 
---- The text kept of output `id` of sessions.db, which the note atop a cut output names ("kept as output 17"): what
---- the tool's call gave, but for a run output past 64KB, of which its first 16KB and last 48KB are kept; bytes that
---- are not UTF-8 come back replaced. It reads any session's outputs, as Host.history does: a forked session's notes
---- name the outputs of the session it was copied from. Raises where it fails, as "host: output: ...".
+--- Returns the stored text for output `id` from sessions.db (referenced by notes on truncated output, such as "kept
+--- as output 17"). Holds the full tool output except for run outputs over 64KB, where only the first 16KB and last
+--- 48KB are kept; non-UTF-8 bytes are replaced. Reads outputs from any session, as Host.history does, so a forked
+--- session can read outputs from its source session. Raises on failure as "host: output: ...".
 --- @entry an agent's snippet calls it by name
 function Host.output(id: integer): string
   local function rows_of(query: string): {Host.Row}
@@ -871,9 +880,10 @@ function Host.output(id: integer): string
   return table.concat(parts)
 end
 
---- What the agent's tool `name` returns for `input`, as the model would call it: its text. Only a tool code may call
---- is called (`callers` "code" or "both", cosmic.agent.tools), under the agent's `before` and `after` as a call by
---- code. Raises where the call is refused or the tool's result is an error, as "host: use: ...".
+--- Calls the agent's tool `name` with `input` and returns its text, as the model would call it. Only tools allowed
+--- for code (`callers` "code" or "both", cosmic.agent.tools) can be called, and the call runs under the agent's
+--- `before` and `after` hooks as a code call. Raises as "host: use: ..." if the call is refused or the tool returns
+--- an error.
 --- @entry an agent's snippet calls it by name
 function Host.use(name: string, input?: {string: Json.Value}): string
   local none: {string: Json.Value} = {}
@@ -882,20 +892,22 @@ function Host.use(name: string, input?: {string: Json.Value}): string
   return answer
 end
 
---- The tools the MCP server `server` offers, as it lists them; the first call to a server starts it. Raises where it fails, as "host: ...".
+--- Returns the tools offered by the MCP server `server`. The first call to a server starts it. Raises on failure as
+--- "host: ...".
 function Host.tools(server: string): {{string: Json.Value}}
   return tools_of(server)!
 end
 
---- What the MCP server `server` replied for the tool `tool` called with `arguments`, read: its text, blocks and
---- `structuredContent`; a tool that ran and failed (`isError`) raises with its text. Raises where it fails, as "host: ...".
+--- Calls `tool` on the MCP server `server` with `arguments` and returns its text, blocks, and `structuredContent`. If
+--- the tool runs and fails (`isError`), raises with its text. Raises on failure as "host: ...".
 function Host.tool(server: string, tool: string, arguments?: {string: Json.Value}): Host.Result
   return tool_of(server, tool, arguments)!
 end
 
---- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its null
---- members taken out, as [`Host.tool`] calls it: for a tool that lists an `outputSchema`, which the client holds its
---- result to. A result with none raises, as does a call that fails, as [`Host.tool`] does.
+--- Calls `tool` on the MCP server `server` with `arguments` (as [`Host.tool`] does) and returns its
+--- `structuredContent` with null members removed. Intended for tools that declare an `outputSchema`, which the client
+--- validates the result against. Raises if the result has no `structuredContent` or if the call fails, as
+--- [`Host.tool`] does.
 function Host.structured(server: string, tool: string, arguments?: {string: Json.Value}): Json.Value
   local structured = tool_of(server, tool, arguments)!.structured
   if structured == nil then
@@ -904,13 +916,13 @@ function Host.structured(server: string, tool: string, arguments?: {string: Json
   return structured
 end
 
---- The most bytes of an image that one call carries in base64 (cmd/cosmic/agent_worker.tl, `MAX_CALL`).
+--- Maximum image size in bytes that one call can carry in base64 (cmd/cosmic/agent_worker.tl, `MAX_CALL`).
 local SHOWN_MOST <const> = 380 * 1024
 
---- `bytes`, an image, as one call can carry it: a larger one is a JPEG with fewer pixels. One that is cut short is refused
---- here, as a model's API refuses it, with each later request of the session.
+--- Returns image `bytes` sized to fit in one call, re-encoding larger images as smaller JPEGs. Rejects truncated
+--- images here because a model's API would reject them along with every later request in the session.
 local function carried(bytes: string): (string) | (nil, Failure)
-  -- Loaded where an image is shown, as the worker reads this module before each first snippet.
+  -- Loaded on demand when an image is shown, because the worker loads this module before the first snippet.
   local Image = require("cosmic.image")
   local whole, why = Image.decode(bytes)
   if whole == nil then return nil, why end
@@ -928,10 +940,10 @@ local function carried(bytes: string): (string) | (nil, Failure)
   return nil, Failure.new("the image is too large to show: cut out the part that matters")
 end
 
---- Shows the model an image with what the snippet prints, once the snippet has ended: `image` is the bytes of a PNG,
---- JPEG, GIF or WebP (`Host.show(Fs.read("plot.png")!)`), or what a tool of an MCP server replied, whose images are all shown. At
---- most four a snippet; a large one is made smaller. Raises where it fails, as "host: show: ...": also where the model
---- takes no images.
+--- Shows the model an image alongside the snippet's printed output once the snippet ends. `image` is either the bytes
+--- of a PNG, JPEG, GIF, or WebP (`Host.show(Fs.read("plot.png")!)`), or an MCP tool result (whose images are all
+--- shown). Allows at most four images per snippet and shrinks large ones. Raises on failure as "host: show: ...",
+--- including if the model does not accept images.
 --- @entry an agent's snippet calls it by name
 function Host.show(image: string | Host.Result)
   local all: mut {string} = {}
@@ -956,13 +968,12 @@ function Host.show(image: string | Host.Result)
   end
 end
 
---- Ends the turn with `text` as the reply to the user, once the snippet has run to its end: no request asks the model
---- for one, so a snippet that has what the user asked for saves a turn. `text` is a template, as [`Template.text`]
---- takes one, filled from `data`: `Host.reply("{{.n}} files, {{.big}} over 1 MB", { n = #files, big = big })`. Given
---- as a string literal, the build checks its slots against `data` before the snippet runs, and refuses a slot where
---- there is no data. Text that is no literal is replied as it is where it has no `{{`, and raises where it has one.
---- A snippet that raises gives no answer, and the last answer given is the one. Raises where it fails. (The agent's
---- call for it is named `answer`.)
+--- Ends the turn with `text` as the reply to the user once the snippet finishes. No further request goes to the
+--- model, so a snippet that already has the reply saves a turn. `text` is a template for [`Template.text`], filled
+--- from `data`: `Host.reply("{{.n}} files, {{.big}} over 1 MB", { n = #files, big = big })`. When `text` is a string
+--- literal, the build checks its slots against `data` before the snippet runs and refuses a slot with no data. A
+--- non-literal `text` is sent as is when it has no `{{`, and raises when it has one. A snippet that raises produces
+--- no reply, and the last reply given is the one used. Raises on failure. (The agent call for it is named `answer`.)
 --- @entry an agent's snippet calls it by name
 function Host.reply(text: Template.Source, data?: any)
   local _, why = Host.call("answer", { text = Template.text(text, data) })

@@ -7,23 +7,23 @@
 ---     end
 ---     print(HtmlTree.text(page)) -- "One\n\nTwo links"
 ---
---- No text is wrong: the HTML standard says what tree each text makes, whatever it leaves open, closes twice or puts in
---- the wrong place, and this is that tree. So a page always has an `<html>` element with a `<head>` and a `<body>` in it
---- (or a `<frameset>`), a `<tr>` stands in a `<tbody>`, and text that a table cannot hold stands ahead of the table.
+--- Every input produces a tree. The HTML standard defines the tree for any input, even with unclosed, duplicate or
+--- misplaced tags, and this module builds that tree. A page always has an `<html>` element containing `<head>` and
+--- `<body>` (or `<frameset>`). A `<tr>` sits inside a `<tbody>`, and text a table cannot hold moves before the table.
 ---
---- The text is UTF-8: decode a page in another encoding first. Bytes that are not UTF-8 are kept as they are. A byte order
---- mark at the start is dropped.
+--- Input must be UTF-8, so decode other encodings first. Invalid UTF-8 bytes are kept as they are. A leading byte
+--- order mark is dropped.
 ---
---- It reads as a browser does with scripts off: none runs, and what a `<noscript>` holds is elements. What a `<template>`
---- holds are its children here, where a browser keeps them apart. `<template shadowrootmode>` and `<template for>` are
---- plain templates.
+--- Parsing matches a browser with scripts off: no scripts run, and `<noscript>` contents parse as elements. A
+--- `<template>` holds its contents as children here, whereas a browser keeps them separate.
+--- `<template shadowrootmode>` and `<template for>` are plain templates.
 ---
---- The one refusal is of a text made to be slow, since the standard's rules let a small text make a very large tree, or
---- look through thousands of open elements at each tag. Work past a limit that grows with the text is a failure.
+--- The parser refuses inputs crafted to be slow. HTML rules allow a small input to build a huge tree or scan
+--- thousands of open elements at each tag. Work past a limit that scales with input length fails.
 ---
---- A tree may be as deep as the text is long. So walk a page from outside with [`HtmlTree.elements`] and
---- [`HtmlTree.text`], which do not recurse; [`cosmic.html.markdown`] writes one as Markdown. The tree is the caller's own,
---- to change as it likes. A page's text is not safe to put in another page: escape it with [`cosmic.html`].
+--- A tree can be as deep as the input is long. Walk a page with [`HtmlTree.elements`] and [`HtmlTree.text`], which do
+--- not recurse. [`cosmic.html.markdown`] writes a page as Markdown. You own the returned tree and can modify it. Text
+--- from a page is not safe to embed in another page: escape it with [`cosmic.html`].
 --- @public
 --- @computes
 
@@ -32,19 +32,19 @@ local Failure = require("cosmic.failure")
 local ShownElements = require("cosmic.html.shown")
 
 local record HtmlTree
-  --- What an element's name belongs to: HTML itself, or the SVG and MathML inside `<svg>` and `<math>`.
+  --- The namespace an element belongs to: HTML, or SVG and MathML inside `<svg>` and `<math>`.
   enum Namespace "html" "svg" "math" end
 
   --- An element.
   record Element
-    --- Which of the nodes this is.
+    --- The node kind.
     kind: "element"
     --- Its name: in lower case in HTML and MathML, as SVG spells it in SVG (`linearGradient`).
     name: string
-    --- What its name belongs to. A `<title>` in an `<svg>` is of "svg".
+    --- The element's namespace. A `<title>` inside `<svg>` has namespace "svg".
     namespace: Namespace
-    --- Each attribute's value by its name, which is spelled as an element's is; "" for one with no value. Of a name
-    --- given twice the first stands.
+    --- Attribute values keyed by name, with the same casing rules as element names. An attribute with no value maps
+    --- to "". When an attribute appears more than once, the first value wins.
     attributes: mut {string: string}
     --- What it holds, in order.
     children: mut {Node}
@@ -76,7 +76,7 @@ local record HtmlTree
     data: string
   end
 
-  --- A document type; "" for a part it does not have.
+  --- A document type. A missing part is "".
   record Doctype
     --- Which of the nodes this is.
     kind: "doctype"
@@ -91,18 +91,18 @@ local record HtmlTree
   --- What a page or an element may hold.
   type Node = Element | Text | Comment | Instruction | Doctype
 
-  --- A whole page, or what a text read `inside` an element makes.
+  --- A whole page, or the result of reading text `inside` an element.
   record Document
-    --- That this is a document, and not an element.
+    --- Marks this node as a document, not an element.
     kind: "document"
     --- What it holds, in order.
     children: mut {Node}
   end
 
   record Options
-    --- Read the text as what an element of this name holds, rather than as a page: `"tr"` for `<td>1<td>2`. The
-    --- document then holds the nodes themselves, with no `<html>` around them. An element of SVG or MathML is named
-    --- `"svg path"` or `"math mi"`, and `"svg"` and `"math"` are the outer ones. What is no name raises.
+    --- Reads the text as the content of an element of this name instead of a page: `"tr"` for `<td>1<td>2`. The
+    --- document then holds the nodes themselves, with no `<html>` around them. Name an SVG or MathML element as
+    --- `"svg path"` or `"math mi"`, using `"svg"` and `"math"` for the outer elements. An invalid name raises.
     inside?: string
   end
 end
@@ -112,16 +112,16 @@ local type Element = HtmlTree.Element
 local type Text = HtmlTree.Text
 local type Document = HtmlTree.Document
 
---- The work a text may take, in steps (an open element passed, or a node put in its place): so many, and so many more for
---- each byte. Real pages take under 1 a byte. An element made again, which no tag of the text pays for, is more of them:
---- it takes ten times as long, and memory.
+--- Step budget for reading a text, where one step is passing an open element or inserting a node: a base allowance
+--- plus a per-byte allowance. Real pages take under 1 step per byte. A recreated element has no tag in the input to
+--- pay for it, so it costs more steps: it takes ten times as long and uses memory.
 local STEPS <const> = 1000000
 local STEPS_A_BYTE <const> = 10
 local STEPS_AGAIN <const> = 10
 --- The bytes of a name or a value that take about as long to compare as a step.
 local BYTES_A_STEP <const> = 256
 
---- The words of `text` by themselves in lower case.
+--- Maps each word in `text` from its lower-case form to the word itself.
 local function by_lower(text: string): {string: string}
   local out: mut {string: string} = {}
   for word in text:gmatch("%S+") do
@@ -149,7 +149,7 @@ local SVG_ELEMENTS <const> = by_lower(
     "feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence foreignObject glyphRef " ..
     "linearGradient radialGradient textPath")
 
---- The elements no end tag of a plain element closes past, and which the rules for misnested tags stop at.
+--- Elements that a plain end tag cannot close past, and where the rules for misnested tags stop.
 local SPECIAL <const> = ShownElements.set(
   "address applet area article aside base basefont bgsound blockquote body br button caption center col colgroup dd " ..
     "details dir div dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header " ..
@@ -161,10 +161,10 @@ local SPECIAL <const> = ShownElements.set(
 local MATH_TEXT <const> = ShownElements.set("mi mo mn ms mtext")
 local SVG_HTML <const> = ShownElements.set("foreignObject desc title")
 
---- Where a search for an open element stops, whichever scope it is of.
+--- Elements where a search for an open element stops in any scope.
 local BOUNDS <const> = ShownElements.set("applet caption html table td th marquee object select template")
 
---- The elements whose end tag may be left out, all of them, and those of tables too.
+--- Elements whose end tag may be omitted, first without table elements and then with them.
 local IMPLIED <const> = ShownElements.set("dd dt li optgroup option p rb rp rt rtc")
 local IMPLIED_ALL <const> = ShownElements.set("caption colgroup dd dt li optgroup option p rb rp rt rtc tbody td tfoot th thead tr")
 
@@ -173,14 +173,14 @@ local TABLE_BODIES <const> = ShownElements.set("tbody tfoot thead")
 local CELLS <const> = ShownElements.set("td th")
 --- The parts of a table that hold no text of their own.
 local TABLE_PARTS <const> = ShownElements.set("table tbody template tfoot thead tr")
---- What a tag of a table's part closes the open elements back to.
+--- Elements that a table-part tag closes the open-element stack back to.
 local TABLE_CONTEXT <const> = ShownElements.set("table template html")
 local BODY_CONTEXT <const> = ShownElements.set("tbody tfoot thead template html")
 local ROW_CONTEXT <const> = ShownElements.set("tr template html")
 --- The start tags of a table's parts, which end a cell and a caption.
 local TABLE_TAGS <const> = ShownElements.set("caption col colgroup tbody td tfoot th thead tr")
 
---- The start tags that end SVG and MathML, since they are of HTML alone.
+--- HTML-only start tags that break out of SVG and MathML.
 local BREAKS_OUT <const> = ShownElements.set(
   "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta " ..
     "nobr ol p pre ruby s small span strong strike sub sup table tt u ul var")
@@ -220,7 +220,7 @@ local END_BLOCKS <const> = ShownElements.set(
   "address article aside blockquote button center details dialog dir div dl fieldset figcaption figure footer header " ..
     "hgroup listing main menu nav ol pre search section select summary ul")
 
---- How the public identifiers of old document types start, in lower case, that browsers read in quirks mode.
+--- Lower-case prefixes of old document type public identifiers that trigger quirks mode in browsers.
 local QUIRKS <const>: {string} = {
   "+//silmaril//dtd html pro v0r11 19970101//",
   "-//as//dtd html 3.0 aswedit + extensions//",
@@ -286,7 +286,7 @@ local enum Mode
   "in frameset" "after frameset" "after after body" "after after frameset"
 end
 
---- The scopes a search for an open element is of: they differ in where it stops.
+--- Scopes for searching open elements. Each differs in where the search stops.
 local enum Scope "any" "item" "button" "table" end
 
 --- A start tag.
@@ -310,7 +310,7 @@ local record Open
   special: boolean
   --- Whether a search in any scope but a table's stops here.
   bound: boolean
-  --- Whether HTML is read in it, though it is not of HTML: for text and most start tags, or for all of them.
+  --- Whether a non-HTML element accepts HTML inside it: for text and most start tags, or for all of them.
   holds_text: boolean
   holds_html: boolean
   mut parent: Holder
@@ -357,7 +357,7 @@ local function copy(attributes: {string: string}): mut {string: string}
   return out
 end
 
---- Whether a page of this document type is read in quirks mode, where a table does not end a paragraph.
+--- Returns whether a document type puts the page in quirks mode, where a table does not end a paragraph.
 local function has_quirks(name: string?, public: string?, system: string?, forced: boolean): boolean
   if forced or name ~= "html" then return true end
   if (system or ""):lower() == "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd" then
@@ -376,12 +376,12 @@ local function has_quirks(name: string?, public: string?, system: string?, force
   return old and (system == nil or system == "")
 end
 
---- The tree construction of the standard (13.2.6), whose steps the methods below follow in its order and by its names.
+--- HTML tree construction (standard section 13.2.6). The methods below follow its steps in order and use its names.
 local class Builder
   document: Document
-  --- The element whose content the text is, where it is no page.
+  --- The context element when reading a fragment instead of a full page.
   context: Open?
-  --- The open elements, outermost first, and how many of HTML there are of each name.
+  --- The open elements, outermost first, and the count of open HTML elements by name.
   stack: mut {Open}
   counts: mut {string: integer}
   --- The formatting elements to open again, and the markers between them.
@@ -418,7 +418,8 @@ local class Builder
 
   -- The places of nodes.
 
-  --- Where the next node goes, or a node of `into`: the standard's "appropriate place for inserting a node".
+  --- Returns where the next node (or a node for `into`) goes: the standard's "appropriate place for inserting a
+  --- node".
   function place(self, into?: Open): Place
     local target = into or self:current()
     if not self.fostering or not target.html or TABLE_PARTS[target.name] ~= true or target.name == "template" then
@@ -436,7 +437,7 @@ local class Builder
     return { parent = stack[1]!.node }
   end
 
-  --- The index in `parent` of its child `node`, looked for from the end, where it mostly is.
+  --- Returns the index of `node` in `parent`, searching from the end where it usually is.
   function index_of(self, parent: Holder, node: HtmlTree.Node): integer?
     local children = parent.children
     for i = #children, 1, -1 do
@@ -489,7 +490,7 @@ local class Builder
     if entry.html then self.counts[entry.name] = self:count(entry.name) + 1 end
   end
 
-  --- Takes the open element at `at` out.
+  --- Removes and returns the open element at `at`.
   function close_at(self, at: integer): Open
     self.left = self.left - (#self.stack - at)
     local entry = table.remove(self.stack, at)!
@@ -502,7 +503,7 @@ local class Builder
     return self:close_at(#self.stack)
   end
 
-  --- The index of the open element `entry`.
+  --- Returns the index of the open element `entry`.
   function depth_of(self, entry: Open): integer?
     local stack = self.stack
     for i = #stack, 1, -1 do
@@ -517,7 +518,7 @@ local class Builder
     if at ~= nil then self:close_at(at) end
   end
 
-  --- Closes elements up to and with the innermost of HTML of one of `names`, which is open.
+  --- Closes open elements through the innermost HTML element in `names`.
   function pop_to(self, names: {string: boolean})
     while #self.stack > 1 do
       local entry = self:pop()
@@ -532,14 +533,14 @@ local class Builder
     end
   end
 
-  --- Closes elements until the innermost is of HTML and one of `names`, among which is "html".
+  --- Closes elements until the innermost is an HTML element in `names` (which includes "html").
   function pop_back_to(self, names: {string: boolean})
     while #self.stack > 1 and not (self:current().html and names[self:current().name] == true) do
       self:pop()
     end
   end
 
-  --- Closes the elements whose end tag may be left out, but `except`.
+  --- Closes open elements whose end tag may be omitted, except `except`.
   function imply(self, except?: string)
     while true do
       local entry = self:current()
@@ -548,7 +549,7 @@ local class Builder
     end
   end
 
-  --- Whether an element of HTML of one of `names` is open in `scope`.
+  --- Returns whether an HTML element in `names` is open in `scope`.
   function any_in_scope(self, names: {string: boolean}, scope: Scope): boolean
     local stack = self.stack
     for i = #stack, 1, -1 do
@@ -650,7 +651,7 @@ local class Builder
     }
   end
 
-  --- Whether the start tags of two elements of one name had the same attributes.
+  --- Returns whether two start tags of the same element name had the same attributes.
   function same_attributes(self, a: {string: string}, b: {string: string}): boolean
     local more = 0
     for name, value in pairs(a) do
@@ -688,7 +689,7 @@ local class Builder
     if at ~= nil then self:unlist_at(at) end
   end
 
-  --- Lists `entry`, of which at most three alike stay.
+  --- Adds `entry` to the formatting list, keeping at most three matching entries.
   function list(self, entry: Open)
     local alike = 0
     local earliest = 0
@@ -707,7 +708,7 @@ local class Builder
     entry.listed = true
   end
 
-  --- An element made of the start tag that made `entry`, at no place yet.
+  --- Creates a new element from the start tag that made `entry`, without inserting it yet.
   function again(self, entry: Open, parent: Holder): Open
     self.left = self.left - STEPS_AGAIN
     local attributes = copy(entry.node.attributes)
@@ -718,7 +719,7 @@ local class Builder
       { kind = "element", name = entry.name, namespace = "html", attributes = attributes, children = {} }, parent)
   end
 
-  --- Opens again the formatting elements that something else closed.
+  --- Reopens the formatting elements that another element closed.
   function reconstruct(self)
     local list = self.formatting
     local at = #list + 1
@@ -748,7 +749,7 @@ local class Builder
     end
   end
 
-  --- The innermost formatting element of `name` since the last marker.
+  --- Returns the innermost formatting element named `name` since the last marker.
   function formatting_of(self, name: string): Open?
     local list = self.formatting
     for i = #list, 1, -1 do
@@ -760,7 +761,7 @@ local class Builder
     return nil
   end
 
-  --- Any other end tag in a page's body.
+  --- Handles any other end tag in a page's body.
   function end_plain(self, name: string)
     local stack = self.stack
     local cost = 1 + #name // BYTES_A_STEP
@@ -776,14 +777,14 @@ local class Builder
     end
   end
 
-  --- Takes the element `entry` out of its parent.
+  --- Removes `entry` from its parent.
   function detach(self, entry: Open)
     local at = self:index_of(entry.parent, entry.node)
     if at ~= nil then table.remove(entry.parent.children, at) end
   end
 
-  --- The end tag of the formatting element `name`: the standard's adoption agency algorithm, which gives what stands in
-  --- the element, and is not closed by the tag, a formatting element of its own.
+  --- Handles the end tag of formatting element `name` using the standard's adoption agency algorithm. Content inside
+  --- the element that the tag does not close gets its own formatting element.
   function adopt(self, name: string)
     local stack = self.stack
     local list = self.formatting
@@ -852,7 +853,7 @@ local class Builder
       local place = self:place(common)
       self:insert(last.node, place)
       last.parent = place.parent
-      -- What the block holds goes into a new element of the subject's, alone in the block.
+      -- Moves the block's children into a new copy of the subject, leaving it as the block's only child.
       local new = self:again(subject, block.node)
       local from = block.node.children
       local held = new.node.children
@@ -884,7 +885,7 @@ local class Builder
 
   -- The modes.
 
-  --- The mode that the open elements ask for: the standard's "reset the insertion mode appropriately".
+  --- Sets the insertion mode from the open elements: the standard's "reset the insertion mode appropriately".
   function reset_mode(self)
     local stack = self.stack
     for i = #stack, 1, -1 do
@@ -924,7 +925,7 @@ local class Builder
     end
   end
 
-  --- Whether what is read stands in a `<template>`.
+  --- Returns whether the current position is inside a `<template>`.
   function in_template(self): boolean
     local context = self.context
     return self:count("template") > 0 or (context ~= nil and context.html and context.name == "template")
@@ -946,7 +947,7 @@ local class Builder
     self.mode = "in body"
   end
 
-  --- What a tag or text that the modes ahead of a page's body do not hold makes, ahead of being read again.
+  --- Advances past a pre-body mode by creating any implied element so the current token can be read again.
   function leave(self)
     local mode = self.mode
     if mode == "initial" then
@@ -971,7 +972,7 @@ local class Builder
 
   -- Start tags.
 
-  --- A start tag of what a page's head holds, read by the head's rules in any mode.
+  --- Handles a head start tag using the head rules, from any mode.
   function start_head(self, tag: Tag)
     local name = tag.name
     if name == "title" then
@@ -991,7 +992,7 @@ local class Builder
     end
   end
 
-  --- Closes the innermost `name` of an item of a list, where no other block is open in it.
+  --- Closes the innermost `name` of a list item when no other block is open inside it.
   function close_item(self, names: {string: boolean})
     local stack = self.stack
     for i = #stack, 1, -1 do
@@ -1166,13 +1167,13 @@ local class Builder
     end
   end
 
-  --- Whether the text is what a `<select>` holds.
+  --- Returns whether the fragment context is a `<select>`.
   function in_select(self): boolean
     local context = self.context
     return context ~= nil and context.html and context.name == "select"
   end
 
-  --- Closes the table in the way of a tag, and says whether there was one.
+  --- Closes the open table if one is in scope, and returns whether one was closed.
   function close_table(self): boolean
     if not self:in_scope("table", "table") then return false end
     self:pop_until("table")
@@ -1225,7 +1226,7 @@ local class Builder
     end
   end
 
-  --- Closes the caption, the row or the cell in the way of a table's tag, and says whether there was one.
+  --- Closes the open caption, row or cell if one is in scope, and returns whether one was closed.
   function close_caption(self): boolean
     if not self:in_scope("caption", "table") then return false end
     self:imply()
@@ -1258,7 +1259,7 @@ local class Builder
     self.mode = "in row"
   end
 
-  --- A start tag, read by the rules of HTML.
+  --- Handles a start tag using the HTML rules.
   function start(self, tag: Tag)
     local mode = self.mode
     local name = tag.name
@@ -1447,7 +1448,7 @@ local class Builder
     end
   end
 
-  --- An end tag, read by the rules of HTML.
+  --- Handles an end tag using the HTML rules.
   function finish(self, name: string)
     local mode = self.mode
     if mode == "in body" then
@@ -1537,7 +1538,7 @@ local class Builder
       return
     elseif name == "br" or (mode ~= "in head noscript" and (name == "body" or name == "html" or name == "head")) then
       if mode == "after head" and name == "head" then return end
-      -- What a page's start leaves out is made, and the tag read again.
+      -- Creates the missing start-of-page elements and reads the tag again.
       self:leave()
       self:finish(name)
     end
@@ -1553,7 +1554,7 @@ local class Builder
     if self.frameset_ok and text:find("[^ \t\n\f\r]") ~= nil then self.frameset_ok = false end
   end
 
-  --- Text read by the rules of HTML.
+  --- Handles text using the HTML rules.
   function text(self, text: string)
     local at = 1
     while at <= #text do
@@ -1598,7 +1599,7 @@ local class Builder
     end
   end
 
-  --- Ends the text a table was given: it goes ahead of the table unless it is all spaces.
+  --- Flushes pending table text, placing it before the table unless it is all spaces.
   function flush_table_text(self)
     if self.mode ~= "in table text" then return end
     self.mode = self.original
@@ -1615,7 +1616,8 @@ local class Builder
 
   -- SVG and MathML.
 
-  --- The element that says how the next token is read: the context where only the root is open.
+  --- Returns the element that governs how the next token is read, using the context element when only the root is
+  --- open.
   function adjusted(self): Open?
     if #self.stack == 1 and self.context ~= nil then return self.context end
     return self.stack[#self.stack]
@@ -1686,7 +1688,7 @@ local class Builder
 
   -- The rest.
 
-  --- A comment or an instruction.
+  --- Inserts a comment or processing instruction.
   function aside(self, node: HtmlTree.Node)
     local mode = self.mode
     local at = self:adjusted()
@@ -1709,7 +1711,7 @@ local class Builder
     self.mode = "before html"
   end
 
-  --- The end of the text: makes what a page has at least, and ends the templates.
+  --- Finishes the document at end of input, creating required page elements and closing open templates.
   function stop(self)
     if self.mode == "text" then
       self:pop()
@@ -1732,7 +1734,7 @@ local class Builder
     end
   end
 
-  --- Reads `text`, and returns whether it took no more steps than it may.
+  --- Reads `text` and returns whether it stayed within the step budget.
   function read(self, text: string): boolean
     local at = if text:sub(1, 3) == "\u{FEFF}" then 4 else 1 end
     while true do
@@ -1774,14 +1776,14 @@ local class Builder
   end
 end
 
---- How the text of an element is read where a text is what it holds.
+--- Tokenizer mode for elements whose content is read as text.
 local INSIDE <const>: {string: raw.Mode} = {
   title = "rcdata", textarea = "rcdata", style = "rawtext", xmp = "rawtext", iframe = "rawtext", noembed = "rawtext",
   noframes = "rawtext", script = "script", plaintext = "plaintext",
 }
 
---- The page `text` is, or with `inside` what it is in an element of that name. A failure only for a text that takes far
---- more work than a page of its length does.
+--- Reads `text` as an HTML page, or as the content of the element named by `inside`. Fails only when `text` takes far
+--- more work than a normal page of its length.
 function HtmlTree.read(text: string, opts?: HtmlTree.Options): (HtmlTree.Document) | (nil, Failure)
   local document: Document = { kind = "document", children = {} }
   local inside = if opts ~= nil then opts.inside else nil end
@@ -1827,12 +1829,12 @@ function HtmlTree.read(text: string, opts?: HtmlTree.Options): (HtmlTree.Documen
   return document
 end
 
---- The elements in `node`, in the order of their start tags, `node` itself left out; with `name`, those of that name.
---- The first is `HtmlTree.elements(page, "main")[1]`. SVG has elements of names that HTML has too, such as `<title>` and
---- `<a>`: their `namespace` tells them apart.
+--- Returns the elements inside `node` in start-tag order, excluding `node` itself. If `name` is given, returns only
+--- elements with that name; the first is `HtmlTree.elements(page, "main")[1]`. SVG shares some element names with
+--- HTML, such as `<title>` and `<a>`, so check `namespace` to tell them apart.
 function HtmlTree.elements(node: HtmlTree.Element | HtmlTree.Document, name?: string): {HtmlTree.Element}
   local found: mut {Element} = {}
-  -- What is left to look at, the next last.
+  -- Elements left to visit, with the next one at the end.
   local rest: mut {Element} = {}
   local children = node.children
   while true do
@@ -1868,7 +1870,7 @@ local class Writer
     self.lines, self.tabs, self.space = 0, 0, false
   end
 
-  --- The words of `text`.
+  --- Writes the words of `text` with collapsed spaces.
   function words(self, text: string)
     local from = text:find("[^ \t\n\f\r]")
     if from == nil then
@@ -1882,7 +1884,7 @@ local class Writer
     self.space = ends
   end
 
-  --- `text` with its spaces, but for the line feeds at its end.
+  --- Writes `text` preserving its spaces, turning trailing line feeds into pending line breaks.
   function verbatim(self, text: string)
     local stop = #text
     while stop > 0 and text:byte(stop) == 10 do stop = stop - 1 end
@@ -1890,7 +1892,7 @@ local class Writer
     self.lines = self.lines + #text - stop
   end
 
-  --- The edge of an element that stands on lines of its own, `lines` below what is ahead of it.
+  --- Marks the boundary of a block element, ensuring at least `lines` line feeds before the next text.
   function edge(self, lines: integer)
     self.lines = math.max(self.lines, lines)
     self.tabs = 0
@@ -1905,14 +1907,15 @@ local record Shown
   mut at: integer
 end
 
---- The text a person sees in `node`: spaces and line feeds run together as on a page, each block on lines of its own, an
---- empty line between paragraphs, a tab ahead of each cell of a row but the first (none where it begins with a block),
---- and a `<pre>` as it is. Ask for the text of the `<pre>`, not of a `<code>` in it, whose lines would be run together.
+--- Returns the visible text of `node`. Spaces and line feeds collapse as on a page, each block stands on its own
+--- lines, paragraphs have an empty line between them, and a `<pre>` stays as it is. Each cell of a row after the
+--- first gets a leading tab, unless it begins with a block. Pass the `<pre>` itself rather than a `<code>` inside it,
+--- because a `<code>` collapses its lines.
 ---
---- Left out is what a page does not show: its head, scripts, styles, templates, what stands in for a film, and an
---- element with the attribute `hidden`. An element that is `node` itself is never left out, so that a `<title>` gives its
---- text, and a `<script>` or a `<style>` its text as it is. No style is read, so text that a style hides is shown, and so
---- is what a closed `<details>` holds.
+--- Parts a page does not show are omitted: its head, scripts, styles, templates, what stands in for a film, and any
+--- element with the `hidden` attribute. `node` itself is never omitted, so a `<title>` gives its text, and a
+--- `<script>` or `<style>` gives its text as it is. No style is read, so text that a style hides is shown, along with
+--- the contents of a closed `<details>`.
 function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
   if node.kind == "element" and (INSIDE[node.name] == "script" or INSIDE[node.name] == "rawtext") then
     local parts: mut {string} = {}

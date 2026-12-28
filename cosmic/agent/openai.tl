@@ -1,23 +1,24 @@
 --- @public
---- OpenAI as a [`cosmic.agent.provider`]: its models, those of Codex too, through its Responses API. Use it with
---- `cosmic agent --model sol`, or `astra`, `terra` or `luna` (the latest of each, [`OpenAI.MODELS`]), or with a model as
---- OpenAI names it (`--model gpt-6.2-sol`; https://developers.openai.com/api/docs/models lists them). A model must take
---- function tools and a reasoning effort: gpt-5 or later.
+--- OpenAI as a [`cosmic.agent.provider`], serving OpenAI and Codex models through the Responses API. Use
+--- `cosmic agent --model sol`, `astra`, `terra` or `luna` (the latest of each, [`OpenAI.MODELS`]), or any OpenAI
+--- model name (`--model gpt-6.2-sol`, listed at https://developers.openai.com/api/docs/models). The model must
+--- support function tools and reasoning effort (gpt-5 or later).
 ---
---- It signs with OPENAI_API_KEY, a key of https://platform.openai.com/api-keys, sent as a bearer token and never kept or
---- shown. OPENAI_BASE_URL, where set, replaces https://api.openai.com/v1.
+--- Requests authenticate with OPENAI_API_KEY (from https://platform.openai.com/api-keys), sent as a bearer token and
+--- never stored or shown. When set, OPENAI_BASE_URL replaces https://api.openai.com/v1.
 ---
---- The conversation stays in the Messages API's form, and here (`store` is false: OpenAI is asked to keep none). A request
---- shows it as the Responses API's items: the system prompt as its instructions, a message, a call of a tool and its
---- output each an item. The model's reasoning comes encrypted; the conversation keeps it on the reply, in
---- its place among the reply's items, and sends it back to the model that wrote it, so the model keeps its thinking across
---- tool turns. --effort goes as the request's reasoning effort. A call whose arguments are not JSON is
---- named in the message's `bad_calls`, so the model is told and sends it again.
+--- The conversation stays local in Messages API form (`store` is false, so OpenAI stores nothing). Each request
+--- translates it into Responses API items: the system prompt becomes instructions, and each message, tool call and
+--- tool output becomes an item. Encrypted reasoning stays on the reply in its original position and is sent back to
+--- the model that wrote it, preserving thinking across tool turns. --effort sets the request's reasoning effort. A
+--- tool call whose arguments are not valid JSON is recorded in the message's `bad_calls`, so the model is told and
+--- sends it again.
 ---
---- A long conversation is summed up as [`cosmic.agent.compaction`] says, at 150k tokens at most, the summary sent as a
---- user message. The cache is OpenAI's own, which needs no mark and no warming: each request names its session
---- (`prompt_cache_key`), so that a conversation goes to the server that holds its cache. A reply does not say what it
---- cost: that is counted at the list prices ([`Agent.cost`]), which a project's faster service tier exceeds.
+--- Long conversations are summarized as [`cosmic.agent.compaction`] describes, up to 150k tokens, and the summary is
+--- sent as a user message. OpenAI manages prompt caching automatically with no markers or warming. Each request
+--- includes its session ID (`prompt_cache_key`) so the conversation routes to the server holding its cache. Replies
+--- do not include cost, so cost is calculated from list prices ([`Agent.cost`]), which a project's faster service
+--- tier exceeds.
 
 local Auth = require("cosmic.agent.auth")
 local Compaction = require("cosmic.agent.compaction")
@@ -29,11 +30,11 @@ local Stream = require("cosmic.agent.stream")
 local record OpenAI
   --- OpenAI's Responses API.
   provider: Provider
-  --- The latest of each of its families, by the name `--model` takes.
+  --- The latest model in each family, keyed by the name `--model` takes.
   MODELS: {string: string}
-  --- The most tokens a prompt may hold before the higher prices of a model apply to all of it.
+  --- Maximum prompt tokens before the model's higher pricing tier applies to the entire prompt.
   SHORT_PROMPT: integer
-  --- https://api.openai.com/v1, or what OPENAI_BASE_URL says in its place.
+  --- Returns https://api.openai.com/v1, or the value of OPENAI_BASE_URL when set.
   base_url: function(env: function(string): string?): string
   --- Signs with OPENAI_API_KEY.
   sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
@@ -45,7 +46,7 @@ OpenAI.SHORT_PROMPT = 272000
 local ROOT <const> = "https://api.openai.com/v1"
 local NO_INPUT <const>: {string: Json.Value} = {}
 
---- https://api.openai.com/v1, or what OPENAI_BASE_URL says in its place.
+--- Returns https://api.openai.com/v1, or the value of OPENAI_BASE_URL when set.
 function OpenAI.base_url(env: function(string): string?): string
   return Auth.root(env, "OPENAI_BASE_URL", ROOT)
 end
@@ -55,13 +56,14 @@ function OpenAI.sign(env: function(string): string?): (Auth.Sign) | (nil, Failur
   return Auth.keyed(env, "OPENAI_API_KEY", "cosmic.agent.openai")
 end
 
---- The blocks of a message's content, which is a string or blocks.
+--- Returns `content` as an array of blocks, wrapping a string as a text block.
 local function blocks_of(content?: Json.Value): {Json.Value}
   if content is string then return { { type = "text", text = content } } end
   return Json.array_of(content) or {}
 end
 
---- A block of the user's or of a tool's result as a part of an item; nil for one that the API takes no part of.
+--- Converts a user or tool-result content block to a Responses API item part, or returns nil if the API does not
+--- accept it.
 local function part_of(block: {string: Json.Value}): Json.Value?
   local text = block["text"]
   if block["type"] == "text" and text is string then return { type = "input_text", text = text } end
@@ -73,7 +75,7 @@ local function part_of(block: {string: Json.Value}): Json.Value?
   return if at ~= nil then { type = "input_image", image_url = at, detail = "auto" } else nil end
 end
 
---- What a call of a tool gave, as its item's output: a string where it is words alone.
+--- Converts a tool result block to a Responses API item output, using a plain string when it contains only text.
 local function output_of(block: {string: Json.Value}): Json.Value
   local failed = block["is_error"] == true
   local words: mut {string} = {}
@@ -90,7 +92,8 @@ local function output_of(block: {string: Json.Value}): Json.Value
   return Json.array(parts)
 end
 
---- A block of a reply as an item; nil for one that is none here (another provider's thinking).
+--- Converts a reply block to a Responses API item, or returns nil for blocks not used here (such as another
+--- provider's thinking).
 local function item_of(block: {string: Json.Value}, phase?: Json.Value): {string: Json.Value}?
   local kind, text, summed = block["type"], block["text"], block["content"]
   if kind == "text" and text is string then
@@ -108,8 +111,8 @@ local function item_of(block: {string: Json.Value}, phase?: Json.Value): {string
   return nil
 end
 
---- Whether `details`, a message's `reasoning_details`, are of this provider ([`message`]): one of them names a block.
---- OpenRouter's, of a model by the same name, name none.
+--- Returns true if `details` (a message's `reasoning_details`) came from this provider ([`message`]): at least one
+--- entry specifies a block. OpenRouter's entries for a model with the same name specify none.
 local function ours(details: {Json.Value}): boolean
   for _, it in ipairs(details) do
     if Json.integer_of((Json.object_of(it) or NO_INPUT)["block"]) ~= nil then return true end
@@ -117,14 +120,14 @@ local function ours(details: {Json.Value}): boolean
   return false
 end
 
---- The conversation as the items of a request to `model`; its reasoning left out where `drops_thinking`.
+--- Returns `messages` as request items for `model`, omitting reasoning when `drops_thinking` is true.
 local function items_of(messages: {Json.Value}, model: string, drops_thinking: boolean): mut {Json.Value}
   local out: mut {Json.Value} = {}
   for _, each in ipairs(messages) do
     local message = Json.object_of(each) or NO_INPUT
     local blocks = blocks_of(message["content"])
     if message["role"] == "assistant" then
-      -- What the model that is asked wrote goes back in the order it came, its reasoning among it ([`message`]).
+      -- Messages from `model` go back in their original order, including their reasoning ([`message`]).
       local details = if message["reasoning_model"] == model then Json.array_of(message["reasoning_details"]) else nil end
       local order = if details ~= nil and ours(details) then details else nil end
       for _, it in ipairs(order or {}) do
@@ -159,20 +162,20 @@ local function items_of(messages: {Json.Value}, model: string, drops_thinking: b
   return out
 end
 
---- The tools as the API's functions.
+--- Returns `tools` as API function definitions.
 local function functions(tools: Json.Value): {Json.Value}
   local out: mut {Json.Value} = {}
   for _, item in ipairs(Json.array_of(tools) or {}) do
     local tool = Json.object_of(item) or NO_INPUT
     local name, about, schema = tool["name"], tool["description"], tool["input_schema"]
-    -- Not strict, which is the default there and refuses a schema with an optional field.
+    -- Strict mode is the API default and rejects schemas with optional fields.
     out[#out + 1] = { type = "function", name = if name is string then name else "" end, strict = false,
       description = if about is string then about else "" end, parameters = if schema == nil then NO_INPUT else schema end }
   end
   return out
 end
 
---- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
+--- Returns the request body for `input`. If `ask` is given, appends it as a user message after the conversation.
 local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
   local items = items_of(input.messages, input.model, input.drops_thinking == true)
   if ask ~= nil then items[#items + 1] = { type = "message", role = "user", content = ask } end
@@ -184,7 +187,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
     stream = input.stream,
     store = false,
     include = Json.array({ "reasoning.encrypted_content" }),
-    -- A summary leaves the most of its tokens for its words.
+    -- A summary leaves most of its tokens for text.
     reasoning = { effort = if ask ~= nil then "low" else input.effort end },
   }
   if input.system .. input.where ~= "" then
@@ -198,7 +201,7 @@ local function body_of(input: Provider.Input, ask?: string): {string: Json.Value
   return out
 end
 
---- What `usage`, a response's, counts, as the Messages API counts it.
+--- Returns response `usage` counts in the Messages API format.
 local function usage_of(usage: {string: Json.Value}): {string: Json.Value}
   local details = Json.object_of(usage["input_tokens_details"]) or NO_INPUT
   local asked, cached = Stream.count(usage["input_tokens"]), Stream.count(details["cached_tokens"])
@@ -208,7 +211,7 @@ local function usage_of(usage: {string: Json.Value}): {string: Json.Value}
     cache_read_input_tokens = cached, cache_creation_input_tokens = written }
 end
 
---- The words of a message item, and whether it is a refusal.
+--- Returns the text of a message item and whether it is a refusal.
 local function words_of(item: {string: Json.Value}): string, boolean
   local words: mut {string} = {}
   local refused = false
@@ -224,8 +227,8 @@ local function words_of(item: {string: Json.Value}): string, boolean
   return table.concat(words), refused
 end
 
---- The message of a streamed reply. Its `reasoning_details` say the order its items came in: a reasoning item as it came,
---- any other as the number of its block, and its phase.
+--- Reads a streamed reply into a message. Its `reasoning_details` record the item order: reasoning items as received,
+--- and other items by block index and phase.
 local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local items: mut {integer: {string: Json.Value}} = {}
   local last = -1
@@ -263,9 +266,9 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local content: mut {Json.Value} = {}
   local bad: mut {string: Json.Value} = {}
   local order: mut {Json.Value} = {}
-  -- How many of `order` stand before the last block: reasoning that nothing follows is refused when it is sent back.
+  -- Number of `order` entries before the last content block: trailing reasoning is rejected if sent back.
   local followed = 0
-  -- `told`: whether `order` says more than the blocks do.
+  -- `told`: whether `order` holds information not in the content blocks.
   local calls, refused, told = false, false, false
   for at = 0, last do
     local item = items[at] or NO_INPUT
@@ -347,7 +350,8 @@ OpenAI.provider = {
   refuses_thinking = "invalid_encrypted_content",
   reports_cost = false,
   takes_audio = false,
-  -- The API does not say what a model takes. The least of those that reason takes over twice what a summary waits for.
+  -- The API does not report model context sizes. The smallest reasoning model supports over twice the compaction
+  -- threshold.
   context = function(_: string, _: function(path: string): string?): Provider.Context?
     return nil
   end,

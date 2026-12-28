@@ -1,7 +1,6 @@
---- Login with an OpenID Connect provider, for an app served to the
---- internet: the authorization code flow with PKCE (RFC 7636), the ID
---- token checked against the provider's published keys, and who logged
---- in kept in the app's session.
+--- Login with an OpenID Connect provider for an app served to the internet. It uses the authorization code flow with
+--- PKCE (RFC 7636), checks the ID token against the provider's published keys, and keeps the identity in the app's
+--- session.
 ---
 ---     local Html = require("cosmic.html")
 ---     local Session = require("cosmic.web.session")
@@ -32,67 +31,54 @@
 ---
 --- The middleware handles three paths itself, before the routes:
 ---
---- - `GET /auth/login?next=/admin` sends the browser to the provider,
----   with a new `state`, `nonce` and PKCE challenge kept in the session.
----   A request for it from another site that is not a navigation of the
----   browser's window (an image, a frame, a script, a fetch) is refused
----   403, so a page cannot push the logins under way out of the session;
---- - the path of `redirect_uri` takes the provider's response, trades the
----   code for tokens at the token endpoint, checks the ID token, and
----   keeps who logged in in a regenerated session, in place of who a
----   passkey logged in before, then sends the browser on to `next`;
---- - `POST /auth/logout` ends the session, and the login at the provider
----   too where `provider_logout` is given. A POST from another site is
----   refused 403, as [`cosmic.web.csrf`]'s Origin layer refuses one, with
----   `Sec-Fetch-Site: same-site` refused too. Behind a proxy that ends
----   TLS, set `trusted_proxy`, or every logout from a browser is refused.
+--- - `GET /auth/login?next=/admin` sends the browser to the provider and keeps a new `state`, `nonce` and PKCE
+---   challenge in the session. A cross-site request that is not a navigation of the browser's window (an image, a
+---   frame, a script or a fetch) is refused with 403, so another page cannot push logins under way out of the
+---   session.
+--- - The path of `redirect_uri` takes the provider's response, trades the code for tokens at the token endpoint, and
+---   checks the ID token. It regenerates the session, keeps the identity there (replacing any earlier passkey login),
+---   and sends the browser to `next`.
+--- - `POST /auth/logout` ends the session, and ends the login at the provider too when `provider_logout` is given. A
+---   POST from another site is refused with 403, as [`cosmic.web.csrf`]'s Origin layer refuses one, and
+---   `Sec-Fetch-Site: same-site` is refused too. Behind a proxy that ends TLS, set `trusted_proxy`, or every logout
+---   from a browser is refused.
 ---
---- Every other request goes on to the app with the identity the session
---- holds, which [`Web.who`] reads and [`Web.require_login`]
---- requires (`Web.require_login("oidc")` beside [`Web.passkeys`], where a
---- passkey must not do). [`cosmic.web.session`]'s middleware must run outside this
---- one: the session is where a login is kept.
+--- Every other request goes on to the app with the identity from the session. [`Web.who`] reads it and
+--- [`Web.require_login`] requires it (use `Web.require_login("oidc")` beside [`Web.passkeys`] when a passkey must not
+--- suffice). [`cosmic.web.session`]'s middleware must run outside this one, because the session keeps the login.
 ---
---- The provider is found by OpenID Connect Discovery from `issuer` on
---- the first login or logout, and its keys from its `jwks_uri`. What
---- discovery finds is kept while the process runs; the keys are kept an
---- hour, and fetched again, at most once a minute, when a token does
---- not check against them, as one signed by a key the provider has just
---- rolled to does not. A fetch follows no redirect, reads at most 64 KiB
---- and waits at most 5 seconds, through the server's run, so other requests are served
---- meanwhile. The token endpoint's reply must grant a Bearer
---- `access_token` with the `id_token`, as OpenID Connect Core (3.1.3.3)
---- says, in at most 64 KiB ([`Oauth.tokens`]): one that does not refuses
---- the login, 401. Where the provider cannot be reached the request gets 503,
---- and why is written to the app's sink. A discovery or fetch of the keys
---- that fails is not tried again for 10 seconds: the requests in between
---- get 503 at once. Since a stranger can start a trade of a code for
---- tokens with two requests, the trades are limited: one client address
---- may start 30 a minute, have 10 fail or be refused in a minute and have
---- 10 under way, and all clients together may have 600 fail or be refused
---- in a minute. Past that the callback responds 429, and the login under
---- way can come back to it. An IPv6 client counts by its /64, which one
---- host commonly holds whole; someone with 60 of them, or 60 IPv4
---- addresses, can still use up the limit of all. Behind a proxy, every
---- client has the proxy's address unless the app sets `trusted_proxy`.
+--- On the first login or logout, the middleware discovers the provider from `issuer` with OpenID Connect Discovery
+--- and fetches its signing keys from `jwks_uri`. Discovery results are kept while the process runs. Keys are kept for
+--- an hour, and fetched again at most once a minute when a token fails verification (such as after the provider rolls
+--- to a new key). Each fetch follows no redirects, reads at most 64 KiB, and waits at most 5 seconds through the
+--- server's run, so other requests are served meanwhile.
 ---
---- A login under way is kept in the session too: its `state`, `nonce`
---- and PKCE verifier. The signed cookie store
---- ([`cosmic.web.session.cookie`]) signs what it keeps but does not hide
---- it, so the browser can read them, which a code flow allows: the code
---- is the provider's to give and is used once. That store cannot revoke
---- a cookie either, so a logout there ends the session in the browser
---- alone; the SQLite store ([`cosmic.web.session.sqlite`]) ends it on the
---- server.
+--- The token endpoint's reply must be at most 64 KiB and grant a Bearer `access_token` with the `id_token`, as OpenID
+--- Connect Core (3.1.3.3) requires ([`Oauth.tokens`]). Otherwise, the login is refused with 401. If the provider
+--- cannot be reached, the request gets 503 and the reason is written to the app's sink. A failed discovery or key
+--- fetch is not retried for 10 seconds. Requests during that window get 503 right away.
 ---
---- A token is believed only as [`Jose.verify_jwt`] checks it, from the
---- issuer configured, for this client, with the `nonce` of the login
---- that asked for it. `redirect_uri`, `issuer` and the provider's
---- endpoints are https, or http to a loopback address, where a test
---- serves ([`Url.secure`]). `localhost` counts only for the URLs a
---- browser goes to: `redirect_uri`, `provider_logout` and the provider's
---- `end_session_endpoint`; this program fetches the rest, and a name
---- could resolve anywhere.
+--- Because any caller can start a code-for-token trade with two requests, trades are rate-limited:
+---
+--- - One client address may start 30 trades per minute, have 10 fail or be refused per minute, and have 10 under way
+---   at once.
+--- - All clients together may have 600 fail or be refused per minute.
+---
+--- Past these limits, the callback responds with 429, and the login under way can retry it. An IPv6 client counts by
+--- its /64, which one host commonly holds whole. Someone with 60 of those prefixes, or 60 IPv4 addresses, can still
+--- use up the shared limit. Behind a proxy, every client has the proxy's address unless the app sets `trusted_proxy`.
+---
+--- A login under way is also kept in the session: its `state`, `nonce` and PKCE verifier. The signed cookie store
+--- ([`cosmic.web.session.cookie`]) signs its data without hiding it, so the browser can read those values. The code
+--- flow allows this because only the provider issues the code and it is used once. The cookie store cannot revoke a
+--- cookie, so logout ends the session in the browser alone. The SQLite store ([`cosmic.web.session.sqlite`]) ends it
+--- on the server.
+---
+--- A token is accepted only if [`Jose.verify_jwt`] checks it, from the configured issuer, for this client, with the
+--- `nonce` of the login that asked for it. `redirect_uri`, `issuer` and the provider's endpoints must use https, or
+--- http to a loopback address for tests ([`Url.secure`]). `localhost` is allowed only for URLs the browser visits:
+--- `redirect_uri`, `provider_logout` and the provider's `end_session_endpoint`. This program fetches the other URLs
+--- itself, and a hostname could resolve anywhere.
 --- @public
 
 local Attempts = require("cosmic.web.attempts")
@@ -128,8 +114,8 @@ local record Oidc
     jwks_uri: string
     --- Where a login at the provider is ended, when it has one.
     end_session_endpoint?: string
-    --- Whether the provider names itself in its response to a login, as
-    --- `iss` (RFC 9207): then a response that does not is refused.
+    --- Whether the provider includes `iss` in its login response (RFC 9207). When true, a response without `iss` is
+    --- refused.
     iss_in_answer?: boolean
   end
 
@@ -159,23 +145,18 @@ local record Oidc
     logout_path?: string
     --- Where logout sends the browser after ("/").
     after_logout?: string
-    --- The absolute URL the provider sends the browser to after it ends
-    --- its own login, registered there as a post-logout redirect URI.
-    --- Given, and where the provider has an `end_session_endpoint`,
-    --- logout goes through the provider; else it ends the app's session
-    --- alone. Some providers want the login's ID token there too
-    --- (`id_token_hint`): it is sent where the session's store is on the
-    --- server ([`cosmic.web.session.sqlite`]), which then keeps the token
-    --- for it, all of its claims included, unless it is over 2 KiB.
+    --- The absolute URL the provider sends the browser to after ending its own login, registered there as a
+    --- post-logout redirect URI. When given and the provider has an `end_session_endpoint`, logout goes through the
+    --- provider. Otherwise, logout ends the app's session alone. Some providers also expect the login's ID token
+    --- (`id_token_hint`). It is sent when the session uses a server-side store ([`cosmic.web.session.sqlite`]), which
+    --- keeps the token with all of its claims unless it is over 2 KiB.
     provider_logout?: string
-    --- Claims of the ID token to keep in [`cosmic.web.identity.Oidc.claims`]
-    --- beside the standard ones (`groups`, say). Each is kept in the
-    --- session: under the signed cookie store, all of the session must
-    --- fit in its cookie, and a login whose claims do not is a 500.
+    --- ID token claims to keep in [`cosmic.web.identity.Oidc.claims`] beside the standard ones (for example,
+    --- `groups`). Each claim is stored in the session. Under the signed cookie store, the whole session must fit in
+    --- its cookie, or the login fails with 500.
     keep_claims?: {string}
-    --- How long a login counts, in nanoseconds, at least a second; nil for
-    --- as long as the session. It counts in whole seconds: a fraction is
-    --- dropped. It bounds no login with a passkey: [`Web.passkeys`] has its own.
+    --- How long a login lasts, in nanoseconds (at least one second), or nil to last as long as the session. Fractions
+    --- of a second are dropped. This does not bound passkey logins. [`Web.passkeys`] has its own.
     max_age_ns?: integer
     --- More parameters of the authorization request (`prompt`,
     --- `login_hint`, `hd`, ...). Those the flow sets itself are refused.
@@ -183,8 +164,7 @@ local record Oidc
     --- The algorithms the ID token may be signed with: all of
     --- [`Jose.Algorithm`]'s by default.
     algs?: {Jose.Algorithm}
-    --- The provider's metadata, given where it serves no discovery:
-    --- then nothing is discovered.
+    --- The provider's metadata, for a provider without discovery. When set, discovery is skipped.
     provider?: Provider
     --- Sends a request: see [`Oidc.Fetch`].
     fetch?: Fetch
@@ -195,7 +175,7 @@ end
 
 --- What a check of an ID token found.
 local record Verdict
-  --- The token's claims, where it is one to believe.
+  --- The token's claims, if the token is valid.
   claims?: {string: Json.Value}
   --- Why it is not.
   reason: string
@@ -208,17 +188,15 @@ local IDENTITY: Types.Key<Oidc.Identity> = Identities.OIDC
 
 --- The session key of who logged in.
 local KEPT <const> = Login.OIDC
---- The longest ID token a session keeps, in bytes, for the logout at the
---- provider that names it: it goes in a header, for which some proxies take
---- 4 KiB in all.
+--- The longest ID token a session keeps, in bytes, for provider logout. The token goes in a header, and some proxies
+--- limit headers to 4 KiB in all.
 local MAX_HINT <const> = 2048
 --- The logins under way, by state: each may take ten minutes.
 local PENDING: Login.Pending = Login.pending("_oidc_pending", 600)
 --- How long a request to the provider may take.
 local REQUEST_TIMEOUT <const> = 5 * 1000000000
---- How long a failed discovery or fetch of the keys is kept and given
---- again without asking the provider, in seconds: while the provider is
---- down or slow, a stream of requests costs one fetch a period.
+--- How long a failed discovery or key fetch is cached, in seconds. While the provider is down or slow, a stream of
+--- requests costs one fetch per period.
 local RETRY_SECONDS <const> = 10
 --- The trades of a code for tokens one client address may start in
 --- `EXCHANGE_WINDOW`.
@@ -233,8 +211,7 @@ local FAILURES <const> = 600
 local EXCHANGE_WINDOW <const> = Clock.minutes(1)
 --- How long the provider's keys are kept before they are fetched again.
 local KEYS_SECONDS <const> = 3600
---- How soon after a fetch of the keys a token with a key not yet seen
---- may fetch them again: a stream of forged tokens costs one fetch a
+--- Minimum seconds between key refetches triggered by an unknown key. A stream of forged tokens costs one fetch per
 --- period.
 local REFETCH_SECONDS <const> = 60
 
@@ -249,26 +226,21 @@ local OWN_PARAMS: {string: boolean} = {
   nonce = true, code_challenge = true, code_challenge_method = true,
 }
 
---- Whether `url` is https, or http to this machine. Where `browser`, a
---- browser goes to it and `localhost` counts; this program fetches any
---- other, and only a loopback address counts ([`Login.secure`]).
+--- Whether `url` is https, or http to this machine ([`Login.secure`]). When `browser` is true, a browser visits the
+--- URL and `localhost` is allowed. Otherwise, this program fetches it and only a loopback address is allowed.
 local function secure_url(url: string, browser?: boolean): boolean
   return Login.secure(url, browser == true) ~= nil
 end
 
---- `said`, the provider's words passed on by the browser, fit for a
---- problem's detail: RFC 6749 allows printable ASCII alone in `error`
---- and `error_description`, so any other byte becomes "?". At most 200
---- bytes are kept.
+--- Sanitizes `said` (a provider string passed through the browser) for a problem's detail. RFC 6749 allows only
+--- printable ASCII in `error` and `error_description`, so any other byte becomes "?". Keeps at most 200 bytes.
 local function plain(said: string): string
   return (said:sub(1, 200):gsub("[^ -~]", "?"))
 end
 
---- Whether `req` is a request from another site that is not a navigation
---- of the browser's window: one a page makes without the user (an
---- image, a frame, a script, a fetch). A link followed from another site
---- is a navigation of a document. A browser that sends no
---- `Sec-Fetch-Site` is not told apart; one that sends it without
+--- Whether `req` is a cross-site request that is not a navigation of the browser's window, such as an image, frame,
+--- script or fetch made by a page without the user. A link followed from another site is a document navigation. A
+--- browser that sends no `Sec-Fetch-Site` is allowed. One that sends a cross-site `Sec-Fetch-Site` without
 --- `Sec-Fetch-Mode` and `Sec-Fetch-Dest` is refused.
 local function cross_site_subresource(req: Types.Request): boolean
   local site = req.headers["sec-fetch-site"]
@@ -285,17 +257,14 @@ local function random_token(): string
   return (assert(Oauth.random(32)))
 end
 
---- Whether `url` has a fragment, which an authorization or token
---- endpoint must not (RFC 6749 sections 3.1 and 3.2), and after which a
---- query added to the URL would be part of the fragment.
+--- Returns whether `url` has a fragment. An authorization or token endpoint must not have one (RFC 6749 sections 3.1
+--- and 3.2), because a query added after a fragment becomes part of the fragment.
 local function has_fragment(url: string): boolean
   return url:find("#", 1, true) ~= nil
 end
 
---- The provider `doc`, a discovery document, describes, checked
---- against the issuer asked for: nil and why for one that names another
---- issuer (Discovery section 4.3) or lacks an endpoint, or an endpoint
---- that is not https.
+--- Parses the provider from discovery document `doc` and checks it against `issuer`. Returns nil and a reason if
+--- `doc` names another issuer (Discovery section 4.3), lacks an endpoint, or has an endpoint that is not https.
 local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Provider?, string
   if Json.string_of(doc["issuer"]) ~= issuer then
     return nil, "the discovery document names another issuer"
@@ -322,8 +291,7 @@ local function read_provider(doc: {string: Json.Value}, issuer: string): Oidc.Pr
   }, ""
 end
 
---- The identity a session keeps, or nil where it keeps none or one
---- that is not whole.
+--- Returns the identity stored in a session, or nil if none is present or it is incomplete.
 local function kept_identity(value: Json.Value?): Oidc.Identity?
   if value == nil then return nil end
   local object, _ = Json.to_object(value)
@@ -348,8 +316,8 @@ local function kept_identity(value: Json.Value?): Oidc.Identity?
   }
 end
 
---- The ID token kept with the login `value`, where `issuer` gave it to `client_id`: a store may hold the logins of
---- more than one, and each token is for its own provider's eyes.
+--- Returns the ID token stored with login `value` if `issuer` issued it to `client_id`. A store may hold logins for
+--- more than one provider or client, and each token belongs only to its own provider.
 local function hint_of(value: Json.Value?, issuer: string, client_id: string): string?
   local identity = kept_identity(value)
   if value == nil or identity == nil or identity.issuer ~= issuer then return nil end
@@ -358,15 +326,14 @@ local function hint_of(value: Json.Value?, issuer: string, client_id: string): s
   return Json.string_of(held["id_token"])
 end
 
---- What a login's trade with the provider came to.
+--- The result of a token exchange with the provider.
 local record Granted
   claims: {string: Json.Value}
   id_token: string
 end
 
---- The middleware of a login with an OpenID Connect provider: see the
---- module's description. Raises, naming it, for an option that cannot
---- work, before the app serves.
+--- Returns middleware for logging in with an OpenID Connect provider (see the module description). Raises with the
+--- option name if any option is invalid, before the app serves.
 ---
 ---     local auth = Web.oidc{ issuer = issuer, client_id = id, redirect_uri = uri }
 function Oidc.middleware(opts: Oidc.Options): Types.Middleware
@@ -425,7 +392,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     error("web: oidc: provider.issuer must be the issuer", 2)
   end
   if given ~= nil then
-    -- As a discovered one's are.
+    -- Applies the same checks as for a discovered provider.
     if not (secure_url(given.authorization_endpoint) and secure_url(given.token_endpoint) and
         secure_url(given.jwks_uri)) then
       error("web: oidc: provider's authorization_endpoint, token_endpoint and jwks_uri must be https URLs", 2)
@@ -448,13 +415,13 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   local keys_failure: string? = nil
   local keys_failed_at = 0
 
-  --- `failure` when it is from less than `RETRY_SECONDS` before `t`.
+  --- Returns `failure` if it occurred less than `RETRY_SECONDS` before `t`, or nil.
   local function recent(failure: string?, at: integer, t: integer): string?
     if failure ~= nil and t >= at and t - at < RETRY_SECONDS then return failure end
     return nil
   end
 
-  --- The JSON document at `url`, for `what`.
+  --- Fetches the JSON document at `url`, labelling any failure with `what`.
   local function document(what: string, url: string): ({string: Json.Value}) | (nil, Failure)
     local got, why = Oauth.document(url, { timeout_ns = REQUEST_TIMEOUT, request = fetch })
     if got == nil then return nil, Failure.within(why, what) end
@@ -465,7 +432,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return object
   end
 
-  --- The provider, asked of its discovery document.
+  --- Fetches and parses the provider's discovery document.
   local function discover(): (Oidc.Provider) | (nil, Failure)
     local doc, why = document("discovery", (opts.issuer:gsub("/$", "")) .. "/.well-known/openid-configuration")
     if doc == nil then return nil, why end
@@ -474,11 +441,11 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return found
   end
 
-  -- The document and the keys are each fetched once at a time: while a provider hangs, the requests that need one wait
-  -- on one fetch, then look again at what it left, and fetch where it left nothing.
+  -- The discovery document and keys are each fetched one at a time. While a fetch is in flight, other requests wait
+  -- for it, check its result, and fetch only if it left nothing.
   local discovery_flight = Poll.flight("a fetch of it is under way")
 
-  --- The provider, discovered on the first call that succeeds and kept.
+  --- Returns the provider, discovering and caching it on the first call that succeeds.
   local function discovered(): Oidc.Provider?, string
     while true do
       local have = provider
@@ -501,7 +468,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return found, ""
   end
 
-  --- The provider's keys, fetched.
+  --- Fetches the provider's keys.
   local function fetch_keys(p: Oidc.Provider): ({Jose.Jwk}) | (nil, Failure)
     local set, why = document("keys", p.jwks_uri)
     if set == nil then return nil, why end
@@ -512,8 +479,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
 
   local keys_flight = Poll.flight("a fetch of them is under way")
 
-  --- The provider's keys, fetched where none are kept, they are old, or
-  --- `fresh` asks and the last fetch is not too recent.
+  --- Returns the provider's keys. Fetches them if none are cached, the cached keys are stale, or `fresh` is true and
+  --- the last fetch is not too recent.
   local function provider_keys(p: Oidc.Provider, fresh: boolean): {Jose.Jwk}?, string
     while true do
       local t = now()
@@ -524,8 +491,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       local failed = recent(keys_failure, keys_failed_at, t)
       if failed ~= nil then return nil, failed end
       if not keys_flight:under_way() or not Poll.in_task() then break end
-      -- A fresh fetch may take the keys of one begun a moment before it
-      -- was asked for: a key rolled in that moment waits REFETCH_SECONDS.
+      -- A fresh request may reuse a fetch that started just before it; a key rotated during that window waits
+      -- REFETCH_SECONDS.
       local waited, cut = keys_flight:wait_out()
       if not waited then return nil, "keys: " .. cut.message end
     end
@@ -540,7 +507,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return got, ""
   end
 
-  --- The claims of `token`, checked, or why not.
+  --- Verifies `token` and returns its claims, or a verdict explaining why it failed.
   local function checked(p: Oidc.Provider, token: string, nonce: string): Verdict
     local jwt_opts: Jose.JwtOptions = {
       issuer = p.issuer, audience = opts.client_id, algs = opts.algs, now = now(),
@@ -605,9 +572,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return Response.redirect_external(Url.with_query(p.authorization_endpoint, Url.encode_query(params)), { status = 302 })
   end
 
-  --- Trades `code`, of the login under way `entry`, for tokens at `p`:
-  --- the claims to keep of who logged in and the ID token they are from, or
-  --- nil and the response that refuses the login.
+  --- Exchanges `code` for tokens at `p` using the pending login `entry`. Returns the verified claims and ID token, or
+  --- nil and the error response refusing the login.
   local function exchange(req: Types.Request, p: Oidc.Provider, entry: {string: Json.Value},
                           code: string): Granted?, Types.Response?
     local body, trouble = Oauth.post(p.token_endpoint, {
@@ -671,10 +637,9 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     end
     local p, why = discovered()
     if p == nil then return unreachable(req, why) end
-    -- Refused before the state is spent, so the browser can come back to it.
-    -- Nothing waits between asking and counting, and an address counts its
-    -- trades under way, so that trades waiting on the provider count too.
-    -- An IPv6 client counts by its /64, or one host has an address for each trade.
+    -- Refuse before spending the state so the browser can retry. Nothing waits between checking and counting, and
+    -- each address counts its in-flight exchanges so exchanges waiting on the provider count too. An IPv6 client
+    -- counts by its /64; otherwise one host would have a fresh address for each exchange.
     local address = Attempts.client_key(req)
     local wait_ns = math.max(by_address:wait_ns(address), failed_by_address:wait_ns(address),
       everyone:wait_ns(""))
@@ -690,7 +655,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     end
     by_address:failed(address)
     trading[address] = (trading[address] or 0) + 1
-    -- The count under way falls whatever the trade does, a raise included.
+    -- Decrement the in-flight count even if the exchange raises.
     local called, granted, refusal = pcall(exchange, req, p, entry, assert(code))
     local left = (trading[address] or 1) - 1
     if left > 0 then trading[address] = left else trading[address] = nil end
@@ -702,7 +667,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     end
     session:regenerate()
     Login.forget(session)
-    -- Kept for a logout at the provider alone, and never in a cookie.
+    -- Kept only for provider logout, and never stored in a cookie.
     local held: mut {string: Json.Value} = { claims = granted.claims, at = now() }
     if provider_logout ~= nil and p.end_session_endpoint ~= nil and session:on_server() and
         #granted.id_token <= MAX_HINT then
@@ -751,7 +716,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
         outcome.kind ~= "redirect")
       if routed then
         local path = req.path
-        -- A GET alone: a HEAD would use up a state, or a code, as a GET does.
+        -- GET only: a HEAD request would spend a state or code just like GET.
         if path == callback_path and req.method == "GET" then return callback(req) end
         if path == login_path and req.method == "GET" then return login(req) end
         if path == logout_path then return guarded_logout(req) end

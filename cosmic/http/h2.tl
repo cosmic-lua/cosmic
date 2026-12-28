@@ -18,27 +18,20 @@
 ---       end
 ---     end)
 ---
---- A client runs in tasks of [`Poll.run`]: [`H2.client`] starts one task
---- that reads the connection and one that writes it, and each request
---- with a body starts one that sends the body. Many requests share the
---- connection at once, each in its caller's task, and a response whose
---- body streams for hours holds up no other: a body is read as the
---- caller pulls it, and the window the server may send in is given back
---- as it is read, so an unread body stops that stream alone. The run
---- does not end while a client is open: close it, or `pause` it
---- where a later request may use it.
+--- A client runs inside [`Poll.run`]. [`H2.client`] starts one task to read the connection and one to write it, and
+--- each request with a body starts a task to send the body. Many requests share the connection at once, each in its
+--- caller's task, and a long-streaming response does not block other requests. Each response body is read as the
+--- caller pulls it, and the server's send window is returned as bytes are read, so an unread body stalls only its own
+--- stream. The run does not end while a client is open. Close the client, or `pause` it if a later request may use
+--- it.
 ---
---- A request fails with a [`Failure`] whose `code`, where the peer or
---- this client ended the stream or the connection, is the HTTP/2 error
---- code ([`H2.REFUSED_STREAM`], [`H2.CANCEL`], ...): a request the server
---- refused (RST_STREAM with REFUSED_STREAM, or a GOAWAY that leaves it
---- out) was never processed and can be sent again on a new connection.
---- A failure of the connection fails every stream on it, and every
---- request after.
+--- When the peer or this client ends a stream or the connection, a request fails with a [`Failure`] whose `code` is
+--- the HTTP/2 error code ([`H2.REFUSED_STREAM`], [`H2.CANCEL`], ...). A request refused by the server (RST_STREAM
+--- with REFUSED_STREAM, or a GOAWAY that leaves it out) was never processed and can be sent again on a new
+--- connection. A connection failure fails every open stream and every later request.
 ---
---- Server push is turned off. Trailers are read and kept in
---- [`ResponseReader.trailers`]. [`H2.frames`] and [`H2.frame`] are the frame
---- codec beneath, for a peer of a test or a tool.
+--- Server push is turned off. Trailers are read and kept in [`ResponseReader.trailers`]. [`H2.frames`] and
+--- [`H2.frame`] are the underlying frame codec for a test peer or a tool.
 --- @public
 
 local Clock = require("cosmic.clock")
@@ -81,29 +74,21 @@ local record H2
     --- Transfer-Encoding, Upgrade and Host) are refused, and so is a TE
     --- that is not "trailers".
     headers?: Fields.Headers
-    --- The body: bytes, or a Reader the client reads and then closes,
-    --- sent as the server's window allows, in a task of its own, while
-    --- the response is waited for. A string body gets a content-length
-    --- unless `headers` gives one. A body waits on the server's window
-    --- and on the Reader as long as the stream is open: until
-    --- `timeout_ns` before the response, and after it until the
-    --- response or the client is closed, which cancel the read under
-    --- way and close the Reader.
+    --- The request body: bytes, or a Reader that the client reads and then closes. A separate task sends the body as
+    --- the server's window allows while waiting for the response. A string body gets a content-length unless
+    --- `headers` sets one. Sending waits on the server's window and the Reader while the stream is open: until
+    --- `timeout_ns` before the response arrives, and after that until the response or client closes. Closing cancels
+    --- any read in progress and closes the Reader.
     body?: string | Stream.Reader
-    --- The longest the request waits for the response's headers, in
-    --- nanoseconds, from its call: for room to open a stream too. Nil
-    --- for no limit. A request past it is reset and fails with kind
-    --- "timeout".
+    --- Maximum time in nanoseconds to wait for the response headers, measured from the call, including any wait for
+    --- room to open a stream. Nil means no limit. A request past this limit is reset and fails with kind "timeout".
     timeout_ns?: integer
-    --- The least bytes a second the request moves, of both bodies, over
-    --- `low_speed_ns` straight, while the client waits for the server:
-    --- for the response's headers, or in a `read` of its body. One that
-    --- moves less is reset and fails with kind "timeout", whatever
-    --- other frames the server sends. Time the caller takes to read, or
-    --- a Reader `body` to give a chunk, does not count, and nor does
-    --- the wait for room to open a stream, which `timeout_ns` bounds. No
-    --- such limit where either is nil or 0. A body that waits behind
-    --- another stream's on the connection does not move.
+    --- Minimum bytes per second the request must move (counting both request and response bodies) over `low_speed_ns`
+    --- straight while waiting for the server. This covers waiting for response headers and any `read` of the response
+    --- body. A slower request is reset and fails with kind "timeout", regardless of other frames the server sends.
+    --- Time spent by the caller between reads, by a Reader `body` producing a chunk, or waiting for room to open a
+    --- stream (bounded by `timeout_ns`) does not count. There is no limit if `low_speed_bytes` or `low_speed_ns` is
+    --- nil or 0. A body waiting behind another stream on the connection does not move.
     low_speed_bytes?: integer
     --- See `low_speed_bytes`, in nanoseconds.
     low_speed_ns?: integer
@@ -139,10 +124,8 @@ local record H2
     mut first: integer
     --- See `chunks`.
     mut last: integer
-    --- DATA pieces under SMALL_CHUNK bytes that came after `last`, joined
-    --- into one chunk once they hold SMALL_CHUNK bytes or are read, so
-    --- that a window's worth of tiny frames is neither as many chunks nor
-    --- a join per frame.
+    --- DATA pieces under SMALL_CHUNK bytes that arrived after `last`. They are joined into one chunk once they reach
+    --- SMALL_CHUNK bytes or are read, avoiding one chunk or one join per tiny frame.
     mut small: mut {string}
     --- The bytes in `small`.
     mut small_bytes: integer
@@ -160,8 +143,8 @@ local record H2
     mut queued_end: boolean
     --- This side ended: the request's END_STREAM went out.
     mut sent_end: boolean
-    --- The PING that asks whether the server read the request's body,
-    --- where a whole 2xx came before its end went out.
+    --- The PING sent to check whether the server read the request body when a complete 2xx response arrived before
+    --- the body ended.
     mut asked?: string
     --- Why the request's body failed.
     mut unsent?: Failure
@@ -251,7 +234,7 @@ local record H2
   FRAME_SIZE_ERROR: integer
   --- An error code: the stream was refused before it was processed, so it can be sent again.
   REFUSED_STREAM: integer
-  --- An error code: the stream is no longer wanted.
+  --- An error code: the stream is cancelled.
   CANCEL: integer
   --- An error code: a header block broke HPACK.
   COMPRESSION_ERROR: integer
@@ -309,10 +292,8 @@ local SETTINGS_MAX_HEADER_LIST_SIZE <const> = h2_rules.MAX_HEADER_LIST_SIZE
 
 local START_WINDOW <const> = h2_rules.START_WINDOW
 local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
---- The largest frame this client takes (SETTINGS_MAX_FRAME_SIZE): a
---- server sends a body in fewer frames, so with less work per byte, and
---- a bulk read runs about twice as fast as at the 16 KiB every peer
---- starts with.
+--- The largest frame this client accepts (SETTINGS_MAX_FRAME_SIZE). Larger frames reduce per-byte overhead, making
+--- bulk reads about twice as fast as with the 16 KiB default.
 local READ_FRAME_SIZE <const> = 256 * 1024
 local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
 local MOST_STREAM <const> = h2_rules.MOST_STREAM
@@ -325,12 +306,10 @@ local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- Below this many bytes, a DATA frame's piece is held in `small`.
 local SMALL_CHUNK <const> = 4096
---- The most one write sends of a queue that holds some of a body moves
---- between these: less while the server takes it slowly, since what a
---- write sends counts for [`Request.low_speed_bytes`] once all of it
---- went, and more once it does not, since small writes make a fast upload
---- slower. A write takes whole strings of the queue, but for one longer
---- than that, so it may send less.
+--- The lower and upper limits on how much one write sends from a queue with body data. The writer uses the lower
+--- limit while the server reads slowly, because bytes count toward [`Request.low_speed_bytes`] only after the whole
+--- write finishes. It uses the upper limit when writes are fast, because small writes slow down fast uploads. A write
+--- takes whole strings from the queue unless one is longer than the limit, so it may send less.
 local PIECE <const> = START_FRAME_SIZE + HEAD_BYTES
 local MOST_PIECE <const> = 4 * PIECE
 --- A write that takes this long is a slow one.
@@ -343,7 +322,7 @@ local frame_bytes <const> = h2_connection.frame
 local enqueue <const> = h2_connection.enqueue
 local give_back <const> = h2_connection.give_back
 
---- The bytes of `frame`.
+--- Returns the bytes of `frame`.
 function H2.frame(frame: H2.Frame): string
   return frame_bytes(frame.type, frame.flags, frame.stream & MOST_STREAM, frame.payload)
 end
@@ -353,14 +332,12 @@ local class FrameReader is H2.Frames
   --- The bytes from `at` on are not yet read as frames.
   mut buffer: string
   mut at: integer
-  --- What came after `buffer`, not yet joined onto it: joined once enough
-  --- is held for a frame's head and again for its payload, so a server
-  --- that sends a byte at a time costs two joins per frame, not one per
-  --- byte.
+  --- Chunks read after `buffer`, not yet joined onto it. They are joined once enough bytes arrive for a frame's head
+  --- and again for its payload. A server sending one byte at a time thus costs two joins per frame, not one per byte.
   mut pending: mut {string}
   mut pending_bytes: integer
   mut max: integer
-  --- The head read of the frame whose payload is not yet whole: its length, -1 where none is.
+  --- The head of the frame whose payload is not yet whole. `length` is -1 when no head is read.
   mut length: integer
   mut kind: integer
   mut flags: integer
@@ -375,8 +352,8 @@ local class FrameReader is H2.Frames
     self.pending, self.pending_bytes = {}, 0
   end
 
-  --- Takes the next `n` bytes, which are held. Those of `pending` are joined once, and what the last of it holds past
-  --- them is left where it is.
+  --- Returns the next `n` buffered bytes, which must already be held. Joins `pending` once and leaves any leftover
+  --- bytes from its last chunk in `buffer`.
   function take(self, n: integer): string
     local buffer, at, pending = self.buffer, self.at, self.pending
     if #pending == 0 then
@@ -427,8 +404,8 @@ local class FrameReader is H2.Frames
   end
 end
 
---- The frames `reader` gives, each with a payload of at most `max_size`
---- bytes (16384 when nil, the size every peer starts with).
+--- Returns the frames from `reader`, each with a payload of at most `max_size` bytes (16384 when nil, the size every
+--- peer starts with).
 function H2.frames(reader: Stream.Reader, max_size?: integer): H2.Frames
   local f: FrameReader = { reader = reader, buffer = "", at = 1, pending = {}, pending_bytes = 0, max = max_size or START_FRAME_SIZE,
     length = -1, kind = 0, flags = 0, stream = 0 }
@@ -463,9 +440,9 @@ local function release(c: Connection, x: H2.Exchange)
   end
 end
 
---- Ends `x` with `why`, unless the server had already sent all of it,
---- whose body is still read. A 2xx fails all the same: it says that the
---- server took the request's body, which it had not read whole.
+--- Ends `x` with `why`, unless the server already sent the whole response so its body can still be read. A 2xx
+--- response fails anyway, because it means the server accepted the request body even though it did not read all of
+--- it.
 local function fail_exchange(c: Connection, x: H2.Exchange, why: Failure)
   if x.released then return end
   if x.failure == nil and not (x.ended and x.status // 100 ~= 2) then x.failure = why end
@@ -481,9 +458,8 @@ local function reset(c: Connection, x: H2.Exchange, code: integer, why: Failure)
   fail_exchange(c, x, why)
 end
 
---- Waits until something happens on `x`, or `deadline`, or it is time to
---- measure the stream again: a caller looks at `x` and waits once more. A
---- stream too slow for its request is reset, and stays failed.
+--- Waits until something happens on `x`, `deadline` passes, or it is time to measure the stream again. The caller
+--- then checks `x` and waits again. A stream too slow for its request is reset and stays failed.
 local function await(c: Connection, x: H2.Exchange, deadline?: integer): (true) | (nil, Failure)
   local meter = x.meter
   local now = Clock.monotonic_ns()
@@ -502,16 +478,15 @@ local function await(c: Connection, x: H2.Exchange, deadline?: integer): (true) 
   return nil, why
 end
 
---- Gives the server `n` more bytes of `x`'s window, where it has more to
---- send.
+--- Gives the server `n` more bytes of `x`'s window if the server has more to send.
 local function give_back_stream(c: Connection, x: H2.Exchange, n: integer)
   if not x.released and not x.ended then give_back(c.core, x.flow, x.id, n) end
 end
 
 local CONNECTION_FIELDS <const> = h2_rules.CONNECTION_FIELDS
 
---- The fields of a response's header list from `from` on, as
---- [`h2_rules.field_map`] reads them, but each Set-Cookie on a line.
+--- Returns the fields of a response's header list from `from` on, as [`h2_rules.field_map`] reads them, with each
+--- Set-Cookie on its own line.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
   local map, repeated = h2_rules.field_map(fields, from, "a response", "a pseudo-header follows a field, or is not :status")
   if map == nil then return nil, repeated end
@@ -600,10 +575,8 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
   if end_stream then remote_end(c, x) end
 end
 
---- Counts, to the meters of `loaded` from the one numbered `first`, what
---- the server took of a queue once its first `to` bytes are written,
---- and ends this side of a stream whose last bytes they hold; the first
---- one not whole yet.
+--- Credits the meters in `loaded`, starting at `first`, for the first `to` bytes written from the queue. Ends this
+--- side of any stream whose last bytes were written, and returns the index of the first entry not yet complete.
 local function credit(c: Connection, loaded: {H2.Load}, first: integer, to: integer): integer
   local i = first
   while i <= #loaded do
@@ -631,10 +604,8 @@ local function credit(c: Connection, loaded: {H2.Load}, first: integer, to: inte
   return i
 end
 
---- The writer task: writes what is queued, joined, each time it
---- wakes, until the connection is finished and the queue empty; then
---- closes the stream. For a client that pauses it returns with the
---- stream open.
+--- Runs the writer task. Each time it wakes, it joins and writes the queued data until the connection is finished and
+--- the queue is empty, then closes the stream. When the client pauses, it returns with the stream open.
 local function run_writer(c: Connection)
   local most = PIECE
   while true do
@@ -691,7 +662,7 @@ local function run_writer(c: Connection)
   local _, _ = c.reader:close()
 end
 
---- The header list of `request`, or nil and why it cannot be sent.
+--- Returns the header list of `request`, or nil and why it cannot be sent.
 local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Failure)
   local function refuse(why: string): (nil, Failure)
     return nil, Failure.new("h2: " .. why)
@@ -742,8 +713,8 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
   return fields
 end
 
---- Sends a body on `x` as the windows allow, ending the stream after
---- it: `text` where `source` is nil, else what `source` reads.
+--- Sends a body on `x` as the windows allow, then ends the stream. Sends `text` when `source` is nil, or what
+--- `source` reads.
 local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, text: string)
   local pending = text
   local at = 1
@@ -758,7 +729,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       x.meter:given()
       if chunk == nil then
         x.sender = nil
-        -- One that failed as the stream's end cancelled it is no failure.
+        -- A read that failed because the stream ended and cancelled it is not a failure.
         if not x.released then
           x.unsent = why
           if x.failure == nil then x.failure = why end
@@ -837,15 +808,12 @@ local class ResponseReader is Stream.Reader
   --- Never present: [`Stream.skip`] reads and discards a body.
   skip?: function(ResponseReader, n: integer): (true) | (nil, Failure)
 
-  --- The next chunk of the body, as [`Stream.Reader`] reads it,
-  --- waiting for the server to send it; `false` at the body's end. The
-  --- end of a 2xx waits for the server to have read the request's body
-  --- too (its answer to a PING sent after it), unless the server resets
-  --- the stream with NO_ERROR, which asks for no more of it. A connection
-  --- that ends before that answer fails the read; a server that takes no
-  --- more and does not say so holds it as long as
-  --- [`Request.low_speed_bytes`] allows. A cancelled wait leaves the response usable; one that fails by
-  --- [`Request.low_speed_bytes`] ends it.
+  --- Returns the next chunk of the body, as [`Stream.Reader`] reads it, waiting for the server to send it, or `false`
+  --- at the body's end. At the end of a 2xx response, waits for the server to finish reading the request's body
+  --- (confirmed by a PING sent after it), unless the server resets the stream with NO_ERROR to ask for no more of it.
+  --- If the connection ends before that reply, the read fails. If the server stops reading without saying so, the
+  --- read waits as long as [`Request.low_speed_bytes`] allows. A cancelled wait leaves the response usable. A wait
+  --- that fails [`Request.low_speed_bytes`] ends the response.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("h2: read's max_bytes must be at least 1, got " .. tostring(max_bytes), 2)
@@ -875,27 +843,26 @@ local class ResponseReader is Stream.Reader
     end
   end
 
-  --- Why the request's body could not be read to its end, nil where it
-  --- was, or while it goes.
+  --- Returns why the request's body could not be read to its end, or nil if it finished or is still being sent.
   function unsent(self): Failure?
     return self.exchange.unsent
   end
 
-  --- Whether the stream ended as it should: the whole response came and
-  --- the server took the whole request, or asked for no more of it.
+  --- Returns whether the stream ended normally: the whole response arrived, and the server took the whole request or
+  --- asked for no more of it.
   function complete(self): boolean
     local x = self.exchange
     return x.released and x.ended and x.failure == nil
   end
 
-  --- Resets a stream that has not ended, with CANCEL. What came of the
-  --- body is still read, and then `why`.
+  --- Resets the stream with CANCEL if it has not ended. Any body bytes that already arrived can still be read,
+  --- followed by `why`.
   function stop(self, why: Failure)
     reset(self.client, self.exchange, H2.CANCEL, why)
   end
 
-  --- Releases the body: a stream is reset with CANCEL where the server
-  --- has not ended it, or the request's body is not all queued.
+  --- Releases the body. Resets the stream with CANCEL if the server has not ended it or the request's body is not all
+  --- queued.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
@@ -912,8 +879,8 @@ local class ResponseReader is Stream.Reader
     return true
   end
 
-  --- The trailer fields, as `headers` holds them, once `read` has
-  --- returned `false`; empty before then and where the server sent none.
+  --- Returns the trailer fields, in the same format as `headers`, once `read` has returned `false`. Returns an empty
+  --- table before then or if the server sent none.
   function trailers(self): {string: string}
     local x = self.exchange
     if x.ended and x.first > x.last and #x.small == 0 then return x.trailers end
@@ -973,11 +940,10 @@ local class Connection is h2_connection.Role<H2.Exchange>
   mut reader_task?: Poll.Task
   --- Internal: the task that writes the connection.
   mut writer_task?: Poll.Task
-  --- Sends `request` on a new stream and waits for the response's
-  --- headers: an informational (1xx) response is skipped. Nil and a
-  --- [`Failure`] where the request cannot be sent, the stream or the
-  --- connection ended first, or `timeout_ns` passed (kind "timeout").
-  --- A cancelled task's request is reset and fails "cancelled".
+  --- Sends `request` on a new stream and waits for the response headers, skipping informational (1xx) responses.
+  --- Returns nil and a [`Failure`] if the request cannot be sent, the stream or connection ends first, or
+  --- `timeout_ns` passes (kind "timeout"). If the calling task is cancelled, the request is reset and fails with
+  --- "cancelled".
   function request(self, request: H2.Request): (ResponseReader) | (nil, Failure)
     local fields, why = request_fields(request)
     if fields == nil then return nil, why end
@@ -1033,8 +999,8 @@ local class Connection is h2_connection.Role<H2.Exchange>
     return r
   end
 
-  --- Sends a PING and waits for its answer, at most `timeout_ns`
-  --- (no limit when nil): true, or nil and a [`Failure`].
+  --- Sends a PING and waits for its reply for at most `timeout_ns` (no limit when nil). Returns true, or nil and a
+  --- [`Failure`].
   function ping(self, timeout_ns?: integer): (true) | (nil, Failure)
     local failed = self.core.failed
     if failed ~= nil then return nil, failed end
@@ -1065,12 +1031,11 @@ local class Connection is h2_connection.Role<H2.Exchange>
   function close(self)
     if self.core.failed == nil then enqueue(self.core, goaway_bytes(0, H2.NO_ERROR, "")) end
     self:fail(Failure.new("h2: the client is closed"))
-    -- Joined though the connection had failed: a writer still in a write
-    -- to a stalled transport is cancelled here, not left to the run.
+    -- Join even when the connection has failed, so a writer stuck writing to a stalled transport is cancelled here
+    -- instead of left to the run.
     local writer = self.writer_task
     if writer ~= nil then
-      -- No join can go on in a killed task's handler, nor in a coroutine
-      -- that is no task.
+      -- A killed task's handler and a coroutine outside a task cannot join.
       local done = false
       if parks() then
         local joined, _ = writer:join(CLOSE_WAIT_NS)
@@ -1085,21 +1050,18 @@ local class Connection is h2_connection.Role<H2.Exchange>
     end
   end
 
-  --- Ends the client at once, sending no GOAWAY and waiting for nothing:
-  --- for a `<close>` handler of a killed task, which cannot wait. The
-  --- transport is the caller's to end, since its `close` may wait.
+  --- Ends the client at once without sending GOAWAY or waiting. Use this in a `<close>` handler of a killed task,
+  --- which cannot wait. The caller must close the transport, since its `close` may wait.
   function abort_connection(self)
     self:fail(Failure.new("h2: the client is closed"))
     local writer = self.writer_task
     if writer ~= nil then writer:cancel() end
   end
 
-  --- Ends the client's tasks and keeps the connection open, so that the
-  --- run may end. True once it is paused: no request may be sent until
-  --- `resume`, and what the server sends is not read. False where the
-  --- client is to be closed instead: a stream is open, the connection
-  --- ended or is ending, what is queued was not written in a second, or
-  --- the caller is no task, or a cancelled one.
+  --- Ends the client's tasks while keeping the connection open so the run can end. Returns true once paused. While
+  --- paused, no request can be sent until `resume`, and data from the server is not read. Returns false when the
+  --- client must be closed instead: a stream is open, the connection has ended or is ending, queued data was not
+  --- written within a second, or the caller is not a task or is cancelled.
   function pause(self): boolean
     local core, reader, writer = self.core, self.reader_task, self.writer_task
     if self.active > 0 or not self:usable() or reader == nil or writer == nil or not Poll.in_task() then
@@ -1237,8 +1199,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
     self.core.room:notify_all()
   end
 
-  --- Internal: a quiet server is sent a PING, and one as quiet after it
-  --- ends the connection.
+  --- Internal: sends a PING to a quiet server, and ends the connection if it stays quiet.
   function on_quiet(self, again: boolean)
     if again then
       self:fail(Failure.timeout("h2: the server sent nothing, not even a PING's echo, " ..
@@ -1278,28 +1239,27 @@ local class Connection is h2_connection.Role<H2.Exchange>
     if reader ~= nil then reader:cancel() end
   end
 
-  --- Why the connection ended, nil while it is open.
+  --- Returns why the connection ended, or nil while it is open.
   function failure(self): Failure?
     return self.core.failed
   end
 
-  --- Whether a new request can be sent: the connection is open and not
-  --- paused, the server has sent no GOAWAY, and a stream identifier is
-  --- left.
+  --- Returns whether a new request can be sent: the connection is open and not paused, the server has sent no GOAWAY,
+  --- and a stream identifier is left.
   function usable(self): boolean
     return self.core.failed == nil and not self.core.stopping and not self.goaway and self.next_id <= MOST_STREAM
   end
 
-  --- Whether a new request would be sent at once: the client is usable
-  --- and has fewer streams open than the server takes, or than 100, the
-  --- least RFC 9113 asks a server to take, before the server has said.
+  --- Returns whether a new request would be sent at once: the client is usable and has fewer open streams than the
+  --- server allows. Before the server announces a limit, the limit is 100 (the least RFC 9113 asks a server to
+  --- allow).
   function free(self): boolean
     local core = self.core
     return self:usable() and self.active < (if core.greeted then core.peer_streams else 100 end)
   end
 
-  --- When the server's last frame was read, or the client made, on the
-  --- clock of [`Clock.monotonic_ns`].
+  --- Returns when the server's last frame was read, or when the client was created, on the clock of
+  --- [`Clock.monotonic_ns`].
   function heard_ns(self): integer
     return self.core.heard_ns
   end
@@ -1309,12 +1269,10 @@ local class Connection is h2_connection.Role<H2.Exchange>
   end
 end
 
---- A client over a connection already open, `reader` what the server
---- sends and `writer` what it is sent (for a [`Net.Conn`], the
---- connection both times). It sends the preface and its SETTINGS at
---- once and starts the reader and writer tasks; it does not wait for the
---- server. The client owns both: they are closed when it ends. Raises
---- outside a task of [`Poll.run`], and on an option out of range.
+--- Returns a client over an open connection. `reader` carries what the server sends and `writer` carries what is sent
+--- to the server (pass a [`Net.Conn`] for both). The client sends the preface and its SETTINGS at once and starts the
+--- reader and writer tasks without waiting for the server. It owns both `reader` and `writer` and closes them when it
+--- ends. Raises outside a task of [`Poll.run`] or when an option is out of range.
 function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.ClientOptions): H2.Client
   if not Poll.in_task() then error("h2: a client runs in a task of Poll.run", 2) end
   local o = opts or {}

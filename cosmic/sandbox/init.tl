@@ -1,51 +1,38 @@
---- A policy for a program held to nothing at all, and what it is built
---- from: plain typed records and pure functions. A [`Sandbox.Policy`]
---- names the paths a program reads, writes, runs and creates, the system
---- calls it makes, the environment it sees and the resources it spends;
---- what it does not name is refused. [`Child.start`] runs a child under
---- one (`Child.start(argv, { timeout_ns = limit, policy = p })`), and a policy is met or the
---- program does not start: there is no best-effort mode.
+--- A policy for a program held to nothing at all, built from plain typed records and pure functions. A
+--- [`Sandbox.Policy`] lists the paths a program reads, writes, runs and creates, the system calls it makes, the
+--- environment it sees and the resources it spends. Anything not listed is refused. [`Child.start`] runs a child
+--- under a policy (`Child.start(argv, { timeout_ns = limit, policy = p })`). If the policy cannot be met, the program
+--- does not start. There is no best-effort mode.
 ---
---- - [`Sandbox.union`] joins policies into one: it resolves profile grants,
----   joins the letters of a path, unions the lists, and refuses two values
----   for one `set_env` name or one limit.
---- - [`Sandbox.intersect`] is what stacked layers hold: only what each
----   allows. [`Sandbox.held`] is that for what [`Sandbox.restrict`] holds
----   this process to.
---- - [`Sandbox.allows`] says whether a policy gives letters at a path.
---- - [`Sandbox.permits`] says whether a policy lets a program read, write,
----   run, create or remove a path by its real name ([`Sandbox.real`]), for
----   code that acts for a held program outside the sandbox.
---- - [`Sandbox.profile`] is what a named profile holds on this host:
----   "system", "programs" and "proc".
---- - [`Sandbox.loaders`] is what a program needs read and run to start.
---- - [`Sandbox.restrict`] holds the calling process, and what it starts,
----   to a policy for good.
---- - [`Sandbox.check`] says whether a policy's values are ones a policy
----   may hold.
+--- - [`Sandbox.union`] joins policies into one: it resolves profile grants, joins the letters of a path, unions the
+---   lists, and refuses two values for one `set_env` name or one limit.
+--- - [`Sandbox.intersect`] returns what stacked layers hold: only what every layer allows. [`Sandbox.held`] returns
+---   the policy that [`Sandbox.restrict`] holds this process to.
+--- - [`Sandbox.allows`] checks whether a policy gives letters at a path.
+--- - [`Sandbox.permits`] checks whether a policy lets a program read, write, run, create or remove a path by its real
+---   name ([`Sandbox.real`]), for code that acts for a held program outside the sandbox.
+--- - [`Sandbox.profile`] returns what a named profile holds on this host: "system", "programs" and "proc".
+--- - [`Sandbox.loaders`] returns what a program needs to read and run to start.
+--- - [`Sandbox.restrict`] holds the calling process, and what it starts, to a policy for good.
+--- - [`Sandbox.check`] checks whether a policy's values are valid.
 ---
---- A policy's JSON text, read and written, is [`cosmic.policy`]'s,
---- apart from this module so that a program that only runs a child under a
---- policy does not carry a JSON reader and a schema checker.
+--- Reading and writing a policy as JSON lives in [`cosmic.policy`]. It is separate from this module so a program that
+--- only runs a child under a policy does not carry a JSON reader and a schema checker.
 ---
 ---     local policy: Sandbox.Policy = { grants = { { path = "data", letters = "r" } }, setup = { tmp = true } }
 ---     local merged = assert(Sandbox.union(policy, { grants = { { calls = "fork" } } }))
 ---     print(Sandbox.paths(merged)[1]!.path, Sandbox.calls(merged)[1]) -- data  fork
 ---
---- Nothing here raises on a policy's contents: a function that fails
---- returns `nil` and why, under the module's name.
+--- Nothing here raises on a policy's contents. A function that fails returns `nil` and why, under the module's name.
 ---
---- This is the policy's data and the host paths it names. What holds a
---- program to it is [`Child.start`]'s, or [`Sandbox.restrict`]'s for the
---- running process: Landlock for the paths (the root of `isolate` file
---- alone, under the `nest` promise, which Landlock's refusal of mounts
---- gives up), a seccomp filter for the system calls, and rlimits, and,
---- for a child, the namespaces `isolate`, a loopback grant, a `u` grant and
---- `limits.processes` need. `connect` needs a network relay, which a
---- child's start runs ([`Child.start`]): in the child's own network on
---- Linux, and on macOS on the host's loopback behind a token. On macOS a
---- Seatbelt profile holds a child and the running process alike. In a web
---- page the page's host holds a child, to fewer grants ([`Child.start`]).
+--- This module holds the policy's data and the host paths it names. Enforcement belongs to [`Child.start`] for a
+--- child and [`Sandbox.restrict`] for the running process. On Linux, they use Landlock for paths (the root of
+--- `isolate` file alone, under the `nest` promise, which Landlock's refusal of mounts gives up), a seccomp filter for
+--- system calls, and rlimits. A child also uses the namespaces needed by `isolate`, a loopback grant, a `u` grant and
+--- `limits.processes`. A `connect` grant needs a network relay run by [`Child.start`]. On Linux it runs in the
+--- child's own network; on macOS it runs on the host's loopback behind a token. On macOS, a Seatbelt profile holds
+--- both a child and the running process. In a web page, the page's host holds a child to fewer grants
+--- ([`Child.start`]).
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -58,9 +45,8 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 
--- What holds the running process lives in the raw process table, under
--- the reserved `internal.cosmic.` namespace -- see cosmic/store.tl for
--- why: its restriction takes the checks (threads, descriptors) with it.
+-- What holds the running process lives in the raw process table, under the reserved `internal.cosmic.` namespace (see
+-- cosmic/store.tl for why). Its restriction takes the checks (threads, descriptors) with it.
 local type raw_process = require("internal.cosmic.process")
 
 local raw = require("internal.cosmic.process")
@@ -109,8 +95,7 @@ local record Sandbox
   --- apart ([`rules.Live`]).
   type Live = rules.Live
 
-  --- A policy's answer to [`Sandbox.check`] or [`Sandbox.allows`]: `ok`, or
-  --- not and `why` ([`rules.Verdict`]).
+  --- The result of [`Sandbox.check`] or [`Sandbox.allows`]: `ok`, or not `ok` and `why` ([`rules.Verdict`]).
   type Verdict = rules.Verdict
 
   --- Resource limits on every process the program starts
@@ -159,12 +144,10 @@ local record Sandbox
     --- The SDKROOT xcrun would set for it; nil where the environment names
     --- one already or the developer directory holds no macOS SDK.
     sdkroot?: string
-    --- Where the start is a script whose `#!` interpreter is a shim, named
-    --- or found by /usr/bin/env: what the tool's argv starts with, ahead
-    --- of the script's arguments, as the kernel and env would have run the
-    --- shim -- the interpreter as the `#!` line names it (the name, for
-    --- env), the line's words, the script as given. Nil for the shim
-    --- itself, whose argv is kept.
+    --- When the start is a script whose `#!` interpreter is a shim (named directly or found by /usr/bin/env), this
+    --- holds what the tool's argv starts with ahead of the script's arguments. It matches how the kernel and env
+    --- would run the shim: the interpreter as the `#!` line names it (or the name, for env), the line's words, and
+    --- the script as given. Nil for the shim itself, whose argv is kept.
     argv?: {string}
   end
 
@@ -176,10 +159,9 @@ local record Sandbox
 
   --- What [`Sandbox.restrict`] takes beside the policy.
   record RestrictOptions
-    --- The descriptors above 2 the process keeps open. Any other one it
-    --- holds, bar the runtime's own, makes the call fail, since a
-    --- restriction does not close a descriptor and what one names is
-    --- reached whatever the grants say.
+    --- The descriptors above 2 that the process keeps open. Any other open descriptor, except the runtime's own,
+    --- makes the call fail. A restriction does not close descriptors, and an open descriptor remains reachable
+    --- regardless of the grants.
     fds: {integer}
   end
 end
@@ -188,17 +170,14 @@ end
 --- under its name.
 local refuse <const> = Failure.refuser("sandbox")
 
---- Whether the values of `p` are ones a policy may hold: a [`Sandbox.Verdict`],
---- `ok`, or not `ok` and `why`, naming the field by its path
---- (`$.grants[0].letters: ...`, arrays counted from 0). What a
---- type holds is not looked at again, only what it does not stop: an
---- unknown profile, a letter outside "rwxcu", a malformed address, a
---- ".." in a path. With `opts.exact`, a grant's `letters` must also be in the
---- order of "rwxcu", each once, as the text [`PolicyJson.decode`] reads is;
---- [`Sandbox.union`] takes any order and writes this one.
+--- Checks whether the values of `p` are valid for a policy. Returns a [`Sandbox.Verdict`] with `ok`, or not `ok` and
+--- `why` naming the field by its path (`$.grants[0].letters: ...`, arrays counted from 0). Fields already enforced by
+--- types are not rechecked, only what types do not stop: an unknown profile, a letter outside "rwxcu", a malformed
+--- address, or a ".." in a path. With `opts.exact`, a grant's `letters` must also be in the order of "rwxcu", each
+--- once, as the text [`PolicyJson.decode`] reads. [`Sandbox.union`] takes any order and writes this one.
 ---
---- A verdict, not a failure: its reason says why a policy is not valid, as
---- text, so a verdict that is not `ok` is an answer and not an error.
+--- Returns a verdict, not a failure: its reason says why a policy is not valid as text, so a verdict that is not `ok`
+--- is a result and not an error.
 ---
 ---     local verdict = Sandbox.check({ grants = { { path = "x", letters = "xr" } } }, { exact = true })
 ---     print(verdict.ok, verdict.why) -- false  sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
@@ -206,11 +185,10 @@ function Sandbox.check(p: Sandbox.Policy, opts?: Sandbox.CheckOptions): Sandbox.
   return rules.check(p, opts ~= nil and opts.exact == true)
 end
 
---- The path and letters of a grant as a command line writes it: `PATH`,
---- read alone, or `PATH:LETTERS`, the letters after the last colon. So
---- `cosmic sandbox --grant` and `cosmic agent --grant` read a grant the
---- same way, and a path that holds a colon still takes letters (`a:b:r`).
---- The letters are not checked here: [`Sandbox.check`] judges them.
+--- Returns the path and letters of a grant written on a command line: `PATH` (read-only), or `PATH:LETTERS` (the
+--- letters after the last colon). Both `cosmic sandbox --grant` and `cosmic agent --grant` use this format, and a
+--- path containing a colon still accepts letters (`a:b:r`). The letters are not checked here. [`Sandbox.check`]
+--- checks them.
 ---
 ---     print(Sandbox.split_grant("work:rwc").letters) -- rwc
 ---     print(Sandbox.split_grant("data").letters) -- r
@@ -220,7 +198,7 @@ function Sandbox.split_grant(text: string): Sandbox.Path
   return { path = path, letters = letters }
 end
 
---- The grants of `p` that name a path, in its order.
+--- Returns the path grants of `p`, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { calls = "fork" } } }
 ---     print(#Sandbox.paths(p), Sandbox.paths(p)[1]!.path) -- 1  data
@@ -228,7 +206,7 @@ function Sandbox.paths(p: Sandbox.Policy): {Sandbox.Path}
   return rules.paths(p)
 end
 
---- The system calls the grants of `p` give beyond a program's basics, in its order.
+--- Returns the system calls granted by `p` beyond a program's basics, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { calls = "fork" } } }
 ---     print(table.concat(Sandbox.calls(p), ",")) -- fork
@@ -236,15 +214,14 @@ function Sandbox.calls(p: Sandbox.Policy): {Sandbox.Promise}
   return rules.calls(p)
 end
 
---- Whether `p` lets its program build sandboxes of its own: whether a
---- grant of it is `{ calls = "nest" }`.
+--- Returns whether `p` lets its program build sandboxes of its own by granting `{ calls = "nest" }`.
 ---
 ---     print(Sandbox.nests({ grants = { { calls = "nest" } } })) -- true
 function Sandbox.nests(p: Sandbox.Policy): boolean
   return rules.nests(p)
 end
 
---- The hosts the grants of `p` reach, "host:port", in its order.
+--- Returns the "host:port" hosts granted by `p`, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { connect = "github.com:443" } } }
 ---     print(table.concat(Sandbox.connects(p), ",")) -- github.com:443
@@ -252,7 +229,7 @@ function Sandbox.connects(p: Sandbox.Policy): {string}
   return rules.connects(p)
 end
 
---- The credential grants of `p`, in its order.
+--- Returns the credential grants of `p`, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { credential = "GH_TOKEN", host = "api.github.com" } } }
 ---     print(Sandbox.credentials(p)[1]!.host) -- api.github.com
@@ -260,16 +237,15 @@ function Sandbox.credentials(p: Sandbox.Policy): {Sandbox.Credential}
   return rules.credentials(p)
 end
 
---- Whether a program of `p` reaches the network through a relay of its start: `p` holds a `connect` or a
---- `credential` grant.
+--- Returns whether `p` reaches the network through a relay by holding a `connect` or `credential` grant.
 ---
 ---     print(Sandbox.relayed({ grants = { { connect = "github.com:443" } } })) -- true
 function Sandbox.relayed(p: Sandbox.Policy): boolean
   return rules.relayed(p)
 end
 
---- The profiles the grants of `p` name, in its order; none in a merged
---- policy, whose profiles are their grants.
+--- Returns the profiles named by `p`, in order. Returns an empty list for a merged policy, where profiles are already
+--- expanded into their grants.
 ---
 ---     local p: Sandbox.Policy = { grants = { { profile = "system" }, { path = "data", letters = "r" } } }
 ---     print(table.concat(Sandbox.profiles(p), ",")) -- system
@@ -277,7 +253,7 @@ function Sandbox.profiles(p: Sandbox.Policy): {string}
   return rules.profiles(p)
 end
 
---- The variables of the caller's environment the grants of `p` pass through, in its order.
+--- Returns the caller's environment variables passed through by `p`, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { env = "HOME" }, { env = "LANG" } } }
 ---     print(table.concat(Sandbox.env(p), ",")) -- HOME,LANG
@@ -285,7 +261,7 @@ function Sandbox.env(p: Sandbox.Policy): {string}
   return rules.env(p)
 end
 
---- The addresses of 127/8 the grants of `p` give the program's own network, in its order.
+--- Returns the 127/8 addresses that `p` gives to the program's own network, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { loopback = "127.0.0.2" } } }
 ---     print(table.concat(Sandbox.loopback(p), ",")) -- 127.0.0.2
@@ -293,7 +269,7 @@ function Sandbox.loopback(p: Sandbox.Policy): {string}
   return rules.loopback(p)
 end
 
---- The caps of `p`, in its order.
+--- Returns the caps of `p`, in order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }
 ---     print(Sandbox.caps(p)[1]!.at_most) -- .git
@@ -301,11 +277,10 @@ function Sandbox.caps(p: Sandbox.Policy): {Sandbox.Cap}
   return rules.caps(p)
 end
 
---- The caps of the merged `merged` that lie under a grant giving more
---- letters than they leave, each with the deepest such grant: the ones a
---- kernel layer must hold apart. A relative path is named under `base`
---- when it is given. A cap and a grant of one path, spelled one relative
---- and one absolute, are not met here: merge [`Sandbox.named`] first.
+--- Returns the caps of `merged` that lie under a grant giving more letters than the cap allows, each paired with the
+--- deepest such grant. These are the caps a kernel layer must enforce separately. A relative path is resolved under
+--- `base` when `base` is given. A cap and a grant for the same path, one relative and one absolute, are not matched
+--- here: merge [`Sandbox.named`] first.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = ".", letters = "rw" }, { at_most = ".git", letters = "r" } } }))
 ---     local live = Sandbox.live_caps(merged)[1]!
@@ -314,11 +289,10 @@ function Sandbox.live_caps(merged: Sandbox.Policy, base?: string): {Sandbox.Live
   return rules.live_caps(merged, base)
 end
 
---- `p` with each relative path of its grants and caps (and a grant's
---- `from`) named beneath `base`, the absolute directory the program runs
---- in; every other field as it is. Merge the result
---- ([`Sandbox.union`]) to meet a cap and a grant of one path spelled one
---- relative and one absolute, which a merge as written leaves apart.
+--- Returns a copy of `p` with each relative path in its grants, caps, and grant `from` fields resolved beneath `base`
+--- (the absolute directory the program runs in). Every other field stays as it is. Merge the result with
+--- [`Sandbox.union`] to match a cap and a grant for the same path when one is relative and the other is absolute,
+--- which merging as written leaves apart.
 ---
 ---     local p = Sandbox.named({ grants = { { path = "/srv/data", letters = "rw" }, { at_most = "data", letters = "r" } } }, "/srv")
 ---     local merged = assert(Sandbox.union(p))
@@ -327,21 +301,19 @@ function Sandbox.named(p: Sandbox.Policy, base: string): Sandbox.Policy
   return rules.named(p, base)
 end
 
---- Why the caps of the merged `merged` cannot be held by what its grants
---- reach, or nil where they can: a cap must name a path that is there by
---- its real path, and on Linux a grant reached through a link, or from
---- `from`, whose real path lies beneath or above a cap where its name
---- does not, may give no letter the cap leaves out -- the merge meets caps
---- and grants by name, and a Landlock rule or bind holds the file. For the
---- same reason a grant that writes may reach no other name of a file a cap
---- holds (a hard link). A name that may lie where this process cannot read
---- counts as one: beneath a cap, for a file the grant reaches, or beneath
---- the grant, in a directory this process may enter or owns. On Linux a grant that gives more than a cap may also reach no other
---- mount that shows what the cap holds. Every file beneath the caps
---- is read by its stat, and, where one has a name outside them or a
---- directory there cannot be read, every file beneath the grants that
---- write. A relative path is named under `base`, or this process's working
---- directory.
+--- Returns why the caps of `merged` cannot be held by what its grants reach, or nil if they can. A cap must name an
+--- existing path by its real path. On Linux, a grant reached through a link or from `from` whose real path lies
+--- beneath or above a cap, while its name does not, must give no letter the cap leaves out. The merge matches caps
+--- and grants by name, while a Landlock rule or bind holds the file.
+---
+--- For the same reason, a grant that writes must not reach another name (a hard link) of a file a cap holds. A name
+--- that may lie where this process cannot read counts as one: beneath a cap for a file the grant reaches, or beneath
+--- the grant in a directory this process may enter or owns. On Linux, a grant that gives more than a cap must also
+--- reach no other mount that shows what the cap holds.
+---
+--- Every file beneath the caps is checked by its stat. If one has a name outside the caps, or a directory beneath the
+--- caps cannot be read, every file beneath the grants that write is checked too. A relative path is resolved under
+--- `base`, or this process's working directory.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
 ---     print(Sandbox.caps_unreached(merged)) -- nil
@@ -349,35 +321,25 @@ function Sandbox.caps_unreached(merged: Sandbox.Policy, base?: string): string?
   return rules.caps_unreached(merged, base)
 end
 
---- What the profile `name` holds on this host, as a policy: "system"
---- grants the host's programs, libraries and the few files a libc reads to
---- start, to read and not to run (`r` on /usr and the library and binary
---- directories: a library is mapped by the loader, which needs no `x`, and
---- a program a policy starts is granted by [`Child.start`]; one it runs
---- from there by its path needs a grant of its own, though code it can
---- read it can still run by mapping it, as the ELF loader does; `r` on
---- /etc/ld.so.cache, nsswitch.conf, passwd, group and localtime, and the
---- null, zero and random devices), each only where it exists; on macOS
---- it is macOS's own list instead (/usr, /bin, /sbin, the system
---- frameworks and dyld's cryptexes and state, the accounts and time zone,
---- and the same devices), the list a policy naming "system" is held to
---- there without being merged, so the profile means the same given
---- directly, merged or through [`PolicyJson.decode`]. The list is the
---- running host's, read when the profile is resolved ([`Sandbox.union`],
---- or here), so a policy merged on one OS and started on another carries
---- the first host's paths; "programs" runs the host's programs: `rx`
---- on /usr, /bin, /sbin and the library directories, which hold the loader
---- a program it runs starts by (on macOS /usr, /bin and /sbin), so a shell
---- under it can run the tools it names. A shell runs most of them in a
---- process of its own, and no profile gives that: grant `{ calls =
---- "fork" }` beside "programs" (`cosmic sandbox --programs` does), else it
---- says that it cannot fork; "proc" is the kernel's process
---- information: `r` on /proc, where the host has one (Linux), and nothing
---- on macOS, where sysctl reports it with no file to grant, so a policy that
---- names it reads the same on both. That is every process's entries
---- there, not this one's alone; `isolate` "proc" is the other thing, a
---- /proc of the sandbox's own.
---- Nil and a Failure for a name it has not, or one this host cannot give.
+--- Returns the policy for profile `name` on this host, or nil and a Failure if `name` is unknown or this host cannot
+--- provide it. The paths come from the running host when the profile is resolved (here or in [`Sandbox.union`]), so a
+--- policy merged on one OS and started on another carries the first host's paths.
+---
+--- - "system": grants read-only access (`r`) to the host's programs, libraries and the files a libc reads to start,
+---   each only where it exists. On Linux, this grants `r` on /usr, the library and binary directories,
+---   /etc/ld.so.cache, nsswitch.conf, passwd, group, localtime, and the null, zero and random devices. The loader
+---   maps libraries without `x`, and [`Child.start`] grants the program a policy starts. Another program run by path
+---   needs its own grant, though readable code can still run if mapped, as the ELF loader does. On macOS, it uses
+---   macOS's own list instead (/usr, /bin, /sbin, the system frameworks, dyld's cryptexes and state, the accounts and
+---   time zone, and the same devices). A policy naming "system" is held to this same list on macOS without being
+---   merged, so the profile means the same given directly, merged or through [`PolicyJson.decode`].
+--- - "programs": grants `rx` to run the host's programs, on /usr, /bin, /sbin and the library directories that hold
+---   the loader (on macOS, /usr, /bin and /sbin), so a shell can run the tools it names. A shell runs most tools in
+---   child processes, which no profile grants. Add `{ calls = "fork" }` beside "programs"
+---   (`cosmic sandbox --programs` does), or the shell cannot fork.
+--- - "proc": grants the kernel's process information: `r` on /proc on Linux, and nothing on macOS, where sysctl
+---   reports it with no file to grant. A policy naming "proc" reads the same on both. This exposes every process's
+---   entries, not only this one's; `isolate` "proc" is separate and gives the sandbox a /proc of its own.
 ---
 ---     local system = Sandbox.paths(assert(Sandbox.profile("system")))[1]!
 ---     print(system.path, system.letters) -- /usr  r (Linux and macOS)
@@ -387,11 +349,9 @@ function Sandbox.profile(name: string): (Sandbox.Policy) | (nil, Failure)
   return rules.profile(name)
 end
 
---- The database at `path` with the SHA-256 of its bytes, taken now: a
---- [`Sandbox.Database`] that [`Child.start`] runs a program on only while
---- the file hashes to that. Nil and a Failure where the file cannot be read. A
---- database named by its path alone (`{ path = ... }`) is held to no
---- digest; this is where a path acquires one.
+--- Returns a [`Sandbox.Database`] for `path` with the SHA-256 of its current bytes, or nil and a Failure if the file
+--- cannot be read. [`Child.start`] runs a program on this database only while the file matches that digest. A
+--- database named by path alone (`{ path = ... }`) has no digest check; use this function to attach one.
 ---
 ---     local db = assert(Sandbox.database("/etc/hostname"))
 ---     print(#db.sha256!) -- 64
@@ -399,24 +359,22 @@ function Sandbox.database(path: string): (Sandbox.Database) | (nil, Failure)
   return rules.database(path)
 end
 
---- What the policies given hold together: each one's profile grants resolved
---- ([`Sandbox.profile`]) and joined in before the policy's own, then
---- the grants joined by path (and `from`): the letters of one path are
---- the union of each grant's, in the order of "rwxcu", whatever order
---- they came in; each path is cleaned first ("a//b/./c/" is "a/b/c"; a
---- ".." is refused, since cleaning it could name another directory than
---- the kernel does after a link). Lists are unions, each member once, sorted; `tmp`
---- holds if any policy has it; a limit, `user`, `group` and `mark` are the one
---- value given, and two different values for one are refused, as two different
---- values for one `set_env` name are (without saying them: they may be
---- secrets). Two different `database`s are refused too. A name
---- with a value in one policy and a digest in another must have the
---- value's digest. The result has no profile grant, has every
---- list and table, empty or not, and its `isolate` "file" holds "proc"
---- too, which it implies: it is what [`PolicyJson.encode`] writes and
---- [`Child.start`] meets. A value a policy's type does not stop -- an
---- unknown profile, a letter outside "rwxcu", a malformed address -- is
---- refused naming its field, as [`PolicyJson.decode`] does.
+--- Returns the union of the given policies, or nil and a Failure if they conflict or contain invalid values. Each
+--- policy's profile grants are resolved ([`Sandbox.profile`]) and added before the policy's own grants.
+---
+--- Path grants are joined by path and `from`. Each path is cleaned first ("a//b/./c/" becomes "a/b/c"); ".." is
+--- refused because cleaning it could name a different directory than the kernel resolves after a link. The letters
+--- for a path are the union of each grant's letters, ordered as "rwxcu" regardless of input order.
+---
+--- Lists become deduplicated, sorted unions, and `tmp` holds if any policy sets it. Each limit, `user`, `group`,
+--- `mark` and `database` takes the one value given, and two different values fail. Two different values for one
+--- `set_env` name also fail, without printing the values since they may be secrets. A name with a value in one policy
+--- and a digest in another must have the value's digest.
+---
+--- The result has no profile grant, includes every list and table (empty or not), and includes "proc" whenever
+--- `isolate` has "file", which implies it. This is the form [`PolicyJson.encode`] writes and [`Child.start`] accepts.
+--- Values that the policy type does not reject (an unknown profile, a letter outside "rwxcu", a malformed address)
+--- fail naming their field, as [`PolicyJson.decode`] does.
 ---
 ---     local a: Sandbox.Policy = { grants = { { path = "/srv", letters = "x" }, { calls = "fork" } } }
 ---     local b: Sandbox.Policy = { grants = { { path = "/srv", letters = "r" }, { calls = "fork" }, { calls = "jit" } } }
@@ -426,27 +384,27 @@ function Sandbox.union(...: Sandbox.Policy): (Sandbox.Policy) | (nil, Failure)
   return rules.merge(...)
 end
 
---- What the policies given hold a program to stacked: only what every
---- one allows, as the kernel holds a process to every Landlock ruleset and
---- seccomp filter made. [`Sandbox.union`] builds one layer;
---- this is the meet of layers, the policy a child started under it, or a
---- process restricted by each in turn ([`Sandbox.restrict`]), really has.
---- Each is merged first. A path is reached with the letters every layer
---- gives it; the `calls`, `credential`, `env` and `loopback` grants are the members every layer
---- names; a `connect` target is what each layer's targets reach; `isolate`
---- is the union, since more isolation is less right; `tmp` holds only
---- where each layer has it, and `whole` where any does; a limit is the
---- lowest given. What is not a
---- right, which the start sets up, joins as a union joins it: `set_env`,
---- and one `user`, `group`, `database` and `mark`, refused where layers
---- disagree. A grant with `from` meets only a grant of its own path and
---- source. Nil and a Failure for no layer, or one [`Sandbox.union`] refuses.
+--- Returns the intersection of the given policies, keeping only what every policy allows, just as the kernel stacks
+--- Landlock rulesets and seccomp filters. [`Sandbox.union`] builds one layer; this computes the meet of layers,
+--- giving the effective policy of a child started under it or a process restricted by each layer in turn
+--- ([`Sandbox.restrict`]). Returns nil and a Failure if no layer is given or if [`Sandbox.union`] refuses a layer.
 ---
---- Paths are met as written, cleaned, while the kernel meets the files
---- they name: a link (`/lib` to `/usr/lib`) or a relative path read from
---- two directories is not seen. Give real, absolute paths where the
---- result is to be exact. A `connect` target of "*" meets names alone,
---- since the relay opens no address or tailnet node by it.
+--- Each policy is merged first:
+---
+--- - A path keeps only the letters every layer gives it. A grant with `from` meets only a grant with the same path
+---   and source.
+--- - `calls`, `credential`, `env` and `loopback` keep only the members every layer names.
+--- - A `connect` target is what every layer's targets reach.
+--- - `isolate` is the union, since more isolation gives fewer rights.
+--- - `tmp` holds only if every layer has it, and `whole` holds if any layer has it.
+--- - Each limit is the lowest value given.
+--- - Start settings that are not rights join as in a union: `set_env`, `user`, `group`, `database` and `mark`,
+---   failing if layers disagree.
+---
+--- Paths are matched as written after cleaning, while the kernel matches the files they name. Links (`/lib` to
+--- `/usr/lib`) and relative paths from different directories are not resolved, so pass real, absolute paths when the
+--- result must be exact. A `connect` target of "*" matches names alone, since the relay opens no address or tailnet
+--- node by it.
 ---
 ---     local a: Sandbox.Policy = { grants = { { path = "/srv", letters = "rwx" }, { connect = "*:443" } } }
 ---     local b: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "r" }, { connect = "api.github.com:*" } } }
@@ -457,21 +415,17 @@ function Sandbox.intersect(...: Sandbox.Policy): (Sandbox.Policy) | (nil, Failur
   return rules.intersect(...)
 end
 
---- Whether `policy` lets a program do each of `letters` at `path`, as
---- Landlock reads its grants: a [`Sandbox.Verdict`], `ok` where a grant of
---- `path`, or of a directory above it, gives every letter, and otherwise not
---- `ok`, with `why`. The
---- policy is merged first, so it may grant profiles. `path` is compared
---- as written, cleaned: to check a real file, resolve its links first,
---- since the kernel reads the path it opens. Each letter is checked at
---- `path` itself: to ask whether a file may be made or removed, pass the
---- directory it is made or removed in with `c`, since Landlock grants `c`
---- beneath a directory and a `c` grant on a plain file gives nothing.
---- Letters outside
---- "rwxcu", or none, are refused. A second layer for code that runs in a
---- process no kernel layer holds, never the only one.
+--- Reports whether `policy` allows each of `letters` at `path`, as Landlock reads its grants. Returns a
+--- [`Sandbox.Verdict`] that is `ok` when a grant on `path` or a directory above it gives every letter. Otherwise `ok`
+--- is false and `why` gives the reason.
 ---
---- A verdict, not a failure: one that is not `ok` is the answer "no", not an error.
+--- Merges `policy` first, so it may grant profiles. Compares `path` as written after cleaning. To check a real file,
+--- resolve its links first, because the kernel reads the path it opens. Checks each letter at `path` itself. To check
+--- whether a file may be created or removed, pass its parent directory with `c`. Landlock grants `c` beneath a
+--- directory, and a `c` grant on a plain file gives nothing. Refuses empty `letters` or letters outside "rwxcu".
+---
+--- Use this check as a second layer for code in a process without a kernel layer, never as the only layer. A verdict
+--- that is not `ok` means "no", not a failure or an error.
 ---
 ---     local p = { grants = { { path = "/srv", letters = "rw" } } }
 ---     print(Sandbox.allows(p, "/srv/a/b", "r").ok, Sandbox.allows(p, "/etc", "r").ok) -- true  false
@@ -481,12 +435,10 @@ function Sandbox.allows(policy: Sandbox.Policy, path: string, letters: string): 
   return rules.allows(merged, path, letters)
 end
 
---- The real name of the absolute `path`, links followed: the real name
---- of the nearest directory above it that is there, and the rest, where
---- it is not there yet. Nil and a Failure for a path that is not absolute, a
---- `.` or `..` in what is not there, or a name in it that is there but
---- does not resolve (a dangling link, which a create would follow out of
---- a grant).
+--- Returns the real path of the absolute `path` with links followed. If `path` does not exist yet, returns the real
+--- path of the nearest existing parent directory joined with the remaining components. Returns nil and a Failure if
+--- `path` is not absolute, if the missing tail contains `.` or `..`, or if an existing component does not resolve (a
+--- dangling link, which a create would follow out of a grant).
 ---
 ---     print(Sandbox.real("/tmp/not-yet/file")) -- /private/tmp/not-yet/file on macOS
 function Sandbox.real(path: string): (string) | (nil, Failure)
@@ -526,34 +478,28 @@ local ACTIONS <const>: {string:{letter: string, directory: boolean}} = {
   remove = { letter = "c", directory = true },
 }
 
---- Whether `policy` lets a program held by it do `action` at the absolute
---- `path`: the real name it checked, or nil and a Failure.
---- `action` is "read", "write", "run", "create" or "remove". "create" and
---- "remove" ask `c` of the directory that holds the name, as Landlock
---- grants it, and do not follow a link that is the last name, as unlink
---- and a create of the name do not; "write" of a name not there yet asks
---- `w` and `c` of its directory, since writing it makes it, and a grant
---- of the name alone named the file that was there. Every other name is
---- checked by its real name ([`Sandbox.real`]), so a link out of a grant
---- is checked at its target, and a dangling link is refused.
+--- Checks whether `policy` allows a sandboxed program to perform `action` at the absolute `path`. Returns the real
+--- path it checked, or nil and a Failure. `action` is "read", "write", "run", "create" or "remove".
 ---
---- Each grant is resolved by its real name as this is called, a relative
---- one from `cwd` (this process's working directory where nil), while
---- the kernel resolved it once, as the program started: give the policy
---- with the real names the start had where the program may change what
---- a grant's path names. The policy is merged first ([`Sandbox.union`]);
---- one that does not merge permits nothing. A grant with `from`, and a
---- grant of "/tmp" itself where the policy isolates files and has a
---- `tmp` of its own, name other files inside the sandbox than outside,
---- so they permit nothing here, and a refusal names them; a grant
---- beneath /tmp is the host's directory, bound in, so it counts; /proc is refused, since outside a pid namespace of its own it is
---- this process's.
+--- - "create" and "remove" require `c` on the parent directory, as Landlock grants it. They do not follow a link at
+---   the last component, matching unlink and create.
+--- - "write" to a path that does not exist yet requires `w` and `c` on its parent directory, since writing creates
+---   the file and a grant on the path alone named the file that was there.
+--- - Every other case checks the path's real name ([`Sandbox.real`]), so a link out of a grant is checked at its
+---   target and a dangling link is refused.
 ---
---- For code that acts for a held program in a process no kernel layer
---- holds, as a second layer, never the only one: the program runs beside
---- it and can change a name between the check and its use, so act
---- through [`Sandbox.dir`], which opens the real name this returns with
---- no link followed. [`Sandbox.allows`] is the plain rule under it.
+--- Each grant is resolved to its real path on this call, with relative grants resolved from `cwd` (or this process's
+--- working directory if nil). The kernel resolved grants once at start, so pass a policy with the start-time real
+--- paths if the program can change what a grant's path names. The policy is merged first ([`Sandbox.union`]); one
+--- that does not merge permits nothing. A grant with `from`, and a grant of "/tmp" itself when the policy isolates
+--- files and has its own `tmp`, name different files inside the sandbox than outside; they permit nothing here and a
+--- refusal names them. A grant beneath /tmp is the host's directory, bound in, so it counts. /proc is refused because
+--- outside its own pid namespace it is this process's /proc.
+---
+--- Use this as a second layer, never the only one, when code acts for a held program in a process that no kernel
+--- layer holds. The program runs beside it and can change a name between the check and its use. Act through
+--- [`Sandbox.dir`], which opens the real name this returns with no link followed. [`Sandbox.allows`] is the plain
+--- rule under it.
 ---
 ---     local policy: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
 ---     print(Sandbox.permits(policy, "/srv/data/new.txt", "create")) -- /srv/data/new.txt
@@ -655,22 +601,17 @@ function Sandbox.permits(policy: Sandbox.Policy, path: string, action: string, c
   return named
 end
 
---- The directory a program's `action` on the absolute `path` acts in,
---- and the name to act on there: what [`Sandbox.permits`] permits, its
---- directory opened at the real name the check gave with no link
---- anywhere on its path ([`Fs.dir`]). The directory is held by a
---- descriptor and each act names one entry in it with no link followed,
---- so a program that swaps a link onto the path after the directory is
---- open, or moves the directory, cannot send the act out of what was
---- checked, and one that swaps a link in before it opens makes it fail.
---- Act through the [`Fs.Dir`] by the name (`read`, `write`, `status`,
---- `mkdir`) and close it.
+--- Returns an open [`Fs.Dir`] and the entry name for `action` on the absolute `path`. It checks `path` with
+--- [`Sandbox.permits`] and opens the parent directory at the real path with no link anywhere on its path
+--- ([`Fs.dir`]). Because a descriptor holds the directory and each operation names one entry with no link followed, a
+--- program cannot redirect the operation out of what was checked by moving the directory or swapping in a link after
+--- it opens. If a link is swapped in before it opens, the call fails. Act through the [`Fs.Dir`] by the returned name
+--- (`read`, `write`, `status`, `mkdir`) and close it.
 ---
---- `action` is "read", "write" or "create", the acts a [`Fs.Dir`] has.
---- A write through it makes a new file and renames it over the name, so
---- "write" asks `c` of the directory beside `w`, as Landlock would of
---- that write. Nil and a Failure where `policy` does not permit it, for "/",
---- and where a link is met on the way (a name changed since the check).
+--- `action` is "read", "write" or "create", the operations [`Fs.Dir`] supports. Writing through [`Fs.Dir`] creates a
+--- new file and renames it over the entry, so "write" requires `c` on the directory beside `w`, as Landlock does.
+--- Returns nil and a Failure if `policy` does not permit the action, if `path` is "/", or if a link is met on the way
+--- (a name changed since the check).
 ---
 ---     local policy: Sandbox.Policy = { grants = { { path = "/srv/data", letters = "rwc" } } }
 ---     local dir, name = Sandbox.dir(policy, "/srv/data/note.txt", "write")
@@ -700,13 +641,11 @@ end
 --- in the order it was given them.
 local restricted: mut {Sandbox.Policy} = {}
 
---- What [`Sandbox.held`] answers, made again as a restriction adds a layer.
+--- What [`Sandbox.held`] returns, rebuilt as each restriction adds a layer.
 local held_now: Sandbox.Policy? = nil
 
---- Records `merged`, which [`Sandbox.restrict`] just held this process
---- to (its paths, caps, calls and limits), with `extra` grants beside its
---- own, each relative path made absolute against the directory it was
---- opened from.
+--- Records `merged` (the paths, caps, calls and limits [`Sandbox.restrict`] just held this process to) with `extra`
+--- grants beside its own. Each relative path is made absolute against the directory it was opened from.
 local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
   local cwd, _ = sys.getcwd()
   local grants: mut {Sandbox.Grant} = {}
@@ -731,29 +670,27 @@ local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
   held_now = rules.intersect(table.unpack(restricted))
 end
 
---- What this process holds itself to: the intersection ([`Sandbox.intersect`]) of every policy [`Sandbox.restrict`]
---- held it to, or nil for none. Each restriction is recorded with its relative paths made absolute against the
---- directory the call was made in, which is where the kernel opened them, and on macOS with the runtime's own
---- grants the profile adds (the store's files, this program's and its core's). It does not name a policy
---- [`Child.start`] put this process under: what starts a program tells it what it needs to know of that.
+--- Returns the policy this process holds itself to: the intersection ([`Sandbox.intersect`]) of every policy applied
+--- by [`Sandbox.restrict`], or nil if none was applied. Each restriction records its relative paths made absolute
+--- against the directory the call was made in, where the kernel opened them. On macOS it also includes the runtime
+--- grants the profile adds (the store's files, this program's and its core's). This does not include a policy that
+--- [`Child.start`] put this process under. What starts a program tells it what it needs to know of that.
 ---
 ---     print(Sandbox.held()) -- nil, in a process never restricted
 function Sandbox.held(): Sandbox.Policy?
   return held_now
 end
 
---- The rlimits a policy's `limits` hold each of its processes to, by the
---- names [`Child.start`] and [`Sandbox.restrict`] set them: `nofile` its
---- `open_files`, or 1024 (this process's own hard limit where that is
---- lower), `core` 0, and `fsize` and `cpu` where it gives them.
+--- Returns the rlimits that `limits` sets for each process, keyed by the names [`Child.start`] and
+--- [`Sandbox.restrict`] use. `nofile` is `open_files` or 1024 (this process's hard limit if that is lower), `core` is
+--- 0, and `fsize` and `cpu` are set when `limits` gives them.
 ---
 ---     print(Sandbox.rlimits({ cpu_seconds = 5 })["cpu"]) -- 5
 function Sandbox.rlimits(limits?: Sandbox.Limits): mut {string:integer}
   return rules.rlimits(limits)
 end
 
---- The size in bytes of the /tmp of a sandbox's own under a policy's
---- `limits`: its [`tmp_bytes`], or 256 MiB.
+--- Returns the size in bytes of a sandbox's own /tmp under `limits`: its [`tmp_bytes`], or 256 MiB.
 ---
 ---     print(Sandbox.tmp_bytes({ tmp_bytes = 65536 })) -- 65536
 function Sandbox.tmp_bytes(limits?: Sandbox.Limits): integer
@@ -779,28 +716,24 @@ local function absolute(path: string, cwd?: string): (string) | (nil, Failure)
   return base .. "/" .. path
 end
 
---- What a start of the program at `path` reads after its own bytes, as
---- the program names it: a script's `#!` interpreter, with the words that
---- follow it, or an ELF's loader. Nil for a file that names neither, or
---- that cannot be read.
+--- Returns what the program at `path` names to read after its own bytes: a script's `#!` interpreter with the words
+--- that follow it, or an ELF loader. Returns nil if the file names neither or cannot be read.
 ---
 ---     print(Sandbox.interpreter("/cosmic/no/such/program") == nil) -- true
 function Sandbox.interpreter(path: string): Sandbox.Interpreter?
   return interpreter_of(path)
 end
 
---- The search path env(1) runs a name on where the environment has no PATH:
---- execvp's own, which is macOS's /usr/bin:/bin and glibc's and musl's
---- /bin:/usr/bin (musl adds /usr/local/bin first, which a start that
---- finds nothing there loses nothing by).
+--- Returns the search path env(1) uses when the environment has no PATH. This matches execvp: /usr/bin:/bin on macOS,
+--- and /usr/local/bin:/bin:/usr/bin on Linux (glibc uses /bin:/usr/bin and musl prepends /usr/local/bin, which is
+--- harmless when nothing is found there).
 local function default_path(): string
   if rules.on_macos() then return "/usr/bin:/bin" end
   return "/usr/local/bin:/bin:/usr/bin"
 end
 
---- Whether every entry of `search`, a PATH, is absolute: an empty or
---- relative one names a directory relative to where env runs, which a
---- start here cannot search for it.
+--- Returns whether every entry in `search` (a PATH) is absolute. An empty or relative entry names a directory
+--- relative to where env runs, which cannot be searched here.
 local function all_absolute(search: string): boolean
   for dir in (search .. ":"):gmatch("([^:]*):") do
     if dir:sub(1, 1) ~= "/" then return false end
@@ -808,9 +741,8 @@ local function all_absolute(search: string): boolean
   return true
 end
 
---- The program name a `#!/usr/bin/env name` line runs, where `found`, a
---- script's interpreter, is an env and the rest of its line a lone name:
---- nil for any other line (an option, a variable, more words, a path).
+--- Returns the program name from a `#!/usr/bin/env name` line when `found` is an env interpreter and the rest of the
+--- line is a lone name. Returns nil for any other line (an option, a variable, more words, or a path).
 local function env_name(found: Sandbox.Interpreter): string?
   if found.path:match("[^/]+$") ~= "env" then return nil end
   local rest = found.rest
@@ -829,9 +761,8 @@ local XCSELECT <const> = "/usr/lib/libxcselect.dylib"
 --- its load commands in the first pages of each slice.
 local SHIM_HEAD <const> = 262144
 
---- Whether `real`, a program of /usr/bin, is an xcrun shim on macOS (git,
---- python3, make, clang, ...): one that links libxcselect, which finds the
---- tool it runs in the developer directory.
+--- Returns whether `real` (a program in /usr/bin) is a macOS xcrun shim (git, python3, make, clang, ...). A shim
+--- links libxcselect, which finds the tool it runs in the developer directory.
 local function xcrun_shim(real: string): boolean
   if not rules.on_macos() or real:match("^/usr/bin/[^/]+$") == nil then return false end
   -- These two link libxcselect to choose the developer directory, not to
@@ -844,9 +775,9 @@ local function xcrun_shim(real: string): boolean
   return head ~= nil and head:find(XCSELECT, 1, true) ~= nil
 end
 
---- The developer directory xcrun finds tools in: `env`'s DEVELOPER_DIR,
---- else the one xcode-select chose (/var/db/xcode_select_link), else the
---- Command Line Tools'. Nil for a DEVELOPER_DIR that is no absolute path.
+--- Returns the developer directory where xcrun finds tools: `env`'s DEVELOPER_DIR, else the one xcode-select chose
+--- (/var/db/xcode_select_link), else the Command Line Tools directory. Returns nil if DEVELOPER_DIR is not an
+--- absolute path.
 local function developer_dir(env?: {string:string}): string?
   local developer = if env ~= nil then env["DEVELOPER_DIR"] else nil end
   if developer ~= nil then
@@ -857,9 +788,8 @@ local function developer_dir(env?: {string:string}): string?
   return chosen or "/Library/Developer/CommandLineTools"
 end
 
---- Whether `real`, a real path, and every directory above it are root's,
---- none of them writable by its group or others: a file only root could
---- have put there, as Xcode's and the Command Line Tools' are.
+--- Returns whether `real` (a real path) and every directory above it are owned by root and not writable by group or
+--- others. This identifies files only root could have placed, like Xcode and Command Line Tools.
 local function root_held(real: string): boolean
   local at = real
   while true do
@@ -871,10 +801,9 @@ local function root_held(real: string): boolean
   end
 end
 
---- The tool the xcrun shim `name` runs, as xcrun finds it in the
---- developer directory ([`developer_dir`]): its usr/bin, then its default
---- toolchain's, by real path, where that is a program anyone may run.
---- Nil where none holds it.
+--- Returns the real path of the tool that the xcrun shim `name` runs, searched in [`developer_dir`]'s usr/bin and
+--- then its default toolchain's usr/bin. The file must be a program anyone can execute. Returns nil if no such tool
+--- is found.
 local function xcrun_tool(name: string, env?: {string:string}): string?
   local developer = developer_dir(env)
   if developer == nil then return nil end
@@ -889,8 +818,8 @@ local function xcrun_tool(name: string, env?: {string:string}): string?
   return nil
 end
 
---- What the xcrun shim at `real` needs in its place ([`Sandbox.xcrun_start`]),
---- nil where no tool of `env`'s developer directory may stand for it.
+--- Returns what the xcrun shim at `real` needs in its place ([`Sandbox.xcrun_start`]), or nil if no tool in `env`'s
+--- developer directory can stand for it.
 local function shim_start(real: string, env?: {string:string}): Sandbox.XcrunStart?
   local tool = xcrun_tool(assert(real:match("[^/]+$")), env)
   if tool == nil then return nil end
@@ -905,39 +834,27 @@ local function shim_start(real: string, env?: {string:string}): Sandbox.XcrunSta
   return { tool = tool }
 end
 
---- What an xcrun shim needs in its place: given `path`, a program
---- (relative to `cwd`, this process's directory where nil), and `env`,
---- the environment it will run in, the tool the shim would run
---- ([`xcrun_tool`]) and the SDKROOT xcrun would hand it, where `path` is
---- an xcrun shim of macOS's /usr/bin (git, python3, make, clang, ...);
---- nil otherwise. Where `env` names DEVELOPER_DIR the tool must be
---- root's, in directories only root may write ([`root_held`]), as the
---- Command Line Tools' and an App Store Xcode's are, so that the
---- environment cannot steer a start to a file anyone else put there. The
---- developer directory xcode-select chose is root's choice (its link is in
---- /var/db), and trusted whoever owns it: a CI runner's Xcode is the
---- runner user's. The SDK is the developer directory's macOS one (the Command
---- Line Tools' SDKs/MacOSX.sdk or Xcode's platform one), by real path;
---- nil where `env` names SDKROOT already or neither is there.
+--- Returns the tool ([`xcrun_tool`]) and SDKROOT that an xcrun shim would use when `path` is a macOS /usr/bin xcrun
+--- shim (git, python3, make, clang, ...), or nil otherwise. `path` is relative to `cwd` (this process's directory
+--- when nil), and `env` is the environment the program will run in. If `env` sets DEVELOPER_DIR, the tool must be
+--- owned by root in directories only root can write ([`root_held`]), like Command Line Tools and App Store Xcode.
+--- This stops the environment from steering a start to a file someone else placed. The developer directory chosen by
+--- xcode-select is root's choice (its link is in /var/db) and is trusted regardless of owner, since a CI runner's
+--- Xcode belongs to the runner user. The SDK is the real path of the developer directory's macOS SDK (Command Line
+--- Tools' SDKs/MacOSX.sdk or Xcode's platform SDK). It is nil if `env` already sets SDKROOT or neither SDK exists.
 ---
---- A start under a policy starts the tool with that SDKROOT, argv as
---- given, as the shim needs more than a start grants
---- ([`Sandbox.loaders`]). The start grants the tool alone: what else of
---- the developer directory it reads (git's libexec, python3's framework,
---- clang's SDK) is the policy's to grant. A script whose `#!` line names a shim, or names
---- /usr/bin/env and a name it finds a shim for, starts that shim's tool
---- with the script ([`XcrunStart`]'s `argv`), where env searches an
---- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
---- with words after the name are not followed.
+--- A policy start runs the tool with that SDKROOT and the given argv, because the shim itself needs more than a start
+--- grants ([`Sandbox.loaders`]). The start grants only the tool. Anything else the tool reads in the developer
+--- directory (git's libexec, python3's framework, clang's SDK) must be granted by the policy. If a script's `#!` line
+--- names a shim, or names /usr/bin/env with a name that resolves to a shim on an absolute PATH, it starts that shim's
+--- tool with the script ([`XcrunStart`]'s `argv`). xcrun itself, TOOLCHAINS, and env with flags (`-S`) or extra words
+--- after the name are not followed.
 ---
---- A shim that the program runs in turn (git of a shell, cc of make) runs
---- as itself. It does under the "system" and "programs" profiles, `fork`,
---- the policy's `tmp`, and `rx` to all that the developer directory is
---- part of: /Library/Developer/CommandLineTools, or the whole Xcode .app
---- (xcodebuild loads frameworks beside its Developer directory) with `r`
---- to /Library/Preferences/com.apple.dt.Xcode.plist, which says that the
---- license was agreed to. Without `tmp`, cc has no directory for its
---- temporary files and fails, and each shim of an Xcode runs xcodebuild
+--- A shim that the program runs in turn (such as git from a shell or cc from make) runs as itself. It works under the
+--- "system" and "programs" profiles, `fork`, the policy's `tmp`, and `rx` on the enclosing developer directory:
+--- /Library/Developer/CommandLineTools, or the whole Xcode .app (xcodebuild loads frameworks beside its Developer
+--- directory) with `r` on /Library/Preferences/com.apple.dt.Xcode.plist, which records that the license was agreed
+--- to. Without `tmp`, cc has no directory for its temporary files and fails, and each Xcode shim runs xcodebuild
 --- again to find its tool, which takes seconds.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
@@ -986,26 +903,20 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   return { tool = start.tool, sdkroot = start.sdkroot, argv = argv }
 end
 
---- What the program at `path` needs to start, as real paths with no link
---- left in them: the program itself first, then the interpreter its `#!`
---- line or its ELF header (PT_INTERP) names, then that one's, as far as the
---- kernel follows. The files a policy must grant `r` and `x` for the
---- program to start at all. `path` is relative to `cwd` (this process's
---- directory when nil). Nil and a Failure when the program or an interpreter it
---- names does not exist. On macOS /bin/sh is followed by the shell it
---- runs, the one /private/var/select/sh names, and an xcrun shim of
---- /usr/bin (git, python3, make, ...) fails, naming the tool to start
---- instead where one is found, as the files a start reads are not all
---- it needs ([`Sandbox.xcrun_start`] names what a policy start runs
---- in its place). The developer directory is `env`'s DEVELOPER_DIR, the
---- environment the program will run in, where it gives one.
+--- Returns the real paths (with no links) that the program at `path` needs to start: the program itself, its `#!`
+--- interpreter or ELF PT_INTERP loader, and each further interpreter as far as the kernel follows. A policy must
+--- grant `r` and `x` on these files for the program to start. `path` is relative to `cwd` (this process's directory
+--- when nil). Returns nil and a Failure if the program or an interpreter it names does not exist.
 ---
---- A script that starts with `#!/usr/bin/env python3` names /usr/bin/env,
---- and the program env then finds is its start too: given `env`, the
---- environment the program will run in, the files name that program, found
---- on `env`'s PATH (/bin:/usr/bin without one) as env finds it, and its
---- interpreters after env's, and a PATH that holds none fails here rather
---- than in the script's run. Without `env` they stop at env's own.
+--- On macOS, /bin/sh is followed by the shell that /private/var/select/sh names. An xcrun shim in /usr/bin (git,
+--- python3, make, ...) fails and names the tool to start instead if one is found, because the shim needs more than
+--- the files a start reads ([`Sandbox.xcrun_start`] returns what a policy start runs in its place). If `env` (the
+--- environment the program will run in) sets DEVELOPER_DIR, that directory is used as the developer directory.
+---
+--- A script starting with `#!/usr/bin/env python3` names /usr/bin/env, and the program env finds is part of its start
+--- too. When `env` is given, the result also lists that program (found on `env`'s PATH, or /bin:/usr/bin without one)
+--- and its interpreters after env's. If PATH does not contain the program, this call fails instead of waiting for the
+--- script to run. Without `env`, the list stops at env's own files.
 ---
 ---     local files = assert(Sandbox.loaders("/bin/sh"))
 ---     print(#files >= 1) -- true
@@ -1038,11 +949,9 @@ function Sandbox.loaders(path: string, cwd?: string, env?: {string:string}): ({s
         local variant, _ = sys.realpath(SH_VARIANT)
         if variant ~= nil and variant ~= real then next_file = variant end
       end
-      -- An xcrun shim is a stub too, but one that cannot be followed by
-      -- granting the tool it runs: it loads libxcrun from the developer
-      -- directory, writes a cache in the user's temporary directory and,
-      -- missing it, runs xcodebuild to find the tool (seen on a macOS 15
-      -- runner, 2026-12-08), none of which a start grants.
+      -- An xcrun shim is a stub too, but it cannot be followed by granting the tool it runs. It loads libxcrun from
+      -- the developer directory and writes a cache in the user's temporary directory. If the cache is missing, it
+      -- runs xcodebuild to find the tool (seen on a macOS 15 runner, 2026-12-08). A start grants none of these.
       if next_file == nil and xcrun_shim(real) then
         local name = assert(real:match("[^/]+$"))
         local tool = xcrun_tool(name, env)
@@ -1092,14 +1001,14 @@ local function denied(why: string): (true) | (nil, Failure)
   return nil, Failure.new("sandbox: restrict: " .. why)
 end
 
---- Why this process is not shown to be in a network namespace of its own that holds nothing but loopback, where
---- `addresses` may be used, or "": the start that held it ([`Child.start`], where its policy gave it loopback in a
---- network namespace of its own) named its own namespace and the loopback addresses it gave in
---- COSMIC_SANDBOX_OUTSIDE_NET ("net:[N] 127.0.0.1 ..."), each of `addresses` is among those, and this process's
---- namespace (/proc/self/ns/net) is another, with no interface but `lo` (/proc/self/net/dev). A socket made there
---- reaches only what is in the namespace: the start's hold, which a restriction may then leave sockets to. The claim is
---- the start's: a process a caller named it to falsely is one that caller could leave unheld all the same. Linux only:
---- elsewhere there is no /proc to read.
+--- Returns "" if this process is shown to be in its own loopback-only network namespace where `addresses` may be
+--- used, or the reason it is not. [`Child.start`] sets COSMIC_SANDBOX_OUTSIDE_NET ("net:[N] 127.0.0.1 ...") when its
+--- policy gives loopback in a network namespace, naming its own namespace and the granted loopback addresses. This
+--- check passes when every address in `addresses` is listed there, and this process's namespace (/proc/self/ns/net)
+--- differs from that namespace and has only the `lo` interface (/proc/self/net/dev). A socket made there reaches only
+--- what is in the namespace, so a restriction can leave sockets to the start's hold. The claim comes from the start:
+--- a caller that sets it falsely for a process could leave that process unheld anyway. Linux only; elsewhere there is
+--- no /proc to read.
 local function network_isolated(addresses: {string}): string
   local said = sys.getenv("COSMIC_SANDBOX_OUTSIDE_NET") or ""
   local outside = said:match("^(%S+)") or ""
@@ -1127,9 +1036,8 @@ local function network_isolated(addresses: {string}): string
   return ""
 end
 
---- Why a merged policy cannot hold the running process, or "": what it
---- names that only a child can have, which is made in a namespace the
---- process is not in, or by a relay it has not.
+--- Returns why `merged` cannot hold the running process, or "". It reports options that only a child can have,
+--- because they need a namespace this process is not in or a relay it does not have.
 local function not_in_process(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local database = setup.database
@@ -1169,11 +1077,9 @@ local function not_in_process(merged: Sandbox.Policy): string
       return "grant \"" .. grant.path .. "\" has from, which needs isolate file, which only a " ..
         "child can have"
     end
-    -- On macOS the profile holds a `u` grant as network-outbound to the
-    -- socket's path, as a child's profile does, and refuses every other.
-    -- On Linux the filter must let the process make sockets to use one,
-    -- inet sockets too, which only a network namespace of its own holds
-    -- ([`network_isolated`]); Landlock holds which socket files it
+    -- On macOS, the profile holds a `u` grant as network-outbound to the socket's path, like a child's profile, and
+    -- refuses every other. On Linux, the filter must let the process create sockets, including inet sockets, which
+    -- only its own network namespace confines ([`network_isolated`]). Landlock restricts which socket files it
     -- connects to (ABI 9, which core/sandbox_rules.c's ruleset asks for).
     if grant.letters:find("u", 1, true) and not rules.on_macos() then
       local isolated = network_isolated({})
@@ -1222,16 +1128,12 @@ local function not_in_process(merged: Sandbox.Policy): string
   return ""
 end
 
---- Why the store keeps a restriction from holding, or "" for nothing: a
---- database of it in WAL mode, or one that cannot be read. SQLite holds a
---- WAL database's write-ahead log open for writing, though it opens the
---- database read-only, and makes the log afresh at a read after the last
---- connection closed it: a restriction can neither keep the program from
---- writing that log, which would change what the store reads, nor let
---- SQLite make it again. Each database is read once first, so that one in
---- WAL mode has its log, which is how it is told (the store's connections
---- may not ask its journal mode, and a database inside this program's own
---- file has its header at no offset a path tells).
+--- Returns why the store prevents a restriction, or "". A store database in WAL mode or one that cannot be read fails
+--- this check. Even when a database is opened read-only, SQLite opens its write-ahead log for writing and recreates
+--- the log on a read after the last connection closes it. A restriction can neither stop the process from writing
+--- that log (which would change what the store reads) nor let SQLite recreate it. Reading each database once forces
+--- any WAL database to create its log, which is how this check detects WAL mode. The store's connections cannot query
+--- the journal mode, and a database inside this program's own file has its header at no offset a path can tell.
 local function store_unheld(): string
   for _, db in ipairs(store_databases()) do
     local rows, why = db:rows("SELECT count(*) FROM sqlite_schema")
@@ -1254,18 +1156,13 @@ local function store_unheld(): string
   return ""
 end
 
---- What a process restricted on macOS is granted beside its policy, so
---- that the runtime still reaches its own files by path, which a profile
---- refuses like any other it does not grant (an open descriptor it does
---- not check): each file of the store ([`Store.paths`]) that is there,
---- read, and its shared-memory file read and written, as SQLite opens
---- it; and this program's own file ([`Proc.executable`]), read and run.
---- A write-ahead log is read alone, never written or made: one this
---- process could write would change what the store reads (and the
---- restriction refuses a database in WAL mode, which has one). A portable
---- start runs a core unpacked from its file, which its file's path does not
---- name: that core ([`sys.core_path`], which opens nothing) is read and run
---- too, so the process may start itself again.
+--- Returns the extra path grants added beside a policy on macOS so the runtime can still reach its own files by path.
+--- A profile refuses any ungranted path, though it does not check open descriptors. It grants read access to each
+--- existing store file ([`Store.paths`]), read-write access to its shared-memory file as SQLite opens it, and
+--- read-execute access to this program's own file ([`Proc.executable`]). A write-ahead log gets read access only,
+--- never write or create, because writing it would change what the store reads (and the restriction refuses a WAL
+--- database). A portable start runs a core unpacked from its file at a different path, so that core
+--- ([`sys.core_path`], which opens nothing) gets read-execute access too, letting the process start itself again.
 local function runtime_grants(): {Sandbox.Path}
   local grants: mut {Sandbox.Path} = {}
   for _, path in ipairs(store_paths()) do
@@ -1283,11 +1180,10 @@ local function runtime_grants(): {Sandbox.Path}
   return grants
 end
 
---- [`Sandbox.restrict`] on macOS: the policy as the profile
---- [`Seatbelt.compile`] makes of it, with [`runtime_grants`] beside its
---- own, applied to this process with its limits. `policy` is the caller's,
---- which [`not_in_process`] passed: the profile resolves "system" to
---- macOS's paths, not the Linux ones [`Sandbox.union`] gives.
+--- Applies [`Sandbox.restrict`] on macOS by compiling `policy` with [`Seatbelt.compile`], adding [`runtime_grants`]
+--- beside its own grants, and applying the profile and limits to this process. `policy` is the caller's policy after
+--- [`not_in_process`] passed it: the profile resolves "system" to macOS paths rather than the Linux paths
+--- [`Sandbox.union`] produces.
 local function held_by_seatbelt(policy: Sandbox.Policy, kept: {integer}): (true) | (nil, Failure)
   local setup = policy.setup or {}
   local grants: mut {Sandbox.Grant} = {}
@@ -1315,111 +1211,74 @@ local function held_by_seatbelt(policy: Sandbox.Policy, kept: {integer}): (true)
   return true
 end
 
---- Holds the calling process, and everything it starts, for good to the
---- policy's `grants` and `limits`: Landlock holds the paths
---- (a process with no grant reaches no file, its own program and the
---- files it has open aside), a seccomp filter the system calls, and
---- rlimits the resources, set first, since the filter refuses setrlimit
---- to a process that holds CAP_SYS_RESOURCE.
---- Nothing lifts it, and the process cannot start a program its grants
---- do not let run. The policy is merged first ([`Sandbox.union`]), so it
---- may grant profiles, and its limits have a child's defaults: no core
---- dump and 1024 open files (this process's own hard limit where that
---- is lower); a limit is only ever lowered, never
---- raised. `cpu_seconds` is RLIMIT_CPU, which counts the CPU time the
---- process has already spent: lowering it below that on a process that has
---- run long ends it by SIGKILL at once.
+--- Restricts the calling process and everything it starts permanently to the policy's `grants` and `limits`. Landlock
+--- restricts paths (a process with no grant reaches no file except its own program and already-open files), a seccomp
+--- filter restricts system calls, and rlimits restrict resources. Limits are set first because the filter refuses
+--- setrlimit to a process that holds CAP_SYS_RESOURCE. Nothing lifts this restriction, and the process cannot start a
+--- program its grants do not allow to run. The policy is merged first with [`Sandbox.union`], so it may grant
+--- profiles. Its limits use a child's defaults: no core dump and 1024 open files (or this process's hard limit if
+--- lower). A limit is only ever lowered, never raised. `cpu_seconds` sets RLIMIT_CPU, which counts CPU time the
+--- process has already spent; lowering it below that ends the process with SIGKILL at once.
 ---
---- Grants that give `x` nowhere refuse every execve, for good: Landlock
---- refuses every file, and on Linux a seccomp filter derived from the
---- grants refuses execve and execveat first (EPERM, where Landlock
---- fails with EACCES), in every thread, a second layer for what no ruleset
---- reaches, such as a memfd run by its descriptor. It is no refusal of
---- foreign code: a file the process may read it may still map executable,
---- which native code could run with no execve (the cosmic environment
---- has no call that does). The layer looks at the letters alone: one
---- grant of `x`, on a path that is there or not, leaves it out, and
---- Landlock alone refuses the rest.
+--- If no grant includes `x`, every execve is permanently refused. Landlock refuses every file, and on Linux a seccomp
+--- filter derived from the grants refuses execve and execveat first (with EPERM, whereas Landlock fails with EACCES)
+--- in every thread. This second layer covers what no ruleset reaches, such as a memfd run by its descriptor. It does
+--- not block foreign code: a process can still map a readable file executable, which native code could run without
+--- execve (the cosmic environment has no call that does). This layer checks grant letters only: even one `x` grant,
+--- whether its path exists or not, omits the filter and leaves Landlock alone to refuse the rest.
 ---
---- Where no grant that gives `x` is this program's own file or above it
---- (or its file cannot be told), the process cannot run its core again: it is made undumpable and hands
---- its artifact's descriptor to no child, so nothing it starts reaches
---- the artifact through its /proc/<pid>/fd.
+--- If no grant with `x` covers this program's own file or a parent directory (or the file cannot be determined), the
+--- process cannot run its core again. It is marked undumpable and does not pass its artifact's descriptor to any
+--- child, so nothing it starts can reach the artifact through its /proc/<pid>/fd.
 ---
---- A `loopback` grant is held where a policy's start gave the process a
---- network namespace of its own, with nothing but loopback in it
---- ([`network_isolated`] says how that is told): the restriction then
---- leaves sockets to that start's hold, which keeps them in the
---- namespace, so the process listens and connects there as it could
---- before, on the addresses that start gave (each grant's address must be
---- one of them; the restriction narrows no port). Linux only. A `u` grant
---- is held there too: the process makes unix sockets, and connects to
---- the socket files its `u` grants name, which Landlock holds from ABI 9
---- (a kernel below it refuses the grant); it makes no inet socket unless
---- a `loopback` grant gives one.
+--- A `loopback` grant works on Linux when the process's start gave it its own loopback-only network namespace
+--- ([`network_isolated`] explains how this is checked). The restriction then leaves sockets to that start's hold, so
+--- the process can still listen and connect on the addresses that start gave. Each grant's address must be one of
+--- those addresses; the restriction does not narrow ports. A `u` grant works in that namespace too: the process can
+--- create unix sockets and connect to the socket files its `u` grants name, enforced by Landlock from ABI 9 (an older
+--- kernel refuses the grant). It cannot create inet sockets unless a `loopback` grant allows one.
 ---
---- Called again, it narrows: the kernel holds the process to every
---- ruleset and every filter made, so what a later call grants beyond
---- an earlier one's has no effect. Its limits narrow likewise, but a
---- limit lower than the process already has needs `setrlimit`, which an
---- earlier call's filter allows only to a process that cannot raise a hard
---- limit (it lacks CAP_SYS_RESOURCE, as a program started under a policy
---- does), so each call of any number may lower a limit there; where the
---- process holds the capability, give every limit in the first call.
+--- A later call narrows the restriction. The kernel enforces every ruleset and filter applied, so anything a later
+--- call grants beyond an earlier one has no effect. Limits narrow the same way, but lowering a limit requires
+--- `setrlimit`. An earlier call's filter allows `setrlimit` only when the process cannot raise a hard limit (lacking
+--- CAP_SYS_RESOURCE, as a program started under a policy does), so any number of calls may lower limits there. If the
+--- process holds CAP_SYS_RESOURCE, set every limit in the first call.
 ---
---- It fails, and holds the process to nothing it was not, for what only
---- a child can be held to -- `isolate`, `connect`, `loopback` and a
---- grant's `u` (but in a network namespace of the process's own, above),
---- a grant's `from`, the `nest` promise, `env`, `set_env`, `tmp`, `database`
---- and `limits.processes`, each failing by its name -- and while the process
---- has another thread (a restriction binds the thread that makes it), a
---- child not yet waited for, or a descriptor above 2 that `fds` does not
---- name, bar the ones the runtime keeps itself: this program's own
---- artifact and the databases of its store. A restriction does not
---- close a descriptor, and what one names is reached whatever the grants
---- say, so a caller names the ones it keeps. The runtime's own descriptors
---- stay open and read-only, so a restricted process still reads the whole
---- store through them, the modules a test's closure leaves out among them.
---- A failure from the kernel's own calls, which come after those checks,
---- can leave the limits it lowered, and its ruleset if the filter is what
---- failed; its message then ends "the process is now partly restricted".
+--- Fails without adding any restriction if the policy uses options that only a child can have: `isolate`, `connect`,
+--- `loopback` and a grant's `u` (except in the process's own network namespace, above), a grant's `from`, the `nest`
+--- promise, `env`, `set_env`, `tmp`, `database`, and `limits.processes`. Each fails by its name. It also fails if the
+--- process has another thread (a restriction binds only the thread that makes it), an unwaited child, or a descriptor
+--- above 2 that `fds` does not list, other than those the runtime keeps itself (this program's own artifact and its
+--- store databases). A restriction does not close descriptors, and an open descriptor remains reachable regardless of
+--- the grants, so the caller names the ones it keeps. The runtime's own descriptors stay open and read-only, so a
+--- restricted process can still read the whole store through them, including modules a test's closure leaves out. A
+--- failure from the kernel calls, which run after these checks, can leave lowered limits in place, and the ruleset if
+--- the filter failed; its message then ends "the process is now partly restricted".
 ---
---- A cap is refused, as [`Child.start`] refuses it, where it names no
---- path that is there by its real path, or where a grant reached through
---- a link (or `from`) lies beneath or above it by its real path and not
---- by its name and gives a letter the cap leaves out
---- ([`Sandbox.caps_unreached`]).
+--- A cap is refused, as [`Child.start`] refuses it, if its real path does not exist, or if a grant reached through a
+--- link (or `from`) lies beneath or above the cap by its real path but not by its name and gives a letter the cap
+--- leaves out ([`Sandbox.caps_unreached`]).
 ---
---- Where the kernel has Landlock's signal scope (ABI 6), which the ruleset
---- sets, the filter lets a signal call take any pid and the scope refuses
---- a target outside the process's domain, so a process it starts signals
---- itself and what it started, and nothing outside. Below ABI 6 the
---- filter's rules for signals take this process's pid, so a process
---- started afterwards, which has another, cannot signal itself, and its
---- abort() ends by SIGSEGV.
+--- Where the kernel has Landlock's signal scope (ABI 6), the ruleset sets it. The filter then lets a signal call take
+--- any pid, and the scope refuses targets outside the process's domain. A process it starts can signal itself and
+--- what it starts, and nothing outside. Below ABI 6, the filter's rules for signals take this process's pid. A
+--- process started afterwards has another pid, so it cannot signal itself, and its abort() ends by SIGSEGV.
 ---
---- A policy with no `jit` holds the process to MDWE too where the kernel
---- has it (Linux 6.3): no mapping of it, or of what it starts, may become
---- executable that was not. That is no boundary: a memfd mapped twice,
---- writable and executable, still runs what was written to it.
+--- A policy with no `jit` also holds the process to MDWE where the kernel has it (Linux 6.3). No mapping of the
+--- process, or of what it starts, may become executable if it was not already. That is not a boundary: a memfd mapped
+--- twice, writable and executable, still runs what was written to it.
 ---
---- On macOS, Seatbelt holds the process instead: the policy is compiled
---- as [`Child.start`]'s is (its refusals are
---- returned, a promise it cannot hold among them) and applied in this
---- process after its limits, and a refused path fails with EPERM. A profile
---- holds every thread, so another thread does not refuse it; a child or a
---- descriptor does, as above. Beside the policy's own grants the profile
---- grants what the runtime reaches by path: the store's files
---- ([`Store.paths`]) to read, its shared-memory file to write, and this
---- program's own file to read and run -- the file it is started by, so
---- a portable start's core, unpacked into a cache, is not granted, and
---- this program cannot be started again from a process so restricted.
---- It fails, on either platform, while a database of the store is in WAL
---- mode, whose log SQLite keeps open for writing.
---- macOS applies one profile to a process: a second call fails, and
---- so does a [`Child.start`] with a policy afterwards, since its child's
---- profile would be a second one; a child started without one is held by
---- this process's. Elsewhere it fails, saying so.
+--- On macOS, Seatbelt holds the process instead. The policy compiles as [`Child.start`] compiles it, returning the
+--- same refusals (including a promise Seatbelt cannot hold). Seatbelt applies the profile in this process after its
+--- limits, and a refused path fails with EPERM. A profile holds every thread, so another thread does not refuse it. A
+--- child or a descriptor does, as above. Beside the policy's own grants, the profile grants what the runtime reaches
+--- by path: the store's files ([`Store.paths`]) to read, its shared-memory file to write, and this program's own file
+--- to read and run. That last grant is the file the program was started by, so a portable start's core, unpacked into
+--- a cache, is not granted. Because of that, this program cannot be started again from a process restricted this way.
+--- On either platform, this call fails while a database of the store is in WAL mode, because SQLite keeps its log
+--- open for writing. macOS applies one profile to a process. A second call fails, and a later [`Child.start`] with a
+--- policy fails because its child's profile would be a second one. A child started without a policy is held by this
+--- process's profile. On any other platform, this call fails and says so.
 function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end
@@ -1452,10 +1311,9 @@ function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions
     return true
   end
   local here = assert(sys.realpath("."))
-  -- Merged again with every relative path named beneath this directory,
-  -- so a cap and a grant of one path, spelled one relative and one
-  -- absolute, meet: as written, the merge leaves the grant its letters
-  -- and Landlock gets them (Hold.held_caps does the same for a start).
+  -- Merge again with every relative path resolved under this directory so a cap and a grant for the same path meet
+  -- even when one is relative and the other is absolute. Otherwise the merge leaves the grant its letters and
+  -- Landlock gets them (Hold.held_caps does the same for a start).
   local named, named_why = Sandbox.union(Sandbox.named(merged, here))
   if named == nil then return nil, named_why end
   merged = named
@@ -1475,9 +1333,9 @@ function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions
   for _, promise in ipairs(rules.calls(merged)) do
     promises[#promises + 1] = promise
   end
-  -- A loopback grant or a `u` grant, allowed only in a network namespace of the process's own
-  -- ([`network_isolated`]), leaves sockets to the start's hold: the filter lets the process make them, inet ones
-  -- for a loopback grant, which the namespace holds, and unix ones for either, whose socket files Landlock holds.
+  -- A loopback grant or a `u` grant is allowed only in the process's own network namespace ([`network_isolated`]) and
+  -- leaves sockets to the start's hold. The filter allows inet sockets for a loopback grant (held by the namespace)
+  -- and unix sockets for either grant (whose socket files Landlock holds).
   local unix = false
   for _, grant in ipairs(grants) do
     if grant.access:find("u", 1, true) then unix = true end
@@ -1500,9 +1358,8 @@ end
 --- ([`Sandbox.user_id`]).
 local USER_POOL <const> = 4096
 
---- Whether one range of `text`, a uid_map or gid_map's lines of the first
---- id inside, the first outside and how many, holds every id from `low`
---- to `high`.
+--- Returns whether any range in `text` covers every id from `low` to `high`. Each line of `text` is a uid_map or
+--- gid_map entry: first inside id, first outside id, and count.
 local function mapped_run(text: string, low: integer, high: integer): boolean
   for line in text:gmatch("[^\n]+") do
     local first, _, count = line:match("^%s*(%d+)%s+(%d+)%s+(%d+)")
@@ -1516,8 +1373,8 @@ local function mapped_run(text: string, low: integer, high: integer): boolean
   return false
 end
 
---- Whether `text`, a uid_map or gid_map as /proc/self/uid_map reads,
---- maps `id`, so a process of the namespace can take it.
+--- Returns whether `text` (a uid_map or gid_map as /proc/self/uid_map reads) maps `id`, so a process in the namespace
+--- can take it.
 ---
 ---     print(Sandbox.maps_id("0 0 4294967295\n", 1000)) -- true
 ---     print(Sandbox.maps_id("0 100000 65536\n", 70000)) -- false
@@ -1525,7 +1382,7 @@ function Sandbox.maps_id(text: string, id: integer): boolean
   return mapped_run(text, id, id)
 end
 
---- The highest id `text`, a uid_map or gid_map, maps, or nil for none.
+--- Returns the highest id mapped by `text` (a uid_map or gid_map), or nil if none is mapped.
 local function highest_mapped(text: string): integer?
   local top: integer?
   for line in text:gmatch("[^\n]+") do
@@ -1541,22 +1398,15 @@ local function highest_mapped(text: string): integer?
   return top
 end
 
---- The user and group a root caller's program runs as, which is never
---- root: one id of a pool, `serial` choosing which, from the top of what
---- the caller's user namespace (`uid_map` and `gid_map`, as
---- /proc/self/uid_map and gid_map read) maps. The pool is the 4096 ids
---- below the highest both maps hold, kept clear of the topmost two ids of
---- the host (-1 and -2 as a signed id) and of 65534 and 65535, which
---- every system gives to nobody and to the overflow id: on the host, ids
---- 4294963198 to 4294967293, which no distribution or container runtime
---- assigns to a user (systemd keeps 2147483648 and up unallocated),
---- and in a namespace that maps only 65536 ids, 61438 to 65533. A
---- sandbox is given `serial % 4096` of them, so sandboxes whose serials
---- differ get different users; two with equal serials share one, which
---- costs only what a shared user does -- the files each owns that the
---- other can reach -- since each has a pid namespace and its own user
---- namespace's process count. Nil and a Failure where the namespace maps no
---- such run of ids.
+--- Returns the user and group id a root caller's program runs as, which is never root. `uid_map` and `gid_map` hold
+--- the caller's user namespace maps, as read from /proc/self/uid_map and gid_map. The pool is 4096 ids ending at the
+--- highest id both maps hold. It excludes the topmost two host ids (-1 and -2 as signed ids) and 65534 and 65535,
+--- which every system gives to nobody and the overflow id. On the host, the pool is 4294963198 to 4294967293, which
+--- no distribution or container runtime assigns to a user (systemd keeps 2147483648 and up unallocated). In a
+--- namespace that maps only 65536 ids, the pool is 61438 to 65533. `serial` picks offset `serial % 4096` in the pool,
+--- so sandboxes with different serials get different users. Two sandboxes with equal serials share a user. Sharing a
+--- user affects only files each owns that the other can reach, because each sandbox has a pid namespace and its own
+--- user namespace's process count. Returns nil and a Failure if the namespace maps no such run of ids.
 ---
 ---     local id = assert(Sandbox.user_id("0 0 4294967295\n", "0 0 4294967295\n", 0))
 ---     print(id) -- 4294963198
@@ -1576,9 +1426,8 @@ function Sandbox.user_id(uid_map: string, gid_map: string, serial: integer): (in
   return first + serial % USER_POOL
 end
 
---- Whether `id` is one of the pool [`Sandbox.user_id`] takes a root
---- caller's users from, for the maps `uid_map` and `gid_map`, which a
---- policy's `user` may not name: a concurrent sandbox may be given it.
+--- Returns whether `id` is in the pool [`Sandbox.user_id`] draws a root caller's users from for `uid_map` and
+--- `gid_map`. A policy's `user` may not name an id in this pool because a concurrent sandbox may be given it.
 ---
 ---     print(Sandbox.in_pool("0 0 4294967295\n", "0 0 4294967295\n", 4294963198)) -- true
 ---     print(Sandbox.in_pool("0 0 4294967295\n", "0 0 4294967295\n", 1000)) -- false
@@ -1587,14 +1436,11 @@ function Sandbox.in_pool(uid_map: string, gid_map: string, id: integer): boolean
   return first ~= nil and id >= first and id < first + USER_POOL
 end
 
---- A new name that finds, on macOS, every process one run's policies
---- hold: the run sets it as each policy's `setup.mark`, and
---- [`Sandbox.end_marked`] ends all of them once the run is over. On Linux
---- a run's pid namespace ends them, so a mark is for macOS, where a
---- program that leaves its process group and session (`setsid`, a double
---- fork) outlives the run otherwise. No grant hides a process from its
---- mark. It is random, so no two runs share one; nil and a Failure where
---- the system gives no random bytes.
+--- Returns a new name that identifies every process held by one run's policies on macOS. Set it as each policy's
+--- `setup.mark`, then call [`Sandbox.end_marked`] when the run ends. On Linux a run's pid namespace ends those
+--- processes, so a mark is for macOS, where a program that leaves its process group and session (`setsid`, a double
+--- fork) would otherwise outlive the run. No grant hides a process from its mark. The name is random, so no two runs
+--- share one. Returns nil and a Failure if the system gives no random bytes.
 ---
 ---     local mark = assert(Sandbox.mark())
 ---     -- ... each policy with setup.mark = mark ...
@@ -1605,19 +1451,17 @@ function Sandbox.mark(): (string) | (nil, Failure)
   return "cosmic.mark." .. Codec.hex(bytes)
 end
 
---- Whether `name` has the form of a name [`Sandbox.mark`] makes.
+--- Returns whether `name` has the form of a name made by [`Sandbox.mark`].
 ---
 ---     print(Sandbox.is_mark("com.apple.cfprefsd.agent")) -- false
 function Sandbox.is_mark(name: string): boolean
   return rules.is_mark(name)
 end
 
---- Ends every process `mark` finds, on macOS: each of this user's held by
---- a profile whose policy has it as `setup.mark`. All are stopped before
---- any is killed, so none starts another meanwhile, and the search is made
---- again until it finds none. How many it killed; nil and why where they
---- cannot be listed, and on any other system, whose sandboxes end with
---- their run. A name [`Sandbox.mark`] did not make is refused.
+--- Ends every process of this user on macOS held by a profile whose policy sets `setup.mark` to `mark`. All matching
+--- processes are stopped before any is killed so none can start another meanwhile. The search repeats until none
+--- remain. Returns how many processes were killed, or nil and a Failure if processes cannot be listed or on any other
+--- system (whose sandboxes end with their run). Refuses a name [`Sandbox.mark`] did not make.
 function Sandbox.end_marked(mark: string): (integer) | (nil, Failure)
   if not rules.is_mark(mark) then
     return refuse(string.format("%q", mark) .. " is not a name made by Sandbox.mark")
@@ -1627,20 +1471,18 @@ function Sandbox.end_marked(mark: string): (integer) | (nil, Failure)
   return ended
 end
 
---- Whether this host is macOS, which holds a sandboxed process by
---- Seatbelt and has neither Landlock, seccomp nor namespaces.
+--- Returns whether this host is macOS, which holds a sandboxed process with Seatbelt and has no Landlock, seccomp, or
+--- namespaces.
 ---
 ---     print(Sandbox.on_macos()) -- false on Linux
 function Sandbox.on_macos(): boolean
   return rules.on_macos()
 end
 
---- Whether a kernel, by its release as `uname` (and /proc/sys/kernel/osrelease) names
---- it, counts the processes of a user namespace apart from the user's in
---- the namespace it was made in, which `limits.processes` needs: Linux
---- 5.17, where the per-namespace counts were fixed. A stable kernel that
---- has the fixes under an older release is not recognized. A release this
---- cannot read is not one.
+--- Returns whether a kernel `release` (as `uname` and /proc/sys/kernel/osrelease report it) counts a user namespace's
+--- processes separately from the user's processes in the namespace it was created in. `limits.processes` requires
+--- Linux 5.17 or newer for this. A stable kernel that has the fixes under an older release is not recognized. Returns
+--- false if `release` cannot be parsed.
 ---
 ---     print(Sandbox.counts_per_namespace("6.1.0-generic")) -- true
 ---     print(Sandbox.counts_per_namespace("5.15.0")) -- false
@@ -1651,21 +1493,20 @@ function Sandbox.counts_per_namespace(release: string): boolean
   return m ~= nil and n ~= nil and (m > 5 or (m == 5 and n >= 17))
 end
 
---- What the user of a root caller's sandbox, which has no supplementary
---- group, can do at the path `st` describes, to meet the grant letters
---- `letters`. Without `uid` it owns none of the files and is in none of
---- their groups: `"other"` when the mode's bits for everyone else give it
---- all of them, `"owner"` when only the owner's bits do (an idmapped
---- mount makes the sandbox's user the owner), and `""`, with what is
---- missing, when neither does. With `uid` and `gid`, a policy's `user`
---- and `group`, the kernel's own order holds: the owner's bits for the
---- file's owner and the group's for its group, `"user"` when they give it
---- all, the class after them not looked at. Reading needs `r`, and `x`
---- to reach what is in a directory; writing or creating needs `w`, and
---- `x` in a directory; running needs `x`; connecting to a socket needs
---- `w`; `by` names which. Only the mode is read: an access control list, a mount's flags
---- or a file system's own rules can allow or refuse more, and what is
---- beneath a directory has modes of its own.
+--- Returns whether the user of a root caller's sandbox (which has no supplementary groups) can perform the grant
+--- `letters` on the path `st` describes.
+---
+--- Without `uid`, the sandbox user owns no files and belongs to no file's group. `by` is `"other"` when the mode's
+--- other bits grant all needed access, `"owner"` when only the owner bits do (an idmapped mount makes the sandbox
+--- user the owner), and `""` (with what is missing) when neither does.
+---
+--- With `uid` and `gid` (a policy's `user` and `group`), the kernel's own order holds: owner bits for the file's
+--- owner, group bits for its group, and later classes are not checked. `by` is `"user"` when the matching class
+--- grants all needed access.
+---
+--- Reading needs `r` (and `x` for a directory). Writing or creating needs `w` (and `x` for a directory). Running
+--- needs `x`. Connecting to a socket needs `w`. Only the mode is checked: an access control list, mount flags, or
+--- file system rules can allow or refuse more, and entries beneath a directory have their own modes.
 ---
 ---     local st = assert(sys.stat("/etc/hostname"))
 ---     print(Sandbox.reach("r", st).by) -- other

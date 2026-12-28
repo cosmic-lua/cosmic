@@ -1,19 +1,13 @@
---- Fake programs, for a test that needs an outside program to start:
---- a fake `git`, `zig` or `cosmic`, a process to leave running, a child
---- to sandbox. A fake runs a module of the tree, its main, with no
---- system shell. It is a host program of the running core, laid out as
---- `cosmic build --host` lays one out ([`Store.host_program`]): a static
---- executable of the core and a small database, which the kernel runs
---- directly and which reads only itself. A caller that starts it with no
---- environment and no descriptors of its own starts it all the same,
---- where a shell script would need /bin/sh, and a program run from
---- source would need its launcher.
+--- Fake programs for tests that need an external executable, such as a fake `git`, `zig` or `cosmic`, a background
+--- process, or a child to sandbox. A fake runs a module from the tree as its main, without a system shell. It is a
+--- host program of the running core, laid out like `cosmic build --host` ([`Store.host_program`]): a static core
+--- executable and a small database that the kernel runs directly and that reads only itself. A caller can start it
+--- with an empty environment and no descriptors, whereas a shell script needs /bin/sh and a source program needs its
+--- launcher.
 ---
---- The main is a module of the test's import closure -- the test
---- requires it -- that returns a `function(argv: {string}): integer`, as
---- a module `cosmic build` makes a program of does. `build` makes the
---- fake and `place` copies it where a test needs one, with text the copy
---- reads by [`Fake.given`]:
+--- The main module must be in the test's import closure (required by the test) and return a
+--- `function(argv: {string}): integer`, just like a `cosmic build` entry module. `build` creates the fake and `place`
+--- copies it where the test needs it, with text that the copy reads via [`Fake.given`]:
 ---
 ---     -- my.git_fake is a module whose main prints Fake.given() and returns 0
 ---     local Fake = require("cosmic.fake")
@@ -24,37 +18,30 @@
 ---       { timeout_ns = Child.FOREVER, stdout = "capture" }))
 ---     print(ran.stdout) -- abc1234
 ---
---- A fake that only answers its first argument needs no module of its
---- own: [`Fake.reply`] places the reply fake, [`Fake.REPLY`], with a
---- table of answers. A main that does more is made of the steps of
+--- A fake that only responds to its first argument needs no module of its own: [`Fake.reply`] places [`Fake.REPLY`]
+--- with a table of replies. A main that does more can use the steps of
 --- [`cosmic.fake.steps`]: read a file, write one, start a child, test a
 --- descriptor.
 ---
---- `build` takes a few milliseconds past reading the core. A test that
---- builds one declares nothing for it in its [`Test.policy`]: the build
---- starts nothing and reads only the running core and the modules the
---- fake carries, which are of the test's import closure. It writes
---- `dir`, and a scratch directory of [`Store.seal`]'s under `TMPDIR`,
---- which `cosmic test` points at the test's own directory.
+--- `build` takes a few milliseconds beyond reading the core. A test that builds a fake needs no extra [`Test.policy`]
+--- grants: `build` starts no processes and reads only the running core and the fake's modules (which are in the
+--- test's import closure). It writes to `dir` and to a [`Store.seal`] scratch directory under `TMPDIR`, which
+--- `cosmic test` points to the test's own directory.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
--- Required, not only named, so the reply fake's main ([`Fake.reply`])
--- and what it requires are of the import closure of every module that
--- requires this one, whose store then holds the rows `build` seals.
+-- Required (not just named) so [`Fake.reply`]'s main and its dependencies enter the import closure of any module that
+-- requires this one, ensuring `build` finds their rows in the store.
 local _ = require("internal.cosmic.fake_reply")
 local Json = require("cosmic.json")
--- What the core itself requires of the program it runs, beside its main
--- module: [`cosmic.errors`], for an uncaught error's place and guidance (core/main.c's
--- `ask_errors`). Required so it is of the closure too.
+-- The core requires [`cosmic.errors`] for uncaught error locations and guidance (`ask_errors` in core/main.c).
+-- Required here so it enters the import closure.
 local type _ = require("cosmic.errors")
 
 local record Fake
-  --- One answer of a reply fake ([`Fake.reply`]): what it writes to
-  --- stdout and to stderr, as they are, and the status it ends with (0
-  --- when nil).
+  --- One reply for a reply fake ([`Fake.reply`]): exact stdout and stderr text, and the exit status (0 when nil).
   record Reply
     --- Written to stdout as it is.
     stdout?: string
@@ -64,29 +51,26 @@ local record Fake
     code?: integer
   end
 
-  --- The `main` of [`Fake.build`] for a reply fake: build one fake of
-  --- it, then give each copy its replies with [`Fake.reply`].
+  --- The `main` module name for [`Fake.build`] when building a reply fake. Build one fake with it, then give each
+  --- copy its replies using [`Fake.reply`].
   REPLY: string
 end
 
 Fake.REPLY = "internal.cosmic.fake_reply"
 
---- What the fake carries beside its main's closure: what the core
---- requires of any program it runs (see the requires above).
+--- Extra modules the core requires of any program it runs, bundled alongside the fake's main closure (see the
+--- requires above).
 local core_requires <const>: {string} = { "cosmic.errors" }
 
---- Builds a fake of `main` under `dir`, made if it is not there, and
---- returns the path of the executable, `dir/` and `main`'s name, so one
---- `dir` holds a fake of each. `main` names a module this process holds
---- -- one its test requires, so it is of the test's import closure --
---- and the fake runs it as a program, as `cosmic build` would make one
---- of it: the module returns a `function(argv: {string}): integer`,
---- given the arguments past the program's name and returning the exit
---- status. Nil and a Failure where
---- `dir` cannot be made or written, `main` is not of the test's closure,
---- or this process has no artifact of its own to take its core from. A
---- `main` that returns no function is not refused here: the fake it
---- makes says so when it starts, and ends with a failing status.
+--- Builds a fake for `main` under `dir` (creating `dir` if needed) and returns the executable path (`dir/` plus
+--- `main`), so one `dir` can hold fakes for multiple modules. `main` names a module in this process's import closure
+--- (required by the test). The fake runs it as a `cosmic build` program: the module returns a
+--- `function(argv: {string}): integer` that receives the arguments after the program name and returns the exit
+--- status.
+---
+--- Returns nil and a Failure if `dir` cannot be created or written, `main` is not in the test's closure, or this
+--- process has no artifact of its own to take the core from. A `main` that does not return a function is not rejected
+--- here; the built fake reports the error when started and exits with a failing status.
 function Fake.build(dir: string, main: string): (string) | (nil, Failure)
   local made, trouble = Fs.mkdirs(dir)
   if not made then return nil, trouble end
@@ -123,13 +107,10 @@ function Fake.build(dir: string, main: string): (string) | (nil, Failure)
   return out
 end
 
---- Copies the fake `program` ([`Fake.build`]'s path) to `path`,
---- executable -- a copy, not a symbolic link, since it finds what it was
---- given beside the path it resolves itself to -- and writes `text`, when
---- one is given, to `path .. ".do"`, for its main to read by
---- [`Fake.given`]. With no `text` it removes a `.do` an earlier place
---- left there. Nil and a
---- Failure where either cannot be read or written.
+--- Copies the fake `program` (from [`Fake.build`]) to `path` as an executable. It copies rather than symlinks because
+--- the fake looks beside its resolved path for its data. If `text` is given, writes it to `path .. ".do"` for
+--- [`Fake.given`] to read. Otherwise removes any existing `.do` file. Returns nil and a Failure if either file cannot
+--- be read or written.
 -- TODO: make a hard link to `program` where one can be made (the same
 -- file system), falling back to this copy, once cosmic.sys carries
 -- link: a checked core's program is 39.5 MB, about 0.2 s a copy.
@@ -147,14 +128,11 @@ function Fake.place(program: string, path: string, text?: string): (true) | (nil
   return true
 end
 
---- Places a copy of the reply fake `program` (built with
---- [`Fake.REPLY`] as its main) at `path`, answering its first argument
---- with `replies[that argument]`: the key "" stands for no argument at
---- all, and "*" for any key `replies` lacks. One with no reply for its
---- argument says so on stderr and ends with status 127, as one whose
---- code is outside 0 to 255 does. The replies travel as JSON, so their
---- text must be UTF-8. Nil and a Failure where a reply's text is not
---- UTF-8 or the copy cannot be written.
+--- Places a copy of the reply fake `program` (built with [`Fake.REPLY`] as its main) at `path`. The fake responds to
+--- its first argument with `replies[that argument]`. The key "" matches no argument, and "*" matches any argument not
+--- in `replies`. If no reply matches, or if a reply's code is outside 0 to 255, the fake reports that on stderr and
+--- exits with status 127. Replies travel as JSON, so their text must be UTF-8. Returns nil and a Failure if a reply's
+--- text is not UTF-8 or the copy cannot be written.
 ---
 ---     local program = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
 ---     assert(Fake.reply(program, tmp .. "/bin/git", {
@@ -167,11 +145,9 @@ function Fake.reply(program: string, path: string, replies: {string: Fake.Reply}
   return Fake.place(program, path, text)
 end
 
---- What [`Fake.place`] wrote beside the copy now running, for a fake
---- to read: its words, a number, a reply to give.
---- It reads the `.do` file beside this process's own executable, so it
---- is nil where `place` wrote nothing for the copy, and for a program
---- that was never placed (its `.do`, if any, is no one's).
+--- Returns the text [`Fake.place`] wrote beside the running copy, such as words, a number, or a reply. It reads the
+--- `.do` file beside this process's executable. Returns nil if `place` wrote nothing for the copy, or for a program
+--- that was never placed.
 function Fake.given(): string?
   local self, _ = Proc.executable()
   if self == nil then return nil end

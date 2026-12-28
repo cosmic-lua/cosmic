@@ -1,9 +1,8 @@
---- A TCP/IP stack in userspace: a [`Netstack.Stack`] holds addresses of
---- its own, IPv4 and IPv6, takes whole IP packets in and gives whole IP
---- packets out, and between the two it answers pings, carries UDP
---- datagrams and runs TCP connections -- what gVisor's netstack is to Go's
---- tsnet, for a program that joins a network with no kernel interface
---- (a WireGuard tunnel carries the packets).
+--- A userspace TCP/IP stack for programs that join a network without a kernel interface (such as over a WireGuard
+--- tunnel), like gVisor's netstack for Go's tsnet.
+---
+--- A [`Netstack.Stack`] holds its own IPv4 and IPv6 addresses. It takes whole IP packets in and emits whole IP
+--- packets out, handling pings, UDP datagrams and TCP connections in between.
 ---
 ---     local stack = assert(Netstack.new({
 ---       addresses = { "100.64.0.5", "fd7a:115c:a1e0::5" },
@@ -21,36 +20,28 @@
 ---       -- ... what talks over conn ...
 ---     end)
 ---
---- A connection is a [`Net.Conn`], so what serves or speaks over a
---- [`cosmic.net`] connection does over this one: [`Net.serve`] and
---- [`Server.serve`] take a stack's listener in `listening`. Its reads,
---- writes and accepts wait as [`cosmic.net`]'s do in a task of
---- [`Poll.run`], the run's other tasks going on meanwhile; outside a task
---- nothing would feed the stack while one waited, so there a call that
---- would wait fails at once ("timeout" for a wait of 0, else "other").
+--- Each connection is a [`Net.Conn`], so anything that works with a [`cosmic.net`] connection works here.
+--- [`Net.serve`] and [`Server.serve`] accept a stack listener in `listening`. Inside a [`Poll.run`] task, reads,
+--- writes and accepts yield to other tasks while waiting, just like [`cosmic.net`]. Outside a task, nothing feeds the
+--- stack while a call waits, so any blocking call fails immediately ("timeout" for a 0 wait, "other" otherwise).
 ---
---- Packets go out to the `output` of [`Netstack.Options`], called once the
---- stack's own work on a call is done, so it may hand a packet straight to
---- another stack's `input`. Time is the stack's `clock`, so a test that
---- moves its own clock and calls [`tick`] runs retransmissions as it likes.
+--- Outbound packets go to [`Netstack.Options`]'s `output` callback after the stack finishes its own work for a call,
+--- so `output` can pass a packet straight to another stack's `input`. The stack reads time from its `clock`, so a
+--- test can advance its own clock and call [`tick`] to drive retransmissions.
 ---
---- No fragment is sent or reassembled: a datagram is held to the MTU,
---- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
---- window scaling, a window that a loss cuts to what the path carries
---- (much as Westwood's; NewReno's to a peer without SACK), and a TIME-WAIT,
---- and a FIN-WAIT-2 after a close, of 1 second.
+--- The stack neither sends nor reassembles fragments: datagrams are limited to the MTU, and incoming fragments are
+--- dropped. TCP follows RFC 9293 with MSS and window scaling. On packet loss, the congestion window shrinks to the
+--- path's capacity (like Westwood, or NewReno for a peer without SACK). Both TIME-WAIT and post-close FIN-WAIT-2 last
+--- 1 second.
 ---
---- [`cosmic.http`]'s client sends a request over a stack connection
---- when [`Http.Options.dial`] is the stack's `dial`.
+--- [`cosmic.http`]'s client sends requests over a stack connection when [`Http.Options.dial`] is set to the stack's
+--- `dial`.
 ---
---- A packet's source is what a connection's `peer` says, so the layer
---- beneath must vouch for it: WireGuard is to drop a packet whose source
---- is not among the AllowedIPs of the peer it came from, as
---- wireguard-go does, or one peer could speak as another. The stack
---- itself drops a packet from no address a peer could have: the
---- unspecified address, the loopback, multicast or broadcast, an
---- IPv4-mapped IPv6 address, one of the stack's own, or one a listener
---- holds ([`Netstack.ListenOptions.addresses`]).
+--- A connection's `peer` comes from the packet's source address, so the layer beneath must verify it. WireGuard must
+--- drop any packet whose source is not in the sending peer's AllowedIPs (as wireguard-go does), or one peer could
+--- impersonate another. The stack itself drops packets from addresses no peer can have: unspecified, loopback,
+--- multicast, broadcast, IPv4-mapped IPv6, the stack's own addresses, and listener addresses
+--- ([`Netstack.ListenOptions.addresses`]).
 
 -- TODO: reassemble IPv4 and IPv6 fragments (RFC 791, RFC 8200 4.5), as
 -- gVisor does for tsnet, for a peer whose MTU is past this stack's;
@@ -78,9 +69,8 @@ local Tickers = require("internal.cosmic.ticker")
 local tcp = require("cosmic.netstack.tcp")
 local Waits = require("internal.cosmic.waits")
 
---- Asked each time before accept, receive or read takes what is queued: one that finds
---- something there never waits, where a cancel is otherwise seen, and
---- one whose wait has ended may be cancelled before it goes on.
+--- Checked before accept, receive or read takes a queued item. A call that finds queued data never waits (where
+--- cancellation is otherwise checked), and a call whose wait just ended may be cancelled before continuing.
 local task_cancelled = assert(Waits.cancelled, "netstack: cosmic.poll sets cancelled as it loads")
 
 --- Called before accept or receive takes anything: a loop that always has
@@ -89,109 +79,84 @@ local give_way = assert(Waits.give_way, "netstack: cosmic.poll sets give_way as 
 
 --- The longest read a connection gives by default.
 local DEFAULT_READ <const> = 64 * 1024
---- Entries of its queue a stack keeps to fill again: more than a burst
---- queues at once, mostly.
+--- Queue entries a stack keeps to reuse, usually more than a burst queues at once.
 local MAX_SPARE <const> = 64
---- Datagrams a UDP socket holds unread before it drops what comes.
+--- Unread datagrams a UDP socket holds before dropping new ones.
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
 local EPHEMERAL <const> = 49152
 --- What [`Netstack.new`] takes.
 local record Options
-  --- The stack's own numeric addresses, at most one IPv4 and one IPv6
-  --- (`100.64.0.5`, `fd7a:115c:a1e0::5`): the packets it takes are
-  --- those sent to one of them, and what it sends comes from them.
+  --- The stack's own numeric addresses, at most one IPv4 and one IPv6 (`100.64.0.5`, `fd7a:115c:a1e0::5`). The stack
+  --- takes packets sent to these addresses and sends packets from them.
   addresses: {string}
-  --- The largest packet it sends, from 1280 (IPv6's least) to 65535;
-  --- 1280 by default, as a Tailscale interface's is.
+  --- The largest packet the stack sends, from 1280 (the IPv6 minimum) to 65535. Defaults to 1280, matching a
+  --- Tailscale interface.
   mtu?: integer
-  --- Called with each packet the stack sends, once its work on the call
-  --- that sent it is done: the packet is `head` and then bytes `first` to
-  --- `last` of `rest`, so that a way out that copies it anyway (a cipher's
-  --- seal) need not have it joined first. `rest` may hold far more than the
-  --- packet's range of it, such as all of a write to the connection, so
-  --- what keeps it a while should cut the range out; it is "", from 1 to 0,
-  --- where `head` is all of the packet. It may call another stack's
-  --- `input`, or this one's.
+  --- Called with each packet the stack sends, after its work on the call that sent it is done. The packet is `head`
+  --- followed by bytes `first` to `last` of `rest`. This avoids joining them when the output copies the packet anyway
+  --- (such as a cipher's seal). `rest` may hold far more than that range, such as a whole connection write, so slice
+  --- out the range if you keep it. When `head` is the whole packet, `rest` is "", from 1 to 0. `output` may call
+  --- `input` on this stack or another.
   output: function(head: string, rest: string, first: integer, last: integer)
-  --- How many more packets to `destination` (an address's 4 or 16
-  --- bytes) `output` takes now without dropping one; nil for no limit.
-  --- Where it takes no more, a TCP connection holds its data unsent, as
-  --- Linux's does at a full device queue, rather than losing it and
-  --- waiting out a retransmission; [`Stack.writable`] has it send once
-  --- there is room. For a way out with a queue of its own, as a relay's
-  --- connection has.
+  --- How many more packets to `destination` (an address's 4 or 16 bytes) `output` can take now without dropping one.
+  --- Nil means no limit. When `output` can take no more, a TCP connection holds its data unsent instead of losing it
+  --- and waiting for retransmission, like Linux at a full device queue. [`Stack.writable`] resumes sending once there
+  --- is room. Use this when `output` has its own queue, such as a relay connection.
   room?: function(destination: string): integer
-  --- Called with the message of an error the stack's own work raised, a
-  --- defect that a peer's packet may have reached, once the stack has
-  --- dropped the packet and ended the connection at fault; it goes on
-  --- with the others. Where one call meets several, the first is told.
-  --- Nil to have the call raise the error instead, the stack as fit for
-  --- the next.
+  --- Called with the message of an error raised by the stack's own work, such as a defect triggered by a peer's
+  --- packet. The stack drops the packet, ends the affected connection, and continues with the others. If one call
+  --- hits several errors, `on_error` is called with the first. If nil, the call raises the error instead, and the
+  --- stack stays usable for later calls.
   on_error?: function(message: string)
-  --- The time, in nanoseconds of a monotonic clock:
-  --- [`Clock.monotonic_ns`] by default. A test gives its own.
+  --- Monotonic clock in nanoseconds. Defaults to [`Clock.monotonic_ns`]; a test can supply its own.
   clock?: function(): integer
-  --- Draws sequence numbers and ports from this seed, for a test that
-  --- must see the same packets each run; nil to draw from entropy.
+  --- Seed for sequence numbers and ports, for tests that need the same packets each run. Nil draws from entropy.
   seed?: integer
-  --- What each TCP connection holds of what has arrived and not been
-  --- read, and so the window it advertises: 256 KiB by default.
+  --- Maximum unread bytes each TCP connection buffers, which also sets its advertised window. Defaults to 256 KiB.
   receive_bytes?: integer
-  --- What each TCP connection holds of what was written and not acked:
-  --- 256 KiB by default.
+  --- Maximum unacknowledged written bytes each TCP connection buffers. Defaults to 256 KiB.
   send_bytes?: integer
-  --- How many connections TIME-WAIT holds at once: 4096 by default.
-  --- A connection that would enter TIME-WAIT past them ends at once,
-  --- as Linux's past tcp_max_tw_buckets, so a peer that closes many
-  --- connections holds no more. A peer re-sending its FIN restarts
-  --- TIME-WAIT, up to 4 times its length.
+  --- Maximum number of connections held in TIME-WAIT at once. Defaults to 4096. A connection that would enter
+  --- TIME-WAIT past this limit ends immediately (like Linux past tcp_max_tw_buckets), so a peer closing many
+  --- connections cannot hold more. A peer resending its FIN restarts TIME-WAIT, up to 4 times its length.
   time_wait_limit?: integer
-  --- How long a TCP connection is quiet before it sends a keepalive
-  --- probe, and how long between probes; past 9 unanswered it fails
-  --- "connection timed out", so that one whose peer vanished without a
-  --- FIN or RST ends. 60 seconds by default, so that a dead peer's
-  --- connection ends in 10 minutes and an idle one sends a probe a
-  --- minute; 0 for none. Raises for less than 0.
+  --- Idle time before a TCP connection sends a keepalive probe, and the interval between probes. After 9 unanswered
+  --- probes, the connection fails with "connection timed out", ending connections whose peer vanished without a FIN
+  --- or RST. Defaults to 60 seconds (a dead peer ends in 10 minutes; an idle connection probes once a minute). Set to
+  --- 0 to disable. Raises if less than 0.
   keepalive_ns?: integer
-  --- Whether TCP offers and takes selective acknowledgments (RFC 2018),
-  --- which recover several segments lost from a window in one round
-  --- trip, and with which a lost segment is found by when it went and
-  --- not by the retransmission timer (RACK-TLP, RFC 8985): true by
-  --- default; false for a stack whose peers see none, as one without
-  --- them.
+  --- Whether TCP offers and accepts selective acknowledgments (RFC 2018). SACK recovers several segments lost from a
+  --- window in one round trip and detects loss by send time rather than the retransmission timer (RACK-TLP, RFC
+  --- 8985). Defaults to true; set to false so peers see a stack without SACK.
   sack?: boolean
 end
 
 --- What [`Stack.listen`] takes.
 local record ListenOptions
-  --- How many connections may wait, handshaking or to be accepted
-  --- (128 by default); a SYN past them is dropped, and its sender tries
-  --- again.
+  --- Maximum connections waiting in handshake or accept queue (128 by default). A SYN past this limit is dropped, and
+  --- its sender retries.
   backlog?: integer
-  --- How long `accept` waits, and then each read and write of the
-  --- connections it gives; nil for no limit.
+  --- Default timeout for `accept` and for each read and write on accepted connections. Nil means no limit.
   timeout_ns?: integer
-  --- Numeric addresses past the stack's own, at which this listener
-  --- alone takes connections (a Tailscale Service's addresses): the
-  --- stack takes TCP to them while a listener holds them, or a
-  --- connection taken there lasts, and those connections send from
-  --- them. A listener with `addresses` takes nothing at the stack's own
-  --- addresses; one with none takes nothing at these.
+  --- Extra numeric addresses beyond the stack's own where only this listener accepts connections (such as a Tailscale
+  --- Service's addresses). The stack accepts TCP to these addresses while a listener holds them or an accepted
+  --- connection remains open, and those connections send from them. A listener with `addresses` accepts nothing on
+  --- the stack's own addresses; a listener without `addresses` accepts nothing on these.
   addresses?: {string}
 end
 
 --- What [`Stack.dial`] takes.
 local record DialOptions
-  --- How long connecting waits, and then each read and write; nil for
-  --- no limit but TCP's own (about a minute of SYNs).
+  --- Timeout for connecting and for each read and write. Nil means no limit beyond TCP's own (about a minute of
+  --- SYNs).
   timeout_ns?: integer
 end
 
 --- Counts of what a stack has done, for a caller watching it.
 local record Counts
-  --- Packets taken by `input`, and dropped there: malformed, of a bad
-  --- checksum, to another address, or of a protocol not served.
+  --- Packets taken by `input`, including those dropped there (malformed, bad checksum, another address, or a protocol
+  --- not served).
   mut received: integer
   --- Of those, the packets dropped.
   mut dropped: integer
@@ -216,24 +181,21 @@ local class Conn is Connection.Carrier
   --- Internal: whether `close` has run.
   mut closed: boolean
 
-  -- TODO: reset the connection of a Net.Conn dropped unclosed, as a
-  -- socket's is closed by the collector; a finalizer here would send a
-  -- packet from wherever the collector runs, so it waits on a queue of
-  -- dropped connections the stack drains at its next call, which waits
-  -- on a caller that drops one (Net.serve and Server.serve close theirs).
+  -- TODO: reset the connection when a Net.Conn is dropped unclosed, like the collector closes a socket. A finalizer
+  -- would send a packet from wherever the collector runs, so this waits on a queue of dropped connections that the
+  -- stack drains on its next call. That in turn waits on a caller that drops one (Net.serve and Server.serve close
+  -- theirs).
 
-  --- Sets how long a whole `read` or `write` may take, in nanoseconds;
-  --- nil for no limit. A peer that sends segments with nothing to read
-  --- in them does not hold a read past it.
+  --- Sets the timeout in nanoseconds for a whole `read` or `write`, or nil for no limit. A peer sending segments with
+  --- no data to read does not hold a read past the timeout.
   function set_timeout(self, wait_ns: integer?)
     self.limit = wait_ns
   end
 
-  --- What has arrived, at most `max_bytes` (64 KiB by default), once
-  --- something has; `false` once the peer has ended what it sends. Nil
-  --- and a [`Failure`]: "timeout" or "cancelled" takes nothing, and a
-  --- later read may succeed; a cancelled task's fails so even where
-  --- something has arrived. A reset is every read's after.
+  --- Returns up to `max_bytes` (64 KiB by default) of arrived data once available, or `false` once the peer ends what
+  --- it sends. Returns nil and a [`Failure`] on error. A "timeout" or "cancelled" failure takes nothing, and a later
+  --- read may succeed; a cancelled task fails even when data has arrived. After a reset, every later read fails with
+  --- it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     local tcb = self.tcb
     local limit = self.limit
@@ -255,9 +217,8 @@ local class Conn is Connection.Carrier
     end
   end
 
-  --- Sends all of `data`, waiting while the send buffer is full, at most
-  --- the timeout in all. Nil and a [`Failure`] may leave part of it
-  --- queued.
+  --- Sends all of `data`, waiting while the send buffer is full, up to the timeout in total. Returning nil and a
+  --- [`Failure`] may leave part of `data` queued.
   function write(self, data: string): (true) | (nil, Failure)
     local tcb = self.tcb
     local limit = self.limit
@@ -283,9 +244,8 @@ local class Conn is Connection.Carrier
           if not ok then return nil, tcb:failed() end
         end
       end
-      -- The peer's ACKs may have come within the push (a peer that
-      -- answers at once, as a stack joined back to back does), and
-      -- their wake with them: wait only where there is still no room.
+      -- The peer's ACKs and their wake may have arrived during the push (for example, a stack joined back to back).
+      -- Wait only if there is still no room.
       if at <= #data and (tcb:room() <= 0 or tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED") then
         local ok, why = tcb.waiters:wait(Clock.left(deadline))
         if ok == nil then return nil, why end
@@ -293,25 +253,25 @@ local class Conn is Connection.Carrier
     end
   end
 
-  --- The peer's address and port, as a "tcp" address.
+  --- Returns the peer's address and port as a "tcp" address.
   function peer(self): (Net.Address) | (nil, Failure)
     if self.closed then return nil, Failure.new("netstack: the connection is closed") end
     return Net.tcp(Packet.text(self.tcb.destination), self.tcb.destination_port)
   end
 
-  --- This end's address and port.
+  --- Returns this end's address and port.
   function address(self): (Net.Address) | (nil, Failure)
     if self.closed then return nil, Failure.new("netstack: the connection is closed") end
     return Net.tcp(Packet.text(self.tcb.source), self.tcb.source_port)
   end
 
-  --- Nil and a Failure: a peer over a stack has no user here.
+  --- Returns nil and a Failure, because a peer over a stack has no local user.
   function peer_user(self): (integer) | (nil, Failure)
     return nil, Failure.new("netstack: a stack connection has no peer user")
   end
 
-  --- Whether the peer has ended what it sends or reset the connection,
-  --- or it was closed or its reading shut here.
+  --- Returns whether the peer has ended its stream or reset the connection, or this end has closed or shut down
+  --- reading.
   function gone(self): boolean
     local tcb = self.tcb
     return self.closed or tcb.fin_received or tcb.read_shut or tcb.state == "CLOSED"
@@ -327,8 +287,8 @@ local class Conn is Connection.Carrier
     return true
   end
 
-  --- Ends one direction or both: "write" sends a FIN after what is
-  --- queued; "read" drops what has come and what comes.
+  --- Shuts down one direction or both. "write" sends a FIN after queued data; "read" drops unread and future incoming
+  --- data.
   function shutdown(self, how: Net.Shutdown): (true) | (nil, Failure)
     if self.closed then return nil, Failure.new("netstack: the connection is closed") end
     local stack = self.stack
@@ -347,9 +307,8 @@ local class Conn is Connection.Carrier
     return true
   end
 
-  --- Closes the connection: what was written still goes, then a FIN;
-  --- unread data, or data that comes after, resets it. Safe to call
-  --- more than once.
+  --- Closes the connection. Queued writes are still sent, followed by a FIN. Unread data, or data that arrives later,
+  --- resets the connection. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
@@ -380,16 +339,13 @@ local class Conn is Connection.Carrier
   end
 end
 
---- A TCP listener of a stack, from [`Stack.listen`]: it takes
---- connections to its port at any of the stack's addresses, or at the
---- addresses of its [`ListenOptions.addresses`].
+--- A TCP listener of a stack, created by [`Stack.listen`]. It accepts connections on its port at any of the stack's
+--- addresses, or at [`ListenOptions.addresses`].
 local class Listener is Net.Acceptor
-  --- Where it listens: the stack's first address, or the first of its
-  --- own addresses, and the port.
+  --- The stack's first address (or the first of this listener's own addresses) and the port.
   address: Net.Address
-  --- Every address it listens at with the port, `address` first: for a
-  --- listener of the stack's own addresses, `address` alone. A
-  --- connection it takes names the one it came to as its listener.
+  --- Every address the listener listens on with its port, `address` first. For a listener on the stack's own
+  --- addresses, this is `address` alone. An accepted connection reports the address it arrived on as its listener.
   all: {Net.Address}
   --- Internal: the bytes of its own addresses; nil for the stack's.
   addresses?: {string}
@@ -416,11 +372,9 @@ local class Listener is Net.Acceptor
     self.limit = wait_ns
   end
 
-  --- The next connection, waiting as long as `wait_ns` (this call's, or
-  --- the listener's). Nil and a [`Failure`] where none comes: "timeout",
-  --- "cancelled", or "closed" for a closed listener. A cancelled task's
-  --- call fails so even where a connection is there to take, and leaves
-  --- it to the next call.
+  --- Returns the next connection, waiting up to `wait_ns` (or the listener's timeout). Returns nil and a [`Failure`]
+  --- ("timeout", "cancelled", or "closed") if none arrives. A cancelled task fails even if a connection is ready,
+  --- leaving that connection for the next call.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
@@ -446,8 +400,7 @@ local class Listener is Net.Acceptor
     end
   end
 
-  --- Stops listening: connections not yet accepted are reset. Safe to
-  --- call more than once.
+  --- Stops listening and resets connections not yet accepted. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
     if not self.open then return true end
     self.open = false
@@ -508,10 +461,9 @@ local class Datagram
     self.limit = wait_ns
   end
 
-  --- Sends `data` as one datagram to `to`, a [`Net.udp`] address of the
-  --- family of one of the stack's addresses. Nil and a [`Failure`] where
-  --- it cannot go: a closed socket, no address of that family, or more
-  --- than one packet of the MTU holds.
+  --- Sends `data` as one datagram to `to`, a [`Net.udp`] address matching the family of one of the stack's addresses.
+  --- Returns nil and a [`Failure`] if the socket is closed, the stack has no address of that family, or `data`
+  --- exceeds one MTU packet.
   function send(self, data: string, to: Net.Address): (true) | (nil, Failure)
     if not self.open then return nil, Failure.new("netstack: the socket is closed") end
     local host, port = to.host, to.port
@@ -542,10 +494,9 @@ local class Datagram
     return true
   end
 
-  --- The next datagram, with the address it came from, waiting as long
-  --- as `wait_ns` (this call's or the socket's). Nil and a [`Failure`]
-  --- where none comes. A cancelled task's call fails so even where a
-  --- datagram is there to take, and leaves it to the next call.
+  --- Returns the next datagram and its source address, waiting up to `wait_ns` (or the socket's timeout). Returns nil
+  --- and a [`Failure`] if none arrives. A cancelled task fails even if a datagram is ready, leaving that datagram for
+  --- the next call.
   function receive(self, wait_ns?: integer): (Net.Packet) | (nil, Failure)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
@@ -581,7 +532,7 @@ local record Due
   key: string
 end
 
---- The entry at `i` of a heap that holds one there.
+--- Returns the entry at `i` of `heap`, which must exist.
 local function due_at(heap: {integer: Due}, i: integer): Due
   return (assert(heap[i], "netstack: the timer heap holds an entry in every slot to its size"))
 end
@@ -600,7 +551,7 @@ local record Queued
   mut rest: string
   --- The first byte of `rest` in the packet.
   mut first: integer
-  --- The last, less than `first` where none is.
+  --- The last, or less than `first` when there is none.
   mut last: integer
   --- The destination address's bytes.
   mut destination: string
@@ -624,16 +575,13 @@ local class Stack
   room?: function(destination: string): integer
   --- Internal: see [`Options.on_error`].
   on_error?: function(message: string)
-  --- Internal: the first error the stack's work raised in the call under
-  --- way, for [`settle`]; nil for none.
+  --- Internal: the first error raised during the current call, for [`settle`], or nil if none.
   mut fault?: string
-  --- Internal: the keys of connections holding data for want of room
-  --- on the way out, in the order they are to send, and the set of them.
+  --- Internal: keys of connections waiting for output room, in send order, and `stalling` as the set of them.
   mut stalled: mut {string}
   --- Internal: see `stalled`.
   mut stalling: mut {string: boolean}
-  --- Internal: how many packets of `out` go to each destination, by
-  --- its address's bytes, while there is a `room` to count against.
+  --- Internal: count of queued packets in `out` per destination (by address bytes), tracked when `room` is set.
   mut pending: mut {string: integer}
   --- Internal: what each TCP connection is made with.
   options: tcp.Options
@@ -650,8 +598,8 @@ local class Stack
   mut out_first: integer
   --- Internal: see `out`.
   mut out_last: integer
-  --- Internal: how deep the stack's own calls are; packets go to
-  --- `output` once it is back to 0, and while `flushing` they queue.
+  --- Internal: nesting depth of stack calls. Packets flush to `output` when `depth` returns to 0, and queue while
+  --- `flushing` is true.
   mut depth: integer
   --- Internal: see `depth`.
   mut flushing: boolean
@@ -659,9 +607,8 @@ local class Stack
   tcbs: mut {string: tcp.Tcb}
   --- Internal: see `tcbs`.
   listeners: mut {integer: Listener}
-  --- Internal: listeners of [`ListenOptions.addresses`], by an address's
-  --- bytes and the port's two; and how many of them, and of the
-  --- connections they took, hold each address.
+  --- Internal: listeners from [`ListenOptions.addresses`], keyed by address bytes and two port bytes. `held` counts
+  --- how many of those listeners and their accepted connections hold each address.
   bound: mut {string: Listener}
   --- Internal: see `bound`.
   held: mut {string: integer}
@@ -672,14 +619,11 @@ local class Stack
   time_wait_limit: integer
   --- Internal: see `tcbs`.
   sockets: mut {integer: Datagram}
-  --- Internal: a min-heap of when a connection's timer is due, by `at`.
-  --- Each running timer has an entry, pushed when its Tcb arms it; an
-  --- entry goes stale when its connection ends or its timer moves, and is
-  --- dropped when it reaches the top. [`deadline`] and [`tick`] take the
-  --- earliest without looking at every connection.
+  --- Internal: a min-heap of connection timer deadlines, ordered by `at`. Each running timer has an entry pushed when
+  --- its Tcb arms it. An entry becomes stale when its connection ends or its timer moves, and is dropped when it
+  --- reaches the top. [`deadline`] and [`tick`] find the earliest timer without scanning every connection.
   mut timers: mut {integer: Due}
-  --- Internal: how many entries `timers` holds, and held after its last
-  --- rebuild.
+  --- Internal: number of entries in `timers`, and the count kept after the last rebuild.
   mut timers_size: integer
   --- Internal: see `timers_size`.
   mut timers_kept: integer
@@ -690,8 +634,8 @@ local class Stack
   --- Internal: what its connections call it by.
   mut link: tcp.Link
 
-  --- Internal: queues the packet of `head` and then bytes `first` to
-  --- `last` of `rest`, where given, to go to `destination`.
+  --- Internal: queues a packet to `destination` consisting of `head` followed by bytes `first` to `last` of `rest`
+  --- (when given).
   function send(self, destination: string, head: string, rest?: string, first?: integer, last?: integer)
     local at = self.out_last + 1
     local more = rest or ""
@@ -708,8 +652,8 @@ local class Stack
     if self.room ~= nil then self.pending[destination] = (self.pending[destination] or 0) + 1 end
   end
 
-  --- Internal: takes the oldest packet off `out`, which holds one: its
-  --- head, its rest and the range of that.
+  --- Internal: removes and returns the oldest packet from `out` (`head`, `rest`, `first`, `last`), which must be
+  --- non-empty.
   function pop(self): string, string, integer, integer
     local at = self.out_first
     local q = self.out[at]!
@@ -717,7 +661,7 @@ local class Stack
     self.out[at] = nil
     self.out_first = at + 1
     if #self.spare < MAX_SPARE then
-      -- What it held is not kept till it is filled again.
+      -- Drop string references so they are not retained while cached.
       q.head, q.rest = "", ""
       self.spare[#self.spare + 1] = q
     end
@@ -729,28 +673,25 @@ local class Stack
     return head, rest, first, last
   end
 
-  --- Internal: whether the way out takes another packet to
-  --- `destination` now, past those to it queued to go at the end of this
-  --- call. Datagrams WireGuard holds until its own call ends, or until a
-  --- handshake completes, are not counted: what the way out keeps past
-  --- its room absorbs them.
+  --- Internal: returns whether the output can take another packet to `destination` now, beyond those already queued
+  --- for it in this call. Datagrams that WireGuard holds until its own call ends or a handshake completes are not
+  --- counted; what the output holds past `room` absorbs them.
   function ready(self, destination: string): boolean
     local room = self.room
     if room == nil then return true end
     return room(destination) > (self.pending[destination] or 0)
   end
 
-  --- Internal: the connection of `key` holds data for want of room.
+  --- Internal: marks the connection for `key` as waiting for output room.
   function stall(self, key: string)
     if self.stalling[key] == true then return end
     self.stalling[key] = true
     self.stalled[#self.stalled + 1] = key
   end
 
-  --- Tells the stack that the way out ([`Options.output`]) has room
-  --- again: each connection that held data for want of it sends what it
-  --- can, the one that waited longest first, those that sent and still
-  --- hold data then after those that did not.
+  --- Tells the stack that [`Options.output`] has room again. Connections waiting for output room send what they can,
+  --- starting with the one that waited longest. Connections that sent data and still have more to send move behind
+  --- those that did not send.
   function writable(self)
     if #self.stalled == 0 or self.closed then return end
     local keys = self.stalled
@@ -781,8 +722,7 @@ local class Stack
     self:settle()
   end
 
-  --- Internal: ends one of the stack's own calls; at the outermost,
-  --- hands the queued packets to `output`.
+  --- Internal: ends a stack call. At the outermost call, flushes queued packets to `output`.
   function leave(self)
     self.depth = self.depth - 1
     if self.depth > 0 or self.flushing then return end
@@ -797,29 +737,28 @@ local class Stack
     self.flushing = false
   end
 
-  --- Internal: notes `err`, which the stack's work raised, and drops the
-  --- connection `tcb` it was on, whose state may be half changed, with
-  --- what it held unread, which may miss a part.
+  --- Internal: records `err` raised during stack work and drops `tcb` (if any), whose state may be partly updated.
+  --- Also discards its unread data, which may be incomplete.
   function broke(self, tcb: tcp.Tcb?, err: any)
     if self.fault == nil then self.fault = tostring(err) end
     if tcb == nil then return end
     local _, _ = pcall(tcb.finish, tcb, "netstack: an error in the stack")
-    -- Where the error was in ending it, the above does nothing, or raises.
+    -- If the error came from ending it, the above does nothing or raises.
     if self.tcbs[tcb.key] == tcb then self.tcbs[tcb.key] = nil end
     tcb:drop_unread()
-    -- A read then fails, not ends as if all had come.
+    -- Makes reads fail instead of ending as if all data arrived.
     tcb.fin_received = false
     tcb.waiters:wake()
   end
 
-  --- Internal: resets the connection `tcb`, `why` its failure.
+  --- Internal: resets `tcb` with `why` as the failure message.
   function cut(self, tcb: tcp.Tcb, why: string)
     local ok, err = pcall(tcb.reset, tcb, why)
     if not ok then self:broke(tcb, err) end
   end
 
-  --- Internal: ends a call as [`leave`] does, then hands the error noted
-  --- by [`broke`], if any, to [`Options.on_error`], or raises it.
+  --- Internal: ends a call like [`leave`], then passes any error recorded by [`broke`] to [`Options.on_error`], or
+  --- raises it.
   function settle(self)
     local fault = self.fault
     if fault == nil then
@@ -834,10 +773,8 @@ local class Stack
     if not ok then error(err, 0) end
   end
 
-  --- Takes `packet`, one whole IP packet from the network. What is not
-  --- for the stack, or malformed, is dropped and counted in `counts`.
-  --- `header` is what [`Packet.parse`] read off it, from a caller that
-  --- has parsed it; nil to parse it here.
+  --- Processes one whole IP `packet` from the network. Packets that are malformed or not for this stack are dropped
+  --- and counted in `counts`. Pass `header` from [`Packet.parse`] if already parsed, or nil to parse it here.
   function input(self, packet: string, header?: Packet.Header)
     self.counts.received = self.counts.received + 1
     self.depth = self.depth + 1
@@ -851,8 +788,7 @@ local class Stack
     self:settle()
   end
 
-  --- Internal: takes `packet`; "" where it was taken, else why it was
-  --- dropped.
+  --- Internal: processes `packet`. Returns "" if accepted, or the reason it was dropped.
   function take(self, packet: string, parsed?: Packet.Header): string
     local header = parsed
     if header == nil then
@@ -862,8 +798,7 @@ local class Stack
     end
     local destination = header.destination
     local protocol = header.protocol
-    -- At an address a listener or a connection it took holds, TCP alone
-    -- is taken.
+    -- Only TCP is accepted for an address held by a listener or its connections.
     local foreign = destination ~= self.v4 and destination ~= self.v6
     if foreign and (protocol ~= Packet.TCP or self.held[destination] == nil) then
       return "not to this stack"
@@ -892,7 +827,7 @@ local class Stack
     return "protocol " .. tostring(protocol)
   end
 
-  --- Internal: answers an echo request (`request`) with an echo reply.
+  --- Internal: replies to an echo request (`request`) with an echo reply.
   function take_icmp(self, source: string, destination: string, payload: string, request: integer,
                      reply: integer): string
     if #payload < 8 then return "shorter than an ICMP header" end
@@ -934,19 +869,17 @@ local class Stack
     return ""
   end
 
-  --- Internal: routes a TCP segment to its connection or listener, or
-  --- refuses it: "" where it was taken or refused, else why it was
-  --- dropped. `foreign` says `destination` is none of the stack's own,
-  --- but one held.
+  --- Internal: routes a TCP segment to its connection or listener, or refuses it. Returns "" if accepted or refused,
+  --- or the reason it was dropped. `foreign` is true when `destination` is a held address rather than one of the
+  --- stack's own.
   function take_tcp(self, source: string, destination: string, s: tcp.Segment, foreign: boolean): string
     local key = destination .. source .. string.pack(">I2I2", s.destination_port, s.source_port)
     local now = self.clock()
     local tcb = self.tcbs[key]
     if tcb ~= nil and tcb.state == "TIME-WAIT" and (s.flags & tcp.SYN) ~= 0 and (s.flags & tcp.ACK) == 0 and
         self:listener_at(destination, s.destination_port) ~= nil and tcp.after(s.seq, tcb.rcv_nxt) then
-      -- A new connection on the pair of ports TIME-WAIT holds, its
-      -- sequence numbers past the old one's (RFC 9293 3.6.1); any other
-      -- SYN is the old connection's, which TIME-WAIT answers.
+      -- A new connection reusing the port pair in TIME-WAIT with sequence numbers past the old one (RFC 9293 3.6.1).
+      -- Any other SYN belongs to the old connection and is handled by TIME-WAIT.
       tcb:finish("")
       tcb = nil
     end
@@ -977,15 +910,14 @@ local class Stack
     return ""
   end
 
-  --- Internal: counts `by` more (or fewer) listeners or connections
-  --- holding `address` (its bytes), which is forgotten at none.
+  --- Internal: adds `by` to the count of listeners or connections holding `address` (its bytes), and drops it when
+  --- none remain.
   function hold(self, address: string, by: integer)
     local held = (self.held[address] or 0) + by
     if held > 0 then self.held[address] = held else self.held[address] = nil end
   end
 
-  --- Internal: the listener that takes a connection to `destination`
-  --- (an address's bytes) at `port`, if any.
+  --- Internal: returns the listener for `destination` (in bytes) and `port`, or nil if none.
   function listener_at(self, destination: string, port: integer): Listener?
     local bound = self.bound[destination .. string.pack(">I2", port)]
     if bound ~= nil then return bound end
@@ -993,14 +925,10 @@ local class Stack
     return nil
   end
 
-  --- Internal: puts an entry in `timers` for the connection of `key`,
-  --- due at `at`. Stale entries pile up as timers move (one per ACK that
-  --- restarts a retransmission timer), so when the heap has grown to
-  --- twice what its last rebuild kept, it is made again from the entries
-  --- whose timers still run, a sort of what it held. A rebuild drops the
-  --- entry of a Tcb the stack does not hold yet: an accepted Tcb arms its
-  --- SYN-ACK's timer once before it is put in `tcbs`, and the rebuild
-  --- comes before that push.
+  --- Internal: pushes an entry into `timers` for `key`, due at `at`. Stale entries accumulate as timers move (one per
+  --- ACK that restarts a retransmission timer). When the heap grows to twice what the last rebuild kept, it is
+  --- rebuilt from entries whose timers still run. A rebuild drops entries for any Tcb not yet in `tcbs`. An accepted
+  --- Tcb arms its SYN-ACK timer once before being added to `tcbs`, so the rebuild runs before pushing the new entry.
   function due(self, key: string, at: integer)
     if self.timers_size >= 2 * self.timers_kept + 64 then
       local heap: mut {integer: Due} = {}
@@ -1023,8 +951,8 @@ local class Stack
     Heap.push(self.timers, self.timers_size, { at = at, key = key }, sooner)
   end
 
-  --- Internal: the earliest entry of `timers` still running, with the
-  --- stale ones above it dropped; nil when none runs.
+  --- Internal: returns the earliest still-running entry in `timers`, dropping stale entries above it, or nil if none
+  --- run.
   function earliest(self): Due?
     while self.timers_size > 0 do
       local top = due_at(self.timers, 1)
@@ -1037,13 +965,13 @@ local class Stack
     return nil
   end
 
-  --- Internal: takes the top entry off `timers`, which holds one.
+  --- Internal: removes the top entry from `timers`, which must be non-empty.
   function drop_earliest(self)
     local _ = Heap.pop(self.timers, self.timers_size, sooner)
     self.timers_size = self.timers_size - 1
   end
 
-  --- When the next timer is due, on the stack's clock; nil when none runs.
+  --- Returns when the next timer is due on the stack's clock, or nil if none are running.
   function deadline(self): integer?
     local top = self:earliest()
     if top == nil then return nil end
@@ -1073,8 +1001,8 @@ local class Stack
     self:settle()
   end
 
-  --- Runs the stack's timers, in a task of [`Poll.run`], until the stack
-  --- is closed or the task cancelled: [`tick`] at each [`deadline`].
+  --- Runs the stack's timers in a [`Poll.run`] task until the stack closes or the task is cancelled, calling [`tick`]
+  --- at each [`deadline`].
   function run(self)
     self.ticker:run(self.clock, function(): integer? return self:deadline() end, function()
       self:tick()
@@ -1085,20 +1013,16 @@ local class Stack
   -- them, for a port pair reused after a connection that sent faster
   -- than the ISN clock moves; waits on a service that reconnects so.
 
-  --- Internal: the initial sequence number of the connection keyed
-  --- `key` (this end's address, the peer's, this end's port, the peer's),
-  --- as RFC 6528 draws one: a clock ticking every 64 ns, as Linux's
-  --- does, plus a keyed hash of the four. A new connection on a port
-  --- pair so starts past the sequence numbers of the last one, which a
-  --- peer still holding that one in TIME-WAIT needs before it takes the
-  --- new SYN, unless the last one carried more than about 15 MB a second
-  --- of its life.
+  --- Internal: returns the RFC 6528 initial sequence number for `key` (local address, peer address, local port, peer
+  --- port). It adds a 64 ns clock (matching Linux) to a keyed hash of those four fields. A new connection on the same
+  --- port pair starts past the old connection's sequence numbers, which a peer in TIME-WAIT requires before accepting
+  --- the SYN, unless the old connection averaged more than about 15 MB/s.
   function isn(self, key: string): integer
     local tag: integer = string.unpack("<I4", Hash.siphash(self.secret, key))
     return (self.clock() // 64 + tag) & 0xffffffff
   end
 
-  --- A new port for an active open or a socket at port 0.
+  --- Returns a free ephemeral port for an active open or a port-0 socket, or nil if none is free.
   function ephemeral(self, taken: function(port: integer): boolean): integer?
     local start = self.draw:int(EPHEMERAL, 65535)
     for i = 0, 65535 - EPHEMERAL do
@@ -1108,11 +1032,9 @@ local class Stack
     return nil
   end
 
-  --- Listens for TCP connections at `port` (0 for one the stack chooses)
-  --- on every address of the stack, or at `opts.addresses` alone. Nil
-  --- and a [`Failure`] where the port is taken there, or where
-  --- `opts.addresses` is empty, or one of them is not numeric, is the
-  --- stack's own, is none a peer could reach, or is given twice.
+  --- Listens for TCP connections at `port` (0 to let the stack choose) on every stack address, or only on
+  --- `opts.addresses`. Returns nil and a [`Failure`] if the port is taken there, or if `opts.addresses` is empty or
+  --- contains an address that is not numeric, is the stack's own, no peer could reach, or is repeated.
   function listen(self, port: integer, opts?: ListenOptions): (Listener) | (nil, Failure)
     opts = opts or {}
     if port < 0 or port > 65535 then error("netstack: port must be 0 to 65535", 2) end
@@ -1178,8 +1100,8 @@ local class Stack
     return listener
   end
 
-  --- Binds a UDP socket at `port` (0 for one the stack chooses) on every
-  --- address of the stack. Nil and a [`Failure`] where the port is taken.
+  --- Binds a UDP socket at `port` (0 to let the stack choose) on every stack address. Returns nil and a [`Failure`]
+  --- if the port is taken.
   function datagram(self, port: integer): (Datagram) | (nil, Failure)
     if port < 0 or port > 65535 then error("netstack: port must be 0 to 65535", 2) end
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
@@ -1199,19 +1121,17 @@ local class Stack
     return socket
   end
 
-  --- Starts a TCP connection to `host` (numeric) at `port` and returns it
-  --- at once, its SYN sent: its first read or write waits for the
-  --- handshake. Nil and a [`Failure`] where the stack has no address of
-  --- `host`'s family. Raises for a `host` that is no numeric address, a
-  --- `port` not from 1 to 65535, or a `timeout_ns` less than 0.
+  --- Starts a TCP connection to numeric `host` at `port`, sends SYN, and returns immediately. The first read or write
+  --- waits for the handshake. Returns nil and a [`Failure`] if the stack has no address of `host`'s family. Raises if
+  --- `host` is not a numeric address, `port` is outside 1 to 65535, or `timeout_ns` is less than 0.
   function open(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
     return Connection.over(conn, nil, conn.limit)
   end
 
-  --- Internal: [`open`]'s connection, its carrier. What it raises is put
-  --- on the caller of [`open`] or [`dial`].
+  --- Internal: returns the underlying connection for [`open`]. Errors are raised at the caller of [`open`] or
+  --- [`dial`].
   function opened(self, host: string, port: integer, opts?: DialOptions): (Conn) | (nil, Failure)
     opts = opts or {}
     local destination = Packet.address(host)
@@ -1242,10 +1162,9 @@ local class Stack
     return conn
   end
 
-  --- Connects to `host` (numeric) at `port`, waiting for the handshake
-  --- as long as `opts.timeout_ns`. Nil and a [`Failure`] where it fails:
-  --- "connection refused" for a reset, "timeout" for no answer. Raises as
-  --- [`open`] does.
+  --- Connects to numeric `host` at `port`, waiting up to `opts.timeout_ns` for the handshake. Returns nil and a
+  --- [`Failure`] on failure: "connection refused" on a reset, or "timeout" if there is no reply. Raises as [`open`]
+  --- does.
   function dial(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
@@ -1266,8 +1185,8 @@ local class Stack
     return Connection.over(conn, nil, conn.limit)
   end
 
-  --- Resets every connection whose far address, in bytes, `lost` holds
-  --- for: it leads elsewhere now. `why` is what they fail with.
+  --- Resets every connection whose remote address (in bytes) satisfies `lost`, because it leads elsewhere now. Each
+  --- connection fails with `why`.
   function reset_to(self, lost: function(address: string): boolean, why: string)
     local cut: mut {tcp.Tcb} = {}
     for _, tcb in pairs(self.tcbs) do
@@ -1280,8 +1199,8 @@ local class Stack
     self:settle()
   end
 
-  --- Closes the stack: every connection is reset, every listener and
-  --- socket closed, and waits on it end. Safe to call more than once.
+  --- Closes the stack. Resets every connection, closes every listener and socket, and ends all waits on the stack.
+  --- Safe to call more than once.
   function close(self)
     if self.closed then return end
     self.closed = true
@@ -1315,8 +1234,7 @@ local record Netstack
   type Stack = Stack
   type Listener = Listener
   type Datagram = Datagram
-  --- What carries a stack's [`Net.Conn`]: internal, named for the
-  --- methods that take it.
+  --- Internal type backing a stack's [`Net.Conn`], named for the methods that take it.
   type Conn = Conn
   --- An entry of a stack's timer heap: internal.
   type Due = Due
@@ -1324,7 +1242,7 @@ local record Netstack
   type Queued = Queued
 end
 
---- What the connections of `stack` call it by.
+--- Returns the link that connections use to call `stack`.
 local function link_of(stack: Stack): tcp.Link
   return {
     emit = function(source: string, destination: string, head: string, data: string, first: integer, last: integer)
@@ -1369,8 +1287,7 @@ local function link_of(stack: Stack): tcp.Link
         listener.pending = listener.pending - 1
         return
       end
-      -- One that ends before it is accepted leaves the queue, and with
-      -- it what it had received.
+      -- A connection that closes before it is accepted leaves the queue, discarding what it received.
       for i, waiting in ipairs(listener.queue) do
         if waiting == tcb then
           table.remove(listener.queue, i)
@@ -1391,7 +1308,7 @@ local function link_of(stack: Stack): tcp.Link
   }
 end
 
---- A link that does nothing, which a stack holds until its own is made.
+--- Placeholder link that does nothing until a stack creates its own.
 local UNLINKED: tcp.Link = {
   emit = function(_source: string, _destination: string, _head: string, _data: string) end,
   ready = function(_destination: string): boolean return true end,
@@ -1402,9 +1319,9 @@ local UNLINKED: tcp.Link = {
   time_wait = function(_entering: boolean): boolean return false end,
 }
 
---- A stack as `opts` says. Nil and a [`Failure`] for an address that is no
---- numeric IPv4 or IPv6 address, two of one family, or none; raises for
---- an MTU or a buffer out of range.
+--- Returns a stack configured by `opts`. Returns nil and a [`Failure`] if an address is not a numeric IPv4 or IPv6
+--- address, if two addresses share a family, or if no address is given. Raises if the MTU or a buffer size is out of
+--- range.
 function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local mtu = opts.mtu or 1280
   if mtu < 1280 or mtu > 65535 then error("netstack: mtu must be 1280 to 65535", 2) end
@@ -1440,8 +1357,8 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local seed = opts.seed
   local secret: string
   if seed == nil then
-    -- The key of each ISN, from entropy: ports drawn below show the
-    -- draw's outputs to peers, and Rand's generator is not cryptographic.
+    -- The ISN key comes from entropy directly: ports drawn below expose the generator's output to peers, and Rand's
+    -- generator is not cryptographic.
     secret = assert(Rand.entropy(16))
     seed = string.unpack("<i8", assert(Rand.entropy(8)))
   else

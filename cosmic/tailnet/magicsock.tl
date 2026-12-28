@@ -1,8 +1,7 @@
---- The path a Tailscale node's WireGuard datagrams take to each peer,
---- as Tailscale's magicsock (wgengine/magicsock in its tree) finds it:
---- over DERP, the relay every node can reach, until disco pings over UDP
---- find a direct path, then over that path while pongs keep coming, and
---- back over DERP when they stop.
+--- Finds and manages the path a Tailscale node's WireGuard datagrams take to each peer, like Tailscale's magicsock
+--- (wgengine/magicsock in its tree). Datagrams start over DERP, the relay every node can reach, until disco pings
+--- over UDP find a direct path. Traffic uses that direct path while pongs keep arriving, and falls back to DERP when
+--- they stop.
 ---
 ---     local sock = assert(Magicsock.new{
 ---       node = node_key, disco = disco_key,
@@ -14,43 +13,37 @@
 ---     sock:set_peers(peers)
 ---     Poll.spawn(function() sock:run() end)
 ---
---- The socket holds a UDP socket (IPv4, and IPv6 where the machine has
---- it) and a DERP connection to its home region, the one whose STUN
---- server answered first ([`Socket.home_derp`]); it connects on demand
---- to a peer's home region to reach it, and drops such a connection
---- after a minute unused. STUN answers tell it where the internet sees
---- its UDP socket; with its interfaces' addresses those are its
---- endpoints ([`Socket.endpoints`]), which control passes to peers.
+--- The socket holds a UDP socket (IPv4, and IPv6 if the machine has it) and a DERP connection to its home region,
+--- whose STUN server answered first ([`Socket.home_derp`]). It connects on demand to a peer's home region to reach
+--- that peer, and drops the connection after one minute without use. STUN responses show how the internet sees the
+--- UDP socket. Together with the machine's interface addresses, these form the socket's endpoints
+--- ([`Socket.endpoints`]), which control passes to peers.
 ---
---- [`Socket.send`] sends a WireGuard datagram to a peer by its node key:
---- over the peer's best UDP path while one is trusted (a pong came in
---- the last 6.5 seconds; a WireGuard handshake with the retry bit goes
---- over DERP too), else over DERP and over that path at once,
---- pinging every endpoint the peer has to find a better one. Each
---- datagram that arrives is given to `receive` with an endpoint string
---- that names the peer, not the path, as Go's magicsock gives
---- wireguard-go one endpoint per peer: `peer:<hex of its node key>`; a
---- datagram over UDP from an address no disco exchange has tied to a
---- peer is named `udp:<ip:port>`, which [`Socket.send`] takes back as a
---- destination, for a cookie reply.
+--- [`Socket.send`] sends a WireGuard datagram to a peer by its node key. While the peer has a trusted UDP path (a
+--- pong arrived within the last 6.5 seconds), it sends over that path; a WireGuard handshake with the retry bit also
+--- goes over DERP. Otherwise it sends over both DERP and that path, and pings every endpoint the peer has to find a
+--- better path.
 ---
---- The socket follows the machine's network: every 5 seconds it reads
---- the machine's interfaces ([`Net.interfaces`]), and where their
---- addresses changed (a Wi-Fi network joined, a cable pulled, an address
---- renewed) it rebinds ([`Socket.rebind`]): its UDP sockets anew at the
---- same port where it is free, each DERP connection closed where its
---- address is gone or its server answers no ping (the home region's made
---- anew, others on demand), a STUN round for its new
---- endpoints, and no peer's path trusted until a pong comes again, so
---- that a peer's next datagram goes over DERP too and pings its paths,
---- as Go's magicsock does on a major link change.
+--- Each arriving datagram is passed to `receive` with an endpoint string that identifies the peer, not the path (as
+--- Go's magicsock gives wireguard-go one endpoint per peer): `peer:<hex of its node key>`. A UDP datagram from an
+--- address not tied to a peer by disco uses `udp:<ip:port>`, which [`Socket.send`] accepts as a destination for a
+--- cookie reply.
 ---
---- Callbacks run in the socket's tasks: `receive` in the task that read
---- the datagram, [`on_endpoints`], [`on_home_derp`] and [`on_rebind`] in
---- [`Socket.run`]'s (or the caller's of [`Socket.rebind`]),
---- [`on_derp_up`] in the task that keeps that region's connection.
---- They must not wait: a callback that talks to control hands the work
---- to a task of its own.
+--- The socket monitors the machine's network by reading its interfaces every 5 seconds ([`Net.interfaces`]). When
+--- interface addresses change (a Wi-Fi network joined, a cable pulled, or an address renewed), it rebinds
+--- ([`Socket.rebind`]), matching Go's magicsock on a major link change:
+---
+--- - reopens its UDP sockets on the same port if it is free;
+--- - closes each DERP connection whose local address is gone or whose server does not answer a ping (reconnecting the
+---   home region immediately, and others on demand);
+--- - runs a STUN round to find its new endpoints;
+--- - clears trust on every peer path until a new pong arrives, so the next datagram to a peer also goes over DERP and
+---   pings its paths.
+---
+--- Callbacks run in the socket's tasks: `receive` runs in the task that read the datagram; [`on_endpoints`],
+--- [`on_home_derp`] and [`on_rebind`] run in [`Socket.run`]'s task (or the caller's task for [`Socket.rebind`]);
+--- [`on_derp_up`] runs in the task that maintains that region's connection. Callbacks must not wait: a callback that
+--- talks to control hands the work to its own task.
 --- @public
 
 -- TODO: what Go's magicsock does beside finding paths: port mapping
@@ -114,35 +107,27 @@ local DERP_CHECK_NS <const> = Clock.seconds(3)
 --- The longest a DERP connection backs off before connecting again.
 local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
 local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
---- Datagrams held for a DERP connection, oldest dropped past it. Go's
---- write channel holds 32, but its writer drains it while the stack
---- sends; here the writer runs only after the stack has sent its whole
---- window in one go, and a netstack connection's 256 KiB send buffer is
---- about 212 datagrams; past the queue, every round trip loses some.
+--- Maximum datagrams queued for a DERP connection; older ones are dropped when full. Go's write channel holds 32
+--- because its writer drains while the stack sends. Here the writer runs only after the stack sends its whole window
+--- at once, and a netstack connection's 256 KiB send buffer is about 212 datagrams. A smaller queue would drop
+--- datagrams on every round trip.
 local DERP_QUEUE <const> = 256
---- How many of them [`Socket.room`] offers: past it a netstack holds
---- its data unsent, and what is left of the queue takes ACKs, disco and
---- what else goes regardless.
+--- Queue slots [`Socket.room`] offers. Past this limit, a netstack holds its data unsent, leaving the rest of the
+--- queue for ACKs, disco, and other traffic that sends regardless.
 local DERP_ROOM <const> = 192
---- The paths of a peer past which a ping from a new address takes the
---- place of the oldest path learned from a ping that no pong has answered,
---- or adds none where there is none. Go prunes at 100 too
---- (addCandidateEndpoint). The netmap's paths and a call-me-maybe's, at
---- most [`MAX_ENDPOINTS`] each, are added whatever the count.
+--- Path limit per peer for pings from new addresses. At this limit, a ping from a new address replaces the oldest
+--- ping-learned path with no pong, or is ignored if none exists. Go prunes at 100 too (addCandidateEndpoint). Paths
+--- from the netmap and call-me-maybe (at most [`MAX_ENDPOINTS`] each) are always added regardless of the count.
 local MAX_PATHS <const> = 100
---- The most endpoints taken from one call-me-maybe, and from a peer's
---- entry in the netmap, which repeats what the peer told control. Go's
---- own clients usually send fewer than 20, their local addresses last; a
---- path past the 64 is left to the peer's own ping to show. Each is a path every
---- full ping sends to. Under [`MAX_PATHS`], so that a netmap alone leaves
---- a peer's pings room for paths of their own.
+--- Maximum endpoints taken from one call-me-maybe or from a peer's netmap entry (which repeats what the peer told
+--- control). Go clients usually send fewer than 20, with local addresses last; paths past 64 are left for the peer's
+--- own pings to discover. Every full ping sends to each of these paths. Kept below [`MAX_PATHS`] so a netmap alone
+--- still leaves room for ping-learned paths.
 local MAX_ENDPOINTS <const> = 64
---- The most pings a second to paths a peer's own pings name, one ping
---- each. Any one who captured a ping can replay it from addresses of its
---- choice, each of which draws one.
+--- Maximum pings per second sent to addresses learned from a peer's own pings (one ping each). Anyone who captures a
+--- ping can replay it from chosen addresses, each of which triggers a ping.
 local MAX_CANDIDATE_PINGS <const> = 5
---- The IP a pong over DERP names as the ping's source, the region the
---- port: Go's tailcfg.DerpMagicIP.
+--- The IP a pong over DERP uses as the ping's source, with the region as the port (Go's tailcfg.DerpMagicIP).
 local DERP_MAGIC_IP <const> = "127.3.3.40"
 local STUN_PORT <const> = 3478
 
@@ -158,13 +143,11 @@ end
 local record Peer
   --- Its 32-byte node (WireGuard) public key.
   public: string
-  --- Its 32-byte disco public key; "" where control gave none, which
-  --- leaves it on DERP.
+  --- Its 32-byte disco public key; "" if control gave none, which leaves the peer on DERP.
   disco: string
-  --- Its endpoints, `ip:port`, an IPv6 address in brackets; those past
-  --- the first 64 are not read, and those that can be no path
-  --- (unspecified, multicast, broadcast, IPv6 link-local, or loopback
-  --- unless the socket is bound on loopback) are passed over.
+  --- Its endpoints, `ip:port`, with an IPv6 address in brackets. Endpoints past the first 64 are not read. Unusable
+  --- addresses (unspecified, multicast, broadcast, IPv6 link-local, or loopback unless the socket is bound on
+  --- loopback) are skipped.
   endpoints: {string}
   --- Its home DERP region; 0 for none.
   home_derp: integer
@@ -176,9 +159,8 @@ local record Options
   node: Keys.Secret
   --- The node's X25519 disco key, which disco messages are sealed with.
   disco: Keys.Secret
-  --- Called with each WireGuard datagram that arrives, the endpoint
-  --- string of its peer (or of its UDP source, for one not tied to a
-  --- peer), and the peer's node key where it is known.
+  --- Called with each arriving WireGuard datagram, the peer's endpoint string (or the UDP source if not tied to a
+  --- peer), and the peer's node key if known.
   receive: function(datagram: string, endpoint: string, public?: string)
   --- Called with the socket's endpoints each time they change.
   on_endpoints?: function(endpoints: {Endpoint})
@@ -192,10 +174,9 @@ local record Options
   --- Lists the machine's interfaces, which the socket reads for a
   --- change: [`Net.interfaces`] where nil. A test gives a stand-in.
   interfaces?: function(): ({Net.Interface}) | (nil, Failure)
-  --- Called each time a DERP connection's writer takes what is queued,
-  --- and when one closes: [`Socket.room`] has more to offer. It runs in
-  --- that writer's task, before the write, or in the task that closed it
-  --- (the caller's of [`Socket.rebind`] too).
+  --- Called when a DERP connection's writer takes queued datagrams or when a connection closes, meaning
+  --- [`Socket.room`] has more space. Runs in the writer's task before the write, or in the task that closed the
+  --- connection (including a [`Socket.rebind`] caller).
   on_room?: function()
   --- The UDP port to bind: 0, the default, takes one the system picks.
   port?: integer
@@ -203,9 +184,8 @@ local record Options
   --- both families: its socket's address is then the only local
   --- endpoint. For a test on loopback.
   host?: string
-  --- Dials each DERP server over plain HTTP at its `derp_port` (3340
-  --- where 0), as Go's TS_DEBUG_USE_DERP_HTTP does: for a development
-  --- server (`derper -dev`, headscale's embedded one) and tests.
+  --- Dials each DERP server over plain HTTP at its `derp_port` (3340 if 0), like Go's TS_DEBUG_USE_DERP_HTTP. For
+  --- development servers (`derper -dev`, headscale's embedded server) and tests.
   derp_http?: boolean
   --- The time, in nanoseconds of a monotonic clock, the disco timers
   --- run on: [`Clock.monotonic_ns`] by default. A test that moves its
@@ -268,7 +248,7 @@ local record PeerState
   mut home_derp: integer
   --- Its paths by `ip:port`.
   paths: mut {string: Path}
-  --- The best path found, and its latency.
+  --- The best path found.
   mut best?: string
   --- The latency of `best`.
   mut best_latency: integer
@@ -284,7 +264,7 @@ local record PeerState
   mut heartbeat_at?: integer
   --- When a call-me-maybe last went with no path to ping.
   mut last_blind_call?: integer
-  --- The paths its last call-me-maybe named.
+  --- The paths its last call-me-maybe listed.
   called: mut {string: boolean}
   --- How many entries `paths` holds.
   mut count: integer
@@ -293,8 +273,7 @@ local record PeerState
   --- When the paths of a call-me-maybe that came too soon after the last
   --- are to be pinged.
   mut call_ping_due?: integer
-  --- When the current second of counting [`Socket.ping_candidate`]'s
-  --- pings began, and how many went in it.
+  --- When the current one-second window for counting [`Socket.ping_candidate`]'s pings began.
   mut candidate_since: integer
   --- See `candidate_since`.
   mut candidate_pings: integer
@@ -330,8 +309,7 @@ local record Conn
   mut last_write: integer
   --- Whether it is closed for good.
   mut closed: boolean
-  --- Whether the connection's server should be told it is home, or
-  --- not, once it is up.
+  --- Whether to tell the connection's server it is home, or not, once it is up.
   mut preferred?: boolean
   --- The task that connects and reads.
   mut task?: Poll.Task
@@ -356,7 +334,7 @@ local record Pong
   derp_region?: integer
 end
 
---- A ping of [`Socket.ping`] out, by transaction id.
+--- A ping of [`Socket.ping`] out.
 local record Asked
   --- The node key of the peer pinged.
   public: string
@@ -438,11 +416,8 @@ local function unroutable(host: string, loopback: boolean): boolean
   return not loopback and Ip.loopback(host)
 end
 
---- Whether an endpoint at `host` that a peer named may be pinged: else a
---- peer could aim this socket's pings at a whole network, or at what
---- listens on this machine's loopback. Not one
---- that is [`unroutable`], nor an IPv6 link-local one, which names no
---- interface.
+--- Whether a peer's endpoint at `host` may be pinged. Returns false for [`unroutable`] addresses and IPv6 link-local
+--- addresses (which name no interface), so a peer cannot aim this socket's pings at a whole network or at loopback.
 local function pingable(host: string, loopback: boolean): boolean
   if host:find(":", 1, true) ~= nil and link_local(host) then return false end
   return not unroutable(host, loopback)
@@ -457,9 +432,8 @@ local function private(host: string): boolean
   return #b == 16 and (b[1]! & 0xfe) == 0xfc
 end
 
---- Whether the path `a` at latency `a_ns` beats `b` at `b_ns`, as Go's
---- betterAddr scores them: by latency, then loopback, link-local and
---- private addresses and IPv6 over the rest.
+--- Whether path `a` at latency `a_ns` beats `b` at `b_ns`, as Go's betterAddr scores them. Prefers lower latency,
+--- then loopback, link-local, private addresses, and IPv6 over the rest.
 local function better(a: string, a_ns: integer, b?: string, b_ns?: integer): boolean
   if a == b then return false end
   if b == nil then return true end
@@ -528,9 +502,8 @@ local function ignored(name: string): boolean
   return false
 end
 
---- The addresses of the machine's interfaces that are up, past loopback,
---- IPv6 link-local ones and those [`ignored`], sorted and joined: what a
---- change of network changes. Nil where `list` names no interfaces (the system did not say).
+--- The sorted, joined addresses of up interfaces, excluding loopback, IPv6 link-local, and [`ignored`] interfaces.
+--- Changes when the network changes. Returns nil if `list` is nil (the system did not report interfaces).
 local function link_of(list?: {Net.Interface}): string?
   if list == nil then return nil end
   local out: mut {string} = {}
@@ -656,7 +629,7 @@ local class Socket
     return if known is string then known else nil end
   end
 
-  --- Internal: sends `data` to the UDP `key`: whether a socket took it.
+  --- Internal: sends `data` to the UDP `key` and returns whether a socket took it.
   function send_udp(self, key: string, data: string): boolean
     return UdpPair.send(self.udp, key, data)
   end
@@ -667,7 +640,7 @@ local class Socket
     if wake ~= nil then wake:notify_all() end
   end
 
-  --- Internal: the connection to `region`, made where there is none.
+  --- Internal: returns the connection to `region`, creating one if none exists.
   function conn(self, region: integer): Conn
     local c = self.derps[region]
     if c == nil then
@@ -678,8 +651,7 @@ local class Socket
     return c
   end
 
-  --- Internal: queues `data` for `dst` on DERP `region`: whether the
-  --- region is in the map.
+  --- Internal: queues `data` for `dst` on DERP `region`. Returns whether the region is in the map.
   function send_derp(self, region: integer, dst: string, data: string): boolean
     local map = self.derp_map
     if self.closed or map == nil or (map.regions or {})[region] == nil then return false end
@@ -729,9 +701,8 @@ local class Socket
     if self.by_addr[key] == peer then self.by_addr[key] = nil end
   end
 
-  --- Internal: the DERP region to send to `peer` on beside its best
-  --- path, `peer.best` (0 for none): the peer's home while no path is
-  --- trusted. Go's addrForSendLocked.
+  --- Internal: returns the DERP region to use for `peer` alongside its best path, `peer.best`, or 0 for none. Returns
+  --- the peer's home while no path is trusted. Go's addrForSendLocked.
   function derp_for_send(self, peer: PeerState, now: integer): integer
     if peer.best ~= nil and now <= peer.trust_until then return 0 end
     return peer.home_derp
@@ -749,8 +720,7 @@ local class Socket
     end
   end
 
-  --- Internal: tells `peer`, over DERP, the socket's endpoints, once
-  --- they are fresh: Go's enqueueCallMeMaybe.
+  --- Internal: sends `peer` the socket's endpoints over DERP once they are fresh (Go's enqueueCallMeMaybe).
   function call_me_maybe(self, peer: PeerState, now: integer)
     local at = self.endpoints_at
     if at == nil or now - at > ENDPOINTS_FRESH_NS then
@@ -766,8 +736,8 @@ local class Socket
       peer.public)
   end
 
-  --- Internal: pings every path of `peer` not pinged lately, and with
-  --- `call` asks it to ping back: Go's sendDiscoPingsLocked.
+  --- Internal: pings every path of `peer` not pinged recently. If `call` is true, asks `peer` to ping back (Go's
+  --- sendDiscoPingsLocked).
   function ping_all(self, peer: PeerState, now: integer, call: boolean)
     if peer.disco == "" then return end
     peer.last_full_ping = now
@@ -786,8 +756,7 @@ local class Socket
       self:call_me_maybe(peer, now)
     elseif next(peer.paths) == nil and (peer.last_blind_call == nil or
         now - peer.last_blind_call! >= DISCO_PING_INTERVAL_NS) then
-      -- Knowing none of the peer's endpoints, ask it to ping ours: its
-      -- pings tell us its own.
+      -- With no endpoints known for the peer, ask it to ping this socket. Its pings reveal its endpoints.
       peer.last_blind_call = now
       self:call_me_maybe(peer, now)
     end
@@ -814,9 +783,8 @@ local class Socket
     peer.heartbeat_at = now + HEARTBEAT_NS
   end
 
-  --- Internal: the answer to a ping `tx` of `peer`, from UDP `source`
-  --- (nil over DERP): whether the ping was the peer's. Go's
-  --- handlePongConnLocked.
+  --- Internal: handles a pong for ping `tx` of `peer` from UDP `source` (nil over DERP). Returns whether the ping was
+  --- `peer`'s. Go's handlePongConnLocked.
   function pong(self, peer: PeerState, tx: string, source?: string): boolean
     local sp = peer.sent[tx]
     if sp == nil then return false end
@@ -826,9 +794,8 @@ local class Socket
     if path == nil then return true end
     local now = self.clock()
     local latency = now - sp.at
-    -- An answer from an address that is no path of the peer's ties none:
-    -- a peer could answer each ping from a new one, and nothing would
-    -- forget them.
+    -- A pong from an address that is not a path of the peer ties no address. Otherwise a peer could reply to each
+    -- ping from a new address, and nothing would forget those addresses.
     if peer.paths[source] ~= nil then self.by_addr[source] = peer end
     path.latency = latency
     if better(sp.to, latency, peer.best, peer.best_latency) or now > peer.trust_until then
@@ -842,10 +809,9 @@ local class Socket
     return true
   end
 
-  --- Internal: forgets the oldest path of `peer` learned from a ping that
-  --- no pong has answered, and not listed or named by a call-me-maybe:
-  --- whether there was one. A replayed ping makes only such paths, as
-  --- the one who replays it cannot answer a ping.
+  --- Internal: forgets the oldest path of `peer` learned from a ping that has no pong, is not listed, and was not
+  --- named by a call-me-maybe. Returns whether such a path existed. A replayed ping creates only paths of this kind,
+  --- because the replayer cannot answer a ping.
   function evict(self, peer: PeerState): boolean
     local oldest: string? = nil
     local at = 0
@@ -861,20 +827,18 @@ local class Socket
     return true
   end
 
-  --- Internal: notes a ping `tx` from `key` as a path of `peer`:
-  --- "duplicate" for a repeat of the last ping from there, "full" where
-  --- `key` is no address or a new path past [`MAX_PATHS`] with none to
-  --- evict, else "taken". Go's addCandidateEndpoint, which has no "full"
-  --- and counts and prunes stale paths here; [`Socket.tick`] prunes them,
-  --- so a flood of pings from new ports costs each one at most a walk of
-  --- the paths `peer` has.
+  --- Internal: records a ping `tx` from `key` as a path of `peer`. Returns "duplicate" if `tx` repeats the last ping
+  --- from `key`, "full" if `key` is not a valid address or a new path exceeds [`MAX_PATHS`] with none to evict, and
+  --- "taken" otherwise. Go's addCandidateEndpoint has no "full" and counts and prunes stale paths on each ping.
+  --- Instead, [`Socket.tick`] prunes them, so a flood of pings from new ports costs each ping at most one scan of
+  --- `peer`'s paths.
   function candidate(self, peer: PeerState, key: string, tx: string, now: integer): Candidate
     local path = peer.paths[key]
     if path ~= nil then
       if path.last_got_tx == tx then return "duplicate" end
       path.last_got_tx = tx
-      -- Only a path a pong answered is kept alive by pings: else captured
-      -- pings, replayed in turn, would hold their paths past their time.
+      -- Only a path that a pong has answered is kept alive by pings. Otherwise captured pings, replayed in turn,
+      -- would hold their paths past their time.
       if path.last_got_ping ~= nil and path.latency ~= nil then path.last_got_ping = now end
       return "taken"
     end
@@ -885,12 +849,10 @@ local class Socket
     return "taken"
   end
 
-  --- Internal: pings `key`, a path of `peer` a ping came from, where
-  --- nothing else says it is the peer's: its pong ties it, one round trip
-  --- after the peer's ping, though this socket sends the peer nothing. Go
-  --- ties on the ping alone, which one replayed would do too. At most
-  --- [`MAX_CANDIDATE_PINGS`] a second; one past them is pinged after the
-  --- peer's next ping from there, or by [`Socket.ping_all`].
+  --- Internal: pings `key`, a path of `peer` learned from an incoming ping when nothing else confirms it belongs to
+  --- `peer`. The pong ties `key` to `peer` one round trip later, even if this socket sends `peer` no data. Go ties on
+  --- the ping alone, which a replayed ping also triggers. Sends at most [`MAX_CANDIDATE_PINGS`] per second. Any path
+  --- past that limit is pinged after `peer`'s next ping from `key`, or by [`Socket.ping_all`].
   function ping_candidate(self, peer: PeerState, key: string, now: integer)
     local path = peer.paths[key]
     if path == nil or path.listed or path.latency ~= nil then return end
@@ -904,17 +866,15 @@ local class Socket
     self:ping_path(peer, key, now)
   end
 
-  --- Internal: a disco ping from UDP `source`, or over DERP `region`
-  --- from `node`: Go's handlePingLocked.
+  --- Internal: handles a disco ping from UDP `source`, or over DERP `region` from `node` (Go's handlePingLocked).
   function on_ping(self, m: Disco.Message, sender: string, source?: string, region?: integer, node?: string)
     local tx = m.tx_id!
     local now = self.clock()
     local of_disco = self.by_disco[sender] or {}
     if source ~= nil then
-      -- Tie the source to the peer where the ping says which it is, and
-      -- the netmap lists it: a ping has no freshness, so a replayed one
-      -- may come from anywhere. Any other source is tied by the pong to
-      -- a ping this socket sends there, below.
+      -- Tie the source to the peer when the ping identifies the peer and the netmap lists the source. A ping has no
+      -- freshness, so a replayed ping can come from anywhere. Any other source is tied below by the pong to a ping
+      -- this socket sends there.
       local said = m.node_key
       local tied: PeerState? = nil
       if said ~= nil and self.peers[said] ~= nil and self.peers[said]!.disco == sender then
@@ -926,9 +886,8 @@ local class Socket
         local listed = tied.paths[source]
         if listed ~= nil and listed.listed then self.by_addr[source] = tied end
       end
-      -- Answered where any peer of the key takes the path: control gives
-      -- each peer the disco key it claims, so one may claim another's,
-      -- and a full one must not cost the other its pongs.
+      -- Send a pong if any peer with this disco key accepts the path. Control gives each peer the disco key it
+      -- claims, so one peer may claim another's key, and a full peer must not block the other's pongs.
       local taken = false
       for _, peer in ipairs(of_disco) do
         local found = self:candidate(peer, source, tx, now)
@@ -948,16 +907,12 @@ local class Socket
     end
   end
 
-  --- Internal: a call-me-maybe from `peer`: ping the endpoints it names
-  --- now. Go's handleCallMeMaybe, which takes every endpoint and pings
-  --- them all on each message. This takes the first
-  --- [`MAX_ENDPOINTS`] that can be a path (not unspecified,
-  --- multicast, broadcast, IPv6 link-local, or loopback unless the socket
-  --- is bound on loopback), and pings at most once per
-  --- `DISCO_PING_INTERVAL_NS` for them: else a peer could aim this
-  --- socket's pings at addresses of its choice, as often as it sends.
-  --- Paths named within that interval are pinged by [`Socket.tick`] once
-  --- it ends.
+  --- Internal: handles a call-me-maybe from `peer` by pinging the endpoints it lists. Unlike Go's handleCallMeMaybe,
+  --- which takes every endpoint and pings all of them on each message, this takes the first [`MAX_ENDPOINTS`] usable
+  --- addresses (not unspecified, multicast, broadcast, IPv6 link-local, or loopback unless the socket is bound on
+  --- loopback). It pings them at most once per `DISCO_PING_INTERVAL_NS`. Otherwise a peer could direct this socket's
+  --- pings at arbitrary addresses as fast as it sends. Paths named within that interval are pinged by [`Socket.tick`]
+  --- once the interval ends.
   function on_call(self, peer: PeerState, m: Disco.Message)
     local now = self.clock()
     for k in pairs(peer.called) do
@@ -1004,9 +959,8 @@ local class Socket
     self:ping_all(peer, now, false)
   end
 
-  --- Internal: a disco message, from UDP `source` or over DERP `region`
-  --- from `node`. One from a disco key no peer has, or that does not
-  --- open, is dropped.
+  --- Internal: handles a disco message from UDP `source` or over DERP `region` from `node`. Drops any message from an
+  --- unknown disco key or one that fails to open.
   function on_disco(self, packet: string, source?: string, region?: integer, node?: string)
     local sender = Disco.sender(packet)
     local of_disco = self.by_disco[sender]
@@ -1049,10 +1003,9 @@ local class Socket
       self:on_stun(data, key)
       return
     end
-    -- A Geneve header (a peer relay's) where the bytes allow one, as Go's
-    -- packetLooksLike reads them: this socket speaks to no relay.
-    -- TODO: peer relays (Geneve, CallMeMaybeVia, the UDP relay
-    -- handshake); waits on a peer relay to test against.
+    -- Drop packets with a Geneve header (from a peer relay), matched as in Go's packetLooksLike. This socket does not
+    -- speak to relays. TODO: peer relays (Geneve, CallMeMaybeVia, the UDP relay handshake); waits on a peer relay to
+    -- test against.
     if #data >= 8 and (data:byte(1)! & 0xc0) == 0 and (data:byte(2)! & 0x3f) == 0 and data:byte(8) == 0 then
       local protocol: integer = string.unpack(">I2", data, 3)
       if protocol == 0x7a11 then
@@ -1073,9 +1026,8 @@ local class Socket
     end
   end
 
-  --- Internal: a message of the DERP connection `c`. A packet from a
-  --- peer routes the peer's datagrams over `c` while it is up, as Go's
-  --- peerPresent does; one from a key no peer has leaves no route.
+  --- Internal: handles a message from DERP connection `c`. A packet from a known peer routes that peer's datagrams
+  --- over `c` while `c` is up, as Go's peerPresent does. A packet from an unknown key creates no route.
   function on_derp(self, c: Conn, m: Derp.Received)
     local region = c.region
     self.derp_heard[region] = self.clock()
@@ -1097,18 +1049,16 @@ local class Socket
     end
   end
 
-  --- Internal: forgets the routes over `c`, whose reader ended: Go's
-  --- removeDerpPeerRoute for each peer present.
+  --- Internal: forgets the routes over `c` after its reader ends (Go's removeDerpPeerRoute for each peer present).
   function forget_routes(self, c: Conn)
     for public, route in pairs(self.derp_route) do
       if route == c then self.derp_route[public] = nil end
     end
   end
 
-  --- Internal: a STUN answer from UDP `source`: dropped unless it came
-  --- from where its request went. The address it reports is not kept
-  --- where it can be no path: unspecified, multicast, or loopback from a
-  --- server not on loopback.
+  --- Internal: handles a STUN response from UDP `source`, dropping it unless it came from the request's target.
+  --- Ignores the reported address if it cannot be a path (unspecified, multicast, or loopback from a non-loopback
+  --- server).
   function on_stun(self, data: string, source: string)
     local round = self.round
     if round == nil then return end
@@ -1180,8 +1130,7 @@ local class Socket
     end
   end
 
-  --- Internal: ends the STUN round where it is done: picks the home
-  --- region and refreshes the endpoints.
+  --- Internal: finishes the STUN round once it is done, picking the home region and refreshing the endpoints.
   function finish_round(self, now: integer)
     local round = self.round
     if round == nil then return end
@@ -1196,14 +1145,11 @@ local class Socket
     self:refresh(round.found)
   end
 
-  --- Internal: picks the home region from the `latency` of a round
-  --- that started at `started`, as netcheck's
-  --- addReportHistoryAndSetPreferredDERP does: the region of the round
-  --- with the best latency of the last 5 minutes, each weighted by its
-  --- score in the map's home params. The old home stays unless the new
-  --- one is a third faster and 10 ms faster than the old one's latency in
-  --- this round; one that did not answer stays where a DERP frame came
-  --- from it since the round started or in the last 8 seconds.
+  --- Internal: picks the home region from a round's `latency` (started at `started`), as netcheck's
+  --- addReportHistoryAndSetPreferredDERP does. Chooses the region from the round with the best latency over the last
+  --- 5 minutes, weighted by its score in the map's home params. Keeps the old home unless the new region is both a
+  --- third faster and 10 ms faster than the old home's latency in this round. If the old home did not answer, keeps
+  --- it when a DERP frame arrived from it since the round started or in the last 8 seconds.
   function pick_home(self, latency: mut {integer: integer}, started: integer, now: integer)
     local map = self.derp_map
     if map == nil then return end
@@ -1247,13 +1193,10 @@ local class Socket
       end
     end
     if best == 0 then
-      -- No region answered: Go keeps the old home while its connection
-      -- has been heard from in the last two minutes, and is otherwise
-      -- homeless; this keeps the old one, or takes the first region, so
-      -- that peers can reach the node over DERP where UDP is blocked.
-      -- TODO: netcheck's HTTPS latency probes where UDP is blocked, and
-      -- dropping a home not heard from in two minutes with them; waits
-      -- on a facade that runs a node where UDP is blocked.
+      -- When no region answers, Go keeps the old home if its connection was heard from in the last two minutes and
+      -- otherwise goes homeless. This keeps the old home, or picks the first region, so peers can still reach the
+      -- node over DERP when UDP is blocked. TODO: netcheck's HTTPS latency probes where UDP is blocked, and dropping
+      -- a home not heard from in two minutes with them; waits on a facade that runs a node where UDP is blocked.
       if old ~= 0 then return end
       for _, id in ipairs(ids) do
         if homes(regions[id]!) then
@@ -1280,8 +1223,8 @@ local class Socket
     if on ~= nil then on(region) end
   end
 
-  --- Internal: the socket's endpoints anew, the STUN ones `found` first,
-  --- calling [`on_endpoints`] where they changed.
+  --- Internal: rebuilds the socket's endpoint list with the STUN endpoints `found` first, calling [`on_endpoints`] if
+  --- the list changed.
   function refresh(self, found: {string})
     local list: mut {Endpoint} = {}
     local seen: mut {string: boolean} = {}
@@ -1316,9 +1259,8 @@ local class Socket
     end
   end
 
-  --- Internal: the addresses of the machine's interfaces at the
-  --- sockets' ports, as Go's localEndpointAddrPorts lists them: loopback
-  --- only where nothing else is, IPv6 link-local never.
+  --- Internal: returns the machine's interface addresses at the sockets' ports, as Go's localEndpointAddrPorts lists
+  --- them. Includes loopback only when no other address exists, and never includes IPv6 link-local.
   function local_endpoints(self): {string}
     local ports: mut {string: integer} = {}
     local bound: string? = nil
@@ -1354,8 +1296,7 @@ local class Socket
     return out
   end
 
-  --- Internal: the DERP client of `region`, dialed at each of its nodes
-  --- in turn, or nil and why.
+  --- Internal: dials each node of `region` in turn and returns the DERP client, or nil and a failure.
   function dial(self, c: Conn): (Derp.Client) | (nil, Failure)
     local map = self.derp_map
     local region = if map ~= nil then (map.regions or {})[c.region] else nil end
@@ -1421,9 +1362,7 @@ local class Socket
     end
   end
 
-  --- Internal: puts `items`, taken from `c` for a write that failed,
-  --- back before what was queued since, keeping the newest
-  --- [`DERP_QUEUE`] of them.
+  --- Internal: prepends `items` from a failed write back onto `c`'s queue, keeping the newest [`DERP_QUEUE`] items.
   function requeue(self, c: Conn, items: {{string}})
     local queue: mut {{string}} = {}
     for _, item in ipairs(items) do
@@ -1443,18 +1382,16 @@ local class Socket
     c.queue = queue
   end
 
-  --- Internal: forgets `client` of `c`, and the ping out to its server:
-  --- what `keep` dials next is not judged by it.
+  --- Internal: clears `client` and any pending server ping on `c`, so the next connection `keep` dials is not judged
+  --- by the old ping.
   function lost(self, c: Conn, client: Derp.Client)
     local _ = self
     if c.client ~= client then return end
     c.client, c.check = nil, nil
   end
 
-  --- Internal: closes `client` of `c` after a write failed, which ends
-  --- the reader's wait and has `keep` connect again; the writer waits
-  --- for that, so that what is queued goes to the next client and is not
-  --- spent on this one.
+  --- Internal: closes `client` on `c` after a failed write. Closing it wakes the reader so `keep` reconnects, while
+  --- the writer waits and sends queued items to the next client instead of `client`.
   function drop_client(self, c: Conn, client: Derp.Client)
     self:lost(c, client)
     self:forget_routes(c)
@@ -1533,12 +1470,10 @@ local class Socket
     end
   end
 
-  --- Sends the WireGuard `datagram` to the peer whose 32-byte node key is
-  --- `public`; or, with `public` nil, to `endpoint`, a string `receive`
-  --- was given: `peer:<hex>` to that peer, `udp:<ip:port>` to that
-  --- address. True once a socket or a DERP connection's queue took it,
-  --- which says nothing of its arrival; false for a peer not known, or
-  --- one with no path at all.
+  --- Sends the WireGuard `datagram` to the peer whose 32-byte node key is `public`. When `public` is nil, sends to
+  --- `endpoint`, a string given to `receive` (`peer:<hex>` for that peer, `udp:<ip:port>` for that address). Returns
+  --- true once a socket or a DERP connection's queue accepts the datagram, which says nothing about arrival. Returns
+  --- false if the peer is unknown or has no path.
   function send(self, datagram: string, public?: string, endpoint?: string): boolean
     if self.closed then return false end
     local peer: PeerState? = nil
@@ -1558,9 +1493,8 @@ local class Socket
     if peer == nil then return false end
     local now = self.clock()
     local udp, region = peer.best, self:derp_for_send(peer, now)
-    -- A handshake sent again with the retry bit goes over DERP too, as
-    -- Go mirrors it: a hybrid handshake (1,348 bytes) may be past what
-    -- the UDP path carries.
+    -- A handshake resent with the retry bit also goes over DERP, matching Go. A hybrid handshake (1,348 bytes) may be
+    -- larger than the UDP path can carry.
     if region == 0 and #datagram >= 4 and (string.byte(datagram, 4)! & 0x80) ~= 0 then
       region = peer.home_derp
     end
@@ -1576,20 +1510,18 @@ local class Socket
     return sent
   end
 
-  --- Internal: the DERP region the peer whose node key is `public` was
-  --- last heard from through, while its connection is up; 0 for none.
+  --- Internal: returns the DERP region where the peer with node key `public` was last heard from while that
+  --- connection is up, or 0 for none.
   function heard_from(self, public: string): integer
     local route = self.derp_route[public]
     if route == nil or route.closed then return 0 end
     return route.region
   end
 
-  --- How many more datagrams to the peer whose node key is `public`
-  --- [`send`] takes now without dropping one: what is left of
-  --- [`DERP_ROOM`] in the queue of the DERP connection its datagrams
-  --- go over, short of the whole queue, so that ACKs and disco still go
-  --- where data waits; `math.maxinteger` where they go over UDP alone,
-  --- or nowhere. [`Options.on_room`] says when it has more.
+  --- Returns how many more datagrams for the peer with node key `public` [`send`] can take now without dropping one.
+  --- For a peer using DERP, this is the space left under [`DERP_ROOM`] in that DERP connection's queue. [`DERP_ROOM`]
+  --- is less than the full queue so ACKs and disco can still pass while data waits. Returns `math.maxinteger` when
+  --- datagrams go over UDP alone or nowhere. [`Options.on_room`] notifies when more room is available.
   function room(self, public: string): integer
     local peer = self.peers[public]
     if self.closed or peer == nil then return math.maxinteger end
@@ -1603,11 +1535,9 @@ local class Socket
     return math.max(DERP_ROOM - #c.queue, 0)
   end
 
-  --- Takes the DERP map of the last netmap, whole. Connections to
-  --- regions the map no longer has, or gives other servers, are closed,
-  --- the home region's made anew (Go's derp-region-redefined), what was
-  --- measured of them is forgotten, and a STUN round starts, to pick a
-  --- home.
+  --- Replaces the DERP map with `map` (the whole map from a netmap). Closes connections to regions missing from `map`
+  --- or given different servers, and forgets their measurements. Reconnects the home region if it changed (Go's
+  --- derp-region-redefined), and starts a STUN round to pick a home.
   function set_derp_map(self, map: DerpMap.Map)
     local last = self.derp_map
     local before: {integer: DerpMap.Region} = if last ~= nil then last.regions or {} else {} end
@@ -1648,10 +1578,8 @@ local class Socket
     self:poke()
   end
 
-  --- Takes the peers of the netmap, replacing those before: a peer's
-  --- paths that the netmap no longer lists are forgotten, unless a disco
-  --- ping or a call-me-maybe found them; a peer whose disco key changed
-  --- starts over on DERP.
+  --- Replaces the socket's peers with `peers` from the netmap. Forgets a peer's paths that the netmap omits, unless a
+  --- disco ping or call-me-maybe found them. A peer whose disco key changed starts over on DERP.
   function set_peers(self, peers: {Peer})
     local now = self.clock()
     local loopback = self.opts.host ~= nil and Ip.loopback(self.opts.host!)
@@ -1706,7 +1634,7 @@ local class Socket
     end
   end
 
-  --- The socket's endpoints, the STUN ones first, as control takes them.
+  --- Returns the socket's endpoints, with STUN endpoints first, as control takes them.
   function endpoints(self): {Endpoint}
     local copy: mut {Endpoint} = {}
     for i, e in ipairs(self.current) do
@@ -1715,15 +1643,14 @@ local class Socket
     return copy
   end
 
-  --- The home DERP region; 0 until a STUN round has picked one.
+  --- Returns the home DERP region, or 0 until a STUN round picks one.
   function home_derp(self): integer
     return self.home
   end
 
-  --- Whether a peer sending to the home DERP region reaches the
-  --- socket: it holds a connection there. Before a home is picked, false
-  --- where the DERP map has a region a home could be, else (no map yet,
-  --- or none a home can be) true: there is no DERP to wait for.
+  --- Returns whether the socket holds a connection to its home DERP region, so a peer sending there reaches it.
+  --- Before a home is picked, returns false if the DERP map has a region that can be a home. If there is no map yet
+  --- or no such region, returns true because there is no DERP to wait for.
   function home_up(self): boolean
     if self.home == 0 then
       local map = self.derp_map
@@ -1737,19 +1664,16 @@ local class Socket
     return c ~= nil and c.client ~= nil
   end
 
-  --- How many datagrams this socket dropped, the oldest, from a full
-  --- DERP queue since it was made: a sender that kept on past
-  --- [`room`] (one with no netstack to hold its data), or ACKs and disco
-  --- past the room [`room`] keeps for them.
+  --- Returns how many oldest datagrams this socket dropped from full DERP queues since creation. Drops happen when a
+  --- sender keeps sending past [`room`] (with no netstack to hold its data), or when ACKs and disco traffic exceed
+  --- the space [`room`] reserves for them.
   function queue_drops(self): integer
     return self.queue_dropped
   end
 
-  --- How many datagrams this socket dropped, unsent, to keep to the rate
-  --- each DERP region's server set ([`cosmic.tailnet.derp.Client.drops`]), by region
-  --- id, since the socket was made. Magicsock does not fail over from a
-  --- region for it; a count that keeps growing names a server that
-  --- throttles this node.
+  --- Returns, by region id, how many unsent datagrams this socket dropped since creation to stay within each DERP
+  --- server's rate limit ([`cosmic.tailnet.derp.Client.drops`]). Magicsock does not fail over from a region because
+  --- of these drops. A growing count indicates a server that throttles this node.
   function derp_drops(self): {integer: integer}
     local copy: mut {integer: integer} = {}
     for region, n in pairs(self.derp_dropped) do
@@ -1758,14 +1682,11 @@ local class Socket
     return copy
   end
 
-  --- Pings the peer whose node key is `public` by disco, as `tailscale
-  --- ping` does: over DERP (its home region, or the one it last sent
-  --- from) and to each of its direct paths at once, waiting at most
-  --- `timeout_ns` (5 s where nil) for the first pong, which says how the
-  --- peer was reached. A pong over a path also counts as the socket's own
-  --- ping of it: a direct path it answers is taken. Nil and a [`Failure`]
-  --- for a peer not known or with no disco key, with no way to send, or
-  --- where no pong came in time. Runs in a task of [`Poll.run`].
+  --- Pings the peer with node key `public` by disco, as `tailscale ping` does. Sends over DERP (the peer's home
+  --- region, or the one it last sent from) and to each direct path at once. Waits at most `timeout_ns` (5 s if nil)
+  --- for the first pong, which reports how the peer was reached. A pong also counts as the socket's own ping of that
+  --- path, so the socket adopts a direct path that replies. Returns nil and a [`Failure`] if the peer is unknown, has
+  --- no disco key, has no way to send, or sends no pong in time. Runs in a task of [`Poll.run`].
   function ping(self, public: string, timeout_ns?: integer): (Pong) | (nil, Failure)
     if self.closed then return nil, Failure.new("magicsock: the socket is closed") end
     local peer = self.peers[public]
@@ -1781,9 +1702,8 @@ local class Socket
     if region == 0 then
       region = self:heard_from(public)
     end
-    -- Only paths the netmap or a call-me-maybe named, or a pong answered:
-    -- not those a ping alone made, which anyone may have replayed from
-    -- an address of their choice.
+    -- Only probe paths listed by the netmap, given by a call-me-maybe, or confirmed by a pong. Skip paths created by
+    -- a ping alone, which anyone may have replayed from an address of their choice.
     local targets: mut {string} = {}
     for _, key in ipairs(sorted_names(peer.paths)) do
       local path = peer.paths[key]!
@@ -1845,8 +1765,7 @@ local class Socket
     return pong
   end
 
-  --- The UDP path `public`'s datagrams take alone now, `ip:port`; nil
-  --- while they go over DERP.
+  --- Returns the `ip:port` UDP path used alone for `public`'s datagrams, or nil while they go over DERP.
   function path(self, public: string): string?
     local peer = self.peers[public]
     if peer == nil then return nil end
@@ -1855,7 +1774,7 @@ local class Socket
     return udp
   end
 
-  --- Internal: whether `u` is one of the socket's UDP sockets still.
+  --- Internal: returns whether `u` is still one of the socket's UDP sockets.
   function holds(self, u: UdpPair.Udp): boolean
     for _, held in ipairs(self.udp) do
       if held == u then return true end
@@ -1895,21 +1814,19 @@ local class Socket
     self:rebind("the network changed")
   end
 
-  --- Starts over on the machine's network as it is now, as Go's
-  --- magicsock does on a major link change (`Rebind` and `ReSTUN`): binds
-  --- the UDP sockets anew, at the port they had where it is free; closes
-  --- each DERP connection whose local address no interface that is up has
-  --- now (every one, where the system does not say; Go closes those of
-  --- another interface than the default route's too), and pings the
-  --- others, closing one with no pong in 3 seconds; connects again to
-  --- the home region where its connection closed; starts a STUN round, which finds the new endpoints and calls
-  --- [`on_endpoints`]; and drops the trust in each peer's best path, so
-  --- that the next datagram to it goes over DERP too and pings every
-  --- path. The socket calls it itself when the interfaces' addresses
-  --- change; a program that knows the network changed another way (a
-  --- wake from sleep) calls it with `why`, which goes to
-  --- [`on_rebind`], with why no UDP socket bound where none did (DERP
-  --- alone carries the datagrams then). Nothing once closed.
+  --- Rebinds to the current network, as Go's magicsock does on a major link change (`Rebind` and `ReSTUN`):
+  ---
+  --- - Rebinds the UDP sockets, reusing their port if free.
+  --- - Closes each DERP connection whose local address is not on any up interface, or all of them if the system does
+  ---   not report interfaces. (Go also closes connections not on the default route's interface.)
+  --- - Pings the remaining DERP connections and closes any that sends no pong within 3 seconds.
+  --- - Reconnects to the home region if its connection closed.
+  --- - Starts a STUN round to find new endpoints and call [`on_endpoints`].
+  --- - Drops trust in each peer's best path, so the next datagram to it also goes over DERP and pings every path.
+  ---
+  --- The socket calls this itself when interface addresses change. Call it with `why` when the program detects
+  --- another network change (such as wake from sleep). `why` is passed to [`on_rebind`], along with the failure if no
+  --- UDP socket bound (DERP alone carries datagrams then). Does nothing once closed.
   function rebind(self, why?: string)
     if self.closed then return end
     local now = self.clock()
@@ -1958,10 +1875,9 @@ local class Socket
     self:poke()
   end
 
-  --- Internal: closes the UDP sockets and binds them anew, at the port
-  --- they had where it is free, and starts their readers where the
-  --- socket runs. Nil, or why none bound: the socket then has none,
-  --- and [`tick`] tries again with each read of the interfaces.
+  --- Internal: closes and rebinds the UDP sockets, reusing their port if free, and starts their readers if the socket
+  --- is running. Returns nil, or a failure if no socket bound; the socket then has no UDP sockets, and [`tick`]
+  --- retries on each interface check.
   function bind_again(self): Failure?
     for _, u in ipairs(self.udp) do
       local _, _ = u.socket:close()
@@ -1974,8 +1890,8 @@ local class Socket
     if udp == nil and port ~= 0 then udp, why = UdpPair.bind(0, self.opts.host) end
     self.udp = udp or {}
     if udp ~= nil then self.port = udp[1]!.port end
-    -- A reader cancelled here may be the caller's own task, which ends
-    -- at its next wait: it reads a socket no longer held.
+    -- A cancelled reader may be the caller's own task, which exits at its next wait because this socket does not hold
+    -- its UDP socket.
     for _, t in ipairs(old_tasks) do
       t:cancel()
     end
@@ -1984,7 +1900,7 @@ local class Socket
     return nil
   end
 
-  --- How many times the socket rebound ([`rebind`]) since it was made.
+  --- Returns how many times the socket rebound ([`rebind`]) since creation.
   function rebinds(self): integer
     return self.rebound
   end
@@ -2041,10 +1957,8 @@ local class Socket
     end
   end
 
-  --- Reads the UDP sockets and the DERP connections, and runs the
-  --- timers, until the socket is closed or the task cancelled (which
-  --- closes it). Called in a task of [`Poll.run`]; raises where the
-  --- socket runs already.
+  --- Reads the UDP sockets and DERP connections, and runs the timers, until the socket closes or the task is
+  --- cancelled (which closes the socket). Call in a task of [`Poll.run`]. Raises if the socket is already running.
   function run(self)
     if self.running then error("magicsock: the socket is already running", 2) end
     self.running = true
@@ -2120,12 +2034,10 @@ local record Magicsock
   type Report = Report
 end
 
---- Binds the socket's UDP sockets: one on every IPv4 address at
---- `opts.port`, and one on every IPv6 address at the same port, or
---- another where that one is taken (an IPv6 socket that takes IPv4 too);
---- with `opts.host`, one there alone. In a web page, which has no UDP, it
---- binds none, and DERP carries every datagram. Nil and a [`Failure`] where no
---- socket binds. Raises on keys that are not X25519.
+--- Binds the socket's UDP sockets: one on all IPv4 addresses at `opts.port`, and one on all IPv6 addresses at the
+--- same port or another if that port is taken (an IPv6 socket that also accepts IPv4). If `opts.host` is set, binds
+--- only one socket on that host. In a web page, which has no UDP, binds no UDP socket and DERP carries every
+--- datagram. Returns nil and a [`Failure`] if no socket binds. Raises on keys that are not X25519.
 function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   if opts.node.alg ~= "x25519" or opts.disco.alg ~= "x25519" then
     error("magicsock: node and disco must be X25519 keys", 2)

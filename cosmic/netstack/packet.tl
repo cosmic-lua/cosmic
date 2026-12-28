@@ -1,24 +1,21 @@
 --- @public
---- IP packets as bytes: an IPv4 or IPv6 header read off a whole packet or
---- written before a payload, and the Internet checksum (RFC 1071) over
---- them, a transport's pseudo-header included. [`cosmic.netstack`] reads
---- and writes every packet through this module, and a layer beneath it
---- (WireGuard choosing a peer by a packet's destination) reads them here
---- too.
+--- Parses and builds IPv4 and IPv6 packet headers and computes Internet checksums (RFC 1071), including transport
+--- pseudo-headers. [`cosmic.netstack`] reads and writes every packet through this module, and lower layers (such as
+--- WireGuard choosing a peer by destination) read packets here too.
 ---
 ---     local Packet = require("cosmic.netstack.packet")
 ---     local header = assert(Packet.parse(bytes))
 ---     print(header.version, Packet.text(header.destination), header.protocol)
 ---
---- An address is held as its bytes, 4 for IPv4 and 16 for IPv6, which
---- [`Packet.address`] reads from text and [`Packet.text`] writes back.
+--- Addresses are stored as raw bytes: 4 for IPv4 and 16 for IPv6. [`Packet.address`] parses text into bytes and
+--- [`Packet.text`] formats bytes back to text.
 
 local Failure = require("cosmic.failure")
 local Ip = require("cosmic.net.ip")
 local raw = require("internal.cosmic.hash")
 
 local record Packet
-  --- What [`Packet.parse`] reads off a packet.
+  --- Header fields parsed from an IP packet by [`Packet.parse`].
   record Header
     --- 4 or 6.
     version: integer
@@ -33,14 +30,12 @@ local record Packet
     protocol: integer
     --- The TTL (IPv4) or hop limit (IPv6) it arrived with.
     hops: integer
-    --- The packet parsed, whole.
+    --- The full packet that was parsed.
     packet: string
-    --- The index in `packet` of the transport's first byte, the
-    --- payload's. [`Packet.payload`] copies the payload out; reading it
-    --- in place copies nothing.
+    --- Index in `packet` of the first byte of the transport payload. [`Packet.payload`] copies the payload out;
+    --- reading it in place copies nothing.
     first: integer
-    --- The index of the payload's last byte: padding past the length
-    --- the header gives is left out.
+    --- The index of the payload's last byte, excluding padding past the length the header gives.
     last: integer
   end
 
@@ -65,42 +60,36 @@ local SKIPPED: {integer: boolean} = { [0] = true, [43] = true, [60] = true }
 --- IPv6's hop-by-hop options and routing headers.
 local HOP_BY_HOP <const> = 0
 local ROUTING <const> = 43
---- IPv6's fragment header: a fragment is refused, since nothing here
---- reassembles one.
+--- IPv6 fragment header. Fragments are refused because this module does not reassemble them.
 local FRAGMENT <const> = 44
 
---- The ones' complement sum of `data`'s 16-bit words, from `from` (1 by
---- default) to `to` (its end by default), added to `sum` (0 by default):
---- a running sum, which [`Packet.checksum`] complements. Chain calls to sum
---- pieces, each but the last of an even length. Raises on a negative
---- `sum`, or a range not within `data` (`from` past `to` + 1).
+--- Returns the ones' complement sum of the 16-bit words in `data` from `from` (default 1) to `to` (default end of
+--- `data`), added to `sum` (default 0). [`Packet.checksum`] complements this running sum. Chain calls to sum pieces;
+--- every piece except the last must have an even length. Raises if `sum` is negative or the range is outside `data`
+--- (`from` past `to` + 1).
 function Packet.sum(data: string, sum?: integer, from?: integer, to?: integer): integer
   return raw.ones_sum(data, sum, from, to)
 end
 
---- The Internet checksum of `data` with `sum` (0 by default) added
---- first: the complement of their ones' complement sum, as a header
---- carries it. A packet whose checksum field holds its checksum sums to
---- 0xffff, so `Packet.checksum(whole) == 0` checks it.
+--- Returns the Internet checksum of `data` with `sum` (default 0) added first: the complement of their ones'
+--- complement sum, as carried in a header. A packet with a valid checksum sums to 0xffff, so
+--- `Packet.checksum(whole) == 0` verifies it.
 function Packet.checksum(data: string, sum?: integer): integer
   return (~raw.ones_sum(data, sum)) & 0xffff
 end
 
---- The sum of a transport's pseudo-header (RFC 768, RFC 8200 8.1) for a
---- segment of `length` bytes of `protocol` from `source` to
---- `destination` (each an address's bytes), to give [`Packet.checksum`] as
---- its `sum`.
+--- Returns the ones' complement sum of a transport pseudo-header (RFC 768, RFC 8200 8.1) for a segment of `length`
+--- bytes of `protocol` from `source` to `destination` (each as address bytes). Pass the result as `sum` to
+--- [`Packet.checksum`].
 function Packet.pseudo(source: string, destination: string, protocol: integer, length: integer): integer
   local sum = raw.ones_sum(source) + protocol + (length >> 16) + (length & 0xffff)
   return raw.ones_sum(destination, sum)
 end
 
---- The Internet checksum of a transport `protocol`'s `head`, its checksum
---- field zero, and then bytes `first` to `last` of `data`, sent from
---- `source` to `destination` (each an address's bytes): what goes in that
---- field. `head` is of an even length. ICMP's takes no pseudo-header (RFC
---- 792); UDP's is 0xffff where the sum gives 0, which would say none
---- (RFC 768). Raises for a range not within `data`, as [`Packet.sum`].
+--- Returns the Internet checksum for a transport `protocol` segment from `source` to `destination` (each as address
+--- bytes), covering `head` (with its checksum field zeroed) followed by bytes `first` to `last` of `data`. `head`
+--- must have an even length. ICMP uses no pseudo-header (RFC 792). For UDP, a result of 0 becomes 0xffff because 0
+--- means no checksum (RFC 768). Raises if the range is outside `data`, as [`Packet.sum`] does.
 function Packet.transport(source: string, destination: string, protocol: integer, head: string, data: string,
                           first: integer, last: integer): integer
   local sum = 0
@@ -112,16 +101,16 @@ function Packet.transport(source: string, destination: string, protocol: integer
   return check
 end
 
---- The bytes of the numeric address `text`, 4 for IPv4 and 16 for IPv6,
---- or nil where it is no address ([`Net.tcp`] takes the same text).
+--- Returns the raw bytes of the numeric address `text` (4 for IPv4, 16 for IPv6), or nil if `text` is not a valid
+--- address ([`Net.tcp`] accepts the same format).
 function Packet.address(text: string): string?
   local bytes = Ip.address(text)
   if bytes == nil then return nil end
   return string.char(table.unpack(bytes))
 end
 
---- The text of the address whose bytes `bytes` are: four decimal octets,
---- or IPv6 in RFC 5952's form. Raises for a length other than 4 or 16.
+--- Returns `bytes` formatted as an address: four decimal octets, or IPv6 in RFC 5952 form. Raises for a length other
+--- than 4 or 16.
 function Packet.text(bytes: string): string
   if #bytes == 4 then
     local a, b, c, d = string.unpack("BBBB", bytes)
@@ -133,10 +122,9 @@ function Packet.text(bytes: string): string
   return Ip.ipv6_text({ string.byte(bytes, 1, 16) })
 end
 
---- The IPv4 header of `packet`, nil and why where it is none: too short,
---- a header length or total length that does not fit, a bad header
---- checksum, a fragment (one with more to come or an offset), which
---- nothing here reassembles, a malformed option, or a source route.
+--- Returns the IPv4 header of `packet`, or nil and a failure if it is invalid: too short, a header or total length
+--- that does not fit, a bad header checksum, a fragment (more-fragments flag or non-zero offset, since this module
+--- does not reassemble fragments), a malformed option, or a source route.
 local function parse4(packet: string): (Packet.Header) | (nil, Failure)
   local n = #packet
   if n < 20 then return nil, Failure.new("shorter than an IPv4 header") end
@@ -150,8 +138,7 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
     return nil, Failure.new("a bad IPv4 header checksum")
   end
   if (flags & 0x3fff) ~= 0 then return nil, Failure.new("an IPv4 fragment") end
-  -- A source route (LSRR 131, SSRR 137) names hops past this end, which
-  -- routes nothing: it is dropped, as Linux drops one by default.
+  -- Drop source routes (LSRR 131, SSRR 137) because this host does not route packets, matching Linux's default.
   local at = 21
   while at <= ihl do
     local kind = string.byte(packet, at)!
@@ -160,9 +147,8 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
       at = at + 1
     else
       if kind == 131 or kind == 137 then return nil, Failure.new("an IPv4 source route") end
-      -- An option that runs past the header hides what follows it, a
-      -- source route too: it is dropped, as Linux's ip_options_compile
-      -- drops one.
+      -- Drop options that extend past the header because they can hide following options, including source routes,
+      -- matching Linux's ip_options_compile.
       if at + 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end
       local len = string.byte(packet, at + 1)!
       if len < 2 or at + len - 1 > ihl then return nil, Failure.new("a malformed IPv4 option") end
@@ -175,10 +161,9 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
   }
 end
 
---- The IPv6 header of `packet`, its extension headers stepped over, nil
---- and why where it is none: too short, a payload length past the
---- packet, an extension header that runs past it, a hop-by-hop header
---- not first, a routing header with segments left, or a fragment.
+--- Returns the IPv6 header of `packet` with extension headers skipped, or nil and a failure if it is invalid: too
+--- short, a payload length past the packet, an extension header past the packet, a hop-by-hop header not first, a
+--- routing header with segments left, or a fragment.
 local function parse6(packet: string): (Packet.Header) | (nil, Failure)
   local n = #packet
   if n < 40 then return nil, Failure.new("shorter than an IPv6 header") end
@@ -194,8 +179,8 @@ local function parse6(packet: string): (Packet.Header) | (nil, Failure)
       return nil, Failure.new("an IPv6 hop-by-hop header not first")
     end
     if next_header == ROUTING then
-      -- Segments left: this end is not the last of the route, and
-      -- routes nothing (RFC 8200 4.4).
+      -- Non-zero segments left means this host is not the final destination, and it does not route packets (RFC 8200
+      -- 4.4).
       if at + 3 > stop then return nil, Failure.new("an IPv6 extension header past the packet") end
       if string.byte(packet, at + 3)! ~= 0 then
         return nil, Failure.new("an IPv6 routing header with segments left")
@@ -212,11 +197,10 @@ local function parse6(packet: string): (Packet.Header) | (nil, Failure)
   }
 end
 
---- The source and destination addresses' bytes of the IP packet
---- `packet`, and the length its header gives it, for a layer that routes
---- by address alone: nothing else of it is checked, and it may be cut
---- short after its fixed header. Nil where it is shorter than that, of
---- another version, or gives a length less than its header's.
+--- Returns the source address bytes, destination address bytes, and header-declared length of `packet`, for layers
+--- that route by address alone. Nothing else is validated, and `packet` may be truncated after its fixed header.
+--- Returns nil if `packet` is shorter than the fixed header, has an unknown IP version, or declares a length smaller
+--- than its header.
 function Packet.addresses(packet: string): (string, string, integer) | (nil)
   local version = (string.byte(packet, 1) or 0) >> 4
   if version == 4 and #packet >= 20 then
@@ -229,11 +213,9 @@ function Packet.addresses(packet: string): (string, string, integer) | (nil)
   return nil
 end
 
---- The header of the IP packet `packet`, as [`Packet.Header`] says; nil
---- and why where it is no packet this module reads: of another version,
---- cut short, with lengths that disagree, an IPv4 header whose checksum
---- is wrong, a fragment, or a source route. A transport's own checksum is the
---- transport's to check.
+--- Returns the [`Packet.Header`] of `packet`, or nil and a failure if this module refuses it: unsupported IP version,
+--- truncated packet, inconsistent lengths, bad IPv4 header checksum, fragment, or source route. Transport checksums
+--- are left to the transport layer.
 function Packet.parse(packet: string): (Packet.Header) | (nil, Failure)
   if #packet < 1 then return nil, Failure.new("an empty packet") end
   local version = string.byte(packet, 1)! >> 4
@@ -242,16 +224,14 @@ function Packet.parse(packet: string): (Packet.Header) | (nil, Failure)
   return nil, Failure.new("IP version " .. tostring(version))
 end
 
---- The transport's bytes of `header`, copied out of its packet.
+--- Returns a copy of the transport payload bytes from `header`.
 function Packet.payload(header: Packet.Header): string
   return header.packet:sub(header.first, header.last)
 end
 
---- An IPv4 packet of `payload` from `source` to `destination` (4 bytes
---- each) carrying `protocol`, its TTL `hops` (64 by default) and the
---- header's checksum filled in; nothing in the payload is changed, so a
---- transport's checksum is its own to fill in. Raises for a payload
---- past what one packet holds.
+--- Returns an IPv4 packet carrying `payload` from `source` to `destination` (4 bytes each) with `protocol`, TTL
+--- `hops` (default 64), and the header checksum filled in. `payload` is unchanged, so the caller fills in any
+--- transport checksum. Raises if `payload` exceeds what one packet holds.
 function Packet.ipv4(source: string, destination: string, protocol: integer, payload: string,
                      hops?: integer): string
   if 20 + #payload > 0xffff then
@@ -260,11 +240,9 @@ function Packet.ipv4(source: string, destination: string, protocol: integer, pay
   return Packet.header(source, destination, protocol, #payload, hops) .. payload
 end
 
---- The IP header of a packet of `length` bytes of payload from `source`
---- to `destination`, IPv4 or IPv6 by the length of the addresses, as
---- [`Packet.ip`] writes it: what goes before a payload sent in pieces,
---- joined in one concatenation. Raises for a `length` past what one
---- packet holds.
+--- Returns the IP header for a packet with `length` bytes of payload from `source` to `destination`, using IPv4 or
+--- IPv6 based on address length, as [`Packet.ip`] writes it. Use this before a payload sent in pieces. Raises if
+--- `length` exceeds what one packet holds.
 function Packet.header(source: string, destination: string, protocol: integer, length: integer,
                        hops?: integer): string
   if #source == 4 then
@@ -281,11 +259,9 @@ function Packet.header(source: string, destination: string, protocol: integer, l
   return string.pack(">I4I2BB", 0x60000000, length, protocol, hops or 64) .. source .. destination
 end
 
---- A packet of `payload` from `source` to `destination`, IPv4 or IPv6 by
---- the length of the addresses (4 or 16 bytes each), its protocol or
---- next header `protocol` and hop limit `hops` (64 by default). Raises
---- for a payload past what one packet holds: 65515 bytes for IPv4, 65535
---- for IPv6.
+--- Returns an IPv4 or IPv6 packet (chosen by address length, 4 or 16 bytes each) carrying `payload` from `source` to
+--- `destination` with `protocol` and hop limit `hops` (default 64). Raises if `payload` exceeds one packet's limit:
+--- 65515 bytes for IPv4, 65535 for IPv6.
 function Packet.ip(source: string, destination: string, protocol: integer, payload: string, hops?: integer): string
   if #source == 4 then return Packet.ipv4(source, destination, protocol, payload, hops) end
   if #payload > 0xffff then
@@ -294,10 +270,9 @@ function Packet.ip(source: string, destination: string, protocol: integer, paylo
   return Packet.header(source, destination, protocol, #payload, hops) .. payload
 end
 
---- Whether `source`, an address's bytes, is none a peer could send
---- from: unspecified, "this network" (0/8), the loopback, multicast or
---- broadcast (224/4 and past), IPv6's ::/96 (unspecified, loopback,
---- IPv4-compatible) or IPv4-mapped ::ffff:0:0/96, or IPv6 multicast.
+--- Returns true if `source` (address bytes) is a martian address that no peer can send from: unspecified, "this
+--- network" (0/8), loopback, multicast or broadcast (224/4 and above), IPv6 ::/96 (unspecified, loopback,
+--- IPv4-compatible), IPv4-mapped ::ffff:0:0/96, or IPv6 multicast.
 function Packet.martian(source: string): boolean
   local first = string.byte(source, 1)!
   if #source == 4 then return first == 0 or first == 127 or first >= 224 end

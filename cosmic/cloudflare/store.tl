@@ -1,9 +1,9 @@
---- Where a store of Cloudflare's is, and how a request goes to it: what [`cosmic.cloudflare.d1`] and [`cosmic.cloudflare.kv`]
---- share.
+--- Locates a Cloudflare store and sends requests to it. Shared by [`cosmic.cloudflare.d1`] and
+--- [`cosmic.cloudflare.kv`].
 ---
---- A program at Cloudflare finds the store's address in the variable that its
---- app names ([`cosmic.cloudflare`]). core/wasm/worker_stores.mjs answers it, in the words of Cloudflare's own API, so the program is the same on
---- another machine, with the address of that API in the variable.
+--- A program on Cloudflare finds the store's address in the variable its app names ([`cosmic.cloudflare`]).
+--- core/wasm/worker_stores.mjs serves that address using Cloudflare's own API, so the same program runs on another
+--- machine when the variable holds the API's address.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -14,14 +14,14 @@ local JsonApi = require("internal.cosmic.json_api")
 local Url = require("cosmic.url")
 
 local record Store
-  --- What sends a request: [`Http.request`] is one.
+  --- A function that sends a request, such as [`Http.request`].
   type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
-  --- How a store is reached.
+  --- Options for reaching a store.
   record Options
     --- Its address, with no `/` at the end.
     url: string
-    --- What proves to it who asks.
+    --- Authentication token for the store.
     token: string
     --- How long each request may take: 30 seconds when nil.
     timeout_ns?: integer
@@ -32,9 +32,9 @@ local record Store
   --- One request to a store.
   record Ask
     method: string
-    --- Under the store's address, with its query.
+    --- Path under the store's address, including its query.
     path: string
-    --- What an error names: `query`.
+    --- Operation name shown in errors, such as `query`.
     label: string
     body?: string
     content_type?: string
@@ -42,15 +42,16 @@ local record Store
   end
 end
 
---- The host by which a Worker reaches its stores, and the variable with what it proves itself by there.
+--- The host a Worker uses to reach its stores, and the variable holding its key.
 local WORKER <const>, WORKER_KEY <const> = "stores.internal", "CLOUDFLARE_STORES_KEY"
---- The most bytes of a reply: a value of KV has 25 MiB at most.
+--- Maximum reply size in bytes; a KV value is at most 25 MiB.
 local REPLY_BYTES <const> = 32 << 20
 --- Cloudflare's API, and the variable with a token for it.
 local API <const>, API_TOKEN <const> = "api.cloudflare.com", "CLOUDFLARE_API_TOKEN"
 
---- How to reach the store that the variable `name` gives the address of, or nil and why not. The token is that of the host, and
---- goes to no other. `env` is the environment: the process's when nil. `module` begins each failure.
+--- Returns options for reaching the store whose address is in `name`, or nil and a failure. The token matches the
+--- address's host and is not sent to any other host. `env` is the environment map (the process environment when nil).
+--- `module` prefixes each failure.
 function Store.named(module: string, name: string, env?: {string:string}): (Store.Options) | (nil, Failure)
   local from = env or Env.all()
   local url = from[name]
@@ -69,8 +70,8 @@ function Store.named(module: string, name: string, env?: {string:string}): (Stor
   return { url = (url:gsub("/+$", "")), token = token }
 end
 
---- What the store at `at` says to `ask`: its reply where it did what was asked, or the one of status `also`; else nil and a
---- Failure with the words of Cloudflare.
+--- Sends `ask` to the store at `at` and returns the reply if the request succeeds or has status `also`. Otherwise,
+--- returns nil and a Failure with Cloudflare's error messages.
 function Store.ask(module: string, at: Store.Options, ask: Store.Ask, also?: integer): (Http.Reply) | (nil, Failure)
   local reply, why = JsonApi.send({ module = module, method = ask.method, url = at.url .. ask.path, label = ask.label,
     token = at.token, headers = ask.headers, body = ask.body, content_type = ask.content_type,

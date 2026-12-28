@@ -5,14 +5,19 @@
 ---     local rows = assert(db:rows("SELECT count(*) FROM visits"))
 ---     print(rows[1]!:integer(1))
 ---
---- `d1 = { DB = "notes" }` in the project's `cmd/deploy` ([`cosmic.cloudflare`]) gives a Worker the database. On another machine set `DB` to
---- `https://api.cloudflare.com/client/v4/accounts/<account>/d1/database/<database id>`, and CLOUDFLARE_API_TOKEN to a token
---- that may edit D1.
+--- `d1 = { DB = "notes" }` in the project's `cmd/deploy` ([`cosmic.cloudflare`]) gives a Worker the database. On
+--- another machine, set `DB` to `https://api.cloudflare.com/client/v4/accounts/<account>/d1/database/<database id>`
+--- and CLOUDFLARE_API_TOKEN to a token that can edit D1.
 ---
---- Each call is a request over the network. There is no transaction that stays open between two: [`Database.batch`] runs
---- several statements as one. A parameter is of the type that it has in [`cosmic.sqlite`],
---- and a blob has 1 MB at most: it goes as hex, and D1 takes 2 MB. A row comes through JavaScript: an
---- integer past 2^53 is rounded, so read it with `CAST(id AS TEXT)`; a REAL with no fraction is an integer; an infinite one is NULL.
+--- Each call is a network request. Transactions cannot span calls; use [`Database.batch`] to run several statements
+--- as one. Parameters use the same types as [`cosmic.sqlite`]. A blob is at most 1 MB because it is sent as hex and
+--- D1 accepts up to 2 MB.
+---
+--- Rows pass through JavaScript, which affects values:
+---
+--- - An integer past 2^53 is rounded; read it with `CAST(id AS TEXT)`.
+--- - A REAL with no fractional part becomes an integer.
+--- - An infinite REAL becomes NULL.
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -29,7 +34,7 @@ local record Statement
   params?: {Sqlite.Param}
 end
 
---- What a statement did.
+--- The result of a statement.
 local record Done
   --- How many rows it inserted, changed or deleted.
   changes: integer
@@ -39,14 +44,15 @@ end
 
 --- How a query is run.
 local record QueryOptions
-  --- That a copy of the database near the program may answer, which may lack the latest changes, even the program's own:
-  --- faster far from the database's own place, where read replication is on. The API of Cloudflare has no such copies.
+  --- When true, a nearby copy of the database may serve the query. That copy may lack the latest changes, including
+  --- the program's own. It is faster far from the database when read replication is on. Cloudflare's API has no such
+  --- copies.
   stale?: boolean
 end
 
---- `param` as text, and what makes its value of that text in SQL, where `@` is its place. JSON and JavaScript have one kind of
---- number, so 7 would be kept as 7.0 in a column with no type or one of text. The `+` leaves the value with no affinity, as
---- that of a parameter has none.
+--- Returns `param` as text and a SQL expression that reconstructs its value, with `@` as the parameter placeholder.
+--- JSON and JavaScript have only one number type, so 7 would be stored as 7.0 in a typeless or text column. The `+`
+--- removes affinity from the cast value, matching a bound parameter.
 local function sent(param: Sqlite.Param): (string, string)
   local held: (string | number | boolean)? = nil
   if param is string or param is number or param is boolean then
@@ -56,7 +62,7 @@ local function sent(param: Sqlite.Param): (string, string)
     if blob ~= nil then return Codec.hex(blob), "unhex(@)" end
     held = param.integer or param.number or param.text
   end
-  -- SQLite holds a number that is none as NULL too.
+  -- SQLite stores NaN as NULL too.
   if held == nil or held ~= held then return "", "nullif(@, '')" end
   if held is string then return held, "@" end
   if held is boolean then return if held then "1" else "0" end, "(+CAST(@ AS INTEGER))" end
@@ -65,18 +71,18 @@ local function sent(param: Sqlite.Param): (string, string)
   return text, "(+CAST(@ AS REAL))"
 end
 
---- What ends a part of SQL that starts so and is no code.
+--- Closing delimiter for each SQL string, quoted identifier, or comment opener.
 local ENDS <const>: {string:string} = { ["'"] = "'", ['"'] = '"', ["`"] = "`", ["["] = "]", ["-"] = "\n", ["/"] = "*/" }
 
---- `statement` as Cloudflare's API takes it, or nil and why it cannot go: it is more than one, which the API and a Worker would
---- answer differently.
+--- Returns `statement` as Cloudflare's API expects it, or nil and a failure if it has more than one statement. The
+--- API and a Worker handle multiple statements differently.
 local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value}) | (nil, Failure)
   local values, makers: mut {Json.Value}, mut {string} = {}, {}
   for i, param in ipairs(params or {}) do
     values[i], makers[i] = sent(param)
   end
   local out: mut {string} = {}
-  -- The code since the last `;`, and whether the statement, a trigger, has others in it.
+  -- SQL text since the last `;`, and whether the statement is a trigger (which can contain inner statements).
   local piece: mut {string} = {}
   local at, last, ended, trigger = 1, 0, false, false
   while at <= #sql do
@@ -96,7 +102,7 @@ local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value
     piece[#piece + 1] = if mark == ";" then "" elseif comment then " " else mark end
     if mark == "?" then
       local digits = sql:match("^%d+", stop + 1) or ""
-      -- One with no number is the next after the highest so far.
+      -- An unnumbered `?` takes the index after the highest seen so far.
       local place = if digits == "" then last + 1 else math.tointeger(tonumber(digits)) or 0 end
       last = math.max(last, place)
       local maker = makers[place] or "@"
@@ -112,7 +118,7 @@ local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value
       if mark == ";" then
         local text = table.concat(piece):upper():gsub("%s+", " "):gsub("^ ", "")
         trigger = trigger or (text:gsub("^CREATE TEMP(O?R?A?R?Y?) ", "CREATE ")):find("^CREATE TRIGGER ") ~= nil
-        -- The one that a trigger ends with is after its END alone.
+        -- The semicolon that ends a trigger follows END alone.
         ended = ended or not trigger or text:find("^END ?$") ~= nil
         piece = {}
       end
@@ -123,7 +129,7 @@ local function asked(sql: string, params?: {Sqlite.Param}): ({string: Json.Value
   return { sql = table.concat(out), params = Json.array(values) }
 end
 
---- `value` of an answer as a cell.
+--- Converts a JSON `value` from a query response into a SQLite cell value.
 local function cell(value: Json.Value): Sqlite.Value
   if value is string then return { text = value } end
   if value is integer then return { integer = value } end
@@ -138,7 +144,7 @@ local function cell(value: Json.Value): Sqlite.Value
   return { blob = table.concat(out) }
 end
 
---- What the database `at` answers to `body`: an entry for each statement.
+--- Sends `body` to the database `at` and returns one result entry per statement, or nil and a failure.
 local function ask(at: Store.Options, body: {string: Json.Value}, stale: boolean): ({Json.Value}) | (nil, Failure)
   local text, unsaid = Json.encode(body)
   if text == nil then return nil, Failure.new("d1: " .. tostring(unsaid)) end
@@ -167,7 +173,7 @@ local class Database
     local held = Json.object_of(first and first["results"])
     local rows = Json.array_of(held and held["rows"])
     if rows == nil then return nil, Failure.new("d1: the answer has no rows") end
-    -- SQLite makes the rows, so that they are what a query of a file gives.
+    -- Build the rows through SQLite so they match what a local file query returns.
     local maker, unmade = Sqlite.memory()
     if maker == nil then return nil, unmade end
     local _ <close> = maker
@@ -184,7 +190,7 @@ local class Database
     return out
   end
 
-  --- Runs the statements in order in one transaction: all of them, or none where one fails.
+  --- Runs `statements` in order in one transaction: all succeed, or none take effect if any fails.
   function batch(self, statements: {Statement}): ({Done}) | (nil, Failure)
     if #statements == 0 then return {} end
     local all: mut {Json.Value} = {}
@@ -208,7 +214,7 @@ local class Database
     return out
   end
 
-  --- Runs one statement for what it does.
+  --- Runs one statement and returns its result.
   function run(self, sql: string, params?: {Sqlite.Param}): (Done) | (nil, Failure)
     local done, why = self:batch({ { sql = sql, params = params } })
     if done == nil then return nil, why end
@@ -225,15 +231,16 @@ local record D1
   type Database = Database
 end
 
---- The database whose address the variable `name` holds, or nil and why there is none: the variable is not set, or names
---- neither Cloudflare's API nor what [`cosmic.cloudflare`] gives a Worker. `env` is the environment: the process's when nil.
+--- Returns the database whose address is in the environment variable `name`. Fails if `name` is unset or names
+--- neither Cloudflare's API nor what [`cosmic.cloudflare`] gives a Worker. Uses `env` when given, or the process
+--- environment when nil.
 function D1.named(name: string, env?: {string:string}): (D1.Database) | (nil, Failure)
   local at, why = Store.named("d1", name, env)
   if at == nil then return nil, why end
   return D1.open(at)
 end
 
---- The database at `at`. Nothing is asked of it yet.
+--- Returns a handle to the database at `at` without contacting it.
 function D1.open(at: D1.Options): D1.Database
   local database: Database = { at = at }
   return database

@@ -1,82 +1,60 @@
---- HTTP/1.1 messages as bytes, for a program that owns its connection:
---- a channel it encrypts itself, a socket it was handed, or a protocol
---- with HTTP's message grammar under another name, as RTSP/1.0 is.
---- [`cosmic.http`] and [`cosmic.http.server`] own theirs. A reader here
---- is fed the bytes as they arrive and reads one message (a request,
---- a response, or with [`Message.reader`] either, as its first line
---- says; with [`Message.response_steps`] a response's head, then its
---- body a piece at a time), and [`Message.format_request`] and
---- [`Message.format_response`] write one.
---- Nothing here opens, reads or writes a connection.
+--- Reads and writes HTTP/1.1 messages as bytes for a program that owns its connection: a channel it encrypts itself,
+--- a socket handed to it, or a protocol that shares HTTP's message grammar, such as RTSP/1.0. [`cosmic.http`] and
+--- [`cosmic.http.server`] own their connections.
+---
+--- A reader takes bytes as they arrive and reads one message: a request, a response, or either with
+--- [`Message.reader`] (decided by its first line). [`Message.response_steps`] reads a response's head and then its
+--- body a piece at a time. [`Message.format_request`] and [`Message.format_response`] write a message. Nothing here
+--- opens, reads or writes a connection.
 ---
 ---     local reader = Message.request_reader()
 ---     local read = reader:feed(bytes)
 ---     while read.status == "more" do read = reader:feed(more_bytes()) end
 ---     local request = assert(read.request, read.reason)
 ---
---- A reader reads one message. `feed` returns `more` until the bytes
---- decide it, then `done` with the message, `consumed` (the count of
---- bytes, of all fed, that it took) and `next` (where in the last chunk
---- fed the bytes after it start, which are the next message's: feed the
---- chunk from there to a new reader), or `refused` and why. `finish`
---- says the stream ended: it returns a response that is read to the
---- end of the stream (an HTTP one that names no length, unless
---- `lengthless` says otherwise), `empty` where no message began (nothing
---- came, or blank lines alone), and a refusal where one was cut short.
---- A result but `more` is final, and every later call gives it again,
---- its `next` still a position in the chunk that decided it.
---- [`Message.response_steps`] reads a response in steps instead: `head`
---- and `data` come before the final one, and none counts `consumed`.
+--- A reader reads one message. `feed` returns `more` until the bytes decide the message, then returns `done` or
+--- `refused` with a reason. A `done` result holds the message, `consumed` (the total bytes taken across all feeds),
+--- and `next` (where the remaining bytes start in the last chunk; feed that chunk from `next` to a new reader).
 ---
---- The bytes are not trusted. A reader never raises on them, does work
---- linear in the bytes fed, holds no more than its limits allow
---- ([`Message.Options`]), and reads the same status, reason, message
---- and `consumed` wherever the feeds split.
---- Blank lines before the first line are passed over (RFC 9112 2.2).
---- It refuses what two readers could read differently:
+--- `finish` signals that the stream ended. It returns `done` for a response read to the end of the stream (an HTTP
+--- response with no length, unless `lengthless` says otherwise), `empty` if no message began (nothing came, or only
+--- blank lines), and `refused` if a message was cut short. Every result except `more` is final, and later calls
+--- return the same result with `next` still pointing into the chunk that decided it. [`Message.response_steps`] reads
+--- a response in steps instead: `head` and `data` come before the final result, and none reports `consumed`.
 ---
---- - a line that does not end in CRLF, and a bare CR;
---- - a first line that is not `method target protocol` or `protocol
----   status reason`, a method that is no token, a target that holds a
----   byte outside visible ASCII or a `#`, a status that is not three
----   digits from 100, and a protocol other than those asked for;
---- - a header line that is folded, has no `:`, has a name that is no
----   token (a space before the `:` too) or a value that holds a control
----   byte other than a tab;
---- - a `Content-Length` that is empty or not digits, or whose values
----   differ, and one together with `Transfer-Encoding`;
---- - a `Transfer-Encoding` other than `chunked` alone, or in a message
----   that is not HTTP/1.1, and a chunked body whose size, extension,
----   line ends or trailers are malformed;
---- - a head, a line, a count of headers or a body past its limit.
+--- The input bytes are not trusted. A reader never raises on them, does work linear in the bytes fed, and holds no
+--- more than its limits allow ([`Message.Options`]). It produces the same status, reason, message and `consumed`
+--- regardless of how chunks split across feeds. The reader skips blank lines before the first line (RFC 9112 2.2). It
+--- refuses what two readers could read differently:
 ---
---- A list's empty members are dropped, as RFC 9110 5.6.1.2 has a
---- recipient do: `Content-Length: 3,` is 3. A `Transfer-Encoding`'s
---- are not: `chunked,` is refused, as [`cosmic.http.server`] refuses
---- it, since one reader before another may drop the empty coding and
---- the other not.
+--- - a line that does not end in CRLF, or a bare CR;
+--- - a first line that is not `method target protocol` or `protocol status reason`, a method that is not a token, a
+---   target with a byte outside visible ASCII or a `#`, a status that is not three digits from 100, or a protocol
+---   other than those configured;
+--- - a header line that is folded, has no `:`, has a name that is not a token (including a space before `:`), or has
+---   a value with a control byte other than a tab;
+--- - a `Content-Length` that is empty, is not digits, has differing values, or appears with `Transfer-Encoding`;
+--- - a `Transfer-Encoding` other than `chunked` alone, or in a message that is not HTTP/1.1, or a chunked body with a
+---   malformed size, extension, line end or trailer;
+--- - a head, a line, a header count or a body past its limit.
 ---
---- A message's body is the `Content-Length` bytes after its head, or
---- its chunks decoded (the trailers checked and dropped). With neither,
---- a request has no body, and so has a response of any protocol but
---- HTTP, as RTSP has it (RFC 2326 12.14, RFC 7826 18.17); an HTTP
---- response's body is then every byte up to the end of the stream (RFC
---- 9112 6.3). A reader made with `lengthless` frames such a response
---- as it is told, whatever its protocol: AirPlay's HTTP/1.1 responses
---- name no length where they have no body, on a connection kept open. A
---- response with a status below 200, 204 or 304, and one read with
---- `head_only`, has no body whatever its headers say.
+--- Empty members in a header list are dropped (RFC 9110 5.6.1.2), so `Content-Length: 3,` is 3. Empty members in
+--- `Transfer-Encoding` are not: `chunked,` is refused, as in [`cosmic.http.server`], because two chained readers
+--- could disagree on whether to drop the empty coding.
 ---
---- The protocol is a parameter: a reader made with `protocol =
---- "RTSP/1.0"` reads RTSP/1.0 messages and no other, and the default,
---- HTTP/1.1, reads HTTP/1.0 too. One made with `protocols = {"RTSP/1.0",
---- "HTTP/1.1"}` reads any of them, as a connection that carries both
---- does, and each message is framed by the protocol it names, which the
---- message read holds. Only the name differs: methods and headers keep
---- HTTP's grammar, and nothing else of another protocol is read (RTSP's
---- interleaved binary frames are not). A reader holds no rule of HTTP
---- above the message: a server that needs one `Host`, or a target of a
---- given form, checks it in what the reader reads.
+--- A message's body is the `Content-Length` bytes after its head, or its decoded chunks (with trailers checked and
+--- dropped). With neither, a request has no body, and neither does a non-HTTP response such as RTSP (RFC 2326 12.14,
+--- RFC 7826 18.17). An HTTP response with neither reads every byte to the end of the stream (RFC 9112 6.3). A reader
+--- with `lengthless` overrides that rule for any protocol; for example, AirPlay's HTTP/1.1 responses omit
+--- `Content-Length` when they have no body on a kept-open connection. A response with status below 200, 204 or 304,
+--- or read with `head_only`, has no body regardless of its headers.
+---
+--- The protocol is configurable. A reader with `protocol = "RTSP/1.0"` reads only RTSP/1.0 messages. The default,
+--- HTTP/1.1, reads HTTP/1.0 too. A reader with `protocols = {"RTSP/1.0", "HTTP/1.1"}` accepts any listed protocol on
+--- the same connection; each message records its protocol and is framed by it. Only the protocol name changes:
+--- methods and headers keep HTTP's grammar, and other protocol features (such as RTSP's interleaved binary frames)
+--- are not read. A reader enforces no HTTP rules above the message level. A server that requires a `Host` header or a
+--- specific target form checks the parsed message itself.
 --- @public
 
 local Failure = require("cosmic.failure")
@@ -93,9 +71,8 @@ local record Message
     "empty"
   end
 
-  --- How a response that names neither a length nor chunks is framed:
-  --- `empty`, it has no body; `to close`, its body is every byte up to
-  --- the end of the stream.
+  --- How a response with neither a length nor chunks is framed: `empty` means no body, and `to close` means every
+  --- byte to the end of the stream.
   type Lengthless = wire.Lengthless
 
   --- Which kind of message was read: `request` or `response`.
@@ -107,25 +84,23 @@ local record Message
     --- "HTTP/1.1" reads "HTTP/1.0" messages too; any other reads its own
     --- alone.
     protocol?: string
-    --- In place of `protocol`, the names of every protocol read, each as
-    --- `protocol` would read it: `{"RTSP/1.0", "HTTP/1.1"}` reads RTSP/1.0,
-    --- HTTP/1.1 and HTTP/1.0. Giving both, or an empty list, raises.
+    --- Replaces `protocol` to accept multiple protocols, each following the same rules as `protocol`:
+    --- `{"RTSP/1.0", "HTTP/1.1"}` reads RTSP/1.0, HTTP/1.1 and HTTP/1.0. Giving both `protocol` and `protocols`, or
+    --- an empty list, raises.
     protocols?: {string}
-    --- Most bytes of a head, with the blank lines before it, and of the
-    --- head with a chunked body's extensions and trailers (64 KiB).
+    --- Maximum bytes of a head, including leading blank lines, and of the head with a chunked body's extensions and
+    --- trailers (64 KiB).
     head_bytes?: integer
-    --- Most bytes of one line, its CRLF included (8 KiB).
+    --- Maximum bytes of one line, including its CRLF (8 KiB).
     line_bytes?: integer
-    --- Most header lines (100).
+    --- Maximum header lines (100).
     max_headers?: integer
-    --- Most bytes of a body, once decoded (1 MiB).
+    --- Maximum bytes of a decoded body (1 MiB).
     body_bytes?: integer
-    --- Of a response alone: the response is for a HEAD, or a CONNECT
-    --- that was accepted, so its head is all of it.
+    --- For responses only: the response is for a HEAD or an accepted CONNECT, so it has no body.
     head_only?: boolean
-    --- Of a response alone: how one that names neither a length nor
-    --- chunks is framed, in place of what its protocol says (`to close`
-    --- for HTTP, `empty` for any other).
+    --- For responses only: how a response with neither a length nor chunks is framed, overriding its protocol's
+    --- default (`to close` for HTTP, `empty` for any other).
     lengthless?: Lengthless
   end
 
@@ -137,11 +112,11 @@ local record Message
     target: string
     --- The protocol and version, as sent.
     protocol: string
-    --- By lowercased name, a repeated name's values joined with ", ",
-    --- but a repeated `cookie`'s with "; " (RFC 6265 5.4).
+    --- Headers keyed by lowercased name. Repeated values are joined with ", ", except `cookie` values, which are
+    --- joined with "; " (RFC 6265 5.4).
     headers: {string:string}
-    --- By lowercased name, each line's value apart, in the order sent:
-    --- for a header whose values cannot be joined (`Set-Cookie`).
+    --- Header values keyed by lowercased name, kept separate in the order sent, for headers whose values cannot be
+    --- joined (such as `Set-Cookie`).
     values: {string:{string}}
     --- The body, decoded; "" for none.
     body: string
@@ -169,11 +144,10 @@ local record Message
     status: Status
     --- The request, when `done`.
     request?: Request
-    --- When `done`, the bytes of everything fed that the request took;
-    --- 0 until then.
+    --- When `done`, the total bytes the request consumed across all feeds; 0 until then.
     consumed: integer
-    --- When `done` by a feed, where in the chunk fed the bytes after the
-    --- request start, past its end where it took them all; 1 otherwise.
+    --- When `feed` returns `done`, the index in that chunk where bytes after the request start (past the chunk's end
+    --- if all were taken); 1 otherwise.
     next: integer
     --- When `refused`, why; "" otherwise.
     reason: string
@@ -214,11 +188,9 @@ local record Message
 
   --- Reads one request from the bytes fed to it.
   record RequestReader
-    --- Feeds the next bytes, `chunk` from the position `from` (1 when
-    --- nil), and returns what all fed so far say.
+    --- Feeds `chunk` starting at `from` (1 when nil) and returns the result of everything fed so far.
     feed: function(RequestReader, chunk: string, from?: integer): RequestRead
-    --- Says the stream ended: `empty` where no request began, a refusal
-    --- where one was cut short.
+    --- Signals that the stream ended. Returns `empty` if no request began, or a refusal if a request was cut short.
     finish: function(RequestReader): RequestRead
   end
 
@@ -226,9 +198,8 @@ local record Message
   record ResponseReader
     --- As [`Message.RequestReader.feed`].
     feed: function(ResponseReader, chunk: string, from?: integer): ResponseRead
-    --- Says the stream ended: `done` for a response whose body is every
-    --- byte up to there, `empty` where no response began, a refusal
-    --- where one was cut short.
+    --- Signals that the stream ended. Returns `done` for a response whose body ends with the stream, `empty` if no
+    --- response began, or a refusal if a response was cut short.
     finish: function(ResponseReader): ResponseRead
   end
 
@@ -264,27 +235,23 @@ local record Message
     response?: Response
     --- When `data`, the piece of the body, decoded.
     piece?: string
-    --- Where in the chunk fed the bytes not taken start: after any step
-    --- but `more`, feed the chunk again from there, even past its end,
-    --- since a message that ended with that step is `done` only at the
+    --- The index in the chunk where untaken bytes start. After any step except `more`, feed the chunk again from
+    --- `next`, even if it is past the chunk's end. A message that ended with that step returns `done` only on the
     --- next feed.
     next: integer
     --- When `refused`, why; "" otherwise.
     reason: string
   end
 
-  --- Reads one response a step at a time: its head, then its body a
-  --- piece at a time as the bytes come, for a body read as it arrives
-  --- (a stream of events) rather than whole.
+  --- Reads one response in steps: first its head, then its body in pieces as bytes arrive. Use this for streaming
+  --- bodies (such as event streams) instead of reading the body whole.
   record StepReader
-    --- Feeds `chunk` from the position `from` (1 when nil), and returns
-    --- the next step: `more` once every byte is taken, else a step that
-    --- took the bytes up to `next`. `done`, `refused` and `empty` are
-    --- final, and every later call gives the same.
+    --- Feeds `chunk` starting at `from` (1 when nil) and returns the next step: `more` when every byte is taken, or a
+    --- step that took bytes up to `next`. `done`, `refused` and `empty` are final, and later calls return the same
+    --- result.
     feed: function(StepReader, chunk: string, from?: integer): Step
-    --- Says the stream ended: `done` for a response whose body is every
-    --- byte up to there, `empty` where no response began, a refusal
-    --- where one was cut short.
+    --- Signals that the stream ended. Returns `done` for a response whose body is every byte up to the end, `empty`
+    --- when no response began, or a refusal when one was cut short.
     finish: function(StepReader): Step
   end
 
@@ -292,7 +259,7 @@ local record Message
   record Field
     --- A token: `CSeq`, `Content-Type`.
     name: string
-    --- The value, one line's.
+    --- The value, on one line.
     value: string
   end
 
@@ -309,17 +276,13 @@ local record Message
     --- value. `Content-Length` and `Transfer-Encoding` are one value
     --- each, never a list.
     headers?: {string: string | {string}}
-    --- Header lines written in the order given, before those of
-    --- `headers`, for a peer that reads an order: `{ { name = "CSeq",
-    --- value = "3" } }`. A name may repeat, but `Content-Length` and
-    --- `Transfer-Encoding` are each given at most once across `fields`
-    --- and `headers`.
+    --- Header lines written in the order given, before `headers`, for a peer that depends on header order:
+    --- `{ { name = "CSeq", value = "3" } }`. A name may repeat, but `Content-Length` and `Transfer-Encoding` may each
+    --- appear at most once across `fields` and `headers`.
     fields?: {Field}
-    --- The body. Its size is written as `Content-Length` unless the
-    --- headers or fields give one, which must be its size and is written
-    --- where they put it; with none given, the one written goes last, so
-    --- `""` writes `Content-Length: 0`. nil writes no body and no
-    --- `Content-Length` but one they give.
+    --- The body. Its size is written as `Content-Length` at the end of the headers unless `headers` or `fields`
+    --- already give one. Any given `Content-Length` must match the body size and stays in its given position. `""`
+    --- writes `Content-Length: 0`. nil writes no body and adds no `Content-Length`, keeping any given one.
     body?: string
   end
 
@@ -327,8 +290,7 @@ local record Message
   record ResponseParts
     --- From 100 to 999.
     status: integer
-    --- The reason phrase; nil writes the one HTTP names for `status`, ""
-    --- for a status it does not name.
+    --- The reason phrase. When nil, writes the standard HTTP phrase for `status`, or "" if `status` has none.
     reason?: string
     --- "HTTP/1.1" when nil.
     protocol?: string
@@ -336,12 +298,10 @@ local record Message
     headers?: {string: string | {string}}
     --- As [`Message.RequestParts.fields`].
     fields?: {Field}
-    --- As [`Message.RequestParts.body`]. A status below 200, 204 or 304
-    --- takes none but `""`, which is none: no `Content-Length` is added
-    --- to it, and one the headers or fields give is written as given. A
-    --- reader takes any other HTTP response written with neither a body
-    --- nor a length to run to the end of the stream, unless it is made
-    --- with `lengthless = "empty"`: give `""` for an empty one.
+    --- As [`Message.RequestParts.body`]. A status below 200, or 204 or 304, allows no body other than `""`, which is
+    --- treated as no body. No `Content-Length` is added for these statuses, and any `Content-Length` in `headers` or
+    --- `fields` is written as given. For any other HTTP status, a reader reads a response with neither a body nor a
+    --- length to the end of the stream unless made with `lengthless = "empty"`. Pass `""` for an empty body.
     body?: string
   end
 end
@@ -363,17 +323,15 @@ end
 
 local MORE <const>: Outcome = { status = "more", consumed = 0, next = 1, reason = "", body = "" }
 
---- The integer `value` of the option `name`, or `default`; raises where
---- it is below 1.
+--- Returns `value` for option `name`, or `default` when nil. Raises if `value` is below 1.
 local function bound(name: string, value: integer?, default: integer): integer
   if value == nil then return default end
   if value < 1 then error("http: " .. name .. " must be positive", 4) end
   return value
 end
 
---- `opts` as a [`wire.Grammar`] of a reader of `kind`; raises on a protocol
---- that is no name and version, on `protocol` and `protocols` both or
---- an empty list, and on a limit below 1.
+--- Converts `opts` into a [`wire.Grammar`] for a reader of `kind`. Raises if a protocol lacks a name and version, if
+--- both `protocol` and `protocols` are set, if `protocols` is empty, or if any limit is below 1.
 local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Grammar
   local o: Message.Options = opts or {}
   local protocols = o.protocols or { o.protocol or "HTTP/1.1" }
@@ -407,7 +365,7 @@ local record Machine<T>
   finish: function(): T
 end
 
---- Each header's values in `head`, each line's apart.
+--- Returns each header's values from `head`, keeping each line separate.
 local function values_of(head: wire.Parsed): {string:{string}}
   local values: mut {string:{string}} = {}
   for name, value in pairs(head.headers) do
@@ -416,14 +374,14 @@ local function values_of(head: wire.Parsed): {string:{string}}
   return values
 end
 
---- A reader held to `g`: [`wire.parser`]'s steps, the body gathered, and
---- each outcome as `view` has it. A final one is kept, and given again.
+--- Returns a reader governed by `g`. Runs [`wire.parser`], collects the body, and converts each outcome with `view`.
+--- A final outcome is cached and returned on further calls.
 local function machine<T>(g: wire.Grammar, view: function(Outcome): T): Machine<T>
   local parser = wire.parser(g)
   local body: mut {string} = {}
   local last: mut {T} = {}
 
-  --- `event`, a final step, as an outcome.
+  --- Converts final step `event` into an outcome.
   local function outcome(event: wire.Event): T
     local kept = last[1]
     if kept ~= nil then return kept end
@@ -474,7 +432,7 @@ local function response_of(head: wire.Parsed, body: string): Message.Response
     values = values_of(head), body = body }
 end
 
---- `read` as [`Message.reader`] answers it, its message under its kind.
+--- Converts `read` into the result that [`Message.reader`] returns, with the message under its kind.
 local function either_read(read: Outcome): Message.Read
   local head = read.head
   local kind = head and head.kind
@@ -485,10 +443,9 @@ local function either_read(read: Outcome): Message.Read
   }
 end
 
---- A reader of one request, for the side of a connection that is asked:
---- a request with neither a `Content-Length` nor chunks has no body.
---- `opts` are the defaults when nil; an option that is not what
---- [`Message.Options`] says raises.
+--- Returns a reader for one request, for the server side of a connection. A request with neither `Content-Length` nor
+--- chunked encoding has no body. Uses default options when `opts` is nil. Raises if any option breaks
+--- [`Message.Options`].
 function Message.request_reader(opts?: Message.Options): Message.RequestReader
   local reader = machine(settings(opts, "request"), function(read: Outcome): Message.RequestRead
     local head = read.head
@@ -503,11 +460,9 @@ function Message.request_reader(opts?: Message.Options): Message.RequestReader
   }
 end
 
---- A reader of one response, for the side that asked. Its `opts` are
---- [`Message.request_reader`]'s, with `head_only` for the response to a
---- HEAD and `lengthless` for a peer that names no length where it sends
---- no body; the caller says when the stream ends, with `finish`, which
---- is where a response read to the end of the stream ends.
+--- Returns a reader for one response, for the client side. Takes the same `opts` as [`Message.request_reader`], plus
+--- `head_only` for a HEAD response and `lengthless` for a peer that omits the length when sending no body. Call
+--- `finish` when the stream ends to complete a response read to the end of the stream.
 function Message.response_reader(opts?: Message.Options): Message.ResponseReader
   local reader = machine(settings(opts, "response"), function(read: Outcome): Message.ResponseRead
     local head = read.head
@@ -522,15 +477,11 @@ function Message.response_reader(opts?: Message.Options): Message.ResponseReader
   }
 end
 
---- A reader of one message of either kind, for a connection whose
---- requests and responses share a stream (each side asks the other),
---- or a side that passes over what it is asked while it waits for a
---- response. Its first line says which kind it is: a status line starts
---- with a protocol, and a method is never one. A first line whose first
---- word is neither a protocol nor a method (`HTTP/2 200 OK`) is refused
---- as neither kind. Its `opts` are
---- [`Message.response_reader`]'s, `head_only` holding of a response
---- alone, and a message is framed as the reader of its own kind would.
+--- Returns a reader for one message of either kind, for a bidirectional stream or a peer that skips incoming requests
+--- while waiting for a response. The first line identifies the kind: a status line starts with a protocol, and a
+--- method never does. A first line whose first word is neither a protocol nor a method (`HTTP/2 200 OK`) is refused.
+--- Takes the same `opts` as [`Message.response_reader`], with `head_only` applying only to responses. Each message is
+--- framed like a reader of its own kind.
 function Message.reader(opts?: Message.Options): Message.Reader
   local reader = machine(settings(opts, nil), either_read)
   return {
@@ -541,13 +492,10 @@ function Message.reader(opts?: Message.Options): Message.Reader
   }
 end
 
---- A reader of one response a step at a time, for the side that asked
---- and reads the body as it comes: [`Message.response_reader`]'s, but
---- the head is given as soon as it is read and the body in the pieces
---- the bytes bring, never held. Its `opts` are
---- [`Message.response_reader`]'s, but `body_bytes` bounds the body
---- read in all, and is no bound when nil: a stream of events may run
---- for as long as its connection does.
+--- Returns a streaming reader for one response. Like [`Message.response_reader`], but delivers the head as soon as it
+--- is read and yields body pieces as bytes arrive without buffering them. Takes the same `opts` as
+--- [`Message.response_reader`], except `body_bytes` limits the total body read and is unbounded when nil, so an event
+--- stream can run for the life of the connection.
 ---
 ---     local reader = Message.response_steps()
 ---     local step = reader:feed(bytes)
@@ -591,10 +539,8 @@ function Message.response_steps(opts?: Message.Options): Message.StepReader
   }
 end
 
---- The message of `first` line, `fields` then `headers`, and `body` as
---- bytes, or nil and a [`Failure`] that says why it cannot be written.
---- `bodiless` is a response whose status takes no body, `chunkable` a
---- message of HTTP/1.1.
+--- Formats a message from `first` line, `fields`, `headers` and `body`, or returns nil and a [`Failure`]. `bodiless`
+--- is true for a response status that allows no body, and `chunkable` is true for HTTP/1.1.
 local function written(first: string, fields: {Message.Field}, headers: {string: string | {string}},
                        body: string?, bodiless: boolean, chunkable: boolean): (string) | (nil, Failure)
   local header_lines = wire.lines(headers)
@@ -611,7 +557,7 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   local coded = false
   for _, header in ipairs(header_lines) do
     local value = header.value
-    -- Most names are told from the two looked for by their length alone.
+    -- Most header names can be distinguished from the two checked names by length alone.
     local size = #header.name
     local lower = if size == #"content-length" or size == #"transfer-encoding" then header.name:lower() else "" end
     if lower == "content-length" then
@@ -653,13 +599,10 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   return table.concat(lines, "\r\n") .. "\r\n\r\n" .. (body or "")
 end
 
---- `parts` as the bytes of a request, or nil and a [`Failure`] that
---- says why it cannot be written: a method, target, protocol or header
---- line that a reader refuses, a `Content-Length` that is not the body's
---- size or is past 18 digits, or a `Transfer-Encoding` that is not
---- `chunked` alone, is given a message that is not HTTP/1.1, or comes
---- with a body or a `Content-Length`. A reader's limits are its own: it may still refuse
---- what is written here as too long.
+--- Formats `parts` as request bytes, or returns nil and a [`Failure`]. Fails if a method, target, protocol or header
+--- line would be refused by a reader, if `Content-Length` does not match the body size or exceeds 18 digits, or if
+--- `Transfer-Encoding` is not `chunked` alone, is used outside HTTP/1.1, or is combined with a body or
+--- `Content-Length`. A reader still enforces its own length limits and may refuse the output as too long.
 function Message.format_request(parts: Message.RequestParts): (string) | (nil, Failure)
   local protocol = parts.protocol or "HTTP/1.1"
   if not wire.protocol(protocol) then
@@ -675,11 +618,9 @@ function Message.format_request(parts: Message.RequestParts): (string) | (nil, F
     parts.body, false, protocol == "HTTP/1.1")
 end
 
---- `parts` as the bytes of a response, or nil and a [`Failure`] that
---- says why it cannot be written: a status or reason that a reader
---- refuses, a body with a status that takes none, and what
---- [`Message.format_request`] refuses of a protocol, a header, a
---- `Content-Length` and a `Transfer-Encoding`.
+--- Formats `parts` as response bytes, or returns nil and a [`Failure`]. Fails if the status or reason would be
+--- refused by a reader, if a body is given for a status that allows none, or for any protocol, header,
+--- `Content-Length` or `Transfer-Encoding` error refused by [`Message.format_request`].
 function Message.format_response(parts: Message.ResponseParts): (string) | (nil, Failure)
   local protocol = parts.protocol or "HTTP/1.1"
   if not wire.protocol(protocol) then

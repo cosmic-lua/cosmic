@@ -1,8 +1,6 @@
---- HPACK, the header compression of HTTP/2 (RFC 7541): an [`Encoder`]
---- turns a list of header fields into a header block and a [`Decoder`]
---- reads one back. Each keeps the dynamic table of its direction of a
---- connection, so the blocks of one connection go through one encoder
---- (or decoder) in the order they are sent (or received).
+--- HPACK header compression for HTTP/2 (RFC 7541). An [`Encoder`] encodes a list of header fields into a header
+--- block, and a [`Decoder`] decodes one back. Each keeps the dynamic table for its direction of a connection. Pass
+--- all blocks of one connection through the same encoder or decoder in send or receive order.
 ---
 ---     local encoder = Hpack.encoder()
 ---     local decoder = Hpack.decoder()
@@ -31,14 +29,13 @@ local record Hpack
     name: string
     --- The field's value.
     value: string
-    --- That the field must never enter a dynamic table, at this hop or
-    --- the next (a never-indexed literal): for a secret a peer could
-    --- otherwise probe for through the table's compression.
+    --- When true, the field never enters a dynamic table at this hop or the next (a never-indexed literal). Use this
+    --- for secrets that a peer could otherwise probe through compression.
     sensitive?: boolean
   end
 
-  --- When an encoder writes a string with the Huffman code: "shorter",
-  --- where that is shorter than the plain bytes; "always"; or "never".
+  --- When an encoder writes a string with the Huffman code: "shorter" (when shorter than the plain bytes), "always",
+  --- or "never".
   enum Huffman
     "shorter"
     "always"
@@ -46,10 +43,8 @@ local record Hpack
   end
 
   record EncoderOptions
-    --- The largest dynamic table the encoder uses, in the RFC's measure
-    --- (each entry's name and value lengths plus 32): 4096 when nil, the
-    --- size every peer starts with. [`Encoder.limit`] lowers it to what
-    --- the peer allows.
+    --- The largest dynamic table the encoder uses, measured as each entry's name and value lengths plus 32. Defaults
+    --- to 4096, the size every peer starts with. [`Encoder.limit`] lowers it to what the peer allows.
     max_size?: integer
     --- "shorter" when nil.
     huffman?: Hpack.Huffman
@@ -67,29 +62,27 @@ local record Hpack
 
   --- What [`Hpack.encoder`] returns.
   interface Encoder
-    --- The header block for `fields`, in order. It enters a field in the
-    --- dynamic table unless it is `sensitive`, and refers to an entry
-    --- where one matches.
+    --- Encodes `fields` in order into a header block. Enters each field in the dynamic table unless it is
+    --- `sensitive`, and refers to a matching entry when one exists.
     encode: function(self: Encoder, fields: {Hpack.Field}): string
     --- Sets the largest dynamic table the peer allows (its
     --- SETTINGS_HEADER_TABLE_SIZE). The encoder uses the smaller of
     --- that and its own `max_size`, and the next block tells the peer.
     limit: function(self: Encoder, peer_max: integer)
-    --- The dynamic table's entries, newest first.
+    --- Returns the dynamic table's entries, newest first.
     entries: function(self: Encoder): {Hpack.Field}
-    --- The dynamic table's size, in the RFC's measure.
+    --- Returns the dynamic table's size, in the RFC's measure.
     size: function(self: Encoder): integer
   end
 
   --- What [`Hpack.decoder`] returns.
   interface Decoder
-    --- The fields of one whole header block, in order; nil and a
-    --- [`Failure`] whose `code` is [`Hpack.MALFORMED`] or
-    --- [`Hpack.TOO_LARGE`] (see the module's description).
+    --- Decodes one whole header block into its fields, in order. Returns nil and a [`Failure`] with `code`
+    --- [`Hpack.MALFORMED`] or [`Hpack.TOO_LARGE`] on error (see the module's description).
     decode: function(self: Decoder, block: string): ({Hpack.Field}) | (nil, Failure)
-    --- The dynamic table's entries, newest first.
+    --- Returns the dynamic table's entries, newest first.
     entries: function(self: Decoder): {Hpack.Field}
-    --- The dynamic table's size, in the RFC's measure.
+    --- Returns the dynamic table's size, in the RFC's measure.
     size: function(self: Decoder): integer
   end
 
@@ -143,22 +136,20 @@ do
   static_pair = pairs_
 end
 
---- `text` in the Huffman code, padded to a byte with the start of EOS.
+--- Encodes `text` with the Huffman code, padded to a byte boundary with the start of EOS.
 function Hpack.huffman_encode(text: string): string
   return raw_hpack.encode(text)
 end
 
---- The text whose Huffman code is `data`, or nil and why: a code that is
---- EOS, or padding that is longer than 7 bits or is not the start of EOS
---- (RFC 7541 5.2).
+--- Decodes Huffman-coded `data`. Returns nil and a failure if `data` contains EOS, or if padding is longer than 7
+--- bits or is not the start of EOS (RFC 7541 5.2).
 function Hpack.huffman_decode(data: string): (string) | (nil, Failure)
   local text, why = raw_hpack.decode(data)
   if text == nil then return nil, Failure.coded(why, Hpack.MALFORMED) end
   return text
 end
 
---- `n` with an `prefix`-bit prefix, the first byte's high bits `flags`
---- (RFC 7541 5.1).
+--- Encodes `n` with a `prefix`-bit prefix and `flags` in the first byte's high bits (RFC 7541 5.1).
 local function integer_bytes(n: integer, prefix: integer, flags: integer): string
   local most = (1 << prefix) - 1
   if n < most then return string.char(flags | n) end
@@ -172,10 +163,8 @@ local function integer_bytes(n: integer, prefix: integer, flags: integer): strin
   return table.concat(out)
 end
 
---- A dynamic table: entries from `first` to `last`, newest last, so
---- the newest is index 1. Eviction moves `first` up and copies what is
---- kept down only once as many slots are dropped as kept, so that each
---- entry is copied a bounded number of times, not once per add.
+--- A dynamic table holding entries from `first` to `last`, newest last (index 1). Eviction advances `first` and
+--- compacts the kept entries only when dropped slots match kept slots, bounding how often each entry is copied.
 local record Table
   mut entries: mut {integer: Hpack.Field}
   mut first: integer
@@ -207,8 +196,8 @@ local function evict(t: Table)
   end
 end
 
---- Adds an entry, after evicting what it needs room for; one larger
---- than the whole table empties it and is not added (RFC 7541 4.4).
+--- Evicts older entries to make room and adds an entry. An entry larger than the table empties the table and is not
+--- added (RFC 7541 4.4).
 local function add(t: Table, name: string, value: string)
   local size = entry_size(name, value)
   if size > t.max then
@@ -231,7 +220,7 @@ local function listed(t: Table): {Hpack.Field}
   return out
 end
 
---- A string literal: its length, Huffman flag and bytes.
+--- Encodes a string literal with its length, Huffman flag, and bytes.
 local function string_bytes(mode: Hpack.Huffman, text: string): string
   local coded = mode == "always" or (mode == "shorter" and raw_hpack.encoded_length(text) < #text)
   if coded then
@@ -246,8 +235,8 @@ local class HpackEncoder is Hpack.Encoder
   huffman: Hpack.Huffman
   --- The encoder's own largest table.
   own_max: integer
-  --- The smallest size the table was set to since the last block, and
-  --- the last; nil when the table's size has not changed since then.
+  --- The smallest (`least`) and most recent (`final`) table sizes set since the last block, or nil if the size has
+  --- not changed.
   mut least?: integer
   mut final?: integer
 
@@ -312,7 +301,7 @@ local class HpackEncoder is Hpack.Encoder
   end
 end
 
---- A new encoder, its dynamic table empty.
+--- Returns a new encoder with an empty dynamic table.
 function Hpack.encoder(opts?: Hpack.EncoderOptions): Hpack.Encoder
   local o = opts or {}
   local max = o.max_size or DEFAULT_TABLE_SIZE
@@ -346,7 +335,7 @@ local class HpackDecoder is Hpack.Decoder
       return nil, Failure.coded("hpack: " .. why, Hpack.MALFORMED)
     end
 
-    --- The integer at `at` with a `prefix`-bit prefix, or nil.
+    --- Decodes the integer at `at` with a `prefix`-bit prefix, or returns nil.
     local function integer(prefix: integer): integer?
       local most = (1 << prefix) - 1
       local n = block:byte(at)! & most
@@ -383,7 +372,7 @@ local class HpackDecoder is Hpack.Decoder
       return plain, ""
     end
 
-    --- The entry at `index`, or nil past the tables.
+    --- Returns the entry at `index`, or nil if `index` is past the tables.
     local function at_index(index: integer): Hpack.Field?
       if index >= 1 and index <= STATIC_COUNT then
         return { name = STATIC_NAMES[index]!, value = STATIC_VALUES[index] or "" }
@@ -464,7 +453,7 @@ local class HpackDecoder is Hpack.Decoder
   end
 end
 
---- A new decoder, its dynamic table empty.
+--- Returns a new decoder with an empty dynamic table.
 function Hpack.decoder(opts?: Hpack.DecoderOptions): Hpack.Decoder
   local o = opts or {}
   local max = o.max_size or DEFAULT_TABLE_SIZE

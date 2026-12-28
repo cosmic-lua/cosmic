@@ -1,13 +1,13 @@
 --- @public
---- Checks that a text is the text a test expects, and when it is not fails the test with the change as a unified
---- diff. It is its own module, so only a test that compares texts loads [`cosmic.diff`]: [`cosmic.test`], which
---- every test loads, does not.
+--- Checks that a text matches what a test expects. When they differ, it fails the test with a unified diff. It is its
+--- own module so only tests that compare texts load [`cosmic.diff`]. [`cosmic.test`], which every test loads, does
+--- not.
 ---
 ---     local Equal = require("cosmic.test.equal")
 ---     Equal.equal("a\nb\n", rendered, "the rendered table")
 ---
---- The diff is `--- want`, `+++ got`. It is cut after 60 lines with a count of the rest, each line is cut after 200
---- bytes, and a control character is spelt out (`\r`, `\t`, `\x1b`), so a difference the eye cannot see shows.
+--- The diff is `--- want`, `+++ got`. It is cut after 60 lines with a count of the rest, and each line is cut after
+--- 200 bytes. Control characters are spelled out (`\r`, `\t`, `\x1b`), so invisible differences show.
 
 local Diff = require("cosmic.diff")
 
@@ -18,8 +18,8 @@ end
 local DIFF_LINES <const> = 60
 local LINE_BYTES <const> = 200
 
---- `line` for a person to read: a control character (a `\r` that makes two lines look alike) is spelt out, and a
---- line over [`LINE_BYTES`] is cut with a note of how much it lost.
+--- Formats `line` for a person to read. Escapes control characters (such as `\r`, which makes two lines look alike)
+--- and cuts a line over [`LINE_BYTES`] with the count of bytes lost.
 local function shown_line(line: string): string
   local plain = line:gsub("%c", function(c: string): string
     if c == "\r" then return "\\r" end
@@ -30,9 +30,9 @@ local function shown_line(line: string): string
   return plain:sub(1, LINE_BYTES) .. " ... [line cut here, bytes lost: " .. tostring(#plain - LINE_BYTES) .. "]"
 end
 
---- Checks that the text `got` is the text `want`, and when it is not fails the test with the change as a unified diff
---- (`--- want`, `+++ got`) of the lines instead of only saying that the texts differ. `what` names the thing compared
---- and heads the message, `text` if none or empty. The call counts as a call to `assert`.
+--- Checks that `got` equals `want`. When they differ, fails the test with a unified diff (`--- want`, `+++ got`) of
+--- the lines instead of only saying that the texts differ. `what` names the thing compared and heads the message, or
+--- `text` if nil or empty. The call counts as a call to `assert`.
 ---
 ---     Equal.equal("a\nb\n", rendered, "the rendered table")
 function Equal.equal(want: string, got: string, what?: string)

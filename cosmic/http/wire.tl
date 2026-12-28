@@ -1,16 +1,12 @@
---- HTTP/1.1 on the wire: [`wire.parser`], the one HTTP/1 message
---- grammar, which reads a message a step at a time from bytes given
---- to it; and for [`Server.serve`], a request's head read from a
---- connection's bytes, its body decoded as the handler reads it, and a
---- reply's head and body written. What reads untrusted bytes is fuzzed
---- on its own (cosmic/http/wire_fuzz_test.tl and, through its readers,
---- cosmic/http/message_fuzz_test.tl), over any chunking of its bytes.
---- [`cosmic.http.message`]'s readers are the parser, the body gathered.
+--- HTTP/1.1 wire framing. [`wire.parser`] implements the HTTP/1 message grammar, reading a message one step at a time
+--- from supplied bytes. [`cosmic.http.message`]'s readers wrap the parser and gather the body. For [`Server.serve`],
+--- this module reads a request head from a connection, decodes the request body as the handler reads it, and writes a
+--- reply head and body. The code that reads untrusted bytes is fuzzed over arbitrary byte chunking in
+--- cosmic/http/wire_fuzz_test.tl and, through its readers, in cosmic/http/message_fuzz_test.tl.
 ---
---- A head is read a line at a time, each line found in the chunk that
---- ends it, so a head sent a byte at a time costs what one sent whole
---- does; the bytes read past one request stay in the [`Input`] for the
---- next, which is how a pipelined request is kept.
+--- Heads are read one line at a time, with each line found in the chunk that ends it. A head sent one byte at a time
+--- therefore costs the same as one sent whole. Bytes read past one request stay in [`Input`] for the next, preserving
+--- pipelined requests.
 --- @tree
 
 local Failure = require("cosmic.failure")
@@ -31,9 +27,8 @@ local record wire
   FRESH_NS: integer
   --- The bounds one request is read under.
   record Limits
-    --- The most bytes of a head, its request line and blank lines before
-    --- it included, and of the head with a chunked body's chunk
-    --- extensions and trailers.
+    --- Maximum bytes for a head, including its request line and leading blank lines. Also bounds the head plus a
+    --- chunked body's chunk extensions and trailers.
     head_bytes: integer
     --- The most bytes of a body, once decoded.
     body_bytes: integer
@@ -56,7 +51,7 @@ local record wire
     --- The parser of the last head read, where that request had no body:
     --- nothing feeds it again, so the next head takes it.
     mut spare?: Parser
-    --- The last Host found to be one: a connection's requests mostly name the same.
+    --- The last valid Host: requests on a connection usually share the same one.
     mut host?: string
   end
 
@@ -73,8 +68,8 @@ local record wire
     query: string
     --- "HTTP/1.1" or "HTTP/1.0".
     version: string
-    --- By lowercased name, a repeated name's values joined with ", ",
-    --- but a repeated `cookie`'s with "; " (RFC 6265 5.4).
+    --- Headers keyed by lowercased name. Repeated values are joined with ", ", except repeated `cookie` values, which
+    --- are joined with "; " (RFC 6265 5.4).
     headers: {string:string}
     --- The Content-Length, 0 for a request with neither it nor a
     --- chunked body, nil for a chunked one.
@@ -110,10 +105,12 @@ local record wire
     body_failure: string
   end
 
-  --- How a body stands: "open" while there may be more; "done" once
-  --- read to its end; "over" where it passed `body_bytes` (413); "bad"
-  --- where its chunked framing is malformed (400); "failed" where the
-  --- connection failed or ended before the body did.
+  --- State of a request body:
+  --- - "open": more bytes may arrive.
+  --- - "done": read to the end.
+  --- - "over": passed `body_bytes` (413).
+  --- - "bad": malformed chunked framing (400).
+  --- - "failed": the connection failed or ended before the body did.
   enum BodyState
     "open"
     "done"
@@ -122,23 +119,21 @@ local record wire
     "failed"
   end
 
-  --- A request's body, decoded as it is read: a [`Stream.Reader`] that
-  --- fails, and says how in `state`, past `body_bytes` or on framing it
-  --- cannot read. Its failure then is [`Failure.coded`] with the status
-  --- the server sends: 413 past `body_bytes`, 400 for framing.
+  --- A request body decoded as it is read. This [`Stream.Reader`] fails and records the reason in `state` if the body
+  --- passes `body_bytes` or has invalid framing. In both cases the failure is [`Failure.coded`] with the status the
+  --- server sends: 413 past `body_bytes`, 400 for framing.
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: BodyState
-    --- Nil until it fails; then why, which each read returns until the
-    --- body is closed.
+    --- Nil until the body fails; then the failure, which every subsequent read returns until the body is closed.
     mut failure?: Failure
     --- Called once, before the first byte is read from the connection:
     --- where the server sends `100 Continue`.
     on_first_read?: function()
     --- Whether anything was asked of it yet.
     mut touched: boolean
-    --- Reads to the end, discarding: true once the body is done, false
-    --- where it is over, bad or failed.
+    --- Reads and discards the remaining body. Returns true when the body is done, or false if it is over, bad or
+    --- failed.
     drain: function(Body): boolean
   end
 
@@ -162,10 +157,10 @@ local record wire
   record ChunkSize
     --- The chunk's size, 0 for the last chunk's.
     size: integer
-    --- Whether the size is past what 15 hex digits name, `size` then 0.
+    --- Whether the size exceeds 15 hex digits. When true, `size` is 0.
     huge: boolean
-    --- The line's bytes that count against a head's limit: its
-    --- extension, and the zeros before its size but one.
+    --- Bytes of the line that count against the head limit: its extension and all leading zeros before the size
+    --- except one.
     extra: integer
   end
 
@@ -187,8 +182,8 @@ local record wire
   record Grammar
     --- The protocols a first line may name: a name and version each.
     accepted: {string:boolean}
-    --- Most bytes of a head, with the blank lines before it, and of the
-    --- head with a chunked body's extensions and trailers.
+    --- Maximum bytes for a head, including leading blank lines. Also bounds the head plus a chunked body's extensions
+    --- and trailers.
     head_bytes: integer
     --- Most bytes of one line, its CRLF included.
     line_bytes: integer
@@ -196,10 +191,10 @@ local record wire
     max_headers: integer
     --- Most bytes of a body, once decoded.
     body_bytes: integer
-    --- Of a response alone: its head is all of it.
+    --- For responses only: its head is all of it.
     head_only: boolean
-    --- Of a response alone: how one that names neither a length nor
-    --- chunks is framed, in place of what its protocol says.
+    --- For responses only: how a response with neither a length nor chunks is framed, overriding what its protocol
+    --- says.
     lengthless?: Lengthless
     --- The kind of message read; nil reads either, as its first line
     --- says.
@@ -229,12 +224,13 @@ local record wire
     next: integer
     --- When `data`, the piece.
     piece?: string
-    --- When `refused`, the status a server answers with: 413 for a body
-    --- past `body_bytes`, or a chunked body's framing past `head_bytes`
-    --- or a size line or trailer past `line_bytes`; 431 for a head or one
-    --- of its lines past its limit, or too many headers; 501 for a
-    --- transfer coding before chunked; 505 for an HTTP version not
-    --- accepted; 400 for anything else.
+    --- When `refused`, the status a server sends:
+    --- - 413: a body past `body_bytes`, chunked framing past `head_bytes`, or a size line or trailer past
+    ---   `line_bytes`.
+    --- - 431: a head or one of its lines past its limit, or too many headers.
+    --- - 501: a transfer coding before chunked.
+    --- - 505: an HTTP version not accepted.
+    --- - 400: anything else.
     code: integer
     --- When `refused`, why; "" otherwise.
     reason: string
@@ -250,13 +246,11 @@ local record wire
     third: string
     --- The protocol the first line names.
     protocol: string
-    --- By lowercased name, a repeated name's values joined with ", ",
-    --- but a repeated `cookie`'s with "; " (RFC 6265 5.4). The server
-    --- replaces `host` with an absolute-form target's authority.
+    --- Headers keyed by lowercased name. Repeated values are joined with ", ", except repeated `cookie` values, which
+    --- are joined with "; " (RFC 6265 5.4). The server replaces `host` with an absolute-form target's authority.
     headers: mut {string:string}
-    --- By lowercased name, for a name sent on more than one line, each
-    --- line's value apart, in the order sent; a name sent once is in
-    --- `headers` alone.
+    --- Headers sent on more than one line, keyed by lowercased name, with each line's value in the order sent. A
+    --- header sent once appears in `headers` alone.
     repeated: {string:{string}}
     --- The Content-Length; nil for a chunked body or none.
     length?: integer
@@ -270,33 +264,28 @@ local record wire
   --- time, holding no more than its [`wire.Grammar`] allows: the one
   --- grammar under [`cosmic.http.message`]'s readers and the server's.
   interface Parser
-    --- Takes bytes of `chunk` from `from` up to the next step: the
-    --- head read whole, a piece of the body (of at most `most` bytes,
-    --- when given), the message's end, or a refusal. A step but `more`
-    --- leaves the bytes after it in the chunk, at `next`. Once `done`,
-    --- `refused` or `empty`, every later call returns it again. A `head`
-    --- or `data` step that ends the message is followed by `done` at the
-    --- next call, whatever bytes it is given: `from` may be past the
-    --- chunk's end, so a caller need not wait for more bytes to learn it.
+    --- Reads bytes of `chunk` starting at `from` up to the next step: a complete head, a body piece (of at most
+    --- `most` bytes, when given), the message's end, or a refusal. Any step other than `more` leaves the remaining
+    --- bytes in `chunk` starting at `next`. Once the parser reaches `done`, `refused`, or `empty`, every later call
+    --- returns that same step. If a `head` or `data` step ends the message, the next call returns `done` regardless
+    --- of the bytes given. `from` may be past the end of `chunk`, so a caller does not need to wait for more bytes to
+    --- get `done`.
     feed: function(Parser, chunk: string, from: integer, most?: integer): Event
-    --- Says the stream ended: `done` for a response whose body is every
-    --- byte up to there, `empty` where no message began, a refusal
-    --- where one was cut short. Its `next` is 1: no chunk is given.
+    --- Signals that the stream ended. Returns `done` for a response whose body ends with the stream, `empty` when no
+    --- message began, or a refusal when a message was cut short. Its `next` is 1 because no chunk is given.
     finish: function(Parser): Event
-    --- The head, once the `head` step.
+    --- Returns the head after the `head` step.
     message: function(Parser): Parsed?
-    --- Bytes of the message taken so far.
+    --- Returns the number of message bytes taken so far.
     taken: function(Parser): integer
-    --- Whether the message is read whole: the next step is `done`.
+    --- Returns whether the whole message is read and the next step is `done`.
     ended: function(Parser): boolean
-    --- Holds the body to `bytes` in place of the grammar's `body_bytes`:
-    --- once the `head` step, before the body's first byte (it raises
-    --- otherwise). Returns the refusal, 413, where the head's
-    --- Content-Length already passes it, and every later step returns
-    --- it too; nil where the body may be read.
+    --- Limits the body to `bytes` in place of the grammar's `body_bytes`. Call it after the `head` step and before
+    --- the body's first byte; it raises otherwise. Returns a 413 refusal if the head's Content-Length already exceeds
+    --- `bytes`, and every later step returns that refusal too. Returns nil if the body may be read.
     limit_body: function(Parser, bytes: integer): Event?
-    --- Makes it a parser of another message, held to `g`, as one
-    --- [`wire.parser`] returns: what it gave of the last stays as it was.
+    --- Resets the parser to read another message under `g`, like a new parser from [`wire.parser`]. Values returned
+    --- from the last message stay unchanged.
     again: function(Parser, g: Grammar)
   end
 
@@ -304,23 +293,20 @@ local record wire
   record Reply
     --- The status, from 100 to 999.
     status: integer
-    --- Name to value, written as given, in name order, but for a
-    --- Content-Length (any case of the name), which is the body's size
-    --- as `length` is, and is written as the server frames the body.
-    --- A list value writes one line per element, in order, for a
-    --- header that cannot be joined with ", " (Set-Cookie); an empty
-    --- list writes nothing, and a list of Content-Length is refused.
+    --- Header names to values, written as given in name order. Content-Length (in any case) sets the body's size like
+    --- `length` does, and the server writes it when framing the body. A list value writes one line per element in
+    --- order, for headers that cannot be joined with ", " (such as Set-Cookie). An empty list writes nothing, and a
+    --- list for Content-Length is refused.
     headers?: {string: string | {string}}
     --- nil for none, a string, or a Reader, which [`wire.send`] closes.
     mut body?: string | Stream.Reader
-    --- The body's size: a string's own, a Reader's, or, with no body,
-    --- 0, but for a HEAD the size of a GET's body, and for a 304 a
-    --- 200's. A Reader without it goes chunked to an HTTP/1.1 client,
-    --- and to an HTTP/1.0 one until the connection closes.
+    --- The body's size: a string's length, a Reader's length, or 0 when there is no body. For HEAD it is the GET
+    --- body's size, and for 304 it is the 200 body's size. Without `length`, a Reader is sent chunked to an HTTP/1.1
+    --- client, or until the connection closes to an HTTP/1.0 client.
     mut length?: integer
     --- Whether the connection closes after the reply.
     mut close?: boolean
-    --- The request's method; nil is taken for one that is not HEAD.
+    --- The request's method. A nil value is treated as a method other than HEAD.
     method?: string
     --- The request's version.
     mut version?: string
@@ -329,8 +315,8 @@ local record wire
     --- A 101 that switches the connection to another protocol: the
     --- head says `Connection: Upgrade`.
     upgrade?: boolean
-    --- What [`wire.check`] read of `headers`, so that [`wire.send`] does not read them again: the lines it writes, and
-    --- the size their Content-Length gives, false for none.
+    --- Cached by [`wire.check`] so [`wire.send`] does not read `headers` again. Holds the header lines to write and
+    --- the Content-Length size (or false for none).
     mut fields?: string
     mut given?: integer | false
   end
@@ -357,24 +343,23 @@ local REASONS <const>: {integer:string} = {
   [503] = "Service Unavailable", [504] = "Gateway Timeout", [505] = "HTTP Version Not Supported",
 }
 
---- The reason phrase a status line gives after `status`, "" for one it
---- leaves bare.
+--- Returns the reason phrase for `status`, or "" if the status line leaves it bare.
 function wire.reason(status: integer): string
   return REASONS[status] or ""
 end
 
---- An Input over `source`, holding nothing read yet.
+--- Returns a new Input over `source` with nothing read yet.
 function wire.input(source: Stream.Reader): wire.Input
   return { source = source, buf = "", at = 1, spare = nil, host = nil }
 end
 
---- Whether `input` holds bytes read and not taken.
+--- Returns whether `input` holds bytes read and not yet taken.
 function wire.buffered(input: wire.Input): boolean
   return input.at <= #input.buf
 end
 
---- Reads one chunk into `input` when it holds none: true once it holds
---- bytes, false at the source's end, or nil and the source's [`Failure`].
+--- Reads one chunk into `input` when its buffer is empty. Returns true once `input` holds bytes, false at the
+--- source's end, or nil and the source's [`Failure`].
 function wire.fill(input: wire.Input): (boolean) | (nil, Failure)
   if wire.buffered(input) then return true end
   local chunk, why = input.source:read(CHUNK)
@@ -384,8 +369,8 @@ function wire.fill(input: wire.Input): (boolean) | (nil, Failure)
   return true
 end
 
---- One header line, without its line end, as a [`wire.Field`]; nil and
---- a Failure where it is no header line.
+--- Parses one header line (without its line ending) into a [`wire.Field`]. Returns nil and a Failure if the line is
+--- not a valid header line.
 local function field(text: string): (wire.Field) | (nil, Failure)
   local first = text:byte(1)
   if first == 32 or first == 9 then
@@ -408,8 +393,7 @@ local function field(text: string): (wire.Field) | (nil, Failure)
     end
     value = text:sub(start, last)
   end
-  -- %c, a test in C, finds a tab and every control byte: the class is
-  -- tried only where it finds one.
+  -- %c runs in C and finds tabs and every control byte. The character class check runs only when %c finds one.
   if value:find("%c") and Fields.controls(value) then
     return nil, Failure.new("header " .. name .. " holds a control byte")
   end
@@ -421,9 +405,8 @@ local function refused(status: integer, why: string): (nil, wire.Refusal)
   return nil, { status = status, why = why }
 end
 
---- The size a Content-Length's value names; nil and a Failure where it is
---- empty or no digits, or is a list, or the joined values of a repeated
---- header, whose sizes differ (RFC 9112 6.3).
+--- Returns the size named by a Content-Length value (RFC 9112 6.3). Returns nil and a Failure if the value is empty,
+--- is not digits, or is a list or repeated header whose sizes differ.
 local function content_length(value: string): (integer) | (nil, Failure)
   -- One size, as nearly every message gives.
   if #value <= 18 and value:find("^%d+$") ~= nil then
@@ -445,27 +428,21 @@ end
 local record Target
   path: string
   query: string
-  --- An absolute-form target's host, and port when it names one; nil
-  --- for another form.
+  --- The host (and port, if given) of an absolute-form target, or nil for other forms.
   authority?: string
 end
 
---- Whether `value` is a Host value (RFC 9110 7.2), as a request's Host
---- header and an HTTP/2 request's `:authority` are held to: empty, or a name or
---- an IPv4 address, or an IPv6 address in brackets, then a port from 0
---- to 65535 or not, as [`Url.parse`] reads an authority. A name holds
---- letters, digits and `-._~!$&'()*+;=`: the reg-name of RFC 3986 less
---- its comma, which is how two values join into one, and its percent
---- escapes, which no name a server goes by needs, so that a proxy in
---- front and the app cannot read one Host two ways.
+--- Returns whether `value` is a valid Host value (RFC 9110 7.2), as required for a request's Host header and an
+--- HTTP/2 `:authority`. Valid values are empty, a name, an IPv4 address, or a bracketed IPv6 address, followed by an
+--- optional port (0 to 65535) as [`Url.parse`] reads an authority. A name holds letters, digits and `-._~!$&'()*+;=`:
+--- the RFC 3986 reg-name without commas or percent escapes. Commas join two values into one, and server names need no
+--- percent escapes. Excluding both prevents a proxy and the app from reading one Host two ways.
 function wire.host(value: string): boolean
   if value == "" then return true end
   if value:find("[^%w%-._~!$&'()*+;=:%[%]]") then return false end
-  -- A name or IPv4 address, and a port or not, is read here as Url.parse
-  -- reads it. Any other value goes to Url.parse, which takes only an
-  -- IPv6 address in brackets: a value with no bracket first that fails
-  -- the match above has no name before its ':', or holds a bracket, a
-  -- second ':' or a port that is no number, each of which it refuses.
+  -- A name or IPv4 address with an optional port is checked here, matching Url.parse. Any other value goes to
+  -- Url.parse, which accepts only a bracketed IPv6 address. If a non-bracketed value fails the match above, it lacks
+  -- a name before ':', or holds a bracket, a second ':', or a non-numeric port. Url.parse refuses all of these.
   local name, digits = value:match("^([^:%[%]]+):?(%d*)$")
   if name ~= nil and digits ~= nil then
     local bare = (digits:gsub("^0+", ""))
@@ -475,7 +452,7 @@ function wire.host(value: string): boolean
   return parts ~= nil
 end
 
---- The request line's target as a [`Target`], or nil and a Failure.
+--- Returns the request line's target as a [`Target`], or nil and a Failure.
 local function target_parts(method: string, target: string): (Target) | (nil, Failure)
   if target == "*" then
     if method ~= "OPTIONS" then return nil, Failure.new("the target * is for OPTIONS alone") end
@@ -501,11 +478,9 @@ local function target_parts(method: string, target: string): (Target) | (nil, Fa
   return { path = target:sub(1, mark - 1), query = target:sub(mark + 1) }
 end
 
---- The path and query of an HTTP/2 request's `:path` for `method`: a
---- path from `/` with the query after its first `?`, or `*` for
---- OPTIONS, as a request line's target is read; nil and a Failure for
---- any other, an absolute URL among them, which `:path` never is (RFC
---- 9113 8.3.1).
+--- Returns the path and query of an HTTP/2 `:path` for `method`. Accepts a path starting with `/` (with the query
+--- after the first `?`), or `*` for OPTIONS, parsed like a request line's target. Returns nil and a Failure for
+--- anything else, including an absolute URL, which `:path` never is (RFC 9113 8.3.1).
 function wire.origin_target(method: string, target: string): (string, string) | (nil, Failure)
   if target ~= "*" and target:sub(1, 1) ~= "/" then
     return nil, Failure.new("the path must start with / or be * for OPTIONS")
@@ -518,12 +493,11 @@ end
 --- The versions a server reads.
 local SERVED <const>: {string:boolean} = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }
 
---- The last grammar [`grammar_of`] made: a server reads every request
---- under the same limits, so one is made for them once, not for each
---- request. Kept by the limits' values, not the table's identity.
+--- The last grammar [`grammar_of`] built, matched by limit values rather than table identity. A server reads every
+--- request under the same limits, so this avoids building a grammar per request.
 local last_grammar: wire.Grammar? = nil
 
---- The [`wire.Grammar`] a server reads requests under.
+--- Returns the [`wire.Grammar`] a server reads requests under.
 local function grammar_of(limits: wire.Limits): wire.Grammar
   local kept = last_grammar
   if kept ~= nil and kept.head_bytes == limits.head_bytes and kept.line_bytes == limits.line_bytes and
@@ -539,17 +513,16 @@ local function grammar_of(limits: wire.Limits): wire.Grammar
   return g
 end
 
---- Reads one request's head from `input` with a [`wire.parser`],
---- leaving its body and anything after where they are. Returns the
---- head; or a status and why for one refused -- what the parser refuses
---- (400 malformed; 413 a Content-Length past `body_bytes`; 431 past
---- `head_bytes` or `line_bytes`, or more than `max_headers`; 501 a
---- transfer coding before chunked; 505 a version other than 1.0 or
---- 1.1), and what HTTP asks of a request beyond its grammar (400 a Host
---- missing, repeated or malformed, or a target of no form a server
---- reads; 417 an expectation other than 100-continue); or 408, where a
---- read of the source timed out; or, with status 0, why reading failed, "" where the source ended before the
---- request's first line.
+--- Reads one request's head from `input` with a [`wire.parser`], leaving the body and anything after it in `input`.
+--- Returns the head, or nil and a refusal with a status and reason:
+--- - 0: reading failed, or "" when the source ended before the request's first line.
+--- - 400: malformed head, an unsupported target form, or a Host that is missing, repeated, or malformed.
+--- - 408: a read of the source timed out.
+--- - 413: Content-Length exceeds `body_bytes`.
+--- - 417: an expectation other than 100-continue.
+--- - 431: head exceeds `head_bytes` or `line_bytes`, or has more than `max_headers`.
+--- - 501: a transfer coding appears before chunked.
+--- - 505: a version other than 1.0 or 1.1.
 function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (nil, wire.Refusal)
   local grammar = grammar_of(limits)
   local spare = input.spare
@@ -582,7 +555,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   local path, query = target, ""
   local authority: string? = nil
   if target:byte(1) == 47 then
-    -- A path, as nearly every target is, of bytes the parser has held to a target's.
+    -- Fast path for a path target, whose bytes the parser has already validated.
     local mark = target:find("?", 1, true)
     if mark ~= nil then path, query = target:sub(1, mark - 1), target:sub(mark + 1) end
   else
@@ -623,8 +596,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
     end
     headers["host"] = authority
   end
-  -- A body's Reader may be read late, by a task its handler left: its
-  -- parser is its own.
+  -- A body's Reader may be read late by a task its handler left, so it keeps its own parser.
   if not parsed.bodied then input.spare = parser end
   return {
     method = method, target = target, path = path, query = query, version = version,
@@ -633,16 +605,16 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   }
 end
 
---- A chunked body's size line, without its line end, as a
---- [`wire.ChunkSize`]; nil and a Failure where it is malformed.
+--- Parses a chunked body's size line (without its line ending) into a [`wire.ChunkSize`]. Returns nil and a Failure
+--- if the line is malformed.
 local function chunk_size(text: string): (wire.ChunkSize) | (nil, Failure)
   local hex, rest = text:match("^(%x+)(.*)$")
   if hex == nil or rest == nil then return nil, Failure.new("a chunk's size is not hex") end
   if rest ~= "" and (not rest:find("^[ \t]*;") or Fields.controls(rest)) then
     return nil, Failure.new("a chunk's extension is malformed")
   end
-  -- Zeros before a size are counted too: a size line of nothing else
-  -- would otherwise carry a head's worth of bytes for each byte of body.
+  -- Leading zeros are counted too. Otherwise, a size line of zeros could carry a head's worth of bytes for each byte
+  -- of body.
   local digits = #hex
   hex = hex:gsub("^0+", "")
   local extra = #rest + math.max(digits - #hex - 1, 0)
@@ -706,8 +678,7 @@ local class BodyReader is wire.Body
     end
   end
 
-  --- Closing the body leaves the connection be: what of it is unread,
-  --- the server discards before the next request.
+  --- Closing the body leaves the connection open. The server discards any unread body bytes before the next request.
   function close(self): (true) | (nil, Failure)
     self.closed = true
     return true
@@ -726,10 +697,8 @@ local class BodyReader is wire.Body
   end
 end
 
---- The body of the request `head` describes, read from `input` by the
---- parser that read the head, as the caller reads it: no byte is taken
---- from the connection before the first read, which calls
---- `on_first_read` (nil for none).
+--- Returns the body for `head`, read lazily from `input` using the head's parser. The parser takes no bytes from the
+--- connection until the first read, which calls `on_first_read` if given.
 function wire.body(input: wire.Input, head: wire.Head, on_first_read?: function()): wire.Body
   local bodied = assert(head.parser:message()).bodied
   local r: BodyReader = {
@@ -739,8 +708,7 @@ function wire.body(input: wire.Input, head: wire.Head, on_first_read?: function(
   return r
 end
 
---- `headers` as lines to write, in name order, leaving out one whose
---- lowercased name is `skip`.
+--- Returns `headers` as lines to write in name order, omitting any header whose lowercased name is `skip`.
 function wire.lines(headers?: {string: string | {string}}, skip?: string): {wire.Line}
   local given = headers or {}
   local names: mut {string} = {}
@@ -755,9 +723,8 @@ function wire.lines(headers?: {string: string | {string}}, skip?: string): {wire
   return out
 end
 
---- True, or nil and a Failure that says why one of `lines` cannot be
---- written: a name that is no token or a value that holds a control
---- byte, as [`Fields.sendable`] says.
+--- Returns true if all `lines` can be written. Otherwise returns nil and a Failure explaining why, such as a
+--- non-token name or a control byte in a value (see [`Fields.sendable`]).
 function wire.lines_trouble(lines: {wire.Line}): (true) | (nil, Failure)
   for _, line in ipairs(lines) do
     local fine, why = Fields.sendable(line.name, line.value)
@@ -766,8 +733,8 @@ function wire.lines_trouble(lines: {wire.Line}): (true) | (nil, Failure)
   return true
 end
 
---- Appends `lines`, which [`wire.lines_trouble`] passed, to `out` as
---- "name: value" text, one per value of a list.
+--- Appends `lines` (already validated by [`wire.lines_trouble`]) to `out` as "name: value" strings, writing one line
+--- per element of a list value.
 function wire.write_lines(out: mut {string}, lines: {wire.Line})
   for _, line in ipairs(lines) do
     local value = line.value
@@ -781,10 +748,8 @@ function wire.write_lines(out: mut {string}, lines: {wire.Line})
   end
 end
 
---- The head of a request of HTTP/1.1, its blank line included, or nil
---- and a Failure that says why it cannot be written: a `method` that is
---- no token, a `target` with a byte outside visible ASCII, or a line
---- [`Fields.sendable`] refuses.
+--- Returns an HTTP/1.1 request head including its trailing blank line. Returns nil and a Failure if `method` is not a
+--- token, `target` holds a byte outside visible ASCII, or [`Fields.sendable`] refuses a line.
 function wire.request_head(method: string, target: string, lines: {wire.Line}): (string) | (nil, Failure)
   if not Fields.token(method) then return nil, Failure.new("the method is not a token") end
   if not wire.target(target) then
@@ -798,18 +763,17 @@ function wire.request_head(method: string, target: string, lines: {wire.Line}): 
   return table.concat(out, "\r\n")
 end
 
---- Whether a reply of `status` carries no body: a 1xx, 204 or 304.
+--- Returns whether a reply with `status` carries no body (1xx, 204, or 304).
 local function bodiless(status: integer): boolean
   return status < 200 or status == 204 or status == 304
 end
 
---- The lines of `headers` as the head writes them, and the size their
---- Content-Length, under any case of its name, gives, false for none; or
---- nil and a Failure saying why a reply cannot send them: a line
---- [`Fields.sendable`] refuses, a header the server writes itself (Date,
---- Transfer-Encoding, Connection), or a Content-Length given twice, as a
---- list, as no digits, or past 18 of them. Those are tried in that
---- order, and within one, names in byte order: the first refused is said.
+--- Returns the formatted header lines for `headers` and the Content-Length value (matching any case) or false if
+--- absent. Returns nil and a Failure if a header cannot be sent:
+--- - [`Fields.sendable`] refuses the line.
+--- - The server writes the header itself (Date, Transfer-Encoding, or Connection).
+--- - Content-Length is given twice, as a list, as non-digits, or with more than 18 digits. Checks run in that order,
+---   with names in byte order within each check, and report the first failure.
 local function fields_of(headers: {string: string | {string}}): (string, integer | false) | (nil, Failure)
   local text, length, name = text_raw.http_field_lines(headers)
   if text == nil then
@@ -834,15 +798,15 @@ local function fields_of(headers: {string: string | {string}}): (string, integer
   return text, size
 end
 
---- True, or nil and a Failure saying why `reply` cannot be sent: a status outside 100 to 999, a
---- header [`fields_of`] refuses, a body given to a 1xx, 204 or
---- 304, or a size it declares, by Content-Length or `length`, that is
---- below 0, that the two give differently, that a 1xx or 204 is given
---- (RFC 9110 8.6), or that is not the body's: a string's own length, or
---- 0 where there is no body (nil or ""), but to HEAD, whose size is the
---- GET's. A 304's is the size of a 200's body, as RFC 9110 8.6 asks,
---- which no body here shows, and is passed on as given. A reply it passes keeps its header lines for
---- [`wire.send`], so its headers must not change between.
+--- Validates `reply` and returns true, or nil and a Failure if it cannot be sent:
+--- - The status is outside 100 to 999.
+--- - [`fields_of`] refuses a header.
+--- - A 1xx, 204, or 304 reply has a body.
+--- - A size declared by Content-Length or `length` is below 0, differs between the two, or is given on a 1xx or 204
+---   reply (RFC 9110 8.6).
+--- - The declared size does not match the body: a string's length, or 0 when the body is nil or "", except for HEAD
+---   where the size is the GET body's. A 304's declared size is the 200 body's size (RFC 9110 8.6) and is passed on
+---   as given. On success, `reply` keeps its header lines for [`wire.send`], so do not change its headers afterward.
 function wire.check(reply: wire.Reply): (true) | (nil, Failure)
   local status = reply.status
   if status < 100 or status > 999 then
@@ -880,8 +844,8 @@ function wire.check(reply: wire.Reply): (true) | (nil, Failure)
   return true
 end
 
---- How a reply is framed: the Content-Length to write (nil for none),
---- whether it goes chunked, and whether the connection closes after it.
+--- Returns how a reply is framed: the Content-Length to write (or nil for none), whether to use chunked encoding, and
+--- whether to close the connection afterward.
 local function framing(reply: wire.Reply, settled: integer | false): integer?, boolean, boolean
   local close = reply.close == true
   local size = if settled == false then reply.length else settled end
@@ -898,12 +862,10 @@ local function framing(reply: wire.Reply, settled: integer | false): integer?, b
   return nil, false, true
 end
 
---- The size `reply`, which [`wire.check`] passed, is sent with where no
---- chunks frame it, as over HTTP/2: what its Content-Length line
---- carries, nil for none. A 1xx and a 204 have none, and a 304 the one
---- it gives; a reply with no body has 0 but where it gives a size (to
---- HEAD); a string body its length; and a Reader its declared size, or
---- none.
+--- Returns the Content-Length for a `reply` that [`wire.check`] passed when sent without chunked framing (as over
+--- HTTP/2), or nil if none is sent. A 1xx or 204 reply has none, and a 304 uses its declared size. A reply with no
+--- body has 0 unless it declares a size for HEAD. A string body uses its length, and a Reader uses its declared size
+--- or nil.
 function wire.sent_length(reply: wire.Reply): integer?
   local fields, settled = fields_of(reply.headers or {})
   assert(fields, "wire: sent_length: the reply's headers are ones wire.check refuses")
@@ -911,8 +873,8 @@ function wire.sent_length(reply: wire.Reply): integer?
   return length
 end
 
---- The head of `reply`, framed by `length` and `chunked`, its header
---- lines `fields` as [`fields_of`] wrote them.
+--- Returns the head of `reply`, framed by `length` and `chunked`, with header lines `fields` as [`fields_of`] wrote
+--- them.
 local function head_text(reply: wire.Reply, fields: string, length: integer?, chunked: boolean,
                          close: boolean): string
   local sized = if length ~= nil then "Content-Length: " .. tostring(length) .. "\r\n" else "" end
@@ -926,10 +888,9 @@ local function head_text(reply: wire.Reply, fields: string, length: integer?, ch
     "\r\n" .. fields .. sized .. rest .. "\r\n"
 end
 
---- Copies a Reader body to `w` as `length` bytes, as chunks, or until
---- it ends: "" and "" once sent; the writer's failure first, or the
---- Reader's second, where one failed. A Reader that ends short of
---- `length`, or fails, cuts the reply short.
+--- Copies a Reader body to `w` as `length` bytes, as chunks, or until it ends. Returns "" and "" once sent, or the
+--- writer's failure first or the Reader's second when one fails. A Reader that ends short of `length`, or fails, cuts
+--- the reply short.
 local function copy_body(w: Stream.Writer, body: Stream.Reader, length: integer?,
                          chunked: boolean): string, string
   local left = length
@@ -942,10 +903,9 @@ local function copy_body(w: Stream.Writer, body: Stream.Reader, length: integer?
       end
       break
     end
-    -- What the Reader contract rules out, a user's Reader may still do:
-    -- an empty chunk would end a chunked body early, and one longer than
-    -- asked for run past the Content-Length, the bytes after read as a
-    -- reply of their own.
+    -- A user's Reader may still break the Reader contract. An empty chunk would end a chunked body early. A chunk
+    -- longer than asked for would run past the Content-Length, causing the bytes after it to be read as a separate
+    -- reply.
     if piece == "" then return "", "the reply body's Reader gave an empty chunk" end
     if left ~= nil and #piece > left then
       return "", "the reply body's Reader gave more bytes than asked for"
@@ -961,17 +921,12 @@ local function copy_body(w: Stream.Writer, body: Stream.Reader, length: integer?
   return "", ""
 end
 
---- Writes `reply`, which [`wire.check`] passed, to `w`, and closes its
---- Reader body, if any. A HEAD's reply has the head a GET's would and
---- no body; a 1xx, 204 or 304 has no body, and a Content-Length only
---- where a 304 gives one.
---- A reply cut short, by the writer or the Reader body failing, closes
---- the connection.
---- `span`, where given, writes bytes `from` through `to` of a string
---- to what `w` writes to, as `w:write` writes them: a string body that
---- does not fit in one slice with the head goes out through it after
---- the head alone, a slice at a time, with no slice of it copied out
---- ([`Net.Conn`]'s `write_span`).
+--- Writes `reply`, which [`wire.check`] passed, to `w`, and closes its Reader body if it has one. A HEAD reply has
+--- the same head as a GET reply and no body. A 1xx, 204 or 304 reply has no body, and includes Content-Length only
+--- when a 304 gives one. A reply cut short by a writer or Reader failure closes the connection. When `span` is given,
+--- it writes bytes `from` through `to` of a string to what `w` writes to, as `w:write` writes them ([`Net.Conn`]'s
+--- `write_span`). A string body that does not fit in one slice with the head goes out through `span` after the head
+--- alone, one slice at a time, with no slice copied out.
 function wire.send(w: Stream.Writer, reply: wire.Reply,
                    span?: function(data: string, from: integer, to: integer): (true) | (nil, Failure)): wire.Sent
   local fields, settled = reply.fields, reply.given
@@ -990,9 +945,8 @@ function wire.send(w: Stream.Writer, reply: wire.Reply,
     local ok, why = w:write(head)
     if not ok then write_why = tostring(why) end
   elseif reader == nil then
-    -- In CHUNK slices, as a Reader body goes: a write's timeout bounds
-    -- the whole write, and a large body over a slow link would pass it.
-    -- The head goes with the body's first slice, in one write.
+    -- Sends the body in CHUNK slices, like a Reader body. A write timeout bounds the whole write, so a large body
+    -- over a slow link would exceed it. The head goes with the first slice in one write.
     local text = if body is string then body else "" end
     local first = math.max(CHUNK - #head, 0)
     local ok: true?
@@ -1000,10 +954,9 @@ function wire.send(w: Stream.Writer, reply: wire.Reply,
     if #text <= first then
       ok, why = w:write(head .. text)
     elseif span ~= nil then
-      -- The head alone, then the body in spans of the string itself: a
-      -- head joined to a first slice is a fresh 64 KiB string each
-      -- reply, which cost about 20 page faults a reply for a 200 KB
-      -- body, more than the head's own packet.
+      -- Writes the head alone, then the body in spans of the string itself. Joining the head to a first slice
+      -- allocates a fresh 64 KiB string per reply, which costs about 20 page faults per reply for a 200 KB body, more
+      -- than the head's own packet.
       first = 0
       ok, why = w:write(head)
     else
@@ -1037,18 +990,15 @@ function wire.send(w: Stream.Writer, reply: wire.Reply,
     body_failure = body_why }
 end
 
--- One parser, a step at a time, for every HTTP/1 message read here:
--- [`cosmic.http.message`]'s readers feed it what they are fed, and the
--- server feeds it its connection's bytes. It does work linear in the
--- bytes given, holds no more than its Grammar allows, and decides the
--- same wherever the bytes split.
+-- One step-by-step parser handles every HTTP/1 message read here. [`cosmic.http.message`]'s readers feed it their
+-- input, and the server feeds it bytes from the connection. Its work is linear in the bytes given, it holds no more
+-- than its Grammar allows, and it produces the same result regardless of how the bytes split.
 
 --- A protocol's name and version: `HTTP/1.1`, `RTSP/1.0`.
 local PROTOCOL <const> = "^%u+/%d%.%d$"
 
---- A request target: visible ASCII but `#`, which starts a fragment, a
---- part of a URL never sent (RFC 9112 3.2): a reader that cut the
---- target there and one that did not would read two targets.
+--- A request target: visible ASCII except `#`. A `#` starts a fragment, which is never sent in a request target (RFC
+--- 9112 3.2). A reader that cut at `#` and one that did not would see two different targets.
 local TARGET <const> = "^[!-\"$-~]+$"
 
 --- Whether `text` is a protocol's name and version, as `HTTP/1.1` is.
@@ -1056,15 +1006,13 @@ function wire.protocol(text: string): boolean
   return text:find(PROTOCOL) ~= nil
 end
 
---- Whether `text` is a request target a [`wire.Parser`] reads: visible
---- ASCII but `#`.
+--- Whether `text` is a request target a [`wire.Parser`] reads: visible ASCII except `#`.
 function wire.target(text: string): boolean
   return text:find(TARGET) ~= nil
 end
 
---- Where a parser is in its message. A line phase reads to the next LF;
---- "length", "data" and "end" take body bytes; "complete" has read the
---- message whole.
+--- Where a parser is in its message. A line phase reads to the next LF. "length", "data" and "end" take body bytes.
+--- "complete" has read the whole message.
 local enum Phase
   "start"
   "headers"
@@ -1116,8 +1064,7 @@ local function body_line(p: StepParser, phase: Phase)
   end
 end
 
---- The refusal of a line past its budget. Its words are made here
---- alone, not for each line read.
+--- Returns the refusal for a line past its budget. Error messages are built here instead of for each line read.
 local function over_budget(p: StepParser): wire.Event
   local kind = p.budget_of
   if kind == "head" then
@@ -1129,8 +1076,7 @@ local function over_budget(p: StepParser): wire.Event
     "a line is longer than " .. String.counted(p.g.line_bytes, "byte"))
 end
 
---- Counts `bytes` of a chunked body's framing against the head's
---- limit: whether they fit.
+--- Counts `bytes` of a chunked body's framing against the head's limit, and returns whether they fit.
 local function spend(p: StepParser, bytes: integer): boolean
   p.spent = p.spent + bytes
   return p.spent <= p.g.head_bytes
@@ -1144,12 +1090,12 @@ local function over_body(p: StepParser): wire.Event
   return refuse(p, 413, "the body is longer than " .. String.counted(p.body_bytes, "byte"))
 end
 
---- What the first line decides: a refusal, or nil to go on.
+--- Parses the first line and returns a refusal, or nil to continue.
 local function first_line(p: StepParser, text: string): wire.Event?
   local protocol: string
   if p.g.kind == nil then
-    -- A status line starts with a protocol, which holds a `/` that no
-    -- method may: the first word tells the kinds apart.
+    -- A status line starts with a protocol, which contains a `/` that no method may have. The first word tells
+    -- requests and responses apart.
     p.response = (text:match("^[^ ]*") or ""):find(PROTOCOL) ~= nil
   end
   if p.response then
@@ -1164,9 +1110,8 @@ local function first_line(p: StepParser, text: string): wire.Event?
     protocol = name
     p.first, p.second, p.third = name, status, rest:sub(2)
   else
-    -- A parser of either kind whose first word is no method has met
-    -- neither kind: describing the request line would mislead, as for
-    -- `HTTP/2 200 OK`.
+    -- When the parser accepts either kind and the first word is not a valid method, the line is neither a request nor
+    -- a status line. Reporting a bad request line would mislead for input like `HTTP/2 200 OK`.
     if p.g.kind == nil and not Fields.token(text:match("^[^ ]*") or "") then
       return refuse(p, 400, "the first line is neither a request line nor a status line")
     end
@@ -1187,8 +1132,7 @@ local function first_line(p: StepParser, text: string): wire.Event?
       names[#names + 1] = accepted
     end
     table.sort(names)
-    -- Another version of HTTP is one a server names in its answer
-    -- (505); anything else is no request it reads.
+    -- A server rejects another HTTP version with 505. Anything else is not a valid request.
     local code = if protocol:find("^HTTP/%d%.%d$") then 505 else 400 end
     return refuse(p, code, "the protocol is not " .. table.concat(names, " or "))
   end
@@ -1196,20 +1140,17 @@ local function first_line(p: StepParser, text: string): wire.Event?
   return nil
 end
 
---- The values of the header `name`, each line's apart; nil where it was
---- not sent.
+--- Returns the values of header `name`, one per line, or nil if it was not sent.
 local function values_of(p: StepParser, name: string): {string}?
   local first = p.headers[name]
   if first == nil then return nil end
   return p.repeated[name] or { first }
 end
 
---- The head, read whole, as a [`wire.Parsed`]; `phase` is set by the
---- caller.
+--- Returns the completed head as a [`wire.Parsed`]. The caller sets `phase`.
 local function parsed(p: StepParser, after: integer, protocol: string, length: integer?, chunked: boolean, bodied: boolean): wire.Event
-  -- The values of a name repeated are joined once the head is read:
-  -- joined as each came, a name repeated through the head would cost
-  -- the square of it.
+  -- Repeated header values are joined once the whole head is read. Joining them as each line arrives would be
+  -- quadratic in the head size.
   local headers = p.headers
   for name, list in pairs(p.repeated) do
     headers[name] = Fields.join(name, list)
@@ -1222,9 +1163,8 @@ local function parsed(p: StepParser, after: integer, protocol: string, length: i
   return { step = "head", next = after, code = 0, reason = "" }
 end
 
---- What the head, read whole, says of the body: the `head` step, the
---- bytes after it at `after` of the chunk given, or a refusal; `phase`
---- is set for what follows.
+--- Determines body framing from the completed head and sets `phase` for what follows. Returns the `head` step, with
+--- the remaining bytes starting at `after` in the given chunk, or a refusal.
 local function framed(p: StepParser, after: integer): wire.Event
   p.spent = p.used
   local te, cl = values_of(p, "transfer-encoding"), values_of(p, "content-length")
@@ -1237,9 +1177,8 @@ local function framed(p: StepParser, after: integer): wire.Event
     if protocol ~= "HTTP/1.1" then
       return refuse(p, 400, "a message that is not HTTP/1.1 holds Transfer-Encoding")
     end
-    -- An empty member, or an empty line, is no coding, and is refused
-    -- rather than passed over: a front end may read "chunked, " and
-    -- "chunked" apart.
+    -- An empty member or empty line is not a valid coding and is refused rather than ignored. A front end may
+    -- interpret "chunked, " and "chunked" differently.
     for _, value in ipairs(te) do
       for member in (value .. ","):gmatch("([^,]*),") do
         if not member:find("[^ \t]") then
@@ -1249,8 +1188,8 @@ local function framed(p: StepParser, after: integer): wire.Event
     end
     local codings = Fields.members(table.concat(te, ", "):lower())
     if #codings ~= 1 or codings[1] ~= "chunked" then
-      -- A coding before a last `chunked` alone is one a server could
-      -- decode and does not (501); any other list frames no body.
+      -- A coding before a single final `chunked` is valid, but the server does not decode it (501). Any other list
+      -- does not frame a body.
       local code = 400
       if codings[#codings] == "chunked" then
         code = 501
@@ -1298,14 +1237,13 @@ local function framed(p: StepParser, after: integer): wire.Event
   return parsed(p, after, protocol, length, false, true)
 end
 
---- What a whole line, without its CRLF, decides: a step, or nil to go
---- on. `after` is where the chunk given goes on after the line.
+--- Processes a complete line without its CRLF and returns a step, or nil to continue. `after` is where the given
+--- chunk continues after the line.
 local function whole_line(p: StepParser, text: string, after: integer): wire.Event?
   if text:find("\r", 1, true) then return refuse(p, 400, "a line holds a bare CR") end
   local phase = p.phase
   if phase == "start" then
-    -- A blank line or more before the first line is passed over (RFC
-    -- 9112 2.2).
+    -- Ignores leading blank lines before the first line (RFC 9112 2.2).
     if text == "" then
       head_line(p)
       return nil
@@ -1350,9 +1288,8 @@ local function whole_line(p: StepParser, text: string, after: integer): wire.Eve
     p.left, p.phase = chunk.size, "data"
     return nil
   elseif phase == "data end" then
-    -- The line after a chunk's data has a budget of 2 bytes, so the
-    -- only line that ends here is a bare CRLF: any other byte there is
-    -- refused by [`over_budget`] before the line ends.
+    -- The line after a chunk's data has a budget of 2 bytes, so only a bare CRLF can reach this point. Any other byte
+    -- is refused by [`over_budget`] before the line ends.
     body_line(p, "size")
     return nil
   end
@@ -1378,10 +1315,9 @@ local class StepParser is wire.Parser
   --- The unfinished line's pieces, and their bytes.
   mut pieces: mut {string}
   mut line_size: integer
-  --- Most bytes the line being read may take, and which limit it is:
-  --- "head", "line", "chunk line" or "data end", which say the code and
-  --- reason a longer one is refused with. They are settled where the
-  --- line starts, so that where the bytes split decides neither.
+  --- Maximum bytes the current line may take, and which limit applies: "head", "line", "chunk line" or "data end".
+  --- The limit sets the status code and reason when a line exceeds it, and is fixed when the line starts so chunk
+  --- boundaries do not affect either.
   mut budget: integer
   mut budget_of: string
   --- Bytes counted against `head_bytes`: the head, then a chunked body's
@@ -1398,7 +1334,7 @@ local class StepParser is wire.Parser
   --- Bytes left of the Content-Length, or of the chunk being read.
   mut left: integer
   mut body_size: integer
-  --- The most bytes of the body: the grammar's, or what [`limit_body`] set.
+  --- Maximum body bytes: from the grammar, or as set by [`limit_body`].
   mut body_bytes: integer
   --- The head, once read.
   mut head?: wire.Parsed
@@ -1413,9 +1349,8 @@ local class StepParser is wire.Parser
     while pos <= size do
       local phase = self.phase
       if phase == "headers" and #self.pieces == 0 then
-        -- Header lines whole in this chunk, as most are, read in the core up to
-        -- the first it would not take as it is: the blank line, a name
-        -- repeated, or one the lines below refuse.
+        -- Reads complete header lines in this chunk in the core, stopping at the first line it does not take
+        -- directly: the blank line, a repeated header name, or a line the code below refuses.
         local after, taken, bytes = fields_raw.read(chunk, pos, self.g.line_bytes,
           self.g.head_bytes - self.used, self.g.max_headers - self.count, self.headers)
         if taken > 0 then
@@ -1423,19 +1358,17 @@ local class StepParser is wire.Parser
           head_line(self)
           if pos > size then return { step = "more", next = pos, code = 0, reason = "" } end
         end
-        -- The blank line that ends the head, whole too.
+        -- Handles the blank line that ends the head when it is whole in this chunk.
         if self.budget >= 2 and self.line_size == 0 and chunk:find("^\r\n", pos) ~= nil then
           self.used = self.used + 2
           return framed(self, pos + 2)
         end
       end
       if phase == "size" and self.line_size == 0 then
-        -- Chunks whole in the bytes given, as most small ones are, read in
-        -- the core and joined up to the first it would not take as it is:
-        -- one with an extension, one cut short or malformed, the last, or
-        -- one past what may be given, which the lines below read or refuse.
-        -- The size lines it takes, of 9 bytes at most, are within any
-        -- `line_bytes` that took the head's `Transfer-Encoding: chunked`.
+        -- Reads and joins complete chunks in this buffer in the core, stopping at the first chunk it does not take
+        -- directly: one with an extension, a truncated or malformed chunk, the final chunk, or one exceeding the byte
+        -- limit. The code below handles or refuses that chunk. The size lines it accepts are at most 9 bytes, which
+        -- fits within any `line_bytes` that accepted `Transfer-Encoding: chunked`.
         local room = self.body_bytes - self.body_size
         if most ~= nil and most < room then room = most end
         local piece, after = chunks_raw.join(chunk, pos, room)
@@ -1459,11 +1392,10 @@ local class StepParser is wire.Parser
           self.line_size = self.line_size + got
           return { step = "more", next = size + 1, code = 0, reason = "" }
         end
-        -- A line ends in CRLF: one that ends in a bare LF is refused, as
-        -- a reader before this one may end it elsewhere.
+        -- A line must end in CRLF. A bare LF is refused because a reader before this one may end the line elsewhere.
         local text: string
         if #self.pieces == 0 then
-          -- The line whole in this chunk, as a head's lines mostly are.
+          -- The line is whole in this chunk, as most head lines are.
           if lf == pos or chunk:byte(lf - 1) ~= 13 then
             return refuse(self, 400, "a line ends in a bare LF")
           end
@@ -1486,8 +1418,7 @@ local class StepParser is wire.Parser
         local got = size - pos + 1
         if most ~= nil and most < got then got = most end
         if got > self.body_bytes - self.body_size then return over_body(self) end
-        -- A chunk that is all body, as most of a long one are, goes on
-        -- as it is: a copy costs as much as its read.
+        -- Passes through a chunk that is all body without copying, since copying costs as much as reading it.
         local piece = if pos == 1 and got == size then chunk else chunk:sub(pos, pos + got - 1) end
         self.body_size = self.body_size + got
         self.used = self.used + got
@@ -1495,8 +1426,8 @@ local class StepParser is wire.Parser
       else
         local want = self.left
         if most ~= nil and most < want then want = most end
-        -- Held to what is here first: a length of `math.maxinteger`, which
-        -- one of more than 18 digits is read as, would overflow where it is added to.
+        -- Clamped to the available bytes first. A length of `math.maxinteger` (from a number with more than 18
+        -- digits) would overflow when added to the position.
         want = math.min(want, size - pos + 1)
         local piece = if pos == 1 and want == size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece
@@ -1558,7 +1489,7 @@ local class StepParser is wire.Parser
   end
 end
 
---- A parser held to `g`.
+--- Returns a parser configured with `g`.
 function wire.parser(g: wire.Grammar): wire.Parser
   local p: StepParser = {
     g = g, phase = "start", response = g.kind == "response", used = 0, pieces = {}, line_size = 0,
@@ -1569,8 +1500,8 @@ function wire.parser(g: wire.Grammar): wire.Parser
   return p
 end
 
---- How long a connection that has asked nothing yet is not idle: a client sends its first request as it connects, and a full
---- server that closed the connection before it was read would serve none.
+--- Grace period before a new connection with no request yet counts as idle. A client sends its first request as it
+--- connects, so a full server that closed new connections before reading them would serve none.
 wire.FRESH_NS = 250000000
 wire.H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 

@@ -1,60 +1,45 @@
---- The filter `cosmic sandbox` puts between a sandboxed program's
---- terminal and the caller's own: a stateful reader of the bytes the
---- program wrote to its pty, returning the bytes safe to write on to the
---- caller's terminal. What the program writes is untrusted: a terminal
---- obeys control sequences that set its title, write the user's
---- clipboard (OSC 52), ask it questions whose replies arrive as input,
---- or reset it, so nothing passes but text and the few sequences a
---- program draws a screen with.
+--- The filter `cosmic sandbox` puts between a sandboxed program's terminal and the caller's terminal. It is a
+--- stateful reader of bytes the program writes to its pty, returning only bytes safe to write to the caller's
+--- terminal. Program output is untrusted: a terminal obeys control sequences that set its title, write the user's
+--- clipboard (OSC 52), ask questions whose replies arrive as input, or reset the terminal. Only text and the few
+--- sequences a program uses to draw a screen pass.
 ---
---- WHAT PASSES: printable ASCII; valid UTF-8 (overlong forms, surrogates
---- and anything past U+10FFFF dropped, and the C1 controls U+0080 to
---- U+009F too, which a UTF-8 terminal obeys as their 8-bit forms);
---- carriage return, line feed, tab, backspace and BEL; ESC 7 and ESC 8
---- (save and restore the cursor); and the CSI sequences of
---- [`TermFilter.new`], each whole and byte for byte as it was written.
+--- WHAT PASSES:
+--- - printable ASCII
+--- - valid UTF-8, dropping overlong forms, surrogates, code points past U+10FFFF, and C1 controls U+0080 to U+009F
+---   (which a UTF-8 terminal obeys as their 8-bit forms)
+--- - carriage return, line feed, tab, backspace and BEL
+--- - ESC 7 and ESC 8 (save and restore the cursor)
+--- - the CSI sequences of [`TermFilter.new`], each whole and byte for byte as written
 ---
---- WHAT DOES NOT: every other byte, and every sequence not named above,
---- is dropped whole: OSC, DCS, APC, PM and SOS strings, every other ESC
---- sequence (the 7-bit forms of C1 controls among them), a CSI with an
---- intermediate byte, a private prefix other than `?` on a mode, an
---- unlisted final byte, a parameter the listing does not allow, or more
---- parameters or bytes than the listing's bounds, and the 8-bit C1
---- controls. A sequence is never passed in part: the terminal's parser is
---- in its ground state whenever this filter has passed anything, so
---- nothing it reads of a sequence can be completed by what follows. A
---- sequence that is cut short by ESC, CAN, SUB or any other control byte
---- is dropped and the byte that cut it is read afresh.
+--- WHAT DOES NOT: the filter drops every other byte and every sequence not named above whole:
+--- - OSC, DCS, APC, PM and SOS strings
+--- - every other ESC sequence, including 7-bit forms of C1 controls
+--- - a CSI with an intermediate byte, a private prefix other than `?` on a mode, an unlisted final byte, a parameter
+---   the listing does not allow, or more parameters or bytes than the listing's bounds
+--- - 8-bit C1 controls
 ---
---- QUERIES are replied to here and never passed: `CSI 6n` (cursor
---- position) and `CSI c` or `CSI 0 c` (primary device attributes) give
---- the second result of [`TermFilter.Filter.feed`], which the relay writes
---- back to the program as its terminal's input. The position in the
---- reply is a fixed `1;1`, not the cursor's: the filter does not track
---- it (it would have to know every width, wrap and scroll the terminal
---- does), and a position the program cannot trust is safer than one
---- that is wrong in a way it acts on. The attributes in the reply are
---- those of a VT100 with the advanced video option, `CSI ? 1 ; 2 c`,
---- which claims no feature the filter does not pass. Every other query
---- (`CSI 5n`, `CSI > c`, a mode report, a window report) is dropped
---- without a reply.
+--- The filter never passes a partial sequence. The terminal's parser is in its ground state whenever this filter
+--- passes output, so later bytes cannot complete a partial sequence. If ESC, CAN, SUB or any other control byte cuts
+--- a sequence short, the filter drops the sequence and reads that byte afresh.
 ---
---- WHAT A PROGRAM CAN STILL DO with what passes: cursor addressing and
---- erasing (CUP, ED, EL) let it overwrite text already on the screen
---- with text of its own, which a terminal's output cannot be kept from
---- while it draws a screen at all.
+--- Queries are replied to here and never passed through. `CSI 6n` (cursor position) and `CSI c` or `CSI 0 c` (primary
+--- device attributes) produce the second return value of [`TermFilter.Filter.feed`], which the relay writes back to
+--- the program as terminal input. The cursor position reply is always `1;1`. The filter does not track cursor
+--- position (doing so requires knowing every terminal width, wrap, and scroll), and a fixed position the program
+--- cannot trust is safer than a wrong one it might act on. The device attributes reply is `CSI ? 1 ; 2 c` (VT100 with
+--- the advanced video option), which claims no feature the filter drops. Every other query (`CSI 5n`, `CSI > c`, mode
+--- reports, window reports) is dropped without a reply.
 ---
---- COST is linear in the bytes fed: each byte is read once, a run of
---- ordinary bytes is skipped by one pattern match from where the last
---- ended, and nothing a sequence holds grows past a fixed bound
---- (128 bytes). A string being dropped holds
---- nothing at all, as a terminal's own parser does, and ends at its
---- terminator: ST, BEL for an OSC, or ESC.
+--- What a program can still do: cursor addressing and erasing (CUP, ED, EL) let a program overwrite text already on
+--- the screen. A terminal cannot prevent this while allowing a program to draw a screen.
 ---
---- The filter is a state: feed it the chunks in order, split anywhere.
---- What it passes does not depend on where the chunks end, but for a
---- UTF-8 character or a sequence cut by the end of a chunk, which waits
---- for the next.
+--- Cost is linear in the bytes fed. Each byte is read once, runs of ordinary bytes are skipped with one pattern
+--- match, and buffered sequence data never exceeds 128 bytes. A dropped string buffers nothing, matching a terminal's
+--- own parser, and ends at its terminator (ST, BEL for an OSC, or ESC).
+---
+--- The filter holds state across calls: feed chunks in order, split anywhere. Output does not depend on chunk
+--- boundaries, except that a UTF-8 character or sequence split across chunks waits for the next chunk.
 
 local find <const> = string.find
 local sub <const> = string.sub
@@ -98,31 +83,33 @@ local MOST_MODES <const> = 8
 
 --- What the filter's terminal state was left as, for `restore`.
 local record Filter
-  --- Reads `chunk`, the next bytes the program wrote, and returns what
-  --- may be written to the caller's terminal, and what to reply to the
-  --- program's queries with (written to the pty's master). Either may be
-  --- empty. Total over any bytes: it never raises for its input.
+  --- Reads `chunk`, the next bytes from the program. Returns two strings: bytes to write to the caller's terminal,
+  --- and replies to the program's queries (written to the pty's master). Either may be empty. Never raises on any
+  --- input.
   feed: function(Filter, chunk: string): string, string
-  --- The sequences that return the terminal to the state it started in
-  --- as far as what this filter passed changed it: attributes, scroll
-  --- region and the private modes. Empty when nothing
-  --- passed changed any. The filter is then as new, but for a sequence it
-  --- holds the start of, which is dropped.
+  --- Returns the sequences that restore the terminal settings changed by passed output: attributes, scroll region and
+  --- private modes. Returns an empty string when nothing changed them. Resets the filter to its initial state and
+  --- drops any partial sequence it holds.
   restore: function(Filter): string
 end
 
 --- A filter for the output of one program, from [`TermFilter.new`].
 local record TermFilter
-  --- A filter at the start of the program's output. The CSI sequences that
-  --- pass are, by final byte: `m` (SGR: numbers, at most 32, between `;`
-  --- or `:`); `A B C D E F G d` (a number); `H f r` (two numbers); `J`
-  --- (0 to 2: never 3, which erases the scrollback for good) and `K` (0 to 2); `L M P @ X` (a number); `s` and `u` (no
-  --- parameters); and `h` and `l` after `?` for the private modes
-  --- application cursor keys (1), wrap (7), cursor visibility (25), the
-  --- alternate screen (47, 1047, 1049) and bracketed paste (2004), at
-  --- most eight to a sequence. A number has at most five digits, and the
-  --- parameters of a sequence at most 128 bytes. None passes with an
-  --- intermediate byte or another private prefix.
+  --- Returns a new filter at the start of the program's output.
+  ---
+  --- The allowed CSI sequences, by final byte, are:
+  --- - `m` (SGR): at most 32 numbers separated by `;` or `:`.
+  --- - `A B C D E F G d`: a number.
+  --- - `H f r`: two numbers.
+  --- - `J`: 0 to 2 (never 3, which erases the scrollback for good).
+  --- - `K`: 0 to 2.
+  --- - `L M P @ X`: a number.
+  --- - `s` and `u`: no parameters.
+  --- - `h` and `l` after `?`: private modes application cursor keys (1), wrap (7), cursor visibility (25), the
+  ---   alternate screen (47, 1047, 1049) and bracketed paste (2004), at most eight to a sequence.
+  ---
+  --- Each number has at most five digits, and the parameters of a sequence have at most 128 bytes. No sequence passes
+  --- with an intermediate byte or another private prefix.
   new: function(): Filter
   type Filter = Filter
 end
@@ -132,7 +119,7 @@ local function long_number(text: string): boolean
   return find(text, "%d%d%d%d%d%d") ~= nil
 end
 
---- How many parameters `text`, of numbers between `;` or `:`, holds.
+--- Returns how many parameters `text` holds, separated by `;` or `:`.
 local function count_parameters(text: string): integer
   local count = 1
   for _ in text:gmatch("[;:]") do
@@ -144,16 +131,15 @@ end
 --- What a filter holds as it reads.
 local record Reading
   mut state: integer
-  --- The UTF-8 character begun and not yet complete: its bytes so far, how
-  --- many continuation bytes it still needs, and the range its next
-  --- continuation byte must be in (the first one's narrows for the forms
-  --- that would be overlong, surrogate, past U+10FFFF or a C1 control).
+  --- In-progress UTF-8 character: bytes read so far, remaining continuation bytes needed, and the allowed range for
+  --- the next continuation byte. The first continuation byte uses a narrower range to reject overlong forms,
+  --- surrogates, code points past U+10FFFF and C1 controls.
   mut held: string
   mut needed: integer
   mut low: integer
   mut high: integer
-  --- The CSI being read: its private prefix ("" or one of `<=>?`) and the
-  --- parameter bytes so far, and the one string's kind being dropped.
+  --- The CSI sequence being read: its private prefix ("" or one of `<=>?`) and the parameter bytes so far.
+  --- `ends_at_bel` marks whether the string being dropped ends at BEL.
   mut prefix: string
   mut parameters: string
   mut ends_at_bel: boolean
@@ -179,8 +165,7 @@ function TermFilter.new(): Filter
     st.held, st.needed = "", 0
   end
 
-  --- The sequence read, `prefix`, `parameters` and `final`, is passed or
-  --- dropped, or replied to.
+  --- Passes, drops or replies to the completed sequence (`prefix`, `parameters` and `final`).
   local function dispatch(final: integer)
     local f = char(final)
     local p = st.parameters

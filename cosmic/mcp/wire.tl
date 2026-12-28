@@ -1,9 +1,6 @@
---- What [`cosmic.mcp.server`] and [`cosmic.mcp.client`] share of the
---- wire: a JSON-RPC message read from its text, the text of a response,
---- and each record of [`cosmic.mcp`] read back from the JSON value it was
---- sent as. [`cosmic.mcp.json`] builds the values sent, as a
---- [`Json.Value`] field by field, so an empty list goes out as `[]` and an
---- empty object as `{}`.
+--- Wire encoding and decoding shared by [`cosmic.mcp.server`] and [`cosmic.mcp.client`]. It reads JSON-RPC messages
+--- from text, formats responses as text, and decodes [`cosmic.mcp`] records from JSON values. [`cosmic.mcp.json`]
+--- builds each outgoing [`Json.Value`] field by field, so an empty list encodes as `[]` and an empty object as `{}`.
 --- @computes
 
 local Failure = require("cosmic.failure")
@@ -126,8 +123,8 @@ local record wire
     requestState?: string
   end
 
-  --- One request a server sends a client inside a result that needs input (`input_required`), for the client to
-  --- respond to before it asks again: `elicitation/create` here.
+  --- One request a server sends inside an `input_required` result for the client to respond to before asking again
+  --- (`elicitation/create` here).
   record InputRequest
     method: string
     params: {string: Json.Value}
@@ -236,8 +233,8 @@ local ALL <const>: Keep = { all = true }
 
 local RESPONSES <const>: Keep = { each_member = { members = { content = ALL } } }
 
---- Where a message keeps its nulls: the values a JSON Schema checks, where `null` is not the same as absent. A
---- tool call's arguments are one; a prompt's are strings, and a null one is absent, as before.
+--- Where a message keeps its nulls: values checked by a JSON Schema, where `null` differs from absent. Tool call
+--- arguments keep nulls. Prompt arguments are strings, so a null prompt argument is treated as absent.
 local KEEPS_NULLS_CALL <const>: Keep = { members = {
   params = { members = { arguments = ALL, inputResponses = RESPONSES } },
 } }
@@ -251,8 +248,8 @@ local KEEPS_NULLS <const>: Keep = { members = {
   } },
 } }
 
---- `v` with each member that is [`Json.null`] taken out, as a decode without them reads it (a null member is absent),
---- but where `keep` says to keep them. A null item of an array is kept, so an array has no holes.
+--- Returns `v` with [`Json.null`] object members removed (treating them as absent), except where `keep` preserves
+--- them. Null array items stay so arrays have no holes.
 local function unnulled(v: Json.Value, keep?: Keep): Json.Value?
   if v == Json.null then return nil end
   if keep ~= nil and keep.all == true then return v end
@@ -282,9 +279,8 @@ local function unnulled(v: Json.Value, keep?: Keep): Json.Value?
   return v
 end
 
---- The message `text` holds, or nil and a failure whose `code` is
---- JSON-RPC's for it: -32700 for text that is not JSON, -32600 for JSON
---- that is not a JSON-RPC 2.0 message.
+--- Returns the JSON-RPC message in `text`, or nil and a failure. The failure `code` is -32700 if `text` is not JSON,
+--- or -32600 if it is not a JSON-RPC 2.0 message.
 function wire.message(text: string): (wire.Message) | (nil, Failure)
   local read, bad = Json.decode(text, { null_value = Json.null })
   if read == nil then return nil, Failure.coded(tostring(bad), Mcp.PARSE_ERROR) end
@@ -318,13 +314,10 @@ function wire.message(text: string): (wire.Message) | (nil, Failure)
     bytes = #text }
 end
 
---- The parameters of the `Bearer` challenge in the `WWW-Authenticate`
---- header `header`, or nil where it has none. The header is read as
---- RFC 9110 has it: challenges split by commas, each a scheme and then a
---- token68 or `name=value` parameters, a quoted value's escapes undone.
---- Only the parameters of the `Bearer` challenge are kept, so a word
---- inside another scheme's value, or another scheme's parameters, are not
---- read as its own.
+--- Returns the `Bearer` challenge parameters from the `WWW-Authenticate` header `header`, or nil if none is present.
+--- Parses `header` per RFC 9110: comma-separated challenges, each a scheme followed by a token68 or `name=value`
+--- parameters with quoted escapes undone. Keeps only the `Bearer` challenge's parameters, so words inside another
+--- scheme's value or parameters are ignored.
 function wire.challenge(header: string): wire.Challenge?
   local n = #header
   local i = 1
@@ -336,7 +329,8 @@ function wire.challenge(header: string): wire.Challenge?
   local function skip(set: string)
     while i <= n and header:sub(i, i):find(set) ~= nil do i = i + 1 end
   end
-  -- The quoted string at `i`, its escapes undone; one the header ends inside ends with it.
+  -- Returns the quoted string at `i` with escapes undone. If `header` ends before the closing quote, stops at the end
+  -- of `header`.
   local function quoted(): string
     local out: mut {string} = {}
     i = i + 1
@@ -365,8 +359,8 @@ function wire.challenge(header: string): wire.Challenge?
     end
     local s, e = header:find("^" .. Fields.TOKEN, i)
     if s == nil or e == nil then
-      -- Neither a token nor a comma: a byte no challenge holds, or a quoted string where no parameter stands,
-      -- passed over whole, so no word inside it is read as a scheme.
+      -- Neither a token nor a comma. Skip an unexpected byte, or consume a stray quoted string whole so no word
+      -- inside it is read as a scheme.
       if i == before then
         if header:sub(i, i) == '"' then
           local _ = quoted()
@@ -401,8 +395,8 @@ function wire.challenge(header: string): wire.Challenge?
         if mine and params[key] == nil then params[key] = value end
         fresh = false
       elseif fresh then
-        -- The token68 of the scheme just read, read again from its start: it may hold a `/`, which a token does
-        -- not, and end in `=`s that pad it.
+        -- Re-read the scheme's token68 from its start, because a token68 can contain `/` (unlike a token) and
+        -- trailing `=` padding.
         local _, last = header:find("^[%w%-._~+/]+=*", s)
         if last ~= nil and last + 1 > i then i = last + 1 end
         fresh = false
@@ -426,16 +420,16 @@ function wire.challenge(header: string): wire.Challenge?
   return { resource_metadata = params["resource_metadata"], scope = scope, error = params["error"] }
 end
 
---- The text of the response to the request `id` (encoded) carrying
---- `result`, nil where `result` holds a string that is not UTF-8.
+--- Returns the JSON-RPC response text for encoded request `id` and `result`, or nil if `result` holds a non-UTF-8
+--- string.
 function wire.response(id: string, result: Json.Value): string?
   local text, _ = Json.encode(result)
   if text == nil then return nil end
   return '{"jsonrpc":"2.0","id":' .. id .. ',"result":' .. text .. "}"
 end
 
---- The text of an error response to `id` (encoded; nil where the id
---- could not be read), of `code` and `message`, and `data` where given.
+--- Returns the JSON-RPC error response text with `code`, `message`, and optional `data` for encoded `id` (or nil if
+--- the id could not be read).
 function wire.error(id: string?, code: integer, message: string, data?: Json.Value): string
   local out = '{"jsonrpc":"2.0",' .. (if id ~= nil then '"id":' .. id .. "," else "" end) ..
     '"error":{"code":' .. tostring(code) .. ',"message":' .. Json.quote(message)
@@ -464,15 +458,16 @@ end
 
 local PROGRESS_PARAMS <const>: Shape.Typed<ProgressParams> = Shape.record_of("ProgressParams")
 
---- `token`, a request's id or a progress token, encoded as JSON (`1`, `"a"`), as [`wire.Message.id`] is: nil where it
---- is neither a string nor an integer.
+--- Returns `token` (a request id or progress token) encoded as JSON (`1`, `"a"`), matching [`wire.Message.id`], or
+--- nil if it is neither a string nor an integer.
 local function encoded_id(token: any): string?
   if token is string then return Json.quote(token) end
   if math.type(token) == "integer" then return tostring(token) end
   return nil
 end
 
---- The progress `params` says, and its token encoded as JSON (`1`, `"a"`), or nil where they are not progress's.
+--- Returns the progress from `params` and its token encoded as JSON (`1`, `"a"`), or nil if `params` is not a
+--- progress notification.
 function wire.progress_of(params: any): (Mcp.Progress, string) | (nil)
   local p, _ = PROGRESS_PARAMS:into(params)
   if p == nil then return nil end
@@ -483,8 +478,7 @@ end
 
 wire.META_SUBSCRIPTION = "io.modelcontextprotocol/subscriptionId"
 
---- The id of the subscription a notice's `params` names in its `_meta`, encoded as JSON as [`wire.Message.id`] is,
---- or nil where it names none.
+--- Returns the subscription id in `_meta` of `params`, encoded as JSON like [`wire.Message.id`], or nil if absent.
 function wire.subscription_id(params: any): string?
   local p, _ = Json.to_object(params)
   if p == nil then return nil end
@@ -506,9 +500,8 @@ function wire.needs_input(result: any): boolean
   return kind ~= nil and kind.resultType == "input_required"
 end
 
---- Whether `result` is a final result: true, or nil and why for one that is no object, asks
---- for more ("input_required", which this client never declared a
---- capability for) or names a kind no revision defines.
+--- Returns true if `result` is a final result, or nil and a failure. Fails if `result` is not an object, asks for
+--- "input_required" (which this client never declared a capability for), or names a kind no revision defines.
 function wire.complete(result: any): (true) | (nil, Failure)
   local kind, why = KIND:into(result)
   if kind == nil then return nil, bad("a result that is not an object: " .. tostring(why)) end
@@ -520,8 +513,8 @@ function wire.complete(result: any): (true) | (nil, Failure)
   return nil, bad("a result of the kind " .. Json.quote(said) .. ", which this client does not know")
 end
 
---- What the result that needs input, `result`, asks, or nil and why it does not fit: at least one of its requests or
---- its state, and no more than 16 requests.
+--- Returns what `result` asks, or nil and why it does not fit. `result` is a result that needs input. It must have at
+--- least one of its requests or its state, and no more than 16 requests.
 function wire.needs_of(result: any): (wire.Needs) | (nil, Failure)
   local r, why = INPUT_REQUIRED:into(result)
   if r == nil then
@@ -597,7 +590,7 @@ end
 
 local ACTIONS <const>: {string: Mcp.ElicitAction} = { accept = "accept", decline = "decline", cancel = "cancel" }
 
---- The response to an elicitation `value` holds, from a client, or nil and why it does not fit.
+--- Returns the client's elicitation response decoded from `value`, or nil and a failure.
 function wire.elicited_of(value: any): (Mcp.Elicited) | (nil, Failure)
   local r, why = ELICIT_RESULT:into(value)
   if r == nil then
@@ -657,8 +650,7 @@ function wire.tool_result_of(result: any): (Mcp.ToolResult) | (nil, Failure)
   return { content = r.content, structuredContent = structured, isError = r.isError }
 end
 
---- How a peer names itself in `value`, nil where it does not, or not
---- as the protocol says.
+--- Returns how a peer names itself in `value`, or nil if absent or not as the protocol specifies.
 function wire.implementation_of(value: any): Mcp.Implementation?
   if value == nil then return nil end
   local i, _ = INFO:into(value)
@@ -719,9 +711,8 @@ function wire.prompt_result_of(result: any): (Mcp.PromptResult) | (nil, Failure)
   return { description = r.description, messages = r.messages }
 end
 
---- The names of the variables of the RFC 6570 URI template `template`,
---- each once, in the order they first appear: `{owner}`, `{+path}`,
---- `{?q,page}` and `{list*}` give `owner`, `path`, `q`, `page`, `list`.
+--- Returns the variable names in the RFC 6570 URI template `template`, each once, in order of first appearance. For
+--- example, `{owner}`, `{+path}`, `{?q,page}` and `{list*}` give `owner`, `path`, `q`, `page`, `list`.
 function wire.template_variables(template: string): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -738,8 +729,8 @@ function wire.template_variables(template: string): {string}
   return out
 end
 
---- The params of `completion/complete` asking `c`, or why it cannot be
---- asked: it names both of a prompt and a template, or neither.
+--- Returns the `completion/complete` params for `c`, or nil and a failure if `c` names both a prompt and a template,
+--- or neither.
 function wire.completing(c: Mcp.Completing): ({string: Json.Value}) | (nil, Failure)
   local prompt, template = c.prompt, c.template
   local ref: {string: Json.Value}
@@ -762,8 +753,8 @@ function wire.completing(c: Mcp.Completing): ({string: Json.Value}) | (nil, Fail
   return params
 end
 
---- What the params `params` of `completion/complete` ask, or why they
---- do not fit: words for an invalid params refusal.
+--- Returns the completion request from `completion/complete` `params`, or nil and an error message for an
+--- invalid-params refusal.
 function wire.completing_of(params: any): (Mcp.Completing) | (nil, string)
   local p, why = COMPLETE_PARAMS:into(params)
   if p == nil then return nil, "completion/complete: " .. tostring(why) end
@@ -790,7 +781,7 @@ function wire.completion(c: Mcp.Completion): {string: Json.Value}
     values[i] = assert(c.values[i])
   end
   local fields: mut {string: Json.Value} = { values = McpJson.strings(values) }
-  -- A total is never below the values given, nor below 0; one left out is known where the values are cut.
+  -- Total is never below the given value count or 0. When omitted and the values are cut, the full count is known.
   local total = c.total
   local cut = #c.values > Mcp.MAX_COMPLETIONS
   if total ~= nil and total >= 0 then
@@ -802,7 +793,7 @@ function wire.completion(c: Mcp.Completion): {string: Json.Value}
   return { completion = fields }
 end
 
---- The completion a server sent, or why it does not fit.
+--- Returns the completion a server sent, or nil and a failure if it does not fit.
 function wire.completion_of(result: any): (Mcp.Completion) | (nil, Failure)
   local r, why = COMPLETE_RESULT:into(result)
   if r == nil then return nil, bad("a completion that does not fit: " .. tostring(why)) end

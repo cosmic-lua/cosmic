@@ -1,36 +1,29 @@
---- The way to a host for a program with private networks of its own: a
---- tailnet ([`cosmic.tailnet`]), a WireGuard tunnel
---- ([`cosmic.wireguard`]), or both, each reached by this process and not
---- by the machine. A [`Router`] says which network takes a host
---- ([`Router.way`]), and connects by it ([`Router.dial`]).
+--- Routes connections for a program with its own private networks, such as a tailnet ([`cosmic.tailnet`]), a
+--- WireGuard tunnel ([`cosmic.wireguard`]), or both, reached by this process rather than the machine. A [`Router`]
+--- picks which network handles a host ([`Router.way`]) and dials through it ([`Router.dial`]).
 ---
 ---     local router = Router.new({ Router.tailnet{ node = node }, Router.wireguard{ config = config, tunnel = tunnel } })
 ---     local conn = assert(router:dial("db.example.ts.net", 5432, Clock.seconds(10)))
 ---
---- The first of these that holds decides:
+--- The first matching rule decides:
 ---
---- 1. A loopback, link-local or unspecified address, and `localhost`, are
----    outside: this machine and its link have them, and no network does.
---- 2. The first network that claims the host ([`Network.claims`]), a name
----    under its domain or an address of its ranges, takes it, or the first
----    that knows an address for the name and asks no server for it.
---- 3. The first network whose servers have an address for the name takes it
----    ([`Network.lookup`]). No answer from them is as none.
---- 4. A private address, a name of one label, and one under `local` are
----    outside.
---- 5. A network that carries the rest takes it
----    ([`Network.carries_rest`]): an exit node, or a tunnel whose
----    `AllowedIPs` hold most addresses.
---- 6. All else is outside.
+--- 1. A loopback, link-local, or unspecified address, or `localhost`, is outside. This machine and its link own
+---    those, not any network.
+--- 2. The first network that claims the host ([`Network.claims`]) by its domain or address ranges takes it.
+---    Otherwise, the first network that knows an address for the name without querying a server takes it.
+--- 3. The first network whose servers return an address for the name takes it ([`Network.lookup`]). No response
+---    counts as no address.
+--- 4. A private address, a single-label name, or a name under `local` is outside.
+--- 5. A network that carries the rest ([`Network.carries_rest`]) takes it, such as an exit node or a tunnel whose
+---    `AllowedIPs` cover most addresses.
+--- 6. Everything else is outside.
 ---
---- By rules 2 and 3 an address found for a name goes on as if it had been
---- asked for itself, where the network that found it does not take it. By rule 5
---- the last in the list takes the host: a tunnel for everything, listed after
---- a tailnet, leaves it its own hosts, and goes before its exit node. A network
---- that is down still takes what is its own, and the connection fails:
---- nothing goes another way meanwhile. A host that is outside fails with [`NetProxy.outside`], and
---- the caller decides what that means: a proxy refuses it, and
---- [`NetProxy.or_direct`] dials it by the machine's own network.
+--- In rules 2 and 3, if a network finds an address for a name but does not take that address, routing continues as if
+--- the address had been requested directly. In rule 5, the last matching network in the list wins. A catch-all tunnel
+--- listed after a tailnet leaves the tailnet its own hosts while taking precedence over the tailnet's exit node. A
+--- network that is down still takes its own hosts and the connection fails, rather than falling back to another
+--- network. A host that is outside fails with [`NetProxy.outside`]. The caller decides what to do: a proxy refuses
+--- it, and [`NetProxy.or_direct`] dials it on the machine's own network.
 --- @public
 
 local Address = require("cosmic.relay.address")
@@ -47,98 +40,94 @@ local type Wireguard = require("cosmic.wireguard")
 
 --- A network that takes some hosts.
 local interface Network
-  --- What it is called where a host is of no network: "the tailnet".
+  --- The network's name when no network takes a host, such as "the tailnet".
   name: string
   --- Whether finding an address asks a server, which then hears the name.
   asks: boolean
-  --- Whether `host`, a name or a numeric address, is its own, known there
-  --- or not and up or not. It asks no one.
+  --- Returns whether `host` (a name or numeric address) belongs to this network, even if it is unknown or down. Asks
+  --- no server.
   claims: function(Network, host: string): boolean
-  --- The numeric address it has for the name `host`; nil for none.
+  --- Returns the numeric address for `host`, or nil if none.
   lookup: function(Network, host: string): string?
-  --- Whether it takes every public host.
+  --- Returns whether this network takes every public host.
   carries_rest: function(Network): boolean
-  --- Connects to `host`; nil and why where it is down.
+  --- Connects to `host`, or returns nil and a Failure when it is down.
   dial: function(Network, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
 end
 
 --- What takes a host.
 local record Way
-  --- The network; nil where the host is outside.
+  --- The network, or nil if the host is outside.
   network?: Network
-  --- What the network is to dial: the host, or the address it has for it.
+  --- The host to dial, or the address the network has for that host.
   host: string
-  --- Whether a network claims the host or has an address for it (rules 2
-  --- and 3), one that no network reaches too: it is no host of the
-  --- public's, nor of the machine's own network.
+  --- Whether a network claims the host or has an address for it (rules 2 and 3), even if no network reaches it. Such
+  --- a host is neither public nor on the machine's own network.
   own: boolean
 end
 
---- What [`Router.way`] takes.
+--- Options for [`Router.way`].
 local record WayOptions
-  --- Whether no server is to hear the name: the tunnel's DNS is not
-  --- asked then, and a name that only it knows is outside.
+  --- When true, no server is queried for the name. The tunnel's DNS is not queried, and a name known only to it is
+  --- outside.
   quiet?: boolean
 end
 
---- What [`Router.tailnet`] takes of a node: a [`cosmic.tailnet.Node`], or a test's.
+--- The node interface [`Router.tailnet`] uses: a [`cosmic.tailnet.Node`] or a test implementation.
 local interface Node
-  --- The address of a name of the tailnet, as [`cosmic.tailnet.Node.lookup`].
+  --- Returns the address of a tailnet name, like [`cosmic.tailnet.Node.lookup`].
   lookup: function(Node, name: string): string?
   --- Connects over the tailnet, as [`cosmic.tailnet.Node.dial`].
   dial: function(Node, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
-  --- The tailnet's MagicDNS suffix, as [`cosmic.tailnet.Node.suffix`].
+  --- Returns the tailnet's MagicDNS suffix, like [`cosmic.tailnet.Node.suffix`].
   suffix: function(Node): string
-  --- Whose an address of the tailnet is, false for no one's, as
-  --- [`cosmic.tailnet.Node.whois`].
+  --- Returns who owns a tailnet address, or false if no one does, like [`cosmic.tailnet.Node.whois`].
   whois: function(Node, address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
 end
 
---- What [`Router.wireguard`] takes of a tunnel: a [`cosmic.wireguard.Tunnel`], or a
---- test's.
+--- The tunnel interface [`Router.wireguard`] uses: a [`cosmic.wireguard.Tunnel`] or a test implementation.
 local interface Tunnel
-  --- What it was made of.
+  --- The tunnel's configuration.
   config: Wireguard.Config
-  --- Whether a peer takes the address, as [`cosmic.wireguard.Tunnel.takes`].
+  --- Returns whether a peer takes the address, like [`cosmic.wireguard.Tunnel.takes`].
   takes: function(Tunnel, address: string): boolean
-  --- The addresses of a name, as [`cosmic.wireguard.Tunnel.resolve`].
+  --- Returns the addresses for a name, like [`cosmic.wireguard.Tunnel.resolve`].
   resolve: function(Tunnel, name: string, timeout_ns?: integer): ({string}) | (nil, Failure)
   --- Connects through the tunnel, as [`cosmic.wireguard.Tunnel.dial`].
   dial: function(Tunnel, host: string, port: integer, opts?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
-  --- How its peers stand, as [`cosmic.wireguard.Tunnel.status`].
+  --- Returns the status of the tunnel's peers, like [`cosmic.wireguard.Tunnel.status`].
   status: function(Tunnel): {Wireguard.PeerStatus}
 end
 
---- What [`Router.tailnet`] takes.
+--- Options for [`Router.tailnet`].
 local record TailnetOptions
-  --- The node; nil while there is none.
+  --- The node, or nil if there is none.
   node?: Node
-  --- What the tailnet's names end in, for while there is no node to say.
+  --- The tailnet's name suffix, used when no node is present.
   suffix?: string
   --- Why there is no node.
   away?: Failure
-  --- Whether the node has an exit node ([`cosmic.tailnet.Node.use_exit_node`]),
-  --- there now or not. False when nil.
+  --- Whether the node uses an exit node ([`cosmic.tailnet.Node.use_exit_node`]), whether the node is present or not.
+  --- Defaults to false.
   exit?: boolean
 end
 
---- What [`Router.wireguard`] takes.
+--- Options for [`Router.wireguard`].
 local record WireguardOptions
-  --- Its config; nil for one that cannot be read, which may be for every host.
+  --- The tunnel's config, or nil if it cannot be read and may apply to every host.
   config?: Wireguard.Config
-  --- The tunnel; nil while it is not up.
+  --- The tunnel, or nil while it is down.
   tunnel?: Tunnel
   --- Why it is not up.
   away?: Failure
 end
 
---- Of Tailscale's addresses, 4via6: a subnet router's way to the hosts of
---- its routes, which the node does not take (see the TODO below).
+--- Tailscale's 4via6 prefix for subnet router hosts, which the node does not take (see the TODO below).
 local VIA6 <const> = assert(Ip.prefix("fd7a:115c:a1e0:b1a::/64"))
 
---- How long a name's address may be waited for.
+--- Maximum time to wait for a name lookup.
 local LOOKUP_NS <const> = Clock.seconds(5)
---- How long a tunnel's DNS is not asked about names that may be anyone's, after it answered nothing.
+--- How long to skip querying a tunnel's DNS for unclaimed names after it gives no response.
 local QUIET_NS <const> = Clock.seconds(30)
 
 -- TODO: subnet routes (a peer's advertised ranges, and their 4via6
@@ -162,10 +151,10 @@ local class TailnetNetwork is Network
       return node ~= nil and node:whois(host) ~= false
     end
     local suffix = if node ~= nil then node:suffix() else self.kept end
-    -- A suffix of one label would be a whole part of the public's names, such as com.
+    -- A single-label suffix would match a whole public top-level domain, such as com.
     if suffix:find(".", 1, true) ~= nil and HostName.under(host, suffix) then return true end
     if node ~= nil and suffix ~= "" then return false end
-    -- It may be a machine's name, which only a node that is up can tell.
+    -- This may be a tailnet machine name, which only a running node can confirm.
     return HostName.under(host, "ts.net") or HostName.bare(host):find(".", 1, true) == nil
   end
 
@@ -181,7 +170,7 @@ local class TailnetNetwork is Network
   function dial(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local node = self.node
     if node == nil then return nil, self.away or Failure.new("the tailnet's node is not up") end
-    -- The tailnet's own to name, so never looked for elsewhere.
+    -- Names under the tailnet suffix belong to the tailnet, so never look them up elsewhere.
     if HostName.under(host, node:suffix()) and node:lookup(host) == nil then
       return nil, Failure.new("no node or service of the tailnet is named " .. host)
     end
@@ -189,12 +178,12 @@ local class TailnetNetwork is Network
   end
 end
 
---- Which part of `whole` the `prefixes` take: 0 to 1.
+--- Returns the fraction of `whole` covered by `prefixes`, from 0 to 1.
 local function share(prefixes: {Ip.Prefix}, whole: Ip.Prefix): number
   local function covers(outer: Ip.Prefix, inner: Ip.Prefix): boolean
     return outer.bits <= inner.bits and Ip.contains(outer, inner.bytes)
   end
-  -- Of two prefixes, one holds the other or they share nothing, and in this order one stands before all that it holds.
+  -- Two prefixes either do not overlap or one contains the other; sorting puts each prefix before any it contains.
   local sorted = table.move(prefixes, 1, #prefixes, 1, {})
   table.sort(sorted, function(a: Ip.Prefix, b: Ip.Prefix): boolean
     return if a.bytes == b.bytes then a.bits < b.bits else a.bytes < b.bytes end
@@ -210,7 +199,7 @@ local function share(prefixes: {Ip.Prefix}, whole: Ip.Prefix): number
   return part
 end
 
---- The prefixes that the peers of `config` take.
+--- Returns the prefixes that the peers of `config` take.
 local function taken(config: Wireguard.Config): {Ip.Prefix}
   local out: mut {Ip.Prefix} = {}
   for _, peer in ipairs(config.peers) do
@@ -222,13 +211,13 @@ local function taken(config: Wireguard.Config): {Ip.Prefix}
   return out
 end
 
---- Whether `prefixes` are of a tunnel for the internet: they take most of the addresses of a family, as `0.0.0.0/0`
---- does, and `0.0.0.0/1, 128.0.0.0/1`, and all but the private ranges. IPv6's public addresses start with 001.
+--- Returns whether `prefixes` cover most of an address family, indicating an internet tunnel. Examples include
+--- `0.0.0.0/0`, `0.0.0.0/1, 128.0.0.0/1`, and all except private ranges. Public IPv6 addresses start with 001.
 local function takes_most(prefixes: {Ip.Prefix}): boolean
   return share(prefixes, Ip.prefix("0.0.0.0/0")!) > 0.5 or share(prefixes, Ip.prefix("2000::/3")!) > 0.5
 end
 
---- How many bytes the peers of `tunnel` have sent.
+--- Returns the total bytes received from the peers of `tunnel`.
 local function received(tunnel: Tunnel): integer
   local bytes = 0
   for _, peer in ipairs(tunnel:status()) do
@@ -246,13 +235,13 @@ local class TunnelNetwork is Network
   most: boolean
   tunnel?: Tunnel
   away?: Failure
-  --- Until when its DNS is not asked about names that may be anyone's.
+  --- Time until which the tunnel's DNS is not queried for unclaimed names.
   mut quiet_until: integer
 
   function claims(self, host: string): boolean
     local bytes = Packet.address(host)
     if bytes ~= nil then
-      -- For a tunnel that carries the rest, all but the addresses of private networks is of the rest.
+      -- For a tunnel that carries the rest, every non-private address belongs to the rest.
       if self.most and not Address.is_local(host) and not Ip.tailscale(bytes) then return false end
       for _, prefix in ipairs(self.prefixes) do
         if Ip.contains(prefix, bytes) then return true end
@@ -262,7 +251,7 @@ local class TunnelNetwork is Network
     for _, domain in ipairs(self.domains) do
       if HostName.under(host, domain) then return true end
     end
-    -- Its DNS would be asked for a name of one label, and no one else is to hear it meanwhile.
+    -- The tunnel's DNS handles single-label names when up; claim them while down so no other server sees them.
     return self.most and self.tunnel == nil and HostName.is_local(host)
   end
 
@@ -271,12 +260,12 @@ local class TunnelNetwork is Network
     if tunnel == nil or #tunnel.config.dns == 0 or Clock.monotonic_ns() < self.quiet_until then
       return nil
     end
-    -- What it takes anyway, it looks up as it dials.
+    -- Hosts this tunnel takes anyway are resolved during dial.
     if self:claims(host) or (self.most and not HostName.is_local(host)) then return nil end
     local before = received(tunnel)
     local found, why = tunnel:resolve(host, LOOKUP_NS)
     if found == nil then
-      -- A peer that sent something meanwhile is there: only the name's own servers are not.
+      -- If a peer sent bytes during the lookup, the tunnel is up and only the name's servers timed out.
       if why.kind == "timeout" and received(tunnel) == before then
         self.quiet_until = Clock.monotonic_ns() + QUIET_NS
       end
@@ -299,7 +288,7 @@ local class TunnelNetwork is Network
   end
 end
 
---- The first network that claims `host`; nil for none.
+--- Returns the first network that claims `host`, or nil if none.
 local function owner_of(networks: {Network}, host: string): Network?
   for _, network in ipairs(networks) do
     if network:claims(host) then return network end
@@ -307,7 +296,7 @@ local function owner_of(networks: {Network}, host: string): Network?
   return nil
 end
 
---- The last network that carries the rest; nil for none.
+--- Returns the last network that carries the rest, or nil if none.
 local function rest_of(networks: {Network}): Network?
   for i = #networks, 1, -1 do
     local network = networks[i]!
@@ -316,7 +305,7 @@ local function rest_of(networks: {Network}): Network?
   return nil
 end
 
---- What takes the numeric address `address`.
+--- Returns which network takes the numeric address `address`.
 local function way_to(networks: {Network}, address: string): Way
   if Address.is_here(address) then return { host = address, own = false } end
   local owner = owner_of(networks, address)
@@ -333,27 +322,26 @@ local class Router
   type Way = Way
   type WayOptions = WayOptions
   type WireguardOptions = WireguardOptions
-  --- The networks, the one asked first at the front.
+  --- The networks, with the first queried at the front.
   networks: {Network}
 
-  --- Which network takes `host`, a name or a numeric address, by the
-  --- module's rules. It connects to nothing, but may ask a tunnel's DNS
-  --- for a name, and wait for it; with `opts.quiet` it asks no one.
+  --- Returns which network takes `host` (a name or numeric address) under the module's rules. Connects to nothing,
+  --- but may query a tunnel's DNS and wait for a response. When `opts.quiet` is true, queries no server.
   function way(self, host: string, opts?: WayOptions): Way
-    -- An address in one spelling: a final dot, or IPv6's form of an IPv4 one, is no other host.
+    -- Normalize the spelling: a trailing dot or IPv4-mapped IPv6 form refers to the same host.
     local plain = Ip.unmap_text(HostName.bare(host))
     if Packet.address(plain) ~= nil then return way_to(self.networks, plain) end
-    -- Nor is an address with a zone (`fe80::1%eth0`) or half of one a name to ask for.
+    -- Do not query an address with a zone (`fe80::1%eth0`) or a partial address as a hostname.
     if plain == "" or plain:find(":", 1, true) ~= nil or HostName.under(host, "localhost") then
       return { host = host, own = false }
     end
     local quiet = opts ~= nil and opts.quiet == true
-    -- No server hears a name that a network has.
+    -- Check local networks first so no server sees a name that a network already has.
     for _, asks in ipairs(if quiet then { false } else { false, true } end) do
       for _, network in ipairs(self.networks) do
         local address = if network.asks == asks then network:lookup(host) else nil end
         if address ~= nil then
-          -- An address of its own is its to reach, whoever else has one like it.
+          -- If the network claims the resolved address, use that network even if another also claims it.
           if network:claims(address) and not Address.is_here(address) then
             return { network = network, host = address, own = true }
           end
@@ -368,12 +356,11 @@ local class Router
     return { network = if HostName.is_local(host) then nil else rest_of(self.networks) end, host = host, own = false }
   end
 
-  --- Connects to `host` at `port` by the network that takes it ([`way`]),
-  --- waiting at most `timeout_ns` once the way is known. Nil and a [`Failure`]
-  --- where that network is down or the connection fails, and one that
-  --- [`NetProxy.is_outside`] holds of where no network takes the host.
+  --- Connects to `host` at `port` through the network that takes it ([`way`]), waiting at most `timeout_ns` once the
+  --- route is known. Returns nil and a [`Failure`] if that network is down or the connection fails. If no network
+  --- takes the host, the returned [`Failure`] satisfies [`NetProxy.is_outside`].
   function dial(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    -- What [`NetProxy.carries_out`] asks for is dialed by no network, nor waited for.
+    -- A [`NetProxy.carries_out`] probe is neither dialed by any network nor waited for.
     local asked = host == NetProxy.NO_HOST
     local way = if asked then { network = rest_of(self.networks), host = host, own = false } else self:way(host) end
     local network = way.network
@@ -393,7 +380,7 @@ local class Router
     return network:dial(way.host, port, timeout_ns)
   end
 
-  --- [`dial`] as a function, for [`NetProxy.serve`].
+  --- Returns [`dial`] wrapped as a function for [`NetProxy.serve`].
   function dialer(self): NetProxy.Dial
     return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
       return self:dial(host, port, timeout_ns)
@@ -401,23 +388,22 @@ local class Router
   end
 end
 
---- A router over `networks`, in the order that the module's rules go by.
+--- Returns a router over `networks`, in the order used by the module's rules.
 function Router.new(networks: {Network}): Router
   return { networks = networks }
 end
 
---- The tailnet of a node: it claims the names under its own suffix and
---- Tailscale's addresses, but 4via6. While no node says the suffix, it claims
---- each name under `ts.net` and each of one label too.
+--- Returns a tailnet network for a node. It claims names under the tailnet's suffix and Tailscale addresses except
+--- 4via6. While no node provides a suffix, it also claims names under `ts.net` and single-label names.
 function Router.tailnet(opts: TailnetOptions): Network
   local network: TailnetNetwork = { name = "the tailnet", asks = false, node = opts.node, kept = opts.suffix or "", away = opts.away,
     exit = opts.exit == true }
   return network
 end
 
---- A WireGuard tunnel: it claims the addresses that its peers'
---- `AllowedIPs` hold (of one that carries the rest, the private ones), and the names under the domains of its `DNS`. Any other name is
---- asked of its `DNS` servers, which so hear it.
+--- Returns a WireGuard tunnel network. It claims addresses in its peers' `AllowedIPs` (only private addresses if the
+--- tunnel carries the rest) and names under its `DNS` domains. Any other name is queried from its `DNS` servers,
+--- which then see the name.
 function Router.wireguard(opts: WireguardOptions): Network
   local config = opts.config
   local prefixes: {Ip.Prefix} = if config ~= nil then taken(config) else {} end
