@@ -238,10 +238,11 @@ async function tool() {
   const module = await WebAssembly.compile(readFileSync(`${folder}/core.wasm`)), bytes = new PartedBytes({...index, url: folder}, Array.from({length: index.start}, (_, number) => part(number)));
   bytes.load = url => { const number = Number(/(\d+)\.wasm(\?|$)/.exec(url)[1]); late.push(number); return part(number); };
   const whole = Buffer.alloc(index.size), source = 'local function main(): integer\n  print("ran", 6 * 7)\n  return 3\nend\nreturn main\n'; const given = one => new TextEncoder().encode(one); let said = '';
+  const tree = 'local Env = require("cosmic.env")\nlocal One = require("lib.one")\nlocal typed = assert(require("cosmic.stream").read_all(require("cosmic.stream").from_fd(0))):sub(1, -2)\nprint(typed .. " " .. table.concat(arg, "|") .. " " .. tostring(Env.get("COSMIC_RUN_BUILT")) .. " " .. require("cosmic.stream").read_all(require("cosmic.stream").from_fd(3))! .. (if collectgarbage("count") < 4096 then " small" else " large" end))\nrequire("cosmic.proc").exit(2 + One.two)\n';
   const run = async (words, input = '', last = null, more = {}, says = () => {}) => {
     said = ''; late.length = 0;
     const host = new Host({args: ['cosmic', '--database', '/cosmic.db', ...words], env: {HOME: '/root', PWD: '/work', PATH: '/bin'}, out: (_, some) => { said += text(some); says(host); if (last?.test(said)) host.stdin.end(); }, ...more,
-      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/far': given('#!page\n'), '/work/bad.tl': given(source.replace('3', '"3"'))}});
+      files: {'/cosmic.db': bytes, '/work/good.tl': given(source), '/work/far': given('#!page\n'), '/work/bad.tl': given(source.replace('3', '"3"')), '/tree/main.tl': given(tree), '/tree/word': given('given'), '/tree/lib/one.tl': given('local record One\n  two: integer\nend\nOne.two = 2\nreturn One\n')}});
     host.stdin.opened(); host.stdin.push(given(input)); if (!last) host.stdin.end();
     return host.run(module);
   };
@@ -269,6 +270,8 @@ async function tool() {
   assert.equal(await run(['sh', '-c', 'cosmic far'], '', null, {away}), 5, said); assert.equal(said, 'far says\n');
   // A signal that has come ends the shell, which then starts the program beside it.
   let sent = false; assert.equal(await run(['sh', '-c', `echo first; ${pid}`], '', null, {}, host => { if (!sent) { sent = true; host.guards(15) || host.stop(15); } }), -1, said);
+  // A file run in a tree builds first. Its program then starts anew, without the Lua that the build held, some 7 MB; all else is as it was.
+  assert.equal(await run(['sh', '-c', 'echo typed | cosmic /tree/main.tl a "b c" 3</tree/word']), 4, said); assert.match(said, /^typed a\|b c nil given small$/m);
   assert(index.start < count / 4, `a page waits for ${index.start} of ${count} parts`);
   assert.equal(bytes.read(whole, 0), index.size); assert.equal(crypto.createHash('sha256').update(whole).digest('hex'), index.sha256);
 }

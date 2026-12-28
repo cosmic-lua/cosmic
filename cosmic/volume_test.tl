@@ -24,6 +24,18 @@ local function read(path: string): string
   return (assert(Fs.read(path)))
 end
 
+--- A program opens a volume that another is writing in, and reads it as it was.
+local function test_a_volume_opens_while_another_program_writes(tmp: string)
+  local path = tmp .. "/v.db"
+  assert(assert(Volume.open(path)):close())
+  local writer <close> = assert(Sqlite.open(path, { writable = true }))
+  assert(writer:exec("BEGIN IMMEDIATE"))
+  local volume <close> = assert(Volume.open(path))
+  assert(volume:mount(tmp .. "/v"))
+  assert(assert(Fs.stat(tmp .. "/v")).kind == "dir")
+  assert(writer:exec("ROLLBACK"))
+end
+
 local function test_files_are_written_read_and_listed(tmp: string)
   local home = tmp .. "/home"
   local volume <close> = mounted(home)
