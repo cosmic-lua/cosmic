@@ -378,23 +378,19 @@ function Proc.color(fd: integer): boolean
   return Proc.tty(fd) and (Env.get("NO_COLOR") or "") == "" and Env.get("TERM") ~= "dumb"
 end
 
---- A pipe that holds `keys`, those of mounted volumes, and is still open once another program has taken the place of this one.
-local function passed_on(keys: string): (integer) | (nil, Failure)
-  local reader, trouble = Mounts.pipe_of(keys)
-  if reader == nil then
-    return nil, Failure.new("the keys of the mounted volumes: " .. trouble)
-  end
-  local kept, why, errno = sys.dup(reader)
-  if kept == nil then
-    local _, _ = sys.close(reader)
-    return nil, Failure.of_errno(errno, why)
+--- A descriptor of what `fd` has open that is still open once another program has taken the place of this one, 10 or the
+--- next that is free: past those a script names, which have one digit.
+local function passed_on(fd: integer): (integer) | (nil, Failure)
+  local number = 10
+  while true do
+    local taken, _ = sys.fstat(number)
+    if taken == nil then break end
+    number = number + 1
   end
   -- A descriptor closes as another program starts, but for one that dup2 made.
-  local made, made_why, made_errno = sys.dup2(reader, kept)
-  local _, _ = sys.close(reader)
-  if made then return kept end
-  local _, _ = sys.close(kept)
-  return nil, Failure.of_errno(made_errno, made_why)
+  local made, why, errno = sys.dup2(fd, number)
+  if not made then return nil, Failure.of_errno(errno, why) end
+  return number
 end
 
 --- Replaces this process with the program `argv[1]` names, run with
@@ -405,24 +401,29 @@ end
 --- searched. It returns only when it fails, with a [`Failure`] about the
 --- path. The program has the mounted volumes ([`cosmic.volume`]) and the current directory, as one that
 --- [`Child.start`] starts has, but no file of a volume that is open here. One that lies in a volume runs from a copy, which
---- nothing removes.
+--- the next start from a volume after its end removes.
 function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local named = argv[1]
   if named == nil then error("proc: argv is empty", 2) end
   local path = named
   local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
   local mounted = Mounts.now
-  -- The pipe with the keys of the volumes, open to be passed on.
-  local passed: integer? = nil
+  -- What is open to be passed on: the pipe with the keys of the volumes, and the lock of the copy.
+  local passed: mut {integer} = {}
   local copy: Mounts.Copied? = nil
   local before: string? = nil
   if mounted ~= nil then
     local handed = mounted.handed()
     local told = ""
     if handed.keys ~= nil then
-      local kept, why = passed_on(handed.keys)
+      local reader, trouble = Mounts.pipe_of(handed.keys)
+      if reader == nil then
+        return Failure.new("the keys of the mounted volumes: " .. trouble)
+      end
+      local kept, why = passed_on(reader)
+      local _, _ = sys.close(reader)
       if kept == nil then return why end
-      passed = kept
+      passed[1] = kept
       told = Mounts.told(kept) or ""
     end
     local given: mut {string: string} = {}
@@ -434,8 +435,15 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
     local copied, why, code = mounted.program(path)
     if copied ~= nil then
       copy, path = copied, copied.path
+      if copied.lock ~= nil then
+        -- Without it the copy still runs, but the next start may remove it.
+        local lock, _ = passed_on(copied.lock)
+        if lock ~= nil then passed[#passed + 1] = lock end
+      end
     elseif why ~= "" then
-      if passed ~= nil then local _, _ = sys.close(passed) end
+      for _, fd in ipairs(passed) do
+        local _, _ = sys.close(fd)
+      end
       return Failure.of_errno(code, why, named)
     end
     -- The system has another directory for one in a volume.
@@ -448,7 +456,9 @@ function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local _, _, errno = sys.execve(path, argv, environment)
   if before ~= nil then local _, _ = sys.chdir(before) end
   if copy ~= nil and copy.remove ~= nil then local _, _ = copy.remove() end
-  if passed ~= nil then local _, _ = sys.close(passed) end
+  for _, fd in ipairs(passed) do
+    local _, _ = sys.close(fd)
+  end
   return Failure.system(errno, named)
 end
 

@@ -1425,32 +1425,40 @@ local function handed(cwd?: string): Mounts.Handed
   return { text = packed(fields), cwd = system, keys = if #keys > 0 then table.concat(keys) else nil end }
 end
 
---- Copies the file that `fd` has open to a new file at `path` with the permission bits `mode`.
-local function copied(fd: integer, path: string, mode: integer): (true) | (nil, string, integer)
-  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
-  if to == nil then return nil, why, errno end
-  local from = 0
-  while true do
-    local data, read_why, read_errno = calls_pread(fd, 1 << 20, from)
-    if data == nil then
-      local _, _ = real.close(to)
-      return nil, read_why, read_errno
-    end
-    if data == "" then break end
-    from = from + #data
-    local rest_of = data
-    while rest_of ~= "" do
-      local wrote, write_why, write_errno = real.write(to, rest_of)
-      if wrote == nil then
-        local _, _ = real.close(to)
-        return nil, write_why, write_errno
+--- The permission bits of a directory that holds a copy and is locked: another user can reach the copy, as the program may
+--- run as one. One that is made and not locked yet has 0700, so nobody takes it for a dead one's.
+local LOCKED <const> = 0x1c9
+
+--- Removes the copies in the directory `temporary` that no process holds any more: their parent was killed.
+local function sweep(temporary: string)
+  local found, _, _ = real.readdir(temporary)
+  for name in pairs(found or {}) do
+    if name:match("^cosmic%-program%-%w%w%w%w%w%w$") ~= nil then
+      local path = temporary .. "/" .. name
+      local st, _, _ = real.lstat(path)
+      if st ~= nil and st.kind == "dir" and st.uid == sys.geteuid() and (st.mode & 0x1ff) == LOCKED then
+        local lock, _, _ = real.open(path, sys.O_RDONLY | sys.O_NOFOLLOW)
+        if lock ~= nil then
+          local dead, _, _ = real.flock(lock, "exclusive", 0)
+          if dead then
+            local _, _ = real.remove_tree(path)
+          end
+          local _, _ = real.close(lock)
+        end
       end
-      rest_of = rest_of:sub(wrote + 1)
     end
   end
+end
+
+--- Copies the file `node` of `files` to a new file at `path`.
+local function copied(files: VolumeFiles, node: Node, path: string): (true) | (nil, string, integer)
+  local to, why, errno = real.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1c0)
+  if to == nil then return nil, why, errno end
+  local put, put_why, put_errno = files:copy(node.id, to)
   local shut, close_why, close_errno = real.close(to)
+  if not put then return nil, put_why, put_errno end
   if not shut then return nil, close_why, close_errno end
-  local set, set_why, set_errno = real.chmod(path, mode)
+  local set, set_why, set_errno = real.chmod(path, node.mode & 0x1ed)
   if not set then return nil, set_why, set_errno end
   return true
 end
@@ -1477,29 +1485,31 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
   if st.kind ~= "file" or (st.mode & 0x49) == 0 then return nil, refused(sys.EACCES) end
   local temporary = Fs.temp_dir()
   local above, _, _ = place(temporary, "follow")
-  if above == nil or above.files ~= nil then temporary = "/tmp" end
+  temporary = if above == nil or above.files ~= nil then "/tmp" else above.path end
+  sweep(temporary)
   local directory, why, errno = real.mkdtemp(temporary .. "/cosmic-program-XXXXXX")
   if directory == nil then return nil, "a copy in " .. temporary .. ": " .. why, errno end
+  -- Where the file system has no such lock, no sweep can take it either.
+  local lock, _, _ = real.open(directory, sys.O_RDONLY)
+  if lock ~= nil then
+    local _, _ = real.flock(lock, "exclusive", 0)
+  end
+  local _, _ = real.chmod(directory, LOCKED)
   local remove = function(): (true) | (nil, string)
     local removed, remove_why, _ = real.remove_tree(directory)
+    if lock ~= nil then
+      local _, _ = real.close(lock)
+    end
     if not removed then return nil, remove_why end
     return true
   end
-  -- The program may run as another user, who is to reach the copy as it reached the program.
-  local _, _ = real.chmod(directory, 0x1c9)
-  local fd, open_why, open_errno = open_node(files, at.path, node, sys.O_RDONLY, nil)
-  if fd == nil then
-    local _, _ = remove()
-    return nil, open_why, open_errno
-  end
   local copy = directory .. "/" .. whole:match("([^/]+)/*$")!
-  local made, copy_why, copy_errno = copied(fd, copy, st.mode & 0x1ed)
-  local _, _ = sys.close(fd)
+  local made, copy_why, copy_errno = copied(files, node, copy)
   if made == nil then
     local _, _ = remove()
     return nil, copy_why, copy_errno
   end
-  return { path = copy, remove = remove }
+  return { path = copy, lock = lock, remove = remove }
 end
 
 --- The fields of a text that `packed` made; as many as it holds whole.

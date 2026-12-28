@@ -20,6 +20,9 @@ end
 local record Copied
   --- Its path outside every volume.
   path: string
+  --- A descriptor that locks the copy. The program is to have it too, so that the copy stays while the program runs, also
+  --- where its parent was killed.
+  lock?: integer
   --- Removes the copy that was made for it, once the program has ended. Nil where none was made.
   remove?: function(): (true) | (nil, string)
 end
