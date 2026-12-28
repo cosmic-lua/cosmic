@@ -1,5 +1,6 @@
 local gen_syscalls = require("internal.build.gen_syscalls")
 local analyzer = require("internal.build.syntax_analyzer")
+local contract_rules = require("lang.contract_rules")
 
 local function lines(parts: {string}): string
   return table.concat(parts, "\n") .. "\n"
@@ -103,6 +104,22 @@ local function test_each_declaration_names_its_header_line()
       "-- line open 25", "-- line O_RDONLY 29" }) do
     assert(source:find("\n" .. want .. "\n", 1, true), want .. " missing from:\n" .. source)
   end
+end
+
+--- The checker's list of the tables of C bindings, which a binary carries, names each target: a table left out would take
+--- the return positions its functions fail with for plain values.
+local function test_the_checkers_bindings_are_the_targets()
+  local paths: mut {string} = {}
+  for i, derivation in ipairs(gen_syscalls.targets) do
+    paths[i] = derivation.path
+  end
+  local bindings: mut {string} = {}
+  for i, path in ipairs(contract_rules.bindings()) do
+    bindings[i] = path
+  end
+  table.sort(paths)
+  table.sort(bindings)
+  assert(table.concat(paths, " ") == table.concat(bindings, " "), table.concat(bindings, " "))
 end
 
 --- The raw process table's declaration is its own record, opened with

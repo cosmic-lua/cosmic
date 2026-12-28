@@ -11,11 +11,12 @@
 ---
 --- A program cannot forget a module, so the session makes it again (`dead` of [`held.Program`]) when one is lost: a module the
 --- stage no longer lists, or a document that stood for a file the stage does not list and is left.
-local Driver = require("internal.build.driver")
+local Driver = require("lang.driver")
 local Pipeline = require("internal.build.pipeline")
-local StandardMeant = require("internal.build.standard_meant")
-local TreeProgram = require("internal.build.tree_program")
-local type SourceParse = require("internal.build.source_parse")
+local Alone = require("lang.alone")
+local StandardMeant = require("lang.standard_meant")
+local TreeProgram = require("lang.tree_program")
+local type SourceParse = require("lang.source_parse")
 
 local record held
   --- The document being checked: the module it is and the source the program was given for it.
@@ -31,7 +32,7 @@ local record held
 
   --- One session's program.
   record Program
-    options: Pipeline.Options
+    options: Alone.Options
     build: Driver.Build
     --- What resolves a `require`: the document being checked, then what serves the module.
     standard: Driver.Provider
@@ -52,7 +53,7 @@ end
 
 --- A program over the options `options`, whose modules but the document are served by `serve`, and whose refused `require` of a
 --- name no module has is told by `meant` what it may have meant.
-function held.new(options: Pipeline.Options, serve: function(module: string): Driver.Source?,
+function held.new(options: Alone.Options, serve: function(module: string): Driver.Source?,
                   meant: function(name: string, file: string): {string}): Program
   local slot: held.Slot = { focus = nil }
   local index = Driver.index({}, none)

@@ -3,7 +3,7 @@
 
 local Csv = require("cosmic.csv")
 local Sqlite = require("cosmic.sqlite")
-local analysis_schema = require("internal.build.analysis_schema")
+local analysis_schema = require("lang.analysis_schema")
 local parses_fixture = require("internal.build.parses_fixture")
 
 --- What [`parses_fixture.dump`] returns for a table `t` of one column per

@@ -1,10 +1,10 @@
 --- Uses of a record's own fields, found through the type the checker gave the value they are read from:
 --- `w:add_file(...)` or `w.add_file` where `w` is a [`Zip.Writer`] is a use of `Writer.add_file` in [`cosmic.zip`],
 --- whatever `w` is called and however it was made. The port of build.receivers's `references`, which asked the fork's
---- reporter for the types; this reads the type report of the driver ([`internal.build.driver`]) by the id of the node.
+--- reporter for the types; this reads the type report of the driver ([`lang.driver`]) by the id of the node.
 ---
 --- A receiver resolves to a symbol when its record is nested under some module's own record ([`Zip.Writer`],
---- [`Stream.Reader`]), as [`internal.build.syntax_report`]'s `owner_of` finds. It resolves too when the record is declared at the top
+--- [`Stream.Reader`]), as [`lang.syntax_report`]'s `owner_of` finds. It resolves too when the record is declared at the top
 --- of its module's file or nested under a record there, as [`Report.home_of`] finds. That record may be the module's own or
 --- another. So `Own.size` and `o.size` are uses, and so are `b.width` and `b.i.w` where `b` is a `local record Box` of the
 --- file. The syntactic half finds a use through a require alias too ([`internal.build.syntax_analyzer`]'s references), and the place
@@ -18,8 +18,8 @@
 --- use of [`Writer.write`] and of `Collector.write`. A class that defines the method itself is the class's alone.
 local Ast = require("lang.ast")
 local type Declarations = require("lang.declarations")
-local Node = require("internal.build.syntax_node")
-local Report = require("internal.build.syntax_report")
+local Node = require("lang.syntax_node")
+local Report = require("lang.syntax_report")
 local Types = require("lang.types")
 
 local record Receivers

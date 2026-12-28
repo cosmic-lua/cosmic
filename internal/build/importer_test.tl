@@ -32,9 +32,9 @@ local writer = require("internal.build.writer")
 local shared_compiles = require("internal.build.shared_compiles")
 local fanout = require("internal.build.compile_fanout")
 local Lexer = require("lang.lexer")
-local StandardMeant = require("internal.build.standard_meant")
+local StandardMeant = require("lang.standard_meant")
 local Parser = require("lang.parser")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local support = require("internal.build.test_support_fixture")
 
 --- Whether the tree is cosmic's own. The tests that read the projection
@@ -662,7 +662,7 @@ end
 
 --- A module's own compile is keyed by its file as well as its import
 --- path: `x.tl` moved to `x/init.tl`, the same module of the same source,
---- is compiled again (internal.build.syntax_contracts' exemptions are by file), while a
+--- is compiled again (lang.syntax_contracts' exemptions are by file), while a
 --- module that requires it, whose compile no file of its dependency
 --- decides, stands, and so does the graph key a test's verdict is kept by.
 local function test_a_module_moved_to_its_init_file_is_compiled_again()
@@ -1102,7 +1102,7 @@ end
 --- every edit, and must not compile every module again for it.
 local function test_compile_identity_follows_the_compiler_not_the_stdlib()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-"))
-  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic",
+  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
       "patch/lua", "vendor/lua", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
@@ -1110,11 +1110,11 @@ local function test_compile_identity_follows_the_compiler_not_the_stdlib()
   assert(Fs.write(root .. "/cosmic/fs.tl", "local record Fs\nend\nreturn Fs\n"))
   assert(Fs.write(root .. "/cosmic/removed.tl",
     "local record Removed\nend\nreturn Removed\n"))
-  assert(Fs.write(root .. "/internal/build/withheld.tl",
+  assert(Fs.write(root .. "/lang/withheld.tl",
     "local Fs = require(\"cosmic.fs\")\nlocal Removed = require(\"cosmic.removed\")\n" ..
       "local record withheld\nend\nwithheld.fs = Fs\nwithheld.removed = Removed\nreturn withheld\n"))
   assert(Fs.write(root .. "/internal/build/importer.tl",
-    "local withheld = require(\"internal.build.withheld\")\nlocal record importer\nend\n" ..
+    "local withheld = require(\"lang.withheld\")\nlocal record importer\nend\n" ..
       "importer.withheld = withheld\nreturn importer\n"))
   local function identities(): {string}
     local handle = assert(work.open(root))
@@ -1136,7 +1136,7 @@ local function test_compile_identity_follows_the_compiler_not_the_stdlib()
   local after_removed = identities()
   assert(after_removed[1] == original[1], "an edit to cosmic.removed moved the compile identity")
   assert(after_removed[2] == original[2], "an edit to cosmic.removed moved the runtime basis")
-  assert(Fs.write(root .. "/internal/build/withheld.tl",
+  assert(Fs.write(root .. "/lang/withheld.tl",
     "local Fs = require(\"cosmic.fs\")\nlocal Removed = require(\"cosmic.removed\")\n" ..
       "local record withheld\nend\nwithheld.fs = Fs\nwithheld.removed = Removed\n" ..
       "withheld.globals = { \"io\" }\nreturn withheld\n"))
@@ -1156,9 +1156,9 @@ local function test_compile_identity_follows_the_checkers_declarations()
   assert(Fs.write(root .. "/vendor/lua/PIN", "version 1"))
   assert(Fs.write(root .. "/lang/prelude.d.tl", "do\nend\n"))
   assert(Fs.write(root .. "/lang/stdlib.d.tl", "do\n   global record Seen\n      n?: integer\n   end\nend\n"))
-  assert(Fs.write(root .. "/internal/build/withheld.tl", "local record withheld\nend\nreturn withheld\n"))
+  assert(Fs.write(root .. "/lang/withheld.tl", "local record withheld\nend\nreturn withheld\n"))
   assert(Fs.write(root .. "/internal/build/importer.tl",
-    "local withheld = require(\"internal.build.withheld\")\nlocal record importer\nend\n" ..
+    "local withheld = require(\"lang.withheld\")\nlocal record importer\nend\n" ..
       "importer.withheld = withheld\nreturn importer\n"))
   local function hashes(): {string}, boolean
     local handle = assert(work.open(root))
@@ -1166,7 +1166,7 @@ local function test_compile_identity_follows_the_checkers_declarations()
     assert(importer.derive(handle))
     local found = assert(identity.record_identities(handle.db))
     local fingerprint = assert(identity.record_fingerprint(handle.db, handle.root))
-    local rows = assert(handle.db:rows("SELECT count(*) FROM files WHERE path GLOB 'lang/*'"))
+    local rows = assert(handle.db:rows("SELECT count(*) FROM files WHERE path GLOB 'lang/*.d.tl'"))
     local compiled = compile_identity(handle)
     work.close(handle)
     return { compiled, found.runtime_basis, fingerprint.image, fingerprint.boot }, assert(rows[1]):integer(1) == 0
@@ -1373,7 +1373,7 @@ end
 --- not in it: the importer is outside the semantic closure.
 local function test_compile_identity_is_the_same_on_a_fresh_database()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-fresh-identity-"))
-  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic",
+  for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang",
       "patch/lua", "vendor/lua", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
   end
@@ -1382,11 +1382,11 @@ local function test_compile_identity_is_the_same_on_a_fresh_database()
     "local record helper\nend\nreturn helper\n"))
   assert(Fs.write(root .. "/internal/build/other.tl",
     "local record other\nend\nreturn other\n"))
-  assert(Fs.write(root .. "/internal/build/withheld.tl",
+  assert(Fs.write(root .. "/lang/withheld.tl",
     "local helper = require(\"internal.build.helper\")\nlocal record withheld\nend\n" ..
       "withheld.helper = helper\nreturn withheld\n"))
   assert(Fs.write(root .. "/internal/build/importer.tl",
-    "local withheld = require(\"internal.build.withheld\")\nlocal other = require(\"internal.build.other\")\n" ..
+    "local withheld = require(\"lang.withheld\")\nlocal other = require(\"internal.build.other\")\n" ..
       "local record importer\nend\nimporter.withheld = withheld\nimporter.other = other\n" ..
       "return importer\n"))
   assert(Fs.write(root .. "/internal/build/writer.tl",
@@ -2101,7 +2101,7 @@ local function test_a_file_with_a_global_is_not_checked_where_that_is_not_sound(
   end
 end
 
---- [`internal.build.syntax_contracts`] holds a module's exports to rule 10 as it compiles,
+--- [`lang.syntax_contracts`] holds a module's exports to rule 10 as it compiles,
 --- so an exported function returning a tuple never does.
 local function test_compile_rejects_an_exported_tuple()
   local root = assert(write_fixture("api-contract", {
@@ -2135,7 +2135,7 @@ local function test_compile_rejects_an_exported_tuple()
   assert(refused:find("Bad.split: an exported function returns one result", 1, true), refused)
 end
 
---- The error-slot discipline ([`internal.build.syntax_contracts`]) is checked beside the
+--- The error-slot discipline ([`lang.syntax_contracts`]) is checked beside the
 --- checker as cosmic's own modules compile: a dropped reason refuses
 --- the module, whatever the compiled cache holds.
 local function test_compile_rejects_a_dropped_error_slot()
@@ -2244,18 +2244,18 @@ local function identity_fixture(case: string): string
     ["patch/lua/01.txt"] = "a record",
     ["cosmic/fs.tl"] = module_requiring({}),
     ["cosmic/removed.tl"] = module_requiring({}),
-    ["internal/build/importer.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.plans", "internal.build.withheld", "internal.build.tree",
+    ["internal/build/importer.tl"] = module_requiring({ "lang.analysis_schema", "internal.build.plans", "lang.withheld", "internal.build.tree",
       "internal.build.work", "internal.cosmic.symbols", "internal.build.caches" }),
-    ["internal/build/plans.tl"] = module_requiring({ "internal.build.withheld", "internal.build.bind" }),
-    ["internal/build/derivation.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.cache_names", "internal.build.bind" }),
-    ["internal/build/analysis_schema.tl"] = module_requiring({}),
+    ["internal/build/plans.tl"] = module_requiring({ "lang.withheld", "internal.build.bind" }),
+    ["internal/build/derivation.tl"] = module_requiring({ "lang.analysis_schema", "internal.build.cache_names", "internal.build.bind" }),
+    ["lang/analysis_schema.tl"] = module_requiring({}),
     ["internal/build/bind.tl"] = module_requiring({}),
     ["internal/build/cache_names.tl"] = module_requiring({}),
-    ["internal/build/withheld.tl"] = module_requiring({ "cosmic.fs", "cosmic.removed", "internal.build.withheld_helper" }),
+    ["lang/withheld.tl"] = module_requiring({ "cosmic.fs", "cosmic.removed", "internal.build.withheld_helper" }),
     ["internal/build/withheld_helper.tl"] = module_requiring({}),
     ["internal/build/tree.tl"] = module_requiring({ "cosmic.fs" }),
-    ["internal/build/work.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.todo_scan" }),
-    ["internal/build/todo_scan.tl"] = module_requiring({}),
+    ["internal/build/work.tl"] = module_requiring({ "lang.analysis_schema", "lang.todo_scan" }),
+    ["lang/todo_scan.tl"] = module_requiring({}),
     ["internal/cosmic/symbols.tl"] = module_requiring({}),
     ["internal/build/caches.tl"] = module_requiring({ "cosmic.fs", "internal.build.cache_names", "build.zig" }),
     ["internal/build/zig.tl"] = module_requiring({ "cosmic.fs" }),
@@ -2298,13 +2298,13 @@ end
 --- they store -- the working database's staging and records, the build's
 --- reports, the host's caches and internal/build/zig.tl, which the caches reach, the
 --- catalog of removed names, which only a refusal quotes, though
---- internal.build.withheld requires it -- compiles and parses nothing again: it moves
+--- lang.withheld requires it -- compiles and parses nothing again: it moves
 --- neither the compile identity nor the analyzer's.
 local function test_compile_identity_leaves_out_what_shapes_no_compile()
   local root = identity_fixture("identity-leaves-out")
   local original = identities_of(root)
   assert(identities_of(root)[1] == original[1], "a second open moved the identity")
-  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl",
+  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "lang/todo_scan.tl",
       "internal/cosmic/symbols.tl", "internal/build/caches.tl", "internal/build/zig.tl",
       "cosmic/fs.tl", "cosmic/removed.tl" }) do
     edit(root, path)
@@ -2327,11 +2327,11 @@ local function test_compile_identity_follows_what_shapes_a_compile()
   local original = identities_of(root)
   seen[support.nth(original, 1)] = "the original tree"
   local parsed: {string:boolean} = {
-    ["internal/build/derivation.tl"] = true, ["internal/build/analysis_schema.tl"] = true, ["internal/build/bind.tl"] = true,
+    ["internal/build/derivation.tl"] = true, ["lang/analysis_schema.tl"] = true, ["internal/build/bind.tl"] = true,
     ["internal/build/cache_names.tl"] = true, ["vendor/lua/PIN"] = true, ["patch/lua/01.txt"] = true,
   }
-  for _, path in ipairs({ "internal/build/plans.tl", "internal/build/derivation.tl", "internal/build/withheld.tl", "internal/build/withheld_helper.tl",
-      "internal/build/tree.tl", "internal/build/analysis_schema.tl", "internal/build/bind.tl", "internal/build/cache_names.tl", "vendor/lua/PIN",
+  for _, path in ipairs({ "internal/build/plans.tl", "internal/build/derivation.tl", "lang/withheld.tl", "internal/build/withheld_helper.tl",
+      "internal/build/tree.tl", "lang/analysis_schema.tl", "internal/build/bind.tl", "internal/build/cache_names.tl", "vendor/lua/PIN",
       "patch/lua/01.txt" }) do
     local before = identities_of(root)
     edit(root, path)
@@ -2362,7 +2362,7 @@ end
 --- A `cosmic.*` require is let through whole: it is the standard
 --- library the compile runs on, which the identity leaves out but for the template compiler. This
 --- cannot tell that from data that decides what a compile accepts, so
---- none may be: [`internal.build.withheld`] spells the globals it strips rather than
+--- none may be: [`lang.withheld`] spells the globals it strips rather than
 --- reading [`cosmic.removed`]'s, and requires the catalog by no name a
 --- parse records, for a refusal's words alone.
 ---
@@ -2379,8 +2379,8 @@ local function test_the_compile_walk_is_closed_under_require()
     assert(covered[name] == true or name:match("^cosmic%.") ~= nil or name:match("^internal%.cosmic%.") ~= nil,
       name .. " is the analyzer's but not in the compile identity")
   end
-  for _, name in ipairs({ "internal.build.plans", "internal.build.derivation", "internal.build.module", "internal.build.withheld", "internal.build.tree",
-      "internal.build.analysis_schema", "internal.build.cache_names" }) do
+  for _, name in ipairs({ "internal.build.plans", "internal.build.derivation", "internal.build.module", "lang.withheld", "internal.build.tree",
+      "lang.analysis_schema", "internal.build.cache_names" }) do
     assert(covered[name] == true, name .. " is not in the compile identity: " ..
         table.concat(modules, ", "))
   end
@@ -2398,7 +2398,7 @@ local function test_the_compile_walk_is_closed_under_require()
   local left_out: {string:string} = {
     ["internal.build.identity"] = "fingerprints the tool and defines its identities",
     ["internal.build.work"] = "stages the tree and keeps the records; " ..
-      "the schema a parse's rows are shaped by is internal.build.analysis_schema's",
+      "the schema a parse's rows are shaped by is lang.analysis_schema's",
     ["internal.build.logger"] = "says a refusal ahead of the report of a long compile; what is said, not what is stored",
     ["internal.build.reads.analyzer"] = "a declaration of what text this module reads, which a test's store follows; no code",
   }
@@ -2414,7 +2414,7 @@ local function test_the_compile_walk_is_closed_under_require()
     assert(file ~= nil, name .. " is in the compile identity but is not a module of the tree's")
     local source = assert(Fs.read(file))
     for _, required in ipairs(requires_of(source, file)) do
-      local ours = (required:match("^internal%.build%.") ~= nil or required:match("^cosmic%.") ~= nil) and
+      local ours = (required:match("^internal%.build%.") ~= nil or required:match("^cosmic%.") ~= nil or required:match("^lang%.") ~= nil) and
         not required:match("^internal%.cosmic%.") and tree_file_of(required) ~= nil
       if ours and covered[required] ~= true then
         if name == "internal.build.importer" and left_out[required] ~= nil then
@@ -2488,11 +2488,12 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.importer"] = "coordinates semantic operations and cache transport, and renders diagnostics",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.links"] = "a declaration of what text a module reads, which a test's store follows; no code",
+    ["internal.cosmic.test_policy"] = "reads a test's policy as the parse stores it, and is in the analyzer's identity",
   }
   -- What the checker and the parse reach is left out: the build's own modules of it are in the compile identity, and
   -- the standard library's are what the checker runs on, not what fills a row.
   local reached = assert(CodeWalk.walk({ "internal.build.writer" }, Store.requires, function(name: string, _next: string): boolean
-    return name == "internal.build.pipeline" or name == "internal.build.parse_derive"
+    return name == "internal.build.pipeline" or name == "lang.alone" or name == "internal.build.parse_derive"
   end))
   local unclassified: mut {string} = {}
   local used: mut {string:boolean} = {}
@@ -2520,7 +2521,7 @@ end
 --- it edited. That holds only while the set is closed: every module of
 --- the tree's that one of them requires, as a parse of its source finds
 --- it, is in it too -- including a module only reached through another
---- ([`internal.build.syntax_match`]), and never one the importer alone reaches
+--- ([`lang.syntax_match`]), and never one the importer alone reaches
 --- ([`internal.build.test`]). No semantic module has an exception. The importer
 --- coordinates them from outside the closure. A declaration of a C binding (`internal.cosmic.*`) is
 --- types over the core, not analysis.
@@ -2538,23 +2539,23 @@ local function test_the_analyzer_modules_are_closed_under_require()
   assert(listed["internal.build.derivation"] == true and listed["cosmic.string"] == true, table.concat(modules, ", "))
   assert(listed["internal.build.importer"] ~= true and listed["internal.build.test"] ~= true and listed["internal.build.syntax_receivers"] ~= true,
     table.concat(modules, ", "))
-  for _, name in ipairs({ "internal.build.parse_derive", "internal.build.source_parse", "internal.build.syntax_derivation", "internal.build.syntax_analyzer",
-      "internal.build.syntax_node", "internal.build.markers", "lang.lexer", "lang.parser", "lang.ast", "lang.declarations" }) do
+  for _, name in ipairs({ "internal.build.parse_derive", "lang.source_parse", "internal.build.syntax_derivation", "internal.build.syntax_analyzer",
+      "lang.syntax_node", "lang.markers", "lang.lexer", "lang.parser", "lang.ast", "lang.declarations" }) do
     assert(listed[name] == true, name .. ", which a parse runs, is not in importer.analyzer_modules: " ..
         table.concat(modules, ", "))
   end
   for _, name in ipairs({ "lang.check", "lang.check.context", "lang.check.naming", "lang.flow", "lang.codegen", "lang.truthy", "lang.check.unused", "lang.literals",
-      "lang.load_order", "lang.boundaries", "lang.boundary_checks", "lang.fact_wraps", "internal.build.driver", "internal.build.pipeline",
-      "internal.build.tree_program", "internal.build.error_render", "internal.build.ceilings", "internal.build.plans",
+      "lang.load_order", "lang.boundaries", "lang.boundary_checks", "lang.fact_wraps", "lang.driver", "internal.build.pipeline",
+      "lang.tree_program", "lang.error_render", "lang.ceilings", "internal.build.plans",
       -- What the build and a program do with files, the clock and the environment.
       "cosmic.fs", "cosmic.env", "cosmic.clock", "cosmic.log", "cosmic.hash", "internal.build.patch" }) do
     assert(listed[name] ~= true, name .. ", which no parse runs, is in importer.analyzer_modules, so an edit to it " ..
         "would parse the tree again: " .. table.concat(modules, ", "))
   end
   -- The privacy-by-position check, which no parse runs, is not: a compile's key asks it whether a module is private.
-  assert(listed["internal.build.positions"] ~= true, table.concat(modules, ", "))
+  assert(listed["lang.positions"] ~= true, table.concat(modules, ", "))
   -- The analysis schema is; the rest of the working database and the caches themselves, which reach internal/build/zig.tl, are not.
-  assert(listed["internal.build.analysis_schema"] == true, table.concat(modules, ", "))
+  assert(listed["lang.analysis_schema"] == true, table.concat(modules, ", "))
   assert(listed["internal.build.work"] ~= true and listed["internal.build.caches"] ~= true and
       listed["build.zig"] ~= true, table.concat(modules, ", "))
   local file_of = tree_file_of
@@ -2580,7 +2581,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
 end
 
 --- A stale tool rebuilding itself compiles without judging the tree by
---- its own, older internal.build.syntax_contracts; the next judged compile judges every
+--- its own, older lang.syntax_contracts; the next judged compile judges every
 --- module compiled so, rather than finding it cached.
 local function test_an_unjudged_compile_is_judged_by_the_next()
   local root = assert(write_fixture("unjudged", {
@@ -2624,7 +2625,7 @@ local function wide_locals(count: integer): string
   return table.concat(lines)
 end
 
---- A compile a stale tool's rebuild keeps though internal.build.syntax_contracts
+--- A compile a stale tool's rebuild keeps though lang.syntax_contracts
 --- refuses it is that run's alone: never offered the compiles every
 --- checkout shares, while the rest of the same run's are.
 local function test_an_unjudged_refused_compile_is_not_shared()
@@ -2822,7 +2823,7 @@ end
 --- input-declaration reader's import closure.
 local function test_the_module_shape_does_not_reach_the_plans_or_the_readers()
   local seen: mut {string:boolean} = {}
-  local pending: mut {string} = { "internal.build.positions", "internal.build.test_inputs" }
+  local pending: mut {string} = { "lang.positions", "internal.build.test_inputs" }
   while #pending > 0 do
     local name = assert(table.remove(pending), "the pending list has a module")
     if seen[name] ~= true then
@@ -2833,7 +2834,7 @@ local function test_the_module_shape_does_not_reach_the_plans_or_the_readers()
     end
   end
   assert(seen["internal.build.module"] == true, "position and input readers lost their shared module shape")
-  for _, name in ipairs({ "internal.build.plans", "internal.build.syntax_contracts", "internal.build.syntax_receivers" }) do
+  for _, name in ipairs({ "internal.build.plans", "lang.syntax_contracts", "internal.build.syntax_receivers" }) do
     assert(seen[name] ~= true, "the shared module shape pulled in " .. name)
   end
 end

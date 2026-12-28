@@ -1123,7 +1123,7 @@ function worker.next_operations(n: integer, took_ns: integer, target_ns: integer
   return math.floor(math.min(wanted, most_operations))
 end
 
---- Times the bench `fn` ([`internal.build.test_names`]'s `bench_*`): hands it a growing `n` from 1
+--- Times the bench `fn` ([`lang.test_names`]'s `bench_*`): hands it a growing `n` from 1
 --- ([`worker.next_operations`]) until a batch takes `target_ns`, then times batches of that `n`, `rounds` of them with
 --- the one that took it. A batch's clock starts after a full collection, and again
 --- at each `b.reset()` the body calls, so the work before its loop is not counted. Each batch is handed an empty
@@ -3080,11 +3080,11 @@ function worker.run(argv: {string}): integer
     return held(function(...: any): any
       source_run.test = module_path
       local module = load_module.load(module_path)
-      -- What the closure's modules do once a process ([`internal.build.warm`]), done here, ahead of the fork, so each copy
+      -- What the closure's modules do once a process ([`lang.warm`]), done here, ahead of the fork, so each copy
       -- of a forking worker has it. Only where it forks, since the worker of one test shares it with no copy, and only
       -- where the closure loaded it: a worker requires it of no test.
-      if forks ~= nil and package.loaded["internal.build.warm"] ~= nil then
-        require("internal.build.warm").run()
+      if forks ~= nil and package.loaded["lang.warm"] ~= nil then
+        require("lang.warm").run()
       end
       return module
     end)

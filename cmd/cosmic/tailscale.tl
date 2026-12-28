@@ -65,7 +65,7 @@ local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic tailscale` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.

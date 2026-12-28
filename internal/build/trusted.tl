@@ -1,9 +1,9 @@
 --- What the checker takes on trust in a file and in each module it requires, for `cosmic check --trusted`
 --- ([`cmd/cosmic/check.tl`]): the declarations of C functions, which nothing holds to the C code, and the markers that hold
---- a finding in place ([`internal.build.markers`]), casts among them. Read from the databases a lookup reads
+--- a finding in place ([`lang.markers`]), casts among them. Read from the databases a lookup reads
 --- ([`internal.build.docs`]), so it judges no source of its own.
 
-local Markers = require("internal.build.markers")
+local Markers = require("lang.markers")
 local Sqlite = require("cosmic.sqlite")
 local bind = require("internal.build.bind")
 local narrow = require("internal.build.narrow")

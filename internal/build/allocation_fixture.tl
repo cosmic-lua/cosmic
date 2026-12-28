@@ -2,7 +2,7 @@
 --- and core/socket_test.tl): a walk that refuses each allocation of some work in turn, and the
 --- descriptor the next open is handed, and what a walk left on the C heap. Test support.
 
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local sys = require("cosmic.sys")
 local testing = require("internal.cosmic.testing")
 

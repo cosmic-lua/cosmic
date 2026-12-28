@@ -1,11 +1,11 @@
 --- Tests of [`internal.build.coverage.syntax_lines`]: the executable lines of a source in cosmic's grammar, and the
---- `executable` table ([`internal.build.analysis_schema`]'s) that a parse fills, so a run where a module's source has not changed
+--- `executable` table ([`lang.analysis_schema`]'s) that a parse fills, so a run where a module's source has not changed
 --- reads from `build.db` instead of reparsing it.
 local Compiled = require("internal.cosmic.compiled")
 local Array = require("cosmic.array")
 local Codegen = require("lang.codegen")
 local Derivation = require("internal.build.syntax_derivation")
-local Node = require("internal.build.syntax_node")
+local Node = require("lang.syntax_node")
 local Hits = require("internal.build.coverage_hits")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")

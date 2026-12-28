@@ -1,6 +1,6 @@
 --- Tests of [`internal.build.main_locals`]: the locals of the Lua the generator writes are counted by probing it, so each choice of
 --- the generator (a class table, an import read as a value, a `<const>` folded) is in the count by construction.
-local Grammar = require("internal.build.compile_grammar")
+local Grammar = require("lang.compile_grammar")
 local LuaTail = require("internal.build.lua_tail")
 local MainLocals = require("internal.build.main_locals")
 local Test = require("cosmic.test")

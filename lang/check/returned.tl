@@ -199,7 +199,7 @@ local function gathered(ctx: Ctx, lists: {Alt}, same: function(a: Alt, b: Alt): 
 end
 
 --- Whether each `return` of a value among `returned` gives two, the second a written `""`: the values of a `T?, string`,
---- whose reason says something only of a failure ([`internal.build.syntax_contracts`]).
+--- whose reason says something only of a failure ([`lang.syntax_contracts`]).
 local function reasoned(returned: {Context.Returning}): boolean
   for _, one in ipairs(returned) do
     local first, second = one.at.values[1], one.at.values[2]

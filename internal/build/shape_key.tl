@@ -47,7 +47,7 @@ end
 --- The tokens of `chunk` inside a function's body, each by its index, or nil where the source did not parse: what the files
 --- that require a module read of it is what lowering it declares ([`lang.declarations`]), its declarations and the
 --- annotations outside the bodies of its functions, and never a body; a driver keeps a module's declarations and drops
---- its syntax ([`internal.build.driver`]), so no check of another module reaches a statement in one. A body's own types (`local
+--- its syntax ([`lang.driver`]), so no check of another module reaches a statement in one. A body's own types (`local
 --- record` inside a function) are declared under a name no other module can write.
 local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
   local inside: mut {integer: boolean} = {}
@@ -114,7 +114,7 @@ function ShapeKey.parsed(chunk: Ast.Chunk): string
   return digest_of(chunk.tokens, in_bodies(chunk), chunk.requires, {})
 end
 
---- The calls the build completes from a record's declaration ([`internal.build.syntax_record_splices`]). They name the record
+--- The calls the build completes from a record's declaration ([`lang.syntax_record_splices`]). They name the record
 --- in a string, and what is written for it may use any member and any alias of the modules the source requires.
 local COMPLETED <const>: {string: boolean} = { record_of = true, message_of = true, enum_of = true }
 
@@ -137,7 +137,7 @@ local record Bound
   --- The modules each name is bound to, anywhere in the source: two functions may each bind one name.
   modules: mut {string: mut {string}}
   --- The tokens that are those names where they are bound, each with its module and whether it is bound as a
-  --- `type` (which makes a function that takes a template of it no taker, [`internal.build.template_lower`]) or a `value`,
+  --- `type` (which makes a function that takes a template of it no taker, [`lang.template_lower`]) or a `value`,
   --- and the name of the record returned where it is declared, with "": none is a use of the name.
   at: mut {integer: string}
   --- The module of each `require` that binds no name of its own, by the id of its node.
@@ -201,7 +201,7 @@ local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, 
 end
 
 --- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`: the
---- build writes a call of it there ([`internal.build.template_lower`]). Which functions take a template is not known
+--- build writes a call of it there ([`lang.template_lower`]). Which functions take a template is not known
 --- here, so any literal with a slot that is first in a call is taken for one, where the source requires the module: a
 --- template's stage of another is refused.
 local function read_stages(chunk: Ast.Chunk, uses: Words)

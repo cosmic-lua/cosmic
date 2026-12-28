@@ -19,6 +19,7 @@ local Mime = require("cosmic.mime")
 local Net = require("cosmic.net")
 local ParseDerive = require("internal.build.parse_derive")
 local Pipeline = require("internal.build.pipeline")
+local Alone = require("lang.alone")
 local Server = require("cosmic.http.server")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -119,7 +120,7 @@ end
 --- Compiles the module in `path`, whose text `texts` has, in `built`: nil and why where it is refused.
 local function compiled(path: string, built: Pipeline.Built): Made?, string
   local text = assert(assert(texts[path])[2])
-  local requires, unparsed = Pipeline.requires(path, text)
+  local requires, unparsed = Alone.requires(path, text)
   if requires == nil then return nil, unparsed end
   local name = (path:gsub("%.tl$", ""):gsub("/init$", ""):gsub("/", "."))
   local made, refused = Pipeline.generate({ path = name, file = path, kind = kinds[path] or "module", source = text, source_hash = "",

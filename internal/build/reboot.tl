@@ -45,7 +45,7 @@ local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
 local page_tool = require("internal.build.page_tool")
 local Wasm = require("internal.cosmic.wasm")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local stale_reason = require("internal.build.stale_reason")
 local shared_compiles = require("internal.build.shared_compiles")
@@ -404,7 +404,7 @@ function reboot.carries_tree_code(handle: work.Handle): boolean
 end
 
 --- Whether the code that compiles ([`code_identity.coded`]: the checker, the readers and the rules they hold a tree to,
---- internal.build.positions among them) is not the one the running tool carries: the tree's, as staged in `handle`, against the
+--- lang.positions among them) is not the one the running tool carries: the tree's, as staged in `handle`, against the
 --- binary's. A stale tool refuses with its own, older code, so a refusal by it may be one the tree's code no longer
 --- makes: a boot, which compiles with the tree's, says. False where the tree's cannot be named: that is no evidence of
 --- a move, and its failure is reported as the tree's own.
@@ -568,7 +568,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   -- is the tree's own only where the code that compiles has not moved: a row this code made is never taken for the
   -- tree's. The tool that replaces this one carries the tree's code, and compiles again itself what other code
   -- compiled (`unsettled`).
-  -- Unjudged: this tool's internal.build.syntax_contracts, rules and exemptions alike,
+  -- Unjudged: this tool's lang.syntax_contracts, rules and exemptions alike,
   -- may be older than the tree's, so a module it refuses is built
   -- anyway, and the tool built here judges it again, by the tree's own,
   -- when it re-enters the command.
@@ -1115,7 +1115,7 @@ end
 --- What a Teal rebuild does once it has failed with `trouble`; `moved`
 --- is whether the failure was a compile that failed while the tree's code
 --- that compiles differs from the tool's ([`code_identity.coded`]: the
---- checker and the rules it holds a tree to, internal.build.positions among
+--- checker and the rules it holds a tree to, lang.positions among
 --- them): the second result of `into`. Returns the
 --- exit code, having said why.
 ---

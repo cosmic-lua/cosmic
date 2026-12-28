@@ -6,7 +6,7 @@
 
 local Fs = require("cosmic.fs")
 local TerminalText = require("cosmic.terminal_text")
-local plural = require("internal.build.plural")
+local plural = require("lang.plural")
 
 local record Findings
   --- A report cut to what a run prints.

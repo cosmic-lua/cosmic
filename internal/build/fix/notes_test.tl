@@ -9,7 +9,7 @@ local FixRead = require("internal.build.fix.read")
 local fixture = require("internal.build.docs_fixture")
 local links = require("internal.build.links")
 local near = require("internal.build.fix.near")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 
 --- The standard library's one function, [`Proc.find`], in a database of its own under `tmp`.
 local function library_of(tmp: string): Sqlite.Handle

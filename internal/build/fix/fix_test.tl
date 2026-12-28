@@ -18,7 +18,7 @@ local fanout = require("internal.build.compile_fanout")
 local type Landed = require("internal.build.landed")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
-local SyntaxNode = require("internal.build.syntax_node")
+local SyntaxNode = require("lang.syntax_node")
 local support = require("internal.build.test_support_fixture")
 local build_paths = require("internal.build.paths")
 
@@ -158,7 +158,7 @@ local function program_modules(): Sqlite.Handle
   local db = assert(Sqlite.memory())
   assert(db:run("CREATE TABLE modules (path TEXT, file TEXT)"))
   assert(db:run("CREATE TABLE imports (path TEXT, requires TEXT)"))
-  for _, module in ipairs({ "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer",
+  for _, module in ipairs({ "lang.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer",
       "internal.build.flow", "internal.build.c", "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree",
       "internal.build.fix_voice", "cosmic.template",
       "cosmic.string", "cosmic.child", "cosmic.net", "internal.cosmic.connection", "cosmic.sandbox", "cosmic.fs",
@@ -167,9 +167,9 @@ local function program_modules(): Sqlite.Handle
       { { text = module }, { text = module:gsub("%.", "/") .. ".tl" } }))
   end
   -- The C rules run clang through cosmic.child, whose own requires check no file; cosmic.fs is also the reader's.
-  for _, edge in ipairs({ "('internal.build.syntax_node', 'cosmic.string')", "('internal.build.c', 'cosmic.child')",
+  for _, edge in ipairs({ "('lang.syntax_node', 'cosmic.string')", "('internal.build.c', 'cosmic.child')",
       "('cosmic.child', 'cosmic.net')", "('cosmic.net', 'internal.cosmic.connection')",
-      "('cosmic.child', 'cosmic.sandbox')", "('cosmic.child', 'cosmic.fs')", "('internal.build.syntax_node', 'cosmic.fs')",
+      "('cosmic.child', 'cosmic.sandbox')", "('cosmic.child', 'cosmic.fs')", "('lang.syntax_node', 'cosmic.fs')",
       "('internal.build.c', 'internal.build.c_rules')" }) do
     assert(db:run("INSERT INTO imports VALUES " .. edge))
   end
@@ -287,7 +287,7 @@ local function test_the_c_rules_check_c_files_alone_in_the_program(tmp: string)
     local held = fix.narrowed(own, every, { path }, Store.databases())
     assert(held.widened == nil and held.c_widened ~= nil, path .. ": " .. tostring(held.widened))
   end
-  for _, path in ipairs({ "internal/build/syntax_node.tl", "lang/lexer.tl" }) do
+  for _, path in ipairs({ "lang/syntax_node.tl", "lang/lexer.tl" }) do
     local whole = fix.narrowed(own, every, { path }, Store.databases())
     assert(whole.widened ~= nil, path .. " checks no file but C")
   end
