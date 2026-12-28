@@ -7,7 +7,9 @@
 --- A descriptor of a volume's file is a number that the system gave for its root directory, so no other file takes it.
 
 local Codec = require("cosmic.codec")
+local layout = require("internal.cosmic.artifact_layout")
 local Mounts = require("internal.cosmic.mounts")
+local Proc = require("cosmic.proc")
 local Raw = require("internal.cosmic.sqlite")
 local Socket = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
@@ -1456,6 +1458,57 @@ local function copied(files: VolumeFiles, node: Node, path: string): (true) | (n
   return true
 end
 
+--- The manifest of the portable program that `fd` is open on; nil where it is another file.
+local function manifest_of(fd: integer): string?
+  local st, _, _ = real.fstat(fd)
+  if st == nil or st.size < layout.trailer_length then return nil end
+  local trailer, _, _ = real.pread(fd, layout.trailer_length, st.size - layout.trailer_length)
+  if trailer == nil or #trailer ~= layout.trailer_length or trailer:sub(1, #layout.trailer_magic) ~= layout.trailer_magic then
+    return nil
+  end
+  local version, _, offset = string.unpack(">I4I4I8", trailer, #layout.trailer_magic + 1)
+  if version ~= layout.version or offset < 0 then return nil end
+  local manifest, _, _ = real.pread(fd, layout.manifest_length, offset)
+  return if manifest ~= nil and #manifest == layout.manifest_length then manifest else nil end
+end
+
+--- How this process's core starts the portable program at `path`, a file outside every volume; nil where the file is
+--- another program, or one that another core runs.
+local function by_core(path: string): Mounts.Start?
+  local own, _ = Proc.relaunch()
+  if own == nil or own.artifact == nil then return nil end
+  local core = own.argv[1]!
+  -- One that was removed since is for the program's launcher to make again.
+  local there, _, _ = real.stat(core)
+  if there == nil then return nil end
+  local fd, _, _ = real.open(path, sys.O_RDONLY)
+  if fd == nil then return nil end
+  local manifest = manifest_of(fd)
+  local _, _ = real.close(fd)
+  if manifest == nil then return nil end
+  local env = own.env
+  for at = layout.manifest_header_length + 1, #manifest - layout.entry_length + 1, layout.entry_length do
+    local target, configuration, kind, _, offset = string.unpack(">I4I4I4I4I8", manifest, at)
+    local length, digest = string.unpack(">I8c32", manifest, at + 64)
+    if kind == layout.kind_core and tostring(target) == env["COSMIC_PORTABLE_TARGET_ID"] and
+        tostring(configuration) == env["COSMIC_PORTABLE_CONFIGURATION_ID"] then
+      if tostring(length) ~= env["COSMIC_PORTABLE_CORE_LENGTH"] or
+          Codec.hex(digest) ~= env["COSMIC_PORTABLE_CORE_SHA256"] then
+        return nil
+      end
+      -- With no descriptor named, the core opens the program by its path.
+      return { path = core, words = { "--artifact", path }, env = {
+        COSMIC_PORTABLE_TARGET_ID = tostring(target),
+        COSMIC_PORTABLE_CONFIGURATION_ID = tostring(configuration),
+        COSMIC_PORTABLE_CORE_OFFSET = tostring(offset),
+        COSMIC_PORTABLE_CORE_LENGTH = tostring(length),
+        COSMIC_PORTABLE_CORE_SHA256 = Codec.hex(digest),
+      } }
+    end
+  end
+  return nil
+end
+
 local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, string, integer)
   local whole = if cwd ~= nil and path:byte(1) ~= 47 then cwd .. "/" .. path else path end
   local at, _, _ = place(whole, "follow")
@@ -1501,7 +1554,7 @@ local function program(path: string, cwd?: string): (Mounts.Copied) | (nil, stri
     local _, _ = remove()
     return nil, copy_why, copy_errno
   end
-  return { path = copy, lock = lock, remove = remove }
+  return { path = copy, lock = lock, remove = remove, core = by_core(copy) }
 end
 
 --- The fields of a text that `packed` made; as many as it holds whole.

@@ -9,6 +9,16 @@ local record Handed
   cwd?: string
 end
 
+--- How a core starts a portable program without its launcher.
+local record Start
+  --- The core.
+  path: string
+  --- The words ahead of the program's own.
+  words: {string}
+  --- What to add to the program's environment.
+  env: {string:string}
+end
+
 --- A program that is in a volume, as the system can start it.
 local record Copied
   --- Its path outside every volume.
@@ -18,6 +28,9 @@ local record Copied
   lock?: integer
   --- Removes the copy that was made for it, once the program has ended. Nil where none was made.
   remove?: function(): (true) | (nil, string)
+  --- How this process's own core starts it, where it is a program of that core. The system then runs no new file, which
+  --- macOS takes 0.1 s to check.
+  core?: Start
 end
 
 --- The mounted volumes.
@@ -42,6 +55,7 @@ local record Mounts
   type Mounted = Mounted
   type Handed = Handed
   type Copied = Copied
+  type Start = Start
   --- The variable of the environment that names the volumes a program is to mount as it starts.
   VARIABLE: string
   --- Nil while nothing is mounted.
