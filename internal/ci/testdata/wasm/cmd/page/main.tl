@@ -1,4 +1,5 @@
---- Run by core/wasm/host_check.mjs, which holds it to what it prints.
+--- Run by core/wasm/host_check.mjs in a page's host and by core/native/host_check.tl in the native one, which hold it
+--- to what it prints (core/wasm/host_cases.json).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -790,8 +791,108 @@ local function serves_directory(): integer
   return 0
 end
 
+--- Work that needs no host but the clock and the program's own input.
+local function works()
+  -- More turns of each loop than the interpreter takes before it renews its own on wasm.
+  local turns = 0
+  for i = 1, 3000000 do
+    turns = turns + (if i % 3 == 0 then 1 else 0 end)
+  end
+  local n = 0
+  while n < 200000 do n = n + 1 end
+  repeat n = n + 1 until n == 400000
+  for _ in string.gmatch(string.rep("a", 200000), "a") do
+    n = n + 1
+  end
+  print("turns " .. tostring(turns) .. " " .. tostring(n))
+  Poll.run(function()
+    for i = 1, 2 do
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(60 - 25 * i)))
+        print("task " .. tostring(i))
+      end)
+    end
+  end)
+  local typed, _ = Fs.stdin:read(100)
+  print("typed " .. tostring(typed))
+end
+
+--- What only a page reaches, by the ways that its host is given.
+local function reaches()
+  local stream = assert(sys.open("/dev/url/echo:", sys.O_RDWR | sys.O_NONBLOCK, 0))
+  assert(sys.write(stream, "hello"))
+  assert(Poll.readable(stream, Clock.seconds(5)))
+  print("echo " .. assert(sys.read(stream, 100)))
+  local conn <close> = assert(Net.connect(Net.tcp("192.0.2.1", 7)))
+  assert(conn:write("by address"))
+  local back, _ = conn:read(100)
+  print("tcp " .. tostring(back))
+  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = ("x"):rep(300000) .. "sent", classical = true, timeout_ns = Clock.seconds(5) })).body)
+  local _, refused = Net.dial("nowhere.example", 7)
+  print("refused " .. tostring(refused) .. " " .. tostring(refused!.errno == sys.ECONNREFUSED))
+  local _, late = Net.dial("silent.example", 7, { timeout_ns = Clock.ms(20) })
+  print("silent " .. late!.kind)
+  Poll.run(function()
+    local _, unopened = Control.connect({ url = "https://silent.example", machine = TailKey.generate(),
+      control_key = TailKey.generate().public, timeout_ns = Clock.ms(20) })
+    print(tostring(unopened))
+  end)
+  local _, private = Net.dial("far.example", 7, { public_only = true })
+  print("public_only " .. tostring(private))
+  -- What the browser does not do of TLS is this program's, never left out.
+  local client = assert(Tls.client())
+  local _, bare = Net.connect(Net.tcp("192.0.2.2", 443), { tls = client, server_name = "far.example", timeout_ns = Clock.seconds(5) })
+  print("tls " .. tostring(bare))
+  local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
+  print("pin " .. tostring(unpinned))
+  print("plain " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
+  local set = Worker.new({ "/bin/page", "agent", "worker" })
+  for i = 1, 2 do
+    local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))
+    print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
+  end
+  Worker.close(set)
+  print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
+  local held = assert(Worker.run(set, "print(1)", { cwd = "/", seconds = 5, modules = {}, policy = { grants = {} } }))
+  print("held " .. tostring(held["ok"]) .. " " .. tostring(held["output"]))
+  Worker.close(set)
+end
+
+--- Files, a database and volumes that the next run finds again.
+local function keeps()
+  -- The second takes the place of the first by its name.
+  assert(Fs.write("/data/note", "one"))
+  assert(Fs.write("/data/note", "two"))
+  assert(Fs.read("/data/note") == "two")
+  local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
+  assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
+  print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))
+  local volume <close> = assert(Volume.open("/data/home.db"))
+  assert(volume:mount("/home"))
+  assert(Fs.mkdirs("/home/notes"))
+  assert(Fs.append("/home/notes/visits", "x"))
+  assert(sys.chdir("/home/notes"))
+  print("in a volume " .. assert(Fs.read("visits")) .. " in " .. assert(sys.getcwd()))
+  -- An encrypted one, which only its key opens.
+  local key = string.rep("k", 32)
+  local safe <close> = assert(Volume.open("/data/safe.db", { key = key }))
+  assert(safe:mount("/safe"))
+  assert(Fs.append("/safe/visits", "y"))
+  print("encrypted " .. assert(Fs.read("/safe/visits")))
+  local _, locked = Volume.open("/data/safe.db")
+  print(locked!.message)
+end
+
 local function main(words: {string}): integer
   local word = words[1]
+  if word == "works" or word == "keeps" then
+    if word == "works" then works() else keeps() end
+    return 0
+  end
+  if word == "gets" then
+    print("got " .. assert(Http.get(words[2]!, { timeout_ns = Clock.seconds(20) })).body)
+    return 0
+  end
   if word == "files" then return files() end
   if word == "serve" then return serve() end
   if word == "family" then return family() end
@@ -873,86 +974,9 @@ local function main(words: {string}): integer
     while true do end
   end
   if word ~= nil then return in_child(word) end
-  -- More turns of each loop than the interpreter takes before it renews its own on wasm.
-  local turns = 0
-  for i = 1, 3000000 do
-    turns = turns + (if i % 3 == 0 then 1 else 0 end)
-  end
-  local n = 0
-  while n < 200000 do n = n + 1 end
-  repeat n = n + 1 until n == 400000
-  for _ in string.gmatch(string.rep("a", 200000), "a") do
-    n = n + 1
-  end
-  print("turns " .. tostring(turns) .. " " .. tostring(n))
-  Poll.run(function()
-    for i = 1, 2 do
-      Poll.spawn(function()
-        assert(Clock.sleep(Clock.ms(60 - 25 * i)))
-        print("task " .. tostring(i))
-      end)
-    end
-  end)
-  local stream = assert(sys.open("/dev/url/echo:", sys.O_RDWR | sys.O_NONBLOCK, 0))
-  assert(sys.write(stream, "hello"))
-  assert(Poll.readable(stream, Clock.seconds(5)))
-  print("echo " .. assert(sys.read(stream, 100)))
-  local typed, _ = Fs.stdin:read(100)
-  print("typed " .. tostring(typed))
-  local conn <close> = assert(Net.connect(Net.tcp("192.0.2.1", 7)))
-  assert(conn:write("by address"))
-  local back, _ = conn:read(100)
-  print("tcp " .. tostring(back))
-  print("https " .. assert(Http.request("POST", "https://far.example/x", { body = ("x"):rep(300000) .. "sent", classical = true, timeout_ns = Clock.seconds(5) })).body)
-  local _, refused = Net.dial("nowhere.example", 7)
-  print("refused " .. tostring(refused) .. " " .. tostring(refused!.errno == sys.ECONNREFUSED))
-  local _, late = Net.dial("silent.example", 7, { timeout_ns = Clock.ms(20) })
-  print("silent " .. late!.kind)
-  Poll.run(function()
-    local _, unopened = Control.connect({ url = "https://silent.example", machine = TailKey.generate(),
-      control_key = TailKey.generate().public, timeout_ns = Clock.ms(20) })
-    print(tostring(unopened))
-  end)
-  local _, private = Net.dial("far.example", 7, { public_only = true })
-  print("public_only " .. tostring(private))
-  -- What the browser does not do of TLS is this program's, never left out.
-  local client = assert(Tls.client())
-  local _, bare = Net.connect(Net.tcp("192.0.2.2", 443), { tls = client, server_name = "far.example", timeout_ns = Clock.seconds(5) })
-  print("tls " .. tostring(bare))
-  local _, unpinned = Http.get("https://far.example/", { pin = "sha256//" .. ("A"):rep(43) .. "=", timeout_ns = Clock.seconds(5) })
-  print("pin " .. tostring(unpinned))
-  print("plain " .. assert(Http.get("http://plain.example/x", { timeout_ns = Clock.seconds(5) })).body)
-  local set = Worker.new({ "/bin/page", "agent", "worker" })
-  for i = 1, 2 do
-    local answer = assert(Worker.run(set, "print(" .. tostring(i) .. ")", { cwd = "/", seconds = 5, modules = {} }))
-    print("worker " .. tostring(answer["ok"]) .. " " .. tostring(answer["output"]))
-  end
-  Worker.close(set)
-  print("ended " .. assert(sys.read(assert(sys.open("/dev/url/ended:", sys.O_RDWR | sys.O_NONBLOCK, 0)), 100)))
-  local held = assert(Worker.run(set, "print(1)", { cwd = "/", seconds = 5, modules = {}, policy = { grants = {} } }))
-  print("held " .. tostring(held["ok"]) .. " " .. tostring(held["output"]))
-  Worker.close(set)
-  -- The second takes the place of the first by its name.
-  assert(Fs.write("/data/note", "one"))
-  assert(Fs.write("/data/note", "two"))
-  assert(Fs.read("/data/note") == "two")
-  local db <close> = assert(Sqlite.open("/data/visits.db", { writable = true }))
-  assert(db:exec("CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY); INSERT INTO visits DEFAULT VALUES"))
-  print("visits " .. tostring(assert(db:one("SELECT count(*) FROM visits")):as_text(1)))
-  local volume <close> = assert(Volume.open("/data/home.db"))
-  assert(volume:mount("/home"))
-  assert(Fs.mkdirs("/home/notes"))
-  assert(Fs.append("/home/notes/visits", "x"))
-  assert(sys.chdir("/home/notes"))
-  print("in a volume " .. assert(Fs.read("visits")) .. " in " .. assert(sys.getcwd()))
-  -- An encrypted one, which only its key opens.
-  local key = string.rep("k", 32)
-  local safe <close> = assert(Volume.open("/data/safe.db", { key = key }))
-  assert(safe:mount("/safe"))
-  assert(Fs.append("/safe/visits", "y"))
-  print("encrypted " .. assert(Fs.read("/safe/visits")))
-  local _, locked = Volume.open("/data/safe.db")
-  print(locked!.message)
+  works()
+  reaches()
+  keeps()
   return 7
 end
 

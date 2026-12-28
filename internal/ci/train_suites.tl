@@ -71,7 +71,9 @@ local CORE <const>: {string} = { "patch/", "vendor/", "build.zig", "build.zig.zo
 
 --- Whether the core, on any platform, is built from `path`.
 function TrainSuites.builds_core(path: string): boolean
-  if path:sub(1, 5) == "core/" then return path:sub(-3) ~= ".tl" end
+  if path:sub(1, 5) == "core/" then
+    return path:sub(-3) ~= ".tl" and path:sub(1, 12) ~= "core/native/"
+  end
   for _, name in ipairs(CORE) do
     if path == name or (name:sub(-1) == "/" and path:sub(1, #name) == name) then return true end
   end

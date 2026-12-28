@@ -19,6 +19,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const vendor_libs = @import("internal/build/vendor_libs.zig");
 const wasm = @import("internal/build/wasm.zig");
+const native_host = @import("internal/build/native_host.zig");
 const vendor_symbols = @import("core/vendor_symbols.zig");
 
 /// [`bin/zig.pin`], read at comptime so that it is the one place that names
@@ -669,12 +670,14 @@ pub fn build(b: *std.Build) void {
 
     // Apart from the loop over `targets` below: it has no launcher, decode
     // stub or fixtures.
+    const wasm_core_file = wasmCore(b, sources, trees).getEmittedBin();
     const wasm_core = b.addInstallFile(
-        wasmCore(b, sources, trees).getEmittedBin(),
+        wasm_core_file,
         b.fmt("core/{s}/cosmic-core", .{wasm.target.name}),
     );
     b.step("wasm", "build the core for wasm32-wasi").dependOn(&wasm_core.step);
     cores.dependOn(&wasm_core.step);
+    native_host.add(b, wasm_core_file, baselineHostTarget(b), &own_c);
 
     const host_name = hostName(b);
     // What installs the host's release core, set below: hostTarget admits

@@ -18,6 +18,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("cosmic.net.ip")
 local Net = require("cosmic.net")
+local Pages = require("internal.cosmic.page_stream")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.net.proxy")
 local RelayStart = require("internal.cosmic.relay_start")
@@ -58,6 +59,28 @@ local function direct(host: string, port: integer, timeout_ns: integer): (Net.Co
   end
   conn:set_timeout(nil)
   return conn
+end
+
+--- Returns the two ends of a connection within this process, or nil twice and a [`Failure`].
+local function joined(): Net.Conn?, Net.Conn?, Failure
+  local none <const> = Failure.new("")
+  if not Wasm.here then
+    local pair, why = raw.pair()
+    if pair == nil then return nil, nil, Failure.new("a socket pair: " .. why) end
+    return Connection.new(pair[1]!, nil), Connection.new(pair[2]!, nil), none
+  end
+  -- WebAssembly has no socket pairs.
+  local listener, unheard = Net.listen(Net.tcp("127.0.0.1", 0))
+  if listener == nil then return nil, nil, unheard end
+  local _ <close> = listener
+  local near, unmet = Net.connect(listener.address)
+  if near == nil then return nil, nil, unmet end
+  local far, untaken = listener:accept()
+  if far == nil then
+    local _, _ = near:close()
+    return nil, nil, untaken
+  end
+  return near, far, none
 end
 
 local class Keys
@@ -109,14 +132,13 @@ local class Keys
   function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local to = if port == 443 then self.hosts[host:lower()] else nil end
     if to == nil then return direct(host, port, timeout_ns) end
-    local pair, why = raw.pair()
-    if pair == nil then return nil, Failure.new("a socket pair: " .. why) end
-    local far = Connection.new(pair[2]!, nil)
+    local near, far, why = joined()
+    if near == nil or far == nil then return nil, why end
     self:runs(function()
       local held <close> = far
       local _ = Credential.exchange(held, "", to, true)
     end)
-    return Connection.new(pair[1]!, nil)
+    return near
   end
 
   --- Ends the proxy and what goes through it, and removes the certificates.
@@ -135,7 +157,7 @@ end
 
 --- Starts the proxy, with no key yet. In a task of [`Poll.run`].
 function MachineKeys.open(): (Keys) | (nil, Failure)
-  if Wasm.here then
+  if Pages.browser then
     return nil, Failure.new("in a page, the page keeps the keys (keys.mjs) and not the machine")
   end
   local trust, untrusted = RelayStart.trust()
