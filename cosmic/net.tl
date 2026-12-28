@@ -2388,12 +2388,18 @@ end
 
 --- Does what [`Server.resume`] says.
 local function resume(s: Serving): (true) | (nil, Failure)
-  -- What accepted ends first, or it would accept again as a cancelled task, whose waits all fail.
-  for _, a in ipairs(s.accepts) do
+  -- What accepted ends first, or it would accept again as a cancelled task, whose waits all fail. Another task may
+  -- resume and suspend in each wait, so all are looked at anew after one.
+  local at = 1
+  while at <= #s.accepts and s.suspended and not s.stopping do
+    local a = s.accepts[at]!
     local task = a.task
-    if s.suspended and task ~= nil then
+    if task == nil then
+      at = at + 1
+    else
       local ended, why = task:join()
       if ended == nil and a.task ~= nil then return nil, why end
+      at = 1
     end
   end
   if s.stopping or not s.suspended then return true end
