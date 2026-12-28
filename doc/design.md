@@ -399,6 +399,21 @@ hold what the files do not, or repeat its random numbers. It is sealed
 with AES-GCM, which browsers do in machine code, by a key derived from
 the pool's.
 
+An app that may start no process, as on a phone, runs programs with the
+native host ([`core/native/host.h`]). `bin/zig build native-host`
+translates the wasm core to C with wabt's wasm2c
+([`internal/build/native_host.zig`]) and compiles it with the host, as
+`cosmic-host` for this machine and for macOS. A boot does not build it.
+Each program is an instance of the core in a thread of its own, and all
+are in one process of the system. The host answers the same calls as
+host.mjs, with the system's files, pipes and sockets. Its table of
+processes, its record locks, its loopback ports and its policies are its
+own, because the system sees one process. A stopped program ends at its
+next access of memory, whose size is then 0. The host has no `tls:`
+scheme, so cosmic speaks TLS itself over `tcp:`. Both hosts pass the
+cases of [`core/wasm/host_cases.json`]; [`core/native/host_check.tl`]
+runs them in the native one.
+
 The same host runs a web server as a Cloudflare Worker
 ([`core/wasm/worker.mjs`]). One Durable Object holds the program and
 forwards each request to its listening port. Files under `/data` are
@@ -2525,6 +2540,8 @@ with the status `proposed`.
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
+[`core/native/host.h`]: ../core/native/host.h
+[`core/native/host_check.tl`]: ../core/native/host_check.tl
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/sealed_vfs.c`]: ../core/sealed_vfs.c
 [`core/shortest.c`]: ../core/shortest.c
@@ -2533,6 +2550,7 @@ with the status `proposed`.
 [`core/wasm/app/offline.js`]: ../core/wasm/app/offline.js
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
 [`core/wasm/host.mjs`]: ../core/wasm/host.mjs
+[`core/wasm/host_cases.json`]: ../core/wasm/host_cases.json
 [`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/keys.mjs`]: ../core/wasm/keys.mjs
 [`core/wasm/leases.c`]: ../core/wasm/leases.c
@@ -2619,6 +2637,7 @@ with the status `proposed`.
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/marked_files.tl`]: ../internal/build/marked_files.tl
+[`internal/build/native_host.zig`]: ../internal/build/native_host.zig
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`internal/build/wasm.zig`]: ../internal/build/wasm.zig

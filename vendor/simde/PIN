@@ -1,0 +1,9 @@
+version c86a433df3086512b0b12240defa9d9ddcc9decf
+url https://github.com/simd-everywhere/simde/archive/c86a433df3086512b0b12240defa9d9ddcc9decf.tar.gz
+sha256 c03cff37297076808dd585fae6aa09f1067b267625c95d97d2de2c30d981fb2f
+strip simde-c86a433df3086512b0b12240defa9d9ddcc9decf/
+keep COPYING
+keep simde/*.h
+keep simde/wasm/*.h
+license MIT AND CC0-1.0
+notice COPYING

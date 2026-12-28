@@ -308,7 +308,8 @@ end
 --- (`*_test.tl`, the `inputs` view's `test` kind) is never part of the tool. No binary carries a test
 --- ([`internal.build.writer`]'s `carried`), and in cosmic's own tree only a test may require a test
 --- ([`lang.positions`]), so no test is carried for being required either. An edit to a test moves neither fingerprint
---- ([`identity.record_fingerprint`]) and never rebuilds the tool, though the test is still staged as an input.
+--- ([`identity.record_fingerprint`]) and never rebuilds the tool, though the test is still staged as an input. The
+--- native host in `core/native/` is a program of its own around the wasm core, and no tool holds it.
 function identity.is_tool(file: string, own_tree: boolean): boolean
   if not own_tree then
     return false
@@ -317,7 +318,7 @@ function identity.is_tool(file: string, own_tree: boolean): boolean
   if first == "vendor" then
     return file:sub(-4) == "/PIN"
   end
-  if String.ends_with(file, "_test.tl") or not_carried(file) or
+  if String.ends_with(file, "_test.tl") or not_carried(file) or String.starts_with(file, "core/native/") or
       (identity.apart_from_tool(file) and tool_files[file] ~= true) then
     return false
   end

@@ -119,7 +119,7 @@ local function include_dirs(root: string, cwd: string): {string}
       "core", "vendor/lua/src", "vendor/sqlite",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/wuffs/release/c",
       "vendor/zstd/lib",
-      "vendor/sha1dc", "vendor/mimalloc/include",
+      "vendor/sha1dc", "vendor/mimalloc/include", "vendor/wabt/wasm2c", "vendor/simde",
   }) do
     out[#out + 1] = prefix .. dir
   end
@@ -184,7 +184,8 @@ c.own_warnings = {
 --- core's own C, excluding its tests and vendored libraries (whose findings belong to them). Nothing else runs the
 --- analyzer. No build runs it.
 function c.analyzed(path: string): boolean
-  return (path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$")) ~= nil and not String.ends_with(path, "_test.c")
+  local own = path:match("^core/[^/]+%.c$") or path:match("^core/wasm/[^/]+%.c$") or path:match("^core/native/[^/]+%.c$")
+  return own ~= nil and not String.ends_with(path, "_test.c")
 end
 
 --- The defines passed to the analyzer instead of a target's defines.
