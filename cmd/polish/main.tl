@@ -345,7 +345,7 @@ local function by_agy(model: string, effort: string, rules: string, used: Used, 
       if guard:cancelled() ~= 0 then return stop("stopped by a signal") end
       if used.limited then return nil, "the run ended" end
       local five_hours, week = left()
-      if week < LEFT_OVER then return stop("a tenth of the weekly limit is left") end
+      if week <= 0.5 then return stop("half of the weekly limit is left") end
       if five_hours >= LEFT_OVER then break end
       if not used.waiting then
         complain("a tenth of the five-hour limit is left; waiting for the next five hours")

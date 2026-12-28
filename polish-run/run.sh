@@ -17,7 +17,15 @@ settle() {
 # The model's instructions in a version of the tool.
 task() { awk '/^local TASK <const>/ { on = 1 } on { print } on && /^\]\]/ { exit }'; }
 
-# The tree becomes main's, so that the old texts of the edits are main's. Of this branch only polish-run/ and TASK stay.
+# Will's budget: `ask` stops when half of the weekly limit is left, where main's stops at a tenth. The five-hour limit
+# keeps main's tenth. It fails if the tool has no such line, so that no list runs with another budget.
+half_a_week() {
+  sed -i 's/if week < LEFT_OVER then return stop("a tenth of the weekly limit is left") end/if week <= 0.5 then return stop("half of the weekly limit is left") end/' cmd/polish/main.tl
+  [ "$(grep -c 'if week <= 0.5 then return stop("half of the weekly limit is left") end' cmd/polish/main.tl)" = 1 ]
+}
+
+# The tree becomes main's, so that the old texts of the edits are main's. Of this branch only polish-run/, TASK and the
+# weekly budget stay.
 take_main() {
   main=$1 kept=$(mktemp -d) || return 1
   git show HEAD:cmd/polish/main.tl | task > $kept/task &&
@@ -29,7 +37,7 @@ take_main() {
     { [ ! -s $kept/gone ] || git rm -q -f --pathspec-from-file=$kept/gone; } &&
     awk -v new=$kept/task '/^local TASK <const>/ { while ((getline line < new) > 0) print line; skip = 1 }
       !skip { print } skip && /^\]\]/ { skip = 0 }' cmd/polish/main.tl > $kept/main.tl &&
-    cat $kept/main.tl > cmd/polish/main.tl && git add cmd/polish/main.tl &&
+    cat $kept/main.tl > cmd/polish/main.tl && half_a_week && git add cmd/polish/main.tl &&
     bin/cosmic check cmd/polish polish-run > $kept/check 2>&1 &&
     git commit -q -m "Merge main into the polish run" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
   took=$?
@@ -51,6 +59,7 @@ for n in ${*:-$(cat polish-run/order)}; do
   # A run that ended before this one looked at it.
   settle $n && echo "kept $n: $summary" && continue
   refresh
+  half_a_week || { echo "cmd/polish/main.tl does not keep half of the weekly limit; not asking"; exit 1; }
   files=
   for f in $(cat polish-run/$n.txt); do [ -e $f ] && files="$files $f"; done
   # With no path, `ask` takes the whole tree.
@@ -58,5 +67,5 @@ for n in ${*:-$(cat polish-run/order)}; do
   bin/cosmic cmd/polish/main.tl ask --via agy --kind comment -o polish-run/$n.jsonl $files > polish-run/$n.log 2>&1
   tail -1 polish-run/$n.log
   settle $n
-  if grep -q "tenth of the weekly limit" polish-run/$n.log; then echo "stopped at the weekly limit in $n"; exit 1; fi
+  if grep -q "half of the weekly limit" polish-run/$n.log; then echo "stopped at the weekly limit in $n"; exit 1; fi
 done

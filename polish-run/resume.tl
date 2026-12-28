@@ -19,8 +19,10 @@ local DIR <const> = "polish-run/"
 local HALT <const> = DIR .. ".halt"
 --- When the weekly limit renews, as RFC 3339: there while the run waits for it.
 local UNTIL <const> = DIR .. ".until"
---- A list costs about 0.04 of the weekly limit, and `ask` stops at 0.1. So below this no list is started.
-local ENOUGH <const> = 0.15
+--- Will's budget: the run may use half of the weekly limit, so `ask` stops when this is left ([`polish-run/run.sh`]).
+local STOP <const> = 0.5
+--- A list costs about 0.04. No list is started below this, so that it can end above `STOP`.
+local ENOUGH <const> = 0.55
 
 local function say(text: string)
   local _, _ = Fs.stdout:write(Time.format_rfc3339(Clock.now_ns()):sub(1, 16) .. " " .. text .. "\n")
@@ -74,7 +76,8 @@ local function has_room(): boolean
   local left, reset = weekly()
   if left >= ENOUGH then return true end
   if reset ~= "" then assert(Fs.write(UNTIL, reset)) end
-  say(("%.0f%% of the weekly limit is left; it renews at %s"):format(left * 100, reset))
+  say(("no list is started: %.0f%% of the weekly limit is left, the run stops at %.0f%% and starts no list below %.0f%%; it renews at %s")
+      :format(left * 100, STOP * 100, ENOUGH * 100, reset))
   return false
 end
 
