@@ -163,9 +163,9 @@ end
 
 --- Gives the program that is to run the checker, for [`cosmic.load`]: its code is read when the program first loads a file.
 local function lend_checker()
-  require("internal.cosmic.loading").loader = function(asked: Loading.Asked): Loading.Loaded
+  require("internal.build.standalone").lend(function(asked: Loading.Asked): Loading.Loaded
     return require("internal.build.loading").load(asked)
-  end
+  end)
 end
 
 --- Runs the module `name`, the file `file` of the tree `tree_root`, from the projection `database` a build of the tree

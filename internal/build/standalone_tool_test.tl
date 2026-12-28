@@ -8,7 +8,6 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local _ = require("internal.build.standalone")
 local _json = require("cosmic.json") -- in the closure: the programs the tests run bind `Json` to it
-local type _ = require("internal.cosmic.loading") -- in the closure: `cosmic` hands the checker to a program there
 local Clock = require("cosmic.clock")
 
 --- The program itself, which its tests start to run a file `--standalone`
