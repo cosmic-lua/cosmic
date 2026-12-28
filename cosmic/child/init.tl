@@ -4841,10 +4841,10 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   return nil, (assert(start_trouble, "a run with no result did not start"))
 end
 
---- Runs a program, named by one executable path, to completion and returns its [`Result`]. A child that exits nonzero, or is ended by a
---- signal or timeout, still returns a [`Result`] with `ok` false. `argv[1]` is used as given without a PATH search;
---- use [`Proc.find`] to find a program by name. A nil environment inherits this process's environment, and a table
---- replaces it.
+--- Runs a program (one executable path) to completion and returns its [`Result`]. A child that exits nonzero, or is
+--- ended by a signal or timeout, still returns a [`Result`] with `ok` false. `argv[1]` is used as given without a PATH
+--- search; use [`Proc.find`] to find a program by name. A nil environment inherits this process's environment, and a
+--- table replaces it.
 ---
 --- Standard streams inherit by default, or accept caller-owned descriptors (which remain open), "null", or "capture".
 --- "stream" is refused because nothing can read or write it before the run returns. A captured stream is available

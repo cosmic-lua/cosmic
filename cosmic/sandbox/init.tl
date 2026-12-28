@@ -1268,17 +1268,18 @@ end
 --- process, or of what it starts, may become executable if it was not already. That is not a boundary: a memfd mapped
 --- twice, writable and executable, still runs what was written to it.
 ---
---- On macOS, Seatbelt holds the process instead. The policy compiles as [`Child.start`] compiles it, returning the
---- same refusals (including a promise Seatbelt cannot hold). Seatbelt applies the profile in this process after its
---- limits, and a refused path fails with EPERM. A profile holds every thread, so another thread does not refuse it. A
---- child or a descriptor does, as above. Beside the policy's own grants, the profile grants what the runtime reaches
---- by path: the store's files ([`Store.paths`]) to read, its shared-memory file to write, and this program's own file
---- to read and run. A portable start runs a core unpacked into a cache, and the profile grants that core to read and
---- run too, so the process can start this program again. On either platform, this call fails while a database of the
---- store is in WAL mode, because SQLite keeps its log open for writing. macOS applies one profile to a process. A
+--- On macOS, Seatbelt holds the process instead. The policy compiles as [`Child.start`] compiles it, returning the same
+--- refusals (including a promise Seatbelt cannot hold). Seatbelt applies the profile in this process after its limits,
+--- and a refused path fails with EPERM. A profile holds every thread, so another thread does not refuse it. A child or
+--- a descriptor does, as above. Beside the policy's own grants, the profile grants what the runtime reaches by path:
+--- the store's files ([`Store.paths`]) to read, its shared-memory file to write, and this program's own file to read
+--- and run. A portable start runs a core unpacked into a cache, and the profile grants that core to read and run too.
+--- The process can then start this program again if the policy also grants the `fork` call and, for a portable start,
+--- the shell that its launcher runs in (profile "programs"). On either platform, this call fails while a database of
+--- the store is in WAL mode, because SQLite keeps its log open for writing. macOS applies one profile to a process. A
 --- second call fails, and a later [`Child.start`] with a policy fails because its child's profile would be a second
---- one. A child started without a policy is held by this process's profile. On any other platform, this call fails
---- and says so.
+--- one. A child started without a policy is held by this process's profile. On any other platform, this call fails and
+--- says so.
 function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end

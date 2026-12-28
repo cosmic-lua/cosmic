@@ -93,11 +93,11 @@ local record Worker
     --- Runs in the agent outside the sandbox, so it validates its input as a tool does.
     serve?: Worker.Serve
     --- Whether a snippet may run programs (Host.bash, cosmic.child). When false, the policy blocks new processes and
-    --- program execution, so the snippet can only use what the agent serves and what its grants allow. That holds
-    --- under a policy on Linux and macOS; with no policy, a snippet may still run programs. On macOS, a start
---- that cannot boot its core restricted ([`Child.start`]'s `booted`, when the core is under a `w` or `c` grant)
---- grants the core `rx`, so the worker can still run its core there. A run whose
-    --- commands differ from the running worker's starts a new worker. Defaults to false.
+    --- program execution, so the snippet can only use what the agent serves and what its grants allow. That holds under
+    --- a policy on Linux and macOS; with no policy, a snippet may still run programs. On macOS, a start that cannot
+    --- boot its core restricted ([`Child.start`]'s `booted`, when the core is under a `w` or `c` grant) grants the core
+    --- `rx`, so the worker can still run its core there. A run whose commands differ from the running worker's starts a
+    --- new worker. Defaults to false.
     commands?: boolean
     --- Sources a snippet may load code from, beside Host and its MCP modules: "cosmic" for the standard library, and
     --- a directory for the modules in that tree (for example, `require("util")` reads its `util.tl`, and "." is the
@@ -824,12 +824,12 @@ end
 Worker.OUTPUT_BYTES = 64 * 1024
 Worker.ANSWER_BYTES = 512 * 1024 * 1024
 
---- Runs this program using `set`'s `argv` (without the trailing `agent worker`), with `words` (a cosmic verb and its
---- arguments) in `cwd` for at most `timeout_ns`, returning combined stdout and stderr. If `input` is given, it is
---- passed as stdin, stderr is kept separate, and stdout is capped at [`Worker.ANSWER_BYTES`]. Under `policy`, the
---- child has the same sandbox as the worker except it may spawn processes running only this program, so `cosmic test`
---- and its own subprocesses run, but no other program. It executes this program's core ([`Child.core`]), so the
---- program file may live where a snippet can write.
+--- Starts cosmic in a child with `set`'s `argv` (without the trailing `agent worker`), and passes it `words` (a cosmic
+--- verb and its arguments). It works in `cwd` for at most `timeout_ns`, and its combined stdout and stderr are returned.
+--- If `input` is given, it is passed as stdin, stderr is kept separate, and stdout is capped at
+--- [`Worker.ANSWER_BYTES`]. Under `policy`, the child has the same sandbox as the worker, except that it may spawn
+--- processes of cosmic itself and no others. This lets `cosmic test` start its own subprocesses. The child executes
+--- cosmic's core ([`Child.core`]), so cosmic's own file may be where a snippet can write.
 function Worker.program(set: Worker.Set, words: {string}, cwd: string, policy?: Sandbox.Policy,
                         timeout_ns?: integer, input?: string): (Child.Result) | (nil, Failure)
   local given = set.argv

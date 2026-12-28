@@ -2644,8 +2644,8 @@ end
 
 --- Returns an [`OAuth.verify`] for RFC 9068 JWT access tokens. A valid token is signed by one of `spec.keys` and has
 --- `typ` "at+jwt", `iss` equal to `spec.issuer`, and `aud` holding the endpoint's resource. It must also have a `sub`
---- and an `exp`, and be within its time: not expired, and not before its `nbf` if it has one. The grant holds `iss`,
---- `sub`, `exp`, and the scopes from `scope` or `scp`. Raises if `spec.keys` is empty.
+--- and an `exp`, and be within its time: not expired, and not before its `nbf` or `iat` if it has them. The grant holds
+--- `iss`, `sub`, `exp`, and the scopes from `scope` or `scp`. Raises if `spec.keys` is empty.
 ---
 ---     local keys = assert(Jose.keys(jwks))
 ---     local verify = McpServer.jwt{ issuer = "https://auth.example.com", keys = keys }

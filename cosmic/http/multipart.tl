@@ -36,8 +36,8 @@
 --- A part's `filename` is what the client sent, cut to the text after the last `/` or `\` (so `../../etc/passwd`
 --- becomes `passwd`). Show it to a person if needed, but never use it to name a file. A quoted `name` or `filename`
 --- follows the WHATWG form encoding that browsers write. The text between quotes is literal (a backslash is not an
---- escape), with `%22`, `%0D`, and `%0A` standing for a quote and the line ends. The parser reads `filename*` (RFC 8187)
---- when there is no `filename`.
+--- escape), with `%22`, `%0D`, and `%0A` standing for a quote and the line ends. The parser reads `filename*` (RFC
+--- 8187) when there is no `filename`.
 --- @public
 
 local Failure = require("cosmic.failure")

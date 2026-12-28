@@ -772,8 +772,9 @@ end
 --- absent. Returns nil and a Failure if a header cannot be sent:
 --- - [`Fields.sendable`] refuses the line.
 --- - The server writes the header itself (Date, Transfer-Encoding, or Connection).
---- - Content-Length is given twice, as a list, as non-digits, or with more than 18 digits. Checks run in that order,
----   with names in byte order within each check, and report the first failure.
+--- - Content-Length is given twice, as a list, as non-digits, or with more than 18 digits.
+---
+--- The checks run in that order, with names in byte order within each check. The first failure is reported.
 local function fields_of(headers: {string: string | {string}}): (string, integer | false) | (nil, Failure)
   local text, length, name = text_raw.http_field_lines(headers)
   if text == nil then
@@ -806,7 +807,9 @@ end
 ---   reply (RFC 9110 8.6).
 --- - The declared size does not match the body: a string's length, or 0 when the body is nil or "", except for HEAD
 ---   where the size is the GET body's. A 304's declared size is the 200 body's size (RFC 9110 8.6) and is passed on
----   as given. On success, `reply` keeps its header lines for [`wire.send`], so do not change its headers afterward.
+---   as given.
+---
+--- On success, `reply` keeps its header lines for [`wire.send`], so do not change its headers afterward.
 function wire.check(reply: wire.Reply): (true) | (nil, Failure)
   local status = reply.status
   if status < 100 or status > 999 then
