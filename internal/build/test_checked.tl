@@ -1,7 +1,7 @@
---- The part of a `cosmic test` run that only the checked core can do: the tests it names whose modules require
---- `checked` ([`internal.build.host_names`]), which the release core finds not applicable. A run by hand builds the
---- checked core, which takes seconds where its C stands and minutes where nothing is built yet, and runs them on it. So
---- does `cosmic test --checked`, for every test it selects.
+--- Runs the part of `cosmic test` that requires the checked core: tests whose modules require `checked`
+--- ([`internal.build.host_names`]), which the release core treats as not applicable. A manual run builds the checked
+--- core (seconds if its C code is already built, minutes if nothing is built yet) and runs those tests on it.
+--- `cosmic test --checked` does the same for every test it selects.
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
@@ -15,7 +15,7 @@ local log <const> = logger.log
 
 local record test_checked
   record Asked
-    --- The tree's root, absolute.
+    --- Absolute path to the tree's root.
     root: string
     --- The run's selectors, as [`internal.build.test_selection`]'s `selector` spells them.
     selectors: {string}
@@ -24,19 +24,20 @@ local record test_checked
     consult: boolean
     bail: boolean
     show_output: boolean
-    --- Whether the run is one a second run cannot carry on: a list, a bench, a share, one with a
-    --- deadline, a quiet one and the like.
+    --- True if the run cannot be followed by a second run (such as a list, bench, share, deadline, or quiet run).
     alone: boolean
   end
 
-  --- The variable that keeps a run off the checked core where it is "0", as `cosmic test --mutate` sets it for the runs
-  --- it starts: each judges a mutant by the tests it names, and a checked build of each would take minutes.
+  --- Environment variable that disables running on the checked core when set to "0". `cosmic test --mutate` sets this
+  --- for its child runs because each judges a mutant by the tests it names, and building the checked core for each
+  --- would take minutes.
   VARIABLE: Env.Name
 end
 
 test_checked.VARIABLE = "COSMIC_TEST_ON_CHECKED"
 
---- The command line, after the tool, that runs `tests`, each `FILE:TEST`, as `asked` asks for them.
+--- Returns the command-line arguments (after the tool name) to run `tests` (each formatted as `FILE:TEST`) with the
+--- options in `asked`.
 function test_checked.words(asked: test_checked.Asked, tests: {string}): {string}
   local words: mut {string} = { "test" }
   if asked.forced then words[#words + 1] = "--all" end
@@ -51,16 +52,17 @@ function test_checked.words(asked: test_checked.Asked, tests: {string}): {string
   return words
 end
 
---- Whether a run as `asked` goes on to the checked core: one that names files of tests, of a tree that builds its own
---- core, where a tool may boot by itself (`COSMIC_AUTO_BOOT`, which CI's runs turn off: a leg of theirs runs these).
+--- Returns true if the run described by `asked` should continue on the checked core. This holds when the run names
+--- test files in a tree that builds its own core and auto-boot is enabled (`COSMIC_AUTO_BOOT`, which CI disables
+--- because a separate CI leg runs these tests).
 function test_checked.wanted(asked: test_checked.Asked, environment?: {string:string}): boolean
   local set: string? = if environment ~= nil then environment[test_checked.VARIABLE] else Env.read(test_checked.VARIABLE) end
   if set == "0" or asked.alone or not reboot.auto_boot(environment) then return false end
   return TestSelection.names_files(asked.selectors, asked.root)
 end
 
---- Builds the checked core of the tree at `root` for `what`, and runs the command line `words` on its tool; returns that
---- run's exit code, or 3 where no build made the tool.
+--- Builds the checked core of the tree at `root` for `what` and runs `words` on the resulting tool. Returns the run's
+--- exit code, or 3 if the build did not produce the tool.
 local function built_and_run(root: string, words: {string}, what: string): integer
   local command = table.concat(reboot.sanitized_command("bin/zig"), " ")
   log:complain("test: " .. what .. " on the checked core; running " .. command ..
@@ -82,20 +84,20 @@ local function built_and_run(root: string, words: {string}, what: string): integ
     log:complain("test: " .. tool .. ": " .. tostring(why))
     return 5
   end
-  -- None for a run that a signal ended, whose tests said nothing whole.
+  -- `ran.code` is nil if a signal ended the run, so its tests produced no complete result.
   local code = ran.code
   return if code ~= nil then code else 5 end
 end
 
---- Builds the checked core of `asked.root` and runs `tests` on it, and returns that run's exit code, or 3 where no build
---- made the checked tool. The caller has let go of the rebuild lock, which the build takes.
+--- Builds the checked core of `asked.root`, runs `tests` on it, and returns that run's exit code, or 3 if the build
+--- did not produce the checked tool. The caller must release the rebuild lock first because the build acquires it.
 function test_checked.run(asked: test_checked.Asked, tests: {string}): integer
   return built_and_run(asked.root, test_checked.words(asked, tests), "the tests that require it run")
 end
 
---- `cosmic test --checked` in the tree at `root`: the run the line `argv` asks for (the verb's name first), on the checked
---- core, and its exit code. It is 2 for a tree that is not cosmic's own, which builds no core, and 3 where no build may
---- start (`COSMIC_AUTO_BOOT=0`) or the build fails.
+--- Runs `cosmic test --checked` in the tree at `root` with `argv` (starting with the verb name) on the checked core,
+--- and returns its exit code. Returns 2 if `root` is not cosmic's own tree (which builds no core), and 3 if auto-boot
+--- is disabled (`COSMIC_AUTO_BOOT=0`) or the build fails.
 function test_checked.all(root: string, argv: {string}, environment?: {string:string}): integer
   local there, _ = Fs.status(root .. "/core/bridge.lua")
   if there == nil or not there.exists then

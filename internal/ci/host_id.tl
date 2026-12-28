@@ -1,53 +1,38 @@
---- `leg-host-id`, which names a CI leg's host: what of it no file on it
---- tells, which every declared-key verdict's key holds (internal/build/declared_key.tl's
---- `host_identity`, through COSMIC_HOST_ID), and the name of the leg's
---- verdict cache, which that and the host's kernel
---- ([`HostId.kernel`]) make, as ci.yml's restore, lookup and save
---- key it:
+--- `leg-host-id` computes a CI leg's host identity and verdict cache name. The host identity (`COSMIC_HOST_ID`)
+--- captures host properties that no file on disk records; every declared-key verdict key includes it (via
+--- `host_identity` in internal/build/declared_key.tl). Together with the host's kernel ([`HostId.kernel`]), it forms
+--- the leg's verdict cache name used by ci.yml's restore, lookup and save steps:
 ---
 ---     cosmic-ci leg-host-id NAME IMAGE RUNNER STARTED
 ---
---- NAME is the leg's (matrix.leg). On a Linux leg, IMAGE is its
---- container's image and STARTED a hash of how the container is started
---- (ci.yml's hashFiles of internal/ci/leg_container.tl and the
---- seccomp profile). COSMIC_HOST_ID is STARTED and the container
---- engine's version, which decide what a sandbox may do there, so every
---- key holds them; COSMIC_SYSTEM_ID is the image, what the container has
---- installed, which only a key of a module given the system's paths
---- holds (`system_identity`). The cache is named by all three, as
---- before the image was keyed apart. The macOS leg, which has no container (IMAGE
---- empty), is named by RUNNER, the image label it runs on (macos-15),
---- which names the OS release; its kernel and sealed system volume key
---- themselves (SystemVersion.plist, read by host_identity and by
---- [`HostId.kernel`]), and what the image installs beside them --
---- Xcode, /opt/homebrew, /usr/local -- goes in COSMIC_SYSTEM_ID as the
---- runner names the image ("$ImageOS $ImageVersion"), which only a key of
---- a module given the system's paths holds (`system_identity`): a macOS
---- image update that moves only those restores the cache and reruns only
---- such modules, and one that moves the OS build names a new cache.
+--- NAME is the leg name (matrix.leg). On a Linux leg, IMAGE is the container image and STARTED is a hash of how the
+--- container starts (ci.yml's hashFiles of internal/ci/leg_container.tl and the seccomp profile). COSMIC_HOST_ID
+--- combines STARTED and the container engine's version, which decide what a sandbox may do, so every key includes
+--- them. COSMIC_SYSTEM_ID is IMAGE, what the container has installed; only a key for a module given system paths
+--- includes it (`system_identity`). The cache name includes all three.
 ---
---- It appends COSMIC_SYSTEM_ID and COSMIC_HOST_ID to $GITHUB_ENV, and to
---- $GITHUB_OUTPUT `prefix`, verdicts-NAME-<16 hex of the sha256 of
---- COSMIC_HOST_ID, after the image and a space on a Linux leg>-, and `verdicts`,
---- that, the kernel and a `-`: the prefix a restore of the leg's
---- verdicts falls back to. The processor's features are no part of the
---- name, so runners of other processors restore one cache; a key holds
---- them only for a module that declares `cpu_features`
---- (internal/build/declared_key.tl's `host_cpu`). Each defaults to standard
---- output, for a run by hand. The step also says, on standard error, what
---- it hashed and read of the host ([`HostId.describe`]): the kernel's
---- release and version, the machine and, where /proc/cpuinfo names one,
---- the processor's model, so CI's logs show which differs between
---- runners. A leg with
---- neither IMAGE nor RUNNER, and one with no IMAGE where the runner names
---- no image (ImageOS or ImageVersion unset or empty), is refused, as is a
---- container engine that does not respond, before anything is written.
+--- The macOS leg has no container (IMAGE is empty) and is named by RUNNER, the runner label (macos-15) that
+--- identifies the OS release. Its kernel and sealed system volume key themselves via SystemVersion.plist (read by
+--- host_identity and by [`HostId.kernel`]). What the image installs beside them (Xcode, /opt/homebrew, /usr/local)
+--- goes in COSMIC_SYSTEM_ID as the runner's image name ("$ImageOS $ImageVersion"), which only a key for a module
+--- given system paths includes (`system_identity`). A macOS image update that changes only those tools restores the
+--- cache and reruns only those modules; an update that changes the OS build names a new cache.
 ---
---- Both digests must stay what they were: they name every verdict
---- cache, so a byte that moves renames them all. host_id_test.tl holds
---- them to vectors recorded from the original shell implementation, and
---- internal/build/host_features_test.tl holds `declared_key.host_kernel` to the
---- same vectors (testdata/host_features).
+--- It appends COSMIC_SYSTEM_ID and COSMIC_HOST_ID to $GITHUB_ENV, and appends `prefix` and `verdicts` to
+--- $GITHUB_OUTPUT. `prefix` is verdicts-NAME-<16 hex of the sha256 of COSMIC_HOST_ID, after the image and a space on
+--- a Linux leg>-. `verdicts` is `prefix`, the kernel and a `-`, which is the fallback prefix for restoring the leg's
+--- verdicts. Both $GITHUB_ENV and $GITHUB_OUTPUT default to standard output for manual runs. Processor features are
+--- not part of the cache name, so runners with different processors share one cache; a key includes them only for a
+--- module that declares `cpu_features` (`host_cpu` in internal/build/declared_key.tl). The step also writes what it
+--- hashed and read from the host to standard error ([`HostId.describe`]): the kernel release and version, the
+--- machine, and the processor model if /proc/cpuinfo provides one, so CI logs show what differs between runners.
+--- Before writing anything, it refuses a leg with neither IMAGE nor RUNNER, a leg with no IMAGE when ImageOS or
+--- ImageVersion is unset or empty, and a container engine that does not respond.
+---
+--- Both digests must not change: they name every verdict cache, so any changed byte renames them all. host_id_test.tl
+--- checks them against vectors recorded from the original shell implementation, and
+--- internal/build/host_features_test.tl checks `declared_key.host_kernel` against the same vectors
+--- (testdata/host_features).
 local Child = require("cosmic.child")
 local Descriptor = require("internal.ci.descriptor")
 local Env = require("cosmic.env")
@@ -59,75 +44,64 @@ local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 
 local record HostId
-  --- What of the host a name reads, which a test replaces.
+  --- Host facts read by this module, which a test can replace.
   record Facts
-    --- The kernel's name and the machine, as `uname -s` and `uname -m`
-    --- print them ("" where unknown).
+    --- The kernel name and machine, as `uname -s` and `uname -m` print them ("" if unknown).
     sysname: string
     machine: string
-    --- The kernel's release as `uname -r` prints it, less its newline,
-    --- nil where unknown: on Linux, what /proc/sys/kernel/osrelease
-    --- holds less its newline.
+    --- The kernel release as `uname -r` prints it, without its newline, or nil if unknown. On Linux, this is the
+    --- contents of /proc/sys/kernel/osrelease without its newline.
     release?: string
-    --- A file's bytes, nil where it is missing or unreadable.
+    --- Returns the bytes of `path`, or nil if it is missing or unreadable.
     read: function(path: string): string?
-    --- What `docker version --format '{{.Server.Version}}'` prints,
-    --- the container engine's server version, or nil and why where it
-    --- fails.
+    --- Returns the container engine's server version as printed by `docker version --format '{{.Server.Version}}'`.
+    --- Returns nil and an error message if the command fails.
     docker_version: function(): string?, string
   end
-  --- The facts of this host, finding its programs on `env`'s PATH.
+  --- Returns the facts of this host, finding its programs on PATH from `env`.
   live: function(env: {string:string}): Facts
-  --- The first 16 hex digits of a sha256 of what of this host every
-  --- sandboxed verdict's key holds and differs between runners of one
-  --- leg (internal/build/declared_key.tl's `host_identity` and `host_kernel`,
-  --- which return the same digest): the series of the kernel's release
-  --- (`7.0` of `7.0.0-1017-azure`), or the whole release where it names
-  --- none, a missing one as empty -- on macOS, the system volume's
-  --- SystemVersion.plist, which names its build. The kernel's build and
-  --- version are not part of it: hosted runners of one leg run builds of
-  --- one series from more than one cloud, and a key holds what a test
-  --- can tell of a kernel where its module declares it (Landlock's ABI,
-  --- a procfs of its own). The processor's features are not part of it.
+  --- Returns the first 16 hex digits of a sha256 digest of the host information that every sandboxed verdict key
+  --- holds and that differs between runners of one leg. This matches `host_identity` and `host_kernel` in
+  --- internal/build/declared_key.tl, which return the same digest.
+  ---
+  --- The input is the kernel release series (`7.0` of `7.0.0-1017-azure`), the whole release if it has no series, or
+  --- an empty string if the release is missing. On macOS, the input is the system volume's SystemVersion.plist, which
+  --- names its build. The kernel build and version are excluded: hosted runners of one leg run builds of one series
+  --- from more than one cloud, and a key holds what a test can tell of a kernel if its module declares it (Landlock's
+  --- ABI, a procfs of its own). Processor features are not included.
   kernel: function(facts: Facts): string
-  --- What a step logs of the host: the kernel `kernel` hashes, and its
-  --- release and version, and the machine with its processor's model
-  --- ("" where /proc/cpuinfo names none), a line each, ending in a
-  --- line break.
+  --- Returns the host summary that a step logs: the kernel value that `kernel` hashes, its release and version, and
+  --- the machine with its processor model ("" if /proc/cpuinfo names none), one per line, ending with a line break.
   describe: function(facts: Facts): string
-  --- `leg-host-id`'s step in `env` (NAME IMAGE RUNNER STARTED in
-  --- `words`) with `facts`; `say` takes what $GITHUB_ENV and
-  --- $GITHUB_OUTPUT would where one is unset or empty. It returns the
-  --- step's exit status.
+  --- Runs the `leg-host-id` step in `env` with `facts`, reading NAME, IMAGE, RUNNER and STARTED from `words`. Calls
+  --- `say` with the lines that $GITHUB_ENV or $GITHUB_OUTPUT would receive if either variable is unset or empty.
+  --- Returns the step's exit status.
   leg_host_id: function(words: {string}, env: {string:string}, facts: Facts,
     say: function(text: string)): integer
-  --- `cosmic-ci leg-host-id`, in the process's environment.
+  --- Runs `cosmic-ci leg-host-id` in the process's environment and returns its exit status.
   command: function(argv: {string}): integer
 end
 
 local darwin_system <const> = "/System/Library/CoreServices/SystemVersion.plist"
--- The OS cryptex's, which a Rapid Security Response updates in place of the sealed volume.
+-- The OS cryptex SystemVersion.plist, which a Rapid Security Response updates in place of the sealed volume.
 local darwin_cryptex <const> = "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
 
---- `text` without the line breaks that end it, as a shell's command
---- substitution leaves it.
+--- Returns `text` without trailing line breaks, matching shell command substitution.
 local function chomp(text: string): string
   return (text:gsub("\n+$", ""))
 end
 
---- The kernel's release and version as `facts` holds them, which
---- [`HostId.describe`] logs: macOS's release is the system volume's
---- SystemVersion.plist, and it has no version.
+--- Returns the kernel release and version from `facts` for [`HostId.describe`] to log. On macOS, the release is the
+--- system volume's SystemVersion.plist and there is no version.
 local function kernel_parts(facts: HostId.Facts): {string}
   if facts.sysname == "Darwin" then return { facts.read(darwin_system) or "" } end
   return { facts.read("/proc/sys/kernel/osrelease") or "", facts.read("/proc/sys/kernel/version") or "" }
 end
 
---- What [`HostId.kernel`] hashes of [`kernel_parts`]: on Linux, the
---- release's series alone (`7.0` of `7.0.0-1017-azure`), or the whole
---- release where it names none; on macOS, the system volume's
---- SystemVersion.plist whole, and the OS cryptex's after it where there
---- is one, as internal/build/declared_key.tl's [`kernel_text`] reads them.
+--- Returns the string that [`HostId.kernel`] hashes from [`kernel_parts`], matching [`kernel_text`] in
+--- internal/build/declared_key.tl. On Linux, this is the release series (`7.0` of `7.0.0-1017-azure`), or the whole
+--- release if it has no series. On macOS, this is the system volume's SystemVersion.plist, followed by the OS cryptex
+--- SystemVersion.plist if present.
 local function kernel_text(facts: HostId.Facts): string
   local parts = kernel_parts(facts)
   local release = parts[1] or ""
@@ -157,9 +131,8 @@ function HostId.describe(facts: HostId.Facts): string
   return table.concat(lines, "\n") .. "\n"
 end
 
--- No test runs this: none runs the system's docker, and the tests hold
--- every name to what a recorded host printed. Where it goes wrong, the
--- step fails, which a leg's first run shows.
+-- No test runs this function: tests do not run the system docker, and they check every name against recorded host
+-- output. If this fails, the step fails on a leg's first run.
 function HostId.live(env: {string:string}): HostId.Facts
   local names, _ = sys.uname()
   local sysname, machine = "", ""
@@ -202,9 +175,9 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
       return refuse("a leg with no image needs ImageOS and ImageVersion", 2)
     end
   end
-  -- A sandboxed worker's /proc has no /proc/sys, so internal/build/declared_key.tl's [`kernel_text`] takes a
-  -- Linux host's release from uname, where this step reads the file: refuse a host where the two differ,
-  -- which would split its verdict cache from the one this step names.
+  -- A sandboxed worker's /proc has no /proc/sys, so [`kernel_text`] in internal/build/declared_key.tl reads a Linux
+  -- host's release from uname, while this step reads the file. Refuse a host if the two differ, which would split its
+  -- verdict cache from the one this step names.
   if facts.sysname == "Linux" and facts.release ~= nil then
     local osrelease = facts.read("/proc/sys/kernel/osrelease")
     if osrelease ~= nil and osrelease ~= facts.release .. "\n" then
@@ -214,11 +187,10 @@ function HostId.leg_host_id(words: {string}, env: {string:string}, facts: HostId
     end
   end
   local id: string
-  -- What names the cache: on a Linux leg, the image beside what COSMIC_HOST_ID holds, as before the image was
-  -- keyed apart, so a new image still restores no verdicts.
-  -- TODO: name a Linux leg's cache without its image, so a new image restores the last one's verdicts and reruns
-  -- only the modules given the system's paths, once sharing a leg's verdicts across runners is decided (the TODO
-  -- on internal/ci/orchestration.tl's `stands`).
+  -- Cache key: on a Linux leg, include the image beside COSMIC_HOST_ID so a new image restores no verdicts. TODO:
+  -- name a Linux leg's cache without its image, so a new image restores the previous verdicts and reruns only the
+  -- modules given the system's paths, once sharing a leg's verdicts across runners is decided (the TODO on
+  -- internal/ci/orchestration.tl's `stands`).
   local cached: string
   local env_lines: mut {string} = {}
   if image ~= "" then

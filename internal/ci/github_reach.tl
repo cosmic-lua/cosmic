@@ -1,5 +1,5 @@
---- `cosmic-ci github-reach`: whether the pinned driver reaches GitHub's API
---- at all. ci.yml runs it on a pull request that moves the driver's pin.
+--- `cosmic-ci github-reach`: checks whether the pinned driver can reach GitHub's API. ci.yml runs it on pull requests
+--- that update the driver pin.
 local Descriptor = require("internal.ci.descriptor")
 local Env = require("cosmic.env")
 local GithubApi = require("internal.ci.github_api")
@@ -8,8 +8,7 @@ local StepEnv = require("internal.ci.step_env")
 local record GithubReach
 end
 
---- 0 where GitHub's API answers one of three requests of `client` with
---- success, ten seconds apart, else 1.
+--- Sends up to three requests through `client`, ten seconds apart, and returns 0 if any succeeds, or 1 otherwise.
 function GithubReach.reach(client: GithubApi.Client, step: StepEnv.Step): integer
   for try = 1, 3 do
     if try > 1 then step.sleep(10) end

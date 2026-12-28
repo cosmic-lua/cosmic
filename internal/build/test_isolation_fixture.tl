@@ -6,23 +6,22 @@ local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Fake = require("cosmic.fake")
--- Required, so the fake's main is of each test's closure.
+-- Required so the fake's main module is in each test's closure.
 local _ = require("internal.build.test_isolation_fake")
 local confine = require("internal.build.confine")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 local record fixture
-  --- The fake's main, internal/build/test_isolation_fake.tl, which a test builds
-  --- the `probe` it hands [`fixture.project`] of.
+  --- The fake's main module (internal/build/test_isolation_fake.tl), used by a test to build the `probe` passed to
+  --- [`fixture.project`].
   FAKE: string
 end
 
 fixture.FAKE = "internal.build.test_isolation_fake"
 
---- The environment a run of `cosmic test` these tests start is given:
---- its workers unsandboxed (`COSMIC_TEST_SANDBOX=0`), since what they
---- check is the runner's own handling of what a worker reads and leaves
---- of the host, which a sandbox would not let it reach.
+--- Returns the environment for a `cosmic test` run started by these tests, with workers unsandboxed
+--- (`COSMIC_TEST_SANDBOX=0`). These tests check the runner's own handling of what a worker reads from and leaves on
+--- the host, which a sandbox would block it from reaching.
 function fixture.environment(): mut {string:string}
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
@@ -34,7 +33,7 @@ function fixture.invoke(root: string, output: string, args: {string},
   return nested_test_fixture.run(args, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) }).result
 end
 
---- Skips the test where the run that said `text` could fork no worker on this host.
+--- Skips the test if the run that produced `text` could not fork a worker on this host.
 function fixture.needs_forks(text: string)
   if text:find("; sandboxed", 1, true) == nil then
     Test.skip("workers ran unsandboxed, where none forks: this host cannot nest a sandbox inside this test's", "nest")
@@ -45,12 +44,10 @@ function fixture.needs_forks(text: string)
   end
 end
 
---- A hung test that also started a process group of its own, which the
---- end of its worker's group does not reach -- the fake `probe`,
---- placed at the project's bin/probe and named by `marker`, which it
---- keeps running; a test that ends its own process after printing; and
---- a quiet one that passes. With no `probe`, the hung test spins without
---- starting any child.
+--- Creates a project under `tmp` with three tests and returns its root path: a hung test, a test that exits its own
+--- process after printing, and a quiet test that passes. When `probe` is given, places it at bin/probe and the hung
+--- test starts it in its own process group (which ending the worker's group does not reach), marked with `marker`,
+--- and keeps it running. Without `probe`, the hung test spins without starting any child.
 function fixture.project(tmp: string, marker: string, probe?: string): string
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root .. "/suite"))
@@ -96,9 +93,8 @@ end
   return root
 end
 
---- The processes /proc lists whose command line holds `marker`: every
---- one this process can see, in its own pid namespace and those
---- beneath it.
+--- Returns the PIDs listed in /proc whose command line contains `marker`, covering every process visible in this
+--- process's PID namespace and those beneath it.
 local function running(marker: string): {string}
   local found: mut {string} = {}
   local names, _ = Fs.list("/proc")
@@ -116,18 +112,16 @@ end
 --- worker also leaves an orphan in its own group: its caller requires the
 --- kernel's children list, which lets the runner find and end that orphan.
 function fixture.hung_runs(tmp: string, probe: string?, sandbox_workers: boolean)
-  -- Why the sandboxed case ran unsandboxed, which skips the test once
-  -- that case has checked what the unsandboxed one does. The workers
-  -- nest in this test's own sandbox, which a host may refuse: the
-  -- kernel lets root nest one only two deep (core/sandbox_root.c's
-  -- `map_ids`). CI's unprivileged runners nest them.
+  -- Reason the sandboxed case ran unsandboxed; if set, skips the test after that case checks the unsandboxed
+  -- behavior. Workers nest inside this test's own sandbox, which a host may refuse: the kernel lets root nest
+  -- sandboxes only two deep (core/sandbox_root.c's `map_ids`). CI's unprivileged runners nest them.
   local unsandboxed: string? = nil
   for _, mode in ipairs({ if sandbox_workers then "" else "0" end }) do
     local marker = "cosmic-hang-" .. tostring(Clock.monotonic_ns())
     local here = tmp .. "/mode" .. mode
     local root = fixture.project(here, marker, probe)
     local output = here .. "/run.out"
-    -- The failing tests' directories are kept; they are kept here.
+    -- Failing tests keep their temporary directories here.
     local env = fixture.environment()
     env["TMPDIR"] = here .. "/temp"
     env["COSMIC_TEST_SANDBOX"] = mode
@@ -154,8 +148,8 @@ function fixture.hung_runs(tmp: string, probe: string?, sandbox_workers: boolean
     end
     assert(text:find(if sandboxed then "its pid namespace was ended" else "its process group was ended" end,
       1, true), text)
-    -- Where the runner can find what a dead worker left behind (Linux),
-    -- the process the hung test left running is gone too.
+    -- When the runner can find what a dead worker left behind (Linux), the process the hung test left running is gone
+    -- too.
     if probe ~= nil then
       local left = running(marker)
       assert(#left == 0, mode .. ": left running: " .. table.concat(left, " "))

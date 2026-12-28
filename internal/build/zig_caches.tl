@@ -1,11 +1,9 @@
---- Where zig's global and project caches are, as internal/build/zig.tl puts
---- them. [`internal.build.caches`] uses it to bind them into a sandboxed worker
---- that declares the `zig` cache. It is part of the test harness
---- ([`internal.build.test_key`]'s `harness_own`), so it requires nothing but
---- cosmic.fs and internal.build.paths. internal/build/zig.tl runs standalone on the bootstrap's own
---- standard library and cannot require this module; it spells the same
---- rule in its [`Zig.global_cache`] and [`Zig.project_cache`], which
---- internal/build/zig_caches_test.tl holds this to.
+--- Locates zig's global and project caches using the same layout as internal/build/zig.tl. [`internal.build.caches`]
+--- uses this module to bind those caches into a sandboxed worker that declares the `zig` cache. Because this module
+--- is part of the test harness ([`internal.build.test_key`]'s `harness_own`), it requires only cosmic.fs and
+--- internal.build.paths. internal/build/zig.tl runs standalone on the bootstrap's own standard library and cannot
+--- require this module; it duplicates the rule in [`Zig.global_cache`] and [`Zig.project_cache`], which
+--- internal/build/zig_caches_test.tl checks against this module.
 
 local Fs = require("cosmic.fs")
 local build_paths = require("internal.build.paths")
@@ -13,10 +11,9 @@ local build_paths = require("internal.build.paths")
 local record zig_caches
 end
 
---- Where one of zig's caches would be: `variable` from `environment`
---- when set, else `tool` in this user's cosmic cache directory as
---- [`Fs.cache_dir`] names it with `make = false`, so nothing is made, else
---- what `fallback` names, nil where it names nothing.
+--- Returns the path for one of zig's caches without creating any directory: `variable` from `environment` if set,
+--- else `tool` in the user's cosmic cache directory via [`Fs.cache_dir`] with `make = false`, else the result of
+--- `fallback` (or nil if `fallback` returns nil).
 local function located(variable: string, tool: string, fallback: function(): string?,
                        environment: {string:string}): string?
   local given = environment[variable]
@@ -26,13 +23,12 @@ local function located(variable: string, tool: string, fallback: function(): str
   return fallback()
 end
 
---- Where zig's global cache and then its project cache are for a tree
---- at `root`, as `environment` names them, with nothing made or
+--- Returns the paths for zig's global cache and project cache for a tree at `root` using `environment`, with nothing
+--- created or
 --- checked: COSMIC_ZIG_GLOBAL_CACHE and COSMIC_ZIG_CACHE when set, else
---- `zig-global` and `zig-project` in the user's cosmic cache
---- directory, else `zig-global` and `zig-cache` in `root`'s build
---- directory ([`internal.build.paths`]); each is left out where none of these
---- names one, as zig then builds nothing for the tree.
+--- `zig-global` and `zig-project` in the user's cosmic cache directory, else `zig-global` and `zig-cache` in `root`'s
+--- build directory ([`internal.build.paths`]). A cache is omitted if none of these gives a path, because zig then
+--- builds nothing for the tree.
 function zig_caches.paths(root: string, environment: {string:string}): {string}
   local function in_build(name: string): function(): string?
     return function(): string?

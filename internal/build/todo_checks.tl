@@ -1,23 +1,20 @@
---- Which files an item's check names that the tree does not have.
+--- Finds files named by an item's check that are missing from the tree.
 ---
---- A check is prose or a command that tells whether an item is fixed. One
---- that names a file which moved or went no longer tells, so
---- `cosmic todos items --stale-check` lists it. A word is read as a file of
---- the tree when it is a relative path with a known extension and either its
---- first directory is in the tree or the tree has a file whose path ends
---- with it. Any other path is taken for another place's (a script beside a
---- report, a file of another repository), so a file that left a directory
---- which is gone, for one with another end to its path, is not told. A path that the check says `exists` is one
---- the fix will add.
+--- A check is prose or a command that tells whether an item is fixed. A check that names a moved or deleted file
+--- cannot tell, so `cosmic todos items --stale-check` lists it. A word is read as a file in the tree when it is a
+--- relative path with a known extension and either its first directory is in the tree or the tree has a file whose
+--- path ends with that path. Any other path is treated as belonging elsewhere (a script beside a report, a file in
+--- another repository). Because of this, a file is not reported if its old directory is gone and its new path has a
+--- different ending. A path that the check says `exists` is one the fix will add.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 
 local record Checks
-  --- A file a check names that is not there.
+  --- A file named by a check that does not exist.
   record Gone
     path: string
-    --- The one file of the tree that ends with the path, or else has its name; nil for none or several.
+    --- The single file in the tree that ends with the path, or else has its name; nil if none or several match.
     now?: string
   end
 
@@ -26,20 +23,20 @@ local record Checks
     root: string
     --- Its files, read once a path is missing.
     mut files?: {string}
-    --- Whether some check named a file, and whether some named one that is there: a tree with none of the files is
-    --- not the items' own.
+    --- Whether any check named a file, and whether any named a file that exists. A tree with none of the named files
+    --- does not belong to the items.
     mut named?: boolean
     mut found?: boolean
   end
 end
 
---- What a file a check names may end with.
+--- File extensions that a check may name.
 local EXTENSIONS <const>: {string: boolean} = {
   tl = true, lua = true, c = true, h = true, zig = true, md = true, sh = true, py = true,
   json = true, txt = true, yml = true, pin = true,
 }
 
---- The paths `check` names, each once, in order, without those it says `exists`.
+--- Returns the paths named in `check`, each once and in order, excluding those `check` says `exists`.
 local function named(check: string): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -57,7 +54,7 @@ local function named(check: string): {string}
   return out
 end
 
---- The files of the tree, less hidden, vendored and fixture ones.
+--- Returns the files in `tree`, excluding hidden, vendored, and fixture files.
 local function files_of(tree: Checks.Tree): ({string}) | (nil, Failure)
   local held = tree.files
   if held ~= nil then return held end
@@ -69,9 +66,8 @@ local function files_of(tree: Checks.Tree): ({string}) | (nil, Failure)
   return walked
 end
 
---- The files `check` names that the tree does not have. `tree` is the
---- tree; its files are kept there for the next check. `check` is how an
---- item says to tell it is fixed.
+--- Returns the files named in `check` that `tree` does not have. `tree` caches its file list for the next check.
+--- `check` describes how to tell whether an item is fixed.
 function Checks.gone(tree: Checks.Tree, check: string): ({Checks.Gone}) | (nil, Failure)
   local out: mut {Checks.Gone} = {}
   for _, path in ipairs(named(check)) do

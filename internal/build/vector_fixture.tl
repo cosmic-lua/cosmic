@@ -1,5 +1,4 @@
---- What the tests of [`cosmic.vector`] and its SQL functions share
---- (cosmic/vector_*_test.tl). Test support.
+--- Shared helpers for tests of [`cosmic.vector`] and its SQL functions (cosmic/vector_*_test.tl). Test support.
 
 local Number = require("cosmic.number")
 local Sqlite = require("cosmic.sqlite")
@@ -7,8 +6,7 @@ local Sqlite = require("cosmic.sqlite")
 local record vector_fixture
 end
 
---- `dims` numbers drawn from `next_number`. Returns the vector,
---- unpacked.
+--- Returns an unpacked vector of `dims` numbers drawn from `next_number`.
 function vector_fixture.random_vector(next_number: function(): number, dims: integer): mut {number}
   local out: mut {number} = {}
   for _ = 1, dims do
@@ -17,20 +15,20 @@ function vector_fixture.random_vector(next_number: function(): number, dims: int
   return out
 end
 
---- What a query refuses with; fails the test where it runs. `values` is
---- the statement's parameters.
+--- Runs `sql` on `db` and returns its error message, failing the test if the query succeeds. `values` holds the
+--- statement's parameters.
 function vector_fixture.refusal(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value}): string
   local rows, trouble = db:rows(sql, values)
   assert(rows == nil, sql)
   return tostring(trouble)
 end
 
---- Where a stream is.
+--- The current state of a stream.
 local record Seed
   mut state: integer
 end
 
---- A deterministic stream of numbers in [-1, 1), so a failure replays.
+--- Returns a deterministic stream of numbers in [-1, 1) so a failure replays.
 function vector_fixture.stream(seed: integer): function(): number
   local held: Seed = { state = seed }
   return function(): number

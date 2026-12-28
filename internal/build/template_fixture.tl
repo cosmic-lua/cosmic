@@ -1,6 +1,6 @@
---- Runs the module a template compiles to, for the tests of [`cosmic.template`]. What `load` returns is `any`, which the
---- checker lets nothing be read from, so the module's table is never held in Teal: a chunk of Lua loads the module, finds
---- its `render` and calls it, and what comes back is tested to be the string a caller asked for.
+--- Runs the module a template compiles to, for the tests of [`cosmic.template`]. Because `load` returns `any` and the
+--- checker does not allow reading from `any`, Teal never holds the module table. A Lua chunk loads the module, finds
+--- its `render`, and calls it. The fixture then checks that the return value is the string the caller asked for.
 ---
 ---     local page = template_fixture.load({ page = lua }, "page")
 ---     assert(page.markup({ title = "a<b" }) == "<h1>a&lt;b</h1>")
@@ -9,21 +9,22 @@ local Html = require("cosmic.html")
 local Slots = require("cosmic.template.slots")
 
 local record template_fixture
-  --- A loaded module, whose `render` each call runs.
+  --- A loaded module. Each call runs its `render`.
   record Module
-    --- What `render` returns for `page`, which must be a string: a `{{mode text}}` template's. Raises what `render` raises.
+    --- Returns the string `render` produces for `page`, for a `{{mode text}}` template. Raises if the result is not a
+    --- string, or raises any error from `render`.
     text: function(page: any): string
-    --- The string of the markup `render` returns for `page`, read by the `raw` of the module's [`cosmic.html`]: an html
-    --- template's. Raises for a string, and what `render` and `raw` raise.
+    --- Returns the string of the markup `render` produces for `page` (an html template), read with `raw` from the
+    --- module's [`cosmic.html`]. Raises if `render` returns a string, or raises any error from `render` or `raw`.
     markup: function(page: any): string
-    --- Whether the module `name` was loaded or required so far.
+    --- Returns true if module `name` has been loaded or required so far.
     required: function(name: string): boolean
   end
 end
 
---- Loads the module `path` of `modules`, and each module it requires at its first `require`, each in an environment of
---- its own. With `globals`, that holds those globals alone, and `require`. Returns `render`, and a function that says
---- whether a module was required.
+--- Loads module `path` from `modules`, and loads each required module on its first `require`, each in its own
+--- environment. When `globals` is given, that environment holds only those globals and `require`. Returns `render`
+--- and a function that reports whether a module was required.
 local LOAD <const> = [[
 local modules, path, given, globals = ...
 local loaded = {}
@@ -68,16 +69,16 @@ if type(made) == "string" then error("render returned a string, not markup", 0) 
 return given["cosmic.html"].raw(made)
 ]], "=template_fixture", "t"))
 
---- `value` as `any`, which a value of a type becomes only as an argument.
+--- Returns `value` as `any`, because a typed value becomes `any` only when passed as an argument.
 local function untyped(value: any): any
   return value
 end
 
---- Loads the module `path` of `modules`, the Lua of each module by its import path. Raises when a module is not there or
---- does not load, or `path` exports no `render`; a module that does not load is named with its text. `given` is the
---- modules of the core a module may require, by import path: [`cosmic.html`] and [`cosmic.template.slots`] by
---- default, or stand-ins for them. `globals` are the globals a module may read (all of them by default): it finds any
---- other but `require` nil.
+--- Loads module `path` from `modules`, which maps each import path to its Lua source. Raises if a module is missing
+--- or fails to load, or if `path` exports no `render`; if a module fails to load, the error names it with its text.
+--- `given` maps import paths to the core modules a module may require, or to stand-ins for them. It defaults to
+--- [`cosmic.html`] and [`cosmic.template.slots`]. `globals` lists the globals a module may read (all globals by
+--- default); any other global except `require` reads as nil.
 function template_fixture.load(modules: {string: string}, path: string, given?: any, globals?: {string}): template_fixture.Module
   local core = if given ~= nil then given else untyped({ ["cosmic.html"] = Html, ["cosmic.template.slots"] = Slots }) end
   local render, required = load_module(modules, path, core, globals)

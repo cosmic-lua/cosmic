@@ -1,20 +1,16 @@
---- The Unicode tables of [`core/regex.c`], written as C from three files of the
---- Unicode Character Database that `vendor/` holds: `CaseFolding.txt`
---- (vendor/ucd-case-folding), `DerivedGeneralCategory.txt`
---- (vendor/ucd-categories) and `Scripts.txt` (vendor/ucd-scripts).
+--- Generates the C Unicode tables for [`core/regex.c`] from three Unicode Character Database files in `vendor/`:
+--- `CaseFolding.txt` (vendor/ucd-case-folding), `DerivedGeneralCategory.txt` (vendor/ucd-categories), and
+--- `Scripts.txt` (vendor/ucd-scripts).
 ---
---- - The case orbits: each character that a simple case folding (status
----   `C` or `S`) joins to another, with the next of the characters that
----   fold together, in order, the last leading back to the first. `k`, `K`
----   and U+212A KELVIN SIGN are one orbit.
---- - The properties: each two-letter general category but `Cn` (a
----   character no version assigns yet has no category to match) and each
----   script, by name, with its ranges of characters.
+--- - Case orbits: each character that simple case folding (status `C` or `S`) joins to another, paired with the next
+---   character that folds with it in order, with the last wrapping back to the first. For example, `k`, `K`, and
+---   U+212A KELVIN SIGN form one orbit.
+--- - Properties: each two-letter general category except `Cn` (an unassigned character has no category to match) and
+---   each script, by name, with its character ranges.
 ---
---- The C is core/regex_unicode.c, which regex.c includes; a test
---- ([`internal/build/unicode_tables_test.tl`]) holds it to what this makes of the
---- vendored files, and `bin/cosmic internal/build/write_unicode_tables.tl` writes
---- it again after a version bump.
+--- The generated C lives in core/regex_unicode.c, which regex.c includes. A test
+--- ([`internal/build/unicode_tables_test.tl`]) verifies that it matches the vendored files. Run
+--- `bin/cosmic internal/build/write_unicode_tables.tl` to regenerate it after a version bump.
 
 local String = require("cosmic.string")
 
@@ -26,8 +22,7 @@ local record UnicodeTables
     scripts: string
   end
 
-  --- Where the tables are written, and the files they are made from, from
-  --- the tree's root.
+  --- Paths, relative to the tree root, for the generated tables file and the source files it is built from.
   OUTPUT: string
   CASE_FOLDING: string
   CATEGORIES: string
@@ -45,8 +40,7 @@ local record Range
   hi: integer
 end
 
---- The fields of each line of a UCD file that holds data, its comment
---- cut off and each field trimmed.
+--- Returns the fields of each data line in a UCD file, with comments stripped and each field trimmed.
 local function data_lines(text: string): {{string}}
   local out: mut {{string}} = {}
   for line in text:gmatch("[^\n]+") do
@@ -62,7 +56,7 @@ local function data_lines(text: string): {{string}}
   return out
 end
 
---- The character a UCD field names in hex; raises on another text.
+--- Returns the code point parsed from a hex UCD field. Raises if `field` is not a valid hex code point.
 local function code(field: string): integer
   local value = math.tointeger(tonumber(field, 16))
   if value == nil or field:find("^%x+$") == nil then
@@ -71,8 +65,8 @@ local function code(field: string): integer
   return value
 end
 
---- The ranges of each value of a file of `range ; value` lines, each list
---- in order with the ranges that touch joined.
+--- Returns the character ranges for each value in a file of `range ; value` lines, sorted with adjacent ranges
+--- merged.
 local function ranges_by_value(text: string): {string: {Range}}
   local found: mut {string: mut {Range}} = {}
   for _, fields in ipairs(data_lines(text)) do
@@ -103,7 +97,7 @@ local function ranges_by_value(text: string): {string: {Range}}
   return out
 end
 
---- Whether `a` comes before `b` byte by byte, as C's strcmp orders them.
+--- Returns true if `a` comes before `b` byte by byte, matching C's strcmp order.
 local function before(a: string, b: string): boolean
   for i = 1, math.min(#a, #b) do
     local x, y = a:byte(i)!, b:byte(i)!
@@ -112,11 +106,11 @@ local function before(a: string, b: string): boolean
   return #a < #b
 end
 
---- The case orbits of CaseFolding.txt: each character with another case,
---- and the next of its orbit, in order of the character.
+--- Returns the case orbits from CaseFolding.txt: pairs of each character with another case and the next character in
+--- its orbit, sorted by character.
 local function orbits(text: string): {{integer}}
   local members: mut {integer: mut {integer}} = {}
-  --- The orbit, by the character all its members fold to, each is in.
+  --- Maps each character to the target character that all members of its orbit fold to.
   local seen: mut {integer: integer} = {}
   for _, fields in ipairs(data_lines(text)) do
     local status = fields[2]!
@@ -145,7 +139,7 @@ local function orbits(text: string): {{integer}}
   return out
 end
 
---- `numbers` as lines of C, `per` to a line, each as `0x...`.
+--- Formats `numbers` as lines of C with `per` values per line, each as `0x...`.
 local function hex_lines(numbers: {integer}, per: integer): string
   local lines: mut {string} = {}
   local line: mut {string} = {}
@@ -161,7 +155,7 @@ local function hex_lines(numbers: {integer}, per: integer): string
   return table.concat(lines, "\n")
 end
 
---- The C of the tables of `sources`.
+--- Returns the C source for the Unicode tables built from `sources`.
 function UnicodeTables.render(sources: UnicodeTables.Sources): string
   local version = sources.case_folding:match("^# CaseFolding%-([%d.]+)%.txt") or "?"
   local properties: mut {string: {Range}} = {}

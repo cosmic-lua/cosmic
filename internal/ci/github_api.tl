@@ -1,13 +1,11 @@
---- A small client of GitHub's REST API over [`cosmic.http`], for the CI
---- driver in place of the `gh` CLI.
+--- A small GitHub REST API client over [`cosmic.http`], used by the CI driver in place of the `gh` CLI.
 ---
---- A [`GithubApi.Client`] holds a function the live one fills over
---- [`cosmic.http`], so a test can take the responses from a table
---- instead. `send` makes one request to the API, whose origin alone
---- (`GITHUB_API_URL`'s) it gives the token to, and never follows a redirect.
+--- A [`GithubApi.Client`] holds a `send` function that live clients back with [`cosmic.http`], so tests can supply
+--- responses from a table instead. `send` makes one API request, sends the token only to the API origin
+--- (`GITHUB_API_URL`), and never follows redirects.
 ---
---- A release's assets go up and come down by [`cosmic.github`], which
---- says where the token goes for those.
+--- Release assets are uploaded and downloaded through [`cosmic.github`], which controls where the token is sent for
+--- those requests.
 local Clock = require("cosmic.clock")
 local Github = require("cosmic.github")
 local Http = require("cosmic.http")
@@ -21,40 +19,37 @@ local function close_reader(reader: Stream.Reader)
 end
 
 local record GithubApi
-  --- One request to the API. `url` is absolute; `headers` are the ones
-  --- the caller adds to those every request carries.
+  --- One request to the API. `url` is absolute; `headers` holds headers the caller adds on top of the defaults sent
+  --- with every request.
   record Request
     method: string
     url: string
     headers: mut {string:string}
     body?: string
-    --- How long the request may take, in nanoseconds; a minute where nil.
+    --- Request timeout in nanoseconds; defaults to one minute.
     timeout_ns?: integer
   end
   --- A response, whatever its status; `headers` are keyed by lowercased name.
   type Reply = Http.Reply
-  --- Sends `request`; the response, or nil and why none came.
+  --- Sends `request` and returns the response, or nil and an error message if the request fails.
   type Send = function(Request): Reply?, string
   record Client
     mut send: Send
-    --- The API's origin and path prefix, without a trailing "/": where the token goes, so it stays as made.
+    --- The API origin and path prefix without a trailing "/". The token is sent only to this origin, so it stays
+    --- fixed as constructed.
     base: string
-    --- The token, for the calls of [`cosmic.github`]; "" for none.
+    --- The API token for [`cosmic.github`] calls, or "" if none is set.
     token: string
-    --- What uploads an asset and what downloads one: [`Github.Options`]'s,
-    --- which a test sets.
+    --- Asset upload and download hooks from [`Github.Options`], set by tests.
     mut request?: Github.Request
     mut download?: Github.Download
-    --- The monotonic clock, in nanoseconds, that a paginated call's
-    --- deadline is measured on; [`Clock.monotonic_ns`] where nil. A test
-    --- sets it to step time by hand.
+    --- Monotonic clock in nanoseconds used to measure paginated call deadlines; defaults to [`Clock.monotonic_ns`].
+    --- Tests set it to advance time manually.
     now_ns?: function(): integer
   end
-  --- What a test changes about [`GithubApi.live`]: `script` holds one
-  --- list of canned replies ([`cosmic.http`]'s `script`) for each call
-  --- of `send`, in order (a call past its end gets none, and
-  --- fails without connecting), and `sent` is given what each
-  --- `send` wrote to its connection.
+  --- Test overrides for [`GithubApi.live`]. `script` holds one list of canned replies ([`cosmic.http`]'s `script`)
+  --- for each `send` call in order; a call past the end gets none and fails without connecting. `sent` is called with
+  --- what each `send` wrote to its connection.
   record Live
     script?: {{string}}
     sent?: function(text: string)
@@ -75,10 +70,9 @@ local download_ns <const> = Clock.seconds(300)
 local default_ports: {string:integer} = { https = 443, http = 80 }
 local upload_ns <const> = Clock.seconds(600)
 
---- The origin of `url`, as one string that equals another's only when
---- scheme, host and port do: the port is the scheme's default where the
---- URL names none, and an IPv6 host is bracketed. Nil and why for a URL
---- that does not parse or has a scheme with no default port.
+--- Returns the origin of `url` as a canonical string that matches another origin only when scheme, host and port
+--- match. Uses the scheme's default port if the URL omits one, and brackets IPv6 hosts. Returns nil and an error
+--- message if `url` fails to parse or has a scheme with no default port.
 local function origin_of(url: string): string?, string
   local parts, why = Url.parse(url)
   if parts == nil then return nil, tostring(why) end
@@ -88,7 +82,7 @@ local function origin_of(url: string): string?, string
   return parts.scheme .. "://" .. host .. ":" .. tostring(port), ""
 end
 
---- GitHub's explanation in an error response's body: its `message`, or "".
+--- Returns the `message` field from a GitHub error response body, or "" if absent.
 local function message_of(body: string): string
   local decoded, _ = Json.decode_object(body)
   local message = decoded and decoded["message"]
@@ -96,9 +90,9 @@ local function message_of(body: string): string
   return ""
 end
 
---- A client of the API for `env`: its token from `GH_TOKEN`, else
---- `GITHUB_TOKEN`, and its address from `GITHUB_API_URL` (api.github.com
---- by default). Nil and why where there is no token.
+--- Returns a live GitHub API client configured from `env`. Reads the token from `GH_TOKEN`, else from
+--- `GITHUB_TOKEN`, and the base URL from `GITHUB_API_URL` (defaults to api.github.com). Returns nil and an error
+--- message if no token is set.
 function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.Client?, string
   local token = env["GH_TOKEN"]
   if token == nil or token == "" then token = env["GITHUB_TOKEN"] end
@@ -115,10 +109,8 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
   local api_origin, why = origin_of(base)
   if api_origin == nil then return nil, "GITHUB_API_URL: " .. why end
   local made: Handed = { calls = 0 }
-  -- A call past the end of a test's script gets an empty one, which
-  -- fails at once, never the network: a test's host need not resolve
-  -- api.test, and a loaded macOS runner took past a test's 10 s to say
-  -- it could not.
+  -- A call past the end of a test's script gets an empty list so it fails immediately instead of hitting the network:
+  -- a test host need not resolve api.test, and DNS failure on a loaded macOS runner can exceed a test's 10 s timeout.
   local function script(): {string}?
     made.calls = made.calls + 1
     local scripted = test and test.script
@@ -141,11 +133,9 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
     headers["X-GitHub-Api-Version"] = api_version
     headers["User-Agent"] = user_agent
     if request.body ~= nil then headers["Expect"] = "" end
-    -- A redirect (a renamed repository's 301, say) fails the call rather
-    -- than being followed: the token must not follow one. `classical`:
-    -- api.github.com offered no hybrid ML-KEM key exchange (2026-12-08), which a
-    -- connection takes by default (the driver ran classical TLS before
-    -- the pin took strict TLS), so without it every call fails.
+    -- Redirects (such as a renamed repository's 301) fail the call instead of being followed, because the token must
+    -- not follow a redirect. `classical` is set because api.github.com offers no hybrid ML-KEM key exchange
+    -- (2026-12-08), which a connection uses by default; without it every call fails.
     local response, trouble = Http.open(request.url, { method = request.method,
       headers = headers, body = request.body, follow = false,
       timeout_ns = request.timeout_ns or request_ns,
@@ -169,8 +159,8 @@ local function request_for(client: GithubApi.Client, method: string, path: strin
     timeout_ns = (seconds and Clock.seconds(seconds)) or nil }
 end
 
---- What `reply` to a `method` request for `path` says of a refusal, as an error: the request, the status and
---- GitHub's message.
+--- Returns an error message for a refused `method` request to `path`: the request, the status and GitHub's message
+--- from `reply`.
 function GithubApi.refused(method: string, path: string, reply: GithubApi.Reply): string
   local said = message_of(reply.body)
   if said ~= "" then said = ": " .. said end
@@ -181,11 +171,10 @@ local function succeeded(reply: GithubApi.Reply): boolean
   return reply.status >= 200 and reply.status <= 299
 end
 
---- The body of GitHub's response to a GET of `path` (relative to the API,
---- as "repos/o/r/actions/runs"), JSON text. Nil and why where there is
---- none or its status is not 2xx, the why naming the request, the
---- status and GitHub's message. A request that takes longer than
---- `seconds` (a minute where nil) fails.
+--- Sends a GET request to `path` (relative to the API, such as "repos/o/r/actions/runs") and returns the response
+--- body as JSON text. Returns nil and an error message if the request fails or the status is not 2xx; the message
+--- includes the request, the status and GitHub's message. Fails if the request takes longer than `seconds` (defaults
+--- to one minute).
 function GithubApi.get(client: GithubApi.Client, path: string, seconds?: integer): string?, string
   local reply, why = client.send(request_for(client, "GET", path, seconds))
   if reply == nil then return nil, "GET " .. path .. ": " .. why end
@@ -193,7 +182,7 @@ function GithubApi.get(client: GithubApi.Client, path: string, seconds?: integer
   return reply.body, ""
 end
 
---- The URL the `Link` header's `rel="next"` names, nil where it has none.
+--- Returns the URL for `rel="next"` in a `Link` header, or nil if there is none.
 local function next_link(link: string?): string?
   for target, params in (link or ""):gmatch("<([^>]*)>([^<]*)") do
     for param in params:gmatch("[^;,]+") do
@@ -203,17 +192,15 @@ local function next_link(link: string?): string?
   return nil
 end
 
---- A GET that cannot loop for ever on a `Link` that points to itself.
+--- Maximum number of pages a paginated GET follows, so a self-referencing `Link` header cannot loop forever.
 local max_pages <const> = 1000
 
---- Every page of the list at `path`, as `get` asks the first and the
---- `Link` header's `rel="next"` URLs name the rest, each page decoded
---- (an object or an array; the pages received are their JSON text). Nil and why where a request fails, a page is
---- not JSON, or the list runs past 1000 pages. A next URL on another
---- origin than the API's is refused by `send`, so it fails the listing
---- and never receives the token. `seconds` (a minute where nil) bounds
---- the whole listing: each request gets the time left of it, and none
---- starts once it has run out.
+--- Returns every page of the list at `path` as JSON text, fetching the first page like `get` and following `Link`
+--- header `rel="next"` URLs for the rest. Each page must decode as a JSON object or array. Returns nil and an error
+--- message if a request fails, a page is not JSON, or the list exceeds 1000 pages. `send` refuses any next URL on a
+--- different origin than the API, so it fails the listing and never receives the token. `seconds` (defaults to one
+--- minute) bounds the whole listing: each request receives the remaining time, and no new request starts once the
+--- time runs out.
 function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integer): {string}?, string
   local pages: mut {string} = {}
   local now = client.now_ns or Clock.monotonic_ns
@@ -246,10 +233,9 @@ function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integ
   return nil, "GET " .. path .. ": more than " .. limit .. " pages"
 end
 
---- One request of `method` to `path`, its body `value` as JSON where it
---- is not nil: the response whatever its status, so a caller can read a
---- refusal, or nil and why none came. A request that takes longer than
---- `seconds` (a minute where nil) fails.
+--- Sends a `method` request to `path`, encoding `value` as a JSON body if it is not nil. Returns the response
+--- regardless of status so the caller can inspect a refusal, or nil and an error message if no response arrives.
+--- Fails if the request takes longer than `seconds` (defaults to one minute).
 function GithubApi.request(client: GithubApi.Client, method: string, path: string, value?: any,
                            seconds?: integer): GithubApi.Reply?, string
   local request = request_for(client, method, path, seconds)
@@ -264,10 +250,9 @@ function GithubApi.request(client: GithubApi.Client, method: string, path: strin
   return reply, ""
 end
 
---- The JSON object of GitHub's response to a `method` request to `path`
---- with `value` as its body ([`GithubApi.request`]), as its text: nil
---- and why where there is none, its status is not 2xx or its body is no
---- object, the why naming the request, the status and GitHub's message.
+--- Sends a `method` request to `path` with `value` as its body ([`GithubApi.request`]) and returns the response body
+--- as JSON object text. Returns nil and an error message if the request fails, the status is not 2xx, or the body is
+--- not a JSON object; the message includes the request, the status and GitHub's message.
 function GithubApi.object(client: GithubApi.Client, method: string, path: string, value?: any,
                           seconds?: integer): string?, string
   local reply, why = GithubApi.request(client, method, path, value, seconds)
@@ -280,17 +265,16 @@ function GithubApi.object(client: GithubApi.Client, method: string, path: string
   return reply.body, ""
 end
 
---- The repository `name` (`owner/repo`) on the API of `client`.
+--- Returns a repository record for `name` (`owner/repo`) on `client`'s API.
 local function repository_of(client: GithubApi.Client, name: string): Github.Repository
   local owner, repo = name:match("^([^/]+)/([^/]+)$")
   assert(owner ~= nil and repo ~= nil, "not a repository: " .. name)
   return { owner = owner, name = repo, url = "", host = "", api = client.base }
 end
 
---- Uploads `bytes` as the asset `name` of the release `release` (its id) of
---- `repository`: true, or false and why. The asset's type is
---- `content_type`, application/octet-stream where nil. A name the release
---- holds already fails, as GitHub's 422.
+--- Uploads `bytes` as asset `name` on `release` (by id) in `repository`. Returns true on success, or false and an
+--- error message on failure. `content_type` sets the asset's media type (defaults to application/octet-stream). Fails
+--- with GitHub's 422 if the release already has an asset with that name.
 function GithubApi.upload(client: GithubApi.Client, repository: string, release: integer, name: string,
                           bytes: string, content_type?: string): boolean, string
   local held: Github.Release = { id = release, tag = "", name = "", draft = true, prerelease = false, target = "",
@@ -301,8 +285,8 @@ function GithubApi.upload(client: GithubApi.Client, repository: string, release:
   return true, ""
 end
 
---- Downloads the asset `name` of a release of `repository`, whose id is
---- `id`, to the file `to`: true, or false and why.
+--- Downloads asset `name` (with asset id `id`) from a release of `repository` to the file `to`. Returns true on
+--- success, or false and an error message on failure.
 function GithubApi.download(client: GithubApi.Client, repository: string, id: integer, name: string,
                             to: string): boolean, string
   local asset: Github.Asset = { id = id, name = name, api_url = "", download_url = "", size = 0, state = "uploaded",

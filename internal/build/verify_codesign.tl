@@ -1,14 +1,10 @@
---- Whether Zig's ad-hoc signature on a raw macOS core is one Apple's
---- own tooling accepts.
+--- Checks whether Apple's tooling accepts Zig's ad-hoc signature on a raw macOS core.
 ---
 ---     cosmic --standalone internal/build/verify_codesign.tl <path-to-macos-binary>
 ---
---- Only macOS itself can judge that -- codesign is not something a
---- Linux host can run -- so every other host takes this as a no-op: the
---- same CI step runs unchanged on every target's own worker, and only
---- the macOS one does real work. [`bin/verify-codesign`] runs this on the
---- bootstrap cosmic, as bin/zig runs internal/build/zig.tl: it requires
---- `cosmic.*` modules only.
+--- Only macOS can run codesign, so every other host treats this as a no-op. The same CI step runs unchanged on every
+--- target's worker, and only the macOS worker performs the check. [`bin/verify-codesign`] runs this on the bootstrap
+--- cosmic, as bin/zig runs internal/build/zig.tl. It requires only `cosmic.*` modules.
 local Child = require("cosmic.child")
 local Flags = require("cosmic.flags")
 local Log = require("cosmic.log")
@@ -40,9 +36,7 @@ function VerifyCodesign.verify(sysname: string, binary: string, path?: string): 
     log:say("verify-codesign: skipped (" .. binary .. " only verifies on macOS)")
     return 0
   end
-  -- Nothing runnable named codesign is 127, as for a missing command,
-  -- whether there is none or one without execute permission; the
-  -- message says which.
+  -- Status 127 covers both a missing codesign and one without execute permission. The error message says which.
   local tool, missing = Proc.find("codesign", path)
   if tool == nil then
     log:complain(tostring(missing))
@@ -58,7 +52,7 @@ function VerifyCodesign.verify(sysname: string, binary: string, path?: string): 
     end
     argv[#argv + 1] = binary
     local result, trouble = Child.run(argv, { timeout_ns = Child.FOREVER })
-    -- 127 whatever the reason it did not start; the message says which.
+    -- Use status 127 for any start failure. The error message gives the reason.
     if result == nil then
       log:complain(tool .. ": " .. tostring(trouble))
       return 127

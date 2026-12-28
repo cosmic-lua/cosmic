@@ -14,11 +14,9 @@ local record test_support_fixture
     reader: integer
     writer: integer
   end
-  --- More bytes than a pipe or a fifo holds unread on any host the tests
-  --- run on, 4 MiB, for a test that means to fill one: Linux gives a pipe
-  --- (a fifo is one) 16 pages,
-  --- 64 KiB where a page is 4 KiB, 256 KiB where it is 16 KiB (as on a
-  --- Raspberry Pi 5) and 1 MiB where it is 64 KiB; macOS, at most 64 KiB.
+  --- More bytes (4 MiB) than a pipe or fifo holds unread on any host the tests run on, for tests that fill a pipe or
+  --- fifo. Linux gives a pipe or fifo 16 pages: 64 KiB when a page is 4 KiB, 256 KiB when it is 16 KiB (as on a
+  --- Raspberry Pi 5), and 1 MiB when it is 64 KiB. macOS gives at most 64 KiB.
   OVER_A_PIPE: integer
   --- What a callback leaves for the case that ran it: empty until set.
   record Cell<T>
@@ -28,14 +26,14 @@ end
 
 test_support_fixture.OVER_A_PIPE = 4 << 20
 
---- The element of `list` at `index`, which the case knows is there.
+--- Returns the element of `list` at `index`, asserting that it exists.
 function test_support_fixture.nth<T>(list: {T}, index: integer): T
   local found = list[index]
   assert(found ~= nil, "the list has an element at " .. tostring(index))
   return found
 end
 
---- Whether `list` holds `value`. `list` is the strings to look through.
+--- Returns true if `list` contains `value`.
 function test_support_fixture.holds(list: {string}, value: string): boolean
   for _, each in ipairs(list) do
     if each == value then return true end
@@ -43,10 +41,9 @@ function test_support_fixture.holds(list: {string}, value: string): boolean
   return false
 end
 
---- Makes `tmp`/scratch, a scratch directory laid out as internal.build.test_key's
---- `scratch` lays one out -- `real`, and `tmp` a link to it -- and
---- returns it. A plan takes that layout as given: where it runs its
---- worker as a user of its own, it hands it and `real` to that user.
+--- Creates `tmp`/scratch with the layout of internal.build.test_key's `scratch` (`real`, and a `tmp` symlink to it)
+--- and returns its path. A plan assumes this layout: when it runs its worker as a user of its own, it gives the
+--- scratch directory and `real` to that user.
 function test_support_fixture.scratch_in(tmp: string): string
   local scratch = tmp .. "/scratch"
   assert(Fs.mkdirs(scratch .. "/real"))
@@ -54,17 +51,17 @@ function test_support_fixture.scratch_in(tmp: string): string
   return scratch
 end
 
---- The build directory for a project rooted at `root`, made if it is not
---- there ([`internal.build.paths.prepare`]).
+--- Returns the build directory for a project rooted at `root`, creating it if it does not exist
+--- ([`internal.build.paths.prepare`]).
 function test_support_fixture.build_dir(root: string): string
   assert(Fs.mkdirs(root))
   return (assert(build_paths.prepare(root)))
 end
 
---- The open descriptors of this process, each with what it names.
+--- Returns the open descriptors of this process, each with its target.
 function test_support_fixture.descriptors(): string
   local out: mut {string} = {}
-  -- /dev/fd where there is no /proc (macOS, the BSDs).
+  -- Use /dev/fd when there is no /proc (macOS, the BSDs).
   local directory = "/proc/self/fd"
   local is_dir_status, _ = Fs.status(directory)
   local is_dir = is_dir_status ~= nil and is_dir_status.is_dir
@@ -100,8 +97,8 @@ function test_support_fixture.write_project(root: string, whom: string)
   }, "\n")))
 end
 
---- The two ends of a named pipe in `dir`, neither waiting: the reading
---- end open first, as a pipe with no reader refuses a nonblocking writer.
+--- Creates a named pipe `name` in `dir` and returns both ends opened nonblocking. Opens the reading end first because
+--- a pipe with no reader refuses a nonblocking writer.
 function test_support_fixture.fifo(dir: string, name: string): test_support_fixture.Ends
   local path = dir .. "/" .. name
   assert(sys.mkfifo(path, 384))
@@ -110,7 +107,8 @@ function test_support_fixture.fifo(dir: string, name: string): test_support_fixt
   return { reader = reader, writer = writer }
 end
 
---- A temporary root whose o/cosmic.db holds one small table, `t`, of rows that need quoting.
+--- Creates and returns a temporary project root whose o/cosmic.db holds one small table, `t`, of rows that need
+--- quoting.
 function test_support_fixture.sql_project(): string
   local root = assert(Fs.mkdtemp("cosmic-sql-test-"))
   assert(test_support_fixture.build_dir(root))
@@ -122,8 +120,8 @@ function test_support_fixture.sql_project(): string
   return root
 end
 
---- What `run` writes to the descriptor `fd` (1 or 2), kept in a file of `dir`
---- while it runs. `fd` is restored if `run` raises, and the raise goes on.
+--- Runs `run` and returns what it writes to descriptor `fd` (1 or 2), capturing it in a file in `dir`. Restores `fd`
+--- even if `run` raises, then re-raises the error.
 function test_support_fixture.captured(fd: integer, dir: string, run: function()): string
   local path = dir .. "/captured." .. tostring(fd)
   local file = assert(sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_TRUNC, 0x180))

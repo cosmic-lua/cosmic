@@ -1,19 +1,15 @@
---- The working database, `build.db` in the build directory: where a build stages the tree
---- and keeps everything it learns about it on this host.
+--- The working database (`build.db` in the build directory), where a build stages the tree and keeps everything it
+--- learns about the tree on this host.
 ---
---- Two databases, two promises. `cosmic.db` is a pure function of
---- the tree, byte-identical from any build of it, and ships. This one
---- is a log of what happened on one host -- the tree as it was last
---- read, what a stat said about each file, test verdicts, coverage --
---- and is allowed, expected even, to differ the next time. It never
---- ships and is never copied into the tree's own database.
+--- Two databases, two promises. `cosmic.db` is a pure function of the tree, byte-identical from any build of it, and
+--- ships. `build.db` is a log of what happened on one host: the tree as it was last read, what a stat said about each
+--- file, test verdicts and coverage. It is allowed, and expected, to differ the next time. It never ships and is
+--- never copied into the tree's own database.
 ---
---- Staging comes first: every input the build consumes is read off
---- disk into the `files` table before anything transforms it, so the
---- rest of the build reads rows, never paths. An unchanged file is a
---- stat: when its size, modification and change times, inode and device all match the row,
---- the bytes and the hash on the row are still right and the file is
---- not read again.
+--- Staging comes first. Every input the build consumes is read off disk into the `files` table before anything
+--- transforms it, so the rest of the build reads rows, never paths. An unchanged file needs only a stat. When its
+--- size, modification and change times, inode and device all match the row, the bytes and hash on the row are still
+--- right and the file is not read again.
 
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
@@ -42,33 +38,30 @@ local log = require("internal.build.logger").log
 local _ = require("internal.build.reads.links")
 
 local record work
-  --- The clock a stage judges whether a file's stat has settled by, in
-  --- nanoseconds. A test stands in for it and so need not wait out the
-  --- settle window.
+  --- The clock in nanoseconds that a stage uses to judge whether a file's stat has settled. A test can replace it to
+  --- avoid waiting out the settle window.
   mut now_ns: function(): integer
 
-  --- How the tool stands against the working database of `root` read
-  --- without writing it ([`work.tool_read_unwritten`]).
+  --- Status of the tool against the working database of `root` when read without writing it
+  --- ([`work.tool_read_unwritten`]).
   enum Unwritten
-    --- Its recorded files and discovery directories stand as recorded, and
-    --- the boot hash the last stage recorded is the one asked about.
+    --- The recorded files and discovery directories match what was recorded, and the boot hash from the last stage
+    --- matches the requested one.
     "fresh"
-    --- Anything else: something moved, the hash differs or none is
-    --- recorded, or the database is missing or cannot be read. Only a stage
-    --- can tell more.
+    --- Anything else: something moved, the hash differs or no hash is recorded, or the database is missing or cannot
+    --- be read. Only a stage can tell more.
     "unknown"
   end
 
-  --- A file by its device, as a stat gives it, and its inode.
+  --- A file identified by its device (from stat) and inode.
   record Place
     dev: integer
     ino: integer
   end
 
-  --- What [`work.holding`] reads of a host to name the holder of a write
-  --- lock ([`work.holder_line`]): the pid the system says holds it, the
-  --- text of the holder file and its age, and this process's pid. A field
-  --- is nil where it could not be read.
+  --- Host data that [`work.holding`] reads to name the holder of a write lock ([`work.holder_line`]). Includes the
+  --- pid the system reports as holder, the text and age of the holder file, and this process's pid. A field is nil if
+  --- it could not be read.
   record Seen
     mut holder?: integer
     mut named?: string
@@ -92,28 +85,25 @@ local record work
   record Handle
     db: Database
     root: string
-    --- The directory the build writes into: `root`'s build directory, or another
-    --- [`open`] was given.
+    --- The directory the build writes into: `root`'s build directory, or another directory passed to [`open`].
     dir: string
     --- This run's number: one more than the last run over this file.
     run: integer
     --- Whether the run's transaction is open.
     mut inside: boolean
-    --- What `root` is to the running tool, as [`work.stage`] was told: what
-    --- the compile and the writer after it hold the tree to. Nil before the stage.
+    --- The standing of `root` relative to the running tool, as passed to [`work.stage`]. The compile and the writer
+    --- after it hold the tree to this standing. Nil before staging.
     mut standing: tree.Standing?
   end
 
-  --- What [`work.try_open`] or [`work.try_open_remaking`] opened: the
-  --- run's handle, or nil where another run held the write lock, which it
-  --- waited for no more than to find it held, or where the file was of
-  --- another schema that it did not make again: [`work.try_open`] makes
-  --- none, and [`work.try_open_remaking`] none another run may be using and
-  --- none of a newer schema.
+  --- Result of [`work.try_open`] or [`work.try_open_remaking`]. Holds the run's handle, or nil if another run held
+  --- the write lock (without waiting for it) or if the file had another schema that was not recreated.
+  --- [`work.try_open`] never recreates the database. [`work.try_open_remaking`] does not recreate a database that
+  --- another run may be using or that has a newer schema.
   record Opening
     handle: Handle?
-    --- The schema the file was found of, where it was not this module's:
-    --- the open read nothing else of it and left it where it was.
+    --- The schema found in the file if it did not match this module's schema. When set, the open read nothing else
+    --- from the file and left it in place.
     other_schema: string?
   end
 
@@ -121,9 +111,8 @@ local record work
   record Staged
     mut files: integer
     mut read: integer
-    --- One line for each file under `static/` newly staged whose name
-    --- says it was meant as a module (`.tl`, `.tmpl`): it is carried as an
-    --- asset. Also complained of as it is found.
+    --- One line for each newly staged file under `static/` whose extension looks like a module (`.tl`, `.tmpl`). Such
+    --- files are carried as assets and also reported when found.
     notes: mut {string}
   end
 
@@ -151,11 +140,11 @@ local integer = bind.integer
 --- another run's rebuild lock.
 local wait_ns <const> = Clock.minutes(30)
 
---- How long a run waits for that transaction before it says so.
+--- How long a run waits for that transaction before reporting that it is waiting.
 local notice_ns <const> = Clock.seconds(1)
 
---- How long a waiting run waits in one go before it says it still is,
---- as a run waiting for the rebuild lock does.
+--- How long a waiting run waits before reporting that it is still waiting, matching a run waiting for the rebuild
+--- lock.
 local reminder_ns <const> = Clock.seconds(15)
 
 --- Where SQLite's unix VFS puts a run's write lock on the working
@@ -165,19 +154,15 @@ local reminder_ns <const> = Clock.seconds(15)
 local wal_write_byte <const> = 120
 local reserved_byte <const> = 1073741825
 
---- Descriptors [`lock_holder`] asked through, by the file's device and
---- inode, each kept open for the life of the process, one a file removed
---- or replaced since among them: closing any descriptor of a file drops
---- every fcntl lock this process holds on it, the locks of its own SQLite
---- connection to the same file among them. A descriptor opened twice for
---- one file in a race is the second left open too, for the same reason.
+--- File descriptors used by [`lock_holder`], keyed by device and inode. Each stays open for the life of the process,
+--- even if the file is later removed or replaced. Closing any descriptor of a file drops every fcntl lock this
+--- process holds on it, including locks held by its own SQLite connection to that file. If a race opens a second
+--- descriptor for the same file, it is left open for the same reason.
 local asking: mut {string:integer} = {}
 
---- The pid the system says holds an fcntl lock over byte `byte` of the
---- file at `path`, which a write lock there would wait for
---- ([`sys.lock_holder`]): nil where none does, and where the file cannot
---- be opened or the holder is not a process this one can see (another
---- pid namespace's, or an open file description's lock).
+--- Returns the pid that the system reports as holding an fcntl lock on byte `byte` of `path` that a write lock would
+--- wait for ([`sys.lock_holder`]). Returns nil if no process holds such a lock, if the file cannot be opened, or if
+--- the holder is not visible to this process (another pid namespace, or an open file description lock).
 local function lock_holder(path: string, byte: integer): integer?
   local st, _ = sys.stat(path)
   if st == nil then return nil end
@@ -186,8 +171,8 @@ local function lock_holder(path: string, byte: integer): integer?
   if fd == nil then
     local opened, _ = sys.open(path, sys.O_RDONLY, 0)
     if opened == nil then return nil end
-    -- Kept by the file it opened, which a swap since the stat may have
-    -- made another: the one now at the path, asked of all the same.
+    -- Key by the file actually opened, because a swap since the stat may have replaced the file at the path. The lock
+    -- query still checks the file now at the path.
     local at, _ = sys.fstat(opened)
     if at ~= nil then key = tostring(at.dev) .. ":" .. tostring(at.ino) end
     fd = asking[key]
@@ -201,19 +186,17 @@ local function lock_holder(path: string, byte: integer): integer?
   return pid
 end
 
---- The file beside the working database at `path` that names the last
---- process of this tool to take its write lock, by its pid, written the
---- moment it took it, so its age is how long that process has held the
---- lock ([`work.holder_line`]) while it still does.
+--- Returns the path to the file beside `path` that records the pid of the last cosmic process to take the working
+--- database's write lock. The file is written when the lock is taken, so its age gives how long that process has held
+--- the lock while it still holds it ([`work.holder_line`]).
 local function holder_file(path: string): string
   return path .. ".pid"
 end
 
---- Records that this process has just taken the write lock of the
---- working database at `path` ([`holder_file`]). Written aside and moved
---- into place, so a waiting run reads a whole one or the one before. A
---- file that cannot be written leaves a waiting run unable to say how
---- long the lock has been held, and nothing else.
+--- Records that this process has just taken the write lock of the working database at `path` ([`holder_file`]).
+--- Writes to a temporary file and renames it into place so a waiting run reads either the complete new file or the
+--- previous one. If the file cannot be written, a waiting run only loses the ability to report how long the lock has
+--- been held.
 local function mark_holder(path: string)
   local file = holder_file(path)
   local aside = file .. "." .. tostring(sys.getpid())
@@ -223,13 +206,11 @@ local function mark_holder(path: string)
   end
 end
 
---- Another process holding the write lock of the working database at
---- `path`, as a run that waits for it, or reads past it, says it, from
---- what [`work.holding`] read (`seen`). Its pid is the one the system
---- says holds the lock, and no other. It is named a cosmic run, and how
---- long it has held the lock is said, only where [`holder_file`] names
---- that pid: this tool writes the file as it takes the lock. Where the
---- system names no holder, or names this process, none is named.
+--- Returns the message describing another process that holds the write lock of the working database at `path`, built
+--- from what [`work.holding`] read (`seen`), for a run that waits for or reads past the lock. The pid is always the
+--- one the system reports as holding the lock. The holder is called a cosmic run with a hold duration only if
+--- [`holder_file`] names that pid, because this tool writes that file when taking the lock. If the system reports no
+--- holder or reports this process, no pid is named.
 function work.holder_line(path: string, seen: work.Seen): string
   local pid = seen.holder
   if pid == nil or pid == seen.own then
@@ -243,11 +224,9 @@ function work.holder_line(path: string, seen: work.Seen): string
   return "another process (pid " .. tostring(pid) .. ") holds the write lock of " .. path
 end
 
---- Another process holding the write lock of the working database at
---- `path`, as [`work.holder_line`] says it of what this host shows: the
---- holder of the write-ahead lock of its `-shm` file, else of the
---- RESERVED lock of the file itself, as `fcntl(F_GETLK)` names it on
---- every system, and [`holder_file`].
+--- Returns a [`work.holder_line`] description of another process holding the write lock of the working database at
+--- `path` on this host. Checks the write-ahead lock on the `-shm` file, or else the RESERVED lock on `path` itself,
+--- as `fcntl(F_GETLK)` reports it on every system, along with [`holder_file`].
 function work.holding(path: string): string
   local seen: work.Seen = { own = sys.getpid() }
   seen.holder = lock_holder(path .. "-shm", wal_write_byte) or lock_holder(path, reserved_byte)
@@ -262,33 +241,28 @@ function work.holding(path: string): string
   return work.holder_line(path, seen)
 end
 
---- What a run says as it starts to wait for `holding`, the run that holds
---- the write lock of the working database ([`work.holding`]): where it is
---- told what it is `doing` (a verb, "running hello.tl"), that first, and
---- why it waits, since a verb that only reads does not.
+--- Returns the message a run prints when it starts waiting for `holding`, the description of the lock holder from
+--- [`work.holding`]. If `doing` is given (a verb phrase such as "running hello.tl"), the message puts `doing` first
+--- and explains why the run waits, because read-only verbs do not wait.
 function work.waiting_line(holding: string, doing?: string): string
   if doing == nil then return holding .. "; waiting for it" end
   return string.format("%s: %s; waiting for it, since one run at a time writes the tree's build in that file " ..
       "(docs, uses and todos read its last build and do not wait)", doing, holding)
 end
 
---- What a step that takes the write lock did: took it and went on
---- ("done"), or, waiting for no other run ([`work.try_open`]), found
---- another holding it ("busy").
+--- The outcome of a step that takes the write lock: "done" if it took the lock and continued, or "busy" if it does
+--- not wait for another run ([`work.try_open`]) and another run holds the lock.
 local enum Took
   "done"
   "busy"
 end
 
---- Begins the run's transaction on `db`, the working database at `path`,
---- waiting up to `wait_ns` for another run that holds it, saying so,
---- naming that run where it can ([`work.holding`]), after `notice_ns`,
---- and that it still waits every `reminder_ns`. The handle keeps the long
---- wait for every statement after ([`work.begin`]'s transactions among
---- them). Unless `wait`, it waits for no other run: where one holds the
---- lock it returns "busy". The line that says it waits names what the
---- run is `doing`, where given ([`work.waiting_line`]). A transaction begun is recorded
---- ([`mark_holder`]).
+--- Begins the run's transaction on `db`, the working database at `path`. When `wait` is true, it waits up to
+--- `wait_ns` for another run holding the lock. After `notice_ns`, it reports that it is waiting, naming the holding
+--- run if it can ([`work.holding`]) and what this run is `doing` if given ([`work.waiting_line`]), and reports that
+--- it is still waiting every `reminder_ns`. If `wait` is false, it does not wait and returns "busy" if another run
+--- holds the lock. The handle keeps the long wait for every statement after, including [`work.begin`]'s transactions.
+--- Once begun, the transaction is recorded ([`mark_holder`]).
 local function begin_waiting(db: Sqlite.Handle, path: string, wait: boolean, doing?: string): Took?, string
   if not wait then
     db:busy_timeout(0)
@@ -334,21 +308,16 @@ local function begin_waiting(db: Sqlite.Handle, path: string, wait: boolean, doi
   end
 end
 
---- Puts `db`, the working database at `path`, in write-ahead mode, so a
---- reader -- `cosmic lsp`'s ([`internal.build.lsp.source`]), `cosmic docs`,
---- `cosmic sql --build` -- reads the last commit while a run holds its
---- write transaction open for minutes, and never waits on it. In the
---- rollback mode a file is made in, a writer whose cache spills, or that
---- commits, holds the file whole, and every reader waits or fails
---- "database is locked". A file already in write-ahead mode reports so
---- from its header. Switching one that is not writes the header, and
---- where another run holds the write lock SQLite returns "database is
---- locked" at once, calling no busy handler: the run waits for that
---- lock as for its own transaction ([`begin_waiting`]), lets it go, and
---- asks again. Any mode returned but "wal" is kept: a file system with
---- no shared memory, which write-ahead mode needs, leaves the file in
---- rollback mode, where its readers wait on a writer as they always
---- did. Unless `wait`, it waits for no other run, returning "busy".
+--- Puts `db`, the working database at `path`, in write-ahead mode. Readers (`cosmic lsp`'s
+--- [`internal.build.lsp.source`], `cosmic docs`, and `cosmic sql --build`) can then read the last commit without
+--- waiting while a run holds its write transaction open for minutes. In the default rollback mode, a writer that
+--- commits or spills its cache locks the whole file, so every reader waits or fails with "database is locked". A file
+--- already in write-ahead mode reports that from its header. Switching a file that is not in write-ahead mode writes
+--- the header. If another run holds the write lock, SQLite returns "database is locked" immediately without calling a
+--- busy handler. This function then waits for the lock as for its own transaction ([`begin_waiting`]), releases it,
+--- and retries. Any returned mode other than "wal" is kept. A file system without the shared memory that write-ahead
+--- mode needs leaves the file in rollback mode, so readers wait on a writer. If `wait` is false, it does not wait for
+--- another run and returns "busy".
 local function to_wal(db: Sqlite.Handle, path: string, wait: boolean, doing?: string): Took?, string
   while true do
     local rows, why = db:rows("PRAGMA journal_mode = WAL")
@@ -365,8 +334,8 @@ local function to_wal(db: Sqlite.Handle, path: string, wait: boolean, doing?: st
   end
 end
 
---- Whether the `SELECT count(*)` in `counting` counted none. It gives
---- one row; a database that gives none is in trouble.
+--- Returns true if the `SELECT count(*)` in `counting` returns a count of zero, or nil and an error if the query
+--- fails. The query always returns one row, so getting no row is an error.
 local function counted_none(db: Sqlite.Handle, counting: string): boolean?, string
   local row, trouble = db:one(counting)
   if row == nil then
@@ -376,26 +345,23 @@ local function counted_none(db: Sqlite.Handle, counting: string): boolean?, stri
   return row:integer(1) == 0, ""
 end
 
---- Creates every table the schema names, in order, in the working
---- database `db` at `path`. A fresh file's go in in one transaction,
---- which commits, and syncs, once rather than once a statement: about
---- 6 ms where a transaction a statement takes 40 or more. That one is
---- begun as the run's is ([`begin_waiting`]), so a run that meets another
---- holding the file says so while it waits. A file that has tables keeps
---- a transaction a statement, each a no-op, and waits, if it must, at the
---- run's own [`begin_waiting`]. Unless `wait`, it waits for no other
---- run, returning "busy".
+--- Creates every table in the schema, in order, in the working database `db` at `path`. For a fresh file, all tables
+--- are created in one transaction so it commits and syncs once instead of once per statement (about 6 ms instead of
+--- 40 ms or more). That transaction is begun with [`begin_waiting`], so a run that meets another run holding the file
+--- reports that it is waiting. A file that already has tables uses one transaction per statement, each a no-op, and
+--- waits if needed at the run's own [`begin_waiting`]. If `wait` is false, it does not wait for another run and
+--- returns "busy".
 local function create(db: Sqlite.Handle, path: string, wait: boolean, doing?: string): Took?, string
   local fresh, count_trouble = counted_none(db, "SELECT count(*) FROM sqlite_master")
   if fresh == nil then
     return nil, count_trouble
   end
   if not fresh then
-    -- A file of an older tool has `compiled` without the counts of the checks a compile wrote: a row of it is an
-    -- unchecked compile, of 0 checks, which the default says. The index that holds them is made after.
-    -- Each column is added if it is missing; a run that opens the file at the same moment may add it first, which
-    -- shows as a duplicate column, and the table is read again before that is taken for a failure. The index the
-    -- file may hold of the old layout, which nothing reads, goes.
+    -- An older tool's `compiled` table lacks the check-count columns. Existing rows are unchecked compiles with 0
+    -- checks, which the default reflects, and the index holding them is created after. Each missing column is added.
+    -- Another run opening the file at the same time may add the column first, causing a duplicate-column error, so
+    -- the table is read again before treating that error as a failure. Any unused index from the old layout is
+    -- dropped.
     for _, name in ipairs({ "fact_wraps", "parameter_checks" }) do
       local columns, columns_trouble = db:rows("PRAGMA table_info(compiled)")
       if columns == nil then return nil, tostring(columns_trouble) end
@@ -418,15 +384,15 @@ local function create(db: Sqlite.Handle, path: string, wait: boolean, doing?: st
     end
     local dropped, drop_trouble = db:exec("DROP INDEX IF EXISTS compiled_by_seen")
     if not dropped then return nil, tostring(drop_trouble) end
-    -- A table an older tool made, of each compile's bytecode deflated, which no projection carries. Left
-    -- where another run holds the database: it is dead weight and no more, and the next open takes it out.
+    -- An older tool's table of each compile's deflated bytecode, which no projection carries. If another run holds
+    -- the database, it is left behind and dropped on the next open.
     local _, _ = db:exec("DROP TABLE IF EXISTS deflated_bytecode")
-    -- And one of the code hashes alone, in place of which `lexed_code` holds them.
+    -- An older tool's table of code hashes alone; `lexed_code` holds them instead.
     local _, _ = db:exec("DROP TABLE IF EXISTS code_hashes")
-    -- A view whose stored text is not the schema's is made again, dropped and created in one transaction, so a run
-    -- reading it meets one definition or the other and never none: `CREATE VIEW IF NOT EXISTS` alone would keep the
-    -- other for good. The transaction is begun as the run's is ([`begin_waiting`]), so an open that waits for no
-    -- other run returns "busy" where one holds the file.
+    -- Recreate any view whose stored text differs from the schema by dropping and creating it in one transaction, so
+    -- a reader sees either the old or the new definition and never a missing view. `CREATE VIEW IF NOT EXISTS` alone
+    -- would keep the old definition permanently. The transaction is begun with [`begin_waiting`], so an open that
+    -- does not wait for another run returns "busy" if another run holds the file.
     for _, statement in ipairs(work.schema) do
       local name = statement:match("^CREATE VIEW IF NOT EXISTS (%S+) AS")
       if name ~= nil then
@@ -468,25 +434,25 @@ local function create(db: Sqlite.Handle, path: string, wait: boolean, doing?: st
   return "done", ""
 end
 
---- The device and inode of the file at `path`, or "" where there is none.
+--- Returns the device and inode of the file at `path`, or "" if it does not exist.
 function work.identity_of(path: string): string
   local st, _ = Fs.stat(path)
   if st == nil then return "" end
   return tostring(st.dev) .. ":" .. tostring(st.ino)
 end
 
---- How much of the working database is read through a map of the file, in bytes: more than one grows to.
+--- Maximum size in bytes of the working database to memory-map, larger than a working database grows.
 local map_bytes <const> = 1 << 30
 
---- Has `db`, a working database, read its file through a map of it rather than a `pread` of each page: a run reads
---- tens of thousands of pages. The write-ahead log is read, and every write made, as before. Where the system maps
---- none, SQLite reads as before too, so a failure is not told.
+--- Enables memory-mapped reads on the working database `db` instead of a `pread` per page, because a run reads tens
+--- of thousands of pages. The write-ahead log is still read normally, and all writes work as before. If the system
+--- does not support memory mapping, SQLite falls back to normal reads, so errors are ignored.
 local function mapped(db: Sqlite.Handle)
   local _, _ = db:rows("PRAGMA mmap_size = " .. tostring(map_bytes))
 end
 
---- The schema `db` records in `meta`, or nil where it records none: a
---- fresh file, or one whose run never stamped it.
+--- Returns the schema version recorded in `db`'s `meta` table, or nil if none is recorded (a fresh file, or one whose
+--- run never stamped it). Returns nil and an error message if querying `db` fails.
 local function schema_of(db: Sqlite.Handle): string?, string
   local meta, table_trouble = db:one(
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
@@ -499,12 +465,10 @@ local function schema_of(db: Sqlite.Handle): string?, string
   return row:as_text(1) or "", ""
 end
 
---- With the write lock held on `db`, a file of another schema whose
---- device and inode are `file`: removes the file at `path` where it is
---- still that one, and closes `db`. Another run that waited for the lock
---- as this one did may have removed the file and made it again
---- meanwhile: the file at `path` is then that run's, and is kept. False
---- and why where the removal fails.
+--- Removes the file at `path` if its device and inode still match `file`, then closes `db`. The caller must hold the
+--- write lock on `db`, which is a file of another schema. Another run waiting for the lock may have already removed
+--- and recreated the file; if so, the new file at `path` is kept. Returns true on success, or false and an error
+--- message if removal fails.
 local function let_go_of_another_schema(db: Sqlite.Handle, path: string, file: string): boolean, string
   if work.identity_of(path) == file then
     local removed, remove_trouble = Fs.remove(path)
@@ -517,9 +481,8 @@ local function let_go_of_another_schema(db: Sqlite.Handle, path: string, file: s
   return true, ""
 end
 
---- How the schema `found` is ordered against this module's, which are
---- plain counts: "older" or "newer", and "" for one that is no count, which is
---- neither.
+--- Compares schema `found` against this module's schema version, which are plain integer counts. Returns "older",
+--- "newer", or "" if `found` matches this version or is not a plain count.
 local function order_of(found: string): string
   if found:match("^%d+$") == nil then return "" end
   local theirs, ours = math.tointeger(tonumber(found)), math.tointeger(tonumber(version))
@@ -527,47 +490,42 @@ local function order_of(found: string): string
   return if theirs < ours then "older" else "newer" end
 end
 
---- The build directory this process last opened a working database in, itself open ([`internal.build.paths`]' `enter`).
+--- Open file descriptor for the build directory where this process last opened a working database (from `enter` in
+--- [`internal.build.paths`]).
 local record Kept
   mut fd?: integer
 end
 local kept: Kept = {}
 
---- Keeps `fd`, a build directory, open to the end of this process, or until it enters another. A run that takes no lock closes
---- the working database before it opens the projection, and a `cosmic cache clean` in between must still see it there.
+--- Keeps the build directory `fd` open until this process exits or enters another build directory. A run that takes
+--- no lock closes the working database before opening the projection, and a `cosmic cache clean` in between must
+--- still see the directory open.
 local function keep(fd?: integer)
   local last = kept.fd
   kept.fd = fd
   if last ~= nil then local _, _ = sys.close(last) end
 end
 
---- Whether a file of the schema `found` is one that an open in the mode
---- `remake` ([`opened`]) may remove. A file of a newer schema was made by a
---- newer tool: "not newer" and "older" leave it to that tool, and "older"
---- leaves one whose schema is no count too.
+--- Returns true if [`opened`] in mode `remake` may remove a file with schema `found`. A file with a newer schema was
+--- created by a newer tool, so "not newer" and "older" leave it to that tool. "older" also leaves any file whose
+--- schema is not a plain count.
 local function removable(remake: string, found: string): boolean
   if remake == "any" then return true end
   if remake == "not newer" then return order_of(found) ~= "newer" end
   return remake == "older" and order_of(found) == "older"
 end
 
---- Opens `build.db` in `dir`, or where nil in `root`'s build directory,
---- which [`internal.build.paths`] names and makes. It creates the database and
---- its tables when new, puts it in write-ahead mode ([`to_wal`]), and
---- counts this run. A file whose schema is not this module's holds
---- nothing the tree cannot produce: where `remake` is "any", the open removes it,
---- where "not newer", unless its schema is newer than this module's,
---- and where "older", only one of an older schema than this module's, which
---- this tool is the newer writer of ([`removable`]),
---- holding the checkout's rebuild lock ([`internal.build.rebuild_lock`]) and the
---- file's write lock, and makes it again. Its write-ahead log is left,
---- where another process reading the old file keeps one: SQLite deletes
---- a log it finds beside an empty file. Otherwise it removes no file: it
---- returns one of another schema with no handle, having read nothing
---- else of it. Unless `wait`, it waits for no other run, for neither
---- lock ([`work.try_open`]). `locked` says the rebuild lock is held for
---- the open already: by this process, or a parent that handed it on.
---- A wait names what the run is `doing`, where given ([`work.waiting_line`]).
+--- Opens `build.db` in `dir`, or in `root`'s build directory (named and created by [`internal.build.paths`]) if `dir`
+--- is nil. It creates the database and its tables when new, puts it in write-ahead mode ([`to_wal`]), and counts this
+--- run. A file with a different schema holds nothing the tree cannot produce. If [`removable`] allows it for `remake`
+--- ("any" for any different schema, "not newer" for any schema not newer than this module's, or "older" for only an
+--- older schema for which this tool is the newer writer), this function removes and recreates the file while holding
+--- the checkout's rebuild lock ([`internal.build.rebuild_lock`]) and the file's write lock. It leaves any write-ahead
+--- log behind in case another process is still reading the old file. SQLite deletes a log it finds beside an empty
+--- file. If [`removable`] does not allow removing the file, this function leaves it in place and returns its schema
+--- with no handle, without reading anything else from it. If `wait` is false, it does not wait for another run on
+--- either lock ([`work.try_open`]). `locked` means the rebuild lock is already held by this process or a parent that
+--- passed it on. Any wait notice names what the run is `doing` if given ([`work.waiting_line`]).
 local function opened(root: string, dir: string?, wait: boolean,
                       remake: string, locked: boolean, doing?: string): work.Opening?, string
   local out: string
@@ -584,18 +542,17 @@ local function opened(root: string, dir: string?, wait: boolean,
     out = dir
   end
   local path = build_paths.under(out).working
-  -- Before the open, and once it has written: a file put at the path
-  -- between the two is opened anew.
+  -- Record the file identity before opening and check it again after the first write, so a file replaced at `path` in
+  -- between is reopened.
   local before = work.identity_of(path)
   local db, open_trouble = Sqlite.open(path, { writable = true })
   if db == nil then
     return nil, tostring(open_trouble)
   end
   mapped(db)
-  -- Before the schema is made: a run meeting a fresh file another is
-  -- making its tables in waits for that run's lock here. One that waits
-  -- for no run waits a moment at most for a read, which in write-ahead
-  -- mode no writer holds off.
+  -- Set the busy timeout before creating the schema: a run meeting a fresh file whose tables another run is creating
+  -- waits for that lock here. A run that does not wait (`wait` is false) waits at most `notice_ns` for a read, which
+  -- no writer blocks in write-ahead mode.
   local timeout = notice_ns
   if wait then timeout = wait_ns end
   db:busy_timeout(timeout)
@@ -604,14 +561,13 @@ local function opened(root: string, dir: string?, wait: boolean,
     local _, _ = db:close()
     return nil, path .. ": " .. tostring(encode_trouble)
   end
-  -- After the encoding: on a fresh file the switch is the first write,
-  -- which fixes the encoding.
+  -- Run after setting the encoding: on a fresh file, switching to write-ahead mode is the first write, which fixes
+  -- the encoding.
   local logged, log_trouble = to_wal(db, path, wait, doing)
-  -- Whatever the switch returned, a file put at the path since the open,
-  -- or removed, as another run may while this one waits for its lock, is
-  -- opened anew. SQLite refuses to write to the file it opened once
-  -- moved ("attempt to write a readonly database"), and a file removed
-  -- under a run is one it would build in unlinked.
+  -- If the file at the path was replaced or removed since opening, reopen it regardless of what the switch returned.
+  -- Another run can replace or remove the file while this run waits for its lock. SQLite refuses to write to an open
+  -- file that was moved ("attempt to write a readonly database"). If the file was removed, this run would otherwise
+  -- build in an unlinked file.
   local file = work.identity_of(path)
   if file == "" or (before ~= "" and file ~= before) then
     local _, _ = db:close()
@@ -622,37 +578,34 @@ local function opened(root: string, dir: string?, wait: boolean,
     if logged == "busy" then return { handle = nil, other_schema = nil }, "" end
     return nil, path .. ": " .. log_trouble
   end
-  -- What a build writes is made again where the power took its last commits.
+  -- Build outputs can be rebuilt if a power loss drops the last commits.
   local synced, sync_trouble = db:exec("PRAGMA synchronous = NORMAL")
   if not synced then
     local _, _ = db:close()
     return nil, path .. ": " .. tostring(sync_trouble)
   end
 
-  -- Before the tables are made, which would write this module's into a
-  -- file of another schema.
+  -- Check the schema before creating tables, which would otherwise write this module's tables into a file of another
+  -- schema.
   local found, schema_trouble = schema_of(db)
   if found == nil and schema_trouble ~= "" then
     local _, _ = db:close()
     return nil, path .. ": " .. schema_trouble
   end
   if found ~= nil and found ~= version then
-    -- An open that does not remake ([`work.try_open`]: `cosmic lsp`'s
-    -- stage) may be of an older tool than the run building in the file,
-    -- which a newer tool made; so it never removes one, holding the lock
-    -- or not, and a writer of this tool's (`cosmic test`, `cosmic fix`)
-    -- makes it again. A lookup's build ([`work.try_open_older`]) removes
-    -- only a file of an older schema, which no newer tool made.
+    -- An open that does not remake ([`work.try_open`], used by `cosmic lsp`'s stage) may come from an older tool than
+    -- the newer tool building in the file. It therefore never removes the file, whether or not it holds the lock, and
+    -- leaves a writer of this tool (`cosmic test`, `cosmic fix`) to recreate it. A lookup build
+    -- ([`work.try_open_older`]) removes only a file with an older schema, which no newer tool created.
     if not removable(remake, found) then
       local _, _ = db:close()
       return { handle = nil, other_schema = found }, ""
     end
-    -- The rebuild lock first. A run that keeps a handle on the file
-    -- between its own transactions holds it throughout: `cosmic test`,
-    -- whose records follow its compile's commit, a rebuild, a boot. The
-    -- file's write lock is free between that run's transactions, and a
-    -- file removed then is one it goes on writing to, unlinked, and
-    -- loses. Taken holding no transaction, which its holder may wait for.
+    -- Take the rebuild lock first. Runs that keep a handle on the file between transactions hold the rebuild lock
+    -- throughout: `cosmic test` (whose records follow its compile commit), a rebuild, and a boot. The file's write
+    -- lock is free between those transactions, so removing the file then would leave that run writing to an unlinked
+    -- file and losing its writes. Take the rebuild lock while holding no transaction, because the lock's holder may
+    -- wait for one.
     if not locked and not rebuild_lock.holds(root) then
       local _, _ = db:close()
       local took: boolean
@@ -672,8 +625,7 @@ local function opened(root: string, dir: string?, wait: boolean,
       if again == nil then return nil, again_trouble end
       return again, ""
     end
-    -- The write lock next: a run building in the file holds it till its
-    -- commit.
+    -- Take the write lock next: a run building in the file holds it until its commit.
     local begun, begin_trouble = begin_waiting(db, path, wait, doing)
     if begun ~= "done" then
       local _, _ = db:close()
@@ -701,10 +653,9 @@ local function opened(root: string, dir: string?, wait: boolean,
     if begun == "busy" then return { handle = nil, other_schema = nil }, "" end
     return nil, path .. ": " .. begin_trouble
   end
-  -- The lock held, what was read before it is read again. A run that
-  -- held it meanwhile may have removed the file, which this run would
-  -- then build in unlinked and lose; or stamped a fresh one with another
-  -- schema, which the stamp below would keep.
+  -- With the lock held, re-read the file identity and schema. A run that held the lock in the meantime may have
+  -- removed the file, leaving this run to build into an unlinked file and lose it. It may also have stamped a fresh
+  -- file with another schema, which the stamp below would keep.
   if work.identity_of(path) ~= file then
     local _, _ = db:close()
     return opened(root, dir, wait, remake, locked, doing)
@@ -719,14 +670,14 @@ local function opened(root: string, dir: string?, wait: boolean,
     if not removable(remake, stamped) then
       return { handle = nil, other_schema = stamped }, ""
     end
-    -- Opened again, it is removed as any file of another schema is,
-    -- holding both locks, which are taken in that order.
+    -- Opening again removes the file like any file of another schema, holding both locks in that order.
     return opened(root, dir, wait, remake, locked, doing)
   end
-  -- Every table as [`work_schema.Database`] declares it. A file of this version whose tables differ (one made by a tool whose
-  -- schema moved without its version) is a file of another schema, whose rows are not read: a column out of place would
-  -- give wrong ones. Where this open may remove one, it is stamped so and opened again, which removes it; an open that
-  -- may not leaves it as it was. A failure to read the tables is no verdict on them: the open fails, naming it.
+  -- Check that every table matches [`work_schema.Database`]. A file of this version whose tables differ (made by a
+  -- tool whose schema changed without its version) counts as another schema. Its rows are not read because a column
+  -- out of place would give wrong rows. If this open may remove the file, stamp it and open again to remove it.
+  -- Otherwise leave it as it is. If reading the tables fails, the open fails with that error rather than judging the
+  -- tables.
   local typed, hold_trouble = Sqlite.hold(db, work_schema.Database)
   if typed == nil then
     if hold_trouble.code ~= nil then
@@ -763,11 +714,9 @@ local function opened(root: string, dir: string?, wait: boolean,
     other_schema = nil }, ""
 end
 
---- Opens `build.db` in `dir`, or where nil in `root`'s build directory,
---- which [`internal.build.paths`] names and makes, waiting for another run that
---- holds its write lock, as a build does ([`opened`]). The line that says
---- it waits names what the run is `doing`, where given: its verb, or what
---- else it is ([`work.waiting_line`]).
+--- Opens `build.db` in `dir`, or in `root`'s build directory (named and created by [`internal.build.paths`]) if `dir`
+--- is nil. Waits for another run that holds the write lock, as a build does ([`opened`]). If `doing` is given (a verb
+--- or other description), the waiting notice includes it ([`work.waiting_line`]).
 function work.open(root: string, dir?: string, doing?: string): work.Handle?, string
   local found, trouble = opened(root, dir, true, "any", false, doing)
   if found == nil then return nil, trouble end
@@ -776,52 +725,47 @@ function work.open(root: string, dir?: string, doing?: string): work.Handle?, st
   return handle, ""
 end
 
---- Opens `root`'s working database as [`work.open`] does, but waits for
---- no other run: where another holds its write lock it returns an
---- opening with no handle. A verb that only reads ([`rebuild.here`]) or
---- `cosmic lsp`'s stage ([`rebuild.stage`]) opens it so: the run
---- holding the lock builds the same tree, and what it last committed is
---- read meanwhile, never waited for. A file of another schema it neither
---- reads nor removes, whoever holds the lock: it returns no handle, and
---- the schema it found (`other_schema`). `doing` names the run while it
---- holds the lock, as [`work.open`]'s does.
+--- Opens `root`'s working database as [`work.open`] does, without waiting for another run. If another run holds the
+--- write lock, returns an opening with no handle. Read-only verbs ([`rebuild.here`]) and `cosmic lsp`'s stage
+--- ([`rebuild.stage`]) open it this way: the lock holder builds the same tree, and they read what it last committed
+--- without waiting. It neither reads nor removes a file of another schema, regardless of who holds the lock. Instead,
+--- it returns no handle and the schema it found (`other_schema`). `doing` names the run while it holds the lock, as
+--- in [`work.open`].
 function work.try_open(root: string, doing?: string): work.Opening?, string
   return opened(root, nil, false, "never", false, doing)
 end
 
---- Opens `root`'s working database as [`work.try_open`] does, waiting for
---- no other run, but a file of another schema it removes and makes again
---- as [`work.open`] does, unless a run holds the checkout's rebuild lock
---- ([`internal.build.rebuild_lock`]) or the file's write lock, or the schema is
---- newer than this tool's and the tool is not `root`'s `own` ([`tree.own_tool`]):
---- a verb that only reads, run by an older release in a checkout, would
---- otherwise cost the checkout's tool a whole stage. An own tool remakes
---- any: it is the one that stages the tree next, or finds by that stage
---- that it is stale. Where it is left, it returns no handle and the schema
---- it found. The check a verb that only reads makes of the tool
---- ([`reboot.stale_exit`]) opens it so.
+--- Opens `root`'s working database as [`work.try_open`] does, without waiting for another run, and removes and
+--- recreates a file of another schema as [`work.open`] does. It leaves a file of another schema in place if any of
+--- these hold:
+---
+--- - A run holds the checkout's rebuild lock ([`internal.build.rebuild_lock`]).
+--- - A run holds the file's write lock.
+--- - The schema is newer than this tool's and `own` is false (this tool is not `root`'s own tool, [`tree.own_tool`]).
+---
+--- Without that last rule, a read-only verb run by an older release in a checkout would cost the checkout's tool a
+--- whole stage. An own tool remakes any schema: it stages the tree next, or finds by that stage that it is stale.
+--- When a file is left in place, returns no handle and the schema it found. The check that a read-only verb makes of
+--- the tool ([`reboot.stale_exit`]) opens the database this way.
 function work.try_open_remaking(root: string, own: boolean): work.Opening?, string
   return opened(root, nil, false, if own then "any" else "not newer" end, false)
 end
 
---- Opens `root`'s working database as [`work.try_open_remaking`] does, but
---- removes only a file of an older schema than this tool's: a lookup's
---- build ([`rebuild.here`]) is a newer writer than the tool that made
---- that file, which holds nothing the tree cannot produce, and would
---- otherwise say so ([`work.tell_other_schema`]) on every call. A file of
---- a newer schema is left where it is, returned with no handle and the
---- schema found, as is any file a run holds a lock on, which may be that
---- of an older tool still at work in it ([`opened`]).
+--- Opens `root`'s working database as [`work.try_open_remaking`] does, but removes only a file with an older schema
+--- than this tool's. A lookup's build ([`rebuild.here`]) is a newer writer than the tool that made that file, which
+--- holds nothing the tree cannot produce. Without removing it, a lookup would report the other schema
+--- ([`work.tell_other_schema`]) on every call. A file with a newer schema is left in place, and the call returns no
+--- handle and the schema found. Any file locked by another run is also left in place; it may be an older tool still
+--- working in it ([`opened`]).
 function work.try_open_older(root: string): work.Opening?, string
   return opened(root, nil, false, "older", false)
 end
 
---- What the process has said of the working database at a path, by
---- what it said and the path ([`work.first_time`]).
+--- Records which message kinds this process has already printed for each database path ([`work.first_time`]).
 local told: mut {string:boolean} = {}
 
---- Whether this process is yet to say a `kind` of line of the database
---- at `path`, which it is taken to say now: true once a process for each.
+--- Returns true the first time this process reports `kind` for the database at `path`, recording it so later calls
+--- return false.
 function work.first_time(kind: string, path: string): boolean
   local key = kind .. "\0" .. path
   if told[key] == true then return false end
@@ -829,45 +773,40 @@ function work.first_time(kind: string, path: string): boolean
   return true
 end
 
---- Says `line` on stderr, once a process for each `kind` of line said of
---- the database at `path` ([`work.first_time`]).
+--- Writes `line` to stderr at most once per process for each `kind` and database `path` ([`work.first_time`]).
 local function tell_once(kind: string, path: string, line: string)
   if work.first_time(kind, path) then log:complain(line) end
 end
 
---- Says once a process, on stderr, that `verb` does not wait for the
---- other run that holds the working database at `path`, and reads what
---- that run last committed.
+--- Writes to stderr, once per process, that `verb` is not waiting for the run holding the working database at `path`
+--- and is reading its last commit.
 function work.tell_busy(verb: string, path: string)
   tell_once("busy", path, verb .. ": " .. work.holding(path) .. "; not waiting for it, reading what it last committed")
 end
 
---- Whether a file is at `path`.
+--- Returns true if a file exists at `path`.
 local function there(path: string): boolean
   local status, _ = Fs.status(path)
   return status ~= nil and status.exists
 end
 
---- What a build of the project at `root`, by this tool, does to a database
---- it left unread, as the line that says so ends: where `root` is known, the
---- command to run, and where it is not, the project it is run in.
+--- Returns the advice suffix for rewriting an unread database with this tool. If `root` is given, includes `cd` to
+--- `root`; otherwise refers to running `cosmic test` in the project.
 local function remedy(root: string?): string
   if root == nil then return "`cosmic test` in the project writes it again" end
   return "`cd " .. root .. " && cosmic test` writes it again"
 end
 
---- Says once a process, on stderr, that `verb` reads none of the working
---- database at `path`, of the project at `root` where that is known, found of
---- the schema `schema`, another than this tool's ([`work.try_open`]), and
---- leaves it where it is. A verb that says so reads none of it, and so stages
---- nothing in it: the rows of another tool's schema are ones its code may
---- misread. A lookup removes one of an older schema itself
---- ([`work.try_open_older`]), so this is said of a newer one, or one a run holds.
+--- Writes to stderr, once per process, that `verb` does not read the working database at `path` (for the project at
+--- `root`, if given) and leaves it in place because its schema `schema` differs from this tool's ([`work.try_open`]).
+--- A verb that prints this reads none of the database and stages nothing in it, because its code may misread rows
+--- from another tool's schema. A lookup removes an older-schema file itself ([`work.try_open_older`]), so this notice
+--- applies to a newer schema or a file held by another run.
 function work.tell_other_schema(verb: string, path: string, schema: string, root?: string)
   local advice = remedy(root)
   if order_of(schema) == "newer" then
-    -- Making a newer tool's file again removes it, so the advice is that tool first, and alone in a checkout of
-    -- cosmic's, whose tests no other tool runs.
+    -- Rebuilding a newer tool's database removes it, so advise running that tool first. In a cosmic checkout, advise
+    -- running [`bin/cosmic`] alone because no other tool runs its tests.
     advice = "a newer tool wrote it" .. (if root == nil then "" elseif there(root .. "/bin/cosmic") then
       "; run bin/cosmic in " .. root else "; use that tool in " .. root .. ", or, for this one, " .. advice end)
   end
@@ -876,40 +815,39 @@ function work.tell_other_schema(verb: string, path: string, schema: string, root
       advice)
 end
 
---- The schema the working database `db` records, where it records one
---- other than this module's; nil where it records this module's, or none.
---- It reads `meta` alone. Nil and why where that read fails.
+--- Returns the schema version recorded in `db` if it differs from this module's, or nil if `db` records this module's
+--- schema or none. Reads only `meta`. Returns nil and an error message if that read fails.
 function work.other_schema(db: Sqlite.Handle): string?, string
   local found, trouble = schema_of(db)
   if found == nil or found == version then return nil, trouble end
   return found, ""
 end
 
---- Copies the commits in `db`'s write-ahead log into the file itself
---- and empties the log, so the file alone holds the last commit. A
---- reader that opens the file immutable reads the file alone and never
---- its log: [`Store.attach`], which a test that declares `o/build.db`
---- attaches it through, opens every database so. And a
---- test's verdict is keyed by the bytes of the files it declares
---- ([`internal.build.declared_key`]), which name `build.db` and not its log. A run
---- commits its build and keeps its handle open while its tests run, so
---- no close checkpoints first: with the commits left in the log, such a
---- test reads a file with no tables yet ("no such table: main.meta"),
---- and two checkouts whose files hold the same bytes, their logs
---- differing, share a verdict. It waits on a reader still reading an
---- older commit for `notice_ns` at most, never as a run waits for the
---- write lock: one left short keeps the rest in the log, which SQLite
---- reads, and only a reader of the file alone reads an older commit. A
---- file in rollback mode has no log, and nothing is done.
+--- Copies the commits in `db`'s write-ahead log into the database file and empties the log, so the file alone holds
+--- the last commit.
+---
+--- Two things rely on this:
+---
+--- - A reader that opens a database immutable reads only the file, never its log. [`Store.attach`] opens every
+---   database this way, including `o/build.db` when a test declares it.
+--- - A test's verdict is keyed by the bytes of its declared files ([`internal.build.declared_key`]), which name
+---   `build.db` and not its log.
+---
+--- A run commits its build and keeps its handle open while tests run, so no close checkpoints the log first. Without
+--- a checkpoint, such a test reads a file with no tables yet ("no such table: main.meta"), and two checkouts with the
+--- same file bytes but different logs would share a verdict.
+---
+--- Waits at most `notice_ns` for a reader still on an older commit, rather than waiting as long as a write lock. A
+--- checkpoint that stops short leaves the rest in the log, which SQLite still reads; only a reader of the file alone
+--- sees an older commit. Does nothing if the file is in rollback mode and has no log.
 local function checkpoint(db: Database)
   db:busy_timeout(notice_ns)
   local _, _ = db:rows("PRAGMA wal_checkpoint(TRUNCATE)")
   db:busy_timeout(wait_ns)
 end
 
---- Ends the run's transaction, discarding everything it did. Nothing to
---- do when it has already ended, by SQLite's own hand too: a full disk or
---- an error of the file rolls the transaction back as the statement fails.
+--- Ends the run's transaction and discards its changes. Does nothing if the transaction has already ended, including
+--- when SQLite rolled it back on a full disk or file error as a statement failed.
 function work.rollback(handle: work.Handle): boolean, string
   if handle.inside and handle.db:in_transaction() then
     local rolled_back, trouble = handle.db:exec("ROLLBACK")
@@ -921,9 +859,8 @@ function work.rollback(handle: work.Handle): boolean, string
   return true, ""
 end
 
---- Ends the run's transaction, keeping everything it did, and copies it
---- into the file ([`checkpoint`]). Nothing to do when it has already
---- ended.
+--- Ends the run's transaction, keeping its changes, and checkpoints them into the file ([`checkpoint`]). Does nothing
+--- if the transaction has already ended.
 function work.commit(handle: work.Handle): boolean, string
   if not handle.inside then
     return true, ""
@@ -955,7 +892,7 @@ function work.begin(handle: work.Handle): boolean, string
   return true, ""
 end
 
---- The source policy, plus the headers whose declarations this stage generates.
+--- Returns true if `file` is covered by the source policy, or is a header whose declarations this stage generates.
 local function is_input(file: string, own_tree: boolean): boolean
   if identity.is_input(file, own_tree) then
     return true
@@ -970,12 +907,13 @@ local function is_input(file: string, own_tree: boolean): boolean
   return false
 end
 
---- The columns a row keeps of the stat its file was staged under, as `stands` reads them from the second on. The
---- times of a file staged before it settled are not kept, and read as -1, which no change time is.
+--- The stat columns a row keeps for a staged file, as `stands` reads them from the second column on. For a file
+--- staged before it settled, the times are not kept and read as -1, which is never a change time.
 local STAT_COLUMNS <const> = "ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctime_ns, -1), ifnull(ino, 0), ifnull(dev, 0)"
 
---- Whether a file now stated as `st` is as `row`, its path and `STAT_COLUMNS`, says it was when it was staged. The
---- cells are compared as they are read: a tree has thousands of rows, and every start of the tool in one asks this.
+--- Returns true if a file with current stat `st` still matches `row` (a path followed by `STAT_COLUMNS`) from when it
+--- was staged. Compares cells directly as they are read; a tree has thousands of rows and every tool start checks
+--- them.
 local function stands(row: Sqlite.Row, st: sys.Stat): boolean
   local ctime_ns = st.ctime_ns
   return st.size == row:integer(2) and file_time.ns(st.mtime, st.mtime_ns) == row:integer(3) and
@@ -983,8 +921,9 @@ local function stands(row: Sqlite.Row, st: sys.Stat): boolean
     st.ino == row:integer(5) and st.dev == row:integer(6)
 end
 
---- Whether each file `table_name` has a row for still stands as the row says, by path, where `stats` holds what a
---- stat says of it now; false for one it holds none of. An unchanged file costs a stat and a comparison, never a query.
+--- Returns a map from path to boolean for every row in `table_name`, reporting whether the file's current stat in
+--- `stats` still matches its staged row (or false if `stats` has no entry for that path). An unchanged file costs
+--- only a stat and a comparison, never a query.
 local function known_in(db: Sqlite.Handle, table_name: string,
                         stats: {string:sys.Stat}): mut {string:boolean}?, string
   local rows, trouble = db:query("SELECT path, " .. STAT_COLUMNS .. " FROM " .. table_name)
@@ -1030,20 +969,19 @@ local scanned_limit = 1024 * 1024
 local settle_ns = Clock.seconds(2)
 work.now_ns = function(): integer return Clock.now_ns() end
 
---- Whether `file` has no row in `known` ([`known_in`]) that still stands for it, consuming the row either way, so what
---- is left in `known` at the end is what the walk no longer finds.
+--- Returns true if `known` ([`known_in`]) has no matching row for `file`. Removes `file` from `known` either way, so
+--- the entries left at the end are the files the walk did not find.
 local function moved(known: mut {string:boolean}, file: string): boolean
   local stood = known[file]
   known[file] = nil
   return stood ~= true
 end
 
---- Whether the tool's recorded files or discovery directories moved. The
---- same walk that stages inputs records its directories, so a new input
---- invalidates the fast path without listing an unchanged tree again.
+--- Returns true if any of the tool's recorded files or discovery directories changed. The walk that stages inputs
+--- also records its directories, so a new input invalidates the fast path without listing an unchanged tree again.
 ---
---- Every start of the tool in a tree asks this ([`internal.build.fresh_tool`]), so each row is compared as it is
---- read, and none is kept in a table as [`known_in`] keeps them.
+--- Every start of the tool in a tree calls this ([`internal.build.fresh_tool`]), so each row is compared as it is
+--- read instead of being stored in a table as [`known_in`] does.
 local function tool_moved_in(db: Sqlite.Handle, root: string): boolean?, string
   local rows, trouble = db:query("SELECT path, " .. STAT_COLUMNS ..
       " FROM (SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool_discovery " ..
@@ -1053,7 +991,7 @@ local function tool_moved_in(db: Sqlite.Handle, root: string): boolean?, string
   local under_root = root .. "/"
   for row in rows:each() do
     local path = row:bytes(1)
-    -- The root itself, whose row every walk that stages the tool records: with none, no walk has.
+    -- Every walk that stages the tool records a row for the root. Without that row, no walk has staged the tool.
     if path == "" then discovered = true end
     local st, _ = Fs.stat(under_root .. path)
     if st == nil or not stands(row, st) then
@@ -1070,13 +1008,11 @@ function work.tool_moved(handle: work.Handle): boolean?, string
   return tool_moved_in(handle.db, handle.root)
 end
 
---- The staged inputs whose files moved since [`work.stage`] read them,
---- sorted: changed, replaced or gone. A run checks the tree as staged,
---- so a failure in a tree edited during the run names these files and
---- says to run it again ([`work.moved_line`]). A file whose stat moved,
---- or whose row was staged unsettled and keeps no time, is hashed again
---- and held to the staged digest. A file added after the stage is not among them. Nil and the
---- trouble where the table cannot be read.
+--- Returns the sorted paths of staged inputs that changed, were replaced, or disappeared since [`work.stage`] read
+--- them. A run checks the tree as staged, so a failure in a tree edited during the run lists these files and tells
+--- you to run it again ([`work.moved_line`]). A file whose stat changed, or whose row was staged unsettled with no
+--- timestamp, is hashed again and compared against the staged digest. Files added after staging are not included.
+--- Returns nil and an error message if the table cannot be read.
 function work.moved_since_stage(handle: work.Handle): {string}?, string
   local digests, digest_trouble = handle.db:rows("SELECT path, sha256 FROM files")
   if digests == nil then return nil, tostring(digest_trouble) end
@@ -1097,8 +1033,8 @@ function work.moved_since_stage(handle: work.Handle): {string}?, string
   local out: mut {string} = {}
   for _, path in ipairs(paths) do
     local full = handle.root .. "/" .. path
-    -- A stat that moved is held to the staged digest, so a chmod or a
-    -- touch with the bytes unchanged is not named.
+    -- A file whose stat changed is compared against the staged digest, so a chmod or touch that leaves the bytes
+    -- unchanged is not reported.
     local changed = stats[path] == nil
     if not changed and known[path] ~= true then
       local now, _ = Hash.hex_file("sha256", full)
@@ -1109,8 +1045,8 @@ function work.moved_since_stage(handle: work.Handle): {string}?, string
   return out, ""
 end
 
---- The line a failed run adds when files moved under it: at most five
---- named, then how many more. Empty for none.
+--- Returns the message a failed run adds when files changed during the run. Lists at most five paths and the count of
+--- any remaining paths, or returns an empty string if `paths` is empty.
 function work.moved_line(paths: {string}): string
   if #paths == 0 then return "" end
   local named: mut {string} = {}
@@ -1122,16 +1058,15 @@ function work.moved_line(paths: {string}): string
   return list .. " changed during the run, which checked the tree as staged; run it again"
 end
 
---- Whether the tool's recorded inputs in the working database of `root`
---- stand as [`work.tool_moved`] would find them, and the boot hash its
---- last stage recorded is `boot_hash`, read without writing anything
---- there: no run is counted and nothing is committed, so a run holding
---- the tree to a boundary (CI's, which hashes the file and its
---- write-ahead log across steps) sees them as they were. With no log
---- beside it the file is opened immutable, which makes none; with one,
---- another connection has it open, and it is read through the log
---- read-only, which writes neither. What a run outside the tree asks of
---- the checkout its tool was built from ([`internal.build.reboot.stale_exit`]).
+--- Checks whether the tool's recorded inputs in the working database of `root` still match as [`work.tool_moved`]
+--- would find them, and whether the boot hash from the last stage equals `boot_hash`.
+---
+--- Reads without writing to the database: no run is counted and nothing is committed, so a run checking the tree
+--- across a boundary (such as CI, which hashes the database file and its write-ahead log across steps) sees them
+--- unchanged. Without a write-ahead log, the file is opened immutable so no log is created. With a write-ahead log,
+--- another connection has the database open, so it is read read-only through the log without writing to either file.
+--- A run outside the tree calls this to check the checkout its tool was built from
+--- ([`internal.build.reboot.stale_exit`]).
 function work.tool_read_unwritten(root: string, boot_hash: string): work.Unwritten
   local directory, _ = build_paths.optional(root)
   if directory == nil then return "unknown" end
@@ -1176,27 +1111,24 @@ local function put_row(put: Sqlite.Statement, file: string, st: sys.Stat,
   return true, ""
 end
 
---- Whether a file is a patch record ([`internal/build/patch.tl`]): a `.txt` in
---- `patch/<name>/`.
+--- Returns true if `file` is a patch record ([`internal/build/patch.tl`]), meaning a `.txt` file in `patch/<name>/`.
 local function is_record(file: string): boolean
   return file:match("^patch/[^/]+/[^/]+%.txt$") ~= nil
 end
 
---- Whether a file holds TODOs of the tree's own: a vendored tree and
---- its pin are upstream's, and so is everything under `patch/` but a
---- record, whose find blocks are too ([`internal.build.todo_record`]).
+--- Returns true if `file` holds TODOs belonging to this tree. A vendored tree, its pin, and everything under `patch/`
+--- except a patch record belong to upstream. A patch record's find blocks belong to upstream too
+--- ([`internal.build.todo_record`]).
 local function holds_own_todos(file: string): boolean
   local first = identity.first_of(file)
   return first ~= "vendor" and (first ~= "patch" or is_record(file)) and
     not identity.is_static(file)
 end
 
---- Records the TODOs in one file's bytes under their hash, and the
---- comments that open with a near miss of the spelling (`miss`), unless a
---- file with the same bytes already has: text that parses as a patch
---- record is scanned as one wherever it sits, since the rows are keyed
---- by the bytes alone, and its near misses are not looked for. Text holding
---- neither `TODO` nor `FIXME`, or holding a NUL, is not scanned.
+--- Records the TODOs in one file's bytes under their hash, and comments that open with a near miss of the spelling
+--- (`miss`), unless a file with the same bytes is already recorded. Text that parses as a patch record is scanned as
+--- a patch record wherever it sits, because the rows are keyed by the bytes alone. A patch record is not scanned for
+--- near misses. Text holding neither `TODO` nor `FIXME`, or holding a NUL, is not scanned.
 local function put_todos(put: Sqlite.Statement, miss: Sqlite.Statement, data: string,
                          sha256: string): boolean, string
   if (data:find("TODO", 1, true) == nil and data:find("FIXME", 1, true) == nil) or
@@ -1242,16 +1174,17 @@ local function forget(db: Database, table_name: string,
   return true, ""
 end
 
---- Why the static asset `file` of `root` (whose real path is `real_root`)
---- cannot be carried, or nil: what [`identity.static_refusal`] refuses by
---- name and size, a path as an asset that differs only in case from that of
---- an asset staged before it which a program would carry beside it (a tree
---- must build the same on a case-insensitive disk), and a link that leads
---- out of the project, which would make the executable depend on files
---- outside the checkout. `seen` maps each lowercase path as an asset to the
---- file staged at it for each program ("" for a shared one). Two programs'
---- own assets never meet, and one of a program's own at the path of a
---- shared one is laid over it.
+--- Returns a reason why the static asset `file` under `root` (with real path `real_root`) cannot be carried, or nil
+--- if it is allowed. Refuses:
+---
+--- - any file [`identity.static_refusal`] rejects by name or size
+--- - an asset whose path differs only in case from an earlier asset that a program would carry beside it (a tree must
+---   build the same on a case-insensitive disk)
+--- - a link that leads outside the project, which would make the executable depend on files outside the checkout
+---
+--- `seen` maps each lowercase asset path to the file staged there for each program ("" for a shared asset). Two
+--- programs' own assets never collide, and a program's own asset at the path of a shared asset overrides the shared
+--- one.
 local function static_refusal(root: string, real_root: string, file: string, size: integer,
                               seen: mut {string: mut {string:string}}): string?
   local refusal = identity.static_refusal(file, size)
@@ -1285,11 +1218,10 @@ local function static_refusal(root: string, real_root: string, file: string, siz
   return nil
 end
 
---- The boot hash of the code this process runs: the running binary's,
---- or, in a boot, which runs the tree's own code and carries no
---- database, the one of the tool it writes, over the `tool` rows the
---- stage wrote ([`identity.record_fingerprint`]'s `boot`). A stage
---- records it as `staged_by` ([`work.other_code`]).
+--- Returns the boot hash of the code this process runs. Uses the running binary's boot hash; during a boot, which
+--- runs the tree's own code and carries no database, returns the boot hash of the tool it writes, computed over the
+--- `tool` rows the stage wrote ([`identity.record_fingerprint`]'s `boot`). A stage records this hash as `staged_by`
+--- ([`work.other_code`]).
 local function running_tool(db: Sqlite.Handle): string?, string
   local boot_hash = Store.meta("boot_hash")
   if boot_hash ~= nil then
@@ -1298,22 +1230,22 @@ local function running_tool(db: Sqlite.Handle): string?, string
   return identity.hash_over(db, "1")
 end
 
---- What finds the links of a stage, which [`staging`] calls.
+--- Finds the links of a stage; called by [`staging`].
 local record Links
 end
 
---- What the links a walk meets teach it: the ancestors of the root, found
---- when the first link asks, and the first link that leads above the root.
+--- Link state collected during a walk: the root's ancestors (computed when the first link needs them) and the first
+--- link that leads above the root.
 local record Walking
   mut ancestors: mut {string:boolean}?
   mut above: string
 end
 
---- Whether `file` of `root`, whose stat differs from its rows, still holds the bytes each of the tables `wanted`
---- names has for it, at most `size` of them as a stage reads it: a file written again with what it held, or one
---- whose stat had not settled when it was staged, which a stage only writes again with its new stat. `link_kind` is
---- the kind its `linked` row has. A stage's dry run ([`staging`]) goes on past such a file; false and why where it
---- would write a row of other bytes, or a row the table lacks.
+--- Returns true if `file` under `root`, whose stat differs from its rows, still holds the same bytes (up to `size`,
+--- as a stage reads it) as each table in `wanted`. This covers a file rewritten with identical bytes or a file whose
+--- stat had not settled when staged, which a stage only rewrites with its new stat. `link_kind` is the kind of its
+--- `linked` row. A stage's dry run ([`staging`]) continues past such a file. Returns false and a reason if a stage
+--- would write different bytes or a row the table lacks.
 local function same_bytes(db: Database, root: string, file: string, size: integer, wanted: {string:boolean},
                           link_kind?: string): boolean, string
   local data, read_trouble = Fs.read(root .. "/" .. file, size)
@@ -1337,19 +1269,23 @@ local function same_bytes(db: Database, root: string, file: string, size: intege
   return true, ""
 end
 
---- The rest of a dry run of a stage ([`staging`]) once its walk found no file moved: whether the stage would delete
---- a row of a file the walk no longer finds (`known` holds what it did not find), find links again (the code finding
---- them is another, or a staged file's text is not read for links yet, or a row of what one found has no file), or
---- prune a TODO row, or record another code as having staged the tree. Nil and the first it found where it would;
---- else what it staged.
+--- Completes a stage's dry run ([`staging`]) after the walk finds no changed files. Checks whether a stage would:
+---
+--- - delete a row for a file the walk did not find (held in `known`)
+--- - re-scan links because the link finder code changed, a staged file's text has not been read for links yet, or a
+---   link row has no matching file
+--- - prune a TODO row
+--- - record different code as having staged the tree
+---
+--- Returns nil and the first pending change found, or the staged summary if nothing would change.
 local function dry_rest(db: Database, known: {string:{string:boolean}}): work.Staged?, string
   for _, table_name in ipairs({ "files", "tool", "scanned", "linked" }) do
     local gone = next((assert(known[table_name], "every table was read by the walk")))
     if gone ~= nil then return nil, gone .. " is gone since the last stage" end
   end
-  -- The code a stage records ([`running_tool`]), and the one finding links it keeps ([`links_finder`]): a process
-  -- that carries no boot hash takes the tree's for both. A stage under the same boot hash (`links_boot`) found links
-  -- with the code it names (`links_by`), which the tree still holds.
+  -- Checks the code recorded by a stage ([`running_tool`]) and the link finder it keeps ([`links_finder`]): a process
+  -- without a boot hash uses the tree's hash for both. A stage under the same boot hash (`links_boot`) found links
+  -- with the code in `links_by`, which the tree still holds.
   local by, by_trouble = running_tool(db)
   if by == nil then return nil, by_trouble end
   local row, trouble = db:one("SELECT " ..
@@ -1370,31 +1306,28 @@ local function dry_rest(db: Database, known: {string:{string:boolean}}): work.St
   return { files = 0, read = 0, notes = {} }, ""
 end
 
---- What [`work.stage`] told `handle` its root is. Raises on a handle that was not staged: every compile and write
---- reads a staged tree.
+--- Returns the root standing that [`work.stage`] recorded on `handle`. Raises on an unstaged handle: every compile
+--- and write reads a staged tree.
 function work.standing(handle: work.Handle): tree.Standing
   return (assert(handle.standing, "the tree was not staged: work.stage tells a handle what its root is"))
 end
 
---- [`work.stage`] of `db`, the working database of `root`, where `handle` is the run's that holds it. Without one it
---- is the stage's dry run, which writes nothing: it answers nil, and the first thing it found the stage would write,
---- where the stage would write any row or the code that staged it was another than this process's.
+--- Implements [`work.stage`] for `db`, the working database of `root`, with `handle` holding the run's database.
+--- Without `handle`, runs a dry run that writes nothing: returns nil and the first pending change if staging would
+--- write any row or if the tree was staged by code other than this process's.
 local function staging(db: Database, root: string, own_tree: boolean, handle?: work.Handle): work.Staged?, string
   local dry = handle == nil
-  -- A link is taken for what it leads to, so a project whose modules
-  -- or tests are reached through one (`lib -> ../shared/lib`) builds
-  -- them. A loop of links ends its branch rather than the stage.
-  -- A link to a directory above the root is refused: the walk would
-  -- stage everything under that directory but the root, where `skip`,
-  -- asked only about paths under the root, stops nothing. The root's
-  -- ancestors are known by device and inode, as the walk knows a loop,
-  -- so a differing spelling of one (another case, a bind mount) is
-  -- still one. A link to the root itself is a loop and ends there; a
-  -- link to a tree beside the root, or to an unrelated one
-  -- (`sys -> /usr`), is staged whole, by design. Only a link is
-  -- stat'd, so a tree with none costs nothing more.
-  -- Capture before listing: a concurrent addition after the list must not
-  -- be hidden by a newer directory stat recorded after the walk.
+  -- Links are followed to their targets, so a project whose modules or tests are reached through a link
+  -- (`lib -> ../shared/lib`) builds them. A link loop ends its branch rather than the stage. A link to a directory
+  -- above the root is refused because the walk would stage everything under that directory except the root, where
+  -- `skip` (asked only about paths under the root) stops nothing. The root's ancestors are tracked by device and
+  -- inode, just as the walk tracks loops, so an alternate spelling of an ancestor (different case or a bind mount) is
+  -- still recognized. A link to the root itself is a loop and ends there. A link to a sibling tree or an unrelated
+  -- tree (`sys -> /usr`) is staged whole by design. Only links are stat'd, so a tree without links pays no extra
+  -- cost.
+  --
+  -- Capture the root stat before listing: a concurrent addition after the list must not be hidden by a newer
+  -- directory stat recorded after the walk.
   local discovery: mut {string:sys.Stat} = {}
   if own_tree then
     local st, trouble = Fs.stat(root)
@@ -1402,7 +1335,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     discovery[""] = st
   end
   local skip_path = if own_tree then identity.skip_in_own_tree else identity.skip_input end
-  -- Each entry only the walk for links reaches.
+  -- Entries reached only by the link walk.
   local links_only: mut {string:boolean} = {}
   local link_skip = link_files.skipper(root)
   local function for_links(entry: string): boolean
@@ -1449,7 +1382,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
         path = path .. "/.."
       end
     end
-    -- One that leads nowhere is not walked, so it is let be.
+    -- A link that leads nowhere is not walked, so it is ignored.
     local st, _ = Fs.stat(root .. "/" .. entry)
     if st ~= nil and known[tostring(st.dev) .. ":" .. tostring(st.ino)] == true then
       if walking.above == "" then
@@ -1469,7 +1402,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     return nil, walking.above
   end
   local files: {string} = walked
-  -- Before the stats, so that none is taken for settled that was not when it was read.
+  -- Read `now` before taking stats so no stat is treated as settled if it was not settled when read.
   local now = work.now_ns()
   local stats: mut {string:sys.Stat} = {}
   for _, file in ipairs(files) do
@@ -1549,8 +1482,8 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       local write_scanned = scan and moved(known["scanned"]!, file)
       local write_linked = link_kind ~= nil and moved(known["linked"]!, file)
       if write_files or write_tool or write_scanned or write_linked then
-        -- Asked again: the first look at it may be thousands of files ago, and a row keeps the stat its bytes were read
-        -- under. What was judged by its size then is judged again.
+        -- Stat again: the initial stat may be thousands of files old, and each row records the stat under which its
+        -- bytes were read. Re-check size limits against the new stat.
         local stat, stat_trouble = Fs.stat(root .. "/" .. file)
         if stat == nil then
           finish(put)
@@ -1566,7 +1499,8 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
           finish(put)
           return nil, file .. " moved since the last stage"
         end
-        -- A log that grew past the limit since is left out, as the next stage's first look leaves it out.
+        -- A log that grew past the limit since the initial stat is skipped, just as the next stage's first stat would
+        -- skip it.
         if too_long and not write_linked then continue end
         if dry then
           local same, why = same_bytes(db, root, file, stat.size, { files = write_files, tool = write_tool,
@@ -1627,8 +1561,8 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
     end
   end
-  -- The directories' stats only tell a later run that the tool may have moved without its walk ([`work.tool_moved`]);
-  -- the dry run walked every directory itself.
+  -- Directory stats only let a later run detect tool changes without walking the tree ([`work.tool_moved`]); a dry
+  -- run already walked every directory.
   if own_tree and not dry then
     local cleared, trouble = db:exec("DELETE FROM tool_discovery")
     if not cleared then
@@ -1692,33 +1626,30 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   return staged, ""
 end
 
---- Reads the tree into `files` and, in cosmic's own tree, fingerprints
---- what the tool is made of into `tool`, everything else the walk
---- finds into `scanned`, and each file whose links are checked into
---- `linked`, in one pass: a file is stat'd once, and again just before it is read, and read at most once,
---- and scanned for TODOs and read for links in the same moment. A file
---- whose stat matches its row is not read; one that differs, or is
---- new, is read, hashed and written; one the walk no longer finds is
---- deleted. Only a change reaches the database.
+--- Stages the tree into the working database in one pass. Reads project inputs into `files`. In cosmic's own tree,
+--- also fingerprints the tool's sources into `tool`, everything else the walk finds into `scanned`, and each file
+--- checked for links into `linked`. Each file is stat'd once, stat'd again just before reading, read at most once,
+--- and scanned for TODOs and links at the same time. A file whose stat matches its row is not read. A file that is
+--- new or whose stat differs is read, hashed, and written. A file the walk does not find is deleted. Only changes are
+--- written to the database.
 ---
---- The walk goes where `cosmic fix` looks for links, too
---- ([`link_files.skipper`]): what only that walk reaches (doc/'s prose,
---- `.claude/`) is staged into `linked` alone. `standing` is what `root` is to the running tool, which the
---- handle keeps. Whether it is cosmic's own tree decides which files are the tool's sources, and so is a
---- part of what a stage reads.
+--- The walk also covers paths where `cosmic fix` checks links ([`link_files.skipper`]). Files reached only by that
+--- walk (doc/'s prose, `.claude/`) are staged into `linked` alone. `standing` describes how `root` relates to the
+--- running tool and is stored on `handle`. Whether `root` is cosmic's own tree determines which files are tool
+--- sources, so it is part of what a stage reads.
 function work.stage(handle: work.Handle, standing: tree.Standing): work.Staged?, string
   handle.standing = standing
   return staging(handle.db, handle.root, standing.own, handle)
 end
 
---- The working database of `root`, opened read-only and holding no lock, where a stage would write nothing in it: no
---- file moved, came or went since the last stage, the code that staged it and found its links is this process's, and
---- every file it holds has had its links read ([`staging`]'s dry run). What a file run reads where another run holds
---- the write lock ([`cmd/cosmic/dispatch.tl`]): what that run last committed, where it stands as the tree does, is what a
---- stage of its own would leave, so the run need not wait for the lock to know whether its projection holds. The
---- database is opened as [`work.tool_read_unwritten`] opens it. Nil and why where it is missing, of another
---- schema, or a stage would write any row; the caller closes the database. `standing` is what `root` is to the
---- running tool ([`work.stage`]).
+--- Opens and returns the working database of `root` read-only and holding no lock, if a stage would write nothing to
+--- it. That means no file was moved, added, or removed since the last stage, this process's code staged the database
+--- and found its links, and every file in it has had its links read ([`staging`]'s dry run). A file run uses this
+--- when another run holds the write lock ([`cmd/cosmic/dispatch.tl`]). If what that run last committed matches the
+--- tree, it is what a stage of its own would leave, so the file run does not need to wait for the lock to know
+--- whether its projection holds. The database is opened as [`work.tool_read_unwritten`] opens it. Returns nil and an
+--- error message if the database is missing, has another schema, or a stage would write any row. The caller closes
+--- the database. `standing` is what `root` is to the running tool ([`work.stage`]).
 function work.settled_read(root: string, standing: tree.Standing): Database?, string
   local directory, _ = build_paths.optional(root)
   if directory == nil then return nil, "no build directory" end
@@ -1740,8 +1671,8 @@ function work.settled_read(root: string, standing: tree.Standing): Database?, st
     local _, _ = db:close()
     return nil, tostring(hold_trouble)
   end
-  -- One read transaction, left open for the caller: the dry stage and what the caller reads after it (the boot
-  -- fingerprint, the run's stamp key) see one commit of the run that holds the lock, not one each. The close ends it.
+  -- Leave one read transaction open for the caller so the dry stage and later reads (the boot fingerprint, the run's
+  -- stamp key) see the same commit from the lock holder, not separate commits. Closing the database ends it.
   local begun, begun_why = typed:exec("BEGIN")
   if not begun then
     local _, _ = typed:close()
@@ -1755,26 +1686,22 @@ function work.settled_read(root: string, standing: tree.Standing): Database?, st
   return typed, ""
 end
 
---- The code the working database `db` records staging it (`meta`'s
---- `staged_by`, [`work.stage`]), where that is other than the code this
---- process runs ([`running_tool`]): the boot hash it records, or "" where
---- it records none, as one an older tool staged does. Nil where it is
---- this process's own. A process that carries no boot hash runs the
---- tree's own code, as a boot does, so it takes the tree's code as that
---- database last staged it for its own.
---- A reader that reads rows it did not stage itself -- another run
---- holding the database, or the check before the verb having gone on
---- without holding the tool to the tree ([`reboot.unchecked`]) -- reads
---- none of a database another code staged: what that code wrote, and
---- what its parses and compiles keyed, may mean other than this code
---- takes it to. Nil and why where the read fails.
+--- Returns the code that `db` records as having staged it (`meta`'s `staged_by`, [`work.stage`]) if it differs from
+--- the code this process runs ([`running_tool`]): the recorded boot hash, or "" if none is recorded (as in a database
+--- staged by an older tool). Returns nil if the recorded code matches this process's code. A process without a boot
+--- hash runs the tree's own code, as a boot does, so it treats the tree's code as last staged in `db` as its own.
+---
+--- A reader that reads rows it did not stage itself (when another run holds the database, or when the check before
+--- the verb proceeded without holding the tool to the tree, [`reboot.unchecked`]) skips any database staged by other
+--- code. What that code wrote, and how it keyed its parses and compiles, may not mean what this code expects. Returns
+--- nil and an error message if the read fails.
 function work.other_code(db: Sqlite.Handle): string?, string
   local row, trouble = db:one("SELECT value FROM meta WHERE key = 'staged_by'")
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return "", ""
   end
-  -- Read on a file another code staged, whose tables are not held to the schema: the value may be of any type.
+  -- Another code may have staged this file with a different schema, so the value may have any type.
   local recorded = row:as_text(1) or ""
   local own, own_trouble = running_tool(db)
   if own == nil then
@@ -1786,16 +1713,15 @@ function work.other_code(db: Sqlite.Handle): string?, string
   return recorded, ""
 end
 
---- How what is said names `code`, the boot hash a database records of
---- the tool that wrote it ([`work.other_code`]), "" where it records none.
+--- Returns a phrase naming `code` for messages. `code` is the boot hash a database records for the tool that wrote it
+--- ([`work.other_code`]), or "" if the database records none.
 function work.code_name(code: string): string
   if code == "" then return "a tool that recorded no code of its own" end
   return "the tool of boot hash " .. code:sub(1, 12)
 end
 
---- Says once a process, on stderr, that `verb` reads none of the working
---- database at `path`, of the project at `root` where that is known, which
---- records being staged by `code`, other code than this tool's
+--- Writes a message to stderr once per process stating that `verb` reads none of the working database at `path` (for
+--- the project at `root`, if known) because it was staged by `code` rather than this tool's code
 --- ([`work.other_code`]).
 function work.tell_other_code(verb: string, path: string, code: string, root?: string)
   tell_once("other_code " .. code, path, verb .. ": " .. path .. " was staged by " ..
@@ -1803,18 +1729,18 @@ function work.tell_other_code(verb: string, path: string, code: string, root?: s
       "code may misread: " .. remedy(root))
 end
 
---- The code finding links as this process runs it, and the boot hash
---- of the tool that runs it, kept in `meta` as `links_by` and
---- `links_boot`. A tool whose boot hash is `links_boot` runs the code
---- `links_by` names. Any other tool names it by a hash of each module
---- `require` reaches from [`internal.build.link_files`], by name and code text
---- ([`internal.build.code_text`]) as the binary holds it, so that only an edit to that code reads every
---- file's links again. A boot runs the tree's own code and carries no
---- database: it names its code the same way, by that code as the tree holds it ([`identity.links_code`]), so a boot
---- after an edit to the core's C alone reads no file's links again, nor does a tool after a boot, and keeps the boot
---- hash of the tool it writes ([`identity.record_fingerprint`]'s `boot`) as `links_boot`, so that tool goes on from the
---- boot's rows without naming its code again. The name holds the Teal alone, not the core, seed or bridge that run it:
---- links are found with Lua patterns and the lexer of internal.build.c_tokens.
+--- Returns the identity of the link-finding code this process runs, or nil and an error message on failure. `meta`
+--- stores this identity as `links_by` and the running tool's boot hash as `links_boot`. A tool whose boot hash
+--- matches `links_boot` runs the code in `links_by`. Any other tool computes the identity by hashing each module that
+--- `require` reaches from [`internal.build.link_files`], by name and code text ([`internal.build.code_text`]) as held
+--- in the binary, so only an edit to that code re-reads every file's links.
+---
+--- A boot runs the tree's own code and carries no database. It computes the identity the same way from the tree's
+--- code ([`identity.links_code`]), so neither a boot after editing only the core's C nor a tool after a boot re-reads
+--- every file's links. It also stores the boot hash of the tool it writes ([`identity.record_fingerprint`]'s `boot`)
+--- as `links_boot`, so that tool reuses the boot's rows without recomputing the identity. The identity covers only
+--- the Teal code, not the core, seed, or bridge that run it: links are found with Lua patterns and the lexer of
+--- internal.build.c_tokens.
 local function links_finder(db: Database): string?, string
   local boot_hash = Store.meta("boot_hash")
   if boot_hash == nil then
@@ -1863,12 +1789,10 @@ local function links_finder(db: Database): string?, string
   return finder, ""
 end
 
---- Reads the links of each file of `linked` whose text no row of
---- `linked_texts` holds yet ([`link_files.found`]): from `texts`, where
---- the stage read it, or else from the file, which is then written
---- again if it has changed since it was staged, so that it is staged
---- again next time. Every row goes first when the code finding them is
---- not the code that found them, and what no file holds goes after.
+--- Reads the links of each file in `linked` whose text is not yet in `linked_texts` ([`link_files.found`]). Uses
+--- `texts` if the stage already read the file, or reads the file from disk. If a file read from disk has changed
+--- since staging, updates its `linked` row so it is staged again next time. Clears all rows first if the link-finding
+--- code differs from the code that produced them, and deletes rows that no file references afterward.
 function Links.find_links(handle: work.Handle, texts: {string:string}): boolean, string
   local db = handle.db
   local finder, finder_trouble = links_finder(db)
@@ -1902,8 +1826,8 @@ function Links.find_links(handle: work.Handle, texts: {string:string}): boolean,
     local path, kind, sha256 = row:text(1), row:text(2), row:text(3)
     local data = texts[path]
     if data == nil then
-      -- At most the staged size, as staging reads: a file that grows
-      -- meanwhile then fails the digest below, not the read.
+      -- Read at most the staged size, as staging does: a file that grew meanwhile fails the digest check below rather
+      -- than the read.
       local read, read_trouble = Fs.read(handle.root .. "/" .. path, row:integer(4))
       if read == nil then
         return false, tostring(read_trouble)
@@ -1942,7 +1866,7 @@ function Links.find_links(handle: work.Handle, texts: {string:string}): boolean,
     end
   end
   for _, name in ipairs({ "linked_found", "linked_texts" }) do
-    -- IN, which reads `linked` into an index once: it has none by its hash.
+    -- Use IN so SQLite reads `linked` into an index once, because `linked` has no index by hash.
     local ok, trouble = db:exec("DELETE FROM " .. name .. " WHERE (sha256, kind) NOT IN (SELECT sha256, kind FROM linked)")
     if not ok then
       return false, tostring(trouble)
@@ -1951,10 +1875,9 @@ function Links.find_links(handle: work.Handle, texts: {string:string}): boolean,
   return true, ""
 end
 
---- Every TZif file under `dir`, a `zoneinfo` tree as `vendor/tzdata`
---- holds it, by zone name: its path under `dir`. A zone that is a link
---- to another (as a system zoneinfo's aliases are) is read as the zone
---- it leads to, under its own name.
+--- Reads and returns every TZif file under `dir` (a `zoneinfo` tree like `vendor/tzdata`), keyed by zone name (its
+--- path under `dir`). Follows links to other zones (such as system zoneinfo aliases) and stores the target's contents
+--- under the link's name.
 function work.read_zoneinfo(dir: string): {string:string}?, string
   local names, trouble = Fs.walk(dir, { follow = true })
   if names == nil then
@@ -1971,8 +1894,7 @@ function work.read_zoneinfo(dir: string): {string:string}?, string
   return zones, ""
 end
 
---- Every zone the database `db` carries in its `zoneinfo` table, by
---- name: none when it has no such table.
+--- Returns every zone in `db`'s `zoneinfo` table, keyed by name, or an empty table if `db` has no `zoneinfo` table.
 function work.zoneinfo_of(db: Sqlite.Handle): {string:string}?, string
   local absent, trouble = counted_none(db,
     "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'zoneinfo'")
@@ -1993,10 +1915,9 @@ function work.zoneinfo_of(db: Sqlite.Handle): {string:string}?, string
   return zones, ""
 end
 
---- Replaces every row of the `zoneinfo` table `db` holds with `zones`,
---- by name, written in name order so the table's rowids are a function
---- of them: a boot writes the tree's zones this way, and `cosmic
---- refresh` a fetched release's, so the same zones make the same table.
+--- Replaces every row of `db`'s `zoneinfo` table with `zones`, keyed by name. Writes rows in name order so the
+--- table's rowids depend only on the zones: a boot writes the tree's zones this way, and `cosmic refresh` writes a
+--- fetched release's zones the same way, so identical zones produce identical tables.
 function work.write_zones(db: Sqlite.Handle, zones: {string:string}): boolean, string
   local cleared, trouble = db:exec("DELETE FROM zoneinfo")
   if not cleared then
@@ -2037,8 +1958,8 @@ local web_files: {WebFile} = {
   { name = "htmx-ext-sse.min.js", tree = "htmx-ext-sse", path = "dist/sse.min.js" },
 }
 
---- The files of `web_assets` read from the trees under `vendor` (a
---- checkout's `vendor/` directory), each hashed here, in name order.
+--- Reads and returns the `web_assets` files from the trees under `vendor` (a checkout's `vendor/` directory), hashed
+--- and in name order.
 function work.read_web_assets(vendor: string): {work.WebAsset}?, string
   local assets: mut {work.WebAsset} = {}
   for _, file in ipairs(web_files) do
@@ -2064,8 +1985,7 @@ function work.read_web_assets(vendor: string): {work.WebAsset}?, string
   return assets, ""
 end
 
---- Every row of the `web_assets` table `db` holds, by name: none when it
---- has no such table.
+--- Returns every row of `db`'s `web_assets` table in name order, or an empty list if `db` has no `web_assets` table.
 function work.web_assets_of(db: Sqlite.Handle): {work.WebAsset}?, string
   local absent, trouble = counted_none(db,
     "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'web_assets'")

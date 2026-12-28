@@ -1,5 +1,5 @@
---- The check of the tree that a function of the standard library answers a failure as a `Failure` ([`cosmic.failure`]),
---- which says its kind, errno and path, and not as words alone.
+--- Checks that every function in the standard library returns a failure as a `Failure` ([`cosmic.failure`]), which
+--- gives its kind, errno and path, rather than as words alone.
 
 local _ = require("internal.build.reads.all")
 local symbols = require("internal.cosmic.symbols")
@@ -10,16 +10,16 @@ local type Build = build_schema.Build
 local record tree_failures
 end
 
---- What the function of `signature` (a function's, a function type's, or a field's of one) returns, as the signature
---- spells it; "" where it returns nothing or is no function.
+--- Returns the return types of `signature` (for a function, a function type, or a field holding a function) as the
+--- signature spells them. Returns "" if the function returns nothing or `signature` is not a function.
 local function returned(signature: string): string
   local split = tree_common.signature_split(signature)
   if split == nil then return "" end
   return split.returns:match("^:%s*(.*)$") or ""
 end
 
---- Whether the function of `signature` answers a failure as words: a pair whose second is a `string` (or a `string?`)
---- beside a first that is nil, may be, or is a boolean or `false`.
+--- Returns true if the function in `signature` returns a failure as words: a pair whose second value is `string` or
+--- `string?`, and whose first value is nil, may be nil, or is a boolean or `false`.
 function tree_failures.words(signature: string): boolean
   for _, answer in ipairs(tree_common.parts(returned(signature), "|")) do
     local values = tree_common.parts(answer:match("^%((.*)%)$") or answer, ",")
@@ -32,8 +32,8 @@ function tree_failures.words(signature: string): boolean
   return false
 end
 
---- Each public function of `db` that answers a failure as words ([`tree_failures.words`]), as
---- `<file>:<line>: <module> <symbol> ...`.
+--- Returns a finding as `<file>:<line>: <module> <symbol> ...` for each public function in `db` that returns a
+--- failure as words ([`tree_failures.words`]).
 function tree_failures.worded(db: Build): {string}
   local rows, trouble = db:rows(
     "SELECT d.module, d.symbol, d.signature, d.file, d.line FROM docs d WHERE " .. symbols.shown_docs("d", true) ..

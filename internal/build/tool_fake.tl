@@ -1,30 +1,24 @@
---- A fake build tool (`zig`, `codesign`) for internal/build/'s tests, run as a
---- [`cosmic.fake`] main. What it does is the JSON [`Fake.given`] reads,
---- in this order, each step only where its field is given:
+--- A fake build tool (`zig`, `codesign`) for internal/build/'s tests, run as a [`cosmic.fake`] main. It executes the
+--- steps from the JSON that [`Fake.given`] reads, in this order, running each step only if its field is given:
 ---
---- - `tests`: writes `[$COSMIC_BOOT_TESTS]` and a newline to it.
---- - `handed`: writes `[$COSMIC_REBUILD_LOCK_HANDED]` and a newline to
----   that file;
---- - `write_args`: writes its arguments, joined by spaces, and a newline
----   as the whole of that file; `append_args` adds them at its end;
---- - `stdout`: writes it to stdout, as it is;
---- - `trap`: holds SIGHUP, SIGINT and SIGTERM, and ends with that status once
----   one arrives (checked while it waits or sleeps);
---- - `wait_for`: waits until that file exists;
---- - `signal` (INT, TERM or KILL): sends it to `pid`, or to its parent
----   (`to` is "parent") or to its own process group (`to` is "group"), as
----   a shell's `kill $PPID` and `kill -- -$$` would, or else to itself,
----   and then waits, two seconds at most, for it to end it (past
----   which it says so and ends with status 4);
---- - `started`: writes that file, empty: whatever `trap` holds is held;
---- - `starts`: starts the program at that path, in its own process group,
----   which this one's own end sends SIGTERM where it still runs;
---- - `sleep_ms`: sleeps that long, and where `trap` ends the sleep, writes
----   the number of the signal it caught to `trapped`, where given, and
----   gives what `starts` started ten seconds to end first.
+--- - `tests`: writes `[$COSMIC_BOOT_TESTS]` and a newline to that file.
+--- - `handed`: writes `[$COSMIC_REBUILD_LOCK_HANDED]` and a newline to that file.
+--- - `write_args`: writes the tool's arguments, joined by spaces, and a newline to that file, replacing its contents.
+---   `append_args` appends them at the end instead.
+--- - `stdout`: writes the string to stdout as is.
+--- - `trap`: holds SIGHUP, SIGINT and SIGTERM, and exits with that status when a signal arrives (checked while
+---   waiting or sleeping).
+--- - `wait_for`: waits until that file exists.
+--- - `signal` (INT, TERM or KILL): sends the signal to `pid`, to its parent (`to` is "parent"), to its own process
+---   group (`to` is "group"), like `kill $PPID` and `kill -- -$$` in a shell, or else to itself. Then it waits up to
+---   two seconds for the signal to end it; if it is still running, it reports that and exits with status 4.
+--- - `started`: writes an empty file at that path. By then, any signals configured by `trap` are already held.
+--- - `starts`: starts the program at that path in its own process group. When this tool exits, it sends SIGTERM to
+---   that child if it is still running.
+--- - `sleep_ms`: sleeps for that many milliseconds. If `trap` ends the sleep, it writes the caught signal number to
+---   `trapped` if given, and waits up to ten seconds for the child from `starts` to exit first.
 ---
---- Then it ends with `code`, 0 when not given. A key it does not know
---- is refused, with status 1.
+--- Then it exits with `code`, or 0 if not given. An unknown key is refused with status 1.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -63,8 +57,7 @@ local function fail(why: string): integer
   return 1
 end
 
---- Sleeps `ns`, a few milliseconds at a time: true where `guard` caught
---- a signal first.
+--- Sleeps for `ns` nanoseconds, a few milliseconds at a time. Returns true if `guard` catches a signal first.
 local function slept_into_a_signal(ns: integer, guard: Signal.Guard?): boolean
   local deadline = Clock.monotonic_ns() + ns
   while Clock.monotonic_ns() < deadline do
@@ -136,7 +129,8 @@ local function main(argv: {string}): integer
     if given.trapped ~= nil and guard ~= nil then
       assert(Fs.write(given.trapped, tostring(guard:cancelled())))
     end
-    -- The SIGTERM of this one's end, close behind a signal sent to both, would be the last one the other caught.
+    -- Exiting now would send SIGTERM to the child right after a signal sent to both, making SIGTERM the last signal
+    -- the child catches.
     local deadline = Clock.monotonic_ns() + Clock.seconds(10)
     while begun ~= nil and Clock.monotonic_ns() < deadline do
       local state, _ = begun:try_wait()

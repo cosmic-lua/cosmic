@@ -1,17 +1,16 @@
---- The fake of the test isolation tests (those of
---- internal/build/test_isolation_fixture.tl and internal/build/test_isolation_tool_test.tl),
---- run as a [`cosmic.fake`] main by the tests a nested `cosmic test` runs.
---- Its first argument names the case and the rest are that case's words.
+--- Fake program for the test isolation tests (internal/build/test_isolation_fixture.tl and
+--- internal/build/test_isolation_tool_test.tl), run as a [`cosmic.fake`] main by tests under a nested `cosmic test`.
+--- The first argument names the case, and the remaining arguments are passed to that case.
 
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Steps = require("cosmic.fake.steps")
 
---- Each case, handed the words past its name.
+--- Case handlers, each receiving the arguments after the case name.
 local cases: {string:function({string}): integer} = {
-  -- Sleeps until it is ended; its words only mark it in /proc.
+  -- Sleeps until terminated; its arguments only mark it in /proc.
   ["sleep-forever"] = function(_: {string}): integer return Steps.sleep_forever() end,
-  -- Starts the program and words that follow, leaving it running.
+  -- Starts the given program with its arguments and leaves it running.
   start = function(argv: {string}): integer return Steps.finish(Steps.start(argv) or 0) end,
   -- Waits for `go` beside its own program, then writes `done` there.
   late = function(_: {string}): integer

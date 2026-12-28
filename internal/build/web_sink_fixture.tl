@@ -11,7 +11,7 @@ local record web_sink_fixture
   end
 end
 
---- A sink that keeps its lines.
+--- Returns a sink that keeps its lines.
 function web_sink_fixture.recording(): web_sink_fixture.Recording
   local lines: mut {string} = {}
   local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)

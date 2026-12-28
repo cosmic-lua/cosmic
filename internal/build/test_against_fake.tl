@@ -1,8 +1,11 @@
---- The old cosmic of internal/build/test_bench_tool_test.tl's `--against` tests, built by [`cosmic.fake`]: as
---- `test --bench --json ...` it prints one bench's object, a second an operation, so the new side is always faster.
---- Where TEST_AGAINST_FAKE_HOLD names a file, it writes its pid there and sleeps until it is ended instead, so a
---- test can end the compare while a child of it runs. Where TEST_AGAINST_FAKE_CWD names a file, it writes the
---- directory it runs in there first. Where TEST_AGAINST_FAKE_ONCE names a file, a second start exits 9.
+--- Fake old cosmic binary for the `--against` tests in internal/build/test_bench_tool_test.tl, built by
+--- [`cosmic.fake`]. When run as `test --bench --json ...`, it prints one bench JSON object at one second per
+--- operation so the new side is always faster.
+---
+--- - If TEST_AGAINST_FAKE_HOLD names a file, it writes its PID there and sleeps until terminated, so a test can stop
+---   the comparison while a child is running.
+--- - If TEST_AGAINST_FAKE_CWD names a file, it first writes its working directory there.
+--- - If TEST_AGAINST_FAKE_ONCE names a file, a second invocation exits with status 9.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")

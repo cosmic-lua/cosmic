@@ -1,7 +1,8 @@
---- What the markers of the tree hold ([`lang.ceilings`]). The build judges each module as it compiles it, and
---- refuses a finding no marker holds; a marker that holds more than its line has it keeps beside the compile, and
---- [`tree_checked.compiled`] tells those. The two kinds of file no compile reads have a pass each: the declaration files
---- ([`tree_checked.declarations`]) and the programs under a `testdata/` directory ([`tree_checked.fixtures`]).
+--- Checks the tree's markers ([`lang.ceilings`]). The build checks each module as it compiles it and refuses any
+--- finding that no marker covers. When a marker allows more than its line has, the build records it beside the
+--- compile, and [`tree_checked.compiled`] reports those. The two kinds of file that no compile reads have their own
+--- passes: declaration files ([`tree_checked.declarations`]) and programs under a `testdata/` directory
+--- ([`tree_checked.fixtures`]).
 
 local Store = require("cosmic.store")
 local check_memo = require("internal.build.check_memo")
@@ -28,14 +29,14 @@ local told_marks = tree_common.told_marks
 local record tree_checked
 end
 
---- What [`tree_checked.share_checks`] read of the tool, inside [`Store.alone`].
+--- What [`tree_checked.share_checks`] reads from the tool inside [`Store.alone`].
 local record Coded
   mut code: string?
   mut trouble: string
 end
 
---- The digest of every byte of the running tool ahead of its database, its core, read once; nil and why where the tool
---- cannot be read.
+--- Digest of every byte of the running tool ahead of its database (its core), read once, or nil and a reason if the
+--- tool cannot be read.
 local prefix_read = false
 local prefix_digest: string? = nil
 local prefix_trouble = "the tool's core could not be read"
@@ -52,20 +53,20 @@ local function prefix(): string?
   return prefix_digest
 end
 
---- The running tool's core as a memo whose result turns on what the core does (its globals, the declarations it
---- carries) names it in its salt ([`check_memo.core_name`]: on CI the digest of every byte of the tool ahead of its
---- database, elsewhere its declarations); nil and why where the tool cannot be read.
+--- Returns the name of the running tool's core for salting a memo whose result depends on what the core does (its
+--- globals and declarations). Uses [`check_memo.core_name`]: on CI this is the digest of every byte of the tool ahead
+--- of its database, and elsewhere its declarations. Returns nil and an error message if the tool cannot be read.
 function tree_checked.core_digest(): string?, string
   local name = check_memo.core_name(prefix)
   if name == nil then return nil, prefix_trouble end
   return name, ""
 end
 
---- Shares the rows of this process's memoed checks with the host's other checkouts ([`internal.build.check_memo`]), under the
---- code this tool checks with: the bytecode of the modules `cosmic fix` loads, read from the tool's own database and
---- not a projection attached ahead of it, and every byte of the tool ahead of that database. Returns whether they are
---- shared, and why not where the tool could not be read or the shared file not opened; a run that shares none by
---- its environment returns false and "".
+--- Shares this process's memoed check rows with the host's other checkouts ([`internal.build.check_memo`]) under the
+--- code this tool checks with: the bytecode of the modules `cosmic fix` loads (read from the tool's own database, not
+--- a projection attached ahead of it) and every byte of the tool ahead of that database. Returns whether sharing is
+--- active, and an error message if the tool could not be read or the shared file could not be opened. A run that does
+--- not share according to its environment returns false and "".
 function tree_checked.share_checks(): boolean, string
   local path = check_memo.shared_path()
   if path == nil then return check_memo.share(nil) end
@@ -86,11 +87,11 @@ function tree_checked.share_checks(): boolean, string
   return check_memo.share(path, { code = code })
 end
 
---- The stale markers of the modules the build compiled, which each compile kept as it held its module to them
---- (`stale_marks`), from the working database `db` the build has just written: a marker that holds more than its line has.
---- A stage tells only the markers of a file it judges: an `untyped` marker of a test or an example, which no rule of the
---- discipline reads, is not told. A module of the tree with no compile that stands is listed too, since nothing then says what its markers hold.
---- Given `only` (files by their path under the root), it tells those files alone.
+--- Returns the stale markers recorded in `stale_marks` of the working database `db` for modules the build just
+--- compiled: markers that allow more than their line has. A stage reports only the markers of files it checks, so an
+--- `untyped` marker in a test or example (which no rule of the discipline reads) is not reported. Also lists any
+--- module in the tree with no standing compile, because nothing then says what its markers hold. If `only` is given
+--- (a set of file paths under the root), reports only those files.
 function tree_checked.compiled(db: work_schema.Database, marking?: Ceilings.Marking, only?: {string: boolean}): {string}
   local compiles = AnalysisSchema.not_declaration("i.kind") .. " AND i.kind <> 'vendor'"
   local files, trouble = db:rows("SELECT i.file, EXISTS (SELECT 1 FROM plan AS p JOIN compiled AS c " ..
@@ -124,7 +125,8 @@ function tree_checked.compiled(db: work_schema.Database, marking?: Ceilings.Mark
   return out
 end
 
---- The modules of the `.d.tl` inputs of the working database `db`, in order of file: of those `only` names, where given.
+--- Returns the modules for the `.d.tl` inputs in the working database `db`, ordered by file. If `only` is given,
+--- includes only the files it names.
 local function declaration_modules(db: work_schema.Database, only?: {string: boolean}): {string}?, string
   local rows, trouble = db:rows("SELECT path, file FROM inputs WHERE " .. AnalysisSchema.declaration("kind") ..
       " AND file GLOB '*.d.tl' ORDER BY file")
@@ -136,7 +138,8 @@ local function declaration_modules(db: work_schema.Database, only?: {string: boo
   return modules, ""
 end
 
---- The build of the inputs of `db` that lowers declarations and checks no body: of cosmic's own tree at `root` where `own`.
+--- Returns a build of the inputs of `db` that lowers declarations without checking bodies, treating `root` as
+--- cosmic's own tree if `own` is true.
 local function declared_build(root: string, db: work_schema.Database, own: boolean): Pipeline.Built?, string
   local options, trouble = Pipeline.options(root, own)
   if options == nil then return nil, trouble end
@@ -144,11 +147,12 @@ local function declared_build(root: string, db: work_schema.Database, own: boole
   return Pipeline.build(db, options)
 end
 
---- The declaration files of the tree at `root`, cosmic's own, from the inputs of the working database `db`: a declaration
---- file is compiled to nothing, so its scopes and declarations are held to its markers here, in the program the build
---- reads ([`internal.build.pipeline`]). A declaration the build writes from a header holds no marker, and is left out. The
---- globals ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]) are no input: every module is read with them.
---- Given `only` (files by their path under the root), it judges those files alone, and builds nothing where none is one.
+--- Checks the declaration files of cosmic's own tree at `root` from the inputs of the working database `db`. A
+--- declaration file compiles to nothing, so its scopes and declarations are checked against its markers here in the
+--- program the build reads ([`internal.build.pipeline`]). A declaration the build writes from a header holds no
+--- marker and is excluded. The globals ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]) are not inputs: every module is
+--- read with them. If `only` is given (files by their path under the root), checks only those files, and builds
+--- nothing if none are declaration files.
 function tree_checked.declarations(root: string, db: work_schema.Database, marking?: Ceilings.Marking,
                                    only?: {string: boolean}): {string}
   local modules, trouble = declaration_modules(db, only)
@@ -177,10 +181,11 @@ function tree_checked.declarations(root: string, db: work_schema.Database, marki
   return out
 end
 
---- The errors of the declaration files `only` names (each by its path under `root`) of a project at `root` that is not
---- cosmic's own tree, from the inputs of its working database `db`: no compile reports them, since a declaration file is
---- compiled to nothing, and a module that uses it is not told of them. A project has no markers, so each error is told: a
---- list of lines for each file that has one. A project with no such file costs a query.
+--- Returns the errors in the declaration files listed in `only` (each by its path under `root`) for a project at
+--- `root` that is not cosmic's own tree, from the inputs of its working database `db`. No compile reports these
+--- errors because a declaration file compiles to nothing, and modules that use it do not report them. A project has
+--- no markers, so every error is reported, with one list of lines for each file that has an error. A project with no
+--- such file costs a query.
 function tree_checked.project_declarations(root: string, db: work_schema.Database, only: {string: boolean}): {{string}}
   local modules, trouble = declaration_modules(db, only)
   if modules == nil then return { { "reading the declaration files: " .. trouble } } end
@@ -199,11 +204,12 @@ function tree_checked.project_declarations(root: string, db: work_schema.Databas
   return out
 end
 
---- The `.tl` files under `root` the build does not stage (`db` is its working database): the programs under a `testdata/`
---- directory, which a test reads as text or places in a project of its own. Their scopes are held to their markers, and
---- no other stage judges them, or tells a marker of its own there: a file may require what its test's project gives it. Any other file the build does not stage is
---- listed, since nothing compiles or checks it.
---- Given `only` (files by their path under `root`), it judges those files alone.
+--- Checks the `.tl` files under `root` that the build does not stage (`db` is its working database) and returns any
+--- findings. The files expected there are the programs under a `testdata/` directory, which a test reads as text or
+--- places in a project of its own. Only the scopes of such a file are checked against its markers. No other stage
+--- checks these files or reports its markers in them, because a file may require what its test's project gives it.
+--- Any other unstaged file is also listed, because nothing compiles or checks it. If `only` is given (files by their
+--- path under `root`), checks only those files.
 function tree_checked.fixtures(root: string, db: work_schema.Database, marking?: Ceilings.Marking,
                                only?: {string: boolean}): {string}
   local rows, trouble = db:rows("SELECT file FROM inputs")

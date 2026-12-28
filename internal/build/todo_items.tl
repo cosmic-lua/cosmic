@@ -1,12 +1,9 @@
---- The todo log: ideas, friction and flaky tests, one JSON file each in
---- `<dir>/items/`, written only through `add` and the stamp functions, so
---- every item has the fields a reader needs. Each run loads the files into
---- an in-memory SQLite database, which gives it queries, full-text search
---- and the check for repeats.
+--- The todo log stores ideas, friction, and flaky tests as one JSON file each in `<dir>/items/`. Files are written
+--- only through `add` and the stamp functions so every item has the fields a reader needs. Each run loads the files
+--- into an in-memory SQLite database for queries, full-text search, and duplicate checks.
 ---
---- A state is a stamp, not a flag: `picked_at`, `done_at` and `dropped_at`
---- are NULL until it happens. `state` reads them in this order of weight:
---- dropped, done, picked, open.
+--- A state is a stamp, not a flag: `picked_at`, `done_at`, and `dropped_at` are NULL until that state occurs. `state`
+--- reads them in this order of priority: dropped, done, picked, open.
 
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -55,11 +52,11 @@ local record Todos
     mut effort: string
     mut triage_note: string
     mut triaged_at: string?
-    --- A label shared by the items one change or PR series would fix; "" for none.
+    --- A label shared by items that one change or PR series would fix, or "" if none.
     mut part_of: string
-    --- A title or PR that must land first; "" for none.
+    --- A title or PR that must land first, or "" if none.
     mut blocked_by: string
-    --- The key of the code TODO this item tracks (see `code.tl`); nil for none.
+    --- The key of the code TODO this item tracks (see `code.tl`), or nil if none.
     code_ref?: string
   end
 
@@ -76,7 +73,7 @@ local record Todos
     fix: string
     check_how: string
     notes: string
-    --- The key of the code TODO the item tracks; nil for none.
+    --- The key of the code TODO the item tracks, or nil if none.
     code_ref?: string
   end
 
@@ -93,7 +90,7 @@ local record Todos
     changed: integer
   end
 
-  --- What a triage sets; a field left out keeps its value, and "" clears a note, a label or a blocker.
+  --- What a triage sets. A field left out keeps its value, and "" clears a note, a label or a blocker.
   record Change
     --- A name from [`Todos.GROUPS`].
     group?: string
@@ -101,7 +98,7 @@ local record Todos
     impact?: integer
     --- "S", "M" or "L".
     effort?: string
-    --- Why it ranks so, up to 400 bytes.
+    --- Why the item has this rank, up to 400 bytes.
     note?: string
     --- A label shared by items one change would fix.
     part_of?: string
@@ -224,8 +221,7 @@ local COLUMNS <const> = "kind, title, area, source_thread, what, why, cost, evid
   "group_name, impact, effort, triage_note, triaged_at, part_of, blocked_by, code_ref"
 local SELECT <const> = "SELECT id, " .. COLUMNS .. " FROM todo"
 
---- The current time as a stamp. Returns the time, as RFC 3339 text in
---- UTC.
+--- Returns the current time as an RFC 3339 timestamp in UTC.
 function Todos.now(): string
   return Time.format_rfc3339(Clock.now_ns(), nil, { digits = 0 })
 end
@@ -253,7 +249,7 @@ local function todo_of(row: Sqlite.Row): Todos.Todo
   }
 end
 
---- The state an item is in: "dropped", "done", "picked" or "open".
+--- Returns the state of `todo`: "dropped", "done", "picked" or "open".
 function Todos.state(todo: Todos.Todo): string
   if todo.dropped_at ~= nil then return "dropped" end
   if todo.done_at ~= nil then return "done" end
@@ -295,17 +291,16 @@ local function stamp_of(object: {string: Json.Value}, key: string): string?
   return nil
 end
 
---- Where the item files are. `dir` is the log's folder.
+--- Returns the path to the item files. `dir` is the log's folder.
 function Todos.items(dir: string): string
   return dir .. "/items"
 end
 
---- The cache's file name. A run given `<dir>/items` as the log's folder once wrote its cache among the items, so
---- a file of this name there is no item.
+--- The cache's file name. A run given `<dir>/items` as the log's folder once wrote its cache among the items, so a
+--- file of this name there is not an item.
 local CACHE_NAME <const> = "items.cache.json"
 
---- The cache of the item files: `<dir>/items.cache.json`. `dir` is the
---- log's folder.
+--- Returns the path to the item files cache (`<dir>/items.cache.json`). `dir` is the log's folder.
 function Todos.cache(dir: string): string
   return dir .. "/" .. CACHE_NAME
 end
@@ -326,8 +321,8 @@ local record Held
   body: string
 end
 
---- The cached item files by name; empty where there is no cache, or it is
---- unreadable or of another version.
+--- Returns the cached item files by name. Returns an empty table if there is no cache, if it is unreadable, or if its
+--- version differs.
 local function read_cache(dir: string): {string: Held}
   local out: mut {string: Held} = {}
   local body, _ = Fs.read(Todos.cache(dir))
@@ -349,12 +344,10 @@ local function read_cache(dir: string): {string: Held}
   return out
 end
 
---- The bodies of the item files `names`, in order. A file whose size and
---- modification time match the cache's entry is not read: on a network
---- mount each first read of a file costs a round trip, and one read of the
---- cache replaces about a thousand. The cache is written again when any
---- file was read; a failure to write it costs only speed. `dir` is the
---- log's folder.
+--- Returns the bodies of the item files `names`, in order. A file whose size and modification time match the cache's
+--- entry is not read: on a network mount each first read of a file costs a round trip, and one read of the cache
+--- replaces about a thousand. The cache is written again when any file is read. A failure to write it costs only
+--- speed. `dir` is the log's folder.
 local function read_items(dir: string, names: {string}): ({string}) | (nil, Failure)
   local held = read_cache(dir)
   local now = Clock.now_ns() // 1000000000
@@ -396,7 +389,7 @@ local function read_items(dir: string, names: {string}): ({string}) | (nil, Fail
   return bodies
 end
 
---- The item that the file `name` holds as `body`.
+--- Returns the item parsed from `body` of the file `name`.
 local function item_of(name: string, body: string): (Todos.Todo) | (nil, Failure)
   local object, bad_json = Json.decode_object(body)
   if object == nil then return nil, Failure.new(name .. ": " .. tostring(bad_json)) end
@@ -417,8 +410,8 @@ local function item_of(name: string, body: string): (Todos.Todo) | (nil, Failure
   }
 end
 
---- Why `dir` is no log's folder, or nil: it is the `items` folder of one, where a run would read no item and
---- write its own in `items/items/`.
+--- Returns a failure if `dir` is an `items` folder rather than a log folder, or nil otherwise. Passing an `items`
+--- folder would cause a run to read no items and write new items in `items/items/`.
 local function misplaced(dir: string): Failure?
   local whole, _ = Fs.absolute(dir)
   if whole == nil or Fs.basename(whole) ~= "items" then return nil end
@@ -431,8 +424,8 @@ local function misplaced(dir: string): Failure?
   return nil
 end
 
---- An in-memory database of the items in `<dir>/items/*.json`, read
---- through the cache ([`Todos.cache`]). `dir` is the log's folder.
+--- Opens and returns an in-memory database of the items in `<dir>/items/*.json`, read through the cache
+--- ([`Todos.cache`]). `dir` is the log's folder.
 function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
   local wrong = misplaced(dir)
   if wrong ~= nil then return nil, wrong end
@@ -463,9 +456,9 @@ function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
   return db
 end
 
---- Reads the item with `title` from its file again, in place of its row; false when the database has none.
---- [`Todos.save`] writes the whole item, so each change calls this first: a row as old as the run would undo what
---- another thread wrote to the file since. A write in the moment between this and the save is still lost.
+--- Rereads the item with `title` from its file to replace its row, and returns false if the database has no such
+--- item. [`Todos.save`] writes the whole item, so each change calls this first. A row as old as the run would undo
+--- what another thread wrote to the file since. A write between this read and the save is still lost.
 local function current(db: Sqlite.Handle, dir: string, title: string): (boolean) | (nil, Failure)
   local rows, trouble = db:rows("SELECT 1 FROM todo WHERE title = ?1", { title })
   if rows == nil then return nil, trouble end
@@ -487,8 +480,8 @@ local function current(db: Sqlite.Handle, dir: string, title: string): (boolean)
   return true
 end
 
---- Writes the item with `title` to its file in `<dir>/items/`, replacing the old one.
---- `dir` is the log's folder.
+--- Writes the item with `title` to its file in `<dir>/items/`, replacing the existing file. `dir` is the log's
+--- folder.
 function Todos.save(db: Sqlite.Handle, dir: string, title: string): (true) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE title = ?1", { title })
   if rows == nil then return nil, Failure.new(tostring(why)) end
@@ -548,7 +541,7 @@ local function kebab(text: string): boolean
   return text:match("^[a-z0-9]+%-[a-z0-9%-]*[a-z0-9]$") ~= nil and text:find("%-%-") == nil
 end
 
---- What is wrong with `todo`, one line per problem, each saying how to fix it.
+--- Returns a list of problems with `todo`, one line per problem, each saying how to fix it.
 function Todos.problems(todo: Todos.Todo): {string}
   local out: mut {string} = {}
   local function bad(line: string) out[#out + 1] = line end
@@ -609,9 +602,8 @@ end
 
 local ONE_OFF <const> = { "one-off", "one off", "once only", "this once", "a single run", "single run" }
 
---- What is wrong with a new item `todo`, on top of [`Todos.problems`]: it has no
---- way to check it, or it describes one event, not a problem that will return.
---- Items already logged are not held to these rules.
+--- Returns problems for a new item `todo` beyond [`Todos.problems`]: it has no way to check it, or it describes one
+--- event rather than a problem that will return. Items already logged are not held to these rules.
 function Todos.new_problems(todo: Todos.Todo): {string}
   local out: mut {string} = {}
   if todo.kind ~= "flake" and (#todo.check_how < 10 or #todo.check_how > 400) then
@@ -652,7 +644,7 @@ local function overlap(a: {string:boolean}, b: {string:boolean}): number
   return shared / total
 end
 
---- The share of words, 0 to 1, that two texts have in common.
+--- Returns the share of words, from 0 to 1, that `a` and `b` have in common.
 function Todos.alike(a: string, b: string): number
   return overlap(words(a), words(b))
 end
@@ -661,10 +653,9 @@ local function gist(todo: Todos.Todo): string
   return todo.title:gsub("%-", " ") .. " " .. todo.what .. " " .. todo.why .. " " .. todo.fix
 end
 
---- Items of the same kind that look like `todo`: FTS5 finds candidates, then
---- the share of words they have in common (at least `least`) decides.
---- `least` is the least share of shared words, 0 to 1. `limit` is the most
---- items returned.
+--- Returns items of the same kind that look like `todo`. FTS5 finds candidates, and the share of words they have in
+--- common (at least `least`) decides which match. `least` is the minimum share of shared words, from 0 to 1. `limit`
+--- is the maximum number of items returned.
 function Todos.similar(db: Sqlite.Handle, todo: Todos.Todo, least: number, limit: integer):
     ({Todos.Todo}) | (nil, Failure)
   local mine = words(gist(todo))
@@ -696,10 +687,9 @@ end
 --- The share of shared words at which an item counts as already logged.
 Todos.SAME = 0.3
 
---- Logs `draft`. Returns what is wrong with
---- it, or the items it repeats, without writing, unless `distinct` says how
---- it differs from them. `dir` is the log's folder. `distinct` is why the
---- item differs from similar ones, or nil.
+--- Logs `draft`. If `draft` has problems, returns them without writing. If similar items exist and `distinct` is nil,
+--- returns those similar items without writing. `dir` is the log's folder. `distinct` explains how the item differs
+--- from similar items, or is nil.
 function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct: string?): (Todos.Added) | (nil, Failure)
   local todo: Todos.Todo = {
     kind = draft.kind, title = draft.title, area = draft.area, source_thread = draft.source_thread,
@@ -723,8 +713,8 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local clash, trouble = db:rows("SELECT id FROM todo WHERE title = ?1", { todo.title })
     if clash == nil then return nil, Failure.new(tostring(trouble)) end
-    -- Another run may have logged the title since this one read the items. Not Fs.write_new: where a file system takes
-    -- no link, a reader could meet its file half written.
+    -- Another run may have logged the title since this run read the items. Avoids Fs.write_new because if a file
+    -- system does not support links, a reader could see the file half written.
     local there, unread = Fs.status(Todos.items(dir) .. "/" .. todo.title .. ".json")
     if there == nil then return nil, unread end
     if clash[1] ~= nil or there.exists then
@@ -748,7 +738,7 @@ function Todos.add(db: Sqlite.Handle, dir: string, draft: Todos.Draft, distinct:
   return result
 end
 
---- The item with the title: a list of one, or empty.
+--- Returns the item with `title` as a one-element list, or an empty list if none matches.
 function Todos.find(db: Sqlite.Handle, title: string): ({Todos.Todo}) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE title = ?1", { title })
   if rows == nil then return nil, why end
@@ -759,9 +749,9 @@ function Todos.find(db: Sqlite.Handle, title: string): ({Todos.Todo}) | (nil, Fa
   return out
 end
 
---- Items of a kind ("all" for every kind) in a state ("all" for every state),
---- of an area or of all areas, oldest first. `kind`: "idea", "friction",
---- "flake" or "all". `state`: "open", "picked", "done", "dropped" or "all".
+--- Returns items matching `kind`, `state`, and optional `area`, oldest first. `kind` is "idea", "friction", "flake"
+--- or "all". `state` is "open", "picked", "done", "dropped" or "all". If `area` is nil, items from all areas are
+--- included.
 function Todos.list(db: Sqlite.Handle, kind: string, state: string, area: string?): ({Todos.Todo}) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE (?1 = 'all' OR kind = ?1) AND " ..
       "(?2 = 'all' OR id IN (SELECT id FROM todo_state WHERE state = ?2)) " ..
@@ -775,7 +765,7 @@ function Todos.list(db: Sqlite.Handle, kind: string, state: string, area: string
   return out
 end
 
---- Items that match the words, best first.
+--- Returns items that match the words in `query`, best match first.
 function Todos.search(db: Sqlite.Handle, query: string): ({Todos.Todo}) | (nil, Failure)
   local terms: mut {string} = {}
   for word in query:lower():gmatch("[%a%d]+") do
@@ -792,7 +782,7 @@ function Todos.search(db: Sqlite.Handle, query: string): ({Todos.Todo}) | (nil, 
   return out
 end
 
---- Rewrites the file of the item `title` where the statement `db` ran last changed it: how many items that changed.
+--- Rewrites the file for `title` if the last statement run on `db` changed it. Returns the number of changed items.
 local function saved_change(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
   local count = db:changes()
   if count == 1 then
@@ -802,10 +792,9 @@ local function saved_change(db: Sqlite.Handle, dir: string, title: string): (int
   return count
 end
 
---- Stamps an item: "picked" (`by` names who), "done" (`by` is the PR or
---- commit that fixed it, or nil) or "dropped" (`by` is the reason).
---- Returns how many items it stamped: 0 when none has the title or it is already stamped.
---- `dir` is the log's folder. `by`: who picked it, the fix, or why it was dropped.
+--- Stamps an item as "picked" (`by` names who picked it), "done" (`by` is the PR or commit that fixed it, or nil) or
+--- "dropped" (`by` is the reason). Returns the number of items stamped: 0 if no item has `title` or if the item is
+--- already stamped. `dir` is the log's folder.
 function Todos.stamp(db: Sqlite.Handle, dir: string, title: string, which: string, by: string?): (integer) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -829,11 +818,9 @@ function Todos.stamp(db: Sqlite.Handle, dir: string, title: string, which: strin
   return saved_change(db, dir, title)
 end
 
---- Clears the pick of an open item whose thread let it go, so `rank` offers
---- it again, and keeps who held it and why it was let go in `notes`. Returns
---- how many items it changed: 0 when none has the title or it is not picked,
---- or is done or dropped. `dir` is the log's folder. `why` is why the pick
---- is let go, 10 to 300 bytes.
+--- Clears the pick on an open item whose thread let it go so `rank` offers it again, and records who held it and why
+--- in `notes`. Returns the number of items changed: 0 if no item has `title`, or if the item is not picked, is done
+--- or is dropped. `dir` is the log's folder. `why` is the reason for unpicking, 10 to 300 bytes.
 function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string): (integer) | (nil, Failure)
   if #why < 10 or #why > 300 or why:find("\n", 1, true) ~= nil then
     return nil, Failure.new("--why is " .. plural.count(#why, "byte") ..
@@ -863,8 +850,8 @@ function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string
   return 1
 end
 
---- Why a verdict cannot be recorded, or nil. `verdict`: "fixed", "open"
---- or "obsolete". `evidence` is what shows it, 10 to 800 bytes.
+--- Returns a reason if `verdict` and `evidence` cannot be recorded, or nil if they are valid. `verdict` is "fixed",
+--- "open" or "obsolete". `evidence` shows the verdict, 10 to 800 bytes.
 function Todos.verify_refusal(verdict: string, evidence: string): string?
   if verdict ~= "fixed" and verdict ~= "open" and verdict ~= "obsolete" then
     return "--as " .. verdict .. " is not a verdict; use fixed, open or obsolete"
@@ -875,12 +862,10 @@ function Todos.verify_refusal(verdict: string, evidence: string): string?
   return nil
 end
 
---- Records what a check of the code found: sets `verified_at`, `verified_as` and
---- `verified_evidence`, replacing an earlier verdict. It does not set `done_at`:
---- for a fixed item, also `cosmic todos done`. Returns how many items it changed (0 when
---- none has the title). `dir` is the log's folder. `verdict`: "fixed", "open" or
---- "obsolete". `evidence` is what shows it: file and line, PR or command, 10 to 800
---- bytes.
+--- Records what a check of the code found by setting `verified_at`, `verified_as` and `verified_evidence`, replacing
+--- any earlier verdict. It does not set `done_at`. For a fixed item, also run `cosmic todos done`. Returns the number
+--- of items changed (0 if no item has `title`). `dir` is the log's folder. `verdict` is "fixed", "open" or
+--- "obsolete". `evidence` shows the verdict (file and line, PR or command), 10 to 800 bytes.
 function Todos.verify(db: Sqlite.Handle, dir: string, title: string, verdict: string, evidence: string):
     (integer) | (nil, Failure)
   local refused = Todos.verify_refusal(verdict, evidence)
@@ -896,8 +881,8 @@ end
 
 local EFFORT_COST <const> = { S = 1, M = 2, L = 4 }
 
---- Why `change` cannot triage `todo`, or nil: a value out of range, or a group, impact, effort or note that leaves the
---- item with only some of group, impact and effort.
+--- Returns a reason if `change` cannot triage `todo`, or nil if it is valid. Refuses a value out of range, or a
+--- group, impact, effort or note that leaves the item with only some of group, impact and effort.
 function Todos.triage_refusal(todo: Todos.Todo, change: Todos.Change): string?
   local group, impact, effort, note = change.group, change.impact, change.effort, change.note
   if group ~= nil then
@@ -927,9 +912,9 @@ function Todos.triage_refusal(todo: Todos.Todo, change: Todos.Change): string?
   return nil
 end
 
---- Triages an item: sets the fields `change` holds and keeps the others. A new group, impact or effort is a new
---- triage, so it moves `triaged_at`; a note, a label or a blocker alone does not. Returns how many items it changed
---- (0 when none has the title). `dir` is the log's folder.
+--- Triages an item by setting the fields in `change` and keeping the others. A new group, impact or effort updates
+--- `triaged_at`. A note, label or blocker alone does not. Returns the number of items changed (0 if no item has
+--- `title`). `dir` is the log's folder.
 function Todos.triage(db: Sqlite.Handle, dir: string, title: string, change: Todos.Change): (integer) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -951,9 +936,8 @@ function Todos.triage(db: Sqlite.Handle, dir: string, title: string, change: Tod
   return 1
 end
 
---- Clears the blocker of an item, so `rank --unblocked` lists it again. Returns how many
---- items it changed (0 when none has the title, or it names no blocker). `dir` is the
---- log's folder.
+--- Clears the blocker of an item so `rank --unblocked` lists it again. Returns the number of items changed (0 if no
+--- item has `title`, or if the item has no blocker). `dir` is the log's folder.
 function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -963,16 +947,15 @@ function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer)
   return saved_change(db, dir, title)
 end
 
---- How to tell that an item made from a code TODO is fixed, as `promote` writes it.
---- `path` is the TODO's file.
+--- Returns the check text that `promote` writes for an item made from a code TODO. `path` is the TODO's file.
 function Todos.promoted_check(path: string): string
   return "the TODO at " .. path .. " is gone from the tree (`cosmic todos code --check`)"
 end
 
---- Points an item at another code TODO: sets its `code_ref`, and the file its check names where that is still the
---- one [`Todos.promoted_check`] wrote. Returns how many items it
---- changed (0 when none has the title). `dir` is the log's folder. `old` is the key it holds; nothing is changed
---- where another run gave it another since, or it is done or dropped. `key` is the key of the TODO it tracks now.
+--- Points an item at another code TODO: sets its `code_ref`, and updates the file its check names if the check is
+--- still what [`Todos.promoted_check`] wrote. Returns the number of items changed, or 0 if no item has `title`. `dir`
+--- is the log's folder. `old` is the key the item holds. Leaves the item unchanged if another run gave the item a
+--- different key since, or if the item is done or dropped. `key` is the key of the TODO the item tracks now.
 function Todos.relink(db: Sqlite.Handle, dir: string, title: string, old: string, key: string): (integer) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -993,8 +976,8 @@ function Todos.relink(db: Sqlite.Handle, dir: string, title: string, old: string
   return saved_change(db, dir, title)
 end
 
---- The score of a triaged item: `impact * group weight / size`, with size 1 for S, 2
---- for M and 4 for L. 0 when the item is not triaged.
+--- Returns the score of a triaged item: `impact * group weight / size`, with size 1 for S, 2 for M and 4 for L.
+--- Returns 0 if the item is not triaged.
 function Todos.score(todo: Todos.Todo): number
   if todo.impact == 0 then return 0 end
   local weight = 1
@@ -1004,7 +987,7 @@ function Todos.score(todo: Todos.Todo): number
   return (todo.impact * weight) / (EFFORT_COST[todo.effort] or 4)
 end
 
---- The items of `rows`, highest score first.
+--- Returns the items from `rows`, highest score first.
 local function by_score(rows: {Sqlite.Row}): mut {Todos.Todo}
   local found: mut {Todos.Todo} = {}
   for _, row in ipairs(rows) do
@@ -1016,8 +999,8 @@ local function by_score(rows: {Sqlite.Row}): mut {Todos.Todo}
   return found
 end
 
---- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item. `group` names the only
---- group to rank; nil ranks all. `limit` is the most items returned.
+--- Returns open, triaged items, highest score first (see [`Todos.score`]). Ties go to the older item. `group` names
+--- the only group to rank, or nil to rank all groups. `limit` is the maximum number of items returned.
 function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.Todo}) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
       "AND impact > 0 AND (?1 IS NULL OR group_name = ?1) ORDER BY created_at, id", { nullable(group) })
@@ -1030,9 +1013,8 @@ function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.
   return out
 end
 
---- Folds the item `drop` into `keep`: its text becomes a sighting on `keep`, and `drop` is
---- stamped dropped. Returns 1 when it merged, 0 when either title is missing. `dir` is the
---- log's folder.
+--- Folds the item `drop` into `keep`: `drop`'s text becomes a sighting on `keep`, and `drop` is stamped dropped.
+--- Returns 1 if merged, or 0 if either title is missing. `dir` is the log's folder.
 function Todos.merge(db: Sqlite.Handle, dir: string, drop: string, keep: string): (integer) | (nil, Failure)
   if drop == keep then return nil, Failure.new("an item cannot merge into itself") end
   local gone, why = Todos.find(db, drop)
@@ -1050,7 +1032,7 @@ function Todos.merge(db: Sqlite.Handle, dir: string, drop: string, keep: string)
   return 1
 end
 
---- Open items that share a `part_of` label: label, how many items, and the sum of their scores.
+--- Returns open items grouped by `part_of` label, with each label, item count and score sum.
 function Todos.clusters(db: Sqlite.Handle): ({{label: string, count: integer, score: number}}) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE part_of <> '' AND id IN (SELECT id FROM todo_state WHERE state = 'open')", {})
   if rows == nil then return nil, why end
@@ -1075,7 +1057,7 @@ function Todos.clusters(db: Sqlite.Handle): ({{label: string, count: integer, sc
   return out
 end
 
---- The open items of one cluster (`part_of`) or group, best score first.
+--- Returns the open items of one cluster (`part_of`) or group, highest score first.
 function Todos.members(db: Sqlite.Handle, by: string, name: string): ({Todos.Todo}) | (nil, Failure)
   local column = if by == "group" then "group_name" else "part_of" end
   local rows, why = db:rows(SELECT .. " WHERE " .. column .. " = ?1 AND id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
@@ -1090,9 +1072,9 @@ local function short(text: string, most: integer): string
   return one:sub(1, most - 3) .. "..."
 end
 
---- A brief for a new thread that works `items`, as Markdown: the goal, each item with what,
---- why, cost, evidence, fix idea and how to check it, and the rules for closing items.
---- `name` is the cluster label or group name. `items` are the items, best first.
+--- Returns a Markdown brief for a new thread that works `items`, including the goal, each item (what, why, cost,
+--- evidence, fix idea and how to check it), and the rules for closing items. `name` is the cluster label or group
+--- name. `items` are the items, best first.
 function Todos.brief(name: string, items: {Todos.Todo}): string
   local total = 0.0
   for _, item in ipairs(items) do
@@ -1133,8 +1115,8 @@ function Todos.brief(name: string, items: {Todos.Todo}): string
   return table.concat(lines, "\n")
 end
 
---- How many sightings (`cosmic todos seen`) an item got after it was triaged: when this is not 0, its
---- impact may be out of date. 0 for an item that is not triaged.
+--- Returns the number of sightings (`cosmic todos seen`) an item received after it was triaged. If this is not 0, the
+--- item's impact may be out of date. Returns 0 if the item is not triaged.
 function Todos.fresh_sightings(todo: Todos.Todo): integer
   local at = todo.triaged_at
   if at == nil then return 0 end
@@ -1146,9 +1128,9 @@ function Todos.fresh_sightings(todo: Todos.Todo): integer
   return count
 end
 
---- Adds a sighting to an item's evidence: a flake that failed again, a
---- friction met again. Returns how many items it changed (0 when none has the title).
---- `dir` is the log's folder. `sighting` is when and where, 10 to 800 bytes.
+--- Adds a sighting to an item's evidence, such as a flake that failed again or a friction met again. Returns the
+--- number of items changed (0 if no item has `title`). `dir` is the log's folder. `sighting` states when and where,
+--- 10 to 800 bytes.
 function Todos.seen(db: Sqlite.Handle, dir: string, title: string, sighting: string): (integer) | (nil, Failure)
   if #sighting < 10 or #sighting > 800 then
     return nil, Failure.new("--evidence is " .. plural.count(#sighting, "byte") .. "; give when and where in 10 to 800 bytes")
@@ -1162,11 +1144,10 @@ function Todos.seen(db: Sqlite.Handle, dir: string, title: string, sighting: str
   return saved_change(db, dir, title)
 end
 
---- Changes the fields of one item named in `changes` (any of "area", "source_thread",
---- "what", "why", "cost", "evidence", "fix", "check_how", "notes"), checks the result as `add` does,
---- and rewrites the file. Returns what is wrong with the result, with nothing changed,
---- or how many items it changed (0 when no item has the title). `dir` is the log's folder. `changes`
---- is the new value of each field to change, by field name.
+--- Changes the fields of `title` named in `changes` (any of "area", "source_thread", "what", "why", "cost",
+--- "evidence", "fix", "check_how", "notes"), checks the result as `add` does, and rewrites the file. Returns any
+--- problems with the result with nothing changed, or the number of items changed (0 if no item has `title`). `dir` is
+--- the log's folder. `changes` maps field names to their new values.
 function Todos.edit(db: Sqlite.Handle, dir: string, title: string, changes: {string:string}): (Todos.Edited) | (nil, Failure)
   local there, unread = current(db, dir, title)
   if there == nil then return nil, unread end
@@ -1202,7 +1183,7 @@ function Todos.edit(db: Sqlite.Handle, dir: string, title: string, changes: {str
   return { problems = {}, changed = 1 }
 end
 
---- The item as text, for a reader.
+--- Returns `todo` formatted as text for a reader.
 function Todos.format(todo: Todos.Todo): string
   local lines: mut {string} = {
     todo.title .. "  [" .. todo.kind .. ", " .. Todos.state(todo) .. "]  " .. todo.created_at ..

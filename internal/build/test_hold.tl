@@ -1,26 +1,19 @@
---- How a sandboxed worker of `cosmic test` whose module does not declare
---- `tool` holds itself before anything of its test loads: to the paths,
---- promises and limits of the policy it was started under
---- ([`internal.build.test_policy`]), with `x` taken off this very program (which
---- stays readable) and no grant at the store, which its start placed
---- beneath no directory the hold grants ([`test_sandbox.held_store`]),
---- by the restriction
---- [`Sandbox.restrict`] puts up (core/process.h's `restrict_self`). What the program would run, the tool's own modules,
---- is no input of the test's key, so the test may not run it.
+--- A sandboxed `cosmic test` worker whose module does not declare `tool` restricts itself before any part of its test
+--- loads. Using the restriction from [`Sandbox.restrict`] (core/process.h's `restrict_self`), the worker holds itself
+--- to the paths, promises and limits of the policy it was started under ([`internal.build.test_policy`]), with `x`
+--- removed from this program (which stays readable) and no grant at the store, which its start placed under no
+--- directory the hold grants ([`test_sandbox.held_store`]). The tool's own modules that this program would run are
+--- not an input of the test's key, so the test may not run it.
 ---
---- The runner writes the hold from the worker's policy (`of`) and hands it
---- to the worker as text (`--hold`, [`internal.build.test_worker`]); the worker
---- takes `x` off its own program and restricts itself (`restrict`). The
---- start's hold stays: its filter, its namespaces and its root still hold
---- the worker, so the restriction leaves to them what only they can tell
---- apart -- sockets, which a network namespace of its own holds, and the
---- calls that name another process by pid, which a pid namespace of its
---- own does -- once it has checked that the worker is in both.
+--- The runner builds the hold from the worker's policy (`of`) and passes it to the worker as text (`--hold`,
+--- [`internal.build.test_worker`]). The worker removes `x` from its own program and restricts itself (`restrict`).
+--- The start's hold stays: its filter, namespaces and root still hold the worker. After checking that the worker is
+--- in both namespaces, the restriction leaves to the start's hold what only they can tell apart: sockets (held by its
+--- own network namespace) and calls that name another process by pid (held by its own pid namespace).
 ---
---- The worker calls the raw binding, not [`Sandbox.restrict`]: the
---- harness reaches the host through raw bindings and the few library
---- modules internal/build/harness_epoch.tl's `library` names, and cosmic.sandbox
---- would bring the relay's and Seatbelt's modules with it.
+--- The worker calls the raw binding, not [`Sandbox.restrict`]: the harness reaches the host through raw bindings and
+--- the few library modules that internal/build/harness_epoch.tl's `library` lists, and cosmic.sandbox would bring the
+--- relay's and Seatbelt's modules with it.
 
 local type Sandbox = require("cosmic.sandbox")
 local Fs = require("cosmic.fs")
@@ -40,32 +33,28 @@ local record test_hold
     paths: {Path}
     --- The promises its filter allows: "fork", "jit", "fattr", "setid".
     promises: {string}
-    --- The limits, by the names restriction takes them (`core`, `nofile`, `fsize`, `cpu`).
+    --- The limits, keyed by the names restriction accepts (`core`, `nofile`, `fsize`, `cpu`).
     rlimits: {string:integer}
-    --- Whether it leaves sockets to the start's hold, which it does where
-    --- the start gave the worker inet sockets and a network namespace of
-    --- its own to hold them (a `loopback` grant): elsewhere the start's
-    --- filter refuses every socket, and the restriction's does too.
+    --- Whether the restriction leaves sockets to the start's hold. This is true when the start gave the worker inet
+    --- sockets and its own network namespace to hold them (a `loopback` grant). Otherwise, both the start's filter
+    --- and the restriction's filter refuse every socket.
     sockets: boolean
-    --- The runner's own pid and network namespaces, as /proc/self/ns
-    --- names them, which the worker's must not be: a start that gave it
-    --- none of its own would leave the restriction nothing to defer to.
+    --- The runner's own pid and network namespaces, as /proc/self/ns names them. The worker's namespaces must differ
+    --- from these; a start that did not give the worker its own namespaces would leave the restriction nothing to
+    --- defer to.
     runner_pids: string
     runner_net: string
   end
 end
 
---- The names restriction takes limits by, in the order a hold's text has them.
+--- The limit names that restriction accepts, in the order they appear in a hold's text.
 local rlimit_names <const>: {string} = { "core", "nofile", "fsize", "cpu" }
 
---- What a worker started under `policy` holds itself to: the policy's
---- paths at the names the worker sees them by, the sandbox's own /proc,
---- which the start grants under `isolate` "file", its promises but `nest`
---- (a worker that promises it is not held so: [`internal.build.test_key`]'s
---- `hold_of`), and its limits, no core dump among them. What only a
---- start can hold -- `isolate`, `loopback`, `setup` -- the start has
---- held already. Returns the hold, or nil and why where the policy does
---- not merge.
+--- Returns the hold for a worker started under `policy`. The hold includes the policy's paths under the names the
+--- worker sees, the sandbox's own /proc (granted by the start under `isolate` "file"), the policy's promises except
+--- `nest` (a worker that promises `nest` is not held this way: [`internal.build.test_key`]'s `hold_of`), and its
+--- limits, including no core dump. What only a start can hold (`isolate`, `loopback`, `setup`) is already held by the
+--- start. Returns nil and an error message if the policy does not merge.
 function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   -- Required here: only the runner, never a worker, writes a hold.
   local Policies = require("cosmic.sandbox")
@@ -74,12 +63,11 @@ function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   return test_hold.of_merged(merged), ""
 end
 
---- [`test_hold.of`] of a policy [`Sandbox.union`] has merged already.
---- A worker whose scratch directory is one it makes in the sandbox's own
---- /tmp (`own_tmp`, that directory) is held to it alone in /tmp's place:
---- the start grants /tmp whole only so the worker can make it, and /tmp
---- holds what else the start bound there, the sealed database its core
---- runs on among them, which the worker reads through descriptors alone.
+--- Returns the hold for a policy already merged by [`Sandbox.union`], as in [`test_hold.of`]. If `own_tmp` is given,
+--- it is the scratch directory the worker creates in the sandbox's own /tmp, and the hold grants only `own_tmp` in
+--- place of /tmp. The start grants all of /tmp only so the worker can create `own_tmp`, and /tmp also holds other
+--- files the start bound there (including the sealed database its core runs on), which the worker reads only through
+--- descriptors.
 function test_hold.of_merged(merged: Sandbox.Policy, own_tmp?: string): test_hold.Hold
   local Policies = require("cosmic.sandbox")
   local paths: mut {test_hold.Path} = {}
@@ -107,11 +95,10 @@ function test_hold.of_merged(merged: Sandbox.Policy, own_tmp?: string): test_hol
     runner_net = runner_net or "" }
 end
 
---- `hold` as the text `--hold` carries: a line each, "path <letters>
+--- Encodes `hold` as the text `--hold` carries: one line each for "path <letters>
 --- <path>", "promise <promise>", "limit <name> <value>", "runner
 --- <namespace>" for each of the runner's, and "sockets" where it leaves
---- them to the start. Returns the text, or nil and why where a path holds
---- a newline.
+--- them to the start. Returns the text, or nil and an error message if a path contains a newline.
 function test_hold.encode(hold: test_hold.Hold): string?, string
   local lines: mut {string} = {}
   if hold.sockets then lines[#lines + 1] = "sockets" end
@@ -142,8 +129,8 @@ function test_hold.encode(hold: test_hold.Hold): string?, string
   return table.concat(lines, "\n"), ""
 end
 
---- The hold `text` holds, as `encode` writes it, or nil and why. `text`
---- is what `--hold` carries.
+--- Decodes `text` (as `encode` writes it for `--hold`) and returns the hold. Returns nil and an error message if
+--- decoding fails.
 function test_hold.decode(text: string): test_hold.Hold?, string
   local paths: mut {test_hold.Path} = {}
   local promises: mut {string} = {}
@@ -180,14 +167,12 @@ function test_hold.decode(text: string): test_hold.Hold?, string
     runner_pids = runner_pids, runner_net = runner_net }, ""
 end
 
---- The paths beneath `within` that may still be run once `programs` may
---- not: every entry of every directory above one of them, down from each
---- path of `within`, but for the ones on the way to them, and those are
---- walked the same way, so each program alone is left out -- by where it
---- resolves, so a link to it, /proc/self/exe among them, is left out
---- too. A link on the way that leads above one of them is left out as
---- well. A directory above a program that cannot be listed gives nothing
---- beneath it: the safe way to be wrong.
+--- Returns the paths under `within` that may still be run once `programs` may not. Starting from each path in
+--- `within`, it walks every directory above a program in `programs` and includes all entries except those on the path
+--- to a program, which are walked the same way so only each program is left out. Programs are matched by their
+--- resolved paths, so a link to a program (including /proc/self/exe) is left out too, as is a link on the way that
+--- leads above a program. A directory above a program that cannot be listed gives nothing under it, which is the safe
+--- way to be wrong.
 local function runnable(programs: {string}, within: {string}): {string}
   local held: mut {string:boolean} = {}
   local above: mut {string:boolean} = {}
@@ -229,9 +214,8 @@ local function runnable(programs: {string}, within: {string}): {string}
   return allowed
 end
 
---- `paths` with `x` taken off `programs`: each grant that gives `x` loses
---- it, and what beneath it may still be run ([`runnable`]) is granted
---- again with the grant's letters.
+--- Returns `paths` with `x` removed from `programs`. Each grant that includes `x` loses it, and the paths under it
+--- that may still be run ([`runnable`]) are granted again with that grant's letters.
 function test_hold.without(paths: {test_hold.Path}, programs: {string}): {test_hold.Path}
   local out: mut {test_hold.Path} = {}
   local runs: mut {test_hold.Path} = {}
@@ -252,13 +236,11 @@ function test_hold.without(paths: {test_hold.Path}, programs: {string}): {test_h
   return out
 end
 
---- This very program's files, as [`confine.itself`] finds them but by
---- /proc/self/exe where it asks [`Proc.relaunch`], which keeps a
---- descriptor on the core open for the relaunches to come and so would
---- be one more the restriction does not account for: the program, the
---- core it runs on, and the stamp beside the core that says it was
---- verified, where there is one. `restrict` takes `x` off them and
---- refuses a grant left that would run one.
+--- Returns this program's files: the program, the core it runs on, and the stamp beside the core that says it was
+--- verified (if there is one). This matches [`confine.itself`], except it reads /proc/self/exe instead of calling
+--- [`Proc.relaunch`], because [`Proc.relaunch`] keeps a descriptor on the core open for future relaunches and would
+--- leave an extra descriptor that the restriction does not account for. `restrict` removes `x` from these files and
+--- refuses any remaining grant that would run one.
 function test_hold.own_files(): {string}
   local out: mut {string} = {}
   local program = confine.executable()
@@ -275,10 +257,9 @@ function test_hold.own_files(): {string}
   return out
 end
 
---- The granted paths of `paths` that are the file `path` leads to: the
---- same device and inode, or, for a core, the same name, which holds the
---- hash of its bytes (a root caller's sealed start runs a copy of the
---- core made for every user, core/startup.c's /run/cosmic-sandbox-cores).
+--- Returns the granted paths in `paths` that refer to the same file as `path`. Two paths match if they have the same
+--- device and inode, or, for a core, the same filename, which holds the hash of its bytes (a root caller's sealed
+--- start runs a copy of the core made for every user, core/startup.c's /run/cosmic-sandbox-cores).
 local function same_files(paths: {test_hold.Path}, path: string): {string}
   local out: mut {string} = {}
   local file, _ = sys.stat(path)
@@ -294,10 +275,9 @@ local function same_files(paths: {test_hold.Path}, path: string): {string}
   return out
 end
 
---- `paths` with `r` at `core`, the core this process runs, where no grant
---- names it but one that reads is the same core at another path
---- ([`same_files`]): the bytes are granted already, and a test reads them
---- by the name [`Proc.executable`] gives. `paths` as given otherwise.
+--- Returns `paths` with an `r` grant added for `core` (the core this process runs) if no grant names `core` but a
+--- read grant names the same core at another path ([`same_files`]). The bytes are already granted, and a test reads
+--- them through the name [`Proc.executable`] gives. Returns `paths` unchanged otherwise.
 function test_hold.with_copy(paths: {test_hold.Path}, core: string): {test_hold.Path}
   local same: mut {string:boolean} = {}
   for _, path in ipairs(same_files(paths, core)) do
@@ -316,11 +296,10 @@ function test_hold.with_copy(paths: {test_hold.Path}, core: string): {test_hold.
   return paths
 end
 
---- Why the start's hold is not one the restriction may leave sockets and
---- pids to, or "": this process is in a pid namespace other than the
---- runner's (/proc/self/ns/pid) and, where it leaves sockets, a network
---- namespace other than the runner's with no interface but loopback
---- (/proc/self/ns/net, /proc/self/net/dev).
+--- Returns the reason why the restriction cannot leave sockets and pids to the start's hold, or "" if it can. The
+--- check requires this process to be in a different pid namespace from the runner (/proc/self/ns/pid) and, when
+--- `hold` leaves sockets to the start, in a different network namespace from the runner with no interface except
+--- loopback (/proc/self/ns/net, /proc/self/net/dev).
 local function start_unheld(hold: test_hold.Hold): string
   local function own(kind: string, runner: string): string
     if runner == "" then
@@ -345,22 +324,16 @@ local function start_unheld(hold: test_hold.Hold): string
   return ""
 end
 
---- Holds this process, and all it starts, for good to the hold `text`
---- (`encode`), keeping open `fds` above 2. `x` is taken off this
---- program's files ([`own_files`]), which stay readable: a test that lays
---- out a program reads the running core's bytes. A grant at a path of
---- `dropped` is left out whatever its letters: those are the runner's own
---- reads, which only the start needed, and which the worker now reads
---- through descriptors it holds. The process must be one a policy
---- started, with a pid namespace of its own and, where the hold leaves
---- sockets to the start, a network namespace too. `text` is the hold, as
---- `--hold` carries it. Returns true, or false and why.
--- TODO: hold a copy of the program as the program -- one a test copies
--- or links elsewhere and runs, or a core it loads some other way than
--- by exec -- once a ruleset can name a file by its contents: today a
--- test that copies the program into its own directory runs it
--- undeclared, as the program's files stay readable (`build --host`
--- reads the core's bytes).
+--- Restricts this process and all processes it starts permanently to the hold in `text` (as `encode` writes it for
+--- `--hold`), keeping `fds` above 2 open. `x` is removed from this program's files ([`own_files`]), which stay
+--- readable because a test that lays out a program reads the running core's bytes. Any grant for a path in `dropped`
+--- is omitted regardless of its letters; these are the runner's own reads that only the start needed and that the
+--- worker now reads through descriptors it holds. The process must have been started under a policy, with its own pid
+--- namespace and, if the hold leaves sockets to the start, its own network namespace too. Returns true on success, or
+--- false and an error message on failure.
+-- TODO: hold a copy of the program as the program (one a test copies or links elsewhere and runs, or a core it loads
+-- without exec) once a ruleset can name a file by its contents. Today a test that copies the program into its own
+-- directory runs it undeclared, because the program's files stay readable (`build --host` reads the core's bytes).
 function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): boolean, string
   local hold, why = test_hold.decode(text)
   if hold == nil then return false, why end
@@ -372,10 +345,9 @@ function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): b
   for _, path in ipairs(test_hold.own_files()) do
     own[#own + 1] = path
   end
-  -- The core is also granted at the name it has on the host, which
-  -- /proc/self/exe does not give where it names the bind or the copy the
-  -- start ran: a granted file that is the core is one of this program's
-  -- files too, as is the stamp beside it.
+  -- The core is also granted under its host name, which /proc/self/exe does not give when it points to the bind or
+  -- copy the start ran. Any granted file that is the core is one of this program's files too, along with the stamp
+  -- beside it.
   for _, path in ipairs(same_files(hold.paths, "/proc/self/exe")) do
     own[#own + 1] = path
     local directory, name = path:match("^(.*)/(core%-[^/]*)$")
@@ -385,8 +357,8 @@ function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): b
       if there ~= nil and there.kind == "file" then own[#own + 1] = stamp end
     end
   end
-  -- A root caller's start runs a copy of the core (/run/cosmic-sandbox-cores),
-  -- which the hold does not name; it reads as the core it copies does.
+  -- A root caller's start runs a copy of the core (/run/cosmic-sandbox-cores) that the hold does not name; it gets
+  -- read access if the core it copies has read access.
   local core, _ = sys.readlink("/proc/self/exe")
   local paths = if core == nil then hold.paths else test_hold.with_copy(hold.paths, core) end
   local gone: mut {string:boolean} = {}

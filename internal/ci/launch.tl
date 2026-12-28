@@ -1,26 +1,26 @@
---- How the driver was started, for the code that names the driver's own
---- path or runs a verb of cosmic's: `test`, `cache trim`, a resolver.
+--- Reports how the driver was started, for code that needs the driver's own path or runs a cosmic verb (`test`,
+--- `cache trim`, or a resolver).
 ---
---- CI runs the driver as a program: internal/ci/stage.tl has the pinned release build cmd/ci in a copy of the driver's
---- directories, beside its main.tl. Such a program's path is its own, and it has no cosmic to run: its
---- [`Proc.relaunch`] starts the driver again. So the cosmic its verbs run on is the one the text beside it names
---- (`<program>.do`), the pinned release.
+--- CI runs the driver as a program. internal/ci/stage.tl has the pinned release build cmd/ci in a copy of the
+--- driver's directories, beside its main.tl. That program's path is its own, and it has no cosmic to run because
+--- [`Proc.relaunch`] starts the driver again. Its verbs run the cosmic named in `<program>.do` beside it, which is
+--- the pinned release.
 ---
---- A test of internal/ci/ runs the driver the same way, built from the modules the test's own run compiled
---- ([`Fake.build`] of [`cosmic.fake`]) and placed in a copy of the driver's directories, and [`Fake.place`] writes
---- that text.
+--- A test of internal/ci/ runs the driver the same way. It builds the program from the modules compiled by the test's
+--- own run ([`Fake.build`] in [`cosmic.fake`]), places it in a copy of the driver's directories, and uses
+--- [`Fake.place`] to write `<program>.do`.
 ---
---- A person runs it from source (`bin/cosmic cmd/ci/main.tl`), and the check of the driver on the pinned release does too:
---- its path is the script, Lua's `arg[0]`, and the cosmic its verbs run on is the one that runs it, which
---- [`Proc.relaunch`] and [`Proc.executable`] name.
+--- A person runs the driver from source (`bin/cosmic cmd/ci/main.tl`), as does the check of the driver on the pinned
+--- release. In a source run, the driver's path is the script in Lua's `arg[0]`, and its verbs run the cosmic that
+--- runs it, which [`Proc.relaunch`] and [`Proc.executable`] name.
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 
 local record Launch
 end
 
---- The script of a source run; nil in any other process (a host
---- program, a test's worker), which has no `arg` table to index.
+--- Returns the script path for a source run, or nil in any other process (a host program or a test's worker), which
+--- has no `arg` table to index.
 local function script(): string?
   local indexed, path = pcall(function(): string? return arg[0] end)
   if indexed and path is string then return path end
@@ -35,10 +35,9 @@ end
 
 local found: Found = { read = false }
 
---- The cosmic a host program of the driver runs its verbs on: the path
---- the text beside the program names. Nil under a source run, and in a
---- process given no such text (a test's worker), where the caller runs
---- [`Proc.relaunch`] or [`Proc.executable`] as before.
+--- Returns the path to the cosmic binary that a driver host program runs its verbs on, read from the `.do` file
+--- beside the program. Returns nil in a source run or in a process without that file (such as a test's worker); in
+--- those cases, the caller uses [`Proc.relaunch`] or [`Proc.executable`].
 function Launch.cosmic(): string?
   if not found.read then
     found.read = true
@@ -53,9 +52,8 @@ function Launch.cosmic(): string?
   return found.cosmic
 end
 
---- The driver's own path: the script of a source run, or the path of a
---- host program of the driver ([`Launch.cosmic`] names its cosmic). Nil
---- in any other process.
+--- Returns the driver's own path: the script path in a source run, or the executable path in a driver host program
+--- (whose cosmic is named by [`Launch.cosmic`]). Returns nil in any other process.
 function Launch.driver(): string?
   local path = script()
   if path ~= nil then return path end
@@ -64,7 +62,7 @@ function Launch.driver(): string?
   return self
 end
 
---- The project of the driver at `path`, its main of cmd/ci/.
+--- Returns the project directory for the driver at `path` (its main under cmd/ci/).
 function Launch.project(path: string): string
   return Fs.dirname(Fs.dirname(Fs.dirname(path)))
 end

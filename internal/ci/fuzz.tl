@@ -1,10 +1,9 @@
--- fuzz.yml's run: the properties it names, or every one, fuzzed on the checked core, from the
--- checkout's root, its output kept in `$RUNNER_TEMP/fuzz.out`, then written to the
--- job's log and summed up on the run's page, which says what failed.
--- FUZZ_SEED and FUZZ_ITERS come from the job, and so do the tests to fuzz.
+-- Runs fuzz.yml's fuzz job from the checkout root on the checked core. It fuzzes the properties named by the job, or
+-- all properties if none are named. Output is saved to `$RUNNER_TEMP/fuzz.out`, then written to the job log and
+-- summarized on the run page with any failures. FUZZ_SEED, FUZZ_ITERS and the tests to fuzz come from the job.
 --
--- The run is `test --fuzz-deep` of the sanitized tool in GITHUB_WORKSPACE. It
--- ends by itself before the job's own limit would cut it off with nothing said.
+-- The run executes `test --fuzz-deep` using the sanitized tool in GITHUB_WORKSPACE. It stops on its own before the
+-- job's own limit can cut it off with nothing reported.
 local BuildPaths = require("internal.ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -16,10 +15,9 @@ local Seams = require("internal.ci.seams")
 local State = require("internal.ci.state")
 
 local record Fuzz
-  --- One fuzz run: the checkout it runs in, the runner's scratch, the
-  --- environment the test starts from, the selectors of the tests to
-  --- fuzz (all where none), where its output goes once it
-  --- ended, and where the run's summary goes.
+  --- Parameters for one fuzz run: the checkout directory, the runner's scratch directory, the environment the test
+  --- starts from, the selectors of tests to fuzz (all if none are given), where its output goes after it ends, and
+  --- where the run's summary goes.
   record Run
     root: string
     selectors?: {string}
@@ -29,17 +27,16 @@ local record Fuzz
     summarize: function(string)
   end
 
-  --- What a run's output says of how it went, besides its end.
+  --- Details scanned from a run's output, apart from how it ended.
   record Scanned
-  --- The line `cosmic test` ends a run with when properties stopped drawing
-  --- inputs at FUZZ_SECONDS ("test: fuzz: 3 properties stopped by ..."), which
-  --- names them even when their tests passed; nil when none did.
+  --- The summary line `cosmic test` prints at the end of a run when properties stop drawing inputs at FUZZ_SECONDS
+  --- ("test: fuzz: 3 properties stopped by ..."). It names those properties even when their tests pass. Nil if none
+  --- stopped.
   mut stopped?: string
-    --- The last line that said how far the run was, which names the
-    --- tests that had run longest; nil when none did.
+    --- The last line reporting run progress, which names the tests that have run longest. Nil if none appeared.
     mut running?: string
-    --- Every line that ended a slow test ("slow: <test> took <time>"),
-    --- without its "test: ", the first `slow_lines`.
+    --- Lines reporting slow tests ("slow: <test> took <time>"), stripped of the leading "test: ", up to `slow_lines`
+    --- entries.
     mut slow: mut {string}
   end
 end
@@ -51,20 +48,19 @@ local cut <const> = 300
 local failing_lines <const> = 30
 local report_lines <const> = 60
 local chunk <const> = 65536
---- Seconds a property may spend drawing inputs (cosmic/fuzz.tl's
---- `FUZZ_SECONDS`), unless the job's environment says another number. A
---- property draws as many inputs as fit, 64 at least, and the run says how
---- many. A test may run 1200 seconds, and holds six properties at most.
+--- Default seconds a property may spend drawing inputs (cosmic/fuzz.tl's `FUZZ_SECONDS`), unless overridden by the
+--- job environment. A property draws as many inputs as fit in that time, at least 64, and the run reports the count.
+--- A test may run up to 1200 seconds and holds at most six properties.
 local property_seconds <const> = "120"
 --- Seconds after which no property starts (COSMIC_TEST_DEADLINE): 334 properties of 120 seconds, four or
 --- five at a time, take about two and a half hours.
 local deadline_seconds <const> = "9900"
---- When the run is ended whatever it does. fuzz.yml's job has 210 min, of which the build takes 6 to 18.
+--- Hard time limit for the run. The fuzz.yml job has 210 min, of which the build takes 6 to 18.
 local limit_ns <const> = Clock.minutes(180)
---- What the run then has to end its workers and say what failed until there.
+--- Grace period after the limit for the run to stop its workers and report any failures so far.
 local grace_ns <const> = Clock.minutes(1)
 
---- Up to `limit` of `from`, a line each.
+--- Returns up to `limit` elements of `from`, each terminated by a newline.
 local function joined(from: {string}, limit: integer): string
   local out: mut {string} = {}
   for i, line in ipairs(from) do
@@ -74,16 +70,14 @@ local function joined(from: {string}, limit: integer): string
   return table.concat(out)
 end
 
---- How many bytes of the line being read [`each_line`] has kept.
+--- Number of bytes kept from the current line in [`each_line`].
 local record Taken
   mut length: integer
 end
 
---- Calls `each` with every line `next_chunk` returns, as grep reads them
---- (a last line without a newline is a line too), each cut to
---- bytes (`limit`, `cut` by default) so that a line of any length takes
---- no more than that. Stops when `next_chunk` returns "" or `each`
---- returns true.
+--- Calls `each` with each line returned by `next_chunk`, including a final line without a trailing newline (as grep
+--- reads lines). Truncates each line to `limit` bytes (defaults to `cut`) so a line of any length takes no more than
+--- that. Stops when `next_chunk` returns "" or `each` returns true.
 local function each_line(next_chunk: function(): string,
                          each: function(string): boolean, limit?: integer)
   local line: mut {string} = {}
@@ -116,16 +110,15 @@ local function each_line(next_chunk: function(): string,
   if taken.length > 0 then each(table.concat(line)) end
 end
 
---- The summary's first lines, before the run.
+--- Returns the opening lines of the summary, shown before the run.
 function Fuzz.header(seed: string, iters: string): string
   return "FUZZ_SEED=" .. seed .. " FUZZ_ITERS=" .. iters .. "\n\n" ..
     "A failure's report names the FUZZ_CASE that checks its input again," ..
     " and its iteration under this seed.\n"
 end
 
---- What a failed run's summary adds, from its output, read a chunk at a
---- time from `next_chunk` until it returns "": every failing test's
---- line first, then the reports beneath them, bounded.
+--- Returns the failure section added to a failed run's summary. Reads output chunks from `next_chunk` until it
+--- returns "", listing each failing test's line first, followed by the failure reports beneath them, both bounded.
 function Fuzz.failure(next_chunk: function(): string, seed: string): string
   local failing: mut {string} = {}
   local reports: mut {string} = {}
@@ -146,8 +139,8 @@ function Fuzz.failure(next_chunk: function(): string, seed: string): string
     joined(reports, report_lines) .. "~~~~\n"
 end
 
---- The chunks of the file `path` holds, as [`Fuzz.failure`] reads them,
---- until the end, and a function that closes it.
+--- Opens `path` and returns a chunk reader (as [`Fuzz.failure`] expects) that reads until EOF, and a function that
+--- closes the file.
 local type Next = function(): string
 local type Close = function()
 local function chunks(path: string): Next, Close
@@ -159,18 +152,16 @@ local function chunks(path: string): Next, Close
   end
 end
 
---- The line that ends a test that ran slow
---- (internal/build/test.tl's `slow_ns`), as `cosmic test` says it.
+--- Prefix of the line `cosmic test` prints at the end of a slow test (internal/build/test.tl's `slow_ns`).
 local slow_prefix <const> = "test: slow: "
 local stopped_prefix <const> = "test: fuzz: "
 local slow_lines <const> = 60
 local running_prefix <const> = "test: running "
---- The longest a line is read here: the one that says what each property drew names over 300.
+--- Maximum line length read during scanning: the line listing what each property drew names over 300 properties.
 local scan_cut <const> = 65536
 
---- The slow tests' lines, the one that names what stopped drawing and the last that said
---- how far the run was, of the output that
---- `next_chunk` returns a chunk at a time until it returns "".
+--- Scans output chunks from `next_chunk` until it returns "", returning the slow-test lines, the line naming
+--- properties that stopped drawing, and the last progress line.
 function Fuzz.scan(next_chunk: function(): string): Fuzz.Scanned
   local scanned: Fuzz.Scanned = { slow = {} }
   each_line(next_chunk, function(line: string): boolean
@@ -189,7 +180,8 @@ function Fuzz.scan(next_chunk: function(): string): Fuzz.Scanned
   return scanned
 end
 
---- What a summary adds for the tests that ran long, or nothing when none did.
+--- Returns the summary sections for the properties that stopped drawing inputs and for the tests that ran long, or ""
+--- if there are none.
 function Fuzz.slow_summary(scanned: Fuzz.Scanned): string
   local out = ""
   local stopped = scanned.stopped
@@ -202,7 +194,7 @@ function Fuzz.slow_summary(scanned: Fuzz.Scanned): string
     joined(scanned.slow, slow_lines) .. "~~~~\n"
 end
 
---- What `use` makes of the chunks of the file at `path`, which is closed however that ends.
+--- Opens `path`, calls `use` with its chunk reader, and closes the file even if `use` raises.
 local function reading(path: string, use: function(Next))
   local next_chunk, close = chunks(path)
   local called, raised = pcall(use, next_chunk)
@@ -210,9 +202,9 @@ local function reading(path: string, use: function(Next))
   if not called then error(raised, 0) end
 end
 
---- Fuzzes the properties of `r.selectors`, or every one `r.root` holds, on its checked core, writing
---- the output to `$temp/fuzz.out`, then to `r.log`, and returns the
---- status: 124 where the run was ended at its limit.
+--- Fuzzes the properties matching `r.selectors` (or all properties in `r.root` if none are given) on the checked
+--- core. Writes output to `$temp/fuzz.out` and then to `r.log`, and returns the exit status (124 if the run ended at
+--- its time limit).
 function Fuzz.execute(r: Fuzz.Run): integer
   local seed, iters = r.env["FUZZ_SEED"] or "", r.env["FUZZ_ITERS"] or ""
   r.summarize(Fuzz.header(seed, iters))
@@ -229,8 +221,8 @@ function Fuzz.execute(r: Fuzz.Run): integer
   env["COSMIC_TEST_TIMEOUT"] = "1200"
   env["COSMIC_TEST_DEADLINE"] = deadline_seconds
   env["FUZZ_SECONDS"] = r.env["FUZZ_SECONDS"] or property_seconds
-  -- A deep run checks each fuzz property of the tree (each `fuzz_*` function) at the job's FUZZ_ITERS, whatever
-  -- verdict stands for it.
+  -- A deep run checks every fuzz property in the tree (each `fuzz_*` function) at the job's FUZZ_ITERS, regardless of
+  -- any existing verdict.
   local argv: mut {string} = { BuildPaths.directory(r.root, env) .. executable, "test", "--fuzz-deep" }
   for _, selector in ipairs(r.selectors or {}) do
     argv[#argv + 1] = selector
@@ -263,8 +255,8 @@ function Fuzz.execute(r: Fuzz.Run): integer
   return if result.timed_out then 124 else Child.shell_status(result) end
 end
 
---- `cosmic-ci fuzz [selector...]`: the run, from the checkout GITHUB_WORKSPACE names,
---- with RUNNER_TEMP's scratch, and this process's environment.
+--- Runs `cosmic-ci fuzz [selector...]` in the GITHUB_WORKSPACE checkout, using RUNNER_TEMP for scratch and this
+--- process's environment.
 function Fuzz.fuzz(argv: {string}): integer
   return Fuzz.execute({
     root = State.canonical_directory(Context.required("GITHUB_WORKSPACE")),

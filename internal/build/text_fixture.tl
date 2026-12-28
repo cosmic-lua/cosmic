@@ -1,9 +1,9 @@
---- Whether a text holds what a test looks for. Test support.
+--- Test support for checking whether text holds what a test looks for.
 
 local record text_fixture
 end
 
---- Whether `text` is there and holds `needle`.
+--- Returns true if `text` is not nil and contains `needle`.
 function text_fixture.holds(text: string?, needle: string): boolean
   return text ~= nil and text:find(needle, 1, true) ~= nil
 end

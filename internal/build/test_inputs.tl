@@ -1,34 +1,26 @@
---- What a test may read: its effective inputs, the default ones its
---- module's place in the tree gives it and the ones its module declares
---- ([`internal.build.inputs`]).
+--- A test's effective inputs are what the test may read: the default inputs given by its module's place in the tree
+--- and the inputs its module declares ([`internal.build.inputs`]).
 ---
---- A test's default inputs are
+--- A test's default inputs are:
 ---
---- - its module's import closure, as source files: its own file and
----   the file of every module it requires, directly or not, by value
----   (a `local type` require of a module is no edge: see `closure`), as
----   the build's module graph has them, or the declaration file of one
----   only a declaration covers;
---- - every fuzz corpus (`testdata/fuzz/`, where [`cosmic.fuzz`] looks),
----   when the closure holds [`cosmic.fuzz`];
---- - the tree's public guides (`doc/guides/*.md`), for a module that
----   declares `store_text`, as modules of its closure; and
---- - a pinned environment, `pinned_env`: what the fuzzer reads of it, and what a process of this program needs.
+--- - its module's import closure, as source files: its own file and the file of every module it requires by value,
+---   directly or indirectly (a `local type` require is not an edge; see `closure`), as the build's module graph has
+---   them, or the declaration file for a module covered only by a declaration;
+--- - every fuzz corpus (`testdata/fuzz/`, where [`cosmic.fuzz`] looks), when the closure includes [`cosmic.fuzz`];
+--- - the tree's public guides (`doc/guides/*.md`), for a module that declares `store_text`, as modules of its
+---   closure; and
+--- - a pinned environment (`pinned_env`): what the fuzzer reads from it, and what a process of this program needs.
 ---
---- Its module declares the rest in a [`cosmic.test`] `policy`, which the
---- harness reads as paths of the tree (`reads`), of the host (`host`),
---- environment variables (`env`), the network (`network`), the tool itself
---- (`tool`), a root of its own for what it starts (`nests`), the tree's
---- projection opened directly (`store`), and the system's own programs
---- and files (`system`).
+--- The module declares the rest in a [`cosmic.test`] `policy`. The harness reads these as paths in the tree
+--- (`reads`), host paths (`host`), environment variables (`env`), the network (`network`), the tool itself (`tool`),
+--- a root of its own for what it starts (`nests`), the tree's projection opened directly (`store`), and the system's
+--- own programs and files (`system`).
 ---
---- Whatever it declares, a worker lets a test `require` no module of the
---- tree outside the closure ([`internal.build.test_worker`]'s `refusal`). A
---- sandboxed worker is held to all the declared inputs
---- ([`internal.build.test_sandbox`]), and its verdict keyed by them
---- ([`internal.build.declared_key`]). An unsandboxed one is held to nothing more,
---- and keyed by them all the same. A sandboxed test that reads what it
---- does not declare finds nothing there, and fails with its own error.
+--- Regardless of what a test declares, a worker refuses to let it `require` any module of the tree outside the
+--- closure ([`internal.build.test_worker`]'s `refusal`). A sandboxed worker is held to all declared inputs
+--- ([`internal.build.test_sandbox`]), and its verdict is keyed by them ([`internal.build.declared_key`]). An
+--- unsandboxed worker is held to nothing more, and its verdict is keyed by them all the same. A sandboxed test that
+--- reads what it does not declare finds nothing there and fails with its own error.
 
 local sys = require("cosmic.sys")
 local confine = require("internal.build.confine")
@@ -43,8 +35,9 @@ local type staged = require("internal.build.module")
 local type Module = staged.Plan
 
 local record test_inputs
-  --- Which store of its closure a worker is given ([`internal.build.closure_store`]): its module's own, without the
-  --- source of what it does not read (`pure`), the closure's without the rows of its text (`bare`), or with them.
+  --- The closure store a worker receives ([`internal.build.closure_store`]). `pure` is its module's own, without the
+  --- source of what it does not read. `bare` is the closure's store without its text rows. `text` is the closure's
+  --- store with its text rows.
   enum StoreKind
     "pure"
     "bare"
@@ -68,24 +61,23 @@ local record test_inputs
     --- The loopback addresses the tests may reach, by address.
     network: mut {string:boolean}
     mut tool: boolean
-    --- Whether it starts this program only to run Lua in it
-    --- ([`cosmic.test`]'s `lua`): its closure holds `lua_loads` too.
+    --- Whether the module starts this program only to run Lua ([`cosmic.test`]'s `lua`). When true, the closure holds
+    --- `lua_loads` too.
     mut lua?: boolean
-    --- Whether its worker is left unheld by Landlock, so a process it
-    --- starts may have a root of its own ([`cosmic.test`]'s `nests`).
+    --- Whether the worker is left unheld by Landlock, so a process the worker starts may have its own root
+    --- ([`cosmic.test`]'s `nests`).
     mut nests?: boolean
     --- Whether its worker's filter lets a mode carry the setuid or setgid
     --- bit ([`cosmic.test`]'s `setid`).
     mut setid?: boolean
     mut noexec?: boolean
-    --- Whether this run proved private noexec scratch usable by this
-    --- worker's identity, and why not when requested but unavailable.
+    --- Whether this run proved private noexec scratch usable by this worker's identity, and the reason if it was
+    --- requested but unavailable.
     mut noexec_ready?: boolean
     mut noexec_trouble?: string
     mut store: boolean
-    --- Whether its worker is given the system's own paths
-    --- ([`confine.worker_unveil`]), and its key the host's packages
-    --- and system ([`declared_key.system_identity`]).
+    --- Whether the worker is given the system's own paths ([`confine.worker_unveil`]), and its key holds the host's
+    --- packages and system ([`declared_key.system_identity`]).
     mut system?: boolean
     --- Whether its key holds the processor's features
     --- ([`declared_key.host_cpu`]): the outcome of its tests may turn on them
@@ -94,28 +86,23 @@ local record test_inputs
     --- Whether its worker is given the text-derived rows of its closure's store
     --- ([`cosmic.test`]'s `store_text`).
     mut store_text?: boolean
-    --- Whether its worker is given the pure store ([`internal.build.closure_store`]'s `write`)
-    --- and the source file of its own module alone: the run is sandboxed
-    --- ([`test_inputs.effective`]'s `sandboxed`), it declares none of `store`,
-    --- `store_text`, `lua` and `tool` ([`is_pure`]), and no module of its closure
-    --- declares it reads any text (requires [`internal.build.reads.all`]), which gives it the
-    --- store of its closure with its text.
+    --- Whether the worker is given the pure store ([`internal.build.closure_store`]'s `write`) and only its own
+    --- module's source file. True when the run is sandboxed ([`test_inputs.effective`]'s `sandboxed`), the module
+    --- declares none of `store`, `store_text`, `lua` and `tool` ([`is_pure`]), and no module in its closure declares
+    --- that it reads text by requiring [`internal.build.reads.all`]. A closure with such a module gets the closure's
+    --- store with its text.
     mut pure?: boolean
-    --- Whether its worker is given the store of its closure without the text-derived rows
-    --- ([`internal.build.closure_store`]'s `write`): the run is sandboxed, the test is not `pure`, it
-    --- declares neither `store` nor `store_text`, and no module of its closure requires
-    --- [`internal.build.reads.all`].
+    --- Whether the worker is given the closure's store without the text-derived rows
+    --- ([`internal.build.closure_store`]'s `write`). True when the run is sandboxed, the test is not `pure`, it
+    --- declares neither `store` nor `store_text`, and no module in its closure requires [`internal.build.reads.all`].
     mut bare?: boolean
-    --- The host caches declared, by name ([`internal.build.caches`]), and where
-    --- they are on this host, once the runner resolves them: empty until
-    --- then.
+    --- The declared host caches, by name ([`internal.build.caches`]), and their paths on this host once the runner
+    --- resolves them (empty until then).
     caches?: {string}
     mut cache_paths?: {string}
-    --- The files of the project root's parent directory declared
-    --- ([`cosmic.test`]'s `parent`), by their relative paths.
+    --- The declared files in the project root's parent directory ([`cosmic.test`]'s `parent`), by relative path.
     parent?: {string}
-    --- Once `resolve` has run: why a `host` path cannot be given, ""
-    --- when every one can.
+    --- After `resolve` runs, the reason a `host` path cannot be given, or "" when all `host` paths can be given.
     mut unresolved?: string
   end
 
@@ -123,45 +110,42 @@ local record test_inputs
   mut standalone_loads: {string}
 end
 
---- The variables every test may read undeclared, which a sandboxed
---- worker is given pinned: what the fuzzer reads, and what a process of the program
---- running the tests reads to run at all
---- ([`Test.runtime_environment`]).
+--- Environment variables every test may read without declaring them, pinned for a sandboxed worker: what the fuzzer
+--- reads, and what the program running the tests reads to run at all ([`Test.runtime_environment`]).
 local pinned_env: mut {string} = { "FUZZ_SEED", "FUZZ_ITERS", "FUZZ_SECONDS", "FUZZ_CASE" }
 for _, name in ipairs(Test.runtime_environment) do
   pinned_env[#pinned_env + 1] = name
 end
 
---- The modules of the tree a process of this program runs before the
---- chunk `cosmic -e` hands it runs ([`cmd/cosmic/dispatch.tl`], then [`cmd/cosmic/eval.tl`]), and
---- nothing else of the tree: cosmic's main and the lean way dispatch
---- takes to `-e` and `--version` ([`cmd/cosmic/version.tl`]), with what each requires at its top level. `-e` checks and
---- compiles its chunk with the checker ([`internal.build.standalone`] and what it
---- requires), so a module that declares `lua` ([`cosmic.test`]) holds that
---- closure beside these, as if it required [`internal.build.standalone`] at its top
---- level; its key holds each by what it is, and every process its tests
---- start runs a sealed database of that closure ([`internal.build.test_key`]'s
---- `sealed_for`), which carries no other module of the program. A module
---- added to that way is not found by such a process until it is added
---- here; internal/build/lua_children_test.tl holds a `-e` child to loading no more.
---- cosmic.errors and what it requires beyond these and `standalone_loads` are
---- held too: the core requires it for an uncaught error's place and guidance (core/main.c's
---- `ask_errors`), which a child that could not load it would leave out, silently.
+--- The tree modules a process of this program runs before a `cosmic -e` chunk runs ([`cmd/cosmic/dispatch.tl`], then
+--- [`cmd/cosmic/eval.tl`]), and nothing else from the tree. This is cosmic's main and the lean path dispatch takes to
+--- `-e` and `--version` ([`cmd/cosmic/version.tl`]), with what each requires at its top level.
+---
+--- `-e` checks and compiles its chunk with the checker ([`internal.build.standalone`] and what it requires). A module
+--- that declares `lua` ([`cosmic.test`]) holds that closure alongside these modules, as if it required
+--- [`internal.build.standalone`] at its top level. Its key holds each module, and every process its tests start runs
+--- a sealed database of that closure ([`internal.build.test_key`]'s `sealed_for`), which carries no other module of
+--- the program.
+---
+--- A module added to that path is not found by such a process until it is added here.
+--- internal/build/lua_children_test.tl enforces that a `-e` child loads no more. cosmic.errors and what it requires
+--- beyond these and `standalone_loads` are included too. The core requires it for an uncaught error's location and
+--- guidance (core/main.c's `ask_errors`), which a child that could not load it would silently omit.
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
   "internal.build.logger", "cosmic.terminal_text", "lang.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
   "cosmic.errors", "cosmic.errno", "internal.cosmic.source_run", "cosmic.removed",
 }
 
---- What `cosmic -e` and `cosmic --standalone` load beyond `lua_loads` before the chunk or file they check and
---- run does ([`internal.build.standalone`]): the checker that types the text ([`internal.build.pipeline`]), with what each
---- requires at its top level. A module that declares `lua` ([`cosmic.test`]) holds them in its closure, as one that
---- requires [`internal.build.standalone`] does, so an edit to the checker runs its tests.
---- internal/build/lua_standalone_test.tl holds a standalone child to loading no
---- more, and [`internal.build.standalone`]'s closure to holding every one. A
---- chunk or file that requires a module of the
---- standard library is typed from its declaration too, which the test
---- module holds by requiring that module at its top level.
+--- The modules `cosmic -e` and `cosmic --standalone` load beyond `lua_loads` before running the chunk or file they
+--- check ([`internal.build.standalone`]): the checker that types the text ([`internal.build.pipeline`]), with what
+--- each requires at its top level.
+---
+--- A module that declares `lua` ([`cosmic.test`]) holds these modules in its closure, just like a module that
+--- requires [`internal.build.standalone`], so an edit to the checker runs its tests.
+--- internal/build/lua_standalone_test.tl enforces that a standalone child loads no more, and that
+--- [`internal.build.standalone`]'s closure holds all of them. A chunk or file that requires a standard library module
+--- is typed from its declaration too, which the test module holds by requiring that module at its top level.
 test_inputs.standalone_loads = {
   "internal.build.standalone", "cosmic.sqlite", "cosmic.store",
 }
@@ -169,7 +153,8 @@ test_inputs.standalone_loads = {
 --- Where [`cosmic.fuzz`] keeps the corpus of every property.
 local corpora <const> = "testdata/fuzz/"
 
---- Whether `m`, or a module it loads, requires one of the library's modules that check Teal ([`CodeWalk.markers`]).
+--- Returns true if `m`, or a module it loads, requires one of the library's modules that check Teal
+--- ([`CodeWalk.markers`]).
 local function checks_teal(m: Module, by_path: {string:Module}, loads_none?: {string:{string:boolean}}): boolean
   local seen: mut {string:boolean} = { [m.path] = true }
   local stack: mut {Module} = { m }
@@ -187,43 +172,36 @@ local function checks_teal(m: Module, by_path: {string:Module}, loads_none?: {st
   return false
 end
 
---- Every module `m` requires, directly or not, and itself, that `by_path`
---- holds -- a module the binary carries rather than the tree is no file
---- of it -- as the files they are read from, sorted; and the declaration
---- file of each it requires that only `declarations`, the tree's
---- declaration files by import path, covers. Whether [`cosmic.fuzz`]
---- is among them rides along, and so do the modules' names, sorted.
+--- Returns the sorted source files of `m`'s import closure, whether [`cosmic.fuzz`] is in it, and the sorted module
+--- names. The closure includes `m` itself and every module in `by_path` that `m` requires, directly or indirectly.
+--- Modules carried by the binary rather than the tree are not in `by_path`. For a required module covered only by
+--- `declarations` (the tree's declaration files by import path), its declaration file is included.
 ---
---- `loads_none` names the edges not followed (importer path, then required
---- name): the `local type` requires of a module, which Teal erases, so
---- that nothing of what the required module is loads when the importer
---- runs ([`internal.build.test_key`]'s `type_only_imports`). What the imported type
---- does at run time (an `is` against a record's `where`, an enum's
---- test) is compiled into the importer's bytecode, which the closure
---- holds. A test module's own requires are all followed, so
---- `local type _ = require("x")` in a test still brings `x` -- its
---- source and declarations, for a snippet the test type-checks -- into
---- its closure.
+--- `loads_none` lists edges not followed (importer path, then required name): the `local type` requires that Teal
+--- erases, so nothing from the required module loads when the importer runs ([`internal.build.test_key`]'s
+--- `type_only_imports`). Any run-time check for an imported type (an `is` against a record's `where` or an enum's
+--- test) is compiled into the importer's bytecode, which the closure holds. All of a test module's own requires are
+--- followed, so `local type _ = require("x")` in a test still brings `x` (its source and declarations, for a snippet
+--- the test type-checks) into its closure.
 ---
---- `requires` holds the literal names handed to `require` and to
---- `pcall(require, ...)`. A computed name is refused when the module is
---- compiled; one that gets past that (a `require` held in a variable) is
---- not followed, and the worker refuses one that names a module of the
---- tree outside this closure ([`internal.build.test_worker`]), so the miss fails
---- the test rather than leaving its key short.
+--- `requires` holds the literal names passed to `require` and `pcall(require, ...)`. A computed name is refused at
+--- compile time. A computed name that gets past that check (such as `require` held in a variable) is not followed.
+--- The worker refuses any such `require` that names a tree module outside this closure
+--- ([`internal.build.test_worker`]), so the miss fails the test rather than leaving its key short.
 ---
---- `declared_modules` names, for a declaration, the modules of the tree it requires, directly or through the
---- declarations it requires ([`internal.build.test_key`]'s `declaration_modules`): internal/cosmic/hash.d.tl's
---- `local type Failure = require("cosmic.failure")`. A closure that holds the declaration holds each, and what each
---- requires, so the store carries what the checker types the declaration by: more than the checker reads, as a
---- module's whole closure comes with it, which the key over-approximates.
+--- `declared_modules` lists, for each declaration, the tree modules it requires directly or through other
+--- declarations ([`internal.build.test_key`]'s `declaration_modules`), such as internal/cosmic/hash.d.tl's
+--- `local type Failure = require("cosmic.failure")`. A closure that holds the declaration also holds each of those
+--- modules and what they require, so the store carries what the checker uses to type the declaration. This is more
+--- than the checker reads, because a module's whole closure comes with it, so the key over-approximates.
 ---
---- The declarations of the globals and of the standard library -- `lang.prelude` and `lang.stdlib` -- are no module
---- of it, though [`lang.checker_declarations`] reads them by name rather than by `require`: a key over the closure holds
---- them in the address of the closure store that carries them beside it ([`internal.build.closure_store`]'s `declared_beside`).
+--- The global and standard library declarations (`lang.prelude` and `lang.stdlib`) are not part of the closure, even
+--- though [`lang.checker_declarations`] reads them by name rather than by `require`. A key over the closure includes
+--- them through the address of the closure store that carries them alongside it ([`internal.build.closure_store`]'s
+--- `declared_beside`).
 ---
---- Where a module of it checks Teal ([`checks_teal`]), it holds what each module requires for its types alone too, since
---- the checker reads the types that a type is made of.
+--- If a module in the closure checks Teal ([`checks_teal`]), the closure also holds what each module requires for its
+--- types alone, because the checker reads the types that a type is made of.
 local function closure(m: Module, by_path: {string:Module},
                        declarations: {string:string},
                        loads_none?: {string:{string:boolean}},
@@ -235,8 +213,8 @@ local function closure(m: Module, by_path: {string:Module},
   local fuzzes = false
   local type_only = if checks_teal(m, by_path, loads_none) then nil else loads_none end
   local stack: mut {Module} = { m }
-  -- `cosmic -e` checks and compiles its chunk, so a module that declares `lua` holds the checker as one that requires
-  -- internal.build.standalone does.
+  -- `cosmic -e` checks and compiles its chunk, so a module that declares `lua` holds the checker just like a module
+  -- that requires internal.build.standalone.
   local standalone = by_path["internal.build.standalone"]
   if m.inputs ~= nil and m.inputs.lua and standalone ~= nil then stack[#stack + 1] = standalone end
   while #stack > 0 do
@@ -267,9 +245,8 @@ local function closure(m: Module, by_path: {string:Module},
       end
     end
   end
-  -- Each of `lua_loads`, for a module that declares `lua`, as a module it
-  -- requires whose own requires it does not follow: each one's top-level
-  -- requires are among them.
+  -- For a module that declares `lua`, includes each module in `lua_loads` without following its requires. Each
+  -- module's top-level requires are already in `lua_loads`.
   local declared: PolicyRules.Declared? = m.inputs
   local function hold(loads: {string})
     for _, name in ipairs(loads) do
@@ -284,15 +261,15 @@ local function closure(m: Module, by_path: {string:Module},
   if declared ~= nil and declared.lua then
     hold(test_inputs.lua_loads)
   end
-  -- A test that reads its store's text may read its tree's documentation, whose public guides are modules no
-  -- module requires: it holds them, so its store covers them as the built program does, and its key moves
-  -- with an edit to one.
+  -- A test that reads its store's text may read the tree's documentation, whose public guides are modules that no
+  -- module requires. Including them ensures the store covers them as the built program does, and the test key changes
+  -- when a guide is edited.
   if declared ~= nil and declared.store_text == true then
     local guides: mut {string} = {}
     for name in pairs(by_path) do
-      -- A guide directly under `doc/guides/`, as [`internal.cosmic.symbols`]'s `is_public_guide` has it, which
-      -- this module, loaded by every worker, does not require; or a program's own, which its built program carries in
-      -- that one's place ([`internal.build.embed`]).
+      -- Matches a guide directly under `doc/guides/`, as [`internal.cosmic.symbols`]'s `is_public_guide` defines it
+      -- (this module, loaded by every worker, does not require it). Also matches a program's own guide, which its
+      -- built program carries in place of a `doc/guides/` guide ([`internal.build.embed`]).
       if name:match("^doc%.guides%.[^.]+$") ~= nil or name:match("^cmd%.[^.]+%.doc%.guides%.[^.]+$") ~= nil then
         guides[#guides + 1] = name
       end
@@ -305,10 +282,9 @@ local function closure(m: Module, by_path: {string:Module},
   return files, fuzzes, names
 end
 
---- The names of the modules `m`'s import closure holds, sorted: itself,
---- every module of `by_path` it requires, directly or not, and each it
---- requires that only a declaration of `declarations` covers --
---- what a worker lets its tests `require` of the tree.
+--- Returns the sorted names of the modules in `m`'s import closure: `m` itself, every module in `by_path` that `m`
+--- requires directly or indirectly, and each required module covered only by `declarations`. These are the tree
+--- modules a worker lets its tests `require`.
 function test_inputs.modules(m: Module, by_path: {string:Module},
                              declarations: {string:string},
                              type_only?: {string:{string:boolean}},
@@ -317,19 +293,21 @@ function test_inputs.modules(m: Module, by_path: {string:Module},
   return names
 end
 
---- Whether a test that declares `declared` is given the pure store
---- ([`internal.build.closure_store`]'s `write`), where the run is sandboxed (`held`): one
---- that declares none of `store`, which reads the whole projection, `store_text`,
---- which reads the text of its closure's store, and `lua` and `tool`, which start
---- the program, whose checker types a chunk against the sources and stubs of the
---- store it is given.
+--- Returns true if a test with `declared` receives the pure store ([`internal.build.closure_store`]'s `write`) when
+--- the run is sandboxed (`held`). This holds when the test declares none of:
+---
+--- - `store`, which reads the whole projection
+--- - `store_text`, which reads the text of the closure's store
+--- - `lua` and `tool`, which start the program, whose checker types a chunk against the sources and stubs of the
+---   store it receives
 local function is_pure(declared: PolicyRules.Declared?, held?: boolean): boolean
   if held ~= true then return false end
   if declared == nil then return true end
   return not (declared.store or declared.store_text == true or declared.lua or declared.tool)
 end
 
---- Which store of its closure a worker of `m` is given, of the arguments of [`test_inputs.effective`].
+--- Returns which store of `m`'s closure a worker for `m` receives. Takes the same arguments as
+--- [`test_inputs.effective`].
 function test_inputs.store_kind(m: Module, by_path: {string:Module},
                                 declarations: {string:string},
                                 type_only?: {string:{string:boolean}},
@@ -338,33 +316,33 @@ function test_inputs.store_kind(m: Module, by_path: {string:Module},
   if sandboxed ~= true then return "text" end
   local declares = m.inputs
   if declares ~= nil and (declares.store or declares.store_text == true) then return "text" end
-  -- A module that declares it reads any text ([`internal.build.code_walk`]'s `markers`) in the closure gives the test the full
-  -- store with its text.
+  -- A module in the closure that declares it reads any text ([`internal.build.code_walk`]'s `markers`) gives the test
+  -- the full store with its text.
   for _, name in ipairs(test_inputs.modules(m, by_path, declarations, type_only, declared_modules)) do
     if CodeWalk.markers[name] == "all" then return "text" end
-    -- The closure of a project's test holds no module of the library, but names those that its own require.
+    -- The closure of a project's test holds no library modules, but the project's modules list the library modules
+    -- they require.
     local module = by_path[name]
     if module == nil then continue end
     for _, required in ipairs(module.requires) do
       if CodeWalk.markers[required] == "all" then return "text" end
     end
   end
-  -- A test that starts the program is given the store of its closure, but not its text unless it declares it.
+  -- A test that starts the program receives the store of its closure, but not its text unless the test declares it.
   return if is_pure(declares, sandboxed) then "pure" else "bare" end
 end
 
---- `m`'s default inputs and its declared ones together: `by_path` is
---- every module the build compiled, by path, and `declarations` every
---- declaration file of the tree (`<path>.d.tl`), by import path.
+--- Returns `m`'s default and declared inputs together. `by_path` holds every module the build compiled, keyed by
+--- path. `declarations` holds every declaration file in the tree (`<path>.d.tl`), keyed by import path.
 ---
---- `sandboxed` says the run is sandboxed, which gives a test that declares none of `store`,
---- `store_text`, `lua` and `tool` (the last two start the program, whose checker
---- types against the closure's text) the pure store ([`internal.build.closure_store`]), which holds the
---- source only of what its closure declares it reads (the walks of [`internal.build.reads.pipeline`] and its siblings) and the stubs
---- a test names, and leaves out the tables of text-derived rows: such a test is given, and its key holds, the
---- source file of its own module and the declarations it requires, and not the source files of the modules it imports.
---- A test whose closure holds a module that requires [`internal.build.reads.all`] is given the store of its closure with its
---- text, as one that declares `store_text` is, and `pure` says it is not.
+--- When `sandboxed` is true, a test that declares none of `store`, `store_text`, `lua` and `tool` receives the pure
+--- store ([`internal.build.closure_store`]). (`lua` and `tool` start the program, whose checker types against the
+--- closure's text.) The pure store holds only the source that the closure declares it reads (the walks of
+--- [`internal.build.reads.pipeline`] and its siblings) and the stubs a test names, and leaves out the tables of
+--- text-derived rows. Such a test receives, and its key holds, its own module's source file and the declarations it
+--- requires, not the source files of the modules it imports. A test whose closure contains a module that requires
+--- [`internal.build.reads.all`] receives the store of its closure with its text, like a test that declares
+--- `store_text`, and `pure` is false.
 function test_inputs.effective(m: Module, by_path: {string:Module},
                                declarations: {string:string},
                                type_only?: {string:{string:boolean}},
@@ -389,9 +367,8 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   -- Every corpus, not only the ones the module names: a property's
   -- name may be computed, and corpora are small.
   if fuzzes then out.reads[1] = corpora end
-  -- PATH is pinned only where the run is not sandboxed: a sandboxed worker
-  -- has one only where its module declares it, and almost none starts a
-  -- program of the host.
+  -- PATH is pinned only when the run is not sandboxed: a sandboxed worker has PATH only when its module declares it,
+  -- and almost no sandboxed worker starts a host program.
   for _, name in ipairs(pinned_env) do
     if not (sandboxed == true and name == "PATH") then out.env[name] = true end
   end
@@ -436,11 +413,10 @@ function test_inputs.effective(m: Module, by_path: {string:Module},
   return out
 end
 
---- `path` with its "." names, empty names and trailing "/" dropped and
---- each ".." taking the name before it, as a declaration spells it:
---- lexically, since a read that climbs is placed by what it resolved
---- to already. "." for a relative path that names nothing else, and
---- "/" for an absolute one.
+--- Returns `path` normalized lexically, as a declaration spells it: drops "." names, empty names and trailing "/",
+--- and collapses each ".." with the name before it. This is lexical because a read that climbs is already placed by
+--- what it resolved to. Returns "." for a relative path that names nothing else, and "/" for an absolute path that
+--- names nothing else.
 function test_inputs.plain(path: string): string
   local absolute = path:sub(1, 1) == "/"
   local names: mut {string} = {}
@@ -456,8 +432,7 @@ function test_inputs.plain(path: string): string
   return if joined == "" then "." else joined end
 end
 
---- Whether `path` is `prefix`, or beneath it, a trailing "/" on either
---- aside.
+--- Returns true if `path` equals `prefix` or is beneath it, ignoring any trailing "/" on either.
 local function beneath(path: string, prefix: string): boolean
   prefix = prefix:gsub("/+$", "")
   path = path:gsub("/+$", "")
@@ -469,10 +444,9 @@ local function beneath(path: string, prefix: string): boolean
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 
---- The path a `host` path `declared` by a module resolves to, or nil and
---- why it cannot be given. `roots` are where the tree is (its path and
---- where that resolves). A path cannot be given when it is the tree,
---- beneath it or above it.
+--- Returns the resolved path for a `host` path `declared` by a module, or nil and an error message if it cannot be
+--- granted. `roots` holds the tree's path and its resolved path. A path cannot be granted if it is the tree, beneath
+--- it or above it.
 function test_inputs.resolved(declared: string, roots: {string}): string?, string
   local path = declared
   local said = string.format("Test.policy grant of the host path %q", declared)
@@ -491,8 +465,8 @@ function test_inputs.resolved(declared: string, roots: {string}): string?, strin
   return path, ""
 end
 
---- The directory above the project whose root is `root`, where the files a
---- `/parent/` grant names are: the root's real path less its last name.
+--- Returns the directory above the project rooted at `root` (the real path of `root` without its last segment), where
+--- files named by a `/parent/` grant live.
 function test_inputs.parent_directory(root: string): string
   local real = confine.resolution(root)
   if real == "" then real = root end
@@ -501,17 +475,16 @@ function test_inputs.parent_directory(root: string): string
   return above
 end
 
---- Resolves each `host` path of `effective` (`resolved`), and leaves in
---- `unresolved` why one cannot be given: see `resolved`, whose `roots`
---- this takes, or it is a directory, but for /proc, which
---- [`cosmic.test`]'s host grants never name.
+--- Resolves each `host` path in `effective` using `resolved` with `roots`, and records in `unresolved` why a path
+--- cannot be granted. A path fails for the reasons in `resolved`, or if it is a directory (except /proc, which
+--- [`cosmic.test`]'s host grants never name).
 function test_inputs.resolve(effective: test_inputs.Effective, roots: {string})
   local host: mut {string} = {}
   effective.unresolved = ""
   for _, declared in ipairs(effective.host) do
     local path, trouble = test_inputs.resolved(declared, roots)
-    -- A file, or /proc: a directory no key holds by what it holds (R3).
-    -- One not there is none, as a file of another platform's is not.
+    -- Host grants must be files or /proc, because no key records a directory by its contents (R3). A missing path is
+    -- not a directory, just like a file from another platform.
     local st: sys.Stat? = nil
     if path ~= nil then
       local found, _ = sys.stat(path)
@@ -529,8 +502,8 @@ function test_inputs.resolve(effective: test_inputs.Effective, roots: {string})
     end
   end
   effective.host = host
-  -- Each file above the project must be there, and a file: a test that
-  -- reads one the host lacks fails with this, not with its own error.
+  -- Each path above the project must exist and be a file, so a test that reads a file the host lacks fails with this
+  -- error instead of its own.
   local above = if #(effective.parent or {}) > 0 then test_inputs.parent_directory(roots[1] or "") else "" end
   for _, relative in ipairs(effective.parent or {}) do
     local st, _ = sys.stat(above .. "/" .. relative)
@@ -542,11 +515,9 @@ function test_inputs.resolve(effective: test_inputs.Effective, roots: {string})
   end
 end
 
---- One declaration as text two can be compared by, and one text for
---- each declaration: one line for each value of a field, in the
---- literal's order, duplicates kept, quoted (`%q`, which marks where it
---- ends), and for each flag set, as `true`; "" for none. `place` plays no
---- part.
+--- Returns a canonical text form of `maybe` for comparing two declarations, or "" if `maybe` is nil. Writes one line
+--- per field value in literal order, keeping duplicates and quoting each value with `%q` (which marks where it ends),
+--- and one line with `true` for each flag that is set. Ignores `place`.
 function test_inputs.canonical(maybe: PolicyRules.Declared?): string
   if maybe == nil then return "" end
   local declared: PolicyRules.Declared = maybe
@@ -580,8 +551,8 @@ function test_inputs.canonical(maybe: PolicyRules.Declared?): string
   return table.concat(lines, "\n")
 end
 
---- What a module's `policy` call handed its runner, as the build reads a declaration
---- ([`internal.build.policy_rules`]), for `canonical`.
+--- Converts `policy` (passed to the runner by a module's `policy` call) into the declaration shape used by
+--- [`internal.build.policy_rules`], for `canonical`.
 function test_inputs.as_read(policy: TestPolicy.Declared): PolicyRules.Declared
   return { reads = policy.reads, runs = policy.runs, host = policy.host, env = policy.env, network = policy.network,
     tool = policy.tool, lua = policy.lua, nests = policy.nests, setid = policy.setid, noexec = policy.noexec,
@@ -589,8 +560,8 @@ function test_inputs.as_read(policy: TestPolicy.Declared): PolicyRules.Declared
     caches = policy.caches, parent = policy.parent, requires = policy.requires, timeout = policy.timeout }
 end
 
---- What a `policy` stands for, as the build reads a declaration
---- ([`internal.build.policy_rules`]), for `canonical`: nil for none.
+--- Converts `needs` (what a `policy` stands for) into the declaration shape used by [`internal.build.policy_rules`],
+--- for `canonical`. Returns nil if `needs` is nil.
 function test_inputs.as_declared(needs: inputs.Needs?): PolicyRules.Declared?
   if needs == nil then return nil end
   return { reads = needs.reads or {}, runs = needs.runs or {}, host = needs.host or {},

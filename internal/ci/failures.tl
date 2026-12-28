@@ -1,13 +1,10 @@
---- The lines of a failed command that say what failed, said again where a
---- reader of the job finds them: as `::error::` annotations on the run's
---- page, on the job's summary page, and kept in
---- `$RUNNER_TEMP/cosmic-ci/failures.txt` for a step near the job's end
---- (`cosmic-ci failures`), which prints them there. The
---- log of a failed step is followed by those of the steps that clean up
---- after it, so its own last lines are far from the log's end. A command whose output
---- is kept in files and said once it ends is named while it runs
---- ([`Failures.begin`]), so that step says the end of what it said where the
---- job was ended under it (its time limit, a cancel).
+--- Repeats the lines of a failed command that report what failed where a reader of the job can find them: as
+--- `::error::` annotations on the run's page, on the job's summary page, and saved in
+--- `$RUNNER_TEMP/cosmic-ci/failures.txt` for a step near the job's end (`cosmic-ci failures`) to print. Cleanup steps
+--- follow a failed step, so the failed step's last lines are far from the end of the log. A command that writes its
+--- output to files and prints it only after it finishes is registered while it runs ([`Failures.begin`]), so
+--- `cosmic-ci failures` prints the end of that output if the job ends while the command is running (a time limit or a
+--- cancel).
 local Context = require("internal.ci.context")
 local Descriptor = require("internal.ci.descriptor")
 local Fs = require("cosmic.fs")
@@ -21,21 +18,19 @@ end
 
 Failures.UNBUILT = ": the tree does not build"
 
---- At most this many lines are kept of one command, the first ones.
+--- Maximum number of lines kept from one command, taking the first lines.
 local limit <const> = 40
 
---- At most this many of them become annotations: GitHub shows 10 errors
---- of a step.
+--- Maximum number of kept lines turned into annotations: GitHub shows 10 errors per step.
 local annotated <const> = 10
 
 --- A line longer than this is cut, so that one long line cannot fill the
 --- summary page.
 local width <const> = 400
 
---- Patterns of a line that says what failed: a test's or the tree
---- check's verdict (internal/build/test_report.tl, internal/build/fix/init.tl), a finding
---- of the checker or of a C compiler (`file:line:column: ...`), of the
---- linker or of git, and a refusal of the tool itself.
+--- Patterns matching lines that report a failure: a test or tree-check verdict (internal/build/test_report.tl,
+--- internal/build/fix/init.tl), a checker or C compiler finding (`file:line:column: ...`), a linker or git error, or
+--- a refusal from the tool itself.
 local patterns <const>: {string} = {
   "^test: FAIL  ",
   "^test: ERROR  ",
@@ -60,8 +55,7 @@ local function failing(line: string): boolean
   return false
 end
 
---- The lines of `text` that say what failed, in order, each once, up to
---- `limit` of them, each cut at `width`.
+--- Returns the unique lines of `text` that report a failure, in order, up to `limit` lines, each cut at `width`.
 function Failures.pick(text: string): {string}
   local picked: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -82,32 +76,28 @@ function Failures.pick(text: string): {string}
   return picked
 end
 
---- Where the job keeps the lines, in the driver's own directory.
+--- Returns the path where the job stores the kept failure lines, inside the driver's directory.
 function Failures.path(): string
   return Context.directory() .. "/failures.txt"
 end
 
---- An annotation's text: GitHub ends one at a newline, and reads `%` as
---- the start of an escape.
+--- Escapes `text` for an annotation body: GitHub ends an annotation at a newline and reads `%` as the start of an
+--- escape.
 local function escaped(text: string): string
   return (text:gsub("%%", "%%25"):gsub("\r", "%%0D"):gsub("\n", "%%0A"))
 end
 
---- An annotation's property: escaped, and its `:` and `,` too, which
---- end a property.
+--- Escapes `text` for an annotation property, including `:` and `,`, which end a property.
 local function property(text: string): string
   return (escaped(text):gsub(":", "%%3A"):gsub(",", "%%2C"))
 end
 
---- Says again the lines of `text` that say why `phase` failed: as
---- annotations on stdout and on the summary page, in a job of GitHub
---- Actions, and in [`Failures.path`]. Says nothing when no line
---- matches. A line that cannot be said fails nothing: the command's own
---- status decides the step.
+--- Repeats the lines of `text` that report why `phase` failed: as annotations on stdout and on the job summary page
+--- in GitHub Actions, and in [`Failures.path`]. Does nothing if no line matches. Output failures are ignored: the
+--- command's own status decides the step.
 ---
---- `unbuilt` where the command ended because the compiler refuses a file of
---- the tree: the title then says so, which no line a test prints can, and
---- there is always a line, first.
+--- Set `unbuilt` to true if the command ended because the compiler refuses a file in the tree: the title then says so
+--- (which no line printed by a test can), and a leading error line is always included.
 function Failures.keep(phase: string, text: string, unbuilt?: boolean)
   if unbuilt == true then
     phase = phase .. Failures.UNBUILT
@@ -140,23 +130,21 @@ function Failures.keep(phase: string, text: string, unbuilt?: boolean)
   end)
 end
 
---- Where the job names the commands that are running with their output
---- in files, one file each, in the driver's own directory.
+--- Returns the directory inside the driver's directory where running commands that write their output to files are
+--- recorded, one file per command.
 local function running_directory(): string
   return Context.directory() .. "/running"
 end
 
---- How many commands this process has named as running, which names the
---- next one's file.
+--- Count of commands this process has registered as running, used to name the next command's file.
 local record Named
   mut count: integer
 end
 local named: Named = { count = 0 }
 
---- Names `phase` as running, its output going to the files `out` and
---- `err`, until [`Failures.done`] is given what this returns. Several
---- can run at once. A name that cannot be written
---- fails nothing, and returns a name `done` ignores.
+--- Records `phase` as running with its output going to `out` and `err`, until the returned path is passed to
+--- [`Failures.done`]. Several commands can run at once. If the file cannot be written, no error is raised and `done`
+--- ignores the returned path.
 function Failures.begin(phase: string, out: string, err: string): string
   named.count = named.count + 1
   local directory = running_directory()
@@ -168,13 +156,13 @@ function Failures.begin(phase: string, out: string, err: string): string
   return name
 end
 
---- Says the command [`Failures.begin`] named `name` for is not running any more.
+--- Marks the command registered under `name` by [`Failures.begin`] as finished.
 function Failures.done(name: string)
   local _, _ = Fs.remove(name)
 end
 
---- Runs `run` with `phase` named as running ([`Failures.begin`]), and
---- names it no more once `run` returns or raises.
+--- Runs `run` with `phase` recorded as running ([`Failures.begin`]), and marks it finished when `run` returns or
+--- raises.
 function Failures.during(phase: string, out: string, err: string, run: function())
   local name = Failures.begin(phase, out, err)
   local ran, why = pcall(run)
@@ -182,12 +170,11 @@ function Failures.during(phase: string, out: string, err: string, run: function(
   if not ran then error(why, 0) end
 end
 
---- How many of the last lines of a running command's files
---- [`Failures.command`] says, and the most bytes of them.
+--- Maximum number of trailing lines and bytes that [`Failures.command`] prints from a running command's output files.
 local tail_lines <const> = 100
 local tail_bytes <const> = 16384
 
---- The last `tail_lines` lines of `text`, of at most `tail_bytes` bytes.
+--- Returns the last `tail_lines` lines of `text`, at most `tail_bytes` bytes.
 local function tail(text: string): string
   local cut = text:sub(-tail_bytes)
   local starts: mut {integer} = {}
@@ -199,15 +186,14 @@ local function tail(text: string): string
     at = newline + 1
   end
   local from = math.max(1, #starts - tail_lines + 1)
-  -- A window cut from a longer text starts mid-line: it starts at its
-  -- second line where it has one.
+  -- A window cut from a longer text starts mid-line: start at its second line if it has one.
   if from == 1 and #cut < #text and #starts > 1 then from = 2 end
   return cut:sub(starts[from] or 1)
 end
 
---- `cosmic-ci failures`: prints what [`Failures.keep`] kept, in a step
---- near the job's end, so a reader of the log's end finds why the job failed, and
---- the end of what a command said where the job was ended while it ran.
+--- Runs `cosmic-ci failures`: prints what [`Failures.keep`] saved, in a step near the job's end, so a reader at the
+--- end of the log finds why the job failed. Also prints the end of a command's output if the job ended while that
+--- command was running.
 function Failures.command(_words: {string}): integer
   local seams = Seams.calls()
   local text, _ = seams.fs_read(Failures.path())

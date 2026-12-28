@@ -1,13 +1,11 @@
---- `cosmic-ci failed RUN`: what the failed jobs of one run of ci.yml said
---- failed, each line once with the jobs that said it, and which tests
---- main's newest other full run failed too. Only a test is compared, by its
---- name: another line can be the same for two causes. A test that run of
---- main does not show may have been skipped there, as the daily run skips
---- the fixed-point regression. It reads the jobs' annotations
---- ([`internal.ci.failures`] writes them), not their logs.
+--- `cosmic-ci failed RUN` reports the failure lines from the failed jobs of one ci.yml run, listing each line once
+--- with the jobs that reported it, and marks tests that also failed in main's newest other full run. Only tests are
+--- compared (by name), because another line can match two different causes. A test absent from that run of main may
+--- have been skipped there. For example, the daily run skips the fixed-point regression. The command reads the jobs'
+--- annotations written by [`internal.ci.failures`], not their logs.
 ---
---- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
---- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
+--- For interactive use with gh, run `export GH_TOKEN=$(gh auth token)`. The command also reads GITHUB_REPOSITORY
+--- (defaults to cosmic-lua/cosmic) and GITHUB_API_URL.
 local Descriptor = require("internal.ci.descriptor")
 local Env = require("cosmic.env")
 local GithubApi = require("internal.ci.github_api")
@@ -20,7 +18,7 @@ local String = require("cosmic.string")
 local record Failed
 end
 
---- What is read of a run.
+--- Fields read from a workflow run.
 local record RunItem
   id: integer
   event: string
@@ -48,7 +46,7 @@ end
 
 --- What the failed jobs of one run said.
 local record Said
-  --- Each failure, by the test it names or, where it names none, by its line.
+  --- Each failure, keyed by the test it names, or by its line if it names no test.
   faults: mut {string:Fault}
   --- The keys of `faults`, in the order the jobs said them.
   order: mut {string}
@@ -64,7 +62,7 @@ local KEPT <const> = 10
 local SILENT <const> = "cancelled, timed out, or failed with no line that says why"
 local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 
---- Lines any failed command of the kind ends with, which say nothing of its cause.
+--- Generic trailing lines from failed commands that say nothing about the cause.
 local GENERAL <const>: {string} = {
   "^error: process exited with code %d+$",
   "^error: %d+ compilation errors$",
@@ -79,8 +77,8 @@ local function general(line: string): boolean
   return false
 end
 
---- The test or bench `line` says failed, whose message can hold figures that
---- differ from run to run; nil where it names none.
+--- Returns the test or bench named as failed in `line` (whose message may contain figures that differ from run to
+--- run), or nil if `line` names no test.
 local function test_of(line: string): string?
   return line:match("^test: FAIL  ([%w_%.]+_test [%w_]+)%f[^%w_]")
 end
@@ -116,8 +114,8 @@ local function described(run: RunItem): string
     "attempt " .. tostring(run.run_attempt or 1) .. ", " .. (run.conclusion or run.status) .. ", " .. run.created_at .. ")"
 end
 
---- Main's newest completed full run that is not `run`; nil where the newest
---- 50 of each event hold none that passed or failed.
+--- Returns main's newest completed full run other than `run`, or nil if the newest 50 runs of each event include no
+--- run that passed or failed.
 local function main_run(client: GithubApi.Client, repository: string, run: RunItem): RunItem?
   local newest: RunItem? = nil
   local newest_at = 0
@@ -134,8 +132,7 @@ local function main_run(client: GithubApi.Client, repository: string, run: RunIt
   return newest
 end
 
---- What `cosmic-ci failed` prints of the run `id` of `repository`. Raises
---- where GitHub refuses a request.
+--- Returns what `cosmic-ci failed` prints for run `id` in `repository`. Raises if GitHub refuses a request.
 function Failed.report(client: GithubApi.Client, repository: string, id: integer): string
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id)))
   local run = assert(RUN:decode_into(text))
@@ -194,9 +191,8 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   return table.concat(out, "\n") .. "\n"
 end
 
---- The run `word` names, by its id or by the address of its page, or of a
---- job of it, in `repository`; nil where it names none, or one attempt of
---- it, as only the latest is read.
+--- Returns the run id that `word` names in `repository`, given as an id, a run page address, or a job page address.
+--- Returns nil if `word` does not name a run or names a specific attempt, because only the latest attempt is read.
 function Failed.run_id(word: string, repository: string): integer?
   local page = "https://github.com/" .. repository .. "/actions/runs/"
   local digits = if word:sub(1, #page) == page then word:sub(#page + 1):match("^%d+") else word:match("^%d+$") end
@@ -204,9 +200,8 @@ function Failed.run_id(word: string, repository: string): integer?
   return math.tointeger(tonumber(digits))
 end
 
---- `cosmic-ci failed RUN`: 0 once it has said what failed, 2 for a line it
---- cannot read, 1 where there is no token or GitHub refused. `client`
---- stands in for the live one.
+--- Runs `cosmic-ci failed RUN`. Returns 0 after printing what failed, 2 if the command line is invalid, or 1 if there
+--- is no token or GitHub refuses a request. `client` replaces the live client.
 function Failed.command(words: {string}, client?: GithubApi.Client): integer
   local env = Env.all()
   local repository = env["GITHUB_REPOSITORY"] or ""

@@ -1,11 +1,10 @@
---- ci.yml (JSON5 with comments) as the tests that read it take it: the
---- parts of a job they look at, as records, so a test checks a field's
---- type by reading it and no more by a cast.
+--- Record types for the parts of ci.yml (JSON5 with comments) that tests read. A test checks a field's type by
+--- reading it instead of casting.
 local Shape = require("cosmic.shape")
 
 local record CiWorkflow
-  --- One step of a job. Its `with` and a matrix entry may hold a value
-  --- that is no string, so those are read as the test needs them.
+  --- One step of a job. Its `with` and a matrix entry may hold a value that is not a string, so each test reads them
+  --- as needed.
   record Step
     id?: string
     run?: string
@@ -33,8 +32,8 @@ end
 
 local DOCUMENT <const> = Shape.record_of("CiWorkflow.Document")
 
---- The document `text` holds, which raises where it is no workflow of
---- the shape the tests read.
+--- Parses `text` and returns the workflow document. Raises if `text` does not match the workflow shape the tests
+--- read.
 function CiWorkflow.parse(text: string): CiWorkflow.Document
   local document, trouble = DOCUMENT:decode_into(text, { json5 = true, hash_comments = true })
   assert(document ~= nil, trouble)

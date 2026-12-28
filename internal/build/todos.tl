@@ -1,24 +1,19 @@
---- `cosmic todos`: every `TODO:` comment in the tree, each with the
---- commit that last touched its line and when, as `git blame` says.
+--- `cosmic todos`: lists every `TODO:` comment in the tree, along with the commit and date that last touched its line
+--- from `git blame`.
 ---
---- The index is built by the build itself: [`internal.build.work.stage`] scans each
---- file it stages ([`lang.todo_scan`]) as it reads it, into `todos` in
---- `build.db`. That covers what the build consumes (Teal and, in
---- cosmic's own tree, the C core, build.zig, bin/zig and the patch
---- records, whose notes and replace blocks alone are the tree's own:
---- [`internal.build.todo_record`]) and, through
---- `scanned`, everything else the walk passes: scripts and, in cosmic's
---- own tree, `bin/`, `eval/`, `internal/ci/` and `.github/` (workflows, actions
---- and scripts). `scanned` fingerprints those files, which are read only
---- when the fingerprint moves. Blame is kept in `blames`, and only this
---- verb runs git. With no git, or outside a repository, TODOs are still
---- listed, with no commit.
+--- The build maintains the index itself. [`internal.build.work.stage`] scans each file it stages with
+--- [`lang.todo_scan`] and writes the results to `todos` in `build.db`. That covers everything the build consumes:
+--- Teal files and, in cosmic's own tree, the C core, build.zig, bin/zig and the patch records (whose notes and
+--- replace blocks belong to the tree: [`internal.build.todo_record`]). Through `scanned`, it also covers other files
+--- the walk passes: scripts and, in cosmic's own tree, `bin/`, `eval/`, `internal/ci/` and `.github/` (workflows,
+--- actions and scripts). `scanned` fingerprints those files and reads them only when the fingerprint changes. Blame
+--- data lives in `blames`, and only this verb runs git. Without git, or outside a repository, TODOs are still listed
+--- without commit info.
 ---
---- It only reads ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `reads`, set in [`cmd/cosmic/todos.tl`]): it waits for no other
---- run. Where one holds `build.db`'s write lock, or the check of the
---- tool before it went on without holding the tool to the tree
---- ([`reboot.unchecked`]), it stages and blames nothing and lists what
---- is committed there (`read`).
+--- This verb only reads (`reads` on `Spec` in [`cmd/cosmic/verb_spec.tl`], set in [`cmd/cosmic/todos.tl`]), so it
+--- does not wait for other runs. If another run holds `build.db`'s write lock, or the pre-run tool check continued
+--- without matching the tool to the tree ([`reboot.unchecked`]), it skips staging and blaming and lists what is
+--- already committed (`read`).
 
 local work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
@@ -39,9 +34,8 @@ local logger = require("internal.build.logger")
 local log = logger.log
 
 local record todos
-  --- One comment the working database holds that opens with a near
-  --- miss of the indexed spelling ([`lang.todo_scan.misses`]): where,
-  --- and the opening as written.
+  --- A comment in the working database that opens with a near miss of the indexed TODO spelling
+  --- ([`lang.todo_scan.misses`]): its location and the opening as written.
   record Miss
     file: string
     line: integer
@@ -89,13 +83,13 @@ local record todos
     all: {Todo}
     blamed: integer
     misses: {todos.Miss}
-    --- Each matching TODO's rank, for a search; nil for none.
+    --- Each matching TODO's rank for a search, or nil when there is no search.
     ranks: {integer:integer}?
   end
 
   --- A command line split by `arguments`.
   record Arguments
-    --- As [`internal.build.narrow.paths`] returns them; none for the whole tree.
+    --- Paths as returned by [`internal.build.narrow.paths`], or empty for the whole tree.
     paths: {string}
     --- The words read as paths, as written.
     named: {string}
@@ -104,7 +98,7 @@ local record todos
   end
 end
 
---- What `git blame --line-porcelain` said, by final line number.
+--- Parses `git blame --line-porcelain` output into a table keyed by final line number.
 function todos.parse_blame(porcelain: string): {integer:todos.Blame}
   local out: mut {integer:todos.Blame} = {}
   local current: todos.Blame? = nil
@@ -133,18 +127,15 @@ function todos.parse_blame(porcelain: string): {integer:todos.Blame}
   return out
 end
 
---- How long one git call may take before it is ended and its output
---- taken as none: a TODO is listed unblamed rather than not at all.
+--- Maximum time a single git call may run before it is stopped and its output discarded, so a TODO is listed unblamed
+--- rather than omitted.
 local git_timeout_ns = Clock.seconds(30)
 
---- A stand-in for git, which [`todos.list`] takes in its place: returns
---- the output of one call's arguments (past `-C root`) where it succeeds
---- and nil where git would fail. A caller that names none runs the
---- system's git.
+--- Stand-in for git passed to [`todos.list`]. Returns the output for one call's arguments (after `-C root`) on
+--- success, or nil if git would fail. When nil, the system's git runs instead.
 local type GitRunner = function(root: string, args: {string}): string?
 
---- Runs git in `root`, its output when it succeeds, through `run_git`
---- where one is given.
+--- Runs git in `root` (using `run_git` if provided). Returns its output on success, or nil on failure.
 local function git(root: string, args: {string}, run_git: GitRunner?): string?
   if run_git ~= nil then
     return run_git(root, args)
@@ -167,14 +158,13 @@ local function git(root: string, args: {string}, run_git: GitRunner?): string?
   return result_stdout
 end
 
---- Whether `root` lies in a git repository: whether it, or a directory
---- above it, holds a `.git` -- a repository's directory, or a
---- worktree's file -- as git looks for one. A repository named by
---- GIT_DIR alone, with no `.git` above the tree, is not looked for.
+--- Returns true if `root` or an ancestor directory contains a `.git` entry (a repository directory or a worktree
+--- file), as git looks for one. Does not check for a repository named by GIT_DIR alone without a `.git` above the
+--- tree.
 local function in_repository(root: string): boolean
   local dir, _ = Fs.absolute(root)
   while dir ~= nil do
-    -- One that cannot be looked at (EACCES) is none git could open.
+    -- If `.git` cannot be accessed (EACCES), git could not open it either.
     local there_status, _ = Fs.status(dir .. "/.git")
     local there = there_status ~= nil and there_status.exists
     if there == true then return true end
@@ -185,10 +175,9 @@ local function in_repository(root: string): boolean
   return false
 end
 
---- The commit `HEAD` names, or "" with no git or no repository. Outside
---- a repository no git is looked for or started, and so none of the
---- blame after it: a tree that is no checkout lists its TODOs unblamed
---- and reads nothing of the system's.
+--- Returns the commit `HEAD` names, or "" if git is unavailable or `root` is not in a repository. Outside a
+--- repository, git is neither looked for nor started, and blame is skipped: a tree that is not a checkout lists its
+--- TODOs unblamed and reads nothing from the system.
 local function head_of(root: string, run_git: GitRunner?): string
   if not in_repository(root) then
     return ""
@@ -200,19 +189,18 @@ local function head_of(root: string, run_git: GitRunner?): string
   return out:match("^(%x+)") or ""
 end
 
---- How many `git blame` calls run at once: one per processor, up to a
---- few, since each is a short process mostly waiting on the disk.
+--- Returns the number of `git blame` calls that run at once. The count is one per processor, up to a few, because
+--- each call is a short process mostly waiting on the disk.
 local function blame_jobs(): integer
   return math.max(1, math.min(8, Proc.cpu_count()))
 end
 
---- The commits blame passes over, one hash a line, when the tree's root
---- holds the file: a commit that only rewrote lines (a sweep of the
---- tree's comments) leaves each line on the commit that wrote it.
+--- File at the tree's root listing commits that `git blame` skips, one hash per line. When the file exists, a commit
+--- that only rewrote lines (such as a sweep of the tree's comments) leaves each line on the commit that wrote it.
 local IGNORED_REVS <const> = ".git-blame-ignore-revs"
 
---- The arguments of the `git blame` that says who wrote `lines` of `file`,
---- past the commits `ignored` (a file of them) lists, where there is one.
+--- Returns the `git blame` arguments to blame `lines` of `file`, skipping the commits listed in the file `ignored` if
+--- given.
 local function blame_args(file: string, lines: {integer}, ignored: string?): {string}
   local args: mut {string} = { "blame", "--line-porcelain" }
   if ignored ~= nil then
@@ -228,7 +216,7 @@ local function blame_args(file: string, lines: {integer}, ignored: string?): {st
   return args
 end
 
---- The file of commits to pass over, where `root` holds one.
+--- Returns the path to the file of commits to skip if it exists in `root`, or nil.
 local function ignored_revs(root: string): string?
   local listed_status, _ = Fs.status(root .. "/" .. IGNORED_REVS)
   local listed = listed_status ~= nil and listed_status.exists
@@ -236,8 +224,7 @@ local function ignored_revs(root: string): string?
   return nil
 end
 
---- One `git blame` under way: when it must be given up on, what it said
---- once it has ended (nil where it failed), and how to drop it.
+--- A running `git blame` call: its deadline, its output once it ends (nil if it failed), and how to drop it.
 local record BlameRun
   file: string
   deadline: integer
@@ -246,15 +233,14 @@ local record BlameRun
   drop: function()
 end
 
---- How [`blame_all`] runs its blames: `start` begins the one with these
---- arguments, and `wait` returns which of the `running` has ended, or
---- none and whether supervising them failed.
+--- How [`blame_all`] runs its blames: `start` begins a blame with the given arguments, and `wait` returns the run in
+--- `running` that has ended, or nil and whether supervision failed.
 local record Blamer
   start: function(file: string, args: {string}): BlameRun?
   wait: function(running: {BlameRun}): BlameRun?, boolean
 end
 
---- A [`Blamer`] that starts the system's git `program` in `root`.
+--- Returns a [`Blamer`] that starts the system's git `program` in `root`.
 local function spawning(program: string, root: string): Blamer
   local run_of: mut {Child.Handle:BlameRun} = {}
   return {
@@ -297,8 +283,8 @@ local function spawning(program: string, root: string): Blamer
   }
 end
 
---- A [`Blamer`] that calls `run_git` for each blame at its start, so
---- every one has ended as soon as it is asked of.
+--- Returns a [`Blamer`] that calls `run_git` when each blame starts, so every blame has already ended by the time it
+--- is checked.
 local function answering(run_git: GitRunner, root: string): Blamer
   return {
     start = function(file: string, args: {string}): BlameRun?
@@ -316,12 +302,10 @@ local function answering(run_git: GitRunner, root: string): Blamer
   }
 end
 
---- Blame for the first line of each TODO in several files, by file,
---- running the calls [`blame_jobs`] at a time, past the commits
---- `IGNORED_REVS` lists; a file git has nothing to
---- say about maps to an empty table. Once `guard` has caught a signal,
---- it ends every git and stops. With `run_git`, each call's output
---- is what it returns, and no process starts.
+--- Returns blame for the first line of each TODO across files, keyed by file. Runs up to [`blame_jobs`] git calls at
+--- a time, skipping commits listed in `IGNORED_REVS`. A file with no git output maps to an empty table. Once `guard`
+--- catches a signal, every running git process is ended and blaming stops. If `run_git` is given, its return value is
+--- used as each call's output and no process starts.
 local function blame_all(root: string, lines: {string:{integer}}, order: {string},
                          guard: Signal.Guard?,
                          run_git: GitRunner?): {string:{integer:todos.Blame}}
@@ -331,7 +315,7 @@ local function blame_all(root: string, lines: {string:{integer}}, order: {string
   if run_git ~= nil then
     blamer = answering(run_git, root)
   else
-    -- git as `git` finds it, found once for every call.
+    -- Locate `git` once and reuse it for every call.
     local program, _ = Proc.find("git")
     if program == nil then
       for _, file in ipairs(order) do
@@ -385,12 +369,10 @@ local function blame_all(root: string, lines: {string:{integer}}, order: {string
   return out
 end
 
---- [`blame_all`] under a [`Signal.guard`]: SIGHUP, SIGINT or SIGTERM ends every git
---- still running, then this process when the guard closes, as
---- [`internal.build.test`] does for its workers. Under a guard of its caller's
---- (todos's `run` called in-process under one), the signal is left to
---- that one. Unguarded where no guard can be had, where a signal acts
---- as it would.
+--- Runs [`blame_all`] under a [`Signal.guard`]. SIGHUP, SIGINT or SIGTERM ends every running git process, then ends
+--- this process when the guard closes, as [`internal.build.test`] does for its workers. If the caller already holds a
+--- guard (such as `run` called in-process), the signal is left to the caller's guard. If no guard can be opened, runs
+--- unguarded and signals act as usual.
 local function blame_files(root: string,
                            lines: {string:{integer}},
                            order: {string},
@@ -402,7 +384,7 @@ local function blame_files(root: string,
   return blame_all(root, lines, order, guard, nil)
 end
 
---- Whether a commit hash is the one blame gives a line not committed.
+--- Returns true if the commit hash is the hash blame gives an uncommitted line.
 local function uncommitted(commit: string): boolean
   return commit:match("^0+$") ~= nil
 end
@@ -415,9 +397,8 @@ local record Row
   blamed: boolean
 end
 
---- Every TODO in the staged tree with what is known of its blame, in
---- file and line order: a row with no blame for `head` has `commit` ""
---- and `blamed` false.
+--- Returns every TODO in the staged tree with its known blame, in file and line order. A row with no blame for `head`
+--- has `commit` "" and `blamed` false.
 local function rows_of(db: Database, head: string): {Row}?, string
   local answered, answer_why = db:map(
     "SELECT f.path, t.line, t.last, t.text, t.sha256, b.commit_id, " ..
@@ -449,13 +430,11 @@ local function rows_of(db: Database, head: string): {Row}?, string
   return answered, ""
 end
 
---- Moves the blame recorded at an earlier `HEAD` on to `head`, for
---- every file the commits between them did not touch: git blames such
---- a file's lines on the same commits as before. That takes two git
---- calls per earlier `HEAD`, whatever the number of files. A file they
---- touched, or every file when the earlier `HEAD` is not an ancestor of
---- this one -- a rebase or a reset, which may have dropped the commits
---- the rows name -- is left to be blamed again.
+--- Moves the blame recorded at an earlier `HEAD` to `head` for every file not touched by the commits between them,
+--- because git blames those lines on the same commits as before. This takes two git calls per earlier `HEAD`,
+--- regardless of the number of files. Any file touched between them is left to be blamed again. If the earlier `HEAD`
+--- is not an ancestor of `head` (after a rebase or reset that may have dropped referenced commits), every file is
+--- left to be blamed again.
 local function carry_forward(db: Database, root: string, head: string,
                              run_git: GitRunner?): boolean, string
   if head == "" then
@@ -480,8 +459,7 @@ local function carry_forward(db: Database, root: string, head: string,
       for path in changed:gmatch("([^\n]+)") do
         touched[path] = true
       end
-      -- A commit blame now passes over, or no longer does, may be the
-      -- one any line is blamed on.
+      -- A commit added to or removed from the ignored-revs file may be the commit that any line is blamed on.
       local ignore_moved = touched[IGNORED_REVS] == true
       local kept, rows_trouble = db:rows(
         "SELECT DISTINCT path FROM blames WHERE head = ?1", { { text = old } })
@@ -503,14 +481,11 @@ local function carry_forward(db: Database, root: string, head: string,
   return true, ""
 end
 
---- Drops the blame of every line blamed on an edge of history that is
---- no edge now: after `git fetch --unshallow` (or `--deepen`) the commit a
---- shallow clone stopped at has parents again, and blame names the
---- commit that really wrote the line. A root commit stays an edge, so a
---- line blamed on it keeps its blame. One git call that reads only the
---- edge commits (`rev-list --no-walk --parents`: a shallow clone's edge
---- shows no parents), and only when some line is blamed on an edge; where
---- git fails, the blame is kept.
+--- Drops the blame of every line blamed on an edge of history that is not an edge now. After `git fetch --unshallow`
+--- or `--deepen`, the commit a shallow clone stopped at has parents again, and blame names the commit that really
+--- wrote the line. A root commit stays an edge, so a line blamed on it keeps its blame. Runs one git call
+--- (`rev-list --no-walk --parents`) that reads only the edge commits, and only when a line is blamed on an edge. A
+--- shallow clone's edge shows no parents. If git fails, the blame is kept.
 local function drop_stale_edges(db: Database, root: string, head: string,
                                 run_git: GitRunner?): boolean, string
   if head == "" then
@@ -554,9 +529,8 @@ local function drop_stale_edges(db: Database, root: string, head: string,
   return true, ""
 end
 
---- Blames every row not yet blamed for `head`, one git call per file,
---- keeping what it says in `blames`, and drops the rows there no TODO
---- stands on any more. Returns how many files it blamed.
+--- Blames every row not yet blamed for `head` (one git call per file), stores the results in `blames`, and drops rows
+--- with no matching TODO. Returns the number of files blamed.
 local function blame_rows(db: Database, root: string, head: string,
                           rows: {Row}, run_git: GitRunner?): integer?, string
   local pruned, prune_trouble = db:run(
@@ -616,7 +590,7 @@ local function blame_rows(db: Database, root: string, head: string,
   return #order, ""
 end
 
---- `rows` as a listing, `blamed` files having been blamed for it.
+--- Returns `rows` as a listing with `blamed` as the count of blamed files.
 local function listing_of(rows: {Row}, blamed: integer): todos.Listing
   local out: mut {todos.Todo} = {}
   for _, row in ipairs(rows) do
@@ -625,10 +599,9 @@ local function listing_of(rows: {Row}, blamed: integer): todos.Listing
   return { todos = out, blamed = blamed }
 end
 
---- Every TODO in the tree staged into `db`, blamed where git can,
---- in file and line order, and how many files had to be blamed. `run_git`,
---- where given, runs every git call in the system's place (a test's
---- recorded output); the tree must still lie in a repository.
+--- Returns every TODO in the tree staged into `db` in file and line order, blamed when git can, along with how many
+--- files were blamed. If `run_git` is given, it handles every git call instead of the system git (for a test's
+--- recorded output). The tree must still be in a repository.
 function todos.list(db: Database, root: string,
                     run_git?: function(root: string, args: {string}): string?
 ): todos.Listing?, string
@@ -652,10 +625,9 @@ function todos.list(db: Database, root: string,
   return listing_of(rows, blamed), ""
 end
 
---- Every TODO `db` holds, as [`todos.list`] returns, but writing
---- nothing: a TODO not yet blamed for `HEAD` is listed with no commit,
---- and none is blamed. What `todos` lists from a working database
---- another run holds the write lock of.
+--- Returns every TODO that `db` holds, as [`todos.list`] does, without writing anything. A TODO not yet blamed for
+--- `HEAD` is listed with no commit, and no TODO is blamed. This is what `todos` lists from a working database when
+--- another run holds the write lock.
 local function read(db: Database, root: string): todos.Listing?, string
   local rows, trouble = rows_of(db, head_of(root, nil))
   if rows == nil then
@@ -664,10 +636,9 @@ local function read(db: Database, root: string): todos.Listing?, string
   return listing_of(rows, 0), ""
 end
 
---- Every near miss `db` holds, in file order, but a bare `TODO` in Markdown,
---- where a `#` or `*` line is a heading or a list item rather than a
---- comment. Read apart here, since a row is the bytes' alone and says
---- nothing of the file's name.
+--- Returns every near miss in `db` in file order, except a bare `TODO` in Markdown, where a `#` or `*` line is a
+--- heading or a list item rather than a comment. Filtered here because a stored row depends only on the file's bytes
+--- and does not record the file's name.
 local function misses_of(db: Database): {todos.Miss}?, string
   local answered, answer_why = db:map(
     "SELECT f.path, m.line, m.spelling FROM " ..
@@ -681,9 +652,8 @@ local function misses_of(db: Database): {todos.Miss}?, string
   return answered, ""
 end
 
---- A time in seconds since the epoch as its UTC date, `YYYY-MM-DD`, or
---- `??????????` for one outside what Time's nanoseconds hold (a forged
---- commit date), rather than a date the product wrapped to.
+--- Formats `seconds` since the epoch as a UTC date (`YYYY-MM-DD`). Returns `??????????` if `seconds` falls outside
+--- the nanosecond range of Time (such as a forged commit date), instead of a wrapped date.
 function todos.date(seconds: integer): string
   if seconds < math.mininteger // Clock.seconds(1) + 1 or seconds > math.maxinteger // Clock.seconds(1) then
     return "??????????"
@@ -691,10 +661,9 @@ function todos.date(seconds: integer): string
   return Time.format_date(Clock.seconds(seconds))
 end
 
---- One TODO as `todos` lists it: where, when, which commit, and what,
---- a link shown as its code span ([`link_text.unlinked`]). A line blamed on
---- the edge of a shallow history (`^`) is older than the date says, so its
---- date is `unknown`.
+--- Formats `todo` as `todos` lists it: location, date, commit, and text, with links shown as their code spans
+--- ([`link_text.unlinked`]). A line blamed on the edge of a shallow history (`^`) is older than that commit's date,
+--- so its date is `unknown`.
 function todos.render(todo: todos.Todo): string
   local when = "----------"
   local commit = "-------"
@@ -706,9 +675,8 @@ function todos.render(todo: todos.Todo): string
     " " .. link_text.unlinked(todo.text)
 end
 
---- `query`'s words as an FTS5 query every one of them must match, each
---- quoted so it reads as a literal rather than as FTS5 syntax -- as
---- `cosmic docs` searches.
+--- Returns the words of `query` as an FTS5 query that requires every word to match, matching how `cosmic docs`
+--- searches. Each word is quoted so FTS5 treats it as a literal rather than syntax.
 local function quoted_words(query: string): string
   local words: mut {string} = {}
   for word in query:gmatch("[%w_]+") do
@@ -717,10 +685,9 @@ local function quoted_words(query: string): string
   return table.concat(words, " ")
 end
 
---- The TODOs whose text matches `query`, as the rank of each by `id`,
---- best first from 1. The query is FTS5's own syntax -- a "phrase",
---- OR, a prefix* -- when it parses as that, and its words, each quoted
---- and every one required, when it does not (as [`cosmic.sys`] does not).
+--- Returns the TODOs whose text matches `query` as a map from `id` to rank, starting at 1 for the best match. Parses
+--- `query` as FTS5 syntax (a "phrase", OR, a prefix*) when valid. Otherwise (as for [`cosmic.sys`], which is not valid
+--- FTS5 syntax), quotes each word and requires every word to match.
 function todos.search(db: Database, query: string): {integer:integer}?, string
   local sql = "SELECT rowid FROM todos_fts WHERE todos_fts MATCH ?1 ORDER BY rank"
   local first, _ = db:rows(sql, { { text = query } })
@@ -745,18 +712,16 @@ function todos.search(db: Database, query: string): {integer:integer}?, string
   return out, ""
 end
 
---- The command line's words split into paths and words to search the
---- TODOs for. A word is a path when it names one that can be looked at,
---- absolutely or relative to `root` (the working directory `run`
---- resolves). Paths narrow the listing as [`internal.build.narrow`] reads them for
+--- Splits `argv` into paths and search words. A word is treated as a path when it resolves absolutely or relative to
+--- `root` (the working directory `run` resolves). Paths narrow the listing as [`internal.build.narrow`] does for
 --- every verb; `.` names the whole tree, so it narrows nothing.
 function todos.arguments(root: string, argv: {string}): todos.Arguments
   local named: mut {string} = {}
   local written: mut {string} = {}
   local words: mut {string} = {}
   for _, word in ipairs(argv) do
-    -- A path when it names one, and words to search for when not, as
-    -- `cosmic docs` takes a symbol first and words after.
+    -- Treat an argument as a path if it resolves, and as a search word otherwise, like `cosmic docs` takes a symbol
+    -- first and words after.
     local full = if word:sub(1, 1) == "/" then word else root .. "/" .. word end
     local absolute, _ = Fs.absolute(full)
     if word ~= "" and absolute ~= nil then
@@ -769,34 +734,29 @@ function todos.arguments(root: string, argv: {string}): todos.Arguments
   return { paths = narrow.paths(root, named), named = written, words = words }
 end
 
---- Where the tree keeps the git output its tests replay: recordings that
---- hold `TODO:` lines of their own, which are not the tree's.
+--- Directory of recorded git output that tests replay. These recordings contain `TODO:` lines of their own that do
+--- not belong to the tree.
 local FIXTURES <const> = "testdata/todos_git/"
 
---- Whether `file` is one of the recorded git outputs ([`FIXTURES`]).
+--- Returns true if `file` is one of the recorded git outputs ([`FIXTURES`]).
 local function fixture(file: string): boolean
   return file:sub(1, #FIXTURES) == FIXTURES
 end
 
---- The index `cosmic todos` reads: stages the tree as a build does (or
---- reads what is committed, where another run holds the working
---- database), blames the files that moved, and searches for `query`
---- when it is not empty. Returns nil and the exit status when it
---- cannot, having said why. `query` is the words to search the TODOs' text
---- for, "" for none. `seen` is how a test has the check see the running tool
---- ([`reboot.Seen`]).
+--- Returns the index that `cosmic todos` reads. Stages the tree as a build does (or reads committed data if another
+--- run holds the working database), blames the files that changed, and searches for `query` when it is not empty.
+--- Returns nil and an exit status on failure, after logging the reason. `query` is the text to search TODOs for, or
+--- "" for no search. `seen` lets a test control how the check sees the running tool ([`reboot.Seen`]).
 function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.Indexed) | (nil, integer)
   local standing, standing_trouble = reboot.standing(root, seen)
   if standing == nil then
     log:complain("todos: " .. standing_trouble)
     return nil, 5
   end
-  -- Made again where it is of another schema and no run holds it, as a
-  -- build makes it, unless a newer tool made it and this is not the
-  -- tree's own; where the check above went on without holding the
-  -- tool to the tree, this tool's code may be older than the tree's, so
-  -- it stages nothing and reads what is there, where this tool's code
-  -- staged it ([`work.other_code`]).
+  -- Remake the working database if it has another schema and no run holds it, as a build does, unless a newer tool
+  -- created it and this is not the tree's own binary. If the check above proceeded without verifying the tool against
+  -- the tree, this tool's code may be older than the tree's; stage nothing and read what is already there, provided
+  -- this tool's code staged it ([`work.other_code`]).
   local handle: work.Handle? = nil
   local other: string? = nil
   if not reboot.unchecked(root) then
@@ -809,10 +769,9 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
   end
   local db: Database
   if handle ~= nil then
-    -- Staged and blamed under the write lock, which a `cosmic test`
-    -- started meanwhile waits for. That is seconds, and only for a tree
-    -- not blamed before, since a later run blames the files that moved
-    -- alone: less than a second transaction would cost in code.
+    -- Stage and blame under the write lock. A `cosmic test` started meanwhile waits for it, which takes seconds only
+    -- on a tree not blamed before, because later runs blame only the files that changed. This is simpler than adding
+    -- a second transaction.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       local _, _ = work.abort(handle)
@@ -848,7 +807,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       log:complain("todos: no TODOs listed; the working database belongs to another tool")
       return nil, 5
     end
-    -- Rows this process did not stage: another code's it reads none of.
+    -- Refuse to read rows staged by another tool's code.
     local staged_by, staged_by_trouble = work.other_code(readable)
     if staged_by == nil and staged_by_trouble ~= "" then
       local _, _ = readable:close()
@@ -861,7 +820,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
       log:complain("todos: no TODOs listed; another tool's code staged the working database")
       return nil, 5
     end
-    -- A file whose tables are not this tool's, though its stamps say so, is read no more than another tool's is.
+    -- Refuse to read a database whose tables do not match this tool's schema, even if its stamps match.
     local typed, typed_trouble = Sqlite.hold(readable, work_schema.Database)
     if typed == nil then
       local _, _ = readable:close()
@@ -875,8 +834,7 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     end
     db = typed
   end
-  -- Each step's trouble ends the run with `db` let go: a handle's, as a
-  -- build abandons it; a read's, closed.
+  -- Logs `trouble` and releases `db`: aborts the handle if held, or closes `db` on a read-only run.
   local function failed(trouble: string): integer
     if handle ~= nil then
       local _, _ = work.abort(handle)

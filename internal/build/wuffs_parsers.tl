@@ -1,16 +1,12 @@
---- The C of the core's own parsers written in Wuffs, a language whose
---- compiler proves that no index leaves its bounds and no sum overflows
---- by accident.
+--- The C generated for the core's own parsers written in Wuffs, a language whose compiler proves that no index goes
+--- out of bounds and no sum overflows by accident.
 ---
---- `core/NAME.wuffs` is the parser, and `core/NAME_wuffs.h` the C its
---- compiler makes of it, which the C that makes Lua values of its
---- answers includes: `core/NAME.c`, but core/json.c for `jsontape`. Both are in the
---- tree, so that a build needs neither the compiler nor Go, which the
---- compiler is written in. The header's first comment names the version of
---- the compiler and the digest of the source it was made from:
---- internal/build/wuffs_parsers_test.tl holds each header to its source by
---- them, and [`bin/wuffs-parsers`] writes them
---- again.
+--- `core/NAME.wuffs` is the parser source, and `core/NAME_wuffs.h` is the generated C header. The C wrapper that
+--- turns the parser's results into Lua values (`core/NAME.c`, except core/json.c for `jsontape`) includes that
+--- header. Both files are in the tree, so a build needs neither the Wuffs compiler nor Go (which the compiler is
+--- written in). The header's first comment records the compiler version and the digest of its source.
+--- internal/build/wuffs_parsers_test.tl verifies each header against its source using those values, and
+--- [`bin/wuffs-parsers`] regenerates the headers.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -19,8 +15,8 @@ local String = require("cosmic.string")
 local layout = require("internal.build.c.layout")
 
 local record WuffsParsers
-  --- The pin of the vendored Wuffs, from the tree's root: its version is the
-  --- compiler's too, whose C calls that library's.
+  --- Path to the vendored Wuffs pin file from the tree's root. The Wuffs compiler uses the same version, and its
+  --- generated C calls that library.
   PIN: string
 end
 
@@ -30,10 +26,10 @@ WuffsParsers.PIN = "vendor/wuffs/PIN"
 --- [`core/wuffs.h`] includes from the vendored file.
 local BASE <const> = "#include \"./wuffs-base.c\"\n"
 
---- What the header of a parser ends with, after the compiler's C: the end of what [`WuffsParsers.opening`] begins.
+--- The closing text of a parser header after the compiler's C, ending what [`WuffsParsers.opening`] begins.
 local CLOSING <const> = "\n#pragma clang attribute pop\n"
 
---- The names of the parsers in `core/`, of the tree at the working directory, sorted.
+--- Returns the sorted names of the parsers in `core/` under the working directory.
 function WuffsParsers.names(): ({string}) | (nil, Failure)
   local entries, why = Fs.list("core")
   if entries == nil then return nil, why end
@@ -48,7 +44,7 @@ function WuffsParsers.names(): ({string}) | (nil, Failure)
   return out
 end
 
---- Where the parser `name` is, and where its C is, from the tree's root.
+--- Returns the path to parser `name` ([`source_path`]) or its generated C ([`header_path`]), from the tree's root.
 function WuffsParsers.source_path(name: string): string
   return "core/" .. name .. ".wuffs"
 end
@@ -57,15 +53,14 @@ function WuffsParsers.header_path(name: string): string
   return "core/" .. name .. "_wuffs.h"
 end
 
---- The version `pin`, the text of [`WuffsParsers.PIN`], names.
+--- Returns the version named by `pin`, the text of [`WuffsParsers.PIN`].
 function WuffsParsers.version(pin: string): string
   return (assert(pin:match("^version (%S+)\n"), WuffsParsers.PIN .. " names no version"))
 end
 
---- What the header of the parser `name` begins with, ahead of the compiler's C, where version
---- `version` of the compiler made it of `source`: a comment that names both, and what makes the C a library's to
---- this tree's checks, with no warning of ours, no finding of the analyzer and no mark of coverage, and its methods
---- static.
+--- Returns the opening lines for parser `name`'s header, ahead of the C that compiler `version` generates from
+--- `source`. The opening includes a comment naming both, marks the C as a library header for this tree's checks (no
+--- warnings, analyzer findings or coverage marks), and makes its methods static.
 function WuffsParsers.opening(name: string, source: string, version: string): string
   return table.concat({
     "/* The C of " .. WuffsParsers.source_path(name) .. ": do not edit it;",
@@ -85,9 +80,9 @@ function WuffsParsers.opening(name: string, source: string, version: string): st
   }, "\n")
 end
 
---- The header of the parser `name`: [`WuffsParsers.opening`], then `made`, the C that version `version` of the
---- compiler makes of `source`, laid out as the core's C is. nil and why for C that does not include the library's base
---- where it is looked for.
+--- Returns the formatted header for parser `name`: [`WuffsParsers.opening`] followed by `made`, the C that compiler
+--- `version` generates from `source`, laid out like the core's C. Returns nil and a failure if `made` does not
+--- include the library's base where expected.
 function WuffsParsers.header(name: string, source: string, version: string, made: string): (string) | (nil, Failure)
   local at, stop = made:find(BASE, 1, true)
   if at == nil or stop == nil then

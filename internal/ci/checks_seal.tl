@@ -1,24 +1,20 @@
---- The memo of the tree checks main's push made, sealed for its save (ci.yml's
---- "save the tree checks' memo"), which the next pull requests and
---- trains restore. The memo is the shared rows of the candidate's
---- internal/build/check_memo.tl (its table `check_memo_v1`), in `checks.db` of
---- the cache directory. A run of the format check writes them in write-ahead
---- mode and exits with them still in the `-wal` file beside it, which the
---- cache does not carry.
+--- Seals the tree checks memo produced by a push to main before saving it (ci.yml's "save the tree checks' memo") for
+--- later pull requests and trains to restore. The memo holds the shared rows of internal/build/check_memo.tl (table
+--- `check_memo_v1`) in `checks.db` inside the cache directory. The format check writes those rows in write-ahead mode
+--- and exits with them still in the adjacent `-wal` file, which the cache does not include.
 ---
---- To seal is to drop the rows the run did not make or take (stamped before
---- SINCE, in Unix seconds; every row a run of a fresh tree used is one
---- of those), copy the rest into the file itself, and leave it a file of one
---- piece (`journal_mode = DELETE`), small enough to keep per commit. A file
---- with no row, or no such table, is refused: a save of it would be the
---- newest, and the next runs would check from cold.
+--- Sealing drops rows the run did not write or use (those stamped before SINCE, in Unix seconds; every row a
+--- fresh-tree run used was written or used at or after SINCE). It then folds the remaining rows into the database
+--- file and switches to a single-file journal (`journal_mode = DELETE`), keeping it small enough to store per commit.
+--- A file with no rows or without `check_memo_v1` is refused: saving it would make it the newest cache, and later
+--- runs would check from cold.
 local Descriptor = require("internal.ci.descriptor")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 local Sqlite = require("cosmic.sqlite")
 
 local record ChecksSeal
-  --- What a seal came to: standard output and the diagnostics.
+  --- The result of sealing: exit code, standard output, and diagnostics.
   record Said
     code: integer
     out: string
@@ -29,8 +25,8 @@ end
 --- The shared rows' table, as internal/build/check_memo.tl names it.
 local TABLE <const> = "check_memo_v1"
 
---- Seals the memo at `path`, keeping the rows used at or after `since_s` (all of them where nil). 1 where the file
---- is no usable memo, 2 where `path` is not absolute, else 0.
+--- Seals the memo at `path`, keeping rows used at or after `since_s` (or all rows if `since_s` is nil). Returns exit
+--- code 0 on success, 1 if the file is not a usable memo, or 2 if `path` is not absolute.
 function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
   if path:sub(1, 1) ~= "/" or path:find("\0", 1, true) ~= nil then
     return { code = 2, out = "", err = "checks-seal: PATH must be an absolute path\n" }
@@ -75,7 +71,7 @@ function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
       String.counted(bytes, "byte") .. "\n", err = "" }
 end
 
---- `cosmic-ci checks-seal PATH [SINCE]`.
+--- Runs `cosmic-ci checks-seal PATH [SINCE]`.
 function ChecksSeal.command(argv: {string}): integer
   local since: integer? = nil
   local given = argv[2]

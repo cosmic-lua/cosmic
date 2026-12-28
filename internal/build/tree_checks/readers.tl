@@ -1,7 +1,12 @@
---- The checks of the tree over who reads what: every reader of the compiler's identity named, every reader of a meta
---- row a key leaves out named in internal/build/meta_keys.tl, the build directory
---- spelled by its module alone, every shared cache one that `cosmic cache` lists, every familiar command finding what
---- stands in for it, `package` read by the files that may, text loaded only where allowed.
+--- Tree checks over who reads what:
+---
+--- - every reader of the compiler's identity is listed
+--- - every reader of a meta row excluded from a key is listed in internal/build/meta_keys.tl
+--- - the build directory is spelled only by its own module
+--- - every shared cache is listed by `cosmic cache`
+--- - every familiar command finds what stands in for it
+--- - `package` is read only by allowed files
+--- - text is loaded only where allowed
 
 local cache_places = require("internal.build.cache_places")
 local key_parts = require("internal.build.key_parts")
@@ -17,14 +22,15 @@ local type Build = build_schema.Build
 local record tree_readers
 end
 
---- Whether `line` reads one of the `meta` rows `entry.keys` by its quoted
---- name, as [`Store.meta`] takes it (or a function of the module that
---- passes it on, `meta_of`); or reads a row by a name no reader can see:
---- [`Store.meta`] called with anything but a string, or with a string and
---- more (`"image_" .. rest`); or takes [`Store.meta`] as a value, in code,
---- (after an `=`, a `,` or a `(`), where an alias or a callback would read
---- any row. A declaration of the
---- function is none of these.
+--- Returns true if `line` does any of the following:
+---
+--- - reads one of the `meta` rows in `entry.keys` by its quoted name via [`Store.meta`] (or `meta_of`, a helper in
+---   the module that forwards it)
+--- - reads a row by a name this check cannot see: calls [`Store.meta`] with anything other than a string, or with a
+---   string followed by more (`"image_" .. rest`)
+--- - takes [`Store.meta`] as a value in code (after `=`, `,`, or `(`), where an alias or callback could read any row
+---
+--- Returns false for a function declaration.
 local function reads(line: string, entry: key_parts.MetaReaders): boolean
   -- Each read below names `meta`: a line without it is looked at no further.
   if line:find("meta", 1, true) == nil then return false end
@@ -55,32 +61,28 @@ local function reads(line: string, entry: key_parts.MetaReaders): boolean
   return false
 end
 
---- Whether `line`, code rather than a whole-line comment, quotes `key`.
+--- Returns true if `line` is code (not a whole-line comment) and quotes `key`.
 local function quotes(line: string, key: string): boolean
   if line:find("^%s*%-%-") ~= nil then return false end
   return line:find('"' .. key .. '"', 1, true) ~= nil or line:find("'" .. key .. "'", 1, true) ~= nil
 end
 
---- Each module of `db` that reads a row of the group `group` of
---- [`internal.build.key_parts`]' [`meta_readers`] (`compiler`, `image_hash`)
---- and `named` (by default the group's `readers` and `carriers`) does not
---- name, and then each it names that no longer reads one.
+--- Returns each module in `db` that reads a row of `group` in [`internal.build.key_parts`]' [`meta_readers`]
+--- (`compiler`, `image_hash`) but is not listed in `named` (defaulting to the group's `readers` and `carriers`),
+--- followed by each module in `named` that does not read a row.
 ---
---- A module reads one through [`Store.meta`], or in SQL over a handle
---- [`Store.databases`] returns: a module that refers to that function, by
---- the checker's `uses` rows, and quotes the row's name. [`Store.meta`]
---- raises for a row a test's store withholds, but a query finds no row, so
---- this check alone sees a read in SQL.
+--- A module reads a row either through [`Store.meta`] or in SQL over a handle returned by [`Store.databases`]
+--- (detected when the module refers to [`Store.databases`] in the checker's `uses` rows and quotes the row's name).
+--- [`Store.meta`] raises for a row that a test's store withholds, but a SQL query finds no row, so only this check
+--- catches a SQL read.
 ---
 -- TODO: see a module that is only handed such a handle, and one that runs a
 -- statement or binds a key another module spells, once the checker's report
 -- says which calls a value of [`Store.databases`] reaches.
---- A worker is given such a row only where its closure holds a reader the
---- map names ([`internal.build.key_parts`]'s `reads_meta`): the compiler's identity
---- is given by the running tool and held in the key of that test alone,
---- and a closure store carries `image_hash` for it alone. A reader the map
---- misses would leave a verdict standing that turned on a value no key
---- held, or be given no row.
+--- A worker receives such a row only if its closure includes a reader listed in the map
+--- ([`internal.build.key_parts`]'s `reads_meta`). The running tool supplies the compiler's identity, which only
+--- that test's key holds, and a closure store carries `image_hash` for that test alone. A reader missing from the map
+--- would either leave a verdict standing that depended on a value no key held, or receive no row.
 function tree_readers.meta_readers(db: Build, group: string, named?: {string}): {string}
   local entry = key_parts.meta_group(group)
   if entry == nil then
@@ -161,12 +163,10 @@ function tree_readers.meta_readers(db: Build, group: string, named?: {string}): 
   return missing
 end
 
---- Each module of `db`, tests, fixtures and [`internal.build.meta_keys`]
---- apart, that quotes the key of a row `rows` (by default
---- [`internal.build.meta_keys`]' own) leaves out of a key but that row's
---- `readers` does not name, and then each it names that no longer
---- quotes it. A reader the registry misses could turn a verdict on a row
---- no key holds, so it is argued in the registry first.
+--- Returns each module in `db` (excluding tests, fixtures, and [`internal.build.meta_keys`]) that quotes a meta key
+--- excluded by `rows` (defaulting to [`internal.build.meta_keys`]' own list) without being listed in that row's
+--- `readers`, followed by each module in `readers` that does not quote the key. A reader missing from the registry
+--- could make a verdict depend on a row no key holds, so it must be justified in the registry first.
 function tree_readers.left_out_readers(db: Build, rows?: {meta_keys.Row}): {string}
   local registry = rows or meta_keys.rows
   local modules, trouble = db:rows(
@@ -214,8 +214,8 @@ function tree_readers.left_out_readers(db: Build, rows?: {meta_keys.Row}): {stri
   return missing
 end
 
---- The files of the tree that may spell a path under the build directory
---- themselves rather than ask [`internal.build.paths`], each with why.
+--- Files in the tree that may spell a path under the build directory themselves instead of asking
+--- [`internal.build.paths`], and the reason for each.
 local spelled: {string: string} = {
   ["internal/build/key_parts.tl"] = "names the build directory in a verdict key by the name a " ..
     "declaration gives it, `o` below the tree's marker, wherever the host keeps it",
@@ -226,19 +226,17 @@ local spelled: {string: string} = {
     "cannot say where its build directory is",
 }
 
---- Whether `line`, code rather than a comment, joins a path to `/o`: a
---- build directory spelled by hand.
+--- Returns true if `line` is code (not a comment) that joins a path to `/o`, spelling a build directory by hand.
 local function spells_build_directory(line: string): boolean
   if line:find("^%s*%-%-") ~= nil then return false end
   return line:find("%.%.%s*([\"'])/o%1") ~= nil or line:find("%.%.%s*[\"']/o/") ~= nil
 end
 
---- Each line of a module of `db` but a test that spells a path under the
---- build directory by hand -- `root .. "/o"` -- where `excused` (by
---- default [`spelled`]) does not name its file, as `<file>:<line>: ...`,
---- and then each file `excused` names that no longer does. Only
---- [`internal.build.paths`] says where a build directory is, so boot, the verbs and
---- the rebuild lock cannot come to name different ones.
+--- Returns findings for every non-test module line in `db` that spells a path under the build directory by hand (such
+--- as `root .. "/o"`) if `excused` (defaults to [`spelled`]) does not list its file, formatted as
+--- `<file>:<line>: ...`. Also reports any file in `excused` that does not spell such a path. Only
+--- [`internal.build.paths`] defines where a build directory is, so boot, the verbs and the rebuild lock cannot name
+--- different directories.
 function tree_readers.build_directory(db: Build, excused?: {string: string}): {string}
   excused = excused or spelled
   local rows, trouble = db:rows(
@@ -306,14 +304,11 @@ local stand_ins_expected: {{string}} = {
   { "urandom", "Rand.entropy" },
 }
 
---- Each of `cases` (by default the tree's own), a command or call and
---- the function that stands in for it, that `cosmic docs <command>`,
---- looked up the way a project sees the standard library in `db`, does
---- not show that function first, after any raw [`cosmic.sys`]
---- binding of that name. What a newcomer types first is the command or
---- call they would have used elsewhere, so a doc comment that stops
---- naming its command is caught here, not by the next person who writes
---- the function again.
+--- Checks each pair of command or call and stand-in function in `cases` (defaults to the tree's own) against `db`,
+--- looked up the way a project sees the standard library. Returns a finding for each case where
+--- `cosmic docs <command>` does not show the stand-in function first, after any raw [`cosmic.sys`] binding of that
+--- name. Newcomers type the command or call they used elsewhere, so this catches a doc comment that omits its command
+--- before someone writes the function again.
 function tree_readers.stand_ins(db: Build, cases?: {{string}}): {string}
   local looked, trouble = docs.view({ db }, { true })
   if looked == nil then
@@ -348,8 +343,8 @@ function tree_readers.stand_ins(db: Build, cases?: {{string}}): {string}
   return out
 end
 
---- Whether `text` holds `word` with no letter, digit or `_` on either side of it, as a token that is the word does, or
---- after the escape `\z`, which a string's value leaves out: a source that does not is not lexed.
+--- Returns true if `text` contains `word` with no letter, digit or `_` on either side, or immediately after `\z`
+--- (which a string value strips). Used to skip lexing a source that cannot hold `word` as a token.
 local function holds_word(text: string, word: string): boolean
   local from = 1
   while true do
@@ -363,9 +358,9 @@ local function holds_word(text: string, word: string): boolean
   end
 end
 
---- The files that may read `package`, tests apart: the table that holds the loaded modules, the searchers that find them, `preload`,
---- `searchpath`, `loadlib` and the search paths. A module that reads them can load a module by a name it computes, which
---- the build does not see as an edge, so `require`, the one way the build follows, is the only way the rest load one.
+--- Files other than tests that may read `package` (loaded modules, searchers, `preload`, `searchpath`, `loadlib` and
+--- search paths). A module that reads `package` can load a module by a computed name, which the build does not track
+--- as an edge. Other modules must load modules only with `require`, which the build follows.
 local packagers: {string: string} = {
   ["internal/build/link_resolve.tl"] = "refuses a step into `package.loaded` or `package.preload` when it resolves a name",
   ["lang/removed_fix.tl"] = "reads the catalog from `package.loaded`",
@@ -375,14 +370,16 @@ local packagers: {string: string} = {
   ["cosmic/store.tl"] = "reads the store's searcher",
 }
 
---- Each read of `package` in `text`, that of the file `file` of the tree, unless it is one of `files` (by default [`packagers`]), as
---- `<file>:<line>: reads \`package\`...`: a name `package` that is no field (`t.package`, `s:package()`, `{ package = 1 }`, a field `package: T` declared),
---- so that an alias (`local p = package`), an index (`package["searchers"]`) and each field are all found.
+--- Returns each read of `package` in `text` (the source of `file`), formatted as
+--- `<file>:<line>: reads \`package\`...`, unless `file` is in `files` (defaults to [`packagers`]). Matches any
+--- identifier `package` that is not a field (`t.package`, `s:package()`, `{ package = 1 }`, or a declared
+--- `package: T` field), so aliases (`local p = package`), indexing (`package["searchers"]`) and field accesses are
+--- all found.
 function tree_readers.package_readers(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or packagers
   local out: mut {string} = {}
-  -- A test is exempt: the worker holds it to its closure, so a test that reads `package` can load nothing the build
-  -- does not follow, and it is no module a program carries.
+  -- Tests are exempt: the worker holds a test to its closure, so reading `package` cannot load anything the build
+  -- does not follow, and programs do not carry tests.
   if permitted[file] == nil and file:match("_test%.tl$") == nil and
       holds_word(text, "package") then
     local tokens = Lexer.lex(text, file).tokens
@@ -402,11 +399,10 @@ function tree_readers.package_readers(file: string, text: string, files?: {strin
   return out
 end
 
---- The files that turn text into a chunk, tests apart: `load` and the names of its family, which build a function from
---- Lua text. What such a chunk is handed is what it can reach, and a chunk of text no checker read reaches the
---- library with the checks the library would otherwise rely on being dead. So each file here loads text the build
---- itself wrote or a constant, and the reason says which; a file that loads other text is a path by which unchecked Lua
---- reaches `cosmic.*`, and is not added without the owner's say.
+--- Files other than tests that may turn Lua text into a chunk using `load` or its related functions. An unchecked
+--- chunk can reach whatever it is handed without the checks the library relies on. Each entry here loads either a
+--- constant or text written by the build, and its reason states which. A file that loads other text lets unchecked
+--- Lua reach `cosmic.*` and must not be added without the owner's approval.
 local loaders: {string: string} = {
   ["internal/build/child_policy_database_fixture.tl"] = "the main of a fixture program, a constant chunk of the test support",
   ["internal/build/database_start_fixture.tl"] = "the modules of a fixture database, compiled by the build and loaded to test a start",
@@ -423,9 +419,10 @@ local loaders: {string: string} = {
   ["lang/check_programs.tl"] = "the Lua the checker wrote of the programs it is tested on",
 }
 
---- Each use of `load`, `loadfile`, `dofile` or `loadstring` as a name in `text`, that of the file `file` of the tree,
---- unless it is one of `files` (by default [`loaders`]) or a test, as `<file>:<line>: ...`: a name that is no field (`t.load`, `s:load()`, a field
---- `load: T` declared) and no function being defined, so that a call, an alias and an argument are all found.
+--- Returns each use of `load`, `loadfile`, `dofile` or `loadstring` in `text` (the source of `file`), formatted as
+--- `<file>:<line>: ...`, unless `file` is a test or is listed in `files` (defaults to [`loaders`]). Matches any
+--- identifier that is not a field (`t.load`, `s:load()`, or a declared `load: T` field) and not a function being
+--- defined, so calls, aliases and arguments are all found.
 function tree_readers.text_loaders(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or loaders
   local named: {string: boolean} = { load = true, loadfile = true, dofile = true, loadstring = true }
@@ -463,13 +460,14 @@ function tree_readers.text_loaders(file: string, text: string, files?: {string: 
   return out
 end
 
---- The one file that sends descriptors, tests apart, and why.
+--- The only non-test file that may send descriptors, and the reason.
 local senders: {string: string} = {
   ["internal/cosmic/handoff.tl"] = "holds each socket it sends until the receiver has it, as macOS needs",
 }
 
---- Each use of `sendfds` as a field in `text`, that of the file `file` of the tree, unless it is one of `files` (by default
---- [`senders`]) or a test, as `<file>:<line>: ...`: the call and the function taken as a value alike, whatever name holds the module.
+--- Returns each use of `sendfds` as a field in `text` (the source of `file`), formatted as `<file>:<line>: ...`,
+--- unless `file` is a test or is listed in `files` (defaults to [`senders`]). Matches both calls and references to
+--- `sendfds` as a value, regardless of the variable name holding the module.
 function tree_readers.descriptor_senders(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or senders
   local out: mut {string} = {}
@@ -489,21 +487,21 @@ function tree_readers.descriptor_senders(file: string, text: string, files?: {st
   return out
 end
 
---- The files that may ask for a shared cache by a name that is no literal, each with the functions of its own that pass
---- one on, whose second argument is then the name: `location` is called from other files too.
+--- Files that may request a shared cache using a non-literal name, mapped to their own helper functions that forward
+--- a cache name as their second argument. `location` is also called from other files.
 local cache_passers: {string: {string}} = {
   ["internal/build/shared_sqlite.tl"] = { "location" },
   ["internal/build/zig.tl"] = { "located", "named" },
   ["internal/build/zig_caches.tl"] = { "located" },
-  -- It asks for each name of its own lists.
+  -- Requests each name in its own lists.
   ["internal/build/cache_places.tl"] = {},
 }
 
---- Each place in `text`, that of the file `file` of the tree, that gives a shared cache ([`Fs.cache_dir`]) a name which
---- `known` (by default [`cache_places.known`]) does not hold, or a name that is no literal where `passers` (by default
---- [`cache_passers`]) does not name the file, or that takes `cache_dir` as a value, as
---- `<file>:<line>: ...`. It is for a new cache that nobody listed, and does not see every way round it: a passer under
---- another name, a file that `passers` names, a path joined by hand. A test and an example are exempt.
+--- Checks `text` (the source of `file`) for invalid shared cache names in [`Fs.cache_dir`] calls and returns findings
+--- as `<file>:<line>: ...`. Reports any cache name not in `known` (defaults to [`cache_places.known`]), any
+--- non-literal name if `file` is not in `passers` (defaults to [`cache_passers`]), and any use of `cache_dir` as a
+--- value. This check catches unlisted new caches, not every workaround such as an aliased passer, a file listed in
+--- `passers` or a path joined by hand. Tests and examples are exempt.
 function tree_readers.cache_names(file: string, text: string, known?: {string}, passers?: {string: {string}}): {string}
   local out: mut {string} = {}
   local passed = passers or cache_passers
@@ -521,7 +519,7 @@ function tree_readers.cache_names(file: string, text: string, known?: {string}, 
   local function refuse(at: integer, why: string)
     out[#out + 1] = file .. ":" .. tostring(tokens.y[at]) .. ": " .. why
   end
-  --- Judges the name that token `at` begins, for the call at token `call`.
+  --- Checks the cache name starting at token `at` for the call at token `call`.
   local function judge(call: integer, at: integer)
     local after = words[at + 1]
     if kinds[at] == "string" and (after == "," or after == ")") then
@@ -542,7 +540,8 @@ function tree_readers.cache_names(file: string, text: string, known?: {string}, 
       local before = if owner ~= nil then words[i - 3] else words[i - 1] end
       local called = words[i + 1] == "(" and before ~= "function"
       if word == "cache_dir" then
-        -- Another function of the name takes no argument and is no field; `cache_dir = Fs.cache_dir` keeps the name.
+        -- Another function with the same name takes no argument and is not a field; `cache_dir = Fs.cache_dir` keeps
+        -- the name.
         if called and words[i + 2] ~= ")" then
           judge(i, i + 2)
         elseif owner ~= nil and before == "=" and words[i - 4] == "cache_dir" then
@@ -573,9 +572,10 @@ function tree_readers.cache_names(file: string, text: string, known?: {string}, 
   return out
 end
 
---- Each `@param` or `@return` line of a comment in `text`, that of the Teal file `file` of the tree, as
---- `<file>:<line>: ...`. A signature gives the names and types already, and nothing holds such a line to it. A line of a
---- string is none, and the core's C headers keep theirs, which their declarations are made from.
+--- Returns each `@param` or `@return` comment line in `text` (the Teal source of `file`), formatted as
+--- `<file>:<line>: ...`. The signature already gives the names and types, and nothing keeps these tags in sync with
+--- it. Lines inside strings are ignored, and the core's C headers keep their tags because their declarations are
+--- generated from them.
 function tree_readers.doc_tags(file: string, text: string): {string}
   local out: mut {string} = {}
   if text:find("@param", 1, true) == nil and text:find("@return", 1, true) == nil then

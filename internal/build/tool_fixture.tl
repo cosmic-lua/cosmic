@@ -1,7 +1,5 @@
---- What the tests of a verb that start this program share: a run of
---- `cosmic <words>` from a directory, and how it ended. Test support. The
---- sandbox tool tests pass descriptors and need 60 s: they have
---- [`cmd/cosmic/sandbox_tool_fixture.tl`].
+--- Shared test support for verb tests that run `cosmic <words>` from a directory and inspect how it ended. The
+--- sandbox tool tests pass descriptors and need 60 s. They use [`cmd/cosmic/sandbox_tool_fixture.tl`].
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -17,9 +15,8 @@ local record tool_fixture
   end
 end
 
---- Runs `cosmic <words>` in `dir`, feeding it `input` when given, and
---- returns how it ended. A child a signal ended has no code: -1 is none a
---- test expects. `words` is its command line after the program.
+--- Runs `cosmic <words>` in `dir`, feeding it `input` if given, and returns how it ended. A child ended by a signal
+--- has no exit code, so `code` is -1 (a value no test expects). `words` are the arguments after the program.
 function tool_fixture.cosmic(dir: string, words: {string}, input?: string): tool_fixture.Ran
   local started = Test.cosmic(words, {
     cwd = dir, stdout = "capture", stderr = "capture", input = input,
@@ -29,9 +26,10 @@ function tool_fixture.cosmic(dir: string, words: {string}, input?: string): tool
   return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "" }
 end
 
---- The modules that the processes which wrote their profiles into `dir` (`COSMIC_PROFILE`) loaded from the store,
---- as a set: each `[require:<module>]` span of their profiles (core/profile.h), read here by its pattern alone, so a
---- test that asks what a process loads loads no reader of its own. A run that wrote none gives an empty set.
+--- Returns the set of modules loaded from the store by processes that wrote their profiles to `dir`
+--- (`COSMIC_PROFILE`). Matches each `[require:<module>]` span in those profiles (core/profile.h) by pattern alone, so
+--- a test checking what a process loads does not load a profile reader of its own. Returns an empty set if no
+--- profiles were written.
 function tool_fixture.loaded(dir: string): {string: boolean}
   local out: mut {string: boolean} = {}
   local names, _ = Fs.list(dir)
@@ -44,13 +42,13 @@ function tool_fixture.loaded(dir: string): {string: boolean}
   return out
 end
 
---- What the program at `path` answers, run with no arguments.
+--- Runs the program at `path` with no arguments and returns the result.
 function tool_fixture.run_program(path: string): Child.Result
   return (assert(Child.run({ path }, {
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
 end
 
---- Whether the stderr of `r` holds `text`.
+--- Returns true if the stderr of `r` contains `text`.
 function tool_fixture.says(r: Child.Result, text: string): boolean
   return (r.stderr or ""):find(text, 1, true) ~= nil
 end

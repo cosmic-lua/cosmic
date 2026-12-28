@@ -1,5 +1,5 @@
---- The checks of the tree over its tests: no test returning early (a skip is [`Test.skip`]) and no test helper
---- copied from another file.
+--- Tree checks for test files: no test may return early (use [`Test.skip`] to skip), and no test helper may be copied
+--- from another file.
 
 local SyntaxNode = require("lang.syntax_node")
 local identity = require("internal.build.identity")
@@ -11,9 +11,9 @@ local tree_common = require("internal.build.tree_checks.common")
 local record tree_tests
 end
 
---- Each early return of a test in `text`, that of the file `file` of the tree, where that is a `*_test.tl` ([`TestReturns`]), as `<file>:<line>:
---- <test> returns early ...`. A test that cannot check its subject here declares `requires` or calls `Test.skip(reason)`
---- (doc/testing.md, "skipping"); a `return` passes having checked nothing.
+--- Returns each early return in a test in `text` (from `file`, if it is a `*_test.tl`; see [`TestReturns`]),
+--- formatted as `<file>:<line>: <test> returns early ...`. A test that cannot check its subject here declares
+--- `requires` or calls `Test.skip(reason)` (doc/testing.md, "skipping"); a `return` passes having checked nothing.
 function tree_tests.test_returns(file: string, text: string): {string}
   local out: mut {string} = {}
   -- A fixture of the CI driver runs in the fixture project the driver places it in, by that project's rules.
@@ -39,33 +39,33 @@ function tree_tests.test_returns(file: string, text: string): {string}
   return out
 end
 
---- The fewest tokens a helper has for [`test_clones`] to compare it. Below about 30, a wrapper that two files write
---- alike is no copy of the other.
+--- Minimum number of tokens a helper must have for [`test_clones`] to compare it. Below about 30 tokens, two files
+--- can write the same wrapper without copying each other.
 local CLONE_TOKENS = 30
 
---- A helper [`test_clones`] has read: where it is.
+--- Location of a helper read by [`test_clones`].
 local record CloneSite
   file: string
   line: integer
   name: string
 end
 
---- Whether [`tree_tests.test_clones`] looks for helpers in the file `file`, whose text is `text`.
+--- Returns true if [`tree_tests.test_clones`] inspects `file` (with contents `text`) for helpers.
 function tree_tests.holds_helpers(file: string, text: string): boolean
   return text:find("local function", 1, true) ~= nil and
     (file:match("_test%.tl$") ~= nil or file:match("_fixture%.tl$") ~= nil)
 end
 
---- Each top-level `local function` that is no test, of a `*_test.tl` or `*_fixture.tl` file among `sources`, pairs of a
---- path and a text, written token for token as one in another such file ([`TestClones`]), as
---- `<file>:<line>: <name> is ...`, one for each set of copies. A copy is fixed in one place: a helper goes into a shared
---- fixture (internal/build/test_support_fixture.tl, internal/build/test_sandbox_fixture.tl,
---- internal/build/child_policy_fixture.tl ...), and each file requires it.
+--- Checks `sources` (pairs of file path and text) for non-test top-level `local function` helpers in `*_test.tl` and
+--- `*_fixture.tl` files that match token for token across files ([`TestClones`]). Returns one finding per set of
+--- copies, formatted as `<file>:<line>: <name> is ...`. Move shared helpers into a shared fixture
+--- (internal/build/test_support_fixture.tl, internal/build/test_sandbox_fixture.tl,
+--- internal/build/child_policy_fixture.tl ...) and require them from each file.
 function tree_tests.test_clones(sources: {{string}}, threshold?: integer): {string}
   local least = threshold or CLONE_TOKENS
   local out: mut {string} = {}
-  -- Only the files that are tests or fixtures take part, on both sides of a pair. A helper is read only where its head
-  -- ([`TestClones`]'s `scan`) is another file's too.
+  -- Only test and fixture files take part, on both sides of a pair. A helper is read only if its head
+  -- ([`TestClones`]'s `scan`) also appears in another file.
   local scans: mut {string: TestClones.Scan} = {}
   local texts: mut {string: string} = {}
   local candidates: mut {string} = {}
@@ -84,8 +84,8 @@ function tree_tests.test_clones(sources: {{string}}, threshold?: integer): {stri
       end
     end
   end
-  -- The lines where a file's real top-level helpers begin, parsed whole once and only for a file a finding is made of:
-  -- a head in a long string that holds Teal source is no helper.
+  -- The lines where a file's real top-level helpers begin. A file is parsed whole once, and only if it has a finding:
+  -- a head in a long string that holds Teal source is not a helper.
   local real: mut {string: {string: boolean}} = {}
   local function is_real(file: string, line: integer): boolean, string
     local lines = real[file]
@@ -183,16 +183,17 @@ end
 --- the tests' own shells already need.
 local BASELINE_PROGRAMS: {string: boolean} = { sh = true, cat = true, env = true }
 
---- Files that look for a program they do not declare, by `<file> <program>`, each with what holds it.
+--- Files that look for a program they do not declare, keyed by `<file> <program>`, with the reason for each
+--- exemption.
 local PROGRAM_EXEMPT: {string: string} = {
   ["internal/build/fix/ignored_tool_test.tl git"] = "todo build-ignored-tool-test-no-git: build its repository from committed testdata",
   ["internal/ci/fuzz_test.tl setsid"] = "fails on Linux, skips on macOS, which has none (find_setsid)",
 }
 
---- Each `Proc.find("<program>")` in `text`, that of the file `file` of the tree, where that is a `*_test.tl`, that names a program neither in
---- the baseline (`sh`, `cat`, `env`), nor declared as `"program:<name>"` in the same file, nor exempt, as `<file>:<line>:
---- looks for <program> ...`. A test that needs a program declares `requires = { "program:<name>" }` so a leg that
---- promises it fails when it is absent.
+--- Returns a finding (`<file>:<line>: looks for <program> ...`) for each undeclared `Proc.find("<program>")` in
+--- `text` when `file` is a `*_test.tl`. A program is undeclared if it is not in the baseline (`sh`, `cat`, `env`),
+--- not declared as `"program:<name>"` in the same file, and not exempt. A test that needs a program declares
+--- `requires = { "program:<name>" }` so a leg that promises it fails when the program is absent.
 function tree_tests.undeclared_programs(file: string, text: string): {string}
   local out: mut {string} = {}
   local watched = file:match("_test%.tl$") ~= nil

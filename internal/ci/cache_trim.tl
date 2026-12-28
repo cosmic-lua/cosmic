@@ -29,7 +29,7 @@ local record CacheTrim
     out: string
     err: string
   end
-  --- What a command of the driver came to: its exit status and what it said.
+  --- The result of a driver command: its exit status and output.
   record Command
     mut code: integer
     mut out: string
@@ -191,7 +191,7 @@ function CacheTrim.run(request: CacheTrim.Request, env: {string:string}): CacheT
   return { out = table.concat(lines), err = trouble }
 end
 
---- SINCE as nanoseconds, checked before multiplication can overflow.
+--- Returns the SINCE argument in nanoseconds, or nil if it is invalid, negative, or would overflow on multiplication.
 function CacheTrim.since(argv: {string}): integer?
   local since = math.tointeger(tonumber(argv[1] or ""))
   if since == nil or since < 0 or since > math.maxinteger // 1000000000 then return nil end

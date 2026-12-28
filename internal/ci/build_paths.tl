@@ -19,14 +19,12 @@ end
 
 local directories: mut {string:string} = {}
 
---- A command line of the driver that is already running, past its
---- launcher where it has one, with `words` after it, and the environment
---- and descriptors to start it with (`values` added to the launcher's).
---- The driver's program (internal/ci/launch.tl) has no launcher to
---- go past: the line starts the cosmic [`Launch.cosmic`] names.
---- `words` never begin `--standalone`: a file run standalone by the driver's own path is no check
---- of bin/cosmic-bootstrap's, so the two callers that do it ([`BuildPaths.directory`], and check-islands, which
---- type-checks what the list names) append it themselves.
+--- Returns the command line, environment and descriptors to start the running driver with `words` appended, bypassing
+--- its launcher if it has one (`values` are added to the launcher's environment). The driver's program
+--- (internal/ci/launch.tl) has no launcher to bypass: the command starts the cosmic binary that [`Launch.cosmic`]
+--- returns. `words` must never begin with `--standalone`. Running a file standalone via the driver's own path does
+--- not check bin/cosmic-bootstrap's path, so the two callers that need it ([`BuildPaths.directory`], and
+--- check-islands, which type-checks what the list names) append it themselves.
 function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths.Driver
   assert(words[1] ~= "--standalone", "BuildPaths.driver does not run a file standalone; see its comment")
   local cosmic = Launch.cosmic()
@@ -39,9 +37,8 @@ function BuildPaths.driver(words: {string}, values: {string:string}): BuildPaths
   return { argv = argv, env = assert(env), fds = fds }
 end
 
---- Where the running driver builds the project at `root`, which a
---- `cosmic test` it runs there reads what is placed for it from: the
---- directory its cosmic.project names, which its internal.build.paths gives too.
+--- Returns the build directory that the running driver uses for the project at `root`, from which `cosmic test` reads
+--- placed files. This is the directory named by its cosmic.project (and also returned by its internal.build.paths).
 function BuildPaths.driven(root: string): string
   local location, trouble = Project.directory(root)
   assert(location, "build directory: " .. tostring(trouble))
@@ -49,9 +46,8 @@ function BuildPaths.driven(root: string): string
   return location.directory
 end
 
---- The generated directory for `root` under `environment`. `source`
---- names the checkout whose resolver applies when root is an application
---- project, which does not contain the build system itself.
+--- Returns the generated directory for `root` under `environment`. `source` names the checkout whose resolver applies
+--- when `root` is an application project that does not contain the build system itself.
 function BuildPaths.directory(root: string, environment?: {string:string}, source?: string): string
   local values = environment or Env.all()
   local resolver = (source or root) .. "/internal/build/paths.tl"
@@ -62,8 +58,8 @@ function BuildPaths.directory(root: string, environment?: {string:string}, sourc
   local key = Hash.hex_sha256(table.concat(parts, "\0"))
   local known = directories[key]
   if known ~= nil then return known end
-  -- The resolver is internal/build/paths.tl of a checkout, which internal/ci/bootstrap-files.txt lists (check-islands holds that); this is
-  -- the one run of a file standalone by the driver's own path in this module.
+  -- The resolver is internal/build/paths.tl in a checkout, which internal/ci/bootstrap-files.txt lists (enforced by
+  -- check-islands). This is the only standalone run via the driver's own path in this module.
   local driver = BuildPaths.driver({}, values)
   local argv: mut {string} = {}
   for _, word in ipairs(driver.argv) do

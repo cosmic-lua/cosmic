@@ -1,14 +1,12 @@
---- Writes the C of each parser of the core that is written in Wuffs
---- (`core/*.wuffs`), as [`internal.build.wuffs_parsers`] says: run after an
---- edit of one, or a version bump of vendor/wuffs.
+--- Writes the C for each core parser written in Wuffs (`core/*.wuffs`), as [`internal.build.wuffs_parsers`] defines.
+--- Run this after editing a parser or bumping the version of vendor/wuffs.
 ---
 ---     bin/wuffs-parsers
 ---
---- That script runs it on the pinned release, in a project it makes of this
---- file, what it requires, core/*.wuffs and the pin: a module this requires
---- anew is named there, and none may use what the release lacks. The paths are that project's. It needs Go, which
---- fetches the compiler of vendor/wuffs/PIN's version and holds it to
---- Go's checksum database.
+--- That script runs this file on the pinned release in a project built from this file, its required modules,
+--- core/*.wuffs and the pin. List any new module that this file requires in that script. None of those modules may
+--- use features that the pinned release lacks. Paths are relative to that project. It needs Go, which fetches the
+--- compiler version in vendor/wuffs/PIN and verifies it against Go's checksum database.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")

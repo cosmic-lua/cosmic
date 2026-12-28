@@ -1,7 +1,7 @@
---- What the checker takes on trust in a file and in each module it requires, for `cosmic check --trusted`
---- ([`cmd/cosmic/check.tl`]): the declarations of C functions, which nothing holds to the C code, and the markers that hold
---- a finding in place ([`lang.markers`]), casts among them. Read from the databases a lookup reads
---- ([`internal.build.docs`]), so it judges no source of its own.
+--- Reports what the checker takes on trust in a file and in each module it requires, for `cosmic check --trusted`
+--- ([`cmd/cosmic/check.tl`]). This covers declarations of C functions, which nothing checks against the C code, and
+--- markers that hold a finding in place ([`lang.markers`]), including casts. It reads from the lookup databases
+--- ([`internal.build.docs`]), so it does not inspect source files itself.
 
 local Markers = require("lang.markers")
 local Sqlite = require("cosmic.sqlite")
@@ -10,24 +10,24 @@ local narrow = require("internal.build.narrow")
 local text = bind.text
 
 local record trusted
-  --- A database to read, and whether the markers of its modules hold findings: they do in cosmic's own modules, and in a
-  --- project they are only comments, each finding there being refused.
+  --- A database to read, and whether its modules' markers hold findings. Markers hold findings in cosmic's own
+  --- modules, but in a project they are only comments and every finding there is refused.
   record Source
     handle: Sqlite.Handle
     marked: boolean
   end
 
-  --- A declaration of the C code's that the modules use.
+  --- A C declaration that the modules use.
   record Declared
-    --- The module of the declarations ([`internal.cosmic.hash`]), and the member ([`Hasher.digest`]), "" for the module in
-    --- whole: some module requires it with no use of a member recorded.
+    --- The declaration module ([`internal.cosmic.hash`]) and member ([`Hasher.digest`]). `symbol` is "" for the whole
+    --- module, meaning a module requires it with no member use recorded.
     module: string
     symbol: string
-    --- Where it is declared, "" and 0 where no database says.
+    --- Where the declaration is defined, or "" and 0 if no database records it.
     mut file: string
     mut line: integer
-    --- The lines that use it, and the first of them (`cosmic/hash.tl:179`), 0 and the file that requires it for a module
-    --- in whole.
+    --- The number of lines that use it, and the first of those locations (`cosmic/hash.tl:179`). For a whole module,
+    --- `uses` is 0 and `first` is the file that requires it.
     mut uses: integer
     first: string
   end
@@ -43,7 +43,7 @@ local record trusted
 
   --- What some files reach.
   record Reach
-    --- How many modules, the files' own counted, the declarations of C functions not.
+    --- The number of modules, including the files' own modules and excluding C function declarations.
     modules: integer
     --- By module, then line.
     declared: {Declared}
@@ -51,20 +51,22 @@ local record trusted
     held: {Held}
   end
 
-  --- What the modules whose files are among `paths` (each a file, or a directory with all below it, relative to the root)
-  --- reach through each `require`, wherever in the file it is. A module is read from the first of `sources` that holds it.
-  --- Nil and why where a database cannot be read or a path holds no module of the first.
+  --- Returns what the modules in `paths` reach through `require`, anywhere in a file. Each path is a file, or a
+  --- directory and everything below it, relative to the root. Each module is read from the first source in `sources`
+  --- that holds it. Returns nil and an error message if a database cannot be read or a path holds no module from the
+  --- first source.
   reach: function(sources: {Source}, paths: {string}): Reach?, string
 end
 
---- The database and the file of each module that `sources` hold, from the first that has it: the file is "" for a
---- declaration of C functions, which is a module of no code.
+--- The source database and file path of a module from the first source in `sources` that holds it. `file` is "" for a
+--- C function declaration, which has no code.
 local record Holding
   source: trusted.Source
   file: string
 end
 
---- Each module of `sources`, by its name. Nil and why where a database cannot be read.
+--- Returns each module in `sources`, keyed by module name. Returns nil and an error message if a database cannot be
+--- read.
 local function holdings(sources: {trusted.Source}): {string: Holding}?, string
   local out: mut {string: Holding} = {}
   for _, source in ipairs(sources) do
@@ -78,16 +80,17 @@ local function holdings(sources: {trusted.Source}): {string: Holding}?, string
   return out, ""
 end
 
---- A line that uses a member of a declaration of C functions.
+--- A line that uses a member of a C function declaration.
 local record Use
   module: string
   symbol: string
   line: integer
 end
 
---- The uses that each module of `holding` makes of the declarations of C functions, whether it requires the declarations
---- itself or has the value from a module that does. The `require` alone (a use with no symbol) is none. Asked once for all modules, since no index of `uses` begins with the
---- module that uses. Nil and why where a database cannot be read.
+--- Returns the uses each module in `holding` makes of C function declarations, whether it requires the declarations
+--- directly or gets the value from another module that does. A `require` alone (with no symbol) is not included.
+--- Queried once for all modules because no index on `uses` starts with the using module. Returns nil and an error
+--- message if a database cannot be read.
 local function uses_by_module(sources: {trusted.Source}, holding: {string: Holding}): {string: {Use}}?, string
   local names: mut {string} = {}
   for module, by in pairs(holding) do
@@ -126,7 +129,7 @@ local function add_uses(uses: {Use}, file: string, out: mut {string: trusted.Dec
   end
 end
 
---- Whether one of `uses` is of `module`.
+--- Returns true if any entry in `uses` references `module`.
 local function names_module(uses: {Use}, module: string): boolean
   for _, use in ipairs(uses) do
     if use.module == module then return true end
@@ -134,7 +137,8 @@ local function names_module(uses: {Use}, module: string): boolean
   return false
 end
 
---- Finds where each of `declared` is, in the first of `sources` whose docs say.
+--- Fills in the file and line for each entry in `declared` from the first source in `sources` whose docs record it.
+--- Returns false and an error message if a database cannot be read.
 local function place(sources: {trusted.Source}, declared: {trusted.Declared}): boolean, string
   for _, one in ipairs(declared) do
     for _, source in ipairs(sources) do
@@ -209,14 +213,15 @@ function trusted.reach(sources: {trusted.Source}, paths: {string}): trusted.Reac
       end
       add_uses(uses[module] or {}, file, by_name)
     end
-    -- What the checker follows, which `imports` is not: that holds no declaration of C functions.
+    -- Query `decl_imports` (what the checker follows), because `imports` holds no C function declarations.
     local edges, edge_trouble = handle:rows(
       "SELECT requires FROM decl_imports WHERE path = ?1 AND requires <> '' ORDER BY requires", { text(module) })
     if edges == nil then return nil, tostring(edge_trouble) end
     for _, edge in ipairs(edges) do
       local required = edge:text(1)
-      -- What requires a module of declarations and has no use of it recorded is taken to
-      -- rest on all of it, whatever other files use: so for each that another declaration requires, which has no code.
+      -- A module that requires a declaration module with no recorded member use is treated as depending on the whole
+      -- declaration module, regardless of what other files use. This also applies when another declaration module
+      -- (which has no code) requires it.
       local whole = required .. " "
       local to = holding[required]
       if to ~= nil and to.file == "" and by_name[whole] == nil and not names_module(uses[module] or {}, required) then

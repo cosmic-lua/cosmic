@@ -53,8 +53,7 @@ end
 
 local ECDSA_SHA256 <const> = Der.sequence(Der.oid("1.2.840.10045.4.3.2"))
 
---- The Name of `attributes`, each a dotted object identifier and a
---- UTF8String value, one to a set, in order.
+--- Returns the Name for `attributes`, each a dotted object identifier and a UTF8String value, one per set, in order.
 function x509_fixture.name(attributes: {{string}}): string
   local sets: mut {string} = {}
   for _, pair in ipairs(attributes) do
@@ -63,25 +62,25 @@ function x509_fixture.name(attributes: {{string}}): string
   return Der.sequence(table.unpack(sets))
 end
 
---- The Name of one common name.
+--- Returns the Name for one common name.
 local function name_of(common: string): string
   return x509_fixture.name({ { "2.5.4.3", common } })
 end
 
---- The Extension `oid` of `value`'s DER, critical when `critical`.
+--- Returns the Extension for `oid` with DER `value`, marked critical if `critical` is true.
 function x509_fixture.extension(oid: string, critical: boolean, value: string): string
   local flag = if critical then Der.element(0x01, "\xff") else "" end
   return Der.sequence(Der.oid(oid), flag, Der.element(0x04, value))
 end
 local extension = x509_fixture.extension
 
---- `key`'s ECDSA signature of `message`, as DER.
+--- Returns `key`'s ECDSA signature of `message`, as DER.
 function x509_fixture.signature(key: Key.Secret, message: string): string
   local raw = key:sign(message)
   return Der.sequence(Der.unsigned(raw:sub(1, 32)), Der.unsigned(raw:sub(33, 64)))
 end
 
---- A certificate as `opts` describes it, signed by its issuer's key.
+--- Returns a certificate described by `opts`, signed by its issuer's key.
 function x509_fixture.issue(opts: x509_fixture.Options): x509_fixture.Issued
   local key = opts.key or Key.generate("p256")
   local issuer = opts.issuer
@@ -123,8 +122,7 @@ function x509_fixture.issue(opts: x509_fixture.Options): x509_fixture.Issued
   return { der = der, key = key }
 end
 
---- A root CA, an intermediate CA under it, and a leaf under that which
---- names `dns` (["leaf.example"] when nil).
+--- Returns a root CA, an intermediate CA under it, and a leaf under that naming `dns` (defaults to ["leaf.example"]).
 function x509_fixture.chain(dns?: {string}, code_signing?: boolean): x509_fixture.Chain
   local root = x509_fixture.issue({ name = "root", serial = 1, ca = true })
   local middle = x509_fixture.issue({ name = "middle", serial = 2, ca = true, issuer = root })

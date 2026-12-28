@@ -1,8 +1,7 @@
---- The entry point of the two commands ci.yml's `ci` job runs on a pull
---- request and a train, after every other job: the driver's own
---- ([`internal.ci.driver_commands`]) under the names it gives them, without the rest
---- of the driver, which that job would compile while nothing else runs.
---- `stage.tl gate` stages this file and the modules it requires alone.
+--- Entry point for the two commands that ci.yml's `ci` job runs on pull requests and trains after all other jobs
+--- finish. It dispatches those commands under the names from [`internal.ci.driver_commands`] without pulling in the
+--- rest of the driver, which that job would otherwise have to compile while nothing else runs. `stage.tl gate` stages
+--- only this file and the modules it requires.
 local Descriptor = require("internal.ci.descriptor")
 local RefCaches = require("internal.ci.ref_caches")
 local Unentered = require("internal.ci.unentered")

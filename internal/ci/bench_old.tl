@@ -1,6 +1,7 @@
---- The old side of a compare of bench.yml (`cosmic-ci bench-old`): brings the commit AGAINST names on origin, a branch
---- or a whole commit id, into the checkout without its history, which a compare does not read, and writes `sha=` to
---- $GITHUB_OUTPUT. An AGAINST that is empty, no branch's name, or not on origin is refused, status 2.
+--- Fetches the old side of a bench.yml comparison (`cosmic-ci bench-old`). It fetches the commit that AGAINST names
+--- on origin (a branch or a full commit id) into the checkout without its history, which a comparison does not read,
+--- and writes `sha=` to $GITHUB_OUTPUT. If AGAINST is empty, not a branch name, or not on origin, it exits with
+--- status 2.
 local ChangedPaths = require("internal.ci.changed_paths")
 local Descriptor = require("internal.ci.descriptor")
 local Env = require("cosmic.env")
@@ -9,11 +10,11 @@ local StepEnv = require("internal.ci.step_env")
 local record BenchOld
 end
 
---- How long the fetch may take, and a read of the checkout, in seconds.
+--- Timeouts in seconds for fetching from origin and reading the local checkout.
 local FETCH_SECONDS <const> = 300
 local LOCAL_SECONDS <const> = 30
 
---- The step, in `env`, with `git` and `step`'s outputs and lines.
+--- Runs the bench-old step using `env`, `step`'s outputs and lines, and `git`. Returns the exit status.
 function BenchOld.fetch(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local function refused(why: string): integer
     local _, _ = Descriptor.put(Descriptor.stderr, "bench-old: " .. why .. "\n")
@@ -21,7 +22,7 @@ function BenchOld.fetch(env: {string:string}, step: StepEnv.Step, git: ChangedPa
   end
   local against = env["AGAINST"] or ""
   if against == "" then return refused("main has no base commit: give `against`") end
-  -- A whole commit id as it is, any other word as a branch, so that none is a refspec, a tag or an option.
+  -- Treat a full commit id as-is and any other value as a branch, so it cannot be a refspec, tag or option.
   local want = if ChangedPaths.is_commit(against) then against else "refs/heads/" .. against end
   if want ~= against and not git({ "check-ref-format", want }, LOCAL_SECONDS).ok then
     return refused(against .. " is not a branch name or a full commit id")

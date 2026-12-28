@@ -1,120 +1,84 @@
---- Runs every test the tree defines that a stored verdict does not
---- already cover, each in a process of its own, and records each
---- verdict into the working database, `build.db`, which never ships
---- and is never carried in the projection, `cosmic.db`.
+--- Runs every test defined in the tree that is not already covered by a stored verdict, each in its own process.
+--- Records each verdict in the working database, `build.db`, which never ships and is never carried in the
+--- projection, `cosmic.db`.
 ---
---- A test runs in a worker, [`internal.build.test_worker`]: this binary again,
---- started with the test's module, name, and temporary directory, in a
---- process group of its own, with its standard streams captured and a
---- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 10 by
---- default and 120 for a checked run, or at least ten times
---- `FUZZ_SECONDS` where that is set, 30 at
---- least for a module whose tests start this program, times
---- `COSMIC_TEST_SLOWDOWN` on a host that says it is slower -- past which
---- the whole group is ended and the test fails.
---- Up to `--jobs N` workers run at once, one more than the processors by default.
---- A worker reports over a pipe what it hit and whether the test
---- passed; this process alone opens the build database and writes
---- the verdict. A test that exits, crashes, or hangs its process fails
---- by itself, and what it printed is shown only when it fails.
+--- Each test runs in a worker ([`internal.build.test_worker`]), which is this binary started with the test's module,
+--- name, and temporary directory. Each worker runs in its own process group with captured standard streams and a
+--- deadline; past the deadline, the runner ends the whole process group and the test fails. The deadline comes from
+--- `--timeout SECONDS` or `COSMIC_TEST_TIMEOUT`: 10 by default, 120 for a checked run, at least ten times
+--- `FUZZ_SECONDS` when `FUZZ_SECONDS` is set, and at least 30 for a module whose tests start this program, multiplied
+--- by `COSMIC_TEST_SLOWDOWN` on a host that declares itself slower. Up to `--jobs N` workers run at once, defaulting
+--- to one more than the number of processors. A worker reports over a pipe what it hit and whether the test passed.
+--- Only this runner process opens the build database and writes verdicts. A test that exits, crashes, or hangs its
+--- process fails on its own, and its output is shown only when it fails.
 ---
---- What makes a verdict's key, looks a verdict up under it and decides
---- what a worker is given is [`internal.build.test_key`], which internal/build/harness_epoch.tl
---- holds; this module is the runner around it -- the schedule, the history
---- and the coverage, the summary -- and an edit to it moves no digest of the
---- harness. The types the two share are [`internal.build.test_state`]'s.
+--- [`internal.build.test_key`], which internal/build/harness_epoch.tl holds, builds a verdict's key, looks up
+--- verdicts by key, and decides what each worker receives. This module is the runner around it (scheduling, history,
+--- coverage, and summary), and an edit to this module moves no digest of the harness. The types the two modules share
+--- live in [`internal.build.test_state`].
 ---
---- A verdict is keyed by what its test was given rather than by what
---- it read: the digest of its declared inputs (below), computed before
---- it runs ([`internal.build.declared_key`]). While that key stands, a passing
---- verdict stands, and the test is not run again: the lines it hit in
---- the run that produced the verdict, loading its module included, are
---- credited to this one. Verdicts are kept by key, so an edit undone
---- finds its old verdict again. A failing verdict is never reused; the
---- test runs until it passes.
+--- A verdict is keyed by what the test is given rather than by what it reads. The key is the digest of the test's
+--- declared inputs (below), computed before the test runs ([`internal.build.declared_key`]). While that key is
+--- unchanged, a passing verdict still applies and the test does not run again. The lines the test hit when that
+--- verdict was produced, including while loading its module, are credited to the current run. Verdicts are kept by
+--- key, so undoing an edit finds the old verdict again. A failing verdict is never reused. A failing test runs until
+--- it passes.
 ---
---- A sandboxed run's key names nothing of where the tree is, so every
---- checkout whose workers run sandboxed shares its passing verdicts too
---- ([`internal.build.shared_verdicts`]): a test no verdict of this checkout covers
---- stands on one another checkout of the same content reached, on
---- the terms it would on its own, and that verdict is then recorded here
---- as this run's.
+--- A sandboxed run's key does not include the tree's path, so every checkout with sandboxed workers shares its
+--- passing verdicts ([`internal.build.shared_verdicts`]). If this checkout has no verdict for a test, it reuses a
+--- verdict from another checkout with the same content, under the same rules. That verdict is then recorded in this
+--- checkout as this run's verdict.
 ---
---- A `local function test_*` at the top level of a `kind = "test"`
---- module is otherwise unreachable from outside the file it sits in:
---- [`internal.build.importer`] appends a generated `return { test_foo = test_foo,
---- ... }` to the module's COMPILED Lua, using the same names discovery
---- already found, so `require`ing the module hands this runner every
---- test as a table entry. The Teal source a test's author wrote is
---- never touched.
+--- A `local function test_*` at the top level of a `kind = "test"` module cannot be reached from outside that file.
+--- [`internal.build.importer`] appends a generated `return { test_foo = test_foo, ... }` to the module's compiled
+--- Lua, using the names discovery found. Calling `require` on the module then gives this runner every test as a table
+--- entry. The Teal source that the test's author wrote is never modified.
 ---
---- A test function receives one argument: the path of a fresh,
---- writable directory made just for it, reached through a symbolic
---- link -- `<scratch>/tmp`, a link to `<scratch>/real`, in a scratch
---- directory [`Fs.mkdtemp`] made -- so that code resolving one path with
---- [`Fs.absolute`] and not another compares them wrongly on every
---- platform, as it would under macOS's `/var`, a link to `/private/var`.
---- The runner removes the scratch directory once the test passes, and
---- leaves a failing test's behind, so its own files stay around to look
---- at -- but for a worker that has it in a tmpfs of its own, which makes the
---- directory itself ([`test_sandbox.Plan`]'s `own_scratch`) and leaves none
---- on the host: `COSMIC_TEST_SANDBOX=0` keeps one. A test that ignores the argument -- the ordinary shape, a bare
---- `assert()` -- is called with it anyway, and Lua drops an argument
---- nobody asked for.
+--- A test function receives one argument: the path to a fresh, writable directory made for it. That path goes through
+--- a symbolic link (`<scratch>/tmp`, pointing to `<scratch>/real`, inside a scratch directory made by
+--- [`Fs.mkdtemp`]), so code that resolves one path with [`Fs.absolute`] and not another compares them wrongly on
+--- every platform, as it would under macOS's `/var` (a link to `/private/var`). The runner removes the scratch
+--- directory once the test passes and leaves a failing test's directory behind so you can inspect its files. The
+--- exception is a worker with its own tmpfs, which creates the directory itself ([`test_sandbox.Plan`]'s
+--- `own_scratch`) and leaves no directory on the host; `COSMIC_TEST_SANDBOX=0` keeps one. A test that ignores the
+--- argument (the ordinary shape, a bare `assert()`) is still called with it, and Lua drops the unused argument.
 ---
---- A test's inputs are its default ones -- its module's import closure,
---- as source files, the corpora of the fuzz properties it names, and a
---- pinned environment -- and what its module declares in a top-level
---- `Test.policy { ... }` ([`cosmic.test`]): paths of the tree and the host,
---- variables, the network, the tool, the projection. A sandboxed test
---- that reads what its module does not declare finds nothing there, and
---- fails with its own error.
---- Each worker runs sandboxed to them, under a policy
---- ([`internal.build.test_policy`]) made of the paths [`internal.build.test_sandbox`] plans,
---- with the tree at /tree and its scratch directory beneath /tmp
---- ([`test_sandbox.scratch`]), and so does every
---- process it starts: a read of anything else finds nothing.
+--- A test's inputs are its default inputs (its module's import closure as source files, the corpora of the fuzz
+--- properties it names, and a pinned environment) plus what its module declares in a top-level `Test.policy { ... }`
+--- ([`cosmic.test`]): paths of the tree and the host, variables, the network, the tool, and the projection. A
+--- sandboxed test that reads anything its module does not declare finds nothing there and fails with its own error.
+--- Each worker runs sandboxed to those inputs under a policy ([`internal.build.test_policy`]) built from the paths
+--- [`internal.build.test_sandbox`] plans, with the tree at /tree and its scratch directory beneath /tmp
+--- ([`test_sandbox.scratch`]). Every process the worker starts runs under the same policy, so reading anything else
+--- finds nothing.
 ---
---- Where no worker can be started under a policy (macOS, a host refusing
---- user namespaces or Landlock, a root that cannot map the user a policy
---- runs as), or `COSMIC_TEST_SANDBOX=0` turns it off, the run says
---- so, and why, and runs each unsandboxed; with `COSMIC_TEST_SANDBOX=1`
---- or `COSMIC_CI_REQUIRE_SANDBOX=1` it fails
---- there instead. Such a run keys and stands as a sandboxed one does, by
---- declared inputs, and gives each worker the environment a sandbox
---- would; its worker sees the tree where it is, so its key holds that
---- path too. Nothing holds a worker to the rest of what it declares:
---- the run trusts the declaration, which a sandboxed run of the same
---- test on another host (CI's Linux legs) enforces. Its verdicts are
---- kept apart from sandboxed ones by a runtime of their own, so neither
---- stands for the other, and it shares them only through a file
---- `COSMIC_VERDICT_CACHE` names, never through the cache every
---- sandboxed checkout shares by default: it is held to nothing, so a
---- verdict it reached is another checkout's to trust only where it was
---- asked to (CI's macOS leg).
+--- If no worker can start under a policy (on macOS, on a host refusing user namespaces or Landlock, or under a root
+--- that cannot map the user a policy runs as), or if `COSMIC_TEST_SANDBOX=0` turns sandboxing off, the run reports
+--- that and why, and runs each test unsandboxed. With `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`, the
+--- run fails there instead. An unsandboxed run keys and reuses verdicts by declared inputs as a sandboxed run does,
+--- and gives each worker the environment a sandbox would. Its worker sees the tree where it is, so its key holds that
+--- path too. Nothing holds a worker to the rest of what it declares: the run trusts the declaration, which a
+--- sandboxed run of the same test on another host (CI's Linux legs) enforces. Its verdicts are kept apart from
+--- sandboxed verdicts by a runtime of their own, so neither stands for the other. It shares verdicts only through a
+--- file named by `COSMIC_VERDICT_CACHE`, never through the cache every sandboxed checkout shares by default. Because
+--- an unsandboxed worker is held to nothing, another checkout trusts its verdict only when asked to (CI's macOS leg).
 ---
---- With `--check-types` (or `COSMIC_TEST_CHECK_TYPES=1`) the run compiles
---- the tree (of a run that names its tests, the modules those may load:
---- [`internal.build.checked_reach`]) with a check of each declared parameter,
---- return value and record field write ([`importer.compile`]'s `checks`), and ends with what the workers
---- reported: the values whose kind their declared type does not admit. A
---- checked run stands on verdicts of its own kind, held apart by a part of the
---- key that names the mode ([`internal.build.test_key`]); a test that meets any
---- violation keeps none, so it runs again and reports it again.
---- It changes a verdict only where a read's narrowing fact is false (the
---- test fails there, "fact violated"); every other check reports and fails
---- nothing, so a test passes or fails as it does without. The
---- tree's projection is left as it was, and the run's own is written beside
---- it, so no tool or executable is made of checked modules.
+--- With `--check-types` (or `COSMIC_TEST_CHECK_TYPES=1`), the run compiles the tree with checks on each declared
+--- parameter, return value, and record field write ([`importer.compile`]'s `checks`). When a run names specific
+--- tests, it compiles only the modules those tests may load ([`internal.build.checked_reach`]). At the end, the run
+--- reports any values whose kind their declared type does not allow. A checked run uses verdicts of its own kind,
+--- separated by a part of the key that names the mode ([`internal.build.test_key`]). A test that hits any violation
+--- saves no verdict, so it runs again and reports the violation again. Type checking changes a verdict only when a
+--- read's narrowing fact is false, in which case the test fails with "fact violated". Every other check reports
+--- without failing, so tests pass or fail as they do without `--check-types`. The tree's projection is left
+--- untouched, and the checked run writes its own projection beside it, so no tool or executable is built from checked
+--- modules.
 ---
---- A test whose key holds a passing verdict, of this checkout or, by
---- that key alone, of another ([`internal.build.shared_verdicts`]), stands; any
---- other runs, and its verdict is kept only when its inputs still digest
---- to the same key once it has run. A test that declares loopback
---- addresses, the only network it may ([`cosmic.test`]), runs offline, as
---- every sandboxed test does, and is keyed. None is assumed, and `--all`
---- (or `COSMIC_TEST_ALL=1`) runs every test the run
---- chooses, whatever stands.
+--- A test stands if its key has a passing verdict in this checkout or, by that key alone, in another checkout
+--- ([`internal.build.shared_verdicts`]). Any other test runs, and its verdict is kept only if its inputs still digest
+--- to the same key after it runs. A test that declares loopback addresses (the only network it may declare,
+--- [`cosmic.test`]) runs offline like every sandboxed test and is keyed. No verdict is assumed, and `--all` (or
+--- `COSMIC_TEST_ALL=1`) runs every test the run chooses, even if a verdict stands.
 
 local Child = require("cosmic.child")
 local Doctest = require("internal.build.doctest")
@@ -189,63 +153,64 @@ local type Job = State.Job
 local type Unmet = State.Unmet
 
 local record test
-  --- Runs the tests `options` choose, lets the rebuild lock go, and returns the exit status ([`cmd/cosmic/test.tl`]
-  --- reads the command line into them).
+  --- Runs the tests selected by `options`, releases the rebuild lock, and returns the exit status.
+  --- [`cmd/cosmic/test.tl`] reads the command line into `options`.
   run: function(options: Options): integer
-  --- How many tests this run ran, and how many it settled from a
-  --- verdict that still stood ([`internal.build.test_state`]'s [`Tally`]).
+  --- The number of tests this run ran, and the number it settled from standing verdicts
+  --- ([`internal.build.test_state`]'s [`Tally`]).
   type Tally = State.Tally
 
-  --- What `cosmic test --bench` asks of the run ([`test.Options`]'s `bench`).
+  --- Benchmark options requested by `cosmic test --bench` ([`test.Options`]'s `bench`).
   record BenchAsk
     target_ns: integer
     rounds: integer
     json: boolean
   end
 
-  --- What the `test` verb ([`cmd/cosmic/test.tl`]) read from its command line and the environment, which
-  --- [`test.run`] runs.
+  --- Options that the `test` verb ([`cmd/cosmic/test.tl`]) reads from its command line and the environment for
+  --- [`test.run`].
   record Options
     --- The command line, which a stale tool re-enters after rebuilding itself.
     argv: {string}
     --- The tree's root, absolute.
     root: string
     limits: State.Limits
-    --- The options of the command line that set `limits`, for a run this one starts.
+    --- The command-line options that set `limits`, for a run that this run starts.
     limit_words: {string}
-    --- What [`test_sandbox.mode`] answered.
+    --- The mode returned by [`test_sandbox.mode`].
     sandbox_mode: string
     --- The selectors, each as [`internal.build.test_selection`]'s `selector` spells it.
     selectors: {string}
-    --- Whether a verdict that stands is run again all the same (`--all`, `--profile`, `--bench`, `--fuzz-deep`).
+    --- Whether tests with standing verdicts are run again (`--all`, `--profile`, `--bench`, `--fuzz-deep`).
     forced: boolean
-    --- Whether a verdict another checkout reached is looked up (not `--no-shared`).
+    --- Whether to look up verdicts from other checkouts (not `--no-shared`).
     consult: boolean
     census: boolean
     --- Whether the run compiles the tree with run-time checks and reports what they find (`--check-types`).
     checks: boolean
     --- Whether the run starts no job after the first failure (`--bail`).
     bail: boolean
-    --- Whether the run lists what a passing test printed beneath it (`--show-output`).
+    --- Whether the run shows what a passing test printed beneath it (`--show-output`).
     show_output: boolean
     shard?: TestSelection.Shard
-    --- The coverage floors the run was given (`--min`, `--min-file`); nil for neither.
+    --- The coverage floors given to the run (`--min`, `--min-file`), or nil if neither is set.
     floors?: test_report.Floors
-    --- The directory, absolute, each worker writes its profile into; nil for none.
+    --- The absolute path of the directory each worker writes its profile into, or nil if none.
     profile?: string
     bench?: BenchAsk
-    --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
+    --- Whether `--fuzz-deep` asks for a deep fuzz run of only the selected fuzz properties.
     fuzz_deep?: boolean
-    --- The case `FUZZ_CASE` names, which some property of the run must check; nil where it is unset.
+    --- The case named by `FUZZ_CASE`, which some property in the run must check, or nil if `FUZZ_CASE` is unset.
     fuzz_case?: string
     --- Whether the run prints the tests it chooses and runs none (`--list`).
     list?: boolean
-    --- Whether a run that passes says one line, and any other, one of no test included, its report on stderr (`--quiet`).
+    --- Whether a passing run prints one line, and any other run (including one with no tests) prints its report on
+    --- stderr (`--quiet`).
     quiet?: boolean
   end
 end
 
---- The words of a failure a child's handle returned, "" for none.
+--- Returns the message of a failure returned by a child's handle, or "" if `why` is nil.
 local function words(why: Failure?): string
   if why == nil then return "" end
   return why.message
@@ -265,10 +230,9 @@ local function record_run(handle: Sqlite.Handle, path: string, name: string,
   return answered, ""
 end
 
---- Keeps a failure of the test `name` of `path` in `failures`, which a
---- later run of it does not replace as it replaces its `runs` row: so a
---- test that failed once and then passed is still named, with its message.
---- `key` is as `runs` holds it.
+--- Records a failure of test `name` in `path` in `failures`. Unlike a `runs` row, a later run does not replace this
+--- row, so a test that failed once and then passed still keeps its failure and message. `key` is the same value
+--- `runs` holds.
 function test.record_failure(handle: Sqlite.Handle, path: string, name: string, message: string,
                              ran_at_ns: integer, key: string, run_at_ns: integer): boolean, string
   local kept, why = handle:run(
@@ -279,8 +243,7 @@ function test.record_failure(handle: Sqlite.Handle, path: string, name: string, 
   return true, ""
 end
 
---- Every test that has a `runs` row, by "path name": each that ran or
---- stood here before.
+--- Returns every test that has a `runs` row, keyed by "path name" (each test that ran or stood here before).
 local function previous_runs(handle: Sqlite.Handle): {string:boolean}?, string
   local rows, trouble = handle:rows("SELECT path, test FROM runs")
   if rows == nil then
@@ -293,28 +256,31 @@ local function previous_runs(handle: Sqlite.Handle): {string:boolean}?, string
   return out, ""
 end
 
---- How many runs a verdict stays after the last one that relied on it.
+--- Number of runs a verdict is kept after the last run that relied on it.
 local kept_runs = 10
 
---- How many of the newest `test_runs` a `coverage` snapshot is kept for.
+--- Number of newest `test_runs` for which a `coverage` snapshot is kept.
 local kept_snapshots = 10
 
---- How many of each test's newest `failures` rows are kept: per test,
---- so a run where every test fails drops no other test's history.
+--- Number of newest `failures` rows kept per test, so a run where every test fails drops no other test's history.
 local kept_failures = 10
 
---- How many of each test's newest passes `observed_passes` keeps, each with its row of hits (some 25 KB): enough to go
---- back and forth between a few branches, where every edit to what a key holds beside the program makes another.
+--- Number of each test's newest passes kept in `observed_passes`, each with its row of hits (about 25 KB). This is
+--- enough to go back and forth between a few branches, where every edit to what a key holds beside the program adds
+--- another pass.
 local kept_passes = 4
 
---- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
---- `hits_by_test` rows that only such verdicts credited and that no test
---- may stand on by what it read (`observed_passes`), every
---- `coverage` snapshot older than the newest `kept_snapshots` runs,
---- any `test_runs` row no table references any more, and every
---- `failures` row older than its test's newest `kept_failures`. A
---- standing verdict's rows are never dropped out
---- from under it: only a verdict already gone can lose them.
+--- Drops old history rows from the database:
+---
+--- - every verdict no run has relied on lately
+--- - each test's `observed_passes` except its newest `kept_passes`
+--- - `hits_by_test` rows credited only by dropped verdicts and not needed for any test to stand on by what it read
+---   (`observed_passes`)
+--- - every `coverage` snapshot older than the newest `kept_snapshots` runs
+--- - any `test_runs` row no table references
+--- - every `failures` row older than its test's newest `kept_failures`
+---
+--- A standing verdict's rows are never dropped out from under it. Only a verdict already gone can lose them.
 function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, string
   local dropped, drop_trouble = handle:run(
     "DELETE FROM verdicts WHERE seen < ?1", { { integer = run - kept_runs } })
@@ -334,10 +300,9 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   if not pruned_credits then
     return false, tostring(credits_trouble)
   end
-  -- By range, not `NOT IN`: the key leads with `ran_at_ns`, so this reads
-  -- the rows it drops and no kept snapshot's. The oldest run kept is asked
-  -- for on its own: with a subquery in its WHERE, SQLite gathers the key of
-  -- every row it will drop before it drops one.
+  -- Delete by range, not `NOT IN`: the key leads with `ran_at_ns`, so this reads only the rows it drops and no kept
+  -- snapshots. Query the oldest kept run separately, because with a subquery in WHERE, SQLite gathers the key of
+  -- every row to drop before dropping any.
   local oldest, oldest_trouble = handle:one(
     "SELECT coalesce(min(ran_at_ns), 0) FROM (SELECT ran_at_ns FROM test_runs ORDER BY ran_at_ns DESC LIMIT " ..
       tostring(kept_snapshots) .. ")")
@@ -347,7 +312,7 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   if not pruned_snapshots then
     return false, tostring(snapshots_trouble)
   end
-  -- Each table's key leads with `ran_at_ns`, so each run is one look in it.
+  -- Each table's key leads with `ran_at_ns`, so each run is one lookup.
   local pruned_runs, runs_trouble = handle:exec(
     "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage_modules c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
       "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns)")
@@ -361,10 +326,9 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   return true, ""
 end
 
---- What names this checkout among the shared rows: an id made the
---- first time its build.db is asked for one and kept in its `meta`,
---- so a checkout made again at the same path is another checkout, and
---- one whose o/ is removed is too.
+--- Returns the id that identifies this checkout among the shared rows. It is created the first time build.db is asked
+--- for one and kept in `meta`, so a checkout made again at the same path, or one whose o/ is removed, is a different
+--- checkout.
 local function checkout_id(records: Sqlite.Handle, root: string, now_ns: integer): string
   local rows, _ = records:rows("SELECT value FROM meta WHERE key = 'checkout'")
   if rows ~= nil and rows[1] ~= nil then return rows[1]:text(1) end
@@ -395,8 +359,9 @@ local function stand(rec: Recording, credited: TestHits.Credited, m: Module,
   end
 end
 
---- The source line of each instruction of the module `path` as this run's projection holds its bytecode
---- ([`lua_tail.instruction_lines`]), remembered in `rec`; nil and why where it holds none or the chunk is not read.
+--- Returns the source line of each instruction in module `path` from this run's projection bytecode
+--- ([`lua_tail.instruction_lines`]), cached in `rec`. Returns nil and an error message if the projection holds none
+--- or the chunk cannot be read.
 local function instruction_lines_of(rec: Recording, path: string): {integer}?, string
   local known = rec.instruction_lines[path]
   if known ~= nil then return known, "" end
@@ -419,8 +384,8 @@ local function instruction_lines_of(rec: Recording, path: string): {integer}?, s
   return lines, ""
 end
 
---- `code_identities` ([`internal.build.test_hits`]) of this run's basis, remembered in `rec`; none where the run has no basis yet (it is
---- unsandboxed), which numbers no instruction.
+--- Returns `code_identities` ([`internal.build.test_hits`]) for this run's basis, cached in `rec`. Returns an empty
+--- table if the run has no basis yet (it is unsandboxed), which numbers no instruction.
 local function codes_of(rec: Recording): {string:string}
   local known = rec.codes
   if known ~= nil then return known end
@@ -431,13 +396,11 @@ local function codes_of(rec: Recording): {string:string}
   return made
 end
 
---- Records one sandboxed test settled from the verdict another
---- checkout reached under its declared key (`found`, whose lookup says to
---- share it: [`test_key.lookup`]): as this run's own, with the lines that
---- run hit, so a later run of this checkout stands on it without the
---- shared cache. Its row is kept as the shared verdicts hold it
---- ([`internal.build.test_hits`]'s `decode_hits`), the lines of a module numbered in another text
---- among them, so a later run standing on it drops them and says so again.
+--- Records one sandboxed test settled from a verdict another checkout reached under its declared key (`found`, whose
+--- [`test_key.lookup`] says to share it). It records the verdict as this run's own, with the lines that run hit, so a
+--- later run of this checkout stands on it without the shared cache. Its row is kept as the shared verdicts hold it
+--- ([`internal.build.test_hits`]'s `decode_hits`), including lines of a module numbered in another text, so a later
+--- run standing on it drops them and reports that again.
 local function share(rec: Recording, m: Module, name: string, id: string,
                      found: test_key.Lookup)
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
@@ -459,11 +422,11 @@ local function share(rec: Recording, m: Module, name: string, id: string,
   end
 end
 
---- How many loads' hits `finish` remembers taken: the workers of a few modules finish in turn.
+--- Number of loads whose hits `finish` remembers as taken. The workers of a few modules finish in turn.
 local loads_kept <const> = 8
 
---- The line each function of the module `path` is defined on ([`lua_tail.defined_lines`]), as
---- [`instruction_lines_of`] reads it.
+--- Returns the line each function in module `path` is defined on ([`lua_tail.defined_lines`]), as read by
+--- [`instruction_lines_of`].
 local function defined_lines_of(rec: Recording, path: string): {integer:integer}?, string
   local _, why = instruction_lines_of(rec, path)
   local known = rec.defined_lines[path]
@@ -471,11 +434,11 @@ local function defined_lines_of(rec: Recording, path: string): {integer:integer}
   return known, ""
 end
 
---- `said` with each frame of a traceback that names a function of a numbered chunk (`function <module:ordinal>`, the
---- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `take` of [`internal.build.test_hits`]) said at
---- the module's file, by `files`, and the line this run's text defines that function on, by `defined_of`. For what is
---- shown alone: no key holds the line. A frame it cannot place is left as it is. A message says no position in such a
---- chunk (`module:-1:`), which has no line information.
+--- Returns `said` with each traceback frame that names a function in a numbered chunk (`function <module:ordinal>`,
+--- with ordinal past [`lua_tail.ordinal_base`]: a pure store's import from `take` of [`internal.build.test_hits`])
+--- rewritten to the module's file from `files` and the line where this run's text defines that function from
+--- `defined_of`. This is for display only: no key holds the line. A frame that cannot be placed is left as it is. A
+--- message has no position in such a chunk (`module:-1:`), which has no line information.
 function test.placed_positions(said: string, files: {string:string},
                                defined_of: function(string): {integer:integer}?, string): string
   return (said:gsub("<([%w_%.]+):(%d+)>", function(named: string, digits: string): string
@@ -484,8 +447,8 @@ function test.placed_positions(said: string, files: {string:string},
     if ordinal > lua_tail.ordinal_base and file ~= nil then
       local defines, _ = defined_of(named)
       local line = if defines ~= nil then defines[ordinal - lua_tail.ordinal_base] else nil end
-      -- A module made from a guide keeps its own name: the line is the generated source's, which
-      -- [`doctest.in_doc`] says at the guide's.
+      -- A module made from a guide keeps its own name: the line is in the generated source, which [`doctest.in_doc`]
+      -- maps to the guide's line.
       if line ~= nil and file:sub(-3) == ".md" then
         return "<" .. named .. ":" .. tostring(line) .. ">"
       end
@@ -495,8 +458,8 @@ function test.placed_positions(said: string, files: {string:string},
   end))
 end
 
---- `said`, a worker's output, without the lines a fuzz property printed for the runner under a case
---- ([`test_report.case_prefix`]), which are no words of the test's.
+--- Returns worker output `said` without the lines a fuzz property printed for the runner under a case
+--- ([`test_report.case_prefix`]), which are not part of the test's own output.
 local function without_cases(said: string): string
   local prefix = test_report.case_prefix()
   if said:find(prefix, 1, true) == nil then return said end
@@ -507,20 +470,20 @@ local function without_cases(said: string): string
   return table.concat(out)
 end
 
---- [`test.placed_positions`] of this run's modules and text.
+--- Calls [`test.placed_positions`] with this run's modules and text.
 local function placed_positions(rec: Recording, said: string): string
   return test.placed_positions(said, rec.files, function(path: string): {integer:integer}?, string
     return defined_lines_of(rec, path)
   end)
 end
 
---- Folds the violations a finished worker reported into the run's, by
---- what they are and where, adding the counts of the ones met before.
+--- Folds the violations reported by a finished worker into the run's violations by what they are and where they
+--- occurred, adding the counts of violations already seen.
 local function take_violations(rec: Recording, id: string, reported: worker.Report)
   for _, met in ipairs(reported.violations or {}) do
     met.at = placed_positions(rec, met.at)
-    -- A frame a traceback names by its module's name, as the file it was
-    -- read from, as a statement the compiler placed is.
+    -- Rewrite a traceback frame named by its module name to the file it was read from, matching statements placed by
+    -- the compiler.
     local named, line = met.at:match("^([%w_%.]+):(%d+)$")
     local file: string? = nil
     if named ~= nil then file = rec.files[named] end
@@ -543,13 +506,13 @@ local function take_violations(rec: Recording, id: string, reported: worker.Repo
   rec.violations_dropped = rec.violations_dropped + unrecorded
 end
 
---- Where every test's time is: the time each took when it last ran, a
---- standing verdict's that of the run that earned it.
+--- Query that shows every test's time: how long each test took when it last ran, or for a standing verdict, the time
+--- of the run that earned it.
 local times_query <const> = "cosmic sql --build \"select path, test, elapsed_ns/1000000 as ms " ..
   "from runs order by elapsed_ns desc limit 20\""
 
---- The `count` slowest of `ran_ns`'s tests (id to nanoseconds), slowest
---- first, each with its seconds: "a.tl t 12.3 s, b.tl u 9.0 s".
+--- Returns the `count` slowest tests from `ran_ns` (id to nanoseconds), slowest first, formatted with seconds: "a.tl
+--- t 12.3 s, b.tl u 9.0 s".
 function test.slowest(ran_ns: {string:integer}, count: integer): string
   local record Timed
     id: string
@@ -571,24 +534,22 @@ function test.slowest(ran_ns: {string:integer}, count: integer): string
   return table.concat(out, ", ")
 end
 
---- What a progress line says of `longest`, the longest-running tests
---- ([`progress.longest`]), and, on the first such line of a run (`said`
---- false), where every test's time is: the line comes every half minute,
---- and the query is long.
+--- Returns the progress-line text for `longest`, the longest-running tests ([`progress.longest`]). When `said` is
+--- false (the first such line of a run), it also includes the query for every test's time. Later lines omit the query
+--- because it is long and the line appears every half minute.
 function test.longest_detail(longest: string, said: boolean): string
   if said then return "longest running: " .. longest end
   return "longest running: " .. longest .. "; every test's time: " .. times_query
 end
 
---- How long a test runs before its end is said on a line of its own.
+--- Duration a test runs before its completion is printed on its own line.
 local slow_ns <const> = Clock.minutes(5)
---- How many of the longest-running tests a progress line names.
+--- Number of longest-running tests listed in a progress line.
 local named <const> = 3
 
---- What a progress line adds to its count: how many tests have failed
---- (their reports come at the end of the run), and the longest-running
---- of `running`, each with how long it has run, so that a run that stops
---- moving names the tests that hold it.
+--- Returns the detail a progress line adds to its count: the number of tests that have failed so far (their reports
+--- come at the end of the run) and the longest-running tests in `running` with their elapsed times, so a stalled run
+--- lists the tests holding it up.
 local function running_detail(rec: Recording, running: {Job}): string
   local under_way: mut {progress.Running} = {}
   for i, job in ipairs(running) do
@@ -606,8 +567,8 @@ local function running_detail(rec: Recording, running: {Job}): string
   return table.concat(parts, "; ")
 end
 
---- Whether the tree's `path` is among what a sandboxed worker of `effective`
---- is given: a source file of its closure, or a declared read or beneath one.
+--- Returns true if `path` in the tree is available to a sandboxed worker with `effective`: a source file in its
+--- closure, a declared read, or beneath a declared read.
 local function in_sandbox(effective: test_inputs.Effective, path: string): boolean
   if effective.files[path] == true then return true end
   for _, read in ipairs(effective.reads) do
@@ -617,12 +578,10 @@ local function in_sandbox(effective: test_inputs.Effective, path: string): boole
   return false
 end
 
---- What the failure `message` of a sandboxed test gains for a refusal its module's
---- policy may lift ([`test_report.refusal_hint`]), and for a file of the
---- tree it says was not found: where the file is in the tree and the
---- sandbox lacks it, because the module did not declare it, the grant to
---- declare (one line each, led by a newline). A run that is not sandboxed
---- finds the file, and a path that is not in the tree is the test's own to
+--- Returns hints to append to the failure `message` of a sandboxed test (one line each, preceded by a newline). It
+--- includes hints for refusals the module's policy may lift ([`test_report.refusal_hint`]), and the grant to declare
+--- for any file reported as not found if that file exists in the tree and is missing from the sandbox because the
+--- module did not declare it. An unsandboxed run finds the file, and a path not in the tree is left for the test to
 --- report.
 local function grant_note(rec: Recording, job: Job, message: string): string
   local effective = rec.effective[job.m.path]
@@ -638,9 +597,9 @@ local function grant_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. hint
     end
   end
-  -- A file of the tree it started and may not run: declared `r` alone, or not at all. One it may run already, or
-  -- whose mode lets no one run it, is no grant's to mend. A path is read from the tree's root, as the test's is
-  -- unless it started the child elsewhere.
+  -- Suggest a grant for a tree file the test tried to start but cannot run (declared `r` only, or not declared at
+  -- all). A file the test can already run, or whose mode allows no one to execute it, cannot be fixed by a grant.
+  -- Paths are resolved from the tree's root, as the test's paths are unless it started the child elsewhere.
   for _, said in ipairs(test_report.unstarted_relative_paths(message)) do
     local path = said
     while path:sub(1, 2) == "./" do path = path:sub(3) end
@@ -661,8 +620,8 @@ local function grant_note(rec: Recording, job: Job, message: string): string
   return table.concat(lines)
 end
 
---- The lines a worker ran, in its load and in its test, of the files `reaches` names: all that
---- [`dispatch_sites.failure`] reads of its hits, and no line of another file.
+--- Returns the lines a worker ran during its load and test for the files listed in `reaches`: everything
+--- [`dispatch_sites.failure`] reads from its hits, and no lines from other files.
 function test.reached(reaches: {dispatch_sites.Reach}, load_hits: {string:worker.Lines},
                       test_hits: {string:worker.Lines}): {string:{integer:boolean}}
   local ran: mut {string:mut {integer:boolean}} = {}
@@ -682,23 +641,19 @@ function test.reached(reaches: {dispatch_sites.Reach}, load_hits: {string:worker
   return ran
 end
 
---- Why `job`'s test fails for the core's C it entered, or "": it passed,
---- entered a function that turns on the processor's features
---- ([`internal.build.dispatch_sites`]), and its module does not declare
---- `cpu_features`, so its key holds none of them and its verdict would
---- stand on a host of another processor. The functions are those the
---- worker's hits name: the lines of the core's C the module's load and the
---- test ran, and those of the processes it started. Code a module runs as
---- it loads (a top-level search) is the module's as much as a test's.
---- Nothing is checked where the core observes
---- no C ([`Coverage.native_functions`] is empty), or for a test that reported
---- nothing, or in a tree that is not cosmic's own, whose C is not there to read
---- (unless COSMIC_TEST_DISPATCH_CHECK=1, for the runner's own tests).
--- TODO: hold a project outside cosmic's tree to it too, once the core
--- reports which of its C functions turn on the processor (the list is
--- derived from the core's C source and the audit, which only cosmic's own
--- tree has): today its tests that reach AES-NI, SHA-NI or the like without
--- `cpu_features` stand on a host of another processor.
+--- Returns the failure message if `job`'s test entered core C code that requires `cpu_features`, or "" otherwise. It
+--- fails when the test passed, entered a function that turns on processor features
+--- ([`internal.build.dispatch_sites`]), and its module does not declare `cpu_features`. Without that declaration, its
+--- key holds no processor features, so its verdict would stand on a host with another processor. The checked
+--- functions are those named by the worker's hits: the core C lines run during module load, during the test, and in
+--- processes the test started. Code a module runs as it loads (a top-level search) counts as the module's as much as
+--- a test's. Nothing is checked if the core observes no C ([`Coverage.native_functions`] is empty), if the test
+--- reported nothing, or in a tree that is not cosmic's own whose C source is not there to read (unless
+--- COSMIC_TEST_DISPATCH_CHECK=1, for the runner's own tests).
+-- TODO: apply this check to projects outside cosmic's tree too, once the core reports which of its C functions turn
+-- on processor features (the list is derived from the core's C source and the audit, which only cosmic's own tree
+-- has). Without this, external tests that reach AES-NI, SHA-NI or the like without `cpu_features` stand on a host
+-- with another processor.
 local function dispatch_failure(rec: Recording, job: Job, reported: worker.Report?): string
   local effective = rec.effective[job.m.path]
   local texts = rec.c_texts
@@ -715,8 +670,9 @@ local function dispatch_failure(rec: Recording, job: Job, reported: worker.Repor
   return dispatch_sites.failure(reaches, test.reached(reaches, reported.load_hits, reported.test_hits))
 end
 
---- What a fuzz property that ran past its deadline under `FUZZ_ITERS` is told beside that: it asks for inputs and
---- lengthens no deadline. "" for any other test, and where `FUZZ_SECONDS` is set, whose user knows it.
+--- Returns a hint appended when a fuzz property runs past its deadline under `FUZZ_ITERS`, because `FUZZ_ITERS`
+--- requests inputs without extending the deadline. Returns "" for any other test, or if `FUZZ_SECONDS` is set (the
+--- user already knows about it).
 local function deadline_hint(name: string): string
   local view = test_key.worker_view()
   local iters = view["FUZZ_ITERS"]
@@ -725,30 +681,27 @@ local function deadline_hint(name: string): string
     "COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N draws for N s at most under ten times that"
 end
 
---- Records one finished job: the verdict its worker reported, or a
---- failure that says why there is no report to go by
---- ([`test_key.judge`], which also says whether it checked, and
---- [`test_key.keep`], which keeps its verdict). Returns the test's time:
---- what its worker reported, or, with no report, the time since the job
---- started.
+--- Records one finished job using the verdict its worker reported, or a failure explaining why there is no report.
+--- Uses [`test_key.judge`] to evaluate the result and whether it checked, and [`test_key.keep`] to keep the verdict.
+--- Returns the test's elapsed time as reported by the worker, or the time since the job started if there is no
+--- report.
 local function finish(rec: Recording, job: Job, result: Child.Result?,
                       trouble: string, refused?: boolean, unavailable?: string): integer
   rec.tally.ran = rec.tally.ran + 1
   local id = job.id
   local wall_ns = Clock.monotonic_ns() - assert(job.started_ns)
   if wall_ns >= slow_ns then
-    -- Said when it ends, so that a run cut short still names the tests
-    -- that took the time it spent.
+    -- Log this when the test ends, so a run cut short still names the tests that took the time.
     local _, _ = logger.summary("test", "slow: " .. id .. " took " .. progress.elapsed(wall_ns))
   end
   local judged = test_key.judge(rec, job, result, trouble, refused, unavailable)
   local reported, passed = judged.report, judged.passed
-  -- What is shown and recorded of the message says a position in a pure store's import at its line.
+  -- Both the shown and recorded message report positions in a pure store's import at their line.
   local message = placed_positions(rec, judged.message)
   if not passed and result ~= nil and result.timed_out then
     message = message .. deadline_hint(job.name)
   end
-  -- A guide's example fails at a line of the module made from it: said at the guide's own line.
+  -- A guide's example fails at a line in the generated module; report it at the guide's own line instead.
   if job.m.generated == true and job.m.file:sub(-3) == ".md" then
     message = Doctest.in_doc(job.m.source, job.m.path, job.m.file, message)
   end
@@ -764,10 +717,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     rec.tally.skipped = rec.tally.skipped + 1
     rec.skips[#rec.skips + 1] = id .. ": " .. skipped
   end
-  -- A pass that made no call to `assert` is listed, a held run fails it,
-  -- and no run keeps a verdict of it, so it is met again every run -- a
-  -- standing verdict would hide it from the summary and from a held run
-  -- that did not run it.
+  -- A pass that made no call to `assert` is listed, fails a held run, and never keeps a verdict, so every run
+  -- encounters it again. A standing verdict would hide it from the summary and from a held run that did not run it.
   if unchecked then
     rec.tally.unchecked = rec.tally.unchecked + 1
     rec.unchecked[#rec.unchecked + 1] = id
@@ -792,8 +743,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
         own[#own + 1] = line
       end
     end
-    -- What the runner reports on its own account (a stopped fuzz property, a case checked or skipped)
-    -- is listed apart, so what is shown is the test's own.
+    -- Lines the runner emits itself (a stopped fuzz property, or a checked or skipped case) are separated out so only
+    -- the test's own output is shown.
     if rec.show_output and #own > 0 then
       rec.shown[id] = placed_positions(rec, table.concat(own, "\n"))
     elseif #own > 0 then
@@ -805,7 +756,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   if passed and deliberate ~= "" then
     table.insert(rec.deliberate, deliberate:match("^[^\n]+") or deliberate)
   end
-  -- What the records keep: a skip is no pass, nor is a pass that made no call to `assert`.
+  -- In the records, neither a skip nor a pass with no `assert` call counts as a pass.
   local kept_pass = passed and skipped == "" and not unchecked
   local elapsed = wall_ns
   if reported ~= nil then
@@ -821,8 +772,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     local lines_of = function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
     end
-    -- The workers of one module's tests report the one table of its load's hits ([`worker.decode`]), which is
-    -- taken once and spells the same part of each test's row.
+    -- Workers for one module's tests share a single table of module-load hits ([`worker.decode`]). Take it once and
+    -- reuse it as the common part of each test's row.
     local loading: State.LoadTaken? = nil
     for _, known in ipairs(rec.loads_taken) do
       if known.from == reported.load_hits then loading = known end
@@ -830,7 +781,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     if loading == nil then
       local taken = TestHits.take(rec.taking, reported.load_hits, lines_of, codes_of(rec))
       loading = { from = reported.load_hits, row = table.concat(taken.rows), whole = taken.whole }
-      -- A report with no hits of a load has a table of its own, which no other report shares.
+      -- A report with no load hits has its own table, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
         rec.loads_taken[#rec.loads_taken + 1] = loading
@@ -842,22 +793,19 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       rows[#rows + 1] = row
     end
     rec.by_test[id] = rows
-    -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
-    -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
+    -- A row missing lines the test reached would silently credit too few lines to every run that reuses it. Keep no
+    -- verdict for it, so the next run runs the test again and reports why, just as this run does.
     if not (loading.whole and tested.whole) then
       judged = { report = reported, passed = passed, message = message, skipped = judged.skipped,
         unchecked = judged.unchecked, deliberate = judged.deliberate, checked = false, clean = judged.clean }
     end
   end
-  -- Keyed by what it was given: its declared inputs, as they were
-  -- before it started -- and still are, or the verdict describes no
-  -- one state of them, and is not kept.
+  -- Keyed by the test's declared inputs as they were before it started. Those inputs must still be the same, or the
+  -- verdict describes no single state of them and is not kept.
   local key = job.declared
-  -- One with no key -- it reaches a network beyond loopback -- is
-  -- kept under none, and runs every time. What a process it starts
-  -- reads, its sandbox holds to what its key holds
-  -- ([`test_sandbox.Plan`]'s `held`); unsandboxed, nothing does, and the
-  -- key trusts its declaration as it trusts the test's own.
+  -- A test with no key (one that reaches a network beyond loopback) is recorded under no key and runs every time. The
+  -- sandbox restricts what child processes read to what the key covers ([`test_sandbox.Plan`]'s `held`). Unsandboxed,
+  -- nothing enforces that, and the key trusts the declaration just as it trusts the test's own.
   if key == nil and job.unrun ~= true then rec.tally.every = rec.tally.every + 1 end
   local ran_at_ns, recorded_key = Clock.now_ns(), key or ""
   if job.unrun ~= true then
@@ -868,8 +816,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   if not saved then
     rec.errors[#rec.errors + 1] = id .. ": record: " .. save_trouble
   end
-  -- In the run's transaction, as `runs` is: a run that ends in an error or is cancelled keeps no
-  -- failure of it, as it keeps no row of `runs`.
+  -- Recorded in the run's transaction, like `runs`. A run that ends in an error or is cancelled keeps no failure row,
+  -- just as it keeps no row in `runs`.
   if not passed then
     local failed, fail_trouble = test.record_failure(rec.records, job.m.path, job.name, message,
       ran_at_ns, recorded_key, rec.run_at_ns)
@@ -899,15 +847,11 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   return elapsed
 end
 
---- Removes the scratch directory of each job in `jobs` whose test
---- finished and passed; a failing one's is left to look at, and one
---- still running is not finished. With `ended`, every job's goes: each
---- is a worker a cancelled run ended before its result was collected,
---- so nothing reports on it, pass or fail. A directory that cannot be
---- removed (a test left something in it it may not delete) is an error
---- of the run, naming the directory; [`Fs.remove_tree`] stops at the
---- first entry it cannot remove, so the rest of that directory stays
---- too.
+--- Removes the scratch directory of each job in `jobs` whose test finished and passed. A failing test's directory is
+--- left to inspect, and a running test is not finished. If `ended` is true, removes every job's directory: each is a
+--- worker that a cancelled run ended before collecting its result, so nothing reports pass or fail. A directory that
+--- cannot be removed (for example, if a test left an entry that cannot be deleted) adds a run error naming the
+--- directory. [`Fs.remove_tree`] stops at the first entry it cannot remove, so the rest of that directory stays too.
 local function sweep(rec: Recording, jobs: {Job}, ended?: boolean)
   for _, job in ipairs(jobs) do
     local scratch = job.scratch
@@ -922,38 +866,40 @@ local function sweep(rec: Recording, jobs: {Job}, ended?: boolean)
   end
 end
 
---- Some tests of one module, to start together: with `fork`, by one worker that runs each in a copy of itself
---- where it can ([`test_key.prepare`]); otherwise the one test, by a worker of its own.
+--- Tests from one module to start together. When `fork` is true, one worker runs each test in a copy of itself if it
+--- can ([`test_key.prepare`]); otherwise, a single test runs in its own worker.
 local record Unit
   jobs: {Job}
   fork: boolean
 end
 
---- The most bytes kept of what one test printed, the newest: what [`cosmic.child`] keeps of a captured stream.
+--- The maximum number of bytes kept from one test's output (the newest bytes), matching what [`cosmic.child`] keeps
+--- of a captured stream.
 local output_limit <const> = 16 * 1024 * 1024
 
---- A worker that runs its module's tests in copies of itself ([`worker.run`]'s `--fork`), as the runner follows it.
+--- Runner state for a worker that runs its module's tests in copies of itself ([`worker.run`]'s `--fork`).
 local record Batch
-  --- The job its worker was prepared for, which holds its handle; and its tests, in the order it runs them.
+  --- The job the worker was prepared for (holding its handle), and its tests in the order the worker runs them.
   lead: Job
   jobs: {Job}
   --- How many of `jobs` have their result.
   mut settled: integer
-  --- The test whose copy is running, or nil between two.
+  --- The test whose copy is currently running, or nil between tests.
   mut flying?: Job
-  --- Where its records come ([`worker.Relay`]), and what has come of one not yet whole.
+  --- The reader for incoming records ([`worker.Relay`]), and the partial data of a record not yet complete.
   reader: integer
   mut buffer: string
   --- What the test whose copy is running has printed so far, and how many bytes that is.
   mut printed: mut {string}
   mut printed_size: integer
-  --- The directory of the host its worker has for its scratch, which each of its tests has in its turn; nil where
-  --- the worker's scratch is its sandbox's own. It goes with the worker, unless the last test it ran failed: that
-  --- test's is kept to look at, as a worker of its own would leave it.
+  --- The host scratch directory shared by the worker's tests in turn, or nil if the worker uses its sandbox's own
+  --- scratch directory. It is removed with the worker unless the last test failed, in which case it is kept to
+  --- inspect just as a dedicated worker would leave it.
   scratch?: string
   mut keep_scratch: boolean
-  --- Whether it said it forks; whether it said it runs no more, and whether that was for a module no worker can
-  --- fork for, whose other tests then each get a worker.
+  --- Whether the worker reported that it forks, whether it reported that it will run no more tests, and whether it
+  --- stopped because no worker can fork for this module (in which case the remaining tests each get their own
+  --- worker).
   mut forked: boolean
   mut retired: boolean
   mut unforkable: boolean
@@ -962,15 +908,16 @@ local record Batch
   mut idle_deadline_ns: integer
 end
 
---- One run of [`run_jobs`]: what is still to start and what runs, and what the run says of its forking workers.
+--- State for one run of [`run_jobs`]: units waiting to start, running workers, and what the run records about its
+--- forking workers.
 local record JobRun
   rec: Recording
   guard?: Signal.Guard
   bail: boolean
-  --- When the run stops starting jobs (`limits.deadline_ns`), or nil for never.
+  --- Time when the run stops starting jobs (`limits.deadline_ns`), or nil if there is no deadline.
   stop_at?: integer
-  --- The most workers that run at once: `limits.jobs`, until a start is refused for memory ([`put_back`]), and how
-  --- many starts were.
+  --- The maximum number of workers that run at once (`limits.jobs`, until a start is refused for memory in
+  --- [`put_back`]), and how many starts were refused.
   mut most: integer
   mut starved: integer
   --- How many starts of a worker were tried.
@@ -979,20 +926,21 @@ local record JobRun
   own: test_report.Spent
   --- When [`serve`]'s last wait ended: the time a worker's deadline is judged at.
   mut served_ns: integer
-  --- How long the runner was away between the end of the wait before and that one's ([`missed_ns`]).
+  --- How long the runner was away between the end of the previous wait and the last wait ([`missed_ns`]).
   mut away_ns: integer
-  --- How much of the time since that wait went on reading the forking workers, which is not time away.
+  --- How much of the time since the last wait was spent reading from forking workers (not counted as time away).
   mut reading_ns: integer
-  --- The units still to start, in order, from `next_unit`: a module's tests together where there are several.
+  --- The units still to start, in order, starting at `next_unit`, grouping a module's tests together when there are
+  --- several.
   pending: mut {Unit}
   mut next_unit: integer
-  --- The workers of one test each, and the forking workers ([`Batch`]).
+  --- Single-test workers and forking workers ([`Batch`]).
   mut running: mut {Job}
   mut batches: mut {Batch}
   --- The modules a worker said it cannot fork for, whose tests each get a worker for the rest of the run.
   unforkable_modules: mut {string:boolean}
-  --- What the run says of its forking workers: how many tests ran in copies, of how many workers, how many of those
-  --- retired, and why the first module that could not be forked for could not.
+  --- Summary of forking workers: how many tests ran in copies, how many workers ran them, how many retired, and why
+  --- the first unforkable module could not be forked.
   mut copies: integer
   mut workers: integer
   mut retirements: integer
@@ -1001,10 +949,11 @@ local record JobRun
   mut first_retirement: string
 end
 
---- The units `jobs` start as, in order: a module's tests are dealt to as many workers as may run at once, so that they
---- run beside each other as they did when each had a worker, and a module of no more tests than that has a worker for
---- each. In a run of more modules than that, other modules' tests run beside them, and a worker is given `shared_least`
---- tests where its module has them: a worker's start costs the runner more than its tests' turn does.
+--- Returns the units `jobs` start as, in order. A module's tests are split across as many workers as can run at once,
+--- so they run beside each other as they would with one worker per test. A module with no more tests than that gets
+--- one worker per test. In a run with more modules than that, other modules' tests run beside them, so a worker is
+--- given `shared_least` tests if its module has that many, because starting a worker costs the runner more than
+--- running its tests.
 local function units_of(jobs: {Job}, limits: State.Limits): mut {Unit}
   local pending: mut {Unit} = {}
   local together: mut {Job} = {}
@@ -1036,10 +985,9 @@ local function units_of(jobs: {Job}, limits: State.Limits): mut {Unit}
   return pending
 end
 
---- Records `job`'s verdict, counting what recording it cost.
---- Keeps the profiles `job`'s worker relayed, now that it has ended as `result` says, in the run's profile
---- directory ([`worker.keep_relayed`]); a run error says what of them was lost. A worker ended unwaited, with no
---- result, keeps none.
+--- Keeps the profiles relayed by `job`'s worker in the run's profile directory ([`worker.keep_relayed`]) now that it
+--- has ended with `result`. Records a run error saying what was lost if saving fails. Keeps none for a worker that
+--- ended unwaited, with no result.
 local function keep_profiles(run: JobRun, job: Job, result: Child.Result?)
   local fd, dir = job.profile_fd, run.rec.profile
   if fd == nil or dir == nil or result == nil then return end
@@ -1051,6 +999,7 @@ local function keep_profiles(run: JobRun, job: Job, result: Child.Result?)
   end
 end
 
+--- Records `job`'s verdict and adds the time that recording took to the run's.
 local function collect(run: JobRun, job: Job, result: Child.Result?, trouble: string)
   keep_profiles(run, job, result)
   local own = run.own
@@ -1060,13 +1009,15 @@ local function collect(run: JobRun, job: Job, result: Child.Result?, trouble: st
   own.recording_ns = own.recording_ns + (Clock.monotonic_ns() - recording)
 end
 
---- Drops what `job`'s worker, which is over, leaves in memory: the job stays until the run ends, and the handle holds
---- all its worker wrote, the profile of every test of a forking one among it. One that starts again is planned again.
+--- Drops `job.handle` and `job.plan` once `job`'s worker is over, to free their memory: the job stays until the run
+--- ends, and the handle holds all output the worker wrote, including the profile of every test in a forking worker.
+--- A job that starts again is planned again.
 local function let_go(job: Job)
   job.handle, job.plan = nil, nil
 end
 
---- Puts `left` back at the head of what is still to start: together again with `fork`, else a worker each.
+--- Puts `left` back at the head of the pending units: together again if `fork` is true, or one worker per job
+--- otherwise.
 local function requeue(run: JobRun, left: {Job}, fork: boolean)
   if #left == 0 then return end
   if fork and #left > 1 then
@@ -1078,7 +1029,7 @@ local function requeue(run: JobRun, left: {Job}, fork: boolean)
   end
 end
 
---- The tests of `batch` that have no result yet.
+--- Returns the tests of `batch` that have no result yet.
 local function unfinished(batch: Batch): {Job}
   local left: mut {Job} = {}
   for at = batch.settled + 1, #batch.jobs do
@@ -1087,13 +1038,14 @@ local function unfinished(batch: Batch): {Job}
   return left
 end
 
---- Whether the run stops the starting of jobs: a bailing run has seen a failure, or the clock passed the run's
---- deadline. What stopped it first is kept in `rec.stopped_by`.
+--- Returns true if the run stops starting jobs, either because a bailing run has seen a failure or because the clock
+--- passed the run's deadline. Records what stopped it first in `rec.stopped_by`.
 local function bailing(run: JobRun): boolean
   local rec = run.rec
   -- Once stopped, the run stays stopped for what stopped it first.
   if rec.stopped_by ~= nil then return true end
-  -- A failure recorded before any job starts (an unmet requirement, say) stops a bailing run as one a job makes does.
+  -- A failure recorded before any job starts (such as an unmet requirement) stops a bailing run, just as a job
+  -- failure does.
   if run.bail and #rec.failures > 0 then
     rec.stopped_by = "the first failure"
     return true
@@ -1106,9 +1058,9 @@ local function bailing(run: JobRun): boolean
   return false
 end
 
---- Why no worker can start in this process though none runs, for a start refused as `why` says: `id`'s. A process
---- that holds as many mappings as Linux allows is refused another however much memory is free, so it is told how
---- many it holds.
+--- Returns an error message explaining that `id`'s worker could not start (`why`) even with no other worker running.
+--- A process that holds as many mappings as Linux allows is refused another regardless of free memory, so the message
+--- includes how many mappings the runner holds.
 local function starved_alone(id: string, why: string): string
   local said = id .. ": its worker could not start, with no other running: " .. why
   local maps, most = Fs.read("/proc/self/maps"), Fs.read("/proc/sys/vm/max_map_count")
@@ -1118,9 +1070,10 @@ local function starved_alone(id: string, why: string): string
     " that vm.max_map_count allows)"
 end
 
---- Whether `refused` is a worker's start refused for memory (ENOMEM), which says nothing of `job`'s test: `unit` is
---- then put back, to start first. Fewer workers run from then on: as many as were running when it was refused,
---- whose ends give their memory back. With none running nothing will, so the run stops, on an error of its own.
+--- Returns true if `refused` is an ENOMEM failure (a worker start refused for memory, which says nothing about
+--- `job`'s test). When true, puts `unit` back to start next and caps the worker count at the number currently
+--- running, because those workers free memory when they end. If no worker is running, nothing will free memory, so
+--- the run records an error and stops.
 local function put_back(run: JobRun, unit: Unit, job: Job, refused: Failure): boolean
   if refused.errno ~= sys.ENOMEM then return false end
   local rec, most = run.rec, #run.running + #run.batches
@@ -1136,8 +1089,8 @@ local function put_back(run: JobRun, unit: Unit, job: Job, refused: Failure): bo
   return true
 end
 
---- Starts the worker `command` names. COSMIC_TEST_REFUSED_STARTS ("2-3") has the run's second and third starts refused
---- for memory instead, for the runner's own tests.
+--- Starts the worker `command` names. COSMIC_TEST_REFUSED_STARTS ("2-3") has the run's second and third starts
+--- refused for memory instead, for the runner's own tests.
 local function start_worker(run: JobRun, command: worker.Command): (Child.Handle) | (nil, Failure)
   run.starts = run.starts + 1
   local first, last = (Env.read("COSMIC_TEST_REFUSED_STARTS") or ""):match("^(%d+)%-(%d+)$")
@@ -1148,12 +1101,11 @@ local function start_worker(run: JobRun, command: worker.Command): (Child.Handle
   return Child.start(command.argv, command.options)
 end
 
---- Starts one job's worker. False when it could not start, which is
---- recorded as that test's failure, unless `unit`, which it stands in, is
---- put back ([`put_back`]). What the worker is given is [`test_key.prepare`]'s.
+--- Starts the worker for `job` with what [`test_key.prepare`] builds. Returns false if the worker could not start;
+--- that failure is recorded for the test unless [`put_back`] puts `unit` back in the queue.
 local function launch(run: JobRun, unit: Unit, job: Job): boolean
   local rec = run.rec
-  -- Set before anything can fail, since `finish` reckons the time from it.
+  -- Set before anything can fail, because `finish` measures elapsed time from it.
   job.started_ns = Clock.monotonic_ns()
   local prepared = test_key.prepare(rec, job)
   local command = prepared.command
@@ -1213,7 +1165,7 @@ local function start_unit(run: JobRun, unit: Unit)
   lead.handle = handle
   lead.profile_fd = command.profile_fd
   if relay == nil then
-    -- Its module's tests cannot share a worker: this one is the lead's own.
+    -- This module's tests cannot share a worker: this worker runs only `lead`.
     run.running[#run.running + 1] = lead
     requeue(run, others, false)
     return
@@ -1222,7 +1174,7 @@ local function start_unit(run: JobRun, unit: Unit)
   for _, job in ipairs(others) do
     job.own_scratch, job.plan = lead.own_scratch, lead.plan
   end
-  -- Its scratch directory is each test's in its turn, not the lead's.
+  -- The batch's scratch directory belongs to each test in turn, not to `lead`.
   local scratch = lead.scratch
   lead.scratch = nil
   run.workers = run.workers + 1
@@ -1232,8 +1184,8 @@ local function start_unit(run: JobRun, unit: Unit)
     idle_deadline_ns = deadline }
 end
 
---- All the test whose copy is running has printed, the newest bytes of it where there are more than a captured
---- stream keeps, and none of it kept for the next.
+--- Returns everything printed by the running test copy and clears the buffer for the next test. If the output exceeds
+--- `output_limit`, returns only the newest `output_limit` bytes.
 local function printed_by(batch: Batch): string
   local whole = table.concat(batch.printed)
   batch.printed, batch.printed_size = {}, 0
@@ -1241,8 +1193,8 @@ local function printed_by(batch: Batch): string
   return whole
 end
 
---- Ends `batch`, whose worker is gone or is ended here: the test whose copy ran fails by `ended` and `trouble`,
---- and the tests it did not reach start again, together with `fork`.
+--- Ends `batch` after its worker has exited or been stopped. Any running test copy fails with `ended` and `trouble`,
+--- and the remaining tests are requeued with `fork`.
 local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: string, fork: boolean)
   keep_profiles(run, batch.lead, ended)
   local _, _ = sys.close(batch.reader)
@@ -1265,16 +1217,17 @@ local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: st
     end
   end
   if bailing(run) then return end
-  -- A worker that ended having settled no test is followed by a worker for each, not by another like it, which
-  -- could end the same way without end.
+  -- If a worker exited without settling any test, run each remaining test in its own worker instead of starting
+  -- another forking worker that could fail the same way forever.
   requeue(run, unfinished(batch), fork and batch.settled > 0)
 end
 
---- What a test or worker begun at `started_ns` is given beyond its limit where the runner was away for `away_ns` up to
---- `now`: starting, keying, recording and ending workers, or not scheduled. Nothing read its worker meanwhile, whose write of a
---- report or of a test's output waits once the pipe or socket is full. A test that hangs has that time too, since the
---- runner cannot tell them apart: it is ended that much later. The time it takes to read forking workers is not
---- away, or tests that print without end would put off each other's end.
+--- Returns how much extra time to give a test or worker started at `started_ns` when the runner was away for
+--- `away_ns` up to `now` (starting, keying, recording, ending workers, or not scheduled). While the runner is away,
+--- nothing reads from the worker, so a worker writing a report or test output blocks once its pipe or socket fills. A
+--- hung test gets this extension too, because the runner cannot tell it apart; it times out that much later. Time
+--- spent reading from forking workers does not count as away time, or tests that print continuously would delay each
+--- other's timeouts.
 local function missed_ns(away_ns: integer, started_ns: integer, now: integer): integer
   return math.max(0, math.min(away_ns, now - started_ns))
 end
@@ -1295,25 +1248,25 @@ local function spare(run: JobRun, away_ns: integer, now: integer)
   end
 end
 
---- When `batch` is ended: its flying test's deadline, or while none flies, its idle deadline.
+--- Returns the deadline for `batch`: the running test's deadline, or the batch's idle deadline if no test is running.
 local function deadline_of(batch: Batch): integer
   local flying = batch.flying
   return if flying ~= nil then assert(flying.deadline_ns) else batch.idle_deadline_ns end
 end
 
---- Reads what `batch`'s worker has written, where `ready` (its reader polled readable, hung up or failed), and acts
---- on each whole record. False once the batch is over.
+--- Reads what `batch`'s worker has written if `ready` is true (its reader polled readable, hung up, or failed) and
+--- acts on each complete record. Returns false once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
   local reading, read_cpu_ns, recorded_ns = Clock.monotonic_ns(), Clock.cpu_ns(), run.own.recording_ns
-  -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
-  -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
+  -- A worker that relays profiles writes them to a stream captured by its handle, and nothing else reads that stream
+  -- while the worker runs. Drain it now, or a worker that fills the pipe blocks ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
   local chunks: mut {string} = { batch.buffer }
   local ended = false
-  -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
-  -- batch, which was most of the time the runner spent following them. One at its deadline is read all the same, so
-  -- a record written after the poll is not lost to the timeout.
+  -- Skip reading a worker that wrote nothing: a 1 MiB read calls fstat to size its buffer on every tick for every
+  -- batch, which otherwise takes most of the time spent following them. A batch at its deadline is still read so a
+  -- record written after the poll is not lost to the timeout.
   if not ready and run.served_ns >= deadline_of(batch) then ready = true end
   while ready do
     local data, _ = sys.read(batch.reader, 1 << 20)
@@ -1371,9 +1324,10 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
       batch.idle_deadline_ns = Clock.monotonic_ns() + batch.timeout_ns
       run.copies = run.copies + 1
       collect(run, flying, worker.forked_result(found, printed_by(batch)), "")
-      -- A test that failed is the last its worker runs, and its directory is kept; one that passed leaves it
-      -- to the next. A worker whose directory is the host's waits for that word before it empties it, since
-      -- a test it saw pass may have failed here (one that made no call to `assert`, in a held run).
+      -- A failing test is the last its worker runs, and its scratch directory is kept; a passing test leaves the
+      -- directory for the next test. A worker using a host scratch directory waits for this signal before emptying
+      -- the directory, because a test that passed in the worker can still fail here (such as one that made no call to
+      -- `assert` in a held run).
       batch.keep_scratch = flying.passed ~= true
       if flying.passed == true then flying.scratch = nil end
       if batch.scratch ~= nil then
@@ -1389,7 +1343,8 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
-  -- No more than the CPU time spent since this reading began: a runner that is stopped or not scheduled as it reads is away.
+  -- Cap `reading_ns` at the CPU time spent since this read began: a runner stopped or not scheduled while reading
+  -- counts as away.
   run.reading_ns = run.reading_ns + math.min(Clock.cpu_ns() - read_cpu_ns,
     Clock.monotonic_ns() - reading - (run.own.recording_ns - recorded_ns))
   if broken ~= "" then
@@ -1399,22 +1354,23 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   end
   if ended then
     local result, trouble = handle:wait()
-    -- One that said it retires is followed by another; one that ended saying nothing, by a worker for each test.
+    -- A worker that reported retiring is followed by another forking worker; one that exited without saying so is
+    -- followed by a separate worker for each remaining test.
     over(run, batch, result, words(trouble), batch.retired and not batch.unforkable)
     return false
   end
   local flying = batch.flying
   if run.served_ns >= deadline_of(batch) then
-    -- Past its deadline: `wait(0)` ends it, and its namespace with it, once where it waits is read.
+    -- Past its deadline: read what the worker is waiting on first, then `wait(0)` ends the worker and its namespace.
     if flying ~= nil then flying.waited = worker.waited(handle.pid) end
     local result, stop_trouble = handle:wait(0)
     if result == nil then local _, _ = handle:close() end
     local guard = run.guard
     if result == nil and guard ~= nil and guard:cancelled() ~= 0 then
-      -- The signal ended it first: it is one of the workers the cancelled run ended, reported on by none.
+      -- The signal ended the worker first: it belongs to the cancelled run, so leave it unreported.
       return true
     end
-    -- A worker that hung with no copy running is followed by a worker for each test, and the run says so.
+    -- If the worker hung with no test copy running, record a run error and run each remaining test in its own worker.
     if flying == nil then
       run.rec.errors[#run.rec.errors + 1] = batch.lead.m.path .. ": its worker exceeded the module timeout with no " ..
         "test running, " .. (if batch.forked then "between two tests" else "loading the module" end) ..
@@ -1426,10 +1382,10 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   return true
 end
 
---- Waits for the first of the running workers to end, a forking worker to write, or the earliest deadline (100 ms at
---- most, and 1 ms while a worker of one test runs, whose end a forking worker's write does not wake), then
---- collects each worker that ended or is past its deadline and follows each forking worker. Each deadline
---- moves by the time the runner was away ([`spare`]).
+--- Waits for a running worker to exit, a forking worker to write, or the earliest deadline to arrive. The wait is at
+--- most 100 ms, or 1 ms while a single-test worker is also running (because a forking worker's write does not wake
+--- that wait). Then collects each worker that exited or passed its deadline, and follows each forking worker. Shifts
+--- all deadlines by the time the runner was away ([`spare`]).
 local function serve(run: JobRun)
   local rec, guard = run.rec, run.guard
   local waiting = Clock.monotonic_ns()
@@ -1445,8 +1401,8 @@ local function serve(run: JobRun)
   end
   local readers: mut {integer} = {}
   local wanted: mut {integer} = {}
-  -- A forking worker that relays profiles has its relay read only as it is followed (`follow`), which its
-  -- writes do not wake: it is followed every 5 ms at most, so that its copies' profiles do not wait for a pipe.
+  -- A forking worker's profile relay is drained only inside `follow`, and writes to that relay do not wake the wait.
+  -- Cap the wait at 5 ms so test copies do not block on a full pipe.
   local most_ns = Clock.ms(100)
   for i, batch in ipairs(run.batches) do
     readers[i], wanted[i] = batch.reader, sys.POLLIN
@@ -1454,15 +1410,15 @@ local function serve(run: JobRun)
     if deadline < earliest then earliest = deadline end
     if batch.lead.profile_fd ~= nil then most_ns = Clock.ms(5) end
   end
-  -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no length
-  -- does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond at most, and
-  -- they are read after each.
+  -- `wait_any` alone serves a single-test worker's exit and captured streams, and a zero-length wait does not serve
+  -- them. Because records from forking workers do not wake `wait_any`, it waits at most a millisecond when both run,
+  -- and their records are read after each wait.
   if #handles > 0 and #readers > 0 then most_ns = Clock.ms(1) end
   local left_ns = math.max(0, math.min(most_ns, earliest - waiting))
   local done: Child.Handle? = nil
-  -- Why the wait failed, other than its time running out; "" for none.
+  -- Wait error message (excluding timeouts), or "" if the wait succeeded or timed out.
   local trouble = ""
-  -- The events of each reader, in the order of `run.batches`; nil where none were polled.
+  -- Poll events for each reader in `run.batches` order, or nil if no readers were polled.
   local polled: {integer}? = nil
   if #handles > 0 then
     local first, why = Child.wait_any(handles, left_ns)
@@ -1474,8 +1430,8 @@ local function serve(run: JobRun)
     polled = revents
   end
   local served = Clock.monotonic_ns()
-  -- A wait that took far longer than its length: the runner was not scheduled. A little longer is any wait's, and
-  -- moving the deadlines by it would move the one just waited for out of reach, each time.
+  -- If the wait took much longer than requested, the runner was not scheduled. Ignore small overruns: every wait has
+  -- them, and shifting deadlines for them would keep pushing the earliest deadline out of reach.
   local late_ns = served - waiting - left_ns
   if late_ns > Clock.ms(100) then
     spare(run, late_ns, served)
@@ -1483,7 +1439,7 @@ local function serve(run: JobRun)
   end
   run.away_ns, run.served_ns = away_ns, served
   if #readers > 0 and polled == nil then
-    -- Which readers to read once the wait is over: a poll that fails leaves every one to be read.
+    -- Check which readers are ready after the wait; if the poll fails, read all of them.
     local revents, _ = sys.poll(readers, wanted, 0)
     polled = revents
   end
@@ -1492,8 +1448,8 @@ local function serve(run: JobRun)
     local job_handle = job.handle
     local handle = assert(job_handle)
     if job_handle == done then
-        -- Settled already, so this returns at once, with the Result or why
-      -- its settle failed; what the settle left is the Result's `remains`.
+      -- Already settled, so this returns at once with the Result or the settle error.
+      -- What the settle left is in the Result's `remains`.
       local result, why = handle:wait()
       collect(run, job, result, words(why))
       let_go(job)
@@ -1503,14 +1459,14 @@ local function serve(run: JobRun)
       collect(run, job, nil, trouble)
       let_go(job)
     elseif run.served_ns >= assert(job.deadline_ns) then
-      -- Past its deadline: `wait(0)` ends it, and says why when the
-      -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
+      -- Past its deadline: read what the worker is waiting on first, then `wait(0)` ends it (or reports if the
+      -- guard's signal arrived first). `close` ensures it is gone.
       job.waited = worker.waited(handle.pid)
       local result, stop_trouble = handle:wait(0)
       if result == nil then local _, _ = handle:close() end
       if result == nil and guard ~= nil and guard:cancelled() ~= 0 then
-        -- The signal ended it before its timeout could: it is one of
-        -- the workers the cancelled run ended, reported on by none.
+        -- The signal ended the worker before its timeout could: it belongs to the cancelled run, so leave it
+        -- unreported.
         still[#still + 1] = job
       else
         collect(run, job, result, words(stop_trouble))
@@ -1521,27 +1477,20 @@ local function serve(run: JobRun)
     end
   end
   if #still < #run.running then
-    -- An unsandboxed worker that is gone may have left processes of
-    -- its own behind, outside the group its end reached. This process
-    -- adopted them, and ends them before the next test starts and, on
-    -- Linux, before what they could still write into is removed.
-    -- A worker still running may have left some here too, orphaned
-    -- when the process that started them ended, which its test may
-    -- still be waiting on: those in the group it leads are spared,
-    -- until its end ends them with its group. An orphan in a group
-    -- the worker itself started is its own to adopt: starting one made
-    -- it a subreaper ([`Child.start`]).
-    -- A sandboxed worker leaves none: it is pid 2 of a pid namespace
-    -- of its own, whose init ends when it does, ending everything
-      -- left there, before `wait` returns for it. Nothing adopts them
-    -- here, since no worker was started with a group.
-    -- Two limits stand. A stray this process cannot end -- any on macOS,
-    -- where none is adopted, and on Linux one that outlives SIGKILL by a
-    -- second -- may write into a directory as it is removed: a removal
-    -- that fails is an error of the run, naming the directory (`sweep`).
-    -- And an orphan of a running worker that this process adopted, in a
-    -- group or a session a descendant of the worker started, is ended
-    -- with the strays.
+    -- An unsandboxed worker that has exited may leave processes outside the process group ended with it. This runner
+    -- adopts those processes and ends them before the next test starts and, on Linux, before removing directories
+    -- they could still write into. A worker still running may also have orphans adopted by this runner when their
+    -- parent exited, and its test may still be waiting on them. Orphans in the worker's own process group are spared
+    -- until the worker exits and ends that group. An orphan in a group the worker itself started is adopted by the
+    -- worker, because starting a group made the worker a subreaper ([`Child.start`]). A sandboxed worker leaves no
+    -- strays: it runs as pid 2 in its own pid namespace, whose init exits with it and ends everything in the
+    -- namespace before `wait` returns. In a sandboxed run this runner adopts nothing, because it starts no sandboxed
+    -- worker with a process group.
+    --
+    -- Two limits remain. First, a stray this runner cannot end (any stray on macOS, where none is adopted, or a Linux
+    -- process that outlives SIGKILL by a second) can write into a directory while it is being removed; a failed
+    -- removal is recorded as a run error naming the directory (`sweep`). Second, an orphan of a running worker that
+    -- this runner adopted in a group or session started by a descendant of the worker is ended with the strays.
     if not rec.sandbox then
       local groups: mut {integer} = {}
       for _, job in ipairs(still) do
@@ -1561,22 +1510,22 @@ local function serve(run: JobRun)
   run.batches = following
 end
 
---- Ends the workers still running when the run stops (only a cancelled run has any), reported on by none, and removes
---- what they leave.
+--- Ends any workers still running when the run stops (only a cancelled run has any) without reporting on them, and
+--- removes what they leave behind.
 local function end_left(run: JobRun)
   local rec, running = run.rec, run.running
   for _, batch in ipairs(run.batches) do
     local _, _ = sys.close(batch.reader)
-    -- Ended with the run, its directory goes as a worker's does: the lead's again, for the sweep below. Not the
-    -- one a failing test's message says is kept.
+    -- Return the batch's scratch directory to `batch.lead` so the sweep below removes it, unless a failing test kept
+    -- it.
     if not batch.keep_scratch then batch.lead.scratch = batch.scratch end
     running[#running + 1] = batch.lead
   end
   for _, job in ipairs(running) do
     local handle = assert(job.handle)
     local closed, trouble = handle:close()
-    -- Only a close that worked has settled the child: waiting after a failed one could block on a child
-    -- that never ends, as a worker has no deadline.
+    -- Only a successful close settles the child: waiting after a failed close could block forever, because a worker
+    -- has no deadline.
     local remains: string? = nil
     if closed then
       local settled, _ = handle:wait()
@@ -1603,24 +1552,22 @@ local function say_observed(rec: Recording)
   if observed ~= nil then local _, _ = logger.summary("test", observed) end
 end
 
---- Runs every job, `limits.jobs` at a time (fewer once a start is
---- refused for memory: [`put_back`]), each to its verdict or its
---- deadline. A SIGHUP, SIGINT or SIGTERM `guard` catches ends every worker
---- still running; the signal comes back as the return, for the caller
---- to be ended by it when the guard closes. Without a guard, a signal
---- acts as it would, and the return is 0.
+--- Runs every job, `limits.jobs` at a time (fewer once a start is refused for memory: [`put_back`]), each to its
+--- verdict or its deadline. If `guard` catches SIGHUP, SIGINT, or SIGTERM, every running worker is stopped and the
+--- signal number is returned so the caller terminates with it when the guard closes. Without a guard, signals keep
+--- their default behavior and the function returns 0.
 ---
---- The tests of one module that follow one another start as one worker, which runs each in a copy of itself where
---- it can ([`Batch`]): one worker, and so one test of the module, at a time, counted as one of `limits.jobs`. A
---- worker that retires (its test did not pass, or left something behind) is followed by another for the rest; one
---- that cannot fork for its module, or ends without saying why, by a worker for each test that is left. A test
---- whose copy was running when its worker ended fails as one whose worker ended before it reported.
+--- Consecutive tests from the same module start in one worker that runs each test in a forked copy when it can
+--- ([`Batch`]). That runs one worker (and one test of that module) at a time, counting as one slot of `limits.jobs`.
+--- A worker that retires (because a test failed or left state behind) is replaced by another forking worker for the
+--- remaining tests. A worker that cannot fork for its module, or exits without reporting why, is followed by a
+--- separate worker for each remaining test. If a worker exits while a test copy is running, that test fails just as
+--- if its worker exited before reporting.
 ---
---- With `bail`, a failure (any entry in `rec.failures`, one recorded
---- before the run included) stops the starting of jobs, and so does
---- `limits.deadline_ns` once the clock passes it. Those already running finish with their
---- own verdicts, and the jobs never started are counted in
---- `rec.not_run` and recorded as nothing. A forking worker is ended once the test it is running has its result.
+--- With `bail`, any failure in `rec.failures` (including one recorded before the run) stops new jobs from starting.
+--- Passing `limits.deadline_ns` does the same. Jobs already running finish with their own verdicts. Jobs that never
+--- start are counted in `rec.not_run` and have no recorded result. A forking worker is stopped once its currently
+--- running test finishes.
 local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
                         guard: Signal.Guard?, bail?: boolean, spent?: test_report.Spent): integer
   if #jobs == 0 then return 0 end
@@ -1669,7 +1616,7 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
       return running_detail(rec, busy)
     end)
   end
-  -- No test is left to collect: the workers still running are ended below, reported on by none.
+  -- No test is left to collect. The workers still running are ended below and are not reported on.
   test_key.keep_waiting(rec)
   if cancelled == 0 and rec.tally.ran - ran_before < #jobs then
     rec.not_run = #jobs - (rec.tally.ran - ran_before)
@@ -1694,9 +1641,8 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   return guard:cancelled()
 end
 
---- Whether this host can run a worker sandboxed
---- ([`test_sandbox_probe.available`]), and why not where it cannot, and
---- whether that is a defect rather than a limit of the host.
+--- Returns whether this host can run a worker sandboxed ([`test_sandbox_probe.available`]). If it cannot, the result
+--- includes why not and whether that is a defect rather than a limit of the host.
 local function sandbox_here(): test_sandbox_probe.Answer
   local start, start_trouble = worker.program()
   if start == nil then
@@ -1746,14 +1692,15 @@ local function say_skips(rec: Recording)
   end
 end
 
---- Says each of `failures`; given `path`, as [`Findings.text`] prints them, all of them in that file where they are too long.
+--- Logs each failure in `failures`. If `path` is given, formats them with [`Findings.text`], writing all of them to
+--- `path` if they are too long.
 local function say_failures(rec: Recording, failures: {string}, path?: string)
   local snapshots: mut {test_report.Failure} = {}
   for _, failure in ipairs(failures) do
     local id = rec.failed[failure]
     snapshots[#snapshots + 1] = {
-      -- A compile's refusal quotes the source it refused, and a test's failure may quote any text. What a test printed
-      -- is shown as it printed it.
+      -- A compile's refusal quotes the source it refused, and a test's failure may quote any text. What a test
+      -- printed is shown as it printed it.
       message = TerminalText.lines(failure),
       rerun = if id ~= nil then rec.reruns[id] else nil end,
       printed = if id ~= nil then rec.outputs[id] else nil end,
@@ -1764,8 +1711,8 @@ local function say_failures(rec: Recording, failures: {string}, path?: string)
   log:say(if path == nil then told else Findings.text(told, path) end)
 end
 
---- Says what the tests that passed printed, each beneath its id, and that a
---- test which stood printed nothing: it was not run.
+--- Logs what passing tests printed, each beneath its id, and notes that a test that stood printed nothing: it was not
+--- run.
 local function say_shown(rec: Recording, tally: State.Tally)
   if not rec.show_output then
     local unshown = test_report.unshown_note(rec.printed)
@@ -1788,7 +1735,7 @@ end
 --- driver or an earlier phase has set.
 local record Run
   run_at_ns: integer
-  --- Where the run's time went, said in its `time` line ([`test_report.time`]).
+  --- Where the run's time went, shown in its `time` line ([`test_report.time`]).
   spent: test_report.Spent
   --- The command line, which a stale tool re-enters after rebuilding itself.
   argv: {string}
@@ -1799,8 +1746,8 @@ local record Run
   mut shard?: TestSelection.Shard
   mut sandbox_mode?: string
   mut selectors?: {string}
-  --- The selectors whose files' refusals the run fails for: `selectors`, or none, which is every refusal, where one is
-  --- a test's name, since a file that did not compile may hold a test of that name ([`select_tests`]).
+  --- The selectors whose files' refusals fail the run: `selectors`, or none (meaning every refusal) if any selector
+  --- is a test's name, because a file that did not compile may hold a test of that name ([`select_tests`]).
   mut judged_by?: {string}
   --- The compile's refusals this run fails for ([`importer.Result`]'s `refused`): those of the files
   --- `judged_by` chooses.
@@ -1815,25 +1762,25 @@ local record Run
   mut checks?: boolean
   --- Whether the run starts no job after the first failure (`--bail`).
   mut bail?: boolean
-  --- The coverage floors the run was given (`--min`, `--min-file`); nil for neither.
+  --- The coverage floors given to the run (`--min`, `--min-file`), or nil if neither was given.
   mut floors?: test_report.Floors
   --- What fell short of them, once the run's coverage is known ([`settle`]).
   mut shortfall?: test_report.Shortfall
-  --- Whether the run lists what a passing test printed beneath it (`--show-output`).
+  --- Whether the run shows what each passing test printed beneath it (`--show-output`).
   mut show_output?: boolean
-  --- The directory, absolute, each worker writes its profile into (`--profile`, or the run's own
-  --- `COSMIC_PROFILE`); nil for none.
+  --- The absolute directory each worker writes its profile into (`--profile`, or the run's own `COSMIC_PROFILE`), or
+  --- nil if none is set.
   mut profile?: string
-  --- What `--bench` asks: each bench's batches take at least `target_ns` and `rounds` of them are timed, and
-  --- `json` prints a JSON object per bench in place of the table; nil for a run that times nothing.
+  --- What `--bench` asks for, or nil if the run times nothing. Each bench's batches take at least `target_ns`,
+  --- `rounds` of them are timed, and `json` prints a JSON object per bench in place of the table.
   mut bench?: test.BenchAsk
   --- Whether `--fuzz-deep` asks for a deep fuzz run, of only the fuzz properties it selects.
   mut fuzz_deep?: boolean
-  --- The case `FUZZ_CASE` names, which some property must check; nil where it is unset.
+  --- The case `FUZZ_CASE` names, which some property must check, or nil if `FUZZ_CASE` is unset.
   mut fuzz_case?: string
   --- Whether the run prints the tests it chooses and runs none (`--list`).
   mut list?: boolean
-  --- What holds the lines a quiet run says (`--quiet`), nil for any other.
+  --- The held output lines of a quiet run (`--quiet`), or nil if the run is not quiet.
   mut held_lines?: logger.Held
 
   -- The checkout ([`hold_checkout`]).
@@ -1851,14 +1798,12 @@ local record Run
   mut database?: string
 
   -- The sandbox ([`choose_sandbox`]).
-  --- What asking whether a worker can be sandboxed came to, or nil where
-  --- the run was told not to ask ([`require_of_host`] asks then, if a
-  --- module needs it).
+  --- The result of probing whether a worker can be sandboxed, or nil if the run was told not to probe
+  --- ([`require_of_host`] probes later if a module needs it).
   mut sandbox_answer?: test_sandbox_probe.Answer
-  --- The requirements this run's leg promises (COSMIC_TEST_PROMISES), and
-  --- the leg's name (COSMIC_TEST_LEG, "" where none is given): the run
-  --- fails a module for lacking one ([`require_of_host`]). None where the run is
-  --- neither held nor a leg's.
+  --- The requirements this run's leg promises (COSMIC_TEST_PROMISES) and the leg's name (COSMIC_TEST_LEG, or "" if
+  --- none is given). The run fails a module for lacking one ([`require_of_host`]). None if the run is neither held
+  --- nor a leg's.
   mut promises?: {string}
   mut leg?: string
   --- Whether the run is held to the sandbox (COSMIC_TEST_SANDBOX=1
@@ -1933,11 +1878,11 @@ local function prune_trees(root: string)
   end
 end
 
---- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.launcher_cores`]),
---- from the cache this program's own core runs from, saying so when it removes any. It fails no run.
+--- Removes cached cores unused for thirty days from the launcher cache that this program's own core runs from
+--- ([`internal.build.launcher_cores`]). Logs a message when it removes any, and fails no run.
 local function prune_cores()
   local core, _ = sys.core_path()
-  -- A core run from elsewhere, as a raw one of a build is, names no cache to look in.
+  -- A core run from elsewhere, such as a raw core from a build, has no cache to look in.
   if core == nil or Fs.basename(core):find("^core%-") == nil then return end
   local removed = launcher_cores.retire(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
   if #removed > 0 then
@@ -1959,24 +1904,21 @@ local function prune_scratch()
   end
 end
 
---- Closes the working database and says `trouble`. Returns the exit code of a run that stops for it.
+--- Closes the working database, logs `trouble`, and returns the exit code for stopping a run.
 local function given_up(handle: work.Handle, trouble: string): integer
   local _, _ = work.close(handle)
   log:complain("test: " .. trouble)
   return 5
 end
 
---- The checkout taken: its rebuild lock held, its working database
---- opened and staged, and a stale tool rebuilt. The exit code to stop
---- with, or nil to go on.
+--- Takes the checkout: holds its rebuild lock, opens and stages its working database, and rebuilds a stale tool.
+--- Returns the exit code to stop with, or nil to continue.
 local function hold_checkout(ctx: Run): integer?
   local root = assert(ctx.root)
-  -- One run per checkout at a time: this one holds the rebuild lock to
-  -- its end, and one that finds another holding it waits for it, so
-  -- two never write or sweep one another's closure stores, verdicts or
-  -- projection. Taken before the working database is opened, since the
-  -- holder may be waiting for that. A run a rebuild of the tool
-  -- re-enters takes it again, the exec having let it go.
+  -- Only one run may use a checkout at a time. This run holds the rebuild lock until it finishes, and another run
+  -- waits for it, so two runs never write or sweep each other's closure stores, verdicts or projection. Taken before
+  -- the working database is opened, because the holder may be waiting for that. A run re-entered after a tool rebuild
+  -- takes the lock again, because exec releases it.
   local _, lock_trouble = rebuild_lock.hold(root, "test", "test")
   if lock_trouble ~= "" then
     log:complain("test: " .. lock_trouble)
@@ -2015,23 +1957,21 @@ local function hold_checkout(ctx: Run): integer?
       return code
     end
   end
-  -- Read here, just after the guard found the binary to be of the tree's staged text: an edit made while the tests run
-  -- is not in the core whose lines they hit. A test of the runner, whose tree has no guard, stands a project in for
-  -- cosmic's tree by copying the core's C under core/ (internal/build/sandboxed_verdicts_test.tl).
+  -- Read here, right after the guard confirms the binary matches the tree's staged text: an edit made while tests run
+  -- is not in the core whose lines they hit. A runner test, whose tree has no guard, stands a project in for cosmic's
+  -- tree by copying the core's C under core/ (internal/build/sandboxed_verdicts_test.tl).
   if standing.own or Env.read("COSMIC_TEST_DISPATCH_CHECK") == "1" then
     ctx.c_texts = c_functions.texts(root, Coverage.native_functions())
   end
   return nil
 end
 
---- What the running binary is, which every verdict is keyed by: its
---- compiler, runtime, data tables and harness. The exit code to stop
---- with, or nil to go on.
+--- Reads the running binary's identities (compiler, runtime, data tables and harness), which key every verdict.
+--- Returns the exit code to stop with, or nil to continue.
 local function read_identities(ctx: Run): integer?
   local handle = assert(ctx.handle)
-  -- Both identities are read before the project's database is attached
-  -- ahead of the binary's: they name this binary, and a project's own
-  -- projection carries the ones of whichever binary wrote it.
+  -- Both identities are read before the project's database is attached ahead of the binary's. They name this binary,
+  -- whereas a project's own projection carries the identities of whichever binary wrote it.
   local names = test_key.compiler_identity(ctx.own_tree == true)
   ctx.tool, ctx.compiled_by = names.tool, names.compiled_by
   local runtime, runtime_trouble = test_key.runtime_of()
@@ -2044,21 +1984,20 @@ local function read_identities(ctx: Run): integer?
     return given_up(handle, "the running binary's test harness: " .. harness_trouble)
   end
   ctx.harness = harness
-  -- A checked run's modules carry checks, which no tool may be made of
-  -- nor the tree's own projection hold: it writes its projection aside.
+  -- A checked run's modules carry checks that no tool may be built from and that the tree's own projection must not
+  -- hold, so it writes its projection to a separate database.
   ctx.database = handle.dir .. (if ctx.checks == true then "/cosmic.checked.db" else "/cosmic.db" end)
   return nil
 end
 
---- Whether the workers are sandboxed, which the runtime the keys hold
---- says. The exit code to stop with, or nil to go on.
+--- Decides whether workers run sandboxed and records that in the runtime used for verdict keys. Returns the exit code
+--- to stop with, or nil to continue.
 local function choose_sandbox(ctx: Run): integer?
   local handle = assert(ctx.handle)
   local sandbox_mode = ctx.sandbox_mode
-  -- A leg's run (COSMIC_TEST_LEG) reads the promises whether or not it is
-  -- held: the macOS leg has no sandbox to hold its run to, and what it lost would
-  -- otherwise be a skip no one reads. Any other run that is not held leaves
-  -- them, since a project may set COSMIC_TEST_PROMISES for another reason.
+  -- A leg's run (COSMIC_TEST_LEG) reads the promises whether or not it is held: the macOS leg has no sandbox to hold
+  -- its run to, and what it lost would otherwise be a skip no one reads. Any other unheld run ignores them, because a
+  -- project may set COSMIC_TEST_PROMISES for another reason.
   local promises: {string} = {}
   ctx.held = sandbox_mode == "on" or Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1"
   local leg = Env.read("COSMIC_TEST_LEG") or ""
@@ -2074,21 +2013,17 @@ local function choose_sandbox(ctx: Run): integer?
     promises = read.names
   end
   ctx.promises, ctx.leg = promises, leg
-  -- Each worker runs sandboxed where the kernel can sandbox one, unless
-  -- the switch turns it off. Either way each test is keyed by what it
-  -- declares; unsandboxed, the run trusts that where a sandboxed run
-  -- elsewhere enforces it. A verdict reached sandboxed is kept apart
-  -- from one reached without, by a runtime of its own, so neither
-  -- stands for the other. An unsandboxed run shares its verdicts only
-  -- through a file COSMIC_VERDICT_CACHE names ([`shared_verdicts.chosen`]):
-  -- no sandbox held what its tests read, so what it reached is another
-  -- checkout's to stand on only where both were asked to.
+  -- Each worker runs sandboxed if the kernel supports it, unless the switch turns sandboxing off. Either way, each
+  -- test is keyed by its declared inputs; an unsandboxed run trusts those declarations, while a sandboxed run
+  -- elsewhere enforces them. Sandboxed and unsandboxed verdicts use distinct runtimes, so neither stands for the
+  -- other. An unsandboxed run shares its verdicts only through a file COSMIC_VERDICT_CACHE names
+  -- ([`shared_verdicts.chosen`]). No sandbox confined what its tests read, so another checkout reuses those verdicts
+  -- only if both runs were asked to.
   local unenforced = "each test is keyed by its declared inputs, which are not enforced"
   local sandboxed, sandbox_summary = false, ""
-  -- A run started, however deep, in a worker a Landlock ruleset holds
-  -- can sandbox none of its own, whose roots are made of mounts: it
-  -- fails, naming what lets that worker's test nest one, rather than
-  -- run them unsandboxed and pass having confined nothing.
+  -- A run started at any depth inside a Landlock-confined worker cannot sandbox its own workers, because their roots
+  -- require mounts. Fail and name the grant that lets that worker's test nest a sandbox, rather than running workers
+  -- unsandboxed and passing without confinement.
   local holder = Env.read(confine.held_variable)
   if sandbox_mode ~= "off" and holder ~= nil and holder ~= "" then
     return given_up(handle, "this run started inside " .. holder .. "'s worker, which is confined by a " ..
@@ -2112,8 +2047,8 @@ local function choose_sandbox(ctx: Run): integer?
       log:say("test: sandbox: each worker is held to its inputs, the tree at " ..
           test_sandbox.tree)
     else
-      -- A run held to sandboxing fails where no worker can be, rather than
-      -- run them without and pass having confined nothing.
+      -- A run held to sandboxing fails if workers cannot be sandboxed, rather than running them unsandboxed and
+      -- passing without confinement.
       local held = if sandbox_mode == "on" then test_sandbox.switch .. "=1" elseif
         Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1" then "COSMIC_CI_REQUIRE_SANDBOX=1" else nil end
       if held ~= nil then
@@ -2138,13 +2073,12 @@ local function choose_sandbox(ctx: Run): integer?
       (if shares then "" else ", sharing no verdicts" end)
   end
   ctx.sandboxed, ctx.sandbox_summary, ctx.shares = sandboxed, sandbox_summary, shares
-  -- What names what a run says of its keys: the sandbox's, or, with no
-  -- sandbox, the declarations'.
+  -- The log prefix for key messages: sandboxed when a sandbox is active, or declared otherwise.
   ctx.keying = if sandboxed then "test: sandbox: " else "test: declared: " end
   return nil
 end
 
---- The modules of `modules` whose tests a selector may choose. A fixture of the CI driver runs only where the driver
+--- Returns the modules in `modules` whose tests a selector may choose. A CI driver fixture runs only where the driver
 --- places it, never in the tree.
 local function testable(ctx: Run, modules: {Module}): {Module}
   local testy: mut {Module} = {}
@@ -2156,12 +2090,12 @@ local function testable(ctx: Run, modules: {Module}): {Module}
   return testy
 end
 
---- What says which modules the run needs: those the tests its selectors choose may load
---- ([`internal.build.checked_reach`]). A checked run compiles them with its checks; any other compiles them and every
---- module that is no test, and leaves out the other tests where they wait for a compiler that moved
---- ([`importer.compile`]). No less: the program carries the rest of cosmic's own tree, and what it carries that the tree
---- lacks is taken for a library's ([`internal.build.test_key`]). Nil, for every module, where no
---- selector narrows the run, and answered so for a selector that no test meets, which a run over the whole tree tells.
+--- Returns a filter for the modules the run needs: those the selected tests may load
+--- ([`internal.build.checked_reach`]). A checked run compiles them with checks; any other run compiles them and every
+--- non-test module, leaving out other tests if they wait for a compiler that moved ([`importer.compile`]). It
+--- compiles no less: the program carries the rest of cosmic's own tree, and what it carries that the tree lacks is
+--- treated as a library ([`internal.build.test_key`]). Returns nil (every module) if no selector narrows the run; the
+--- filter also returns nil if a selector matches no test, so a run over the whole tree reports it.
 local function modules_wanted(ctx: Run): importer.Wanted?
   local asked = assert(ctx.selectors)
   if #asked == 0 then return nil end
@@ -2196,13 +2130,11 @@ local function modules_wanted(ctx: Run): importer.Wanted?
   end
 end
 
---- The tree compiled into the working database and its build said.
---- Where nothing a build reads has moved since the last whole build
---- ([`run_stamp.holds`]), the plan and the projection it left stand and
---- nothing is derived, compiled or written. A checked run always builds:
---- the stamp is of the unchecked projection. A run that left other tests out ([`modules_wanted`]) writes the rest
---- aside, in the layout's `part`, and leaves no stamp.
---- The exit code to stop with, or nil to go on.
+--- Compiles the tree into the working database and logs the build. If nothing a build reads has moved since the last
+--- whole build ([`run_stamp.holds`]), the previous plan and projection stand and nothing is derived, compiled or
+--- written. A checked run always builds, because the stamp is for the unchecked projection. A run that leaves out
+--- other tests ([`modules_wanted`]) writes the rest aside in the layout's `part` and leaves no stamp. Returns the
+--- exit code to stop with, or nil to continue.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
   local tool, database = assert(ctx.tool), assert(ctx.database)
@@ -2259,14 +2191,14 @@ local function build_tree(ctx: Run): integer?
   return nil
 end
 
---- The tests a selected module runs. The selection sets a module's entry
---- of `selected_tests` whenever it keeps the module, and drops both together.
+--- Returns the tests a selected module runs. Selection sets a module's entry in `selected_tests` whenever it keeps
+--- the module, and drops both together.
 local function chosen_tests(selected_tests: {string:{string}}, m: Module): {string}
   return (assert(selected_tests[m.path], "a selected module has an entry in selected_tests"))
 end
 
---- The tests the selectors and the shard choose, each selector held to
---- matching one. The exit code to stop with, or nil to go on.
+--- Selects the tests chosen by the selectors and the shard, requiring each selector to match. Returns an exit code to
+--- stop with, or nil to continue.
 local function select_tests(ctx: Run): integer?
   local result, shard = assert(ctx.result), ctx.shard
   local testy = testable(ctx, result.modules)
@@ -2275,15 +2207,14 @@ local function select_tests(ctx: Run): integer?
   local selectors = by_name or asked
   ctx.selectors = selectors
   ctx.judged_by = if by_name ~= nil then {} else asked end
-  -- Each selector must match a test module on its own: one mistyped
-  -- among good ones would otherwise narrow the run without a word, and
-  -- one naming a test must find it there.
+  -- Each selector must match a test module on its own. Otherwise, a mistyped selector among valid selectors would
+  -- silently narrow the run. A selector that names a test must also find that test in the matched module.
   local selected_modules: mut {Module} = {}
   -- The tests each selected module runs, by its module name.
   local selected_tests: mut {string:{string}} = {}
   local matched: mut {string:boolean} = {}
   local found: mut {string:boolean} = {}
-  -- The module each selector matched, for a named test it lacks.
+  -- The module each selector matched, used when a selector names a test the module lacks.
   local module_of: mut {string:Module} = {}
   local index = TestSelection.index(selectors)
   for _, m in ipairs(testy) do
@@ -2291,7 +2222,7 @@ local function select_tests(ctx: Run): integer?
     for _, one in ipairs(matching) do
       matched[one.selector] = true
       module_of[one.selector] = m
-      -- A test module with no test, once named, matches and has nothing to run: it is not a missing module.
+      -- A named test module with no tests still matches and has nothing to run. It is not a missing module.
       if #m.tests == 0 then found[one.selector] = true end
     end
     if #m.tests > 0 then
@@ -2330,8 +2261,8 @@ local function select_tests(ctx: Run): integer?
   if #unmatched > 0 or #unfound > 0 then
     local _, _ = work.close(assert(ctx.handle))
     if #unmatched > 0 then
-      -- A module the compile refused (the checker's) has no tests to match: its refusals say why, those it rests
-      -- on first.
+      -- A module refused by the checker during compilation has no tests to match. Its refusals explain why, with the
+      -- refusals it depends on listed first.
       local explained = TestSelection.explained(result.refused, result.refusal_roots or {}, unmatched)
       local refused = explained.matched
       local absent: mut {string} = {}
@@ -2371,8 +2302,8 @@ local function select_tests(ctx: Run): integer?
         ": a bench is a top-level `local function bench_*(b: Bench.B)` of a *_test.tl file (cosmic docs cosmic.bench)")
     return 1
   end
-  -- A share of the chosen tests (`--shard`), dealt over all of them
-  -- ([`internal.build.test_selection`]'s `dealt`): the other shares, run elsewhere, run the rest.
+  -- Keep only this shard's share of the chosen tests (`--shard`) using `dealt` in [`internal.build.test_selection`].
+  -- Other shards run the remaining tests elsewhere.
   if shard ~= nil then
     local ids: mut {string} = {}
     for _, m in ipairs(selected_modules) do
@@ -2397,26 +2328,23 @@ local function select_tests(ctx: Run): integer?
     selected_modules = kept
   end
   ctx.selected_modules, ctx.selected_tests = selected_modules, selected_tests
-  -- Whether this run chose every test of the tree: what only the whole
-  -- suite covers is checked on such a run alone. A deep fuzz run or a
-  -- bench run of the tree chooses only its fuzz properties or benches,
-  -- so it is none (fuzz.yml's run failed on every C function the rest
-  -- of the suite enters).
+  -- True if this run chose every test in the tree. Checks that require the whole suite run only on a whole-suite run.
+  -- A deep fuzz or bench run chooses only fuzz properties or benches, so it is not a whole-suite run; treating it as
+  -- one would fail on every C function entered only by the rest of the suite.
   ctx.whole = #selectors == 0 and shard == nil and ctx.fuzz_deep ~= true and ctx.bench == nil
-  -- A share of the whole suite writes the C functions its tests did not
-  -- enter where COSMIC_TEST_UNENTERED names a file: a function no share
-  -- entered is one the whole suite does not, which a join of every
-  -- share's file finds (CI's merge queue, internal/ci/unentered.tl).
+  -- When running a shard of the whole suite and COSMIC_TEST_UNENTERED names a file, this run writes the C functions
+  -- its tests did not enter to that file. A function no shard enters is unentered by the whole suite, which joining
+  -- every shard's file finds (CI's merge queue, internal/ci/unentered.tl).
   local unentered_out = Env.read("COSMIC_TEST_UNENTERED") or ""
   ctx.unentered_out = if shard ~= nil and #selectors == 0 and unentered_out ~= "" then unentered_out else nil end
-  -- Said after the sandbox, last on the summary line, whichever verdict.
+  -- Shown after the sandbox, last on the summary line, regardless of the verdict.
   ctx.share_summary = if shard ~= nil then
     string.format("; shard %d of %d", shard.index, shard.count) else "" end
   return nil
 end
 
---- The verdict transaction begun and what earlier runs left in the
---- records read. The exit code to stop with, or nil to go on.
+--- Begins the verdict transaction and reads what earlier runs left in the records. Returns an exit code to stop with,
+--- or nil to continue.
 local function open_records(ctx: Run): integer?
   local handle = assert(ctx.handle)
   -- Every verdict and every coverage row of this run lands together.
@@ -2449,9 +2377,8 @@ local function open_records(ctx: Run): integer?
   return nil
 end
 
---- The recording every test's outcome is kept in, with the tallies and
---- coverage it reports, and the verdicts shared with other checkouts
---- opened where they are used.
+--- Initializes the recording that holds every test's outcome, tallies, and coverage, and opens the verdicts shared
+--- with other checkouts if they are used.
 local function make_recording(ctx: Run)
   local handle, records = assert(ctx.handle), assert(ctx.records)
   local limits, harness = assert(ctx.limits), assert(ctx.harness)
@@ -2461,8 +2388,8 @@ local function make_recording(ctx: Run)
   local failures: mut {string} = {}
   local errors: mut {string} = {}
   ctx.failures, ctx.errors = failures, errors
-  -- Every hit line of the run, and each test's own, which is what lets
-  -- a later run credit a standing verdict's lines to it by name.
+  -- Every hit line of the run, and each test's own hit lines so a later run can credit a standing verdict's lines to
+  -- that test by name.
   local hits: Coverage.Tally = {}
   local by_test: mut {string: {string}} = {}
   ctx.hits, ctx.by_test = hits, by_test
@@ -2486,8 +2413,7 @@ local function make_recording(ctx: Run)
   end
   local rec: Recording = {
     records = records, root = assert(ctx_root),
-    -- What every key holds of the harness and the runtime, which
-    -- [`test_key.begin`] sets below and is the only code that does.
+    -- Harness and runtime fields shared by every key. Only [`test_key.begin`] below sets them.
     runtime = "", sandbox = false, epoch = "", timeout_ns = 0, slowdown = 1, store_salt = "", carried = {},
     run_at_ns = ctx.run_at_ns, run = handle.run, profile = ctx.profile,
     bench = if ask ~= nil then tostring(ask.target_ns) .. " " .. tostring(ask.rounds) else nil end,
@@ -2523,11 +2449,10 @@ local function make_recording(ctx: Run)
   test_key.begin(rec, { runtime = assert(ctx.runtime), sandbox = ctx.sandboxed == true,
     epoch = assert(ctx.epoch), timeout_ns = limits.timeout_ns, slowdown = limits.slowdown, harness = harness,
     own_tree = ctx.own_tree == true })
-  -- The verdicts every checkout of the tree shares: one that stands
-  -- here, run where another checkout reached it, is not run again.
-  -- Without them the run goes on, and says so unless it was asked not
-  -- to use them. An unsandboxed run reads and writes them only where
-  -- COSMIC_VERDICT_CACHE names them (see [`choose_sandbox`]).
+  -- Shared verdicts across checkouts of the tree: a test with a standing verdict from another checkout is not run
+  -- again. If the shared cache is unavailable, the run continues and reports that unless shared verdicts were
+  -- disabled. An unsandboxed run reads and writes shared verdicts only if COSMIC_VERDICT_CACHE names the cache (see
+  -- [`choose_sandbox`]).
   local cache_path, cache_trouble: string?, string = nil, ""
   if ctx.shares == true then
     cache_path, cache_trouble = shared_verdicts.location(nil, ctx.checks == true)
@@ -2543,9 +2468,8 @@ local function make_recording(ctx: Run)
   end
 end
 
---- What every test's key is made of, read once before any test is
---- keyed ([`test_key.gather`]). The exit code to stop with, or nil to go
---- on.
+--- Reads the inputs that go into every test's key once before any test is keyed ([`test_key.gather`]). Returns an
+--- exit code to stop with, or nil to continue.
 local function gather_key_inputs(ctx: Run): integer?
   local handle = assert(ctx.handle)
   local rec = assert(ctx.rec)
@@ -2581,13 +2505,10 @@ local function gather_key_inputs(ctx: Run): integer?
   return nil
 end
 
---- Asks the host, once, for every requirement the selected modules declare
---- ([`test_key.ask_host`]), before any worker starts, and then, for a
---- whole run of cosmic's own tree, for what C coverage needs of it. A
---- leg's run and a held one ([`choose_sandbox`]) fail a module for an n/a or a
---- skip of a requirement the leg promises (COSMIC_TEST_PROMISES,
---- COSMIC_TEST_LEG).
---- The exit code to stop with, or nil to go on.
+--- Asks the host once, before any worker starts, for every requirement declared by the selected modules
+--- ([`test_key.ask_host`]). For a whole run of cosmic's own tree, also asks for what C coverage needs. A leg run or a
+--- held run ([`choose_sandbox`]) fails a module if a requirement promised by the leg (COSMIC_TEST_PROMISES,
+--- COSMIC_TEST_LEG) is n/a or skipped. Returns an exit code to stop with, or nil to continue.
 local function require_of_host(ctx: Run): integer?
   local rec = assert(ctx.rec)
   local host = test_key.ask_host(rec, assert(ctx.selected_modules), function(): host_requires.Sandbox
@@ -2632,10 +2553,9 @@ local function require_of_host(ctx: Run): integer?
   return nil
 end
 
---- Settles the test `id` of a module whose requirements are not all
---- present ([`require_of_host`]) without starting a worker or keying it,
---- and keeps no verdict: a refused name fails it, an absence this host has
---- skips it, and one the platform never lacks marks it not applicable.
+--- Settles test `id` for a module with unmet requirements ([`require_of_host`]) without starting a worker or keying
+--- it, and keeps no verdict. A refused name fails the test, a requirement this host lacks skips it, and one
+--- the platform never has marks it not applicable.
 local function settle_unmet(rec: Recording, m: Module, name: string, id: string,
                             unmet: Unmet)
   if unmet.kind == "na" then
@@ -2654,10 +2574,9 @@ local function settle_unmet(rec: Recording, m: Module, name: string, id: string,
   end
 end
 
---- Each selected test keyed and looked up: a test whose verdict stands,
---- here or in another checkout, is credited or shared, and the rest
---- become the run's jobs. What the keys are made of and how many were
---- looked up is said.
+--- Keys and looks up each selected test. A test with a standing verdict here or in another checkout is credited or
+--- shared, and the remaining tests become the run's jobs. Reports what the keys are made of and how many were looked
+--- up.
 local function look_up_verdicts(ctx: Run)
   local rec, selected_modules = assert(ctx.rec), assert(ctx.selected_modules)
   local selected_tests = assert(ctx.selected_tests)
@@ -2665,8 +2584,7 @@ local function look_up_verdicts(ctx: Run)
   local previous, credited, sandboxed = assert(ctx.previous), assert(ctx.credited), ctx.sandboxed
   local jobs: mut {Job} = {}
   ctx.jobs = jobs
-  -- The tests looked up in the shared cache, and whether any was found:
-  -- where none was, `unmatched` says why.
+  -- Tests looked up in the shared cache, and whether any was found. If none was found, `unmatched` explains why.
   local looked: mut {string:boolean} = {}
   local keyed_count, looked_count, found_count, ran_here = 0, 0, 0, 0
   for _, m in ipairs(selected_modules) do
@@ -2696,9 +2614,8 @@ local function look_up_verdicts(ctx: Run)
       end
     end
   end
-  -- The digests the run's keys hold, which each row it keeps in the
-  -- shared cache is stamped with ([`shared_verdicts.settle`]): made only
-  -- where there is a cache to stamp or a census to say.
+  -- Digests held by the run's keys, stamped on each row saved in the shared cache ([`shared_verdicts.settle`]). Built
+  -- only if there is a cache to stamp or a census to report.
   local census_asked = ctx.census
   local parts: mut {{string}} = {}
   if rec.shared ~= nil or census_asked == true then
@@ -2714,10 +2631,9 @@ local function look_up_verdicts(ctx: Run)
     }
     local launcher = rec.launcher
     if launcher ~= nil then table.insert(parts, { "launcher", launcher:sub(1, 12) }) end
-    -- What every closure store's address holds alike, which the key
-    -- of every test whose module does not declare `store` holds within
-    -- its store's: named so a run whose stores all moved says
-    -- so rather than leaving it to the parts beside it.
+    -- The part shared by every closure store's address, included in the store digest of every test whose module does
+    -- not declare `store`. Named here so a run whose stores all moved says so, rather than leaving it to the other
+    -- parts beside it.
     local base_store = rec.base_store
     if base_store ~= nil then
       table.insert(parts, { "store", base_store:sub(1, 12) })
@@ -2735,16 +2651,13 @@ local function look_up_verdicts(ctx: Run)
     end
     rec.owed.parts = shared_verdicts.named(parts)
   end
-  -- In a fresh checkout (as CI's is), where every keyed test was looked
-  -- up in the shared cache, none ever ran or stood here, and none was
-  -- found though the cache holds rows, say what every key holds, so two
-  -- runs' lines say which part moved. An edit in a checkout says
-  -- nothing: what it moved ran here before.
-  -- Under `--census` (as CI's checked suite is, in a checkout the local
-  -- suite already ran in), say it wherever none was found, and say the
-  -- parts alone wherever the line would not be said. Then say the key
-  -- parts the cache's rows name, as this run found them, so its reader
-  -- tells whether the run's own were among what CI restored.
+  -- In a fresh checkout (such as CI), if every keyed test was looked up in the shared cache, none ran or stood here
+  -- before, and none was found even though the cache holds rows, report what every key holds so comparing two runs
+  -- shows which part moved. An edit in an existing checkout reports nothing, because what it moved ran here before.
+  -- Under `--census` (such as CI's checked suite in a checkout where the local suite already ran), report
+  -- this whenever none was found, and report the key parts alone if that line would not be printed. Then report
+  -- the key parts recorded on the cache's rows as this run found them, so a reader can tell whether this run's key
+  -- parts were among what CI restored.
   local shared = rec.shared
   if census_asked == true or (shared ~= nil and looked_count > 0 and
       looked_count == keyed_count and ran_here == 0 and found_count == 0) then
@@ -2772,8 +2685,8 @@ local function look_up_verdicts(ctx: Run)
   for _, m in ipairs(selected_modules) do
     if rec.unmet[m.path] == nil then tests = tests + #chosen_tests(selected_tests, m) end
   end
-  -- Workers that would run on a sealed database but run the whole
-  -- program, as this one is no portable artifact to take its database from.
+  -- Workers that would run on a sealed database instead run the whole program, because this program is not a portable
+  -- artifact to take its database from.
   local unsealed = 0
   for _, m in ipairs(selected_modules) do
     local effective = rec.effective[m.path]
@@ -2799,8 +2712,8 @@ local function look_up_verdicts(ctx: Run)
   end
 end
 
---- What takes out the directory of a run's sealed databases when the scope
---- it is closed in ends, an error escaping it included ([`execute`]).
+--- Removes the directory of a run's sealed databases when its closing scope ends, including when an error escapes
+--- ([`execute`]).
 local class Removal
   rec: Recording
 
@@ -2809,9 +2722,10 @@ local class Removal
   end
 end
 
---- Rolls back what `rec`'s run wrote and closes `handle`, keeping what its failed tests disprove: a tombstone for the
---- key of each, and no row of what each read when it last passed, which the rollback brings back and a later run whose
---- key moved would stand on. False and why where they are not kept.
+--- Rolls back what `rec`'s run wrote and closes `handle`, while keeping what its failed tests disprove: a tombstone
+--- for each failed test's key, and no row of what each read when it last passed. The rollback restores those read
+--- rows, and a later run whose key moved would otherwise stand on them. Returns false and an error message if they
+--- are not kept.
 local function discard_run(rec: Recording, handle: work.Handle): boolean, string
   local unread = rec.owed.unread or {}
   local ok, trouble = work.rollback(handle)
@@ -2829,9 +2743,8 @@ local function discard_run(rec: Recording, handle: work.Handle): boolean, string
   return false, trouble
 end
 
---- An incomplete run contributes no passes or coverage, but its completed
---- failures disprove old passes. Keep only what they do ([`discard_run`]) after rolling
---- back the run, and remove only their keys from the shared cache.
+--- Rolls back an incomplete run so it contributes no passes or coverage, while keeping what its completed failures
+--- disprove ([`discard_run`]) and removing only their keys from the shared cache.
 local function cancel_records(ctx: Run)
   local rec, handle = assert(ctx.rec), assert(ctx.handle)
   local ok, trouble = discard_run(rec, handle)
@@ -2849,35 +2762,30 @@ local function cancel_records(ctx: Run)
   end
 end
 
---- The jobs run. The exit code to stop with, or nil to go on: 130 once
---- a signal has cancelled the run.
+--- Runs the jobs. Returns an exit code to stop with (130 if a signal cancelled the run), or nil to continue.
 local function execute(ctx: Run): integer?
   local rec, jobs = assert(ctx.rec), assert(ctx.jobs)
   if #jobs > 0 then
-    -- Nil only where the guard cannot be had (no descriptor left for
-    -- its pipe): the run then goes unguarded, a signal acting as it
-    -- would.
-    -- Whatever ends the run, an error escaping it included, takes out
+    -- [`Signal.guard()`] returns nil only if the guard cannot be created (no descriptor left for its pipe); the run
+    -- then proceeds unguarded and signals act normally. Whatever ends the run, including an escaping error, removes
     -- the directory of its sealed databases.
     local _removing <close>: Removal = { rec = rec }
     local opened, _ = Signal.guard()
     if opened == nil then
       run_jobs(rec, jobs, assert(ctx.limits), nil, ctx.bail, ctx.spent)
     else
-      -- A signal the guard caught ends this process when it closes,
-      -- once the run is aborted; under a guard of its caller's (test's
-      -- `run` called in-process), it is left to that one.
+      -- When `guard` closes after the run aborts, a signal caught by `guard` ends this process. Under a caller's
+      -- guard (when test's `run` is called in-process), handling the signal is left to the caller's guard.
       local guard <close> = opened
       if run_jobs(rec, jobs, assert(ctx.limits), guard, ctx.bail, ctx.spent) ~= 0 then
         cancel_records(ctx)
-        -- A test that failed before the signal keeps its directory,
-        -- named as a finished run's report names it: the failures on
-        -- stdout, as there (stderr for a quiet run), and the errors and the cancellation on stderr.
+        -- A test that failed before the signal keeps its directory and is reported just like in a finished run:
+        -- failures on stdout (or stderr for a quiet run), and errors and the cancellation on stderr.
         say_failures(rec, assert(ctx.failures))
         for _, line in ipairs(assert(ctx.errors)) do
           log:complain("test: ERROR  " .. line)
         end
-        -- The guard ends the process as it closes, before a hold of the run's would.
+        -- `guard` ends the process when it closes, before the run's hold would release.
         local held = ctx.held_lines
         if held ~= nil then held:release() end
         log:complain("test: cancelled; all running tests were stopped")
@@ -2890,16 +2798,14 @@ local function execute(ctx: Run): integer?
   return nil
 end
 
---- The violation `key` of `rec.violation_order` names. [`take_violations`]
---- records a key in `violation_order` and `violation_tests` only as it
---- records the violation itself.
+--- Returns the violation named by `key` in `rec.violation_order`. [`take_violations`] records a key in
+--- `violation_order` and `violation_tests` only when it records the violation itself.
 local function violation_of(rec: Recording, key: string): worker.Violation
   return (assert(rec.violations[key], "a key of violation_order has a violation"))
 end
 
---- Keeps what a checked run's workers reported in the working database's
---- `type_violations`, one row to a distinct violation, replacing the last
---- checked run's: the table holds the latest report, which
+--- Stores what a checked run's workers reported in the working database's `type_violations` table, one row per
+--- distinct violation, replacing the previous checked run's rows. The table holds the latest report, which
 --- `cosmic sql --build` reads.
 local function keep_violations(records: Sqlite.Handle, rec: Recording,
                                run_at_ns: integer): boolean, string
@@ -2929,7 +2835,7 @@ local function keep_violations(records: Sqlite.Handle, rec: Recording,
   return true, ""
 end
 
---- The violations a checked run met, as [`type_violations`] reads them.
+--- Returns the violations a checked run met, as [`type_violations`] reads them.
 local function library_violation(rec: Recording): string
   local rows: mut {type_violations.Row} = {}
   for _, key in ipairs(rec.violation_order) do
@@ -2940,15 +2846,13 @@ local function library_violation(rec: Recording): string
   return type_violations.library(rows)
 end
 
---- The most violations a checked run lists beneath its summary.
+--- The maximum number of violations a checked run lists beneath its summary.
 local SAMPLE_VIOLATIONS <const> = 10
 
---- A checked run's report of the values that crossed a typed boundary as a
---- kind its declared type does not admit: how many, at how many distinct
---- places and boundaries, and the commonest. A parameter declared under
---- "cosmic/" fails the test that met it when the hook meets it
---- ([`internal.build.test_worker`]); this reports it, and every other row, and
---- changes no verdict itself.
+--- Reports the values in a checked run that crossed a typed boundary with a kind its declared type does not admit:
+--- how many, at how many distinct places and boundaries, and the most common ones. A parameter declared under
+--- "cosmic/" fails the test when the hook meets it ([`internal.build.test_worker`]); this function reports it along
+--- with every other row and changes no verdict itself.
 local function say_violations(rec: Recording)
   if not rec.checks then return end
   local total, places = 0, 0
@@ -2999,11 +2903,10 @@ local function say_violations(rec: Recording)
   end
 end
 
---- The executable lines of each file the snapshot of `coverage` that `run_at_ns` wrote holds, and how
---- many were hit: the figures a per-file floor holds the run to. A standing
---- verdict's lines are among them (`credit_hits` of [`internal.build.test_hits`]), so a run that stood
---- entirely on verdicts has the same figures as the runs that earned them,
---- but for a module whose lines have moved since (`stale`).
+--- Returns each file's executable line count and hit count from the `coverage` snapshot written by `run_at_ns`, which
+--- are the figures a per-file floor checks. A standing verdict's lines are included (`credit_hits` in
+--- [`internal.build.test_hits`]), so a run that stood entirely on verdicts has the same figures as the runs that
+--- earned them, except for a module whose lines have moved since (`stale`).
 local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_report.FileLines}?, string
   local rows, trouble = handle:rows(
     "SELECT path, length(hit), length(hit) - length(replace(CAST(hit AS TEXT), '1', '')) FROM coverage_modules " ..
@@ -3018,8 +2921,9 @@ local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_repo
   return files, ""
 end
 
---- Writes which lines of the module `asked` names each chosen test reached, from the rows of the tests that ran and of
---- those that stood, or says why it could not: the program that asked then takes every test to reach them all.
+--- Writes which lines of the module named by `asked` each chosen test reached, using rows from both tests that ran
+--- and tests that stood. If it cannot write them, it reports why, and the program that asked then assumes every test
+--- reached all lines.
 local function write_reached(ctx: Run, asked: TestReached.Asked)
   local rec, records = assert(ctx.rec), assert(ctx.records)
   local by_test, selected_tests = assert(ctx.by_test), assert(ctx.selected_tests)
@@ -3083,12 +2987,12 @@ local function write_reached(ctx: Run, asked: TestReached.Asked)
   end
 end
 
---- What the finished tests leave: their coverage and the history and
---- digests kept, the working database closed and the shared cache
---- settled. Everything it meets goes in `errors`, never an exit.
+--- Saves coverage, history and digests from the finished tests, closes the working database and settles the shared
+--- cache. Appends any error it encounters to `errors` instead of exiting.
 local function settle(ctx: Run)
-  -- TODO: hold off a signal until the run's records are committed. The guard of [`execute`] closed as the last test ended,
-  -- so a signal here ends the process before the commit, and what a failed test read when it last passed stays kept.
+  -- TODO: hold off a signal until the run's records are committed. The guard of [`execute`] closed as the last test
+  -- ended, so a signal here ends the process before the commit, and what a failed test read when it last passed
+  -- stays kept.
   local rec, records, tally = assert(ctx.rec), assert(ctx.records), assert(ctx.tally)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
@@ -3112,31 +3016,29 @@ local function settle(ctx: Run)
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
   end
   local credit = credited or ""
-  -- A row of a test that ran keeps none of the lines it could not place, so the run that ran it says so.
+  -- A row for a test that ran does not keep lines it could not place, so the run that ran it reports them.
   for _, said in ipairs(TestHits.unplaced_errors(rec.taking.unplaced)) do
     errors[#errors + 1] = said
   end
 
-  -- A case that no property checked is a typo or the wrong file: the run that passed checked nothing of it, and
-  -- fails as a failing test does, the line counting as one failure in the summary's figures. A shard sees only its
-  -- own share of the properties, so only a run of the whole selection is held to it.
+  -- A case that no property checked is a typo or the wrong file. A passing run checked nothing of that case, so it
+  -- fails as a failing test does and counts as one failure in the summary. A shard sees only its own share of the
+  -- properties, so only a run of the whole selection checks this.
   local case = ctx.fuzz_case
   if case ~= nil and ctx.shard == nil and #failures == 0 and rec.not_run == 0 then
     local unmatched = test_report.case_unmatched(case, rec.cases_checked, rec.cases_skipped)
     if unmatched ~= "" then failures[#failures + 1] = unmatched end
   end
-  -- Every C function must be one some test enters, in this run or in
-  -- the run whose verdict stands for it: a standing verdict's hits are
-  -- among those credited to it just above. Only a whole run of cosmic's
-  -- own tree settles that: a run of chosen tests says nothing about the
-  -- rest, and another project's tests owe nothing to the C underneath
-  -- them. Every core cosmic tests with observes its own C.
+  -- Some test must enter every C function, in this run or in the run whose verdict stands for it. A standing
+  -- verdict's hits are already credited above. Only a whole run of cosmic's own tree checks this. A run of chosen
+  -- tests says nothing about the rest, and another project's tests owe nothing to the C underneath them. Every core
+  -- cosmic tests with observes its own C.
   local function_lines: mut {string} = {}
   ctx.function_lines = function_lines
   local functions = Coverage.native_functions()
   if rec.not_run > 0 and rec.stopped_by == "the deadline" then
-    -- A run cut short by its deadline fails as a failing test does, whatever the tests it ran said; the line
-    -- counts as one failure in the summary's figures.
+    -- A run cut short by its deadline fails as a failing test does, no matter what the tests it ran reported. This
+    -- line counts as one failure in the summary.
     local late = string.format("the run passed its deadline of %s: %s not started",
       plural.count(assert(assert(ctx.limits).deadline_s), "second"), plural.count(rec.not_run, "test"))
     local slowest = test.slowest(rec.ran_ns, 10)
@@ -3146,11 +3048,11 @@ local function settle(ctx: Run)
     failures[#failures + 1] = late
   end
   if ctx.own_tree == true and rec.not_run > 0 then
-    -- The tests not started are the ones that would have entered some.
+    -- The tests that did not start would have entered some of the C functions.
     function_lines[1] = string.format("test: C functions not checked: %s not run " ..
         "after %s", plural.count(rec.not_run, "test"), rec.stopped_by or "the first failure")
   elseif ctx.own_tree == true and ctx.whole == true and #functions > 0 then
-    -- A host whose name cannot be had is held to every function.
+    -- If the host name cannot be read, the run checks every function.
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
     local entered = c_functions.tally(functions, hits, c_functions.sources(ctx.c_texts or {}),
@@ -3164,16 +3066,15 @@ local function settle(ctx: Run)
     for _, why in ipairs(entered.unavailable) do
       function_lines[#function_lines + 1] = "test: C function SKIP " .. why
     end
-    -- An exemption a test entered is one this core no longer needs. The
-    -- other core may still need it, so it is named here, never failed.
+    -- This core does not need an exemption that a test entered. The other core may still need it, so it is listed
+    -- here without failing the run.
     if #entered.stale > 0 then
       table.insert(function_lines, "test: C exemptions a test entered on this core: " ..
           table.concat(entered.stale, ", "))
     end
   elseif ctx.own_tree == true and ctx.unentered_out ~= nil and #functions > 0 then
-    -- A share's tests enter only some of them: it writes the ones they
-    -- did not, and a join of every share's file fails for any function
-    -- in all of them.
+    -- A shard's tests enter only some C functions. This shard writes the functions its tests did not enter, and
+    -- joining every shard's file fails for any function listed in all of them.
     local this_share = assert(ctx.shard)
     local names, uname_trouble = sys.uname()
     if names == nil then errors[#errors + 1] = "uname: " .. uname_trouble end
@@ -3195,18 +3096,18 @@ local function settle(ctx: Run)
       (if ctx.fuzz_deep == true then "a deep fuzz run" else "a bench run" end) ..
       " runs only part of the suite, and only a whole run enters every one"
   elseif ctx.own_tree == true and #assert(ctx.selectors) == 0 and #functions > 0 then
-    -- A share's tests enter only some of them; a whole run, which CI's
-    -- merge queue makes on every leg, holds the core to all of them.
+    -- A shard's tests enter only some C functions. A whole run, which CI's merge queue runs on every leg, holds the
+    -- core to all of them.
     function_lines[1] = string.format("test: C functions not checked: shard %d of %d " ..
         "runs part of the suite, and only a whole run enters every one",
       assert(ctx.shard).index, assert(ctx.shard).count)
   end
 
-  -- Where every test stood here, the lines hit are those credited, so the snapshot follows from the credit's key, which
-  -- holds each module's text, from the core, whose C lines are among them, and from the tool that says which lines are
-  -- executable: the newest, where it is of the same, stands for this run's.
+  -- If every test stood in this run, the hit lines are the credited lines. The snapshot then depends on the credit
+  -- key (which holds each module's text), the core (whose C lines are included) and the tool that says which lines
+  -- are executable. If the newest snapshot matches that key, it stands for this run.
   local by_test = assert(ctx.by_test)
-  -- That of a part of the tree lacks the lines of the tests it left out, so it stands for no other run's.
+  -- A snapshot of part of the tree lacks lines from the omitted tests, so it cannot stand for another run.
   local snapshot_key = if credit ~= "" and result.apart == nil and tally.ran == 0 and next(by_test) == nil then
     hex_sha256("snapshot-v2\n" .. credit .. "\n" .. assert(ctx.runtime) .. "\n" .. (rec.compiler or "")) else "" end
   local snapshot = if snapshot_key ~= "" then TestCoverage.standing_snapshot(records, snapshot_key) else nil end
@@ -3246,8 +3147,8 @@ local function settle(ctx: Run)
   end
   if rec.checks then
     local kept, keep_trouble = keep_violations(records, rec, ctx.run_at_ns)
-    -- The hook raises at the first violation of a parameter of cosmic/, which a `pcall` in the code under test can
-    -- swallow: the run fails all the same.
+    -- The hook raises at the first violation of a cosmic/ parameter. A `pcall` in the code under test can swallow
+    -- that error, but the run fails all the same.
     local violated = library_violation(rec)
     if not kept or violated ~= "" then
       errors[#errors + 1] = if not kept then "type violations: " .. keep_trouble else violated end
@@ -3260,7 +3161,7 @@ local function settle(ctx: Run)
   if not pruned then
     errors[#errors + 1] = "prune: " .. prune_trouble
   end
-  -- What a sandboxed run hashed, for the next to look up by `lstat`.
+  -- What a sandboxed run hashed, for the next run to look up by `lstat`.
   local kept_digests, digests_trouble = test_key.persist_digests(records, rec, ctx.whole)
   if not kept_digests then errors[#errors + 1] = "digests: " .. digests_trouble end
   local finished: boolean
@@ -3279,9 +3180,8 @@ local function settle(ctx: Run)
   if not finished then
     errors[#errors + 1] = "close: " .. finish_trouble
   end
-  -- What this run reached is the shared cache's too, whether or not
-  -- this checkout's own records took it: a passing verdict is one
-  -- whatever went wrong with keeping it here.
+  -- Settle this run's results in the shared cache whether or not this checkout's own records saved them. A passing
+  -- verdict is still valid even if saving it locally failed.
   local shared = rec.shared
   if shared ~= nil then
     local settled, settle_trouble = shared_verdicts.settle(shared, rec.origin, rec.owed,
@@ -3292,19 +3192,17 @@ local function settle(ctx: Run)
     end
   end
 
-  -- A module [`importer.compile`] refused ran no tests at all; every
-  -- other module still compiled and ran above, so this only turns the
-  -- overall verdict to FAIL, counting one failure per refusal, rather
-  -- than aborting the whole run the way an unrelated compile error still
-  -- does. They are said ahead of the failures, the diagnostics the
-  -- others rest on first ([`report`]).
+  -- A module that [`importer.compile`] refused ran no tests. Every other module still compiled and ran above, so this
+  -- only turns the overall verdict to FAIL, counting one failure per refusal, instead of aborting the whole run as an
+  -- unrelated compile error does. [`report`] prints refusals ahead of failures, with the diagnostics that others
+  -- depend on first.
   ctx.refusals = TestSelection.refusals_of(result.refused, assert(ctx.judged_by))
   ctx.cascade = TestSelection.cascade(result.refused, result.refusal_roots or {}, assert(ctx.judged_by))
 
   ctx.cov_line = test_report.coverage(cov_hit, cov_total, ctx.floors, rec.stale)
 end
 
---- Says each place the run's coverage fell short of its floors.
+--- Prints each place where the run's coverage fell short of its floors.
 local function say_shortfall(ctx: Run)
   local shortfall = ctx.shortfall
   if shortfall == nil then return end
@@ -3313,15 +3211,15 @@ local function say_shortfall(ctx: Run)
   end
 end
 
---- What the run's summary line adds for a floor not met, after a "; ", or "".
+--- Returns the clause added to the run's summary line for an unmet floor, prefixed with "; ", or "".
 local function floor_clause(ctx: Run): string
   local shortfall = ctx.shortfall
   if shortfall == nil or shortfall.clause == "" then return "" end
   return "; " .. shortfall.clause
 end
 
---- A bench run's result, on stdout, in the order of the benches' names: a line of each bench's fastest and median
---- ns per operation ([`Bench.line`]), or with `--json` a JSON object of each on a line of its own ([`Bench.record`]).
+--- Prints a bench run's results on stdout, ordered by bench name. Each line shows a bench's fastest and median ns per
+--- operation ([`Bench.line`]), or a JSON object per bench when `--json` is set ([`Bench.record`]).
 local function say_timings(ctx: Run)
   local ask, timings = ctx.bench, assert(ctx.rec).timings
   if ask == nil or timings == nil then return end
@@ -3347,8 +3245,8 @@ local function say_timings(ctx: Run)
   end
 end
 
---- The run's summary said, last on stdout, with the skips, failures and
---- errors that bear on it, and its exit code: 0 when every test passed.
+--- Prints the run's summary last on stdout, along with its skips, failures and errors, and returns the exit code (0
+--- when every test passed).
 local function report(ctx: Run): integer
   local rec, tally = assert(ctx.rec), assert(ctx.tally)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
@@ -3377,7 +3275,7 @@ local function report(ctx: Run): integer
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
     if floor_clause(ctx) ~= "" then return 1 end
-    -- A quiet run holds the lines above, and says one in their place; a run of no test says why there was none.
+    -- A quiet run holds the lines above and prints one line in their place. A run with no tests prints why none ran.
     if ctx.held_lines ~= nil and total > 0 then
       local wrote, why = logger.settle("test: " .. test_report.quiet(counts))
       if not wrote then
@@ -3414,14 +3312,15 @@ local function report(ctx: Run): integer
   log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
-  -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what
-  -- went wrong is the run's own records.
+  -- A refused module outranks a failing test because the tests ran on a tree that did not compile. If no test failed,
+  -- the error is in the run's own records.
   return if #refused > 0 then exit_status.uncompiled elseif #failures > 0 then 1 else 5 end
 end
 
---- The exit code of a run that stopped at `code` after the compile: [`exit_status.uncompiled`] in place of a 1 where a
---- module the run is judged by ([`Run.judged_by`]) was refused, since a run that names none of the refused is not about
---- them. A run that looked for a test by its name says that files were refused, which nothing else has shown.
+--- Returns the exit code for a run that stopped at `code` after compiling. Returns [`exit_status.uncompiled`] instead
+--- of 1 if a module the run is judged by ([`Run.judged_by`]) was refused, because a run that names none of the
+--- refused modules is not about them. If the run looked for a test by name, it reports that files were refused, which
+--- nothing else has shown.
 local function stopped_at(ctx: Run, code: integer): integer
   if code == 1 and #TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
     if #assert(ctx.judged_by) == 0 and #assert(ctx.selectors) > 0 then
@@ -3433,9 +3332,9 @@ local function stopped_at(ctx: Run, code: integer): integer
   return code
 end
 
---- Prints the tests [`select_tests`] chose on stdout, each as the selector that runs it, and returns the exit code: 0,
---- [`exit_status.uncompiled`] where a file the run is judged by ([`Run.judged_by`]) did not compile, whose tests the
---- list lacks.
+--- Prints the tests [`select_tests`] chose on stdout, each as the selector that runs it. Returns 0, or
+--- [`exit_status.uncompiled`] if a file the run is judged by ([`Run.judged_by`]) did not compile (its tests are
+--- omitted from the list).
 local function list_tests(ctx: Run): integer
   local _, _ = work.close(assert(ctx.handle))
   local modules, selected_tests = assert(ctx.selected_modules), assert(ctx.selected_tests)
@@ -3454,8 +3353,8 @@ local function list_tests(ctx: Run): integer
   return if #refused > 0 then exit_status.uncompiled else 0 end
 end
 
---- Appends to `on_checked` each chosen test, as the selector that runs it, that is not applicable for want of the
---- checked core. One may lack another requirement too, for which the checked core then skips it.
+--- Appends to `on_checked` each chosen test (as the selector that runs it) that is not applicable because it requires
+--- the checked core. A test may also lack another requirement, for which the checked core then skips it.
 local function append_checked(ctx: Run, on_checked: mut {string})
   local rec = assert(ctx.rec)
   for _, m in ipairs(assert(ctx.selected_modules)) do
@@ -3468,12 +3367,10 @@ local function append_checked(ctx: Run, on_checked: mut {string})
   end
 end
 
---- Builds the tree at `options.root` and runs every test it
---- discovered that its selectors choose ([`internal.build.test_selection`]'s `matching`), printing its
---- summary and returning the exit code: 0
---- when every test passed. Each phase above does one part, in order,
---- and the first to return an exit code ends the run. The tests that only
---- the checked core can run are appended to `on_checked`.
+--- Builds the tree at `options.root` and runs every discovered test chosen by its selectors
+--- ([`internal.build.test_selection`]'s `matching`). Prints the summary and returns the exit code (0 when every test
+--- passed). Each phase above does one part, in order, and the first to return an exit code ends the run. Appends
+--- tests that only the checked core can run to `on_checked`.
 local function run(options: test.Options, on_checked: mut {string}, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see internal/build/work.tl for why a nanosecond
@@ -3490,7 +3387,7 @@ local function run(options: test.Options, on_checked: mut {string}, held?: logge
   }
   local code = hold_checkout(ctx)
   if code ~= nil then return code end
-  -- From the lock taken, as the summary's own time is: a wait for another run is neither's.
+  -- Starts after taking the lock, like the summary's own time: waiting for another run counts toward neither.
   local mark = assert(ctx.started)
   local phase <close> = Clock.phase("test building")
   code = read_identities(ctx)
@@ -3531,8 +3428,8 @@ local function run(options: test.Options, on_checked: mut {string}, held?: logge
   return report(ctx)
 end
 
---- [`run`], then, of a run by hand that names files, what it found for the checked core alone ([`test_checked`]). A run
---- that fails stops before that.
+--- Calls [`run`], and for a manual run that names files, also runs any tests found for the checked core alone
+--- ([`test_checked`]). Stops before [`test_checked`] if [`run`] fails.
 function test.run(options: test.Options): integer
   local on_checked: mut {string} = {}
   local code: integer

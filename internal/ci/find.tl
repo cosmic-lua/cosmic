@@ -1,17 +1,13 @@
---- Which change of a failed train is at fault, found at once: a run of
---- find.yml tests main and each commit of the train on it, all in parallel,
---- with only the tests that failed. The first commit a test fails at holds
---- the change that broke it. Where the compiler refuses the train, each commit
---- is built and no test runs: the first that does not build holds that change.
+--- Finds which change in a failed train is at fault in one pass: a find.yml run tests main and each commit of the
+--- train in parallel, running only the tests that failed. The first commit where a test fails holds the change that
+--- broke it. If the compiler refuses the train, each commit is built with no tests: the first commit that does not
+--- build holds that change.
 ---
---- internal/ci/train.tl asks for it with a branch, `find/<the train's name without
---- train/run->`, and with `-again` after it for what a second attempt fails
---- besides: the train and one empty commit, whose message
---- ([`Find.message`]) names the leg, the tests and the commits. find.yml's
---- first job reads them (`cosmic-ci find-jobs`), and `cosmic-ci platform
---- named-suite` runs the tests in each other one. The run lands nothing and
---- reports no `ci`: its jobs' names and annotations are the whole answer
---- ([`Find.read`]).
+--- internal/ci/train.tl requests a find run with a branch named `find/<the train's name without train/run->`, or with
+--- `-again` appended for new failures on a second attempt. The branch holds the train plus one empty commit whose
+--- message ([`Find.message`]) lists the leg, the tests, and the commits. The first job in find.yml reads that message
+--- (`cosmic-ci find-jobs`), and `cosmic-ci platform named-suite` runs the tests in each remaining job. The run lands
+--- nothing and reports no `ci`: its job names and annotations are the whole answer ([`Find.read`]).
 local ChangedPaths = require("internal.ci.changed_paths")
 local StepEnv = require("internal.ci.step_env")
 local Env = require("cosmic.env")
@@ -22,14 +18,14 @@ local FailedJobs = require("internal.ci.failed_jobs")
 local record Find
   --- One commit that is tested.
   record Point
-    --- `main`, or the pull request it holds, as `#12`.
+    --- `main`, or the pull request this commit holds, such as `#12`.
     name: string
     sha: string
   end
   record Asked
     --- The leg the tests run on, one they failed on.
     leg: string
-    --- Each as `module name`; none where the question is which commit does not build.
+    --- Each entry is `module name`; empty if the run checks which commit does not build.
     tests: {string}
     --- Main first, then the train's commits, oldest first.
     points: {Point}
@@ -37,24 +33,24 @@ local record Find
   record Found
     --- The names of the points at fault, in their order.
     culprits: {string}
-    --- The tests they break, as [`Find.Asked`] names them; none where they break the build.
+    --- The tests the culprits break, formatted as in [`Find.Asked`]; empty if they break the build.
     tests: {string}
-    --- Whether main fails one of the tests, or to build, itself.
+    --- True if main itself fails one of the tests or fails to build.
     main: boolean
   end
 end
 
---- The legs whose tests are looked for, in the order one is chosen: the
---- native suites, then the checked ones. Most of what fails there fails in a
---- native one too, and the checked core takes some 90 seconds more to build.
+--- The legs whose test failures are considered, in preference order: native suites first, then checked suites. Most
+--- failures in a checked suite also happen in a native suite, and the checked core takes about 90 seconds longer to
+--- build.
 local LEGS <const>: {string} = { "linux-x86_64", "linux-aarch64", "alpine-x86_64", "linux-x86_64-checked-narrowing",
   "linux-x86_64-checked" }
---- The most tests one run looks for; GitHub keeps 10 annotations of a step.
+--- Maximum number of tests one run looks for; GitHub keeps 10 annotations per step.
 local MOST <const> = 10
---- The most points: what a train holds, with room.
+--- Maximum number of points: what a train holds, with room.
 local MOST_POINTS <const> = 40
 
---- The tests that `said`, what a failed job said, names, each as `module name`, up to `most` of them.
+--- Returns up to `most` failing tests reported in `said`, each formatted as `module name`.
 local function named_in(said: {string}, most: integer): {string}
   local found: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -71,7 +67,8 @@ local function named_in(said: {string}, most: integer): {string}
   return found
 end
 
---- The tests that two jobs or more of a run that `failed` name. The gate, which joins the others, is none.
+--- Returns the tests reported by two or more jobs in `failed`, as a set. Excludes the gate job, which combines the
+--- other jobs.
 local function shared(failed: FailedJobs.Run): {string:boolean}
   local seen, twice: mut {string:boolean}, mut {string:boolean} = {}, {}
   for _, job in ipairs(failed.jobs) do
@@ -85,16 +82,16 @@ local function shared(failed: FailedJobs.Run): {string:boolean}
   return twice
 end
 
---- The leg of the job `name`, which may be one share of it, as `linux-x86_64-checked-2of4`.
+--- Returns the leg for job `name`, which may be a shard such as `linux-x86_64-checked-2of4`.
 local function leg_of(name: string): string
   return (name:gsub("%-%d$", ""):gsub("%-%dof%d$", ""))
 end
 
---- What to ask of a run that `failed`, at `points`; nil where no leg
---- named a test that failed. A leg that names one another job failed too
---- is asked before the others. Where `agreed`, only such tests are asked about.
---- One job that the compiler refused is enough to ask which commit does not build:
---- the others refuse the same tree. A test that `before`, an earlier question of the same train, held is not asked again.
+--- Returns what to ask for `failed` at `points`, or nil if the compiler refused nothing and no leg has a failing test
+--- left to ask about under the rules below. A leg that reports a test that another job also failed is chosen before
+--- other legs. If `agreed` is true, only tests failed by multiple jobs are included. One job refused by the compiler
+--- is enough to ask which commit does not build: the other jobs refuse the same tree. Tests already in `before`, an
+--- earlier question for the same train, are not asked again.
 function Find.asked(failed: FailedJobs.Run, points: {Find.Point}, agreed: boolean, before?: Find.Asked): Find.Asked?
   if failed.unbuilt then return { leg = "linux-x86_64", tests = {}, points = points } end
   local answered: mut {string:boolean} = {}
@@ -125,7 +122,7 @@ function Find.asked(failed: FailedJobs.Run, points: {Find.Point}, agreed: boolea
   return if agreed then nil else other end
 end
 
---- The message of the commit that asks for `asked` of the train `name`.
+--- Returns the commit message requesting `asked` for train `name`.
 function Find.message(name: string, asked: Find.Asked): string
   local lines: mut {string} = { "Find what broke " .. name, "", "Leg: " .. asked.leg }
   if #asked.tests == 0 then lines[#lines + 1] = "Test: none, only the build" end
@@ -138,7 +135,7 @@ function Find.message(name: string, asked: Find.Asked): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- What `message` asks for; nil where it is no [`Find.message`].
+--- Returns what `message` requests, or nil if `message` is not a [`Find.message`].
 function Find.named(message: string): Find.Asked?
   local leg = message:match("\nLeg: ([%w_%-]+)\n")
   local tests: mut {string} = {}
@@ -156,22 +153,22 @@ function Find.named(message: string): Find.Asked?
   return { leg = leg, tests = tests, points = points }
 end
 
---- The name of the job that tests the point `index` of `points`, from 0.
+--- Returns the name of the job that tests the point at 0-based `index` in `points`.
 local function job_name(index: integer, point: Find.Point): string
   return tostring(index) .. " " .. point.name
 end
 
---- What the run of `asked` that ended as `failed` says. A test is a change's
---- where it passes at the commit before it, fails at that commit, and passes at
---- no later one, which would show a flake; the last commit has no later one to
---- show it. A job that ended and named no test,
---- as one that lost its runner, says nothing of either.
+--- Returns the findings from the run of `asked` whose results are in `failed`. A test is blamed on a commit if it
+--- passes at the previous commit, fails at that commit, and does not pass at any later commit (which would show a
+--- flake; the last commit has no later commit to show one). A job that ended without reporting any test, such as one
+--- that lost its runner, counts as neither a pass nor a failure.
 function Find.read(asked: Find.Asked, failed: FailedJobs.Run): Find.Found
   local said: mut {string:FailedJobs.Job} = {}
   for _, job in ipairs(failed.jobs) do
     said[job.name] = job
   end
-  --- What the point `index` says of `test`, nil for the build: "passes", "fails", or "" for nothing.
+  --- Returns the verdict of point `index` for `test` (or nil to check the build): "passes", "fails", or "" if there
+  --- is no verdict.
   local function at(index: integer, test?: string): string
     local point = asked.points[index + 1]
     if point == nil then return "" end
@@ -184,14 +181,14 @@ function Find.read(asked: Find.Asked, failed: FailedJobs.Run): Find.Found
     for _, each in ipairs(tests) do
       if each == test then return "fails" end
     end
-    -- What else it says may be why the test did not run, as a module that does
-    -- not load, and a list cut short may leave it out.
+    -- Other lines in `job.said` may explain why `test` did not run (such as a module failing to load), and a
+    -- truncated list may leave `test` out.
     return if #tests > 0 and #tests == #job.said and #tests < MOST then "passes" else "" end
   end
   local main = false
   local guilty: mut {integer:boolean} = {}
   local broken: mut {string} = {}
-  --- Takes what the points say of `test`, nil for the build: whether a change broke it.
+  --- Evaluates the points' verdicts for `test` (or nil for the build) and returns true if a change broke it.
   local function judged(test?: string): boolean
     local first: integer? = nil
     local flakes = false
@@ -220,7 +217,7 @@ function Find.read(asked: Find.Asked, failed: FailedJobs.Run): Find.Found
   return { culprits = culprits, tests = broken, main = main }
 end
 
---- The matrix of find.yml's `at` job, as JSON.
+--- Returns the matrix for find.yml's `at` job as JSON.
 function Find.matrix(asked: Find.Asked): string
   local jobs: mut {string} = {}
   for i, point in ipairs(asked.points) do
@@ -229,9 +226,8 @@ function Find.matrix(asked: Find.Asked): string
   return "[" .. table.concat(jobs, ", ") .. "]"
 end
 
---- The step that reads HEAD's message with `git`: writes `at=`, the matrix,
---- and `tests=`, the tests' modules with a space between, to `step`'s
---- outputs. 0, or 1 where HEAD asks for nothing.
+--- Reads HEAD's message with `git` and writes `at=` (the matrix) and `tests=` (the test modules separated by spaces)
+--- to `step`'s outputs. Returns 0, or 1 if HEAD asks for nothing.
 function Find.choose(step: StepEnv.Step, git: ChangedPaths.Git): integer
   local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
   local asked = if message.ok then Find.named(message.output) else nil end
@@ -253,7 +249,7 @@ function Find.choose(step: StepEnv.Step, git: ChangedPaths.Git): integer
   return 0
 end
 
---- `cosmic-ci find-jobs`, in the process's environment.
+--- Runs `cosmic-ci find-jobs` in the process's environment.
 function Find.command(_argv: {string}): integer
   local env = Env.all()
   return Find.choose(StepEnv.live(env), ChangedPaths.live_git(env))

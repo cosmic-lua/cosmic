@@ -1,52 +1,38 @@
---- The host requirements (`requires` names of internal/build/host_names.tl) each
---- CI leg promises, named as ci.yml's COSMIC_WORKER names it, read from
---- capabilities.json beside this module. The driver
---- gives every suite its leg's list as COSMIC_TEST_PROMISES and the name
---- as COSMIC_TEST_LEG (internal.ci.orchestration's `promise`), and that run
---- fails a module whose promised requirement is absent. A name no leg
---- promises, `program:make` as much as `nest`, may not be required
---- (internal/build/tree_checks/build.tl's `promises`): that module would run nowhere. Add
---- it to a leg whose image has it in the change that first requires it.
+--- Reads from capabilities.json beside this module the host requirements (`requires` names from
+--- internal/build/host_names.tl) promised by each CI leg, keyed by ci.yml's COSMIC_WORKER name. The driver gives
+--- every suite its leg's list as COSMIC_TEST_PROMISES and the leg name as COSMIC_TEST_LEG
+--- (internal.ci.orchestration's `promise`). That run fails any module whose promised requirement is absent. A module
+--- may not require a name that no leg promises, such as `program:make` or `nest`
+--- (internal/build/tree_checks/build.tl's `promises`): that module would run nowhere. Add a new requirement to a leg
+--- whose image has it in the change that first requires it.
 ---
---- Data alone, in a file of its own: the tree's internal/build/tree_checks/build.tl,
---- which cannot require a module of internal/ci/, reads capabilities.json too.
+--- The data lives in its own file: internal/build/tree_checks/build.tl, which cannot require a module of
+--- internal/ci/, reads capabilities.json too.
 ---
---- - Every leg's image or runner has the shell at /bin/sh. The Linux
----   legs' images, busybox's on alpine's, have cat at /bin/cat, which
----   the macOS leg has too but never asks for: its tests that run it
----   need a sandbox.
---- - `path:/usr/bin/env` and `path:/etc/passwd` are files every leg's
----   system has, which tests that read or start the system's own paths
----   require: /usr/bin/env stands for /usr, a directory being no file a
----   policy grants.
---- - Every Linux leg's kernel (an Ubuntu 24.04 runner's) lists a
----   process's children in /proc, CONFIG_PROC_CHILDREN.
---- - Every Linux leg holds Landlock; the bare `landlock` (ABI 1 or
----   later) is promised. A change that first requires a later one promises
----   `landlock:N`, and a leg whose kernel gives less fails and names the ABI it has.
---- - Every leg boots every core (`-Dboot-cores=all`,
----   internal.ci.orchestration), so the modules that need a tool of the
----   portable programs run on all of them (`all_cores`).
---- - That boot builds each core with the pinned zig, which installs it in
----   the zig cache, so every Linux leg's checks of the core's C start it
----   (`pinned_zig`).
---- - Every leg's runner has two processors or more (a hosted runner's
----   least), so a build forks copies of the process (`processors`).
---- - The checked leg's core is the checked build, whose instruments the
----   tests that require `checked` use: the leg's run fails them if
----   they skip.
---- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
----   it starts headscale and Go peers on its container's loopback, sets
----   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, gives it an
----   interface of the kernel's WireGuard, with COSMIC_WIREGUARD_INTEROP
----   for cosmic/wireguard/interop_test.tl, and
----   gives its held, unsandboxed `cosmic test` this list itself.
---- - browser is a step of js.yml's `js` job, whose runner has Chrome: it names
----   it by COSMIC_BROWSER for cosmic/browser_test.tl, and gives its held,
----   unsandboxed `cosmic test` this list itself.
---- - No leg promises `portable`: the portable suite, which alone is held to
----   run a portable artifact, adds it to its leg's list
----   (internal.ci.orchestration's `portable_promise`).
+--- - Every leg's image or runner has the shell at /bin/sh. The Linux leg images (using busybox on alpine) have cat at
+---   /bin/cat. The macOS leg also has /bin/cat but does not promise it: the tests that run cat need a sandbox.
+--- - `path:/usr/bin/env` and `path:/etc/passwd` are files present on every leg, required by tests that read or start
+---   system paths. /usr/bin/env stands for /usr: a directory is not a file a policy grants.
+--- - Every Linux leg's kernel (an Ubuntu 24.04 runner) lists a process's children in /proc via CONFIG_PROC_CHILDREN.
+--- - Every Linux leg supports Landlock, and the bare `landlock` (ABI 1 or later) is promised. A change that first
+---   requires a later ABI promises `landlock:N`, and a leg whose kernel has an older ABI fails and reports the ABI it
+---   has.
+--- - Every leg boots every core (`-Dboot-cores=all`, internal.ci.orchestration), so modules that need a tool from the
+---   portable programs run on all legs (`all_cores`).
+--- - That boot builds each core with the pinned zig, installing zig in the zig cache, so every Linux leg's checks of
+---   the core's C can run it (`pinned_zig`).
+--- - Every leg's runner has at least two processors (a hosted runner's minimum), so a build forks copies of the
+---   process (`processors`).
+--- - The checked leg's core is the checked build, whose instruments are used by tests requiring `checked`. The leg's
+---   run fails those tests if they skip.
+--- - tailnet-interop is tailnet-interop.yml's job, not a platform leg. It starts headscale and Go peers on its
+---   container's loopback, sets COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and provides a kernel
+---   WireGuard interface with COSMIC_WIREGUARD_INTEROP for cosmic/wireguard/interop_test.tl. It passes this promise
+---   list itself to its held, unsandboxed `cosmic test`.
+--- - browser is a step of js.yml's `js` job, whose runner has Chrome. It sets COSMIC_BROWSER to Chrome for
+---   cosmic/browser_test.tl and passes this promise list itself to its held, unsandboxed `cosmic test`.
+--- - No leg promises `portable`. The portable suite, which alone must run a portable artifact, adds `portable` to its
+---   leg's list (internal.ci.orchestration's `portable_promise`).
 local DataPath = require("internal.ci.data_path")
 local Fs = require("cosmic.fs")
 local Shape = require("cosmic.shape")
@@ -58,11 +44,11 @@ end
 local DATA <const> = Shape.record_of("Data")
 
 local record Capabilities
-  --- The requirements each leg promises, by the leg's name. Raises where the data cannot be read.
+  --- Returns the requirements each leg promises, by leg name. Raises if the data cannot be read.
   legs: function(): {string:{string}}
 end
 
---- What has been read of the file: the data once it is.
+--- The file's data once it has been read.
 local record Read
   mut data?: Data
 end

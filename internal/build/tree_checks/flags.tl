@@ -1,5 +1,5 @@
---- The check of the tree that no function of the standard library takes a flag by its place: a call such as
---- `Git.open(".", true)` does not say what `true` means.
+--- Checks that no function in the standard library takes a positional flag. A call such as `Git.open(".", true)` does
+--- not say what `true` means.
 
 local _ = require("internal.build.reads.all")
 local tree_common = require("internal.build.tree_checks.common")
@@ -10,12 +10,13 @@ local type Build = build_schema.Build
 local record tree_flags
 end
 
---- The functions that still take a flag by its place, by `<module> <symbol>`.
+--- The functions that still take a positional flag, by `<module> <symbol>`.
 -- TODO: take `script` and `held` in an options record once internal/ci/cosmic-driver.pin names a release with one, since
 -- internal/ci/build_paths.tl runs on that release.
 local placed: {string} = { "cosmic.proc relaunch_command" }
 
---- The optional boolean parameters of the function of `signature`, by name; none where it is no function.
+--- Returns the names of the optional boolean parameters of the function in `signature`. Returns an empty list if
+--- `signature` is not a function.
 function tree_flags.positional(signature: string): {string}
   local out: mut {string} = {}
   local split = tree_common.signature_split(signature)
@@ -28,9 +29,9 @@ function tree_flags.positional(signature: string): {string}
   return out
 end
 
---- Each public function of `db`, the agent's modules apart, that takes a flag by its place
---- ([`tree_flags.positional`]) and is not of `held` (by default the list above), as
---- `<file>:<line>: <module> <symbol> ...`, and each of `held` that no longer does.
+--- Returns findings as `<file>:<line>: <module> <symbol> ...` for each public function in `db` (except the agent's
+--- modules) that takes a positional flag ([`tree_flags.positional`]) and is not in `held`. Also reports each entry in
+--- `held` that matches no such function. `held` defaults to the list above.
 function tree_flags.flags(db: Build, held?: {string}): {string}
   return tree_signatures.told(db, "%?: boolean%", held or placed, tree_flags.positional, function(name: string): string
     return " takes `" .. name .. "?: boolean` by its place, which a caller writes as a bare `true`: take it in an " ..

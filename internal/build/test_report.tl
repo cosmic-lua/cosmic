@@ -15,8 +15,8 @@ local record Tally
 end
 
 local record test_report
-  --- Why a module's standing hits were dropped, in `stale` ([`internal.build.test_hits`]'s `decode_hits`), where they were numbered
-  --- in a text other than the run's: what follows "hits of" a module, or "its hits".
+  --- The reason a module's standing hits were dropped in `stale` ([`internal.build.test_hits`]'s `decode_hits`) when
+  --- they were numbered against a different text than the run's. Appended after "hits of" a module or "its hits".
   other_text: string
 
   record Failure
@@ -25,8 +25,8 @@ local record test_report
     printed?: string
   end
 
-  --- The coverage floors a run was given (`--min`, `--min-file`), each a
-  --- percentage from 0 to 100; nil for a floor not asked for.
+  --- The coverage floors given to a run (`--min`, `--min-file`), each a percentage from 0 to 100. A field is nil if
+  --- that floor was not requested.
   record Floors
     min?: number
     min_file?: number
@@ -39,8 +39,8 @@ local record test_report
     lines: integer
   end
 
-  --- What fell short of the floors: a line for each, and the clause the
-  --- run's summary line carries ("" where nothing did).
+  --- What fell short of the coverage floors: one line per shortfall, and the clause for the run's summary line ("" if
+  --- nothing fell short).
   record Shortfall
     lines: {string}
     clause: string
@@ -54,7 +54,8 @@ local record test_report
 
   record Build
     modules: integer
-    --- How many test modules more the tree has, where the run left out those it does not run ([`importer.Result`]'s `apart`).
+    --- The number of additional test modules in the tree, when the run left out those it does not run
+    --- ([`importer.Result`]'s `apart`).
     apart?: integer
     compiled: integer
     cached: integer
@@ -65,10 +66,10 @@ local record test_report
     read: integer
   end
 
-  --- Where a run's time went ([`test_report.time`]), in nanoseconds: the four stretches of the run in order, and of
-  --- the stretch its tests ran in, what this process spent starting each worker and recording it, during which it
-  --- starts and collects no other, and the tests' own time as their workers reported it, summed over the `ran` of
-  --- them, `workers` at a time.
+  --- Timing breakdown of a run ([`test_report.time`]), in nanoseconds. Holds the four phases of the run in order. For
+  --- the running phase, it also holds the time this process spent starting and recording each worker (during which it
+  --- starts and collects no other worker), and the tests' own time as reported by their workers, summed over `ran`
+  --- tests running `workers` at a time.
   record Spent
     mut building_ns: integer
     mut keying_ns: integer
@@ -99,21 +100,20 @@ local record test_report
   end
 end
 
---- `word` as one word a POSIX shell reads back as it is: itself when
---- it holds nothing a shell treats specially, else single-quoted with
---- each `'` written `'\''`. One starting with `-` is prefixed `./`
---- first, so a command does not take it for an option.
+--- Returns `word` quoted as a single POSIX shell word. Returns `word` as is if it holds no shell-special characters;
+--- otherwise single-quotes it with each `'` written as `'\''`. A word starting with `-` is prefixed with `./` first
+--- so a command does not take it for an option.
 local function shell_word(word: string): string
   if word:sub(1, 1) == "-" then word = "./" .. word end
   if word ~= "" and not word:find("[^%w_./:@%%+=,-]") then return word end
   return "'" .. (word:gsub("'", "'\\''")) .. "'"
 end
 
---- How many bytes of what a failing test printed are shown, the newest ones.
+--- The maximum number of trailing bytes shown from a failing test's output.
 local printed_most <const> = 4096
 
---- What a test printed as `  | ` lines: all of it where `whole`, as a run that asked for it shows it, else its last
---- `printed_most` bytes under a line that says so.
+--- Formats `printed` as `  | ` lines. If `whole` is true, returns all of it; otherwise returns its last
+--- `printed_most` bytes under a line noting the truncation.
 local function printed_lines(printed: string, whole?: boolean): {string}
   local lines: mut {string} = {}
   if whole ~= true and #printed > printed_most then
@@ -126,9 +126,9 @@ local function printed_lines(printed: string, whole?: boolean): {string}
   return lines
 end
 
---- Entries `<module> <test>: <why>` counted in one line `<label><module>: N tests, <why>` for each module and
---- reason, sorted. Where `lone` is set, a module and reason only one test gave keeps that test's own line. An entry
---- of another form is its own line.
+--- Groups `<module> <test>: <why>` entries by module and reason into sorted `<label><module>: N tests, <why>` lines.
+--- If `lone` is true, a module and reason given by only one test keeps that test's own line. Entries of any other
+--- form stay on their own lines.
 local function counted(entries: {string}, label: string, lone: boolean): {string}
   local groups: mut {string: mut {string}} = {}
   local lines: mut {string} = {}
@@ -158,18 +158,18 @@ local function counted(entries: {string}, label: string, lone: boolean): {string
   return lines
 end
 
---- A skip's reason with the scratch path of its test's own directory (under /tmp/cosmic-test-) written `<dir>`, so
---- that modules which gave the one reason are seen to.
+--- Replaces each test scratch directory path (under /tmp/cosmic-test-) in `reason` with `<dir>`, so modules that gave
+--- the same reason group together.
 local function alike(reason: string): string
   return (reason:gsub("/tmp/cosmic%-test%-[^%s:)]*", "<dir>"))
 end
 
---- The skipped tests (`<module> <test>: <reason>`), sorted. The tests of a module that gave one reason are counted
---- in one line, so a host that lacks what a module checks says so once. A test whose reason no other test of its
---- module gave keeps its own line.
+--- Formats skipped tests (`<module> <test>: <reason>`) as sorted lines. Tests in the same module that gave the same
+--- reason are counted on one line, so a host lacking what a module checks reports it once. A test with a reason no
+--- other test in its module gave keeps its own line.
 function test_report.skips(skips: {string}): {string}
-  -- A reason that more than one module gave is one line for all of them, with the count of modules; the modules are in
-  -- the run's records: a module name is no help to a host that lacks what the reason names.
+  -- A reason given by more than one module is collapsed into one line with the module count. The module names are in
+  -- the run's records, and listing them does not help a host that lacks what the reason names.
   local modules: mut {string: mut {string: boolean}} = {}
   local tests: mut {string: integer} = {}
   for _, entry in ipairs(skips) do
@@ -220,8 +220,7 @@ function test_report.skips(skips: {string}): {string}
   return lines
 end
 
---- Each test that passed having made no call to `assert`, sorted as the
---- skips are.
+--- Returns lines for each test that passed without calling `assert`, sorted like skips.
 function test_report.unchecked(ids: mut {string}): {string}
   table.sort(ids)
   local lines: mut {string} = {}
@@ -235,8 +234,8 @@ function test_report.unchecked(ids: mut {string}): {string}
   return lines
 end
 
---- One line for each reason some tests gave [`Test.passed_unchecked`], with
---- how many gave it, sorted: they passed deliberately without checking.
+--- Returns one sorted line for each reason passed to [`Test.passed_unchecked`], with the count of tests that gave it.
+--- These tests passed deliberately without checking.
 function test_report.deliberate(reasons: {string}): {string}
   local counts: mut {string:integer} = {}
   for _, reason in ipairs(reasons) do
@@ -258,22 +257,20 @@ function test_report.deliberate(reasons: {string}): {string}
   return lines
 end
 
---- The line a fuzz property prints, in the output of the worker running it, when
---- it stops drawing inputs at its time limit (FUZZ_SECONDS, cosmic/fuzz.tl);
---- the rest of the line is "<property> drew N of M inputs in S s ...".
+--- Returns the line prefix a fuzz property prints in worker output when it stops drawing inputs at its time limit
+--- (FUZZ_SECONDS, cosmic/fuzz.tl). The rest of the line is "<property> drew N of M inputs in S s ...".
 function test_report.stopped_prefix(): string
   return "fuzz stopped: "
 end
 
---- The line a fuzz property prints, in the output of the worker running it, under a case (FUZZ_CASE,
---- cosmic/fuzz.tl): the rest of the line is "checked <slug>" where the case names the property, and "skipped <slug>"
---- where it names another.
+--- Returns the line prefix a fuzz property prints in worker output under a case (FUZZ_CASE, cosmic/fuzz.tl). The rest
+--- of the line is "checked <slug>" if the case names the property, and "skipped <slug>" if it names another.
 function test_report.case_prefix(): string
   return "fuzz case: "
 end
 
---- Why a run under `FUZZ_CASE=case` in which no property checked the case fails, naming the slugs of the properties
---- that skipped it, sorted and each once; "" when one checked it.
+--- Returns the failure message when a run under `FUZZ_CASE=case` has no property that checked `case`, listing the
+--- sorted unique slugs of the properties that skipped it. Returns "" if at least one property checked it.
 function test_report.case_unmatched(case: string, checked: integer, skipped: {string}): string
   if checked > 0 then return "" end
   local seen: mut {string: boolean} = {}
@@ -291,8 +288,8 @@ function test_report.case_unmatched(case: string, checked: integer, skipped: {st
     "; a case is <property>:<case seed>, as a failure's reproduce line prints it"
 end
 
---- The one line that says which properties stopped drawing at their time
---- limit, sorted, or none when none did: what they drew of what was asked.
+--- Returns a one-line summary listing the sorted properties that stopped drawing at their time limit, with what they
+--- drew of what was asked. Returns an empty table if none stopped.
 function test_report.stopped(entries: mut {string}): {string}
   table.sort(entries)
   if #entries == 0 then return {} end
@@ -304,11 +301,11 @@ function test_report.stopped(entries: mut {string}): {string}
       " stopped by FUZZ_SECONDS: " .. table.concat(names, ", ") }
 end
 
---- The not applicable tests (`<module> <test>: <why>`), counted in one line for each module and reason, sorted: a
---- module requires what this platform never has, and its tests share that. An entry of another form is its own line.
---- Where some require the checked core and the tool running is a checkout's own, a last line says how to run them.
---- `tool` is the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built
---- it.
+--- Formats not-applicable tests (`<module> <test>: <why>`), grouped into one sorted line per module and reason; a
+--- module requires what this platform never has, and its tests share that. Entries of any other form stay on their
+--- own lines. If any tests require the checked core and the running tool belongs to a checkout, a final line explains
+--- how to run them. `tool` is the running tool, [`bin/cosmic`] in a build directory (holding `build.db`) if built by
+--- a checkout.
 function test_report.nas(nas: {string}, tool?: string): {string}
   local lines: mut {string} = {}
   local checked = false
@@ -327,10 +324,10 @@ function test_report.nas(nas: {string}, tool?: string): {string}
   return lines
 end
 
---- `failures` with the tests of each module that failed to load folded into one failure of that module: each of its
---- tests failed for one cause, which ran at the module's top level, outside every test. The cause is the first test's
---- (sorted by name), since a load's text may differ from test to test (a path under each worker's own directory). The
---- folded failure names the tests, says where the cause ran, and is rerun by the module's file.
+--- Returns `failures` with each unloadable module's test failures folded into one failure for that module. All of its
+--- tests failed for the same top-level cause outside every test. Uses the first test's cause (sorted by name),
+--- because the error text can differ between tests (such as a path under each worker's own directory). The folded
+--- failure lists the tests, states where the cause ran, and uses the module's file as its rerun selector.
 local function unloaded(failures: {test_report.Failure}): {test_report.Failure}
   local record Group
     module: string
@@ -378,9 +375,9 @@ local function unloaded(failures: {test_report.Failure}): {test_report.Failure}
   return out
 end
 
---- Each failure with its rerun selector and the tail of what it printed.
---- A failure's line is `test: FAIL  <module> <name>: <message>`, the shape CI reads, or `<module>: <message>` for a
---- module that failed to load (CI reads the `test: FAIL` alone).
+--- Formats each failure with its rerun selector and the tail of its output. A failure line has the form
+--- `test: FAIL  <module> <name>: <message>`, which CI reads, or `<module>: <message>` for a module that failed to
+--- load (CI reads `test: FAIL` alone).
 function test_report.failures(given: {test_report.Failure}, prefix: string): {string}
   local failures: mut {test_report.Failure} = {}
   for _, failure in ipairs(unloaded(given)) do
@@ -407,9 +404,8 @@ function test_report.failures(given: {test_report.Failure}, prefix: string): {st
   return lines
 end
 
---- What passing tests printed (`cosmic test --show-output`), each test's id
---- on a line of its own and its output beneath it as a failure's is shown,
---- sorted by id.
+--- Formats output printed by passing tests (`cosmic test --show-output`), sorted by id. Each test's id appears on its
+--- own line with its output beneath it, formatted like a failure's output.
 function test_report.shown(shown: mut {test_report.Shown}): {string}
   table.sort(shown, function(a: test_report.Shown, b: test_report.Shown): boolean
     return a.id < b.id
@@ -424,15 +420,16 @@ function test_report.shown(shown: mut {test_report.Shown}): {string}
   return lines
 end
 
---- What a run without `--show-output` says of the `printed` tests that ran, passed and printed something: their output is
---- shown only for a failure, and a reader who printed to look at a value finds the flag here.
+--- Returns the note a run without `--show-output` reports for the `printed` tests that ran, passed and printed
+--- something. Their output is shown only for a failure, and a reader who printed to look at a value finds the flag
+--- here.
 function test_report.unshown_note(printed: integer): string?
   if printed == 0 then return nil end
   return "test: " .. plural.count(printed, "passing test") .. " that ran printed output, which --show-output shows"
 end
 
---- What `--show-output` says of the `stood` tests that did not run, which
---- printed nothing: a verdict that stands is not run again.
+--- Returns the note `--show-output` reports for the `stood` tests that did not run and printed nothing. A verdict
+--- that stands is not run again.
 function test_report.shown_note(stood: integer): string?
   if stood == 0 then return nil end
   return "test: show-output: " .. plural.count(stood, "test") .. " stood and so printed nothing; --all runs " ..
@@ -450,10 +447,9 @@ local function add_inside(found: mut {string}, seen: mut {string:boolean}, path:
   found[#found + 1] = path
 end
 
---- The relative paths of the tree that a failure's `message` says were not
---- found (`path: No such file or directory`), each once, in order: the ones
---- a sandboxed test may have been denied. An absolute path, a URL and a
---- path that leaves the tree are not.
+--- Returns the unique relative paths in the tree that a failure `message` reports as not found
+--- (`path: No such file or directory`), in order. These are paths a sandboxed test may have been denied. Absolute
+--- paths, URLs, and paths that leave the tree are excluded.
 function test_report.missing_relative_paths(message: string): {string}
   local found: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -466,9 +462,9 @@ function test_report.missing_relative_paths(message: string): {string}
   return found
 end
 
---- The relative paths a failure `message` says a child could not start for want of `rx` (cosmic.child's
---- `child: start: Permission denied: running "PATH"`, or "Operation not permitted" under Seatbelt), each once, in order; none that is absolute or leaves the
---- tree.
+--- Returns the unique relative paths that a failure `message` says a child could not start without `rx`
+--- (cosmic.child's `child: start: Permission denied: running "PATH"`, or "Operation not permitted" under Seatbelt),
+--- in order. Excludes absolute paths and paths that leave the tree.
 function test_report.unstarted_relative_paths(message: string): {string}
   local found: mut {string} = {}
   local seen: mut {string:boolean} = {}
@@ -480,10 +476,10 @@ function test_report.unstarted_relative_paths(message: string): {string}
   return found
 end
 
---- What a failure of a sandboxed test says where its `message` tells of a refusal (EPERM): what the filter of its worker
---- refuses for want of a declaration, a socket where the module declares no `loopback` address and a setuid or setgid bit
---- where it declares no `setid`. "" where it declares both, or the message tells of no refusal. The message does not say
---- what was refused, so each is told with what needs it.
+--- Returns a hint for a failed sandboxed test when `message` reports an EPERM refusal. Lists what the worker's filter
+--- refuses without a declaration: a socket if the module declares no `loopback` address, and a setuid or setgid bit
+--- if it declares no `setid`. Returns "" if it declares both or `message` reports no refusal. Because `message` does
+--- not say what was refused, each undeclared feature is listed with the declaration it needs.
 function test_report.refusal_hint(message: string, loopback: boolean, setid: boolean): string
   if message:find(sys.errno_message(sys.EPERM), 1, true) == nil then return "" end
   local needs: mut {string} = {}
@@ -498,19 +494,18 @@ function test_report.refusal_hint(message: string, loopback: boolean, setid: boo
     table.concat(needs, "; for ") .. " (see cosmic docs cosmic.test)"
 end
 
---- What a failure says of `path`, a file of the tree a test started that its sandbox does not let it run: the
---- grant that lets it start the file. `readable` says the test declared it to read (`r`), so it is told it may read
---- it and not run it; otherwise it is not in the sandbox at all.
+--- Returns a hint for `path`, a tree file a test tried to run outside its sandbox permissions, naming the grant that
+--- allows running it. If `readable` is true, the test declared `path` for reading (`r`), so the hint says it can read
+--- but not run `path`; otherwise it says `path` is not in the sandbox at all.
 function test_report.run_hint(path: string, readable: boolean): string
   return path .. (if readable then " is in this test's sandbox to read, not to run" else
     " is not in this test's sandbox, though it is in the tree" end) .. ": grant it in " ..
     "Test.policy { grants = { { path = \"" .. path .. "\", letters = \"rx\" } } } (see cosmic docs cosmic.test)"
 end
 
---- What a failure says of `path`, a file of the tree the test read without
---- declaring it: it is in the tree, not in the sandbox the test runs in. A
---- file in a directory is told the directory's grant too, for a test that
---- reads more of it.
+--- Returns a hint for `path`, a tree file a test read without declaring it, explaining that `path` is in the tree but
+--- not in the test's sandbox. If `path` is in a directory, the hint also includes the directory's grant for a test
+--- that reads more of that directory.
 function test_report.tree_hint(path: string): string
   local dir = path:match("^(.+)/[^/]+$")
   return path .. " is not in this test's sandbox, though it is in the tree: grant it in " ..
@@ -520,7 +515,7 @@ function test_report.tree_hint(path: string): string
     " (see cosmic docs cosmic.test)"
 end
 
---- Compilation and staging counts, including reuse from another checkout.
+--- Returns a summary of compilation and staging counts, including reuse from another checkout.
 function test_report.build(counts: test_report.Build, elapsed: string): string
   local apart = counts.apart
   return "build: " .. plural.count(counts.modules, "module") ..
@@ -537,8 +532,8 @@ end
 
 test_report.other_text = "came from runs on other text"
 
---- How many modules `stale` names: those whose standing hits a run dropped,
---- each with why ([`internal.build.test_hits`]'s `decode_hits`).
+--- Returns the number of modules in `stale`, which maps each module whose standing hits a run dropped to the reason
+--- ([`internal.build.test_hits`]'s `decode_hits`).
 local function modules_left_out(stale: {string:string}): integer
   local count = 0
   for _ in pairs(stale) do
@@ -547,12 +542,12 @@ local function modules_left_out(stale: {string:string}): integer
   return count
 end
 
---- How many modules dropped for another reason than another text [`partial_note`] names.
+--- The maximum number of modules dropped for a reason other than another text that [`partial_note`] lists.
 local named_kept <const> = 3
 
---- What the coverage line and a floor's failure say of a figure missing the
---- hits of the modules `stale` names, after a "; ": how many, and of each
---- dropped for another reason than [`test_report.other_text`], which and why.
+--- Returns the note appended after "; " to the coverage line and floor failures when a figure is missing hits from
+--- the modules in `stale`. Includes the count of dropped modules and, for each dropped for a reason other than
+--- [`test_report.other_text`], the module and its reason.
 local function partial_note(stale: {string:string}): string
   -- A few named are enough to start on; a mass of them would make one enormous coverage line.
   local partial = modules_left_out(stale)
@@ -580,15 +575,13 @@ local function partial_note(stale: {string:string}): string
     table.concat(parts, "; ") .. "); `--all` reruns them"
 end
 
---- The most decimals a floor may have: a figure held to it prints to as
---- many ([`places`]), and the check compares in millionths of a percent
---- ([`under`]), so each is exact.
+--- The maximum number of decimal places a floor may have. A figure checked against a floor prints to that many places
+--- ([`places`]), and [`under`] compares in millionths of a percent, so both are exact.
 local MOST_DECIMALS <const> = 4
 
---- The percentage `text` writes for the flag `flag`, from 0 to 100 with an
---- optional decimal part of at most [`MOST_DECIMALS`] digits, or nil and
---- why. The words `tonumber` takes beyond that (hexadecimal, an exponent,
---- `inf`, `nan`) are no percentage.
+--- Parses `text` as a percentage for `flag`, from 0 to 100 with an optional decimal part of at most [`MOST_DECIMALS`]
+--- digits. Returns nil and an error message if `text` is invalid. Forms `tonumber` accepts beyond that (hexadecimal,
+--- exponents, `inf`, `nan`) are rejected.
 function test_report.percent(text: string, flag: string): number?, string
   local number = if text:match("^%d+$") or text:match("^%d+%.%d+$") then tonumber(text) else nil end
   if number == nil or number > 100 then
@@ -602,23 +595,21 @@ function test_report.percent(text: string, flag: string): number?, string
   return number + 0.0, ""
 end
 
---- Whether `hit` of `lines` is under the floor `least`, in percent: at the
---- floor is not under it. A run or file with no line to cover is under no
---- floor: there is nothing to reach. The floor is compared in millionths of a
---- percent, as integers: `least * lines` in floating point rounds `64.4 * 250`
---- above 16100, which would put a file exactly at the floor under it.
+--- Returns true if `hit` of `lines` is under the floor `least`, in percent. A value at the floor is not under it. A
+--- run or file with no lines to cover is not under any floor, because there is nothing to reach. The comparison uses
+--- integer millionths of a percent. In floating point, `least * lines` rounds `64.4 * 250` above 16100, which would
+--- put a file exactly at the floor under it.
 local function under(hit: integer, lines: integer, least: number): boolean
   if lines == 0 then return false end
   return hit * 100000000 < math.floor(least * 1000000 + 0.5) * lines
 end
 
---- 10 to the power of each count of decimals a figure prints with, 1 to
---- [`MOST_DECIMALS`].
+--- Powers of 10 for each decimal place count a figure prints with, from 1 to [`MOST_DECIMALS`].
 local SCALES <const>: {integer} = { 10, 100, 1000, 10000 }
 
---- How many decimals a figure held to `floor` shows: as many as the floor
---- has, and one at least, so a figure under a floor of 97.35 shows 97.34,
---- never 97.3. A floor has at most [`MOST_DECIMALS`] ([`test_report.percent`]).
+--- Returns the number of decimal places to show for a figure held to `floor`. The count matches `floor` and is at
+--- least one, so a figure under a floor of 97.35 shows 97.34 and never 97.3. A floor has at most [`MOST_DECIMALS`]
+--- decimal places ([`test_report.percent`]).
 local function places(floor?: number): integer
   if floor == nil then return 1 end
   for decimals, scale in ipairs(SCALES) do
@@ -628,23 +619,20 @@ local function places(floor?: number): integer
   return MOST_DECIMALS
 end
 
---- `hit` of `lines` as a percentage to `decimals` decimals (1 to
---- [`MOST_DECIMALS`]), rounded down: a figure the check found under a floor
---- never prints as reaching it (1599/2000 is 79.9%, not 80.0%). Worked in
---- integers, so no figure rounds up in its printing.
+--- Formats `hit` of `lines` as a percentage with `decimals` decimal places (1 to [`MOST_DECIMALS`]), rounded down, so
+--- a figure below a floor never prints as reaching it (1599/2000 prints as 79.9%, not 80.0%). Uses integer arithmetic
+--- so no figure rounds up.
 local function shown(hit: integer, lines: integer, decimals: integer): string
   local scale = assert(SCALES[decimals], "a figure prints with 1 to MOST_DECIMALS decimals")
   local scaled = if lines == 0 then 0 else (hit * 100 * scale) // lines end
   return tostring(scaled // scale) .. "." .. string.format("%0" .. tostring(decimals) .. "d", scaled % scale)
 end
 
---- The coverage line. Coverage is informational unless the run asked for a
---- floor (`floors`, `--min` or `--min-file`), which [`test_report.floor`]
---- holds it to; the runner separately enforces C-function entry. Its figure
---- is the one a failure under `--min` prints ([`shown`]): rounded down, to
---- as many decimals as that floor has, one at least. A figure that left out
---- the standing hits of the modules `stale` names says so: it is at most what the
---- tests reach.
+--- Returns the coverage line. Coverage is informational unless the run asked for a floor (`floors`, `--min` or
+--- `--min-file`), which [`test_report.floor`] enforces. The runner separately enforces C-function entry. The figure
+--- matches what a failure under `--min` prints ([`shown`]). It is rounded down to as many decimal places as that
+--- floor has, with at least one. If the figure omits the standing hits of the modules listed in `stale`, the line
+--- says so. That figure is at most what the tests reach.
 function test_report.coverage(hit: integer, total: integer, floors?: test_report.Floors,
                               stale?: {string:string}): string
   local note = if floors == nil then "; informational, never a failure" elseif total == 0 then
@@ -654,16 +642,14 @@ function test_report.coverage(hit: integer, total: integer, floors?: test_report
     shown(hit, total, places(if floors ~= nil then floors.min else nil end)), hit, total, plural.noun(total, "line"), note)
 end
 
---- What fell short of `floors` for a run that hit `hit` of `total` executable
---- lines, `files` among them: the total under `--min`, and each file of
---- `files` that has lines under `--min-file`, by path. Each is a failure
---- line, and the clause is what the summary carries.
+--- Returns the shortfalls against `floors` for a run that hit `hit` of `total` executable lines across `files`: the
+--- total if it is under `--min`, and each file in `files` with lines that is under `--min-file`, by path. Each
+--- shortfall produces a failure line and a summary clause.
 ---
---- `stale` names the modules whose standing hits the run dropped, each with
---- why (most numbered in another text): a figure without them is at most the true one, so one at a
---- floor is met, and one under it fails all the same, its line and clause
---- saying the figure is partial, since only a run of those tests (`--all`)
---- has the figure a floor can pass or fail on.
+--- `stale` maps each module whose standing hits the run dropped to the reason (most numbered in another text). A
+--- figure without those hits is at most the true coverage, so a figure at or above a floor meets it, and one under it
+--- still fails. Its failure line and summary clause note that the figure is partial, because only a run of those
+--- tests (`--all`) has the figure a floor can pass or fail on.
 function test_report.floor(hit: integer, total: integer, files: {test_report.FileLines},
                            floors: test_report.Floors, stale?: {string:string}): test_report.Shortfall
   local lines: mut {string} = {}
@@ -707,19 +693,19 @@ function test_report.floor(hit: integer, total: integer, files: {test_report.Fil
   return { lines = lines, clause = "coverage floor not met: " .. table.concat(clauses, ", ") }
 end
 
---- A [`test_report.Spent`] with nothing spent.
+--- Returns a [`test_report.Spent`] with nothing spent.
 function test_report.unspent(): test_report.Spent
   return { building_ns = 0, keying_ns = 0, running_ns = 0, settling_ns = 0, starting_ns = 0, recording_ns = 0,
     tests_ns = 0, ran = 0, workers = 0 }
 end
 
---- `ns` as seconds to a tenth, as the `time` line says each of its figures.
+--- Formats `ns` as seconds to one decimal place, as used in the `time` line.
 local function seconds(ns: integer): string
   return string.format("%.1f s", ns / 1e9)
 end
 
---- A run's `time` line, after `test: `: where its time went, in the order it went there, so that the time of the
---- tests is told from the time around them. A run that ran none says nothing of workers.
+--- Returns a run's `time` line (without the `test: ` prefix), showing where time went in phase order so test time is
+--- separated from the time around it. Omits worker details if no tests ran.
 function test_report.time(spent: test_report.Spent): string
   local running = "running " .. seconds(spent.running_ns)
   if spent.ran > 0 then
@@ -731,12 +717,10 @@ function test_report.time(spent: test_report.Spent): string
     ", settling coverage and records " .. seconds(spent.settling_ns)
 end
 
---- A passing run's summary, after `test: `: an outcome a reader sees
---- at a glance, then the figures. A figure the summary adds goes after
---- `stood`: CI's driver reads the figures before it by their places
---- (internal/ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
---- among those that ran. A run where none ran and some stood
---- says why, and how to run them, last of the figures.
+--- Returns a passing run's summary (after `test: `): the outcome first, then the counts. Any new count must go after
+--- `stood`, because CI's driver reads the earlier counts by position (internal/ci/suite_output.tl). Tests that this
+--- host skipped or cannot check are not passes and are counted separately, not among those that ran. If no tests ran
+--- and some stood, the summary ends by saying why and how to run them.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0
   return plural.count(counts.total - counts.skipped - na, "test") .. " passed in " ..
@@ -755,8 +739,8 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
     elapsed
 end
 
---- A passing `--quiet` run's one line, after `test: `: nothing that moves from run to run, such as a time or what
---- stood. It counts passes as [`test_report.passed`] does.
+--- Returns the single-line summary for a passing `--quiet` run (after `test: `), omitting values that vary between
+--- runs such as elapsed time or what stood. Counts passes the same way [`test_report.passed`] does.
 function test_report.quiet(counts: test_report.Passed): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0
   return plural.count(counts.total - counts.skipped - na, "test") .. " passed" ..
@@ -765,14 +749,12 @@ function test_report.quiet(counts: test_report.Passed): string
     (if na > 0 then ("; " .. tostring(na) .. " n/a on this platform") else "" end)
 end
 
---- A failing run's summary, after `test: `. The runner has already
---- decided failure before asking for it.
+--- Returns a failing run's summary (after `test: `). The runner has already decided failure before calling this
+--- function.
 ---
---- `not_run` counts the tests a bailing run (`cosmic test --bail`) or
---- one past its deadline (`--deadline`) never started, `stopped_by` what
---- stopped it ("the first failure" where nil): they are in neither
---- figure above, and are said last, after what a reader of the figures
---- by their places expects.
+--- `not_run` is the number of tests not started because the run bailed (`cosmic test --bail`) or passed its deadline
+--- (`--deadline`). `stopped_by` describes what stopped the run (defaults to "the first failure"). Neither is included
+--- in the earlier counts, and both appear last so readers that parse the earlier counts by position are unaffected.
 function test_report.failed(failures: integer, total: integer, errors: integer,
                             elapsed: string, not_run?: integer, stopped_by?: string): string
   return tostring(failures) .. " of " .. plural.count(total, "test") .. " failed, " ..

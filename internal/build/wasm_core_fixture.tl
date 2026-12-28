@@ -1,19 +1,19 @@
---- A module shaped as the core for wasm is, for the tests of what a program is written on: a memory, the global that
---- names the core's record, and one data segment, with no code that runs.
+--- A minimal wasm core fixture for tests: a memory, the global that names the core's record, and one data segment,
+--- with no runnable code.
 
 local record wasm_core_fixture
   --- The address of its record, `cosmic_wasm_program`.
   address: integer
   --- The pages its memory starts with.
   pages: integer
-  --- The module, whose export of its record's address is named `name` where one is given.
+  --- Returns the module, with the export of its record's address named `name` if `name` is given.
   core: function(name?: string): string
 end
 
 wasm_core_fixture.address = 1040
 wasm_core_fixture.pages = 2
 
---- The section `id` with `body`, which is under 128 bytes.
+--- Returns wasm section `id` with `body`, which must be under 128 bytes.
 local function section(id: integer, body: string): string
   return string.char(id, #body) .. body
 end

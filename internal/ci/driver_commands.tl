@@ -1,6 +1,5 @@
---- The CI driver's commands (cmd/ci/main.tl dispatches them), each by the
---- word the workflows and actions name it by after `cosmic-ci`
---- (driver_commands_test.tl holds those words to this table).
+--- The CI driver's commands, dispatched by cmd/ci/main.tl. Each command is keyed by the subcommand name used after
+--- `cosmic-ci` in workflows and actions (checked by driver_commands_test.tl).
 local ChecksSeal = require("internal.ci.checks_seal")
 local Compiles = require("internal.ci.compiles")
 local BenchOld = require("internal.ci.bench_old")
@@ -35,11 +34,10 @@ local ZigCopy = require("internal.ci.zig_copy")
 local ZigCoreDelta = require("internal.ci.zig_core_delta")
 local ZigRestat = require("internal.ci.zig_restat")
 
---- Each command: what it does and takes, for `cosmic-ci --help`, and
---- its handler, which gets the words after the command. A command that
---- takes options names them in `spec` and is run by `options`, given what
---- its line held; the rest take none, so a word that begins with "-" goes
---- after a "--": `identity-run`'s command line does.
+--- Describes each command: its summary and usage for `cosmic-ci --help`, and its handler, which receives the
+--- arguments after the command name. A command that takes options declares them in `spec` and runs through `options`
+--- with the parsed arguments. Other commands take no options, so an argument starting with "-" must follow "--" (for
+--- example, `identity-run`'s command line).
 local record DriverCommands
   record Command
     about: string

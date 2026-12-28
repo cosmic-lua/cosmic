@@ -1,20 +1,17 @@
---- Which jobs a run of ci.yml has (its `jobs` job):
+--- Chooses the jobs for a run of ci.yml (its `jobs` job):
 ---
 ---     BASE=<commit> MACOS=<inputs.macos> cosmic-ci jobs
 ---
---- GITHUB_EVENT_NAME and GITHUB_REF name the kind of run. It writes to
---- $GITHUB_OUTPUT:
+--- GITHUB_EVENT_NAME and GITHUB_REF determine the kind of run. The command writes to $GITHUB_OUTPUT:
 ---
---- - `platform=` and `checked=`, the matrices of the jobs of those names, as
----   JSON. Main's push has no `checked`.
---- - `join=run` where the run holds every share of the checked suite, whose
----   C functions the gate joins (internal/ci/unentered.tl), as it does those of the
----   native suites' halves.
---- - `products=`, how many whole legs' products the gate compares.
+--- - `platform=` and `checked=`: the JSON matrices for the `platform` and `checked` jobs. A push to main has no
+---   `checked`.
+--- - `join=run`: set when the run holds every share of the checked suite. The gate joins its C functions
+---   (internal/ci/unentered.tl), as it does for the halves of the native suites.
+--- - `products=`: the number of whole legs whose products the gate compares.
 ---
---- A train's share of the checked suites is internal/ci/train_suites.tl's. A pull
---- request runs no `jobs`, which it would wait for: its four jobs are
---- [`Jobs.platform`]'s `pr`, which ci.yml spells
+--- internal/ci/train_suites.tl chooses a train's share of the checked suites. A pull request does not run `jobs`, to
+--- avoid waiting for it. Its four jobs are [`Jobs.platform`] for `pr`, written directly in ci.yml
 --- (internal/build/workflows_test.tl compares them).
 local ChangedPaths = require("internal.ci.changed_paths")
 local StepEnv = require("internal.ci.step_env")
@@ -29,9 +26,9 @@ local record Leg
   name: string
   runner: string
   target: string
-  --- The container its `run` steps run in as an unprivileged `runner`
-  --- (internal/ci/leg_container.tl), pinned by digest: internal/ci/images/, which
-  --- ci-images.yml builds. "" for none, on macOS.
+  --- The container image that the leg's `run` steps run in as an unprivileged `runner`
+  --- (internal/ci/leg_container.tl), pinned by digest. Defined in internal/ci/images/ and built by ci-images.yml. Set
+  --- to "" on macOS (no container).
   image: string
 end
 
@@ -43,10 +40,10 @@ local AARCH64 <const>: Leg = { name = "linux-aarch64", runner = "ubuntu-24.04-ar
 local ALPINE_X86_64 <const>: Leg = { name = "alpine-x86_64", runner = "ubuntu-24.04", target = "x86_64-linux-musl", image = ALPINE }
 local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target = "aarch64-macos", image = "" }
 
---- One job of the platform matrix, as JSON. `leg` is the host it is (its
---- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
---- `all`, `suite` (the native suite), `check` (the format check) or `product` (assemble and the regressions, and a pull request's
---- `changed-core`), `shard` (`I/N`) the share of the native suite it runs, "" for all of it.
+--- Returns one job of the platform matrix as JSON. `leg` is the host (its caches, its verdicts, COSMIC_WORKER).
+--- `part` selects what the job runs: `all`, `suite` (the native suite), `check` (the format check), or `product`
+--- (assemble, the regressions, and a pull request's `changed-core`). `shard` (`I/N`) is the share of the native suite
+--- to run, or "" for all of it.
 local function part_of(leg: Leg, part: string, shard: string): string
   local name = if part == "all" or part == "suite" then leg.name else part end
   if shard ~= "" then name = name .. "-" .. shard:gsub("/", "of") end
@@ -54,8 +51,8 @@ local function part_of(leg: Leg, part: string, shard: string): string
     name, leg.name, part, shard, leg.runner, leg.target, leg.image)
 end
 
---- The entry of a job of the leg `name` in find.yml's matrix (internal/ci/find.tl), as JSON: its name is `job`, and it tests
---- `sha`. A checked suite's leg is a worker of its own on linux-x86_64's host, as in ci.yml's `checked`.
+--- Returns a JSON matrix entry for leg `name` in find.yml (internal/ci/find.tl), with job name `job` testing `sha`. A
+--- checked suite's leg is its own worker on the linux-x86_64 host, as in ci.yml's `checked`.
 function Jobs.at(name: string, job: string, sha: string): string
   for _, leg in ipairs({ X86_64, AARCH64, ALPINE_X86_64 }) do
     if leg.name == name:gsub("%-checked.*$", "") then
@@ -66,11 +63,13 @@ function Jobs.at(name: string, job: string, sha: string): string
   error("unknown Linux leg: " .. name)
 end
 
---- The platform job's matrix on a run of `kind`: a pull request's (`pr`), whose
---- native suite, the longest job, is two at once, a
---- `train`'s, where alpine-x86_64's is too, main's `push`, every leg whole (`full`: the scheduled run, a
---- manual run of main and one that asks for macOS), or another manual run
---- (`dispatch`), which leaves macOS out.
+--- Returns the platform job's matrix for a run of `kind`:
+---
+--- - `pr`: a pull request, with the native suite (the longest job) split into two parallel jobs.
+--- - `train`: a train run, with alpine-x86_64's native suite also split into two parallel jobs.
+--- - `push`: a push to main.
+--- - `full`: every leg whole (the scheduled run, a manual run of main, or a manual run that asks for macOS).
+--- - `dispatch`: any other manual run, with every leg whole except macOS.
 function Jobs.platform(kind: string): string
   local jobs: mut {string} = {}
   if kind == "full" or kind == "dispatch" then
@@ -96,8 +95,8 @@ function Jobs.platform(kind: string): string
   return "[" .. table.concat(jobs, ", ") .. "]"
 end
 
---- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1
---- where it cannot tell the run's jobs.
+--- Runs the `jobs` step using `env`, `git`, and `step` for outputs and printed lines. Returns 0 on success, or 1 if
+--- it cannot determine the run's jobs.
 function Jobs.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local event = env["GITHUB_EVENT_NAME"] or ""
   local on_main = env["GITHUB_REF"] == "refs/heads/main"
@@ -118,7 +117,7 @@ function Jobs.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths
   return 0
 end
 
---- `cosmic-ci jobs`, in the process's environment.
+--- Runs `cosmic-ci jobs` in the process's environment.
 function Jobs.command(_argv: {string}): integer
   local env = Env.all()
   return Jobs.choose(env, StepEnv.live(env), ChangedPaths.live_git(env))

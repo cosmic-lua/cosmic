@@ -4,82 +4,62 @@
 ---     cosmic --standalone internal/build/vendor.tl [name...]
 ---     cosmic --standalone internal/build/vendor.tl vendor/<name> <archive>
 ---
---- Like [`internal/build/zig.tl`], this runs standalone -- against the running
---- binary's own standard library, never the tree it sits in -- so it
---- requires `cosmic.*` modules only and holds everything it needs.
+--- Like [`internal/build/zig.tl`], this script runs standalone against the running binary's own standard library,
+--- never the tree it sits in. It requires only `cosmic.*` modules and holds everything it needs.
 ---
---- With no archive argument it fetches for itself. Every `name` (every
---- `vendor/*/PIN` by default) is downloaded from its PIN's `url` into
---- `$XDG_CACHE_HOME/cosmic/vendor` (default `$HOME/.cache/cosmic/vendor`;
---- see [`Fs.cache_dir`]), checked against every digest the PIN names --
---- `sha256`, `sha3-256` or both, at least one -- and then rewritten
---- exactly as the two-argument form does. A PIN names the digest its
---- upstream publishes: sqlite.org publishes SHA3-256 alone. A cached
---- file is reused only when every digest still matches the PIN's. This
---- is what [`bin/vendor`] runs; the repository is found from this
---- script's own path, so it works from any working directory.
+--- With no archive argument, the script fetches archives itself. Each `name` (every `vendor/*/PIN` by default) is
+--- downloaded from its PIN's `url` into `$XDG_CACHE_HOME/cosmic/vendor` (default `$HOME/.cache/cosmic/vendor`; see
+--- [`Fs.cache_dir`]). The download is checked against every digest the PIN names (`sha256`, `sha3-256`, or both, at
+--- least one), and `vendor/<name>` is then rewritten from it just as the two-argument form does. A PIN names the
+--- digest its upstream publishes: sqlite.org publishes SHA3-256 alone. A cached file is reused only when every digest
+--- still matches the PIN. This is what [`bin/vendor`] runs. The repository is found from this script's own path, so
+--- it works from any working directory.
 ---
---- The two-argument form rewrites one tree directly from an archive
---- already on disk, without fetching or verifying it. The archive is
---- read with [`cosmic.archive`], whatever its format, and unpacked with
---- [`Archive.extract`] (which refuses absolute and `..` entry paths and
---- keeps permission bits) into a scratch directory beside the tree, so a
---- refused or broken archive never leaves the tree half rewritten. Paths
---- lose a leading `./` and then PIN's `strip` prefix. A file is kept
---- when a `keep` glob matches it and no `drop` glob does: `*` matches
---- within one path segment, `**` across them. Every `keep` must match
---- something, so an upstream rename fails here rather than in the build.
+--- The two-argument form rewrites one tree directly from an archive already on disk, without fetching or verifying
+--- it. [`cosmic.archive`] reads the archive regardless of format, and [`Archive.extract`] unpacks it into a scratch
+--- directory beside the tree. [`Archive.extract`] refuses absolute and `..` entry paths and keeps permission bits,
+--- and using a scratch directory ensures a refused or broken archive never leaves the tree half rewritten. Entry
+--- paths lose any leading `./` and then the PIN's `strip` prefix. A file is kept when a `keep` glob matches it and no
+--- `drop` glob matches it: `*` matches within one path segment, and `**` matches across segments. Every `keep` must
+--- match at least one file, so an upstream rename fails here rather than in the build.
 ---
---- A PIN whose `url` is a GitHub archive (`.../archive/refs/tags/<tag>.tar.gz`
---- or `.../archive/<commit>.tar.gz`) is made with git rather than
---- downloaded ([`Vendor.github_archive`]): the one ref fetched at depth 1,
---- `git archive` under the PIN's `strip`, through `gzip -n`, which are the
---- bytes GitHub serves, and reach GitHub where a proxy refuses its archive
---- URLs but allows clones. The PIN's digests check them as a download's.
+--- A PIN whose `url` is a GitHub archive (`.../archive/refs/tags/<tag>.tar.gz` or `.../archive/<commit>.tar.gz`) is
+--- built with git instead of downloaded ([`Vendor.github_archive`]). The script fetches that ref at depth 1, runs
+--- `git archive` with the PIN's `strip` prefix, and pipes it through `gzip -n`. This produces the exact bytes GitHub
+--- serves and works when a proxy refuses archive URLs but allows clones. The PIN's digests check the result just like
+--- a download.
 ---
---- To move a PIN to another release, set its `version`, `url` and `strip`,
---- set its digest to zeros, and run `bin/vendor <name>`: it refuses the tree
---- and names the digest of the bytes it got. (The old digest would match the
---- old release's cached download where both files have one name.) Hold the
---- new one against what upstream publishes, or a download from another host,
---- before it goes in the PIN, then run it again. Move a `signature` line's
---- URL too: the run then holds the new release to upstream's key.
+--- To move a PIN to another release, update its `version`, `url`, and `strip`, set its digest to zeros, and run
+--- `bin/vendor <name>`. The run refuses the tree and prints the digest of the fetched bytes. (The old digest would
+--- match the old release's cached download if both files share a name.) Compare the new digest against what upstream
+--- publishes, or a download from another host, before putting it in the PIN, then run `bin/vendor <name>` again.
+--- Update any `signature` line's URL too so the run verifies the new release against upstream's key.
 ---
---- A PIN with a `signature <url>` line names the detached OpenPGP signature
---- upstream publishes of the download, and its `signer <fingerprint>` line
---- the primary key that must have made it (its 40 hex digits), vendored as
---- `vendor/keys/<fingerprint>.gpg` (`gpg --export --export-options
---- export-minimal <fingerprint>`). A download that key did not sign is
---- refused though its digests match ([`Vendor.signed_by`]): a digest taken
---- from a bad download matches it. `gpgv` checks the signature, so GnuPG
---- must be installed to refetch such a tree, and the signature is fetched
---- each time, though the download be cached. Take a new signer's
---- fingerprint from two places that do not share a host.
+--- A PIN with a `signature <url>` line names the detached OpenPGP signature upstream publishes for the download. Its
+--- `signer <fingerprint>` line names the 40-hex-digit primary key that must have signed it, vendored as
+--- `vendor/keys/<fingerprint>.gpg` (`gpg --export --export-options export-minimal <fingerprint>`). A download not
+--- signed by that key is refused even if its digests match ([`Vendor.signed_by`]), because a digest taken from a bad
+--- download still matches that download. `gpgv` checks the signature, so GnuPG must be installed to refetch such a
+--- tree. The signature is fetched each time, even when the download is cached. Get a new signer's fingerprint from
+--- two places that do not share a host.
 ---
---- A PIN with a `file <name>` line vendors a single file that is not an
---- archive at all (a `.pem`, say): its bytes become `<name>`, and every
---- `keep` must match that name. Without a `file` line, an archive
---- [`cosmic.archive`] cannot read is an error, never a single file.
+--- A PIN with a `file <name>` line vendors a single file that is not an archive (such as a `.pem`). Its bytes become
+--- `<name>`, and every `keep` must match that name. Without a `file` line, an archive that [`cosmic.archive`] cannot
+--- read is an error, never a single file.
 ---
---- Everything else in the tree but PIN is removed.
+--- Everything in the tree except PIN is removed.
 ---
---- A PIN with a `feed <url>` line vendors a snapshot of a feed whose
---- newest state is all its URL serves (Mozilla's OneCRL, say), so its
---- `url` cannot be fetched again to the same bytes. Unnamed, such a tree
---- is kept as it is once its file matches the PIN's digests. Named
---- (`bin/vendor onecrl`), the feed's newest state is fetched, written as
---- the file, and the PIN's `version`, `url` and `sha256` rewritten to
---- name it ([`Vendor.feed_pin`]): the state's timestamp, and the feed's
---- URL asking for that timestamp.
+--- A PIN with a `feed <url>` line vendors a snapshot of a feed whose URL serves only its newest state (such as
+--- Mozilla's OneCRL), so fetching its `url` again does not return the same bytes. When not named on the command line,
+--- such a tree is kept as is once its file matches the PIN's digests. When named (`bin/vendor onecrl`), the script
+--- fetches the feed's newest state, writes it as the file, and rewrites the PIN's `version`, `url`, and `sha256` to
+--- record the state's timestamp and the feed URL for that timestamp ([`Vendor.feed_pin`]).
 ---
---- A feed PIN with a `chain <file>` line also vendors the certificate
---- chain its state's content signature names (`metadata.signature.x5u`),
---- as that file, fetched with the state. The URL must lie under the
---- PIN's `chains <prefix>` line, and the PIN names its sha256 on a
---- `chain-sha256 <hex>` line: a tree whose chain differs is refused, as
---- one whose file differs is. No signature is checked here (this runs
---- standalone, on a release that may have no cosmic.x509): the tree's
---- test checks the snapshot under the vendored chain (internal/build/onecrl_test.tl).
+--- A feed PIN with a `chain <file>` line also fetches and vendors the certificate chain named by the state's content
+--- signature (`metadata.signature.x5u`) as `<file>`. The chain URL must lie under the PIN's `chains <prefix>` line,
+--- and the PIN records its sha256 on a `chain-sha256 <hex>` line. A tree whose chain differs is refused, just like
+--- one whose file differs. No signature is checked here, because this script runs standalone on a release that may
+--- lack cosmic.x509. The tree's test checks the snapshot under the vendored chain (internal/build/onecrl_test.tl).
 local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -100,8 +80,8 @@ local record Vendor
     url: string
     sha256: string
     sha3_256: string
-    --- The URL of the download's detached OpenPGP signature, and the
-    --- fingerprint of the primary key it must be by; both empty for none.
+    --- The URL of the download's detached OpenPGP signature and the fingerprint of the primary key that must have
+    --- signed it. Both are empty if the PIN has no signature.
     signature: string
     signer: string
     strip: string
@@ -113,7 +93,7 @@ local record Vendor
     feed: string
     --- The name a feed's signer chain is vendored as; empty for none.
     chain: string
-    --- The URL prefix that chain must be fetched under.
+    --- The URL prefix that the chain must be fetched under.
     chains: string
     --- The sha256 the vendored chain must have; empty when the PIN names
     --- none (a PIN with a chain line must name one).
@@ -126,7 +106,7 @@ local record Vendor
   record Rewrite
     --- The PIN's new text; "" when it could not be rewritten.
     text: string
-    --- Why not; "" when it was.
+    --- The reason rewriting failed, or "" when it succeeded.
     why: string
   end
 
@@ -147,10 +127,8 @@ end
 
 local log = Log.new("vendor")
 
---- `vendor/<name>/PIN`'s text, as `key value` lines. A value is the
---- line's second word, so trailing blanks or a `\r` never become part
---- of it; `keep` and `drop` accumulate, and for every other key the
---- first line naming it wins.
+--- Parses `vendor/<name>/PIN` text as `key value` lines. Each value is the line's second word, so trailing blanks and
+--- `\r` are not included. `keep` and `drop` accumulate; for every other key, the first line wins.
 function Vendor.read_pin(text: string): Vendor.Pin
   local url, sha256, sha3_256, strip, file, feed, chain, chains, chain_sha256 = "", "", "", "", "", "", "", "", ""
   local signature, signer = "", ""
@@ -197,16 +175,16 @@ function Vendor.read_pin(text: string): Vendor.Pin
     keep = keep, drop = drop }
 end
 
---- `vendor/<name> <archive>`: argv[1] names a tree directly (it holds
---- a "/"), so it and argv[2] are read as the two-argument form.
+--- Returns true if `argv` uses the two-argument form (`vendor/<name> <archive>`): argv[1] holds a "/" and argv[2] is
+--- present.
 function Vendor.is_direct_rewrite(argv: {string}): boolean
   local first = argv[1]
   return first ~= nil and argv[2] ~= nil and first:find("/", 1, true) ~= nil
 end
 
---- The repository root, from this script's own path, Lua's `arg[0]`. Like
---- internal/build/zig.tl's, which names itself in its messages: each runs standalone
---- on cosmic.* modules alone, so neither can load the other's.
+--- Returns the repository root derived from `script_path` (Lua's `arg[0]`), or nil and an error message. Duplicated
+--- from internal/build/zig.tl (which names itself in its messages), because each script runs standalone on cosmic.*
+--- modules alone and neither can load the other.
 function Vendor.repo_root(script_path: string): string?, string
   local abs, trouble = Fs.absolute(script_path)
   if abs == nil then
@@ -219,7 +197,7 @@ function Vendor.repo_root(script_path: string): string?, string
   return root, ""
 end
 
---- Every name `vendor/*/PIN` names under `root`, sorted.
+--- Returns the sorted names of every `vendor/*/PIN` under `root`, or nil and an error message.
 function Vendor.all_names(root: string): {string}?, string
   local entries, trouble = Fs.list(root .. "/vendor")
   if entries == nil then
@@ -239,7 +217,7 @@ function Vendor.all_names(root: string): {string}?, string
   return names, ""
 end
 
---- The digests `pin` names, as algorithm and hex, in a fixed order.
+--- Returns the digests that `pin` names, as algorithm and hex, in a fixed order.
 function Vendor.digests(pin: Vendor.Pin): {Vendor.Digest}
   local digests: mut {Vendor.Digest} = {}
   if pin.sha256 ~= "" then
@@ -251,7 +229,7 @@ function Vendor.digests(pin: Vendor.Pin): {Vendor.Digest}
   return digests
 end
 
---- True when `path` exists and has every one of `digests`, at least one.
+--- Returns true if `path` exists, `digests` is non-empty, and `path` matches every digest in `digests`.
 function Vendor.matches(path: string, digests: {Vendor.Digest}): boolean
   local data, _ = Fs.read(path)
   if data == nil or #digests == 0 then
@@ -265,10 +243,10 @@ function Vendor.matches(path: string, digests: {Vendor.Digest}): boolean
   return true
 end
 
---- `path`, downloading `url` into it first unless it is already there
---- with every one of `digests`: a stale or corrupt cached file is
---- refetched, never reused, and [`Http.download`] checks each digest as
---- it writes, so a download that lacks one never lands.
+--- Returns `path` after downloading `url` into it, unless `path` already exists and matches every digest in
+--- `digests`. A stale or corrupt cached file is refetched, never reused, and [`Http.download`] checks each digest as
+--- it writes so a download that fails a digest check never lands. Returns nil and an error message if `digests` is
+--- empty or the download fails.
 function Vendor.fetch(url: string, path: string, digests: {Vendor.Digest}): string?, string
   if #digests == 0 then
     return nil, url .. ": no digest to check it against"
@@ -295,11 +273,10 @@ function Vendor.fetch(url: string, path: string, digests: {Vendor.Digest}): stri
   return path, ""
 end
 
---- The repository and ref a GitHub archive URL names
---- (`https://github.com/<owner>/<repo>/archive/refs/tags/<tag>.tar.gz`, or
---- `.../archive/<commit>.tar.gz` with the commit's 40 hex digits), or nil
---- for any other URL. Its owner, repository and tag hold no `/`, `..` or
---- character a ref may not.
+--- Returns the repository and ref named by a GitHub archive URL
+--- (`https://github.com/<owner>/<repo>/archive/refs/tags/<tag>.tar.gz` or `.../archive/<commit>.tar.gz` with the
+--- commit's 40 hex digits), or nil for any other URL. The owner, repository, and tag contain no `/`, `..`, or
+--- characters disallowed in a ref.
 function Vendor.github_archive(url: string): Vendor.GitArchive?
   local owner, repo, rest = url:match("^https://github%.com/([%w%-_%.]+)/([%w%-_%.]+)/archive/(.+)%.tar%.gz$")
   if owner == nil or repo == nil or rest == nil or owner:find("..", 1, true) ~= nil or
@@ -317,16 +294,12 @@ function Vendor.github_archive(url: string): Vendor.GitArchive?
   return nil
 end
 
---- The commands that make GitHub's archive of `source`, each an argv, run
---- in order: an empty repository at `scratch`, a fetch of the one ref at
---- depth 1 (a commit too: GitHub serves one by its name), then `git archive
---- --format=tar` as `<scratch>.tar`, through `gzip -n` to
---- `<scratch>.tar.gz`: the bytes GitHub serves, which GNU gzip alone writes
---- (`git archive --format=tar.gz` compresses with git's own, to other bytes
---- GitHub serves nowhere). `tar.umask` is fixed so that no git configuration
---- changes the modes. Git reaches GitHub where its archive URLs are refused
---- (a proxy that allows clones alone); the PIN's digests then check the
---- archive as they would a download.
+--- Returns the argv commands, in order, that build GitHub's archive of `source`. They initialize an empty repository
+--- at `scratch`, fetch the single ref at depth 1 (including a commit, which GitHub serves by name), write
+--- `<scratch>.tar` with `git archive --format=tar`, and compress it with `gzip -n` to `<scratch>.tar.gz`. Only GNU
+--- gzip produces the exact bytes GitHub serves; `git archive --format=tar.gz` uses git's own compressor and produces
+--- different bytes. `tar.umask` is fixed so git configuration does not change file modes. Git reaches GitHub when a
+--- proxy refuses archive URLs but allows clones, and the PIN's digests check the archive just like a download.
 function Vendor.git_archive_commands(git: string, gzip: string, source: Vendor.GitArchive, prefix: string,
                                      scratch: string): {{string}}
   return {
@@ -338,18 +311,15 @@ function Vendor.git_archive_commands(git: string, gzip: string, source: Vendor.G
   }
 end
 
---- The variables that point git at a repository other than the one named
---- with `-C`: one set by a hook would have the fetch and archive work there.
+--- Environment variables that point git at a repository other than the one named with `-C`. If a hook sets any of
+--- them, the fetch and archive would run in that repository instead.
 local GIT_PLACES <const>: {string} = { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE" }
 
---- Makes GitHub's archive of `source` as [`Vendor.git_archive_commands`]
---- says, in a scratch directory under `cache`, and moves it to `path` once
---- its bytes hold every one of `digests`. `path` and "", or nil and why:
---- a command that did not start or that failed, with what it wrote to
---- standard error, or bytes that do not match, with their sha256. No
---- scratch file is left behind, and bytes that do not match never reach
---- `path`.
+--- Makes GitHub's archive of `source` as [`Vendor.git_archive_commands`] describes, in a scratch directory under
+--- `cache`, and moves it to `path` once its bytes match every digest in `digests`. Returns `path` and "", or nil and
+--- an error message if a command does not start or fails (with its standard error), or if the bytes do not match
+--- (with their sha256). Leaves no scratch file behind, and bytes that do not match never reach `path`.
 local function git_archive(source: Vendor.GitArchive, prefix: string, cache: string, path: string,
                            digests: {Vendor.Digest}): string?, string
   local git, git_trouble = Proc.find("git")
@@ -395,12 +365,10 @@ local function git_archive(source: Vendor.GitArchive, prefix: string, cache: str
       if bytes ~= nil then "sha256 " .. Hash.hex_sha256(bytes) else "unread: " .. tostring(unread) end)
 end
 
---- Whether `status`, what `gpgv --status-fd` wrote for a signature that it
---- found good, says that the key whose primary fingerprint is `signer` made
---- it: "", or why not. Any signature by a key past its expiry counts, since
---- the vendored copy is not renewed, and a release it signed in its time is
---- refetched later; one by a revoked key, or past an expiry of its own,
---- does not.
+--- Checks whether `status` (output from `gpgv --status-fd` for a good signature) shows a signature made by the key
+--- whose primary fingerprint is `signer`. Returns "" if it does, or an error message if not. A signature by an
+--- expired key counts, because the vendored copy is not renewed and a release it signed in its time is refetched
+--- later. A signature by a revoked key, or past its own expiry, does not count.
 function Vendor.signed_by(status: string, signer: string): string
   local good, by = false, ""
   for line in status:gmatch("[^\r\n]+") do
@@ -408,8 +376,7 @@ function Vendor.signed_by(status: string, signer: string): string
     if word == "GOODSIG" or word == "EXPKEYSIG" then
       good = true
     elseif word == "VALIDSIG" and rest ~= nil then
-      -- The primary key's fingerprint is the last word; the first is that
-      -- of the subkey that signed.
+      -- The primary key's fingerprint is the last word. The first word is the signing subkey's fingerprint.
       by = rest:match("(%x+)%s*$") or ""
     end
   end
@@ -418,8 +385,8 @@ function Vendor.signed_by(status: string, signer: string): string
   return ""
 end
 
---- Holds the file at `path` to the detached signature at `signature`, by
---- the key vendored under `keys` as `<signer>.gpg`: "", or why it is refused.
+--- Verifies the file at `path` against the detached signature at `signature`, using the key vendored under `keys` as
+--- `<signer>.gpg`. Returns "" on success, or an error message if the signature is refused.
 function Vendor.check_signature(path: string, signature: string, keys: string, signer: string): string
   if signer:match("^%x+$") == nil or #signer ~= 40 then
     return "signer " .. signer .. " is not a fingerprint of 40 hex digits"
@@ -441,7 +408,7 @@ function Vendor.check_signature(path: string, signature: string, keys: string, s
   return if why == "" then "" else path .. " " .. why end
 end
 
---- A glob as an anchored Lua pattern.
+--- Returns `glob` as an anchored Lua pattern.
 local function pattern_of(glob: string): string
   local escaped = glob:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0")
   local wild = escaped:gsub("%*%*", "\0"):gsub("%*", "[^/]*"):gsub("\0", ".*")
@@ -461,7 +428,7 @@ local function matches(globs: {string}, path: string, used?: mut {string:boolean
   return any
 end
 
---- `path` without any leading `./` segments.
+--- Returns `path` without any leading `./` segments.
 local function plain(path: string): string
   local out = path
   while out:sub(1, 2) == "./" do
@@ -470,9 +437,9 @@ local function plain(path: string): string
   return out
 end
 
---- The archive's files PIN keeps: by archive path, the path each lands
---- at under the tree. `cosmic pack --refresh` picks a fetched release's files
---- out of its archive with this too, by the rules its PIN names.
+--- Returns the archive files that `pin` keeps, mapping each archive path to its destination path under the tree.
+--- `cosmic pack --refresh` also uses this to select a fetched release's files from its archive using the rules in its
+--- PIN.
 function Vendor.kept(pin: Vendor.Pin, entries: {Archive.Entry}): {string:string}?, string
   local out: mut {string:string} = {}
   local used: mut {string:boolean} = {}
@@ -494,8 +461,8 @@ function Vendor.kept(pin: Vendor.Pin, entries: {Archive.Entry}): {string:string}
   return out, ""
 end
 
---- Removes every entry under `tree` -- links included -- but PIN and
---- the `files` names, then every directory that leaves empty.
+--- Removes every entry under `tree` (including links) except PIN and the names in `files`, then removes every
+--- directory left empty.
 local function prune(tree: string, files: {string:boolean}, under?: string): boolean, string
   local directory = tree
   if under ~= nil then
@@ -531,8 +498,8 @@ local function prune(tree: string, files: {string:boolean}, under?: string): boo
   return true, ""
 end
 
---- Empties `tree` of all but PIN, then moves each `scratch/<archive
---- path>` to `tree/<under>`. Returns how many files it moved.
+--- Removes everything in `tree` except PIN, then moves each `scratch/<archive path>` to `tree/<under>`. Returns the
+--- number of files moved.
 local function install(tree: string, scratch: string, files: {string:string}): integer?, string
   local names: mut {string:boolean} = {}
   for _, under in pairs(files) do
@@ -560,8 +527,8 @@ local function install(tree: string, scratch: string, files: {string:string}): i
   return count, ""
 end
 
---- A scratch directory beside `tree`, on the same filesystem, so what
---- is unpacked into it can be renamed into place.
+--- Creates and returns a scratch directory beside `tree` on the same filesystem, so unpacked files can be renamed
+--- into place. Returns nil and an error message if creation fails.
 local function scratch_beside(tree: string): string?, string
   local found_parent, found_name = tree:match("^(.*)/([^/]+)$")
   local parent = found_parent or "."
@@ -604,8 +571,7 @@ local function from_archive(tree: string, pin: Vendor.Pin, archive_path: string)
   else
     count, trouble = install(tree, scratch, files)
   end
-  -- What is left in the scratch directory is only litter; the
-  -- extraction's or the install's own result is the one reported.
+  -- Errors removing the scratch directory are ignored. The extraction or install result is returned instead.
   local _, _ = Fs.remove_tree(scratch)
   if count == nil then
     return nil, trouble
@@ -613,7 +579,7 @@ local function from_archive(tree: string, pin: Vendor.Pin, archive_path: string)
   return count, ""
 end
 
---- Rewrites `tree` to hold just `download`'s own bytes, as `pin.file`.
+--- Rewrites `tree` to hold only the bytes of `download`, named `pin.file`.
 local function as_single_file(tree: string, pin: Vendor.Pin, download: string): integer?, string
   if #pin.keep == 0 then
     return nil, tree .. "/PIN: a PIN needs at least one keep"
@@ -658,10 +624,9 @@ local function rewrite(tree: string, path: string): integer?, string
   return from_archive(tree, pin, path)
 end
 
---- The timestamp of the feed state `body` holds, as digits, and "": its
---- top-level `timestamp`, in any member order. Nil and why when `body` is
---- no JSON object (a duplicate member is refused) or holds no integer
---- timestamp. internal/build/onecrl.tl's [`onecrl.timestamp`] reads it the same way.
+--- Returns the top-level `timestamp` of the feed state in `body` as digits and "", regardless of member order.
+--- Returns nil and an error message if `body` is not a JSON object (duplicate members are refused) or has no integer
+--- timestamp. [`onecrl.timestamp`] in internal/build/onecrl.tl reads it the same way.
 function Vendor.feed_timestamp(body: string): string?, string
   local state, trouble = Json.decode_object(body)
   if state == nil then
@@ -674,11 +639,10 @@ function Vendor.feed_timestamp(body: string): string?, string
   return nil, "names no timestamp for its state"
 end
 
---- The URL of the signer chain the feed state `body` names
---- (`metadata.signature.x5u`) and "", or nil and why: `body` names none,
---- or one not under `chains` (an https prefix), or one holding a
---- character past letters, digits and `-_./`, or a `.` or `..` segment,
---- as internal/build/onecrl.tl's [`onecrl.chain_url`] refuses them.
+--- Returns the signer chain URL (`metadata.signature.x5u`) from the feed state in `body` and "". Returns nil and an
+--- error message if `body` names no URL, if the URL is not under `chains` (an https prefix), if it contains any
+--- character other than letters, digits, and `-_./`, or if it has a `.` or `..` segment, matching
+--- [`onecrl.chain_url`] in internal/build/onecrl.tl.
 function Vendor.feed_chain_url(body: string, chains: string): string?, string
   if chains:sub(1, 8) ~= "https://" or chains:sub(-1) ~= "/" then
     return nil, "names no https chains prefix ending in /"
@@ -701,11 +665,10 @@ function Vendor.feed_chain_url(body: string, chains: string): string?, string
   return x5u, ""
 end
 
---- `text`, a feed PIN, with a `chain-sha256 <hex>` line naming the
---- fetched `chain`'s digest and a `fetched <seconds>` line saying when it
---- was fetched (Unix time): the tree's test checks the snapshot's signer
---- at that time, since a feed's state may be signed again, by a newer
---- signer, long after its timestamp. Old lines of either go.
+--- Returns the feed PIN `text` with a `chain-sha256 <hex>` line for the digest of `chain` and a `fetched <seconds>`
+--- line for the fetch time in Unix seconds, replacing any existing `chain-sha256` or `fetched` lines. The tree's test
+--- checks the snapshot's signer at that fetch time, because a feed's state may be re-signed by a newer signer long
+--- after its timestamp.
 function Vendor.fetched_pin(text: string, chain: string, seconds: integer): string
   local lines: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
@@ -718,11 +681,9 @@ function Vendor.fetched_pin(text: string, chain: string, seconds: integer): stri
   return table.concat(lines, "\n") .. "\n"
 end
 
---- `text`, a feed PIN, naming the snapshot `body` of the feed's state at
---- `timestamp`: its `version` that timestamp, its `url` the feed's with
---- `_expected` asking for it, its `sha256` the body's. No text, and why,
---- when the PIN names no feed, or no `version`, `url` or `sha256` to
---- rewrite.
+--- Rewrites the feed PIN `text` for the snapshot `body` at `timestamp`: sets `version` to `timestamp`, sets `url` to
+--- the feed URL with `_expected` set to `timestamp`, and sets `sha256` to the digest of `body`. Returns an empty
+--- `text` and a `why` message if the PIN has no feed line, or lacks a `version`, `url`, or `sha256` line to rewrite.
 function Vendor.feed_pin(text: string, timestamp: string, body: string): Vendor.Rewrite
   local feed = text:match("\nfeed%s+(%S+)") or text:match("^feed%s+(%S+)")
   if feed == nil then
@@ -755,11 +716,10 @@ function Vendor.feed_pin(text: string, timestamp: string, body: string): Vendor.
   return { text = table.concat(lines, "\n") .. "\n", why = "" }
 end
 
---- A feed tree (`pin.feed`): with `newest`, its file and PIN rewritten
---- from the feed's newest state; without, kept as it is when its file
---- matches the PIN's digests, and refused when it does not. The count of
---- files written and "", or 0 and why. `cache_dir` returns the cache
---- directory and "", or "" and why.
+--- Updates a feed tree (`pin.feed`). When `newest` is true, rewrites its file and PIN from the feed's newest state.
+--- When `newest` is false, keeps the tree as is if its file matches the PIN's digests, and refuses it otherwise.
+--- Returns the number of files written and "", or 0 and an error message. `cache_dir` returns the cache directory and
+--- "", or "" and an error message.
 local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
                          cache_dir: function(): (string, string), newest: boolean): integer, string
   if pin.file == "" then
@@ -860,9 +820,9 @@ local function feed_tree(tree: string, text: string, pin: Vendor.Pin,
   return count, ""
 end
 
---- Fetches `name`'s PIN's download into `cache` (reusing it when its
---- digests still match) and rewrites `vendor/<name>` from it; a feed's
---- tree as [`feed_tree`] does, from the feed's newest state when `named`.
+--- Fetches the download named by `name`'s PIN into `cache` (reusing it if its digests still match) and rewrites
+--- `vendor/<name>` from it. For a feed tree, delegates to [`feed_tree`], fetching the feed's newest state when
+--- `named` is true.
 local function fetch_and_rewrite(root: string, cache_dir: function(): (string, string), name: string,
                                  named: boolean): integer?, string
   local tree = root .. "/vendor/" .. name
@@ -909,7 +869,7 @@ local function fetch_and_rewrite(root: string, cache_dir: function(): (string, s
     return nil, ftrouble
   end
   if pin.signature ~= "" then
-    -- The key is what the signature is held to, so no digest pins its bytes.
+    -- The signature is verified against the key, so no digest pins its bytes.
     local signed = path .. ".signature"
     local _, _ = Fs.remove(signed)
     local ok, trouble = Http.download(pin.signature, signed, { timeout_ns = Http.FOREVER, roots = "mozilla",
@@ -934,12 +894,10 @@ local spec: {string:boolean | Flags.Option} = {
   ["-h"] = { about = "show this help" },
 }
 
---- Runs [`bin/vendor`]'s command line: the words are names, or a tree and
---- an archive. It takes no options but `--help`, so a word that begins
---- with "-" is refused (exit 2) rather than read as a name; one that must
---- begin with "-", such as an archive's path, goes after "--". `argv` is
---- the words after the script's path. `program` is this script's own
---- path, to find the repository from.
+--- Runs [`bin/vendor`]'s command line, where arguments are names or a tree and an archive. It accepts no options
+--- except `--help`, so an argument starting with "-" is refused (exit 2) instead of treated as a name. Put any
+--- argument that must start with "-", such as an archive path, after "--". `argv` holds the arguments after the
+--- script's path, and `program` is this script's own path, used to find the repository.
 function Vendor.run(argv: {string}, program: string): integer
   local parsed, parse_trouble = Flags.parse(argv, 1, spec)
   if parsed == nil then
@@ -979,7 +937,7 @@ function Vendor.run(argv: {string}, program: string): integer
     names = found
   end
 
-  -- Asked for once a tree needs it: keeping a feed's snapshot needs none.
+  -- Looked up only when a tree needs a cache directory, because keeping a feed's snapshot does not need a cache.
   local repo: string = root
   local held: mut {string:string} = {}
   local function cache_dir(): string, string
@@ -1009,7 +967,7 @@ function Vendor.run(argv: {string}, program: string): integer
   return 0
 end
 
---- The entry point: [`Vendor.run`] with this script's path, Lua's `arg[0]`.
+--- Runs [`Vendor.run`] with `argv` and this script's path (`arg[0]`).
 function Vendor.main(argv: {string}): integer
   return Vendor.run(argv, (assert(arg[0], "vendor: no script path")))
 end
