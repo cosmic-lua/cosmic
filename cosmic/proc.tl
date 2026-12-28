@@ -3,6 +3,7 @@
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Measured = require("internal.cosmic.measured")
+local Mounts = require("internal.cosmic.mounts")
 local sys = require("cosmic.sys")
 
 -- `relaunch` lives in the raw process table, under the reserved
@@ -383,12 +384,23 @@ end
 --- own; the process id stays the same. As [`Child.start`] takes
 --- `argv` and `opts.env`. No shell is involved, and no `PATH` is
 --- searched. It returns only when it fails, with a [`Failure`] about the
---- path.
+--- path. The program has the mounted volumes ([`cosmic.volume`]) and the current directory, as one that
+--- [`Child.start`] starts has, but no file of a volume that is open here. One that lies in a volume
+--- does not start by this.
 function Proc.exec(argv: {string}, opts?: Proc.ExecOptions): Failure
   local path = argv[1]
   if path == nil then error("proc: argv is empty", 2) end
-  local environment = if opts ~= nil then opts.env else nil end
-  local _, _, errno = sys.execve(path, argv, environment or sys.environ())
+  local environment = (if opts ~= nil then opts.env else nil end) or sys.environ()
+  local mounted = Mounts.now
+  if mounted ~= nil then
+    local given: mut {string: string} = {}
+    for name, value in pairs(environment) do
+      given[name] = value
+    end
+    given[Mounts.VARIABLE] = mounted.handed().text
+    environment = given
+  end
+  local _, _, errno = sys.execve(path, argv, environment)
   return Failure.system(errno, path)
 end
 

@@ -1,13 +1,18 @@
 --- The child of cosmic/volume_child_test.tl, a main for [`Fake.build`]: it says where it is, copies its input to its output
---- and to the file that its first word names, and writes to its standard error.
+--- and to the file that its first word names, and writes to its standard error. With `become` before that word it becomes
+--- itself without it first.
 
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 -- What a program must hold to have its parent's volumes.
 local _ = require("cosmic.volume")
 
 local function main(words: {string}): integer
+  if words[1] == "become" then
+    error(tostring(Proc.exec({ assert(Proc.executable()), assert(words[2]) })))
+  end
   local input = assert(Stream.read_all(Stream.from_fd(0)))
   print("in " .. assert(sys.getcwd()))
   print(input)
