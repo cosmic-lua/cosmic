@@ -310,6 +310,17 @@ local function test_typing_around_what_another_wrote_in_it()
   assert(text:undo("will") and text:undo("will") and text:body() == "XY")
 end
 
+local function test_typing_taken_away_again_keeps_the_steps_of_others()
+  local _time <close> = Testing.hold()
+  local text = Text.new("")
+  text:replace(1, 0, "hello", { by = "agent" })!
+  text:replace(1, 5, "", { by = "will" })!
+  types(text, 1, "x")
+  text:replace(1, 1, "", { by = "will", typed = true })!
+  assert(text:undo("will") and text:body() == "hello")
+  assert(text:undo("agent") and text:body() == "")
+end
+
 local function test_typing_elsewhere_is_another_step()
   local _time <close> = Testing.hold()
   local text = Text.new("one two")

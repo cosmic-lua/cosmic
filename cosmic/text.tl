@@ -19,7 +19,7 @@
 --- all writers one name.
 ---
 --- Text that somebody takes away and puts back by hand is new text. Marks and undo steps that were about it do not come back.
---- An undo of one of the last changes gives the others their steps back too, if the text is again as it was before that change.
+--- An undo of one of the last changes gives the others their steps back too, if all that was changed since was undone as well.
 
 local Clock = require("cosmic.clock")
 local Diff = require("cosmic.diff")
@@ -589,6 +589,14 @@ local class State is Text.Buffer
     return { from = self.state, to = self.count + 1, operations = operations }
   end
 
+  --- Gives the others the steps that they had at the state before a change, where the text is again as it was then.
+  function return_to(self, before: Before)
+    for step, operation in pairs(before.operations) do
+      step.operation = operation
+    end
+    self.state = before.from
+  end
+
   --- What the writer `by` has, who names `version`. Nil and why where the log does not reach that.
   function view(self, version: integer, by?: string): (View) | (nil, Failure)
     local oldest = self.count - #self.log
@@ -678,6 +686,13 @@ local class State is Text.Buffer
       -- The steps of the others before both changes are those before the first one, if nothing came between.
       local first = last.before
       if first == nil or first.to ~= state then last.before = nil else first.to = self.state end
+      if #both == 0 then
+        -- The person took away again what they typed, so the text is as it was before both.
+        table.remove(history.undo)
+        local top = history.undo[#history.undo]
+        if top ~= nil then top.typed = nil end
+        if last.before ~= nil then self:return_to(last.before!) end
+      end
     else
       history.undo[#history.undo + 1] = { operation = inverse, typed = typed, before = before }
     end
@@ -728,10 +743,7 @@ local class State is Text.Buffer
     local before = self:state_before(step.operation, by, false)
     local change, inverse = self:make(step.operation, by)
     if old ~= nil and old.to == state then
-      for its, operation in pairs(old.operations) do
-        its.operation = operation
-      end
-      self.state = old.from
+      self:return_to(old)
       before.to = old.from
     end
     local with = step.with or 0
