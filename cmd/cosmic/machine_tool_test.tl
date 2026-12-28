@@ -63,8 +63,8 @@ local class Client
   end
 end
 
-local function machine(tmp: string, disk?: string): Client
-  local started = Test.cosmic(if disk ~= nil then { "machine", disk } else { "machine" } end, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
+local function machine(tmp: string, ...: string): Client
+  local started = Test.cosmic({ "machine", ... }, { cwd = tmp, stdin = "stream", stdout = "stream", timeout_ns = Clock.seconds(60) })
   local child = assert(Child.start(started.argv, started.options))
   return { child = child, lines = Stream.lines(assert(child.stdout_stream), 1 << 24), said = {} }
 end
@@ -107,6 +107,38 @@ local function test_a_machine_keeps_its_files_on_its_disk(tmp: string)
   client:ask({ id = "sh", start = { words = { "sh", "-c", "made && cat wrote" } } })
   assert(client:status("sh") == 0, client.said["sh:2"])
   assert(client.said["sh:1"] == "by it")
+end
+
+--- An encrypted disk is opened by the key ahead of the first request, and its programs have the files. Another key, a part of
+--- one and none are refused, and so is one for a disk that is not encrypted.
+local function test_a_key_ahead_of_the_requests_opens_an_encrypted_disk(tmp: string)
+  local key = string.rep("\n\0k{", 8)
+  for _, line in ipairs({ "echo secret > note", "cat note" }) do
+    local client <close> = machine(tmp, "--encrypted", "disk.db")
+    -- In two pieces, the second with a request.
+    assert(assert(client.child.stdin_stream):write(key:sub(1, 7)))
+    local request: Machine.Request = { id = "sh", start = { words = { "sh", "-c", line } } }
+    assert(assert(client.child.stdin_stream):write(key:sub(8) .. assert(Json.encode_any(request)) .. "\n"))
+    assert(client:status("sh") == 0, client.said["sh:2"])
+    if line == "cat note" then assert(client.said["sh:1"] == "secret\n") end
+  end
+  assert(assert(Fs.read(tmp .. "/disk.db")):sub(1, 6) ~= "SQLite")
+  do
+    local client <close> = machine(tmp, "plain.db")
+    client:ask({ id = "sh", start = { words = { "sh", "-c", "true" } } })
+    assert(client:status("sh") == 0)
+  end
+  local function refused(words: {string}, input: string, why: string)
+    local started = Test.cosmic(words, { cwd = tmp, input = input, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.code ~= 0 and result.stderr!:find(why, 1, true) ~= nil, result.stderr)
+    assert(result.stdout == "")
+  end
+  refused({ "machine", "--encrypted", "disk.db" }, string.rep("x", 32), "encrypted with another key")
+  refused({ "machine", "--encrypted", "disk.db" }, "short", "no key of the disk")
+  refused({ "machine", "disk.db" }, "", "no key was given")
+  refused({ "machine", "--encrypted", "plain.db" }, key, "not encrypted")
+  refused({ "machine", "--encrypted" }, key, "--encrypted needs the file")
 end
 
 --- Two outputs come apart, but for a terminal, which has both in their order.
