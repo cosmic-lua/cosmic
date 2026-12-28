@@ -1,6 +1,6 @@
---- What `cosmic fix` reads off a Teal file it parses, so nothing after it parses the file again: what its links read, the
---- functions the notes compare, and, where the tree checks run, what the file requires and its early returns.
---- A memo keeps a read by the file's path and text ([`internal.build.fix.read_memo`]), salted by the code of this module, so this
+--- Extracts what `cosmic fix` needs from a parsed Teal file so later steps do not parse it again: link facts,
+--- functions compared by notes, and (when tree checks run) the file's requires and early returns.
+--- [`internal.build.fix.read_memo`] caches each read by file path and text, salted by this module's code, so this
 --- module loads only what a read runs.
 local type Links = require("internal.build.links")
 local ReadMemo = require("internal.build.fix.read_memo")
@@ -13,25 +13,26 @@ local type Ast = require("lang.ast")
 local type near = require("internal.build.fix.near")
 
 local record FixRead
-  --- Whether `file` is one whose functions `near` compares: not a test, an example or a declaration file, which offer
+  --- Returns true if `near` compares functions in `file`. Excludes test, example and declaration files, which offer
   --- nothing to compare.
   compared: function(file: string): boolean
 
-  --- What `near` compares of a file: each exported function or method with a doc comment, read off `chunk`
-  --- ([`SyntaxAnalyzer.docs`]), the tree of `text`.
+  --- Returns the candidates `near` compares for a file: each exported function or method with a doc comment,
+  --- extracted from `chunk` ([`SyntaxAnalyzer.docs`]), the syntax tree of `text`.
   candidates_from: function(chunk: Ast.Chunk, text: string): {near.Candidate}
 
-  --- [`candidates_from`] `source`, as written; nil where it does not parse.
+  --- Parses `source` as written and returns [`candidates_from`] it, or nil if `source` does not parse.
   written_candidates_of: function(source: string, file: string): {near.Candidate}?
 
-  --- What a run keeps of `file`'s parse: what its links read (`facts`), what the notes compare (`ready`), and, with
-  --- `whole` (a run whose tree checks read every file), what those checks keep of the parse. `chunk` is the checker's
-  --- tree of `source`, as written.
+  --- Extracts and returns what a run keeps from parsing `file`, recording link facts in `facts` and note candidates
+  --- in `ready`. When `whole` is true (a run whose tree checks read every file), also extracts what those checks
+  --- keep. `chunk` is the checker's tree of `source`, as written.
   off: function(file: string, chunk: Ast.Chunk, source: string, facts: mut {string: Links.Facts},
     ready: mut {string: {near.Candidate}}, whole: boolean): ReadMemo.Read
 
-  --- Takes what was read off `file`, whose text is `source` ([`off`], or a memo of it), into the tables a run keeps of
-  --- every file: into `facts` only where it is given, since a read the links recall later need not be made into facts.
+  --- Copies a read of `file` (`read`, produced by [`off`] or loaded from a memo) for `source` into the run's per-file
+  --- tables. Populates `facts` only if it is given, because a read that links recall later does not need to be
+  --- converted into facts.
   take: function(file: string, source: string, read: ReadMemo.Read, facts: mut {string: Links.Facts}?,
     ready: mut {string: {near.Candidate}})
 end
@@ -41,8 +42,8 @@ function FixRead.compared(file: string): boolean
     not String.ends_with(file, "_example.tl") and not String.ends_with(file, ".d.tl")
 end
 
---- The candidate `near` compares for a doc entry, nil for one it passes over: an exported function or method with a
---- doc comment. `signature` tells a method written as a function with a `self` first.
+--- Returns the candidate `near` compares for an exported function or method with a doc comment, or nil if the entry
+--- is skipped. Uses `signature` to detect a method written as a function with a leading `self` parameter.
 local function candidate_of(exported: boolean, kind: string, text: string, signature: string, source_symbol: string,
                             line: integer): near.Candidate?
   if exported and (kind == "function" or kind == "method") and text ~= "" then

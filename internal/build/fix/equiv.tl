@@ -1,21 +1,21 @@
---- Whether two Teal sources mean the same: the check that stands between the layout of [`internal.build.fix.layout`] and a file
---- written to disk. A layout that passes the golden cases but loses a token, moves a comment across code, or changes
---- what the parser reads would be found here, on the file it is laid out on, and the file left as it was.
+--- Checks whether two Teal sources are equivalent. This check stands between [`internal.build.fix.layout`] and
+--- writing a file to disk. If a layout passes the golden cases but loses a token, moves a comment across code, or
+--- changes what the parser reads, this check catches it on the formatted file and leaves the file on disk unchanged.
 ---
---- Two sources are the same when all of these hold:
---- - the tokens, in order, are the same (kind and bytes), but for the comma a table ends with, written before its `}`
----   or not (which the tree says: the token before the `}` that closes a `Table`), and for a `;` that ends a statement,
----   which the layout deletes;
---- - the comments are the same, in order, byte for byte, and each follows the same number of tokens. One that lay
----   before a binary operator that began a line follows the operator once the layout moves it behind the code before
----   it, so that one more token may precede it there;
---- - each comment that is part of a doc comment (the run of comments on the lines just before the first token of a
----   declaration, as [`lang.parser`] reads it) still is, and no other becomes one, so that a layout that parted a doc
----   comment from its declaration, or joined a comment to one, is found;
---- - the syntax tree is the same ([`lang.ast_dump`]: the kind and fields of every node, none of the places);
---- - the `#!` line is the same.
+--- Two sources are equivalent when all of these hold:
+--- - The tokens, in order, have the same kind and bytes, except for a trailing comma before a `Table`'s closing `}`
+---   (identified by the syntax tree) and a `;` that ends a statement (which the layout deletes).
+--- - The comments are identical in order, byte for byte, and each follows the same number of tokens. A comment that
+---   stood before a binary operator beginning a line follows that operator once the layout moves the operator behind
+---   the preceding code, so one more token may precede that comment.
+--- - Each comment that belongs to a doc comment (the run of comments on the lines immediately before a declaration's
+---   first token, as [`lang.parser`] reads it) still belongs to one, and no other comment becomes part of a doc
+---   comment. This catches a layout that separates a doc comment from its declaration or joins another comment to a
+---   declaration.
+--- - The syntax tree is the same ([`lang.ast_dump`]: the kind and fields of every node, ignoring source positions).
+--- - The `#!` line is the same.
 ---
---- What the sources hold of whitespace, blank lines and breaks is the layout's to change. This check reads nothing of it.
+--- Whitespace, blank lines and breaks are for the layout to change. This check ignores them.
 local Ast = require("lang.ast")
 local Dump = require("lang.ast_dump")
 local Lexer = require("lang.lexer")
@@ -24,56 +24,54 @@ local Parser = require("lang.parser")
 local plural = require("lang.plural")
 
 local record Equiv
-  --- A comment of a source: its bytes, and the number of the tokens (the trailing commas of tables not counted) that
-  --- come before it.
+  --- A comment in a source: its bytes and the number of tokens before it, excluding trailing commas in tables.
   record Remark
     text: string
     before: integer
-    --- The token it is kept on, the first after it.
+    --- The token the comment is kept on: the first token after it.
     on: integer
-    --- Whether it is part of the doc comment of the node that begins at the token it is kept on.
+    --- True if the comment is part of the doc comment for the node starting at `on`.
     doc: boolean
     y: integer
     x: integer
   end
 
-  --- What is compared of a source.
+  --- The parts of a source that are compared.
   record Side
-    --- The first lexical or syntax error, worded `name:line:column: message`; "" when there is none.
+    --- The first lexical or syntax error as `name:line:column: message`, or "" if there are no errors.
     trouble: string
     shebang: string?
     tokens: Lexer.Tokens
-    --- The numbers of the tokens that count: all but the trailing commas of tables and the `;` that end statements.
+    --- Indices of the tokens that count: all except trailing commas in tables and `;` that end statements.
     mut kept: {integer}
     mut comments: {Remark}
     --- The binary operators, by token.
     mut operators: {integer: boolean}
-    --- The tree without places ([`lang.ast_dump`]); "" when the source does not parse.
+    --- The tree without places ([`lang.ast_dump`]), or "" if the source does not parse.
     mut shape: string
   end
 
-  --- What `source` is compared by, as the dialect `dialect` reads it: `name` is the file it is the text of, for
-  --- the words of an error.
+  --- Reads `source` in `dialect` and returns its comparison data. `name` is the file name used in error messages.
   read: function(source: string, name: string, dialect: Ast.Dialect): Side
 
-  --- Why `after` is not the same as `before`, or nil when it is. `before` must parse; an `after` that does not is
-  --- a difference.
+  --- Returns why `after` differs from `before`, or nil if they match. `before` must parse; an `after` that does not
+  --- parse counts as a difference.
   difference: function(before: Side, after: Side): string?
 
-  --- The tokens of the tree `listed` holds that begin a node [`lang.parser`] reads a doc comment for: a comment run just before one is
-  --- its doc comment.
+  --- Returns the set of token indices in `listed` that begin a node for which [`lang.parser`] reads a doc comment. A
+  --- comment run immediately before such a token is its doc comment.
   documented: function(listed: Nodes.Listed): {integer: boolean}
 end
 
---- The kinds of node that [`lang.parser`] reads a doc comment for: the comments just before their first token.
+--- Node kinds for which [`lang.parser`] reads a doc comment from the comments just before their first token.
 local DOCUMENTED <const>: {string: boolean} = {
   Local = true, LocalFunction = true, Function = true, Record = true, Interface = true, Class = true, Enum = true,
   Alias = true, Import = true, FieldDecl = true, Method = true, EnumValue = true,
 }
 
---- The comments kept on token `i` that are its doc comment, as [`lang.parser`] reads one: the run on the lines just
---- before the token, each on a line of its own and not at the end of a line of code. The first of them is the
---- number returned, the count of comments if there is none.
+--- Returns the index of the first comment in the doc comment kept on token `i`, or the count of comments if there is
+--- no doc comment. [`lang.parser`] reads a doc comment as the run on the lines just before token `i`. Each comment is
+--- on its own line, not at the end of a line of code.
 local function doc_start(tokens: Lexer.Tokens, i: integer, comments: {Lexer.Comment}): integer
   local line = Lexer.y(tokens, i) - 1
   local floor = if i > 1 then Lexer.yend(tokens, i - 1) else 0 end
@@ -138,8 +136,8 @@ function Equiv.read(source: string, name: string, dialect: Ast.Dialect): Equiv.S
     if base.kind == "Table" and base.last > base.first + 1 and Lexer.text(tokens, base.last - 1) == "," then
       dropped[base.last - 1] = true
     elseif base.kind == "Binary" and head ~= nil then
-      -- Read only for the operator a comment is kept on, which begins its line whatever the source: a comment ends its
-      -- line, so the token after it begins the next. No test of the line is needed.
+      -- Read only for an operator that has a comment kept on it. Because a comment ends its line, the token after it
+      -- always begins the next line, so no line check is needed.
       operators[head.last + 1] = true
     end
   end
@@ -154,7 +152,7 @@ function Equiv.read(source: string, name: string, dialect: Ast.Dialect): Equiv.S
         text = comment.text, before = #kept, on = i, doc = k >= from, y = comment.y, x = comment.x,
       }
     end
-    -- A `;` ends a statement and is no part of the tree: the layout deletes it.
+    -- A `;` ends a statement and is not part of the tree; the layout deletes it.
     if dropped[i] ~= true and tokens.kind[i] ~= ";" then
       kept[#kept + 1] = i
     end
@@ -166,12 +164,12 @@ function Equiv.read(source: string, name: string, dialect: Ast.Dialect): Equiv.S
   return side
 end
 
---- Where token `i` of `side` is, for a message.
+--- Returns the position of token `i` in `side` for a message.
 local function place(side: Equiv.Side, i: integer): string
   return string.format("%d:%d", Lexer.y(side.tokens, i), Lexer.x(side.tokens, i))
 end
 
---- A token of `side` as it is written in a message.
+--- Formats token `i` of `side` for a message.
 local function shown(side: Equiv.Side, i: integer): string
   local text = Lexer.text(side.tokens, i)
   if #text > 40 then
@@ -180,7 +178,7 @@ local function shown(side: Equiv.Side, i: integer): string
   return string.format("%q", text)
 end
 
---- The first place at which `a` and `b` differ, and a window of each around it.
+--- Returns a window of `a` and `b` around the first byte where they differ.
 local function window(a: string, b: string): string
   local at = 1
   local limit = math.min(#a, #b)
@@ -191,7 +189,7 @@ local function window(a: string, b: string): string
   return string.format("%q against %q", a:sub(from, at + 30), b:sub(from, at + 30))
 end
 
---- Whether token `i` of `before` and token `j` of `after` are the same: the same kind and bytes.
+--- Returns true if token `i` of `before` and token `j` of `after` have the same kind and bytes.
 local function alike(before: Equiv.Side, i: integer?, after: Equiv.Side, j: integer?): boolean
   if i == nil or j == nil then
     return false
@@ -200,7 +198,7 @@ local function alike(before: Equiv.Side, i: integer?, after: Equiv.Side, j: inte
     Lexer.text(before.tokens, i) == Lexer.text(after.tokens, j)
 end
 
---- Why the tokens of `before` and `after` differ, or nil.
+--- Returns why the tokens of `before` and `after` differ, or nil if they match.
 local function tokens_differ(before: Equiv.Side, after: Equiv.Side): string?
   local a, b = before.kept, after.kept
   for k = 1, math.max(#a, #b) do
@@ -225,7 +223,7 @@ local function tokens_differ(before: Equiv.Side, after: Equiv.Side): string?
   return nil
 end
 
---- Why the comments of `before` and `after` differ, or nil.
+--- Returns why the comments of `before` and `after` differ, or nil if they match.
 local function comments_differ(before: Equiv.Side, after: Equiv.Side): string?
   local a, b = before.comments, after.comments
   for k = 1, math.max(#a, #b) do
@@ -242,7 +240,8 @@ local function comments_differ(before: Equiv.Side, after: Equiv.Side): string?
         return string.format("the comment at %d:%d %s", was.y, was.x,
           if was.doc then "is no longer part of a doc comment" else "is now part of a doc comment" end)
       end
-      -- Behind the operator it lay before, once the operator moved behind the code before.
+      -- The comment now follows an operator it preceded before formatting, because the operator moved after the
+      -- preceding code.
       local moved = before.operators[was.on] == true and now.before == was.before + 1
       if now.before ~= was.before and not moved then
         return string.format("the comment at %d:%d comes after %s, where it came after %d", was.y, was.x,

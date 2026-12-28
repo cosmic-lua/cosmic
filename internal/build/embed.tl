@@ -1,26 +1,23 @@
---- Building a project into portable executables: one file each, the retained
---- multi-core prefix with a database behind it, so it runs on its own with no
---- `cosmic` beside it. The database holds the standard library's modules the
---- program requires, with their error catalog, the bill of materials and the
---- name of the main module, and of the
---- project's modules those its main requires, directly or through another
---- module, those under its own `cmd/<name>/`, a test or an example aside, and
---- the module it names as its pages ([`PagesNamed.of`]): no other program's
---- ([`embed.database`]). It holds the project's documentation too, for the
---- program's users to read: the docs, uses, links and examples of the modules
---- it carries that any module may require, that sit under its own
---- `cmd/<name>/` or that it names as its pages ([`documented_modules`]),
---- and the project's guides, a program's own `cmd/<name>/doc/guides/<guide>.md`
---- among them in place of the project's of the same name.
+--- Builds a project into portable executables. Each executable is one file: the retained multi-core prefix followed
+--- by a database, so it runs on its own with no `cosmic` beside it.
 ---
---- A binary is a directory under `cmd/`: `cmd/<name>/main.tl` compiles
---- as `kind = "main"`, and `cosmic build` writes `bin/<name>` in its build directory for
---- each one the tree holds, after building the tree as `cosmic test`
---- does; a tree with no `cmd/` builds and writes nothing. The project's
---- own projection, `cosmic.db`, carries the project and nothing of
---- cosmic's; what the standard library needs at run time is read out of
---- the running binary's own database, by handle, so no format of the
---- executable is parsed here.
+--- Each executable's database ([`embed.database`]) holds:
+---
+--- - the standard library modules the program requires, their error catalog, the bill of materials, and the name of
+---   the main module
+--- - the project modules its main requires (directly or through another module), the modules under its own
+---   `cmd/<name>/` (excluding tests and examples), and the module it names as its pages ([`PagesNamed.of`]), with no
+---   other program's modules
+--- - the docs, uses, links, and examples of the carried modules that any module may require, that sit under its own
+---   `cmd/<name>/`, or that it names as its pages ([`documented_modules`]), for the program's users to read
+--- - the project's guides, with a program's own `cmd/<name>/doc/guides/<guide>.md` replacing the project's guide of
+---   the same name
+---
+--- A binary is a directory under `cmd/`: `cmd/<name>/main.tl` compiles as `kind = "main"`. After building the tree as
+--- `cosmic test` does, `cosmic build` writes `bin/<name>` in its build directory for each binary in the tree. A tree
+--- with no `cmd/` builds and writes nothing. The project's own projection, `cosmic.db`, carries the project and
+--- nothing of cosmic's. What the standard library needs at run time is read from the running binary's own database by
+--- handle, so no format of the executable is parsed here.
 ---
 --- cosmic's own tree is not embedded this way: `bin/zig build boot`
 --- builds the tool, and `cosmic build` there prints its path
@@ -61,22 +58,24 @@ local LibraryNames = require("internal.cosmic.library_names")
 local LibraryByName = require("internal.build.library_by_name")
 
 local record embed
-  --- What [`embed.tree`] tells of a build beyond the programs it wrote.
+  --- What [`embed.tree`] reports about a build beyond the programs it wrote.
   record Report
-    --- One line per program the build did not make, saying why, with the first line of each diagnostic that holds it out.
+    --- One line per program the build did not make, stating why, with the first line of each diagnostic that
+    --- prevented it.
     unbuilt: mut {string}
     --- One line per executable removed because its program was not made, in the build directory or `-o`.
     removed: mut {string}
-    --- The messages of the modules the checker refused, "" for a tree that compiled whole.
+    --- Messages from modules the checker refused, or "" if the whole tree compiled.
     mut refusal: string
-    --- Whether the build stopped, its programs compiled, because the tool carries the host's core alone and they were
-    --- to be portable ([`embed.portable_prefix`]).
+    --- True if the build stopped after compiling the programs because the tool carries only the host's core and
+    --- portable programs were requested ([`embed.portable_prefix`]).
     mut host_only?: boolean
   end
 
-  --- What a build of a portable program asks of the running tool, which a test supplies in its place.
+  --- What a portable program build needs from the running tool, which a test supplies in its place.
   record Portable
-    --- The tool's prefix ([`artifact.portable_prefix`]: the retained one, or the one a host program pack wrote keeps).
+    --- Returns the tool's prefix ([`artifact.portable_prefix`]): the retained prefix, or the prefix kept by a host
+    --- program that pack wrote.
     prefix: function(): string?, string
     --- Boots every core and re-enters `argv` ([`reboot.every_core_into`]).
     every_core: function(argv: {string}): string?
@@ -85,12 +84,12 @@ local record embed
   --- What [`embed.tree`] and the `build` verb ask of the running tool.
   mut portable: Portable
 
-  --- Gives a core, or nil and why there is none.
+  --- Returns a core, or nil and an error message if none is available.
   type CoreFor = function(): raw_store.Core?, string
 
-  --- A core as the zstd frame a release stores it as ([`artifact.zstd_level`]).
+  --- Returns `core` encoded as the zstd frame a release stores ([`artifact.zstd_level`]).
   zstd_frame: function(core: string): string?, string
-  --- The `length` bytes a zstd frame decodes to.
+  --- Returns the `length` bytes that `frame` decodes to.
   zstd_expand: function(frame: string, length: integer): string?, string
 end
 
@@ -145,9 +144,9 @@ end
 
 local module_columns = { "path", "file", "kind", "source_hash", "key",
   "bytecode", "tests", "source" }
---- What a program's modules are read as, column for column of `module_columns`: every one but the key, which only a
---- build reads ([`internal.build.writer`]): a copy of it would be a read of this program that no part of a test's key
---- covers ([`internal.build.declared_key`]'s "keys of modules").
+--- Columns read for a program's modules, matching `module_columns` except the key, which only a build reads
+--- ([`internal.build.writer`]). Copying the key would read this program in a way no part of a test's key covers
+--- ([`internal.build.declared_key`]'s "keys of modules").
 local module_values = "path, file, kind, source_hash, X'', bytecode, tests, source"
 local module_column_list = table.concat(module_columns, ", ")
 local catalog_columns = { "kind", "module", "symbol", "message", "text",
@@ -165,8 +164,8 @@ function embed.zstd_expand(frame: string, length: integer): string?, string
   return bytes, ""
 end
 
--- The running tool's prefix, once found: a host program `cosmic pack` wrote
--- gives its kept one back with its core compressed again, which is slow.
+-- Cached prefix of the running tool. A host program written by `cosmic pack` returns its kept prefix by recompressing
+-- its core, which is slow.
 local found_prefix: string? = nil
 
 embed.portable = {
@@ -178,16 +177,16 @@ embed.portable = {
     found_prefix = prefix
     return prefix, ""
   end,
-  -- Required when asked, as a build that boots nothing never needs it.
+  -- Required on demand, because a build that boots nothing never needs it.
   every_core = function(argv: {string}): string?
     return require("internal.build.reboot").every_core_into(argv)
   end,
 }
 
---- The core of the system `name` (`--arch`) that this tool carries, for a host program of that system:
---- from the prefix a portable program is made of ([`artifact.core_of`]). A tool with no such prefix (a host
---- program, which carries its own core alone) has none to give. `name` is a system as [`artifact.systems`]
---- names them, such as linux-aarch64.
+--- Returns the core for system `name` (`--arch`) carried by this tool, taken from the portable prefix
+--- ([`artifact.core_of`]), to build a host program for that system. A tool without a portable prefix (a host program,
+--- which carries only its own core) has no core to return. `name` is a system name from [`artifact.systems`], such as
+--- linux-aarch64.
 function embed.arch_core(name: string): raw_store.Core?, string
   local prefix, trouble = embed.portable.prefix()
   if prefix == nil then
@@ -200,9 +199,9 @@ function embed.arch_core(name: string): raw_store.Core?, string
   return core, ""
 end
 
---- Why `name` (`--arch`) names no system this tool has an arm for, or nil where it names one, or the tool carries no
---- portable prefix to tell by ([`embed.arch_core`] says why then): asked before anything compiles, so a misspelled
---- system costs no build.
+--- Returns an error message if `name` (`--arch`) is not a system this tool carries. Returns nil if `name` matches a
+--- carried system, or if the tool has no portable prefix to check (in which case [`embed.arch_core`] reports the
+--- reason). Called before anything compiles so a misspelled system does not trigger a build.
 function embed.unknown_arch(name: string): string?
   local prefix, _ = embed.portable.prefix()
   if prefix == nil then return nil end
@@ -214,21 +213,18 @@ function embed.unknown_arch(name: string): string?
   return "--arch " .. name .. ": no such system; this tool carries " .. table.concat(known, ", ")
 end
 
---- The `<name>` of `cmd/<name>/main.tl`, from its import path.
+--- Returns the `<name>` of `cmd/<name>/main.tl` from its import path.
 local function name_of(main: string): string?
   return main:match("^cmd%.([^%.]+)%.main$")
 end
 
---- The prefix a portable program is made of: the running tool's own, which
---- carries a core for every target it runs on. A tool booted for the host's
---- alone (`bin/zig build boot` without `-Dboot-cores=all`) carries a
---- placeholder for each other target's ([`artifact.placeholder`]), and has no
---- such prefix to give: a program made of it would run on this host only, and
---- say nothing of it, so it refuses and names the boot that renews it, which
---- the `build` verb then runs itself where the tool is one that boots
---- ([`reboot.every_core_into`]). `--host` needs no other core. `prefix` is
---- what [`artifact.portable_prefix`] returned, or nil. `trouble`: and why
---- not, where it returned none.
+--- Returns the prefix used to build a portable program: the running tool's own prefix, which carries a core for every
+--- target it runs on. A tool booted for only the host (`bin/zig build boot` without `-Dboot-cores=all`) carries a
+--- placeholder for every other target ([`artifact.placeholder`]) and has no portable prefix to return. A program
+--- built from it would run only on this host without warning, so this function refuses and names the boot command
+--- that rebuilds it. The `build` verb runs that command itself if the tool can boot ([`reboot.every_core_into`]).
+--- `--host` needs no other core. `prefix` is the value returned by [`artifact.portable_prefix`] (or nil), and
+--- `trouble` is the error message when `prefix` is nil.
 function embed.portable_prefix(prefix: string?, trouble: string): string?, string
   if prefix == nil then return nil, trouble end
   if artifact.host_only(prefix) then
@@ -239,38 +235,38 @@ function embed.portable_prefix(prefix: string?, trouble: string): string?, strin
   return prefix, ""
 end
 
---- What of the attached project's documentation a program carries.
+--- The attached project's documentation that a program carries.
 local record Readable
-  --- Each module whose docs it carries, recorded in its own `public_modules`
-  --- as those its `docs` covers.
+  --- Modules whose docs the program carries, recorded in the program's `public_modules` as those its `docs` covers.
   public: {string}
-  --- Each guide under `doc/guides/` it carries, by the module it compiles as (`doc.guides.<name>`): those whose
-  --- name no guide of the program's own takes.
+  --- Project guides under `doc/guides/` that the program carries, listed by compiled module (`doc.guides.<name>`),
+  --- excluding any name taken by a guide of the program's own.
   guides: {string}
-  --- Each of the program's own guides, by the module it compiles as (`cmd.<name>.doc.guides.<guide>`), carried
-  --- as `doc.guides.<guide>`.
+  --- The program's own guides, by the module each compiles as (`cmd.<name>.doc.guides.<guide>`), carried as
+  --- `doc.guides.<guide>`.
   own_guides: {string}
   --- The prefix of the modules of `own_guides` (`cmd.<name>.doc.guides.`).
   own_guide_prefix: string
 end
 
---- The prefix of the import paths under the program `main`'s own
---- `cmd/<name>/` ("cmd.spam."), or nil when `main` is no `cmd.<name>.main`.
+--- Returns the import path prefix under the program `main`'s own `cmd/<name>/` ("cmd.spam."), or nil if `main` is not
+--- a `cmd.<name>.main`.
 local function own_prefix(main: string): string?
   local name = main:match("^cmd%.([^%.]+)%.main$")
   if name == nil then return nil end
   return "cmd." .. name .. "."
 end
 
---- The modules of the project attached to `out` whose documentation the
---- program `main` carries, of those `out` holds already: each its project
---- records as public, and each module under the program's own
---- `cmd/<name>/` but the main itself, a test, an example and one under an
---- `internal/` directory: only that program can require them, so its users
---- read them as they read a public one; and each it names as its pages
---- ([`PagesNamed.of`]) wherever it sits, which the program names to be read. And each guide, a Markdown file
---- directly under `doc/guides/` or the program's own `cmd/<name>/doc/guides/`,
---- its own in place of one of the project's of the same name.
+--- Returns the modules and guides of the project attached to `out` whose documentation the program `main` carries,
+--- from those `out` already holds:
+---
+--- - each module the project records as public;
+--- - each module under the program's own `cmd/<name>/`, except `main` itself, tests, examples, and modules under an
+---   `internal/` directory (only that program can require them, so its users read them as they read public modules);
+--- - each module the program names as its pages ([`PagesNamed.of`]), wherever it sits, which the program names to be
+---   read;
+--- - each guide, a Markdown file directly under `doc/guides/` or the program's own `cmd/<name>/doc/guides/`, with the
+---   program's own guide taking the place of a project guide of the same name.
 local function documented_modules(out: Sqlite.Handle, main: string, own: string, paged: {string}): Readable?, string
   local rows, trouble = out:rows(
     "SELECT m.path, p.file, m.path IN (SELECT path FROM project.public_modules) FROM main.modules m " ..
@@ -315,22 +311,16 @@ local function documented_modules(out: Sqlite.Handle, main: string, own: string,
   return { public = public, guides = guides, own_guides = own_guides, own_guide_prefix = prefix }, ""
 end
 
---- Copies into `out` the documentation of the attached project that
---- `readable` names, as the tool carries the standard library's
---- ([`internal.build.writer`]'s `carry`):
+--- Copies into `out` the documentation of the attached project that `readable` names, as the tool carries the
+--- standard library's documentation ([`internal.build.writer`]'s `carry`):
 ---
---- - which modules are documented, every doc row of each, each guide's own
----   row, and each example;
---- - each use and each link to a symbol whose two ends are documented. A
----   call from a module the program keeps to itself, or does not carry, is
----   not told;
---- - the rows of a type a documented module aliases from a module the
----   project keeps to itself, and of what is declared under it
----   ([`symbols.named_types`]). The alias's page in the program's `docs`
----   ([`Flags.dispatch`]) lists them, though no query finds them on their
----   own ([`symbols.shown_docs`]);
---- - the names each module of those rows binds to the modules it requires,
----   which say what a type it aliases is.
+--- - which modules are documented, every doc row of each, each guide's own row, and each example;
+--- - each use and each link to a symbol whose two ends are documented. A call from a module the program keeps to
+---   itself, or does not carry, is omitted;
+--- - the rows of a type a documented module aliases from a module the project keeps to itself, and of what is
+---   declared under that type ([`symbols.named_types`]). The alias's page in the program's `docs`
+---   ([`Flags.dispatch`]) lists them, though no query finds them on their own ([`symbols.shown_docs`]);
+--- - the names each module in those rows binds to the modules it requires, which say what an aliased type is.
 local function copy_documentation(out: Sqlite.Handle, readable: Readable): boolean, string
   local public: Sqlite.Value = { texts = readable.public }
   local guides: Sqlite.Value = { texts = readable.guides }
@@ -356,7 +346,7 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   if not ok then
     return false, tostring(trouble)
   end
-  -- The program's own guides, each under the name of the project's it stands in for.
+  -- The program's own guides, each stored under the name of the project guide it replaces.
   ok, trouble = out:run(
     "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
       "SELECT 'doc.guides.' || substr(module, length(?2) + 1), symbol, source_symbol, exported, kind, signature, " ..
@@ -391,8 +381,9 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   return answered, ""
 end
 
---- The names of the modules and declarations [`copy_library`] copies of `binary`, the running program's database, and of
---- every kind of module, as the edges it copies are. Nil and why where they cannot be listed.
+--- Returns the names of the modules and declarations that [`copy_library`] copies from `binary` (the running
+--- program's database), including modules of every kind, matching the edges it copies. Returns nil and an error
+--- message if they cannot be listed.
 local function library_names(binary: Sqlite.Handle): {string}?, string
   local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. LibraryNames.carried("path") ..
       " UNION ALL SELECT path FROM decls")
@@ -404,15 +395,14 @@ local function library_names(binary: Sqlite.Handle): {string}?, string
   return names, ""
 end
 
---- Copies into `out` the standard library `binary`, the running program's database, holds: its modules, what each
---- requires, and every declaration. Read as `names` ([`library_names`]), by name, so a test that builds a
---- program is told it read those, not every module of this one (the build's own among them): the lists of their names
---- are told apart. False and why where a table cannot be copied.
+--- Copies into `out` the standard library from `binary` (the running program's database): its modules, what each
+--- requires, and every declaration. Reads are recorded under `names` ([`library_names`]) so a test that builds a
+--- program sees reads of those names rather than every module in `binary` (such as the build's own), keeping the name
+--- lists distinct. Returns false and an error message if a table cannot be copied.
 local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
   local library = LibraryNames.carried("path")
-  -- A binary written before `decl_imports` existed has no such table,
-  -- and one written by a tool that lacked the rows has an empty one:
-  -- the project's own rows fill in for any module it holds byte for byte.
+  -- A binary written before `decl_imports` existed has no such table, and one written by a tool that lacked the rows
+  -- has an empty table. The project's own rows fill in for any module it holds byte for byte.
   local has_edges, edges_trouble = binary:rows("SELECT 1 FROM sqlite_master WHERE name = 'decl_imports'")
   if has_edges == nil then return false, tostring(edges_trouble) end
   local copied, why = false, ""
@@ -436,13 +426,14 @@ local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {s
   return true, ""
 end
 
---- The statements that leave in a program's database, once it holds its project's modules and every `imports` row, only
---- the modules of the standard library those require, directly or not, and those reached by name
---- ([`internal.build.library_by_name`]), with their rows of `imports`, `decl_imports` and `catalog`. The parser refuses
---- a computed name, so what a program loads is among them ([`embed.database`]). A program with a module of its project
---- that requires [`cosmic.store`] may read any module by name, and keeps them all but those that check Teal
---- ([`LibraryByName.CHECKING`]); one that requires one of these keeps all. The declarations, which are small and
---- which `imports` does not name, all stay. `temp.copied` holds the names of the standard library's modules.
+--- Returns the SQL statements that prune a program's database once it holds the project's modules and every `imports`
+--- row. They keep only the standard library modules required directly or indirectly by the project, plus those
+--- reached by name ([`internal.build.library_by_name`]), along with their `imports`, `decl_imports`, and `catalog`
+--- rows. The parser refuses a computed name, so everything a program loads is among them ([`embed.database`]). A
+--- program whose project requires [`cosmic.store`] may read any module by name and keeps all standard library modules
+--- except those that check Teal ([`LibraryByName.CHECKING`]); a program that requires any of those keeps all of them.
+--- All declarations stay; they are small and `imports` does not name them. `temp.copied` holds the names of the
+--- standard library's modules.
 local function keep_required_library(): {string}
   local asked: mut {string} = {}
   for index, name in ipairs(LibraryByName.ASKED) do
@@ -487,17 +478,14 @@ local record CommonTable
   select: string
 end
 
---- The tables beside the library's own that a program's database begins with, whatever its project holds. All stay
---- whole but `catalog` ([`keep_required_library`]).
+--- The tables besides the library's own that a program's database begins with, regardless of what its project holds.
+--- All stay whole except `catalog` ([`keep_required_library`]).
 local common_tables: {CommonTable} = {
-  -- The time zones [`cosmic.time`] falls back on where the host has
-  -- none of its own.
+  -- The time zones [`cosmic.time`] falls back on when the host has none of its own.
   { name = "zoneinfo", columns = { "name", "data" }, select = "SELECT name, data FROM zoneinfo ORDER BY name" },
-  -- The guidance a program's own errors can match: the standard
-  -- library's own extracted rows. It never runs the build, so a row
-  -- about the build could only ever match by accident. A row's text
-  -- is NULL when it has none of its own: the library's docs are not carried, and
-  -- [`Errors.guidance`] names the symbol for `cosmic docs` instead.
+  -- The guidance a program's own errors can match: the standard library's extracted rows. A built program never runs
+  -- the build, so a row about the build could only match by accident. A row's text is NULL when it has no text of its
+  -- own; the library's docs are not carried, and [`Errors.guidance`] names the symbol for `cosmic docs` instead.
   { name = "catalog", columns = catalog_columns, select = "SELECT kind, module, symbol, message, text, file, " ..
       "line FROM catalog WHERE " .. LibraryNames.where("module") .. " ORDER BY id" },
   -- The bill of materials ([`internal.build.bom`]): the program runs on the same
@@ -519,9 +507,9 @@ local common_tables: {CommonTable} = {
     select = "SELECT kind, name, value FROM ca_revoked ORDER BY rowid" },
 }
 
---- Copies into `out` the rows of `binary`, the running program's database, that a program's database begins
---- with, whatever its project holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
---- cannot be copied.
+--- Copies into `out` the rows from `binary` (the running program's database) that every program's database begins
+--- with, regardless of what its project holds: the standard library (`names` from [`library_names`]) and
+--- [`common_tables`]. Returns false and an error message if a table cannot be copied.
 local function copy_common(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
   local copied, copy_trouble = copy_library(binary, out, names)
   if not copied then
@@ -536,10 +524,11 @@ local function copy_common(binary: Sqlite.Handle, out: Sqlite.Handle, names: {st
   return true, ""
 end
 
---- What names the running program where the rows [`copy_common`] copies of it are kept: the file it was started from,
---- by its identity and times, so another tool, or one that `cosmic pack --refresh` gave other CA roots, finds none of
---- them. Nil where none may be kept: no file is retained, or the database read is not the one it carries, which alone
---- names its boot (a test's closure store).
+--- Returns an identifier for the running program used to cache the rows copied by [`copy_common`]. It combines the
+--- boot hash with the identity and timestamps of the executable file, so another tool, or one whose CA roots changed
+--- via `cosmic pack --refresh`, does not reuse the cached rows. Returns nil if the rows cannot be cached: when no
+--- executable file is retained, or when the database being read is not the one the binary carries (such as a test's
+--- closure store), which alone records its boot hash.
 local function program_identity(): string?
   local boot = Store.meta("boot_hash") or ""
   local file, _ = artifact.trusted_file(false)
@@ -548,10 +537,11 @@ local function program_identity(): string?
     tostring(file.mtime_ns), tostring(file.ctime), tostring(file.ctime_ns) }, " ")
 end
 
---- A database at `building` that holds the rows of `binary` every program begins with ([`copy_common`]), and no others yet.
---- They are kept at `keeping` as the database file they make, under a first line that names the running program
---- ([`program_identity`]) and digests that file. A build that finds it as it was kept begins from a copy; any other
---- file there, one cut short or altered too, is written again. Nil and why where the database cannot be made.
+--- Creates and returns a database at `building` holding only the rows from `binary` that every program begins with
+--- ([`copy_common`]). Those rows are cached at `keeping` as the resulting database file, preceded by a header line
+--- containing the running program's identity ([`program_identity`]) and the file's digest. A build that finds a valid
+--- cache starts from a copy; any other file at `keeping`, including one that was truncated or altered, is rewritten.
+--- Returns nil and an error message if the database cannot be made.
 local function begun(binary: Sqlite.Handle, building: string, keeping: string): schema.Build?, string
   local _, _ = Fs.remove(building)
   local _, _ = Fs.remove(building .. ".vacuumed")
@@ -570,7 +560,7 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
     end
   end
   if held ~= nil then
-    -- Told as the reads it stands for: the library, by name, and each other table whole.
+    -- Record the reads this cached copy stands for: the library by name, and each other table whole.
     local told: mut {string} = {}
     for _, name in ipairs(names) do
       told[#told + 1] = name
@@ -588,8 +578,8 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
   if opened == nil then
     return nil, tostring(open_trouble)
   end
-  -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
-  -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.
+  -- This database is written aside, read back whole, removed, and rebuilt from scratch if a build is cut short, so an
+  -- on-disk journal and sync on commit would only cost time. Use MEMORY, not OFF, which a defensive handle refuses.
   for _, statement in ipairs({ "PRAGMA journal_mode = MEMORY", "PRAGMA synchronous = OFF" }) do
     local ok, failure = opened:exec(statement)
     if not ok then
@@ -614,7 +604,8 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
       return nil, tostring(copy_trouble)
     end
     if identity ~= nil then
-      -- Of the file as committed, which is what a build that finds it kept begins from: both write the same program.
+      -- Cache the file as committed, which is what a build that finds the cache begins from; both write the same
+      -- program.
       local bytes, _ = Fs.read(building)
       if bytes ~= nil then
         local _, _ = Fs.write(keeping, identity .. " " .. Hash.hex_sha256(bytes) .. "\n" .. bytes)
@@ -624,14 +615,15 @@ local function begun(binary: Sqlite.Handle, building: string, keeping: string): 
   return out, ""
 end
 
---- The strings that `sources`, rows of a module's path, file and text, give the field `field` of a table ([`PagesNamed.of`]),
---- or nil and why a module that a name is reached through could not be read. `out` has the project's database as `project`.
+--- Returns the strings assigned to `field` in a table across `sources` (rows of a module's path, file, and text)
+--- using [`PagesNamed.of`]. Returns nil and a failure if a module reached while resolving a name cannot be read.
+--- `out` has the project's database attached as `project`.
 local function named_in(out: Sqlite.Handle, sources: Sqlite.Rows, field: string): {string:boolean}?, Failure?
   local named: mut {string: boolean} = {}
   for _, row in ipairs(sources) do
     local source = row:text(3)
     if source:find(field, 1, true) ~= nil then
-      -- The first trouble of reading a module a name is reached through.
+      -- The first error encountered when reading a module reached while resolving a name.
       local unread: Failure? = nil
       local names = PagesNamed.of(source, row:text(2), function(module: string): PagesNamed.Source?
         local held, held_trouble = out:rows(
@@ -653,8 +645,8 @@ local function named_in(out: Sqlite.Handle, sources: Sqlite.Rows, field: string)
   return named, nil
 end
 
---- Whether the module file `file`, of text `source`, has the `main` of [`cosmic.cloudflare`]. A module that has only an app's
---- definition may be one of a Worker's own program, which deploys nothing.
+--- Returns true if `file` (with text `source`) has the `main` of [`cosmic.cloudflare`]. A module that contains only
+--- an app's definition may be part of a Worker's own program, which deploys nothing.
 local function runs_deploy(source: string, file: string): boolean
   if source:find("cosmic.cloudflare", 1, true) == nil then return false end
   local chunk, _ = SyntaxNode.parse(source, file, "tl")
@@ -685,9 +677,10 @@ local function runs_deploy(source: string, file: string): boolean
   return found
 end
 
---- Puts into `out`, whose modules are a program's, what [`Cloudflare.main`] uploads where the program carries it: each program
---- that a [`Cloudflare.Worker`] names, built for wasm on the core that `wasm` gives, and the scripts that go up beside it, which
---- `binary` has. A program that deploys nothing ([`runs_deploy`]) gets none. "", or why not.
+--- Writes into `out` (which holds a program's modules) what [`Cloudflare.main`] uploads if the program carries it:
+--- each Worker program named by a [`Cloudflare.Worker`], built for wasm on the core `wasm` gives, and the
+--- accompanying scripts from `binary`. A program that deploys nothing ([`runs_deploy`]) receives none. Returns "" on
+--- success, or an error message on failure.
 local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project: string, wasm: embed.CoreFor): string
   local sources, unread = out:rows(
     "SELECT m.path, p.file, CAST(inflate(p.source) AS TEXT) FROM main.modules m JOIN project.modules p " ..
@@ -716,7 +709,7 @@ local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project:
     if #there == 0 then
       return "cmd/" .. name .. ", which it puts at Cloudflare, has no main.tl that compiles"
     end
-    -- With no roots and no stamp, as a deploy run from its source builds it: both put the same bytes at Cloudflare.
+    -- Build with no roots and no stamp, matching a deploy run from source: both upload the same bytes to Cloudflare.
     local database, unmade = embed.database(project, main)
     if database == nil then return "cmd/" .. name .. ": " .. unmade end
     local module, unwritten = artifact.host_program(core, database)
@@ -733,21 +726,20 @@ local function carry_workers(out: Sqlite.Handle, binary: Sqlite.Handle, project:
   return uncopied
 end
 
---- The database one executable carries, as bytes: the project's own
---- projection at `project` joined with what the running binary holds
---- that a program needs at run time -- the `cosmic.*` modules it requires,
---- directly or not, or all of them ([`keep_required_library`]), every declaration, the
---- error catalog of those modules, the time zones -- the project's
---- documentation that its users read ([`documented_modules`]), the bill of
---- materials it ships under, and `main` naming the module the
---- executable runs. Written beside the projection, then vacuumed, so
---- the bytes are a function of the two databases and nothing else.
---- `roots`, when given, is recorded as the roots a request that names
---- none trusts ("minimal" or "mozilla", [`Http.default_roots`]); every
---- root the binary carries goes along either way. `stamp`, when given, is
---- recorded as the `commit_stamp` row [`Store.stamp`] reads
---- ([`internal.build.commit_stamp`]). `wasm`, when given, has the program carry
---- the Workers it deploys ([`carry_workers`]).
+--- Builds and returns the database bytes carried by an executable. It joins the project's projection at `project`
+--- with what the running binary holds for run time:
+---
+--- - the `cosmic.*` modules the program requires (directly or indirectly), or all of them
+---   ([`keep_required_library`]), every declaration, the error catalog of those modules, and the time zones;
+--- - the project's documentation that its users read ([`documented_modules`]);
+--- - the bill of materials it ships under;
+--- - `main`, naming the module the executable runs.
+---
+--- The database is written beside the projection and then vacuumed, so the bytes are a function of the two databases
+--- and nothing else. When `roots` is given ("minimal" or "mozilla", [`Http.default_roots`]), it is recorded as the
+--- roots trusted by a request that names none; every root the binary carries is included either way. When `stamp` is
+--- given, it is recorded as the `commit_stamp` row [`Store.stamp`] reads ([`internal.build.commit_stamp`]). When
+--- `wasm` is given, the program carries the Workers it deploys ([`carry_workers`]).
 function embed.database(project: string, main: string, roots?: string, stamp?: string, wasm?: embed.CoreFor): string?, string
   local databases = Store.databases()
   local binary = databases[#databases]
@@ -759,7 +751,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     return nil, "the running binary names no runtime basis"
   end
   local basis: string = runtime_basis
-  -- A program that another carries is built while that one is.
+  -- A program carried by another is built while the outer program is being built.
   local building = project .. (if wasm ~= nil then ".embed" else ".embed.inner" end)
   -- The rows of this tool first, so a project's row never stands in for a `cosmic.*` module.
   local out, begin_trouble = begun(binary, building, project .. ".common")
@@ -773,25 +765,20 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     if not attached then
       return nil, attach_trouble
     end
-    -- The project's modules that `main` requires, directly or through
-    -- another module, and those under its own `cmd/<name>/`, and no other:
-    -- another program's main and what only it requires are that program's,
-    -- and a test or example no carried module requires is the project's to
-    -- keep. A test or example file a
-    -- carried module requires is carried, since the program cannot load
-    -- without it; its kind is only its file name. An import edge and a
-    -- catalog row go with the module they are about.
-    -- An edge exists for a `require` of a literal name, `pcall(require,
-    -- "<name>")` included (lang.syntax_node's requires), and the parser
-    -- refuses a computed name, so every file a program loads is carried.
-    -- Every module under the program's own `cmd/<name>/` but a test or an
-    -- example is a root beside main, whether main requires it or not: no
-    -- other program may require it, and a module [`Flags.Documented`]'s
-    -- `pages` names by a string alone is often one.
-    -- A module a carried one names as the `pages` of a table
-    -- ([`PagesNamed.of`]) is a root too, with what it requires, until none is
-    -- named that the program does not carry: the program reaches it by a string,
-    -- and without it the commands it documents would have no page.
+    -- Carry only the project's modules that `main` requires (directly or through another module) and those under its
+    -- own `cmd/<name>/`. Another program's main and what only it requires belong to that program, and a test or
+    -- example that no carried module requires stays in the project. A test or example file that a carried module
+    -- requires is carried, because the program cannot load without it; its kind is only its file name. An import edge
+    -- and a catalog row go with the module they are about.
+    --
+    -- An edge exists for a `require` of a literal name, including `pcall(require, "<name>")` (lang.syntax_node's
+    -- requires). The parser refuses a computed name, so every file a program loads is carried.
+    --
+    -- Every module under the program's own `cmd/<name>/` except tests and examples is a root beside `main`, whether
+    -- `main` requires it or not. No other program may require it, and a module that [`Flags.Documented`]'s `pages`
+    -- names by a string alone is often one. A module that a carried module names as the `pages` of a table
+    -- ([`PagesNamed.of`]) is also a root, along with what it requires, until every named module is carried. The
+    -- program reaches it by a string, and without it the commands it documents would have no page.
     local own = own_prefix(main)
     if own == nil then
       return nil, Failure.new(main .. " is not a cmd.<name>.main")
@@ -829,9 +816,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       end
       pages_roots = {}
       for name in pairs(named) do
-        -- A module of the project's, and none a program would not carry for its own: no test, no example, no
-        -- module under `internal/` and none of another program's `cmd/<name>/`. [`cosmic.doc`]'s
-        -- `scope_to_program` holds a run from source to the same rule.
+        -- Only project modules that a program carries for itself: no tests, no examples, no modules under
+        -- `internal/`, and no modules from another program's `cmd/<name>/`. [`cosmic.doc`]'s `scope_to_program`
+        -- applies the same rule to a run from source.
         local held, held_trouble = out:rows(
           "SELECT 1 FROM project.modules WHERE path = ?1 AND kind = 'module' AND " ..
             "instr('/' || file, '/internal/') = 0 AND (path NOT GLOB 'cmd.*' OR substr(path, 1, length(?2)) = ?2)",
@@ -881,10 +868,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         "FROM project.catalog " ..
         "WHERE module IN (SELECT path FROM main.modules) ORDER BY id",
     }
-    -- The project's static assets, which [`cosmic.web.assets`] reads from
-    -- the program's own database: those under the program's own
-    -- `cmd/<name>/static/`, and those under `static/` it holds none of at
-    -- the same path, every row the program's ("").
+    -- The project's static assets that [`cosmic.web.assets`] reads from the program's database: assets under the
+    -- program's `cmd/<name>/static/`, plus assets under `static/` with no matching path there. Every copied row is
+    -- stored as the program's ("").
     local program = "'" .. ((name_of(main) or ""):gsub("'", "''")) .. "'"
     project_rows[#project_rows + 1] = "INSERT INTO payload (program, path, data, sha256, type, gzip, zstd) " ..
       "SELECT '', path, data, sha256, type, gzip, zstd FROM project.payload p WHERE p.program = " .. program ..
@@ -917,12 +903,11 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       local why = carry_workers(out, binary, project, wasm)
       if why ~= "" then return nil, Failure.new(why) end
     end
-    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
-    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them: the edges, the project's and the standard library's,
-    -- every one now in `imports`, from each project module it carries (main, those under its own `cmd/<name>/`
-    -- and the pages it names).
-    -- A binary written before `web_assets` existed has no such table:
-    -- the program then carries none, and cosmic.web.htmx says to rebuild.
+    -- The browser-side files [`cosmic.web`] serves under /_web/, carried as in [`Store.seal`], only for a program
+    -- whose import closure requires [`cosmic.web.htmx`]. Both project and standard library edges are now in
+    -- `imports`, from each project module the program carries (main, modules under its own `cmd/<name>/`, and the
+    -- pages it names). If the binary has no `web_assets` table, the program carries no web assets and cosmic.web.htmx
+    -- says to rebuild.
     local wants_web, wants_trouble = out:rows(
       "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") .. " " ..
         "UNION SELECT i.requires FROM main.imports i JOIN reached r ON i.path = r.path) " ..
@@ -943,8 +928,8 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         return nil, Failure.new(copy_trouble)
       end
     end
-    -- What the checker reads of a module of the library, in place of its source, and which modules a file may require, only
-    -- for a program that carries the checker.
+    -- Library stubs that the checker reads in place of library source, and the modules a file may require, only for a
+    -- program that carries the checker.
     local checks, checks_trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'lang.standard_text'")
     if checks == nil then
       return nil, checks_trouble
@@ -1014,7 +999,8 @@ local record Program
   file: string
 end
 
---- The programs of the staged tree: the import path of each `cmd/<name>/main.tl` and its file.
+--- Returns the programs in the staged tree (the import path and file of each `cmd/<name>/main.tl`), or nil and an
+--- error message if the query fails.
 local function staged_programs(handle: work.Handle): {Program}?, string
   local rows, trouble = handle.db:rows(
     "SELECT path, file FROM inputs WHERE kind = 'main' ORDER BY path")
@@ -1026,8 +1012,8 @@ local function staged_programs(handle: work.Handle): {Program}?, string
   return programs, ""
 end
 
---- The ending of the refusal of a `path` that holds no program: the program its last name is, those it is near,
---- or the programs there are, at most `most` of them.
+--- Returns the suffix of the refusal message for a `path` that holds no program: the program matching its last
+--- component, programs with nearby names, or at most `most` available programs.
 local function program_choices(path: string, programs: {Program}): string
   local most <const> = 8
   local directories: mut {string} = {}
@@ -1058,14 +1044,14 @@ local function program_choices(path: string, programs: {Program}): string
   return "; the programs are in " .. String.listed(shown)
 end
 
---- What `-o` directories hold of this build's own, so that a program not made removes the copy cosmic wrote and
---- never a file that is the user's: one line per copy, `<directory>\t<name>\t<sha256 of its bytes>`, in a file beside
---- the project's projection. A copy whose bytes have changed since is no longer cosmic's to remove.
+--- Returns the path to the manifest beside the project's projection. The manifest records each file this build wrote
+--- to `-o` directories as one line: `<directory>\t<name>\t<sha256 of its bytes>`. When a program is not built, cosmic
+--- removes only copies it wrote and never a user's file; a copy whose bytes have changed is not cosmic's to remove.
 local function manifest_path(root: string): string
   return build_paths.resolve(root).projection .. ".out"
 end
 
---- The manifest's lines as a map from `<directory>\t<name>` to the digest.
+--- Returns the manifest's lines as a map from `<directory>\t<name>` to the digest.
 local function manifest_read(root: string): mut {string:string}
   local held: mut {string:string} = {}
   local bytes, _ = Fs.read(manifest_path(root))
@@ -1076,7 +1062,7 @@ local function manifest_read(root: string): mut {string:string}
   return held
 end
 
---- Writes `held` as the manifest, none at all where it is empty.
+--- Writes `held` as the manifest, or removes the manifest if `held` is empty.
 local function manifest_write(root: string, held: {string:string})
   local keys: mut {string} = {}
   for key, _ in pairs(held) do
@@ -1094,16 +1080,17 @@ local function manifest_write(root: string, held: {string:string})
   local _, _ = Fs.write(manifest_path(root), table.concat(lines))
 end
 
---- Removes the executable of the program `name` from `bin`, and from `out` the copy an earlier build wrote there
---- (`held`, [`manifest_read`]) and that is still byte for byte what it wrote, and says so in `report`: a program that
---- was not made must not leave the one an earlier build made, which would run old code as if it were this tree's. A
---- file of `out` that cosmic did not write is left alone, even under the program's name, and `report` says so.
+--- Removes the executable for program `name` from `bin` and records the removal in `report`. Also removes the copy in
+--- `out` if an earlier build wrote it (`held`, [`manifest_read`]) and its bytes still match. A program that is not
+--- built must not leave an older executable behind to run stale code as if it came from this tree. A file in `out`
+--- that cosmic did not write is left alone, even under the program's name, and `report` records that.
 local function withdraw(name: string, bin: string, out: string?, held: mut {string:string}, why: string,
                         report?: embed.Report)
   local function say(line: string)
     if report ~= nil then report.removed[#report.removed + 1] = line end
   end
-  --- Removes `place`; where `key` is given, only a copy `held` names and whose bytes are the ones it wrote.
+  --- Removes `place`. If `key` is given, removes `place` only if `held` lists `key` and its bytes match the recorded
+  --- digest.
   local function drop(place: string, key?: string)
     local stat, _ = Fs.stat(place)
     if stat == nil or stat.kind == "dir" then return end
@@ -1125,7 +1112,7 @@ local function withdraw(name: string, bin: string, out: string?, held: mut {stri
   if out ~= nil then drop(out .. "/" .. name, out .. "\t" .. name) end
 end
 
--- The build of [`embed.tree`], under the rebuild lock it takes.
+-- Runs the build for [`embed.tree`] while holding the rebuild lock.
 local function build_tree(root: string, host?: boolean, under?: {string},
                           roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
                           report?: embed.Report, arch?: string, stamp?: string): {string}?, string
@@ -1148,7 +1135,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   end
   local project = build_paths.resolve(root).projection
   local bin = build_paths.resolve(root).bin
-  -- A projection a build that stopped in the middle left behind is no one's.
+  -- A partial projection left behind by an interrupted build belongs to no active build.
   local _, _ = Fs.remove(project .. ".partial")
   local paths = under or {}
   local programs, programs_trouble = staged_programs(handle)
@@ -1161,7 +1148,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     if narrow.holds(paths, program.file) then scope[#scope + 1] = program end
   end
   local held = manifest_read(root)
-  -- A copy the user has removed is no longer one to remember, or every later build would say it is not ours.
+  -- Forget a copy that the user has removed; otherwise every later build would report that it is not cosmic's file.
   local gone: mut {string} = {}
   for key, _ in pairs(held) do
     local directory, name = key:match("^(.*)\t([^\t]*)$")
@@ -1174,7 +1161,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     held[key] = nil
   end
   if #gone > 0 then manifest_write(root, held) end
-  --- Withdraws the executable of each program in `scope` but those `except` names.
+  --- Withdraws the executable of each program in `scope`, except those listed in `except`.
   local function withdraw_all(why: string, except?: {string:boolean})
     for _, program in ipairs(scope) do
       local name = name_of(program.path)
@@ -1191,20 +1178,21 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local _, _ = work.close(handle)
-    -- The whole tree refused (a cycle, say): no program of it stands. Any other failure says nothing of them.
+    -- If the whole tree is refused (such as for an import cycle), no program in it stands. Any other failure says
+    -- nothing about the programs.
     if asked.refused then withdraw_all("the tree did not compile", nil) end
     return nil, compile_trouble
   end
   local refusal = ""
   if report ~= nil then report.refusal = "" end
-  --- The failure `trouble`, with the refusal named before it where there is one that the report does not carry.
+  --- Returns `trouble`, prefixed with `refusal` if a refusal occurred and no `report` carries it.
   local function answer(trouble: string): string
     if refusal ~= "" and report == nil then return refusal .. "\n" .. trouble end
     return trouble
   end
-  -- A compile with the checker goes on past a module it refuses, to name them all. A program whose requires all
-  -- compiled is made of the modules that did, read from a projection file of its own, so that `sql` and
-  -- `docs` go on reading from the last tree that compiled whole.
+  -- A compile with the checker continues past a refused module to report all refusals. A program whose required
+  -- modules all compiled is built from those modules using a separate projection file, so `sql` and `docs` keep
+  -- reading from the last tree that compiled whole.
   local source = project
   if #result.refused > 0 then
     refusal = Findings.text(table.concat(result.refused, "\n"), build_paths.resolve(root).findings)
@@ -1227,7 +1215,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   local function tidy()
     if source ~= project then local _, _ = Fs.remove(source) end
   end
-  --- What the build returns once it made what it could.
+  --- Cleans up and returns `names`, or nil and the refusal if a refusal occurred without a `report`.
   local function finished(names: {string}): {string}?, string
     tidy()
     if refusal ~= "" and report == nil then
@@ -1248,7 +1236,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
       mains[#mains + 1] = program.path
       if name ~= nil then made[name] = true end
     elseif name ~= nil and report ~= nil then
-      -- The first line of the first diagnostics that hold the program out: its own, or those of the modules it rests on.
+      -- First line of the first diagnostics blocking the program, either its own or from modules it depends on.
       local lines: mut {string} = {}
       local causes = (result.refusal_roots or {})[program.file] or {}
       for _, position in ipairs(causes) do
@@ -1283,8 +1271,8 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   local source_trouble: string
   if host == true and arch ~= nil then
     core, source_trouble = embed.arch_core(arch)
-    -- A tool that carries the host's core alone has a placeholder where the system's core goes: the boot of every core
-    -- gives it, as it does a portable program's.
+    -- A tool that carries only the host core has a placeholder in place of the target system's core. A boot of every
+    -- core supplies it, just as it does for a portable program.
     if core == nil and report ~= nil then
       local trusted, _ = embed.portable.prefix()
       report.host_only = trusted ~= nil and artifact.host_only(trusted)
@@ -1306,7 +1294,8 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     return nil, answer(tostring(mkdir_trouble))
   end
   local names: mut {string} = {}
-  --- Gives up on the program `name` and those after it, whose builds failed, and returns `trouble`.
+  --- Cleans up, withdraws `name` and the programs not yet built, and returns nil and `trouble` (with any unreported
+  --- refusal).
   local function failed(name: string, trouble: string): {string}?, string
     local kept: mut {string:boolean} = {}
     for _, built in ipairs(names) do
@@ -1316,14 +1305,15 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     withdraw_all("the build of " .. name .. " failed", kept)
     return nil, answer(trouble)
   end
-  --- The core of the Workers that a program carries, asked for once.
+  --- Returns the Workers core that a program carries, loading it once, or nil and an error message if it is
+  --- unavailable.
   local for_workers: raw_store.Core? = nil
   local coreless = false
   local function wasm_core(): raw_store.Core?, string
     if for_workers ~= nil then return for_workers, "" end
     local found, why = embed.arch_core(artifact.wasm_system)
     if found == nil and report ~= nil then
-      -- A tool that carries the host's core alone boots every core, as for `--arch`.
+      -- A tool that carries only the host core requires a boot of every core, as for `--arch`.
       local trusted, _ = embed.portable.prefix()
       report.host_only = trusted ~= nil and artifact.host_only(trusted)
     end
@@ -1340,7 +1330,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
       return failed(main, main .. " is not a cmd/<name>/main.tl")
     end
     local database, database_trouble = embed.database(source, main, roots, stamp,
-      -- One for wasm runs as a Worker, and deploys none.
+      -- A wasm program runs as a Worker and deploys no Workers.
       if arch == artifact.wasm_system then nil else wasm_core end)
     if database == nil and coreless then
       -- The tool lacks a core, which says nothing of the programs.
@@ -1383,36 +1373,31 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   return finished(names)
 end
 
---- Builds the tree at `root` and writes `bin/<name>` in its build
---- directory ([`internal.build.paths`]) for every `cmd/<name>/main.tl` it holds: a
---- portable program, or with `host` a host program -- this binary's own
---- core with the program's database appended, which the kernel runs
---- directly, with no launcher, only where this core runs. Returns the
---- names written, none for a tree with no `cmd/`.
+--- Builds the tree at `root` and writes `bin/<name>` in its build directory ([`internal.build.paths`]) for every
+--- `cmd/<name>/main.tl` in the tree. Writes a portable program by default, or a host program when `host` is true. A
+--- host program appends the program's database to this binary's own core; the kernel runs it directly with no
+--- launcher, only where this core runs. Returns the names written, or no names for a tree with no `cmd/`.
 ---
---- A module the checker refuses, a test among them, or one that breaks a
---- position rule or declares a `global`, does not stop the programs whose own
---- requires compile: they are written, and `report` carries the refusals. A
---- caller that gives no `report` gets nil and the refusals once the
---- programs that could be are written, so a refusal is never passed over.
---- What stops the whole tree, for no one module is the culprit, writes no
---- program: an import cycle, a `global` of a declaration file, a source the
---- tool cannot read.
+--- A module refused by the checker (including a test, a module that breaks a position rule, or one that declares a
+--- `global`) does not stop programs whose required modules compile. Those programs are written, and `report` carries
+--- the refusals. A caller that gives no `report` gets nil and the refusals after the build writes the programs that
+--- compile, so a refusal is never passed over. Errors that stop the whole tree because no single module is the
+--- culprit write no program: an import cycle, a `global` in a declaration file, or a source the tool cannot read.
 ---
---- A program that is not written because it was refused, or because its own
---- build failed, has the executable of an earlier build removed from `bin/`
---- and the copy this build wrote in `out`; a failure of the environment
---- (the tool lacks a core, the build directory cannot be made, the tree cannot
---- be staged) removes nothing, for it says nothing of the programs. Where a
---- refusal and such a failure meet, the result is the failure, with the refusal
---- named in its text. `under`: paths relative to `root` that narrow it to the programs whose `main.tl` is under one;
---- each must hold one. None, or nil, is every program. `roots` are the roots its executables trust by default, as
---- `cosmic build --roots` names them ([`embed.database`]); nil records none, which is "minimal". `carried` is the
---- `built_from` the tool carries, as [`tree.standing`] takes it. `outcome`: set to `refused` where the whole tree is
---- refused and nothing was written. `out` is a directory, made when the first executable is written to it, to which
---- each executable is also written under its name. `arch`: with `host`, the system whose core the host programs carry
---- ([`embed.arch_core`]) instead of this one's. `stamp` is what each program's database records as its `commit_stamp`
---- ([`internal.build.commit_stamp`]); nil records none.
+--- If a program is not written because it was refused or its own build failed, its executable from an earlier build
+--- is removed from `bin/`, along with the copy this build wrote in `out`. An environment failure (the tool lacks a
+--- core, the build directory cannot be created, or the tree cannot be staged) removes nothing, because it says
+--- nothing about the programs. If a refusal and such a failure both occur, the result is the failure with the refusal
+--- included in its text.
+---
+--- `under` gives paths relative to `root` that narrow the build to programs whose `main.tl` is under one of those
+--- paths; each path must contain a program. An empty list or nil builds every program. `roots` sets the roots that
+--- the executables trust by default, as `cosmic build --roots` names them ([`embed.database`]); nil records none,
+--- which is "minimal". `carried` is the `built_from` the tool carries, as [`tree.standing`] takes it. `outcome` is
+--- set to `refused` if the whole tree is refused and nothing was written. `out` is a directory to which each
+--- executable is also written under its name; it is created when the first executable is written. With `host`, `arch`
+--- names the system whose core the host programs carry ([`embed.arch_core`]) instead of this host's core. `stamp` is
+--- what each program's database records as its `commit_stamp` ([`internal.build.commit_stamp`]); nil records none.
 function embed.tree(root: string, host?: boolean, under?: {string},
                     roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
                     report?: embed.Report, arch?: string, stamp?: string): {string}?, string
@@ -1426,11 +1411,11 @@ function embed.tree(root: string, host?: boolean, under?: {string},
   return names, ""
 end
 
---- The tool of cosmic's own tree at `root`, as a boot or a rebuild last wrote it in the tree's build directory
---- ([`internal.build.paths`]): its path, once it is also written to `out/cosmic` where `out` is given. That copy is in no
---- checkout's build directory, so it is held to no tree ([`tree.own_tool`]): it runs a project as a release does,
---- with the cores the tool carries. Nil and why where there is no tool or the copy cannot be written. `out` is a
---- directory, made if missing, to write the copy to.
+--- Returns the path to the tool in cosmic's own tree at `root`, as a boot or rebuild last wrote it in the tree's
+--- build directory ([`internal.build.paths`]). If `out` is given, creates `out` if missing and also writes a copy to
+--- `out/cosmic`. That copy is outside any checkout's build directory, so it is tied to no tree ([`tree.own_tool`])
+--- and runs a project as a release does, with the cores the tool carries. Returns nil and an error message if there
+--- is no tool or the copy cannot be written.
 function embed.tree_tool(root: string, out?: string): string?, string
   local tool = build_paths.resolve(root).tool
   local st, stat_trouble = Fs.stat(tool)

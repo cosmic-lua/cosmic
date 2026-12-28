@@ -1,54 +1,41 @@
---- What of a core a run can turn on, as a digest a verdict's key holds
---- (internal.build.test_key's `runtime_of`, internal.build.declared_key's `launcher` and
---- `program`), so that a core rebuilt with other debug information keys
---- the same.
+--- Computes the digest of the parts of a core that can affect a run, for use in verdict keys
+--- (internal.build.test_key's `runtime_of`, internal.build.declared_key's `launcher` and `program`). A core rebuilt
+--- with different debug information produces the same key.
 ---
---- The checked core keeps its DWARF, for its sanitizer's reports. Its
---- own C and every vendored library's compile with
---- `-fdebug-compilation-dir=.` (vendor_libs.zig's `debug_dir`), but musl's,
---- which zig builds itself in its global cache with none of our flags,
---- names the tree root of whichever checkout first built libc there: a
---- CI run that restores another run's zig cache links a core whose
---- `.debug_*` bytes differ, whose raw digest -- and so every checked
---- verdict's key -- moved with it. A core that carries DWARF is keyed
---- instead by its image (`digest`): what the kernel maps and runs.
+--- The checked core keeps its DWARF for sanitizer reports. Its own C code and every vendored library compile with
+--- `-fdebug-compilation-dir=.` (vendor_libs.zig's `debug_dir`). However, zig builds musl in its global cache without
+--- those flags, so musl's DWARF records the tree root of whichever checkout first built libc there. A CI run that
+--- restores another run's zig cache links a core with different `.debug_*` bytes, which changes its raw digest and
+--- every checked verdict's key. A core that carries DWARF is keyed instead by its image (`digest`): what the kernel
+--- maps and runs.
 ---
---- Why nothing a test can turn on is left out:
+--- Why nothing that can affect a test is left out:
 ---
---- - The kernel reads an ELF executable's header, its program headers
----   and the file bytes each program header names (its segments: the
----   loaded ones, and any it reads by offset, such as PT_INTERP or a
----   note), and nothing else. The image holds all of those, and the
----   header's fields but the four that say where the section headers
----   are, which nothing that runs reads.
---- - What that leaves out -- the section headers and every section no
----   segment holds: `.debug_*`, `.symtab`, `.strtab`, `.shstrtab`,
----   `.comment` -- is never mapped. The core reads it only where its
----   sanitizer runtime symbolizes a report it prints, which says the
----   same failure whatever directory a unit's DWARF names; a verdict is
----   whether the test passed, not the text of the report that failed
----   it.
---- - A core's raw bytes still reach a test, as data: the digest
----   `Store.meta("host_image")` names, [`artifact.trusted_core`]'s bytes,
----   the launcher's COSMIC_PORTABLE_CORE_* and the extracted core's
----   cache name. Each is checked against the core itself, the same
----   whatever those bytes are, and no test's verdict turns on what they
----   hash to.
+--- - The kernel reads an ELF executable's header, its program headers, and the file bytes each program header names
+---   (its loaded segments and any it reads by offset, such as PT_INTERP or a note), and nothing else. The image
+---   includes all of those, and every header field except the four that locate the section headers, which nothing at
+---   runtime reads.
+--- - The omitted parts are the section headers and every section no segment holds (`.debug_*`, `.symtab`, `.strtab`,
+---   `.shstrtab`, `.comment`). They are never mapped. The core reads them only when its sanitizer runtime symbolizes
+---   a printed report, which reports the same failure regardless of the directory in a unit's DWARF. A verdict
+---   records whether the test passed, not the text of the failure report.
+--- - A core's raw bytes still reach a test as data: the digest named by `Store.meta("host_image")`,
+---   [`artifact.trusted_core`]'s bytes, the launcher's COSMIC_PORTABLE_CORE_*, and the extracted core's cache name.
+---   Each is checked against the core itself, which works the same regardless of those bytes, and no test's verdict
+---   depends on what they hash to.
 ---
---- A core that carries no DWARF -- every release core, which build.zig
---- strips -- is keyed by its bytes whole: the image stands in only where
---- there is debug information to leave out. So is any file this does not
---- read as a 64-bit little-endian ELF executable or shared object with
---- a segment to load, and one with bytes past everything its headers
---- name (`layout`): no loader runs a relocatable object, whose image
---- would be its header alone, and bytes no header names are read, if at
---- all, by what the image is not responsible for.
+--- A core with no DWARF (such as every release core, which build.zig strips) is keyed by its full bytes. The image
+--- digest is used only when there is debug information to omit. Two other kinds of file are also keyed by their full
+--- bytes: one that `layout` does not recognize as a 64-bit little-endian ELF executable or shared object with a
+--- loadable segment, and one with bytes outside what its headers name. No loader runs a relocatable object, whose
+--- image would be its header alone, and bytes no header names are read, if at all, by something the image is not
+--- responsible for.
 
 local hashing = require("internal.build.digest")
 
--- Hashed through internal.build.digest, not cosmic.hash: a verdict key that
--- holds a core's image (internal.build.declared_key) turns on no library module
--- outside the harness (internal.build.test_key's `harness`).
+-- Uses internal.build.digest instead of cosmic.hash so a verdict key holding a core's image
+-- (internal.build.declared_key) depends on no library module outside the harness (internal.build.test_key's
+-- `harness`).
 local sha256_hasher, hex_sha256 = hashing.sha256_hasher, hashing.hex_sha256
 
 local record core_image
@@ -59,9 +46,8 @@ local header_length <const> = 64
 local program_header_length <const> = 56
 local section_header_length <const> = 64
 
---- The unsigned little-endian field of `width` bytes (2, 4 or 8) at
---- `at` in `bytes`, which holds it; negative for an 8-byte one past
---- math.maxinteger.
+--- Returns the unsigned little-endian field of `width` bytes (2, 4 or 8) at `at` in `bytes` (which must hold it).
+--- Returns a negative value for an 8-byte field above math.maxinteger.
 local function field(bytes: string, at: integer, width: integer): integer
   if width == 2 then return (string.unpack("<I2", bytes, at)) end
   if width == 4 then return (string.unpack("<I4", bytes, at)) end
@@ -74,21 +60,22 @@ local record Segment
   size: integer
 end
 
---- Where, in `bytes`, each segment of the 64-bit little-endian ELF
---- executable it is lies, as Segment records, with its program
---- headers' offset and count -- where it is one whose image is all a
---- run can turn on: an executable or a shared object (e_type EXEC or
---- DYN) with a segment to load, carrying DWARF (a `.debug_*` section,
---- or zlib's older `.zdebug_*`), whose every byte past its header lies
---- in its program headers, a segment, a section or its section
---- headers, each within the file, so that nothing a loader might read
---- hides in bytes a key leaves out. nil where it is not so, in any part.
+--- What `layout` returns.
 local record Layout
   phoff: integer
   phnum: integer
   segments: {Segment}
 end
 
+--- Returns the program headers' offset and count and the Segment records for each segment in `bytes`, if `bytes` is a
+--- 64-bit little-endian ELF file whose image is all a run can depend on. That requires:
+---
+--- - an executable or shared object (e_type EXEC or DYN) with at least one loadable segment
+--- - DWARF debug information (a `.debug_*` section, or zlib's older `.zdebug_*`)
+--- - every byte past the header lies in the program headers, a segment, a section, or the section headers, all within
+---   the file, so nothing a loader might read hides in bytes the key omits
+---
+--- Returns nil if any of these conditions fails.
 local function layout(bytes: string): Layout?
   if #bytes < header_length or bytes:sub(1, 6) ~= elf_magic .. "\2\1" then return nil end
   local kind = field(bytes, 17, 2)
@@ -141,24 +128,21 @@ local function layout(bytes: string): Layout?
   return { phoff = phoff, phnum = phnum, segments = segments }
 end
 
---- The SHA-256 digest, as 32 raw bytes, of what of the core `bytes` a
---- run can turn on (see the module's comment), where it is a 64-bit
---- little-endian ELF executable -- as every Linux core is -- that
---- carries DWARF (`layout`): of its image, its header less where its
---- section headers are, its program headers, and each segment's file
---- bytes, in their order, each after its length, under a domain of its
---- own, fed to the hasher piece by piece; nil where it is keyed by its
---- bytes whole.
+--- Returns the 32-byte raw SHA-256 digest of the parts of core `bytes` that can affect a run (see the module
+--- comment), if `bytes` is a 64-bit little-endian ELF executable, as every Linux core is, and carries DWARF
+--- (`layout`).
+---
+--- Under its own domain, it hashes the image piece by piece: the header without the section-header fields, the
+--- program headers, and each segment's file bytes in order, each preceded by its length. Returns nil if `bytes` is
+--- keyed by its full bytes instead.
 function core_image.digest(bytes: string): string?
   local found = layout(bytes)
   if found == nil then return nil end
   local hasher, _ = sha256_hasher()
   if hasher == nil then return nil end
-  -- e_shoff (at 40, 8 bytes) left out, then e_flags, e_ehsize,
-  -- e_phentsize and e_phnum (48 to 57) kept, then e_shentsize, e_shnum
-  -- and e_shstrndx left out -- here and where a segment holds the
-  -- header, as a linker's first one does: mapped, those fields are
-  -- read by nothing, and they move with the size of what they follow.
+  -- Zeroes e_shoff (at 40, 8 bytes), keeps e_flags, e_ehsize, e_phentsize and e_phnum (48 to 57), and zeroes
+  -- e_shentsize, e_shnum and e_shstrndx. This applies both here and when a segment contains the header, as a linker's
+  -- first segment does: nothing reads those fields once mapped, and they change with the size of what precedes them.
   local header = bytes:sub(1, 40) .. ("\0"):rep(8) .. bytes:sub(49, 58) .. ("\0"):rep(6)
   hasher:update("cosmic-core-image-v1\0")
   hasher:update(header)
@@ -177,12 +161,10 @@ function core_image.digest(bytes: string): string?
   return digest
 end
 
---- The runtime identity a verdict's key holds of a core keyed by its
---- image (`digest`), whose digest, in hex, is `image`, that its
---- artifact's manifest names by `target_id` and `configuration_id`,
---- under the runtime basis `basis`: the encoding core/store.c's
---- `push_portable_runtime` makes of a core's bytes, of its image
---- instead, under a domain of its own.
+--- Returns the runtime identity for a verdict key of a core keyed by its image (`digest`). `image` is the hex digest,
+--- `target_id` and `configuration_id` come from the artifact's manifest, and `basis` is the runtime basis. Uses the
+--- same encoding as core/store.c's `push_portable_runtime`, applied to the image instead of the core's raw bytes,
+--- under its own domain.
 function core_image.runtime(image: string, target_id: integer, configuration_id: integer,
                             basis: string): string
   return hex_sha256("cosmic-runtime-image-v1\0" ..

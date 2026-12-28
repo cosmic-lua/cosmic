@@ -37,24 +37,25 @@
 ---
 --- A file in a volume can be a SQLite database. [`cosmic.sqlite`] opens it by path from several programs at a time,
 --- including in write-ahead mode (except for an in-memory volume). Close the database before unmounting the volume.
---- If a database is open when the volume restores a snapshot, it still reads as it was; reopen it to read the
+--- If a database is open when the volume restores a snapshot, it still reads as it was. Reopen it to read the
 --- restored state.
 ---
 --- What differs from a disk:
 ---
 --- - Only cosmic programs see a volume. A cosmic program started by [`cosmic.child`] inherits its parent's volumes at
 ---   the same mount points and the same current directory. A program stored in a volume runs from a copy on the disk
----   and receives that copy's path. The copy is not encrypted, also where the volume is. It is removed once the parent
+---   and receives that copy's path. The copy is not encrypted, even if the volume is. It is removed once the parent
 ---   has waited for the program or closed it. If the parent was killed, the next such start after the program ends
----   removes it. The program has one more descriptor, 10 or the next that is free, which keeps the copy.
----   An in-memory volume belongs only to its process. If another volume is mounted beneath it, the started program has
----   the directories that lead there. Those that the disk lacks hold nothing else, and each refuses a change with EROFS
----   until a volume is mounted at it. A system program, such as an editor, does not see a volume's files, though it can
----   receive one as a standard stream. If started in a volume's directory, it runs in a directory where it cannot
----   create files. A program under a policy has no volumes and does not start in a volume's directory.
---- - A program that starts while an encrypted volume is mounted receives the key through a pipe. The first program that
----   holds this module reads it. In any other program, such as the second that a system shell starts, the volume is
----   locked: each of its paths fails with EACCES until that program opens it with the key and mounts it there.
+---   removes it. The program has one more descriptor, 10 or the next that is free, which keeps the copy. An in-memory
+---   volume belongs only to its process. If another volume is mounted beneath it, the started program has the
+---   directories that lead there. Directories that the disk lacks hold nothing else, and each refuses a change with
+---   EROFS until a volume is mounted there. A system program, such as an editor, does not see a volume's files,
+---   though it can receive one as a standard stream. If started in a volume's directory, it runs in a directory where
+---   it cannot create files. A program under a policy has no volumes and does not start in a volume's directory.
+--- - A program that starts while an encrypted volume is mounted receives the key through a pipe. The first program
+---   that holds this module reads the key. In any other program, such as the second program a system shell starts,
+---   the volume is locked: each of its paths fails with EACCES until that program opens the volume with the key and
+---   mounts it there.
 --- - There are no hard links, named pipes or devices. Creating one fails with EPERM.
 --- - A file belongs to the user running the program. Its permission bits are stored but not enforced.
 --- - The time of the last access is that of the last change.
@@ -185,7 +186,7 @@ local record Volume
   type CopyOptions = Sqlite.SnapshotOptions
   --- How [`Volume.open`] opens a volume.
   record OpenOptions
-    --- The 32 random bytes that encrypt it. Raises for any other length.
+    --- The 32 random bytes that encrypt the volume. Raises for any other length.
     key?: string
   end
   --- A single file change returned by [`Volume.Open.changes`].
@@ -282,12 +283,13 @@ local function inherit(text: string)
     local volume = inherited[path .. ":" .. snapshot]
     local id = math.tointeger(tonumber(snapshot))
     local bare = sealed == "locked" or (key ~= nil and #key < 32)
-    -- One that is mounted twice can be locked at one place alone, where the program that passed it on opened it itself.
+    -- A volume mounted twice can be locked at one mount point alone if the program that passed it on opened it
+    -- itself.
     if volume ~= nil and volume.files.locked and not bare then volume = nil end
     if volume == nil then
       local opened, why = nil, nil
       if not bare then opened, why = Volume.open(path, { key = key }) end
-      -- The file of one can lie in another that is locked.
+      -- A volume's file can lie inside another volume that is locked.
       if opened == nil and not bare and not locked then error(why) end
       locked = locked or opened == nil
       volume = opened or { files = volume_files.locked(path, id), closed = false }
@@ -310,7 +312,8 @@ local function inherit(text: string)
   local directory = fields[1]
   if directory ~= nil and directory ~= "" then
     local there, why, errno = sys.chdir(directory)
-    -- In a volume that is locked it stays where the system started it, where nothing can be made.
+    -- In a locked volume, the process stays in the directory where the system started it, where no files can be
+    -- created.
     if not there and not (locked and errno == sys.EACCES) then error(why) end
   end
 end

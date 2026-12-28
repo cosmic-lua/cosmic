@@ -1,9 +1,9 @@
---- The fake of the child policy tests (cosmic/child_policy_test.tl and
---- those of internal/build/child_policy_fixture.tl), run as a [`cosmic.fake`]
---- main under each policy a test checks. Its first argument names
---- the case and the rest are that case's words; a path in place of a
---- case is a script it is the interpreter of (`#!` and its path), and it
---- prints that script's body past its first line.
+--- Fake program for the child policy tests (cosmic/child_policy_test.tl and the tests using
+--- internal/build/child_policy_fixture.tl), run as a [`cosmic.fake`] main under each policy a test checks.
+---
+--- The first argument names the case, and the remaining arguments are its words. If the first argument is a path
+--- instead of a case name, this program runs as the script's interpreter (`#!` and its path) and prints the script
+--- body after the first line.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -11,12 +11,12 @@ local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
 local steps_fixture = require("internal.build.steps_fixture")
 
---- Each case, handed the words past its name.
+--- Test cases, each called with the words after its name.
 local cases: {string:function({string}): integer} = {
   print = function(words: {string}): integer
     return Steps.print(table.concat(words, " ")) or 0
   end,
-  -- Each file named, or stdin where none is.
+  -- Reads each named file, or stdin if no file is given.
   cat = function(paths: {string}): integer
     if #paths == 0 then return Steps.cat() or 0 end
     for _, path in ipairs(paths) do
@@ -52,15 +52,15 @@ local cases: {string:function({string}): integer} = {
   ["start-isolated"] = function(words: {string}): integer
     return Steps.start_isolated(words[1]!) or 0
   end,
-  -- The program and words that follow, isolated to its own files.
+  -- Runs the program with the following words, isolated to its own files.
   ["run-isolated"] = function(argv: {string}): integer return Steps.run_isolated(argv) or 0 end,
-  -- As run-isolated, granted to write and create in `.` too.
+  -- Like run-isolated, also granted write and create access in `.`.
   ["run-writing"] = function(argv: {string}): integer
     return Steps.run_isolated(argv, nil, "rwc") or 0
   end,
   rename = function(words: {string}): integer return Steps.rename(words[1]!, words[2]!) or 0 end,
-  -- Renames the directory `from` to `to`, makes a new `from` and a file
-  -- `name` in it with `text`: what takes a path held by name from under it.
+  -- Renames directory `from` to `to`, creates a new `from`, and writes `text` to `name` inside it. Whatever holds the
+  -- path by name then finds another directory there.
   ["move-aside"] = function(words: {string}): integer
     local from, name = words[1]!, words[3]!
     return Steps.rename(from, words[2]!) or Steps.mkdirs(from) or Steps.create(from .. "/" .. name, words[4]!) or 0
@@ -69,11 +69,11 @@ local cases: {string:function({string}): integer} = {
   ["swap-link"] = function(words: {string}): integer
     return Steps.rename(words[1]!, words[2]!) or Steps.symlink(words[3]!, words[1]!) or 0
   end,
-  -- As run-isolated, with a loopback of 127.0.0.1.
+  -- Like run-isolated, with loopback 127.0.0.1.
   ["run-looped"] = function(argv: {string}): integer
     return Steps.run_isolated(argv, { "127.0.0.1" }) or 0
   end,
-  -- Starts the program and words past the count that many times.
+  -- Starts the program and arguments after the count, repeating that many times.
   ["start-count"] = function(words: {string}): integer
     local argv: mut {string} = {}
     for i = 2, #words do
@@ -134,9 +134,8 @@ local cases: {string:function({string}): integer} = {
   ["fd-closed"] = function(words: {string}): integer
     return Steps.fd_closed(Steps.int(words[1] or "")) or 0
   end,
-  -- Uses the directory the policy's `tmp` gives it: names it, writes
-  -- its first word to a note there and reads it back, and, given
-  -- `deep`, makes a file two directories down.
+  -- Uses the directory from the policy's `tmp`. Names the directory, writes the first word to a note there, and reads
+  -- the note back. If given `deep`, creates a file two directories down.
   ["use-tmp"] = function(words: {string}): integer
     local tmp = Env.get("TMPDIR") or ""
     local stopped = Steps.env_of("TMPDIR") or Steps.write(tmp .. "/note", words[1]!) or Steps.cat(tmp .. "/note")

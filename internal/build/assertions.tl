@@ -1,7 +1,6 @@
---- The test worker's count of calls to `assert`, kept by a counting `assert`
---- of the core's own (core/assertions.c) rather than a Lua wrapper: a
---- wrapper's `return assert(...)` is a tail call, which loses the frame
---- whose position a failure reports.
+--- The test worker's count of calls to `assert`, kept by a counting `assert` in the core (core/assertions.c) rather
+--- than a Lua wrapper. A wrapper's `return assert(...)` is a tail call, which loses the frame whose position a
+--- failure reports.
 
 local type Raw = require("internal.cosmic.assertions")
 
@@ -19,18 +18,16 @@ end
 local lua_assert = assert -- checked: overload_value
 
 local record assertions
-  --- Lua's own `assert`, as it was when this module loaded: what the
-  --- counting one must match exactly. Typed `any` because it returns
-  --- every argument it is given, which no exported function here may;
-  --- callers cast it.
+  --- Lua's own `assert` as it was when this module loaded, which the counting `assert` must match exactly. Typed
+  --- `any` because it returns every argument it is given, which no exported function here may. Callers cast it.
   mut lua_assert: any
 
-  --- Replaces the globals `assert` and `must` (which `v!` calls) with the counting ones, for the life of
-  --- the process. Install it before a test's module loads, so a module that
-  --- captures `local assert = assert` as it loads holds it.
+  --- Replaces the globals `assert` and `must` (which `v!` calls) with the counting versions for the life of the
+  --- process. Call `install` before a test module loads, so a module that captures `local assert = assert` at load
+  --- time gets the counting version.
   install: function()
 
-  --- Calls to `assert` and `must` since [`reset`].
+  --- Returns the number of calls to `assert` and `must` since [`reset`].
   mut count: function(): integer
 
   --- Starts the count again from 0.

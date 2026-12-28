@@ -1,28 +1,29 @@
---- A disk that loses power, for a test of code that keeps files. [`Disk.record`] notes each change this process makes
---- beneath a directory, in order, while the changes go to the real files as ever. [`Record.after_power_loss`] then writes
---- to a new directory what a disk could hold had the power gone after any one of them.
+--- A simulated disk that loses power, for testing code that keeps files. [`Disk.record`] records each change this
+--- process makes beneath a directory, in order, while the changes still go to the real files.
+--- [`Record.after_power_loss`] then writes to a new directory what the disk could hold if power failed after any
+--- recorded change.
 ---
 ---     local disk <close> = Disk.record(tmp .. "/live")
 ---     assert(save(tmp .. "/live/state", "new"))
 ---     disk:after_power_loss(tmp .. "/left", disk:count(), source)
 ---     assert(load(tmp .. "/left/state") == "new")
 ---
---- What the disk keeps, beyond what a sync made sure of, `source` draws, so a run is repeated from its draws. A draw of
---- 0 always keeps the most. The rules are those of a file system with a journal of its names (ext4, XFS, APFS):
+--- Beyond what a sync guarantees, `source` draws what the disk keeps, so repeating the draws repeats the run. A draw
+--- of 0 always keeps the most. The rules match a file system with a journal of its names (ext4, XFS, APFS):
 ---
---- - Names (a file made, moved, linked, removed) are kept in the order they changed, up to some one of them.
---- - A sync of a file keeps its bytes, its name, and each change of a name before its last. One of a directory
----   keeps the changes of the names in it, and those before them.
---- - Bytes written since the file's last sync are kept or lost write by write, whatever became of the names, and one
----   write may be kept in some of its 512-byte sectors alone. Lost bytes read as what was there, or as zeros, or the
----   file ends before them. So a file that was moved into place with no sync may be there and empty.
+--- - Name changes (creating, moving, linking, or removing a file) are kept in order up to some point.
+--- - Syncing a file keeps its bytes, its name, and every name change before its last name change. Syncing a directory
+---   keeps the name changes in that directory and every name change before them.
+--- - Bytes written since the file's last sync are kept or lost write by write, regardless of what happened to the
+---   names. A single write may be kept in only some of its 512-byte sectors. Lost bytes read as their previous
+---   contents, as zeros, or the file ends before them. So a file moved into place without a sync may exist and be
+---   empty.
+--- - A failed sync keeps nothing, and no later sync keeps the writes it was meant to flush. The system treats those
+---   bytes as written.
 ---
---- - A sync that failed keeps nothing, and no later sync keeps what it was to: the system takes those bytes for
----   written.
----
---- A file's mode is taken to be kept at once. It sees the calls of [`cosmic.sys`] alone, made through that table, and
---- raises for a call that changes the directory in a way it does not follow. On the checked core it also sees what
---- SQLite does to the databases opened while it records, and to their journals (core/database_record.c).
+--- A file's mode is treated as kept immediately. The fixture intercepts only [`cosmic.sys`] calls made through that
+--- table, and raises on any call that changes the directory in a way it does not track. On the checked core, it also
+--- tracks what SQLite does to databases opened while recording and to their journals (core/database_record.c).
 
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
@@ -45,7 +46,7 @@ local record Node
   bytes: string
 end
 
---- A change, in the order they were made. A "lost" is a sync that failed.
+--- The kind of a recorded change. A "lost" entry is a failed sync.
 local enum What
   "name"
   "write"
@@ -58,13 +59,13 @@ local record Change
   what: What
   --- The directory whose name changed, or the file.
   node: integer
-  --- The name, and what it is a name of now: 0 for nothing.
+  --- The entry name and the node it now names, or 0 if none.
   name: string
   child: integer
   --- Where the write starts, or the size set.
   at: integer
   data: string
-  --- For a move, the directory it left, 0 for none, and its name there: both names change at once.
+  --- For a move, the source directory (0 if not a move) and old name. Both directory entries change at once.
   old_dir: integer
   old_name: string
 end
@@ -94,7 +95,7 @@ local function resize(file: Sectors, size: integer)
   file.size = size
 end
 
---- Writes `data` at `at`, in each sector `keeps` says yes to.
+--- Writes `data` at `at` in each sector for which `keeps` returns true.
 local function write_sectors(file: Sectors, at: integer, data: string, keeps: function(): boolean)
   local from = at
   while from < at + #data do
@@ -124,7 +125,7 @@ local function bytes_of(file: Sectors): string
   return table.concat(out):sub(1, file.size)
 end
 
---- What each kind of change that [`testing.database_changes`] tells of a file already there is here.
+--- Maps each change code from [`testing.database_changes`] for an existing file to a [`What`] value.
 local KINDS <const>: {string: What} = { w = "write", t = "size", s = "sync", l = "lost" }
 
 local class Record
@@ -134,23 +135,23 @@ local class Record
   --- The names of each directory when the record began.
   names: mut {integer: Names}
   changes: mut {Change}
-  --- The node an inode is now, by "device:inode": a number is used again once its file is gone.
+  --- Maps "device:inode" to its current node. An inode number can be reused once its file is gone.
   now: mut {string: integer}
-  --- The calls of [`cosmic.sys`] this took the place of.
+  --- The original [`cosmic.sys`] functions that this record replaced.
   real: mut {string: any}
-  --- What took their place.
+  --- The replacement functions.
   ours: mut {string: any}
   --- Whether SQLite's changes are noted too.
   databases: boolean
   mut closed: boolean
 
-  --- How many changes there are so far.
+  --- Returns the number of recorded changes so far.
   function count(self): integer
     self:take_databases()
     return #self.changes
   end
 
-  --- Internal: notes what SQLite changed since the last look, which comes before any change made from here.
+  --- Internal: records SQLite changes since the last check, which precede any change made here.
   function take_databases(self)
     if not self.databases then return end
     local text = testing.database_changes()
@@ -160,7 +161,7 @@ local class Record
       kind, device, inode, number, data, at = string.unpack("<c1 i8 i8 i8 s4", text, at)
       local key = ("%d:%d"):format(device, inode)
       if kind == "c" or kind == "d" then
-        -- The number is a new file's now, or free for one.
+        -- The inode number now belongs to a new file or is free for reuse.
         self.now[key] = nil
         local dir = self:place(data)
         if dir ~= nil and kind == "c" then
@@ -179,7 +180,7 @@ local class Record
     end
   end
 
-  --- Internal: a node for `st`, which `path` names.
+  --- Internal: adds and returns a node for `st` at `path`.
   function add_node(self, st: sys.Stat, path: string, whole: boolean): integer
     local target, bytes = "", ""
     if st.kind == "link" then
@@ -192,7 +193,7 @@ local class Record
     return #self.nodes
   end
 
-  --- Internal: the node of what `path` names, and of all beneath it.
+  --- Internal: records `path` and everything beneath it, and returns its node.
   function read_tree(self, path: string): integer
     local st = assert(sys.lstat(path))
     local node = self:add_node(st, path, true)
@@ -206,8 +207,8 @@ local class Record
     return node
   end
 
-  --- Internal: notes a change of a name in the directory `node`: `child` is what it names now, 0 for
-  --- nothing, moved there from `old_name` in `old_dir` where that is not 0.
+  --- Internal: records a name change in directory `node`. `child` is the node it now names (0 for nothing), moved
+  --- from `old_name` in `old_dir` if `old_dir` is not 0.
   function name(self, node: integer, name: string, child: integer, old_dir: integer, old_name: string)
     self.changes[#self.changes + 1] =
       { what = "name", node = node, name = name, child = child, at = 0, data = "",
@@ -221,32 +222,32 @@ local class Record
         old_dir = 0, old_name = "" }
   end
 
-  --- Internal: the node of `st`, nil where it is not beneath the root.
+  --- Internal: returns the node for `st`, or nil if it is not beneath the root.
   function node_of(self, st: sys.Stat?): integer?
     if st == nil then return nil end
     self:take_databases()
     return self.now[("%d:%d"):format(st.dev, st.ino)]
   end
 
-  --- Internal: the node of the file `fd` holds.
+  --- Internal: returns the node of the file open on `fd`.
   function held(self, fd: integer): integer?
     local st, _ = sys.fstat(fd)
     return self:node_of(st)
   end
 
-  --- Internal: the node `path` names, a link itself where it is one.
+  --- Internal: returns the node named by `path`, or the link itself if `path` is a link.
   function entry(self, path: string): integer?
     local st, _ = sys.lstat(path)
     return self:node_of(st)
   end
 
-  --- Internal: the node of the directory `path` is a name in; nil where it is not recorded.
+  --- Internal: returns the node of the parent directory of `path`, or nil if it is not recorded.
   function place(self, path: string): integer?
     local st, _ = sys.stat(Fs.dirname(path))
     return self:node_of(st)
   end
 
-  --- Internal: notes that `path`, just made, is a name.
+  --- Internal: records that `path` was just created.
   function made(self, path: string)
     local dir, name = self:place(path), Fs.basename(path)
     if dir == nil then return end
@@ -255,25 +256,25 @@ local class Record
     if self.nodes[node]!.kind == "dir" then self.names[node] = {} end
   end
 
-  --- Internal: forgets the inode of `st`, whose last name goes: another file may be given its number.
+  --- Internal: forgets the inode of `st` when its last name is removed. Another file may reuse its inode number.
   function forget(self, st: sys.Stat?)
     if st ~= nil and (st.kind == "dir" or st.nlink <= 1) then
       self.now[("%d:%d"):format(st.dev, st.ino)] = nil
     end
   end
 
-  --- Internal: notes that `path` is no name any more.
+  --- Internal: records that `path` was removed.
   function gone(self, path: string)
     local dir, name = self:place(path), Fs.basename(path)
     if dir ~= nil then self:name(dir, name, 0, 0, "") end
   end
 
-  --- Writes to `into`, a directory that is not there yet, what the disk could hold had the power gone just after the
-  --- change numbered `last`: what was synced by then, and what `source` draws of the rest.
+  --- Writes to `into`, a directory that does not exist yet, what the disk could hold if power failed right after
+  --- change `last`. This includes everything synced by then and whatever `source` draws from the rest.
   function after_power_loss(self, into: string, last: integer, source: Fuzz.Source)
-    -- The changes of names that are sure to be there: up to the last a sync made sure of.
+    -- Name changes guaranteed to survive, up to the last one secured by a sync.
     local touched: mut {integer: integer} = {}
-    -- The writes since each file's last sync, and the writes a sync made sure of.
+    -- Writes since each file's last sync, and writes guaranteed by a sync.
     local pending: mut {integer: mut {integer}} = {}
     local sure: mut {integer: boolean} = {}
     local names: mut {integer} = {}
@@ -371,11 +372,11 @@ local class Record
         written[node] = path
       end
     end
-    -- The fixture's own calls are no part of a record.
+    -- The fixture's own calls are not part of the record.
     self:aside(function() write(1, into) end)
   end
 
-  --- Internal: puts `call` in the place of the system's own `name`.
+  --- Internal: replaces the system function `name` with `call`.
   function take(self, name: string, call: any)
     Untyped.put(self.real, name, testing.swap_call(name, call))
     Untyped.put(self.ours, name, call)
@@ -393,7 +394,7 @@ local class Record
     if not ok then error(why, 0) end
   end
 
-  --- Gives [`cosmic.sys`] its own calls back.
+  --- Restores the original [`cosmic.sys`] functions.
   function close(self)
     if self.closed then return end
     self.closed = true
@@ -412,10 +413,10 @@ local record Disk
   type Record = Record
 end
 
---- Makes each [`sys.fsync`] a success that does nothing, until what it returns closes: keep it in a `<close>`
---- variable. Each real sync waits on whatever else the host writes, and hundreds of them on a busy disk pass a test's
---- deadline. A [`Disk.record`] begun after it still notes each sync. SQLite's syncs are its own: open a file whose test
---- asks nothing of a loss of power with `synchronous = "off"`.
+--- Makes [`sys.fsync`] succeed without syncing until the returned value closes. Keep it in a `<close>` variable. Each
+--- real sync waits on other writes on the host, and hundreds of syncs on a busy disk exceed a test's deadline. A
+--- [`Disk.record`] started after this call still records each sync. SQLite manages its own syncs: for a test that
+--- does not test power loss, open the database with `synchronous = "off"`.
 function Disk.unsynced(): Defer
   local fsync = testing.swap_call("fsync", function(_fd: integer): (true) | (false, string, integer)
     return true
@@ -423,12 +424,12 @@ function Disk.unsynced(): Defer
   return Defer.new(function() local _ = testing.swap_call("fsync", fsync) end)
 end
 
---- The name a descriptor's directory gives `name`.
+--- Returns the path to `name` under the directory open on descriptor `dir`.
 local function under(dir: integer, name: string): string
   return ("/proc/self/fd/%d/%s"):format(dir, name)
 end
 
---- Begins a record of `root`, a directory, until what it returns closes: keep it in a `<close>` variable.
+--- Starts recording changes under directory `root` until the returned record closes. Keep it in a `<close>` variable.
 function Disk.record(root: string): Record
   local disk: Record = {
     root = root, nodes = {}, names = {}, changes = {}, now = {}, real = {}, ours = {},
@@ -474,7 +475,7 @@ function Disk.record(root: string): Record
     if node == nil then return write(fd, data, from, count) end
     local put, why, errno = write(fd, data, from, count)
     if put == nil then return nil, why, errno end
-    -- Read after the write: a descriptor that appends had another place before it.
+    -- Read the offset after the write: an append descriptor had a different position before it.
     local at = assert(sys.lseek(fd, 0, sys.SEEK_CUR)) - put
     local first = from or 1
     disk:note("write", node, at, data:sub(first, first + put - 1))
@@ -645,7 +646,8 @@ function Disk.record(root: string): Record
   return disk
 end
 
---- Draws from the bytes of `input`, two for each draw, and 0 once they are used up: a run whose draws are one text.
+--- Returns a source that draws from `input`, using two bytes per draw and 0 once `input` runs out, so a run's draws
+--- fit in one string.
 function Disk.draws(input: string): Fuzz.Source
   local at = 1
   return {

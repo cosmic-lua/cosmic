@@ -11,30 +11,23 @@
 ---     notice LICENSE.md                a file under the tree, the whole of it
 ---     notice src/lua.h:524-543         or those lines of it, 1-based
 ---
---- `notice` repeats, and every key but `notice` is read once, the first
---- line naming it winning, as [`bin/vendor`] reads its own. A PIN is part
---- of what the core is built from ([`internal.build.identity.record_fingerprint`]'s image
---- hash), so correcting one of these lines reboots the core as a
---- version bump does. What cosmic's build links in without vendoring it
---- -- zig's own runtime, the musl libc the Linux cores are static
---- against, and the system call tables Cosmopolitan libc's
---- pledge-linux.c is ported into core/promises.c from -- has a record of
---- the same grammar at `internal/build/bom/<name>.pin`, its notices beside it. A
---- tree's patches under `patch/<name>/` are listed with it, and so are the
---- files of the tree that descend from it whole (`descendants`), so a
---- reader knows the code is not upstream's as published.
+--- `notice` may repeat. Every other key is read once, with the first line winning, matching [`bin/vendor`]. A PIN is
+--- part of what the core is built from ([`internal.build.identity.record_fingerprint`]'s image hash), so correcting
+--- one of these lines reboots the core as a version bump does. Components that cosmic's build links in without
+--- vendoring have a record of the same grammar at `internal/build/bom/<name>.pin`, with their notices beside it.
+--- These are zig's own runtime, the musl libc that the Linux cores link statically against, and the system call
+--- tables ported from Cosmopolitan libc's pledge-linux.c into core/promises.c. A tree's patches under `patch/<name>/`
+--- are listed with the component, along with any files in the tree that descend from it whole (`descendants`). That
+--- shows the code is not upstream's as published.
 ---
---- The tool's database carries two tables built from these (see
---- [`internal.build.schema`]): `components`, a row each, and `notices`, each
---- notice's text under the component that names it. [`bom.fill`] writes
---- them when the tool is built ([`internal.build.writer`]'s `carried`), and refuses
---- a pin that names no license, so a newly vendored tree cannot ship
---- without one. `cosmic bom` prints them.
+--- The tool's database carries two tables built from these records (see [`internal.build.schema`]): `components` has
+--- one row per component, and `notices` holds each notice's text under the component that names it. [`bom.fill`]
+--- writes both tables when the tool is built (in [`internal.build.writer`]'s `carried`) and refuses a pin that names
+--- no license, so a newly vendored tree cannot ship without one. `cosmic bom` prints them.
 ---
---- TODO: check each `license` as an SPDX expression of known ids rather
---- than taking the line as written, once the tree vendors SPDX's license
---- list to check against; [`internal/build/bom_test.tl`] only holds it to the
---- `SPDX-License-Identifier` tags its tree's own files carry.
+--- TODO: check each `license` as an SPDX expression of known ids rather than taking the line as written, once the
+--- tree vendors SPDX's license list to check against. [`internal/build/bom_test.tl`] only checks it against the
+--- `SPDX-License-Identifier` tags in the tree's own files.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -50,8 +43,8 @@ local plural = require("lang.plural")
 local text = bind.text
 
 local record bom
-  --- One `notice` line: a file under the component's directory, and
-  --- the lines of it to keep; `first` is nil for the whole file.
+  --- One `notice` line: a file under the component's directory and the lines to keep. `first` is nil for the whole
+  --- file.
   record Notice
     file: string
     first?: integer
@@ -64,9 +57,8 @@ local record bom
     mut kind: string
     mut version: string
     mut url: string
-    --- The upstream archive's, as fetched; "" when the record names
-    --- none (a component cosmic does not fetch itself, or one whose
-    --- upstream publishes another digest).
+    --- The digest of the upstream archive as fetched, or "" if the record omits this digest (a component cosmic does
+    --- not fetch itself, or a component whose upstream publishes another digest).
     mut sha256: string
     --- As `sha256`, for the upstream that publishes SHA3-256.
     mut sha3_256: string
@@ -83,9 +75,8 @@ local record bom
     url: string
     sha256: string
     sha3_256: string
-    --- `<file> <sha256>`, one per line: first the files of the tree that
-    --- descend from the component whole, then `patch/<name>/<file>` in name
-    --- order; "" for a component shipped as published.
+    --- `<file> <sha256>`, one per line: first the tree's files that descend from the component whole, then
+    --- `patch/<name>/<file>` in name order. It is "" for a component shipped as published.
     patches: string
   end
 end
@@ -93,7 +84,8 @@ end
 --- The kinds a component may be: CycloneDX's own words for them.
 local kinds: {string:boolean} = { library = true, data = true, test = true }
 
---- A `notice` line's value: `path` or `path:first-last`.
+--- Parses a `notice` line's value (`path` or `path:first-last`), or returns nil and an error message if it is
+--- invalid.
 local function notice_of(value: string): bom.Notice?, string
   local file, first, last = value:match("^(.-):(%d+)%-(%d+)$")
   if file == nil then
@@ -109,10 +101,9 @@ local function notice_of(value: string): bom.Notice?, string
   return { file = file, first = from, last = to }, ""
 end
 
---- A record's text as a component named `name`: `version`, `url` and
---- `license` must be present; `sha256`, `sha3-256` and `kind` may be
---- absent. Keys this grammar does not know -- `strip`, `keep` and the
---- rest [`bin/vendor`] reads -- are skipped.
+--- Parses `source` into a component named `name`. `version`, `url` and `license` must be present. `sha256`,
+--- `sha3-256` and `kind` are optional. Unknown keys, such as `strip`, `keep` and the rest that [`bin/vendor`] reads,
+--- are skipped. Returns nil and an error message if parsing fails.
 function bom.parse(name: string, source: string): bom.Component?, string
   local component: bom.Component = { name = name, kind = "library", version = "",
     url = "", sha256 = "", sha3_256 = "", license = "", notices = {} }
@@ -168,7 +159,7 @@ function bom.parse(name: string, source: string): bom.Component?, string
   return component, ""
 end
 
---- A notice's text, read from under `directory`.
+--- Reads `notice` from under `directory` and returns its text, or nil and an error message if reading fails.
 local function notice_text(directory: string, notice: bom.Notice): string?, string
   local path = directory .. "/" .. notice.file
   local data, trouble = Fs.read(path)
@@ -198,17 +189,17 @@ local function notice_text(directory: string, notice: bom.Notice): string?, stri
   return table.concat(kept, "\n") .. "\n", ""
 end
 
---- The files of the tree that descend whole from a vendored tree, by its
---- name: the standard library's declarations the checker types a program against ([`lang/stdlib.d.tl`]) were
---- written from tl's, not tl's own source. They are listed with the tree's patches, as modified rather than patched. The
---- binary carries their text, with [`lang/prelude.d.tl`]'s, as rows of `decls` ([`lang.checker_declarations`]), for the
+--- Files in the tree that descend whole from a vendored tree, keyed by the component name. The standard library
+--- declarations that the checker types programs against ([`lang/stdlib.d.tl`]) were written from tl's declarations,
+--- not tl's own source. These files are listed with the tree's patches as modified rather than patched. The binary
+--- carries their text, along with [`lang/prelude.d.tl`], as rows of `decls` ([`lang.checker_declarations`]) for
 --- projects the checker types.
 local descendants: {string:{string}} = {
   tl = { "lang/stdlib.d.tl" },
 }
 
---- The tree's `descendants`, then the files under `patch/<name>/`, each
---- with its sha256, one per line.
+--- Returns the tree's `descendants` for `name`, followed by the files under `patch/<name>/`, each with its sha256,
+--- one per line. Returns nil and an error message on failure.
 local function patches_of(root: string, name: string): string?, string
   local lines: mut {string} = {}
   for _, file in ipairs(descendants[name] or {}) do
@@ -217,7 +208,8 @@ local function patches_of(root: string, name: string): string?, string
     if there == nil then
       return nil, tostring(there_trouble)
     end
-    -- A tree shaped like cosmic's own need not have it, but one that cannot be read is not left out of the list.
+    -- A tree shaped like cosmic's own need not have this file, but a file that exists and cannot be read fails
+    -- instead of being skipped.
     if there.exists then
       local data, read_trouble = Fs.read(path)
       if data == nil then
@@ -252,8 +244,8 @@ local function patches_of(root: string, name: string): string?, string
   return table.concat(lines, "\n"), ""
 end
 
---- The entries of `directory`, or none when there is no such directory:
---- a tree shaped like cosmic's own need not vendor anything.
+--- Returns the entries of `directory`, or an empty list if `directory` does not exist (a tree shaped like cosmic's
+--- own need not vendor anything). Returns nil and an error message on failure.
 local function entries(directory: string): {string}?, string
   local exists_status, trouble = Fs.status(directory)
   if exists_status == nil then
@@ -276,8 +268,8 @@ local record Record
   directory: string
 end
 
---- Where the records sit, sorted by name: every `vendor/*/PIN`, then
---- every `internal/build/bom/*.pin`.
+--- Returns all component records under `root`, sorted by name: every `vendor/*/PIN`, then every
+--- `internal/build/bom/*.pin`. Returns nil and an error message on failure.
 local function records(root: string): {Record}?, string
   local found: mut {Record} = {}
   local vendored, trouble = entries(root .. "/vendor")
@@ -318,11 +310,9 @@ local function records(root: string): {Record}?, string
   return found, ""
 end
 
---- Writes the tree at `root`'s components and their notices into the
---- `components` and `notices` tables of the database `db` holds as
---- `qualifier` (`"main."`, say), which must be empty. Fails, writing
---- nothing it has not already, on a record that does not parse or a
---- notice that cannot be read.
+--- Writes the components and notices from the tree at `root` into the `components` and `notices` tables of `db` under
+--- `qualifier` (such as `"main."`). Those tables must be empty. Returns false and an error message if a record does
+--- not parse or a notice cannot be read, stopping without writing further rows.
 function bom.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string
   local found, trouble = records(root)
   if found == nil then
@@ -371,7 +361,7 @@ function bom.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, 
   return true, ""
 end
 
---- Every component `db` holds, by name.
+--- Returns every component in `db`, ordered by name. Returns nil and an error message if the query fails.
 function bom.rows(db: Build): {bom.Row}?, string
   local rows, trouble = db:rows(
     "SELECT name, kind, version, license, url, sha256, sha3_256, patches " ..
@@ -394,7 +384,7 @@ local record Patches
   modified: {string}
 end
 
---- `row`'s patches text read into its two lists, or nil and why when a line of it names no path.
+--- Reads `row`'s patches text into its two lists. Returns nil and an error message if a line names no path.
 local function patches_in(row: bom.Row): Patches?, string
   local patched: mut {string} = {}
   local modified: mut {string} = {}
@@ -410,8 +400,9 @@ local function patches_in(row: bom.Row): Patches?, string
   return { patched = patched, modified = modified }, ""
 end
 
---- One object per component, for `cosmic bom --json`: its name, kind, version, license and url, the digests of what was
---- fetched, the paths of cosmic's patches to it (`patched`) and of the tree's files that descend from it (`modified`).
+--- Returns one JSON object per component in `rows`, for `cosmic bom --json`. Each object includes the component's
+--- name, kind, version, license, url, fetched digests, patch paths (`patched`) and modified descendant file paths
+--- (`modified`). Returns nil and an error message if a component's patches text is invalid.
 function bom.objects(rows: {bom.Row}): {{string: Json.Value}}?, string
   local objects: mut {{string: Json.Value}} = {}
   for _, row in ipairs(rows) do
@@ -435,9 +426,10 @@ function bom.objects(rows: {bom.Row}): {{string: Json.Value}}?, string
   return objects, ""
 end
 
---- One line per component: name, version, license, and whether cosmic
---- patches it or carries a modified descendant of it -- or, for data upstream releases on its own schedule (the
---- CA roots, the time zones), that `cosmic pack --refresh` updates it.
+--- Returns one summary line per component in `rows`: name, version, license, and whether cosmic patches it or carries
+--- a modified descendant. For data that upstream releases on its own schedule (the CA roots, the time zones), the
+--- line notes that `cosmic pack --refresh` updates it. Returns nil and an error message if a component's patches text
+--- is invalid.
 function bom.lines(rows: {bom.Row}): {string}?, string
   local lines: mut {string} = {}
   for _, row in ipairs(rows) do
@@ -466,11 +458,10 @@ function bom.lines(rows: {bom.Row}): {string}?, string
   return lines, ""
 end
 
---- Every notice `db` holds, each under a heading naming its component
---- and file, in component order. A component that ships no notice --
---- public domain, or a license such as MPL-2.0 that asks instead that a
---- recipient be told where the source is -- gets its heading and that
---- source.
+--- Returns every notice in `db`, ordered by component, each under a heading naming its component and file. A
+--- component that ships no notice (for example, public domain, or a license such as MPL-2.0 that instead requires
+--- telling recipients where the source is) gets its heading and that source. Returns nil and an error message if the
+--- query fails.
 function bom.notices(db: Build): string?, string
   local rows, trouble = db:rows(
     "SELECT c.name, c.version, c.license, c.url, n.file IS NULL, " ..
@@ -491,10 +482,9 @@ function bom.notices(db: Build): string?, string
   return table.concat(parts, "\n"), ""
 end
 
---- The rows as a CycloneDX 1.6 document, `subject` naming what they
---- are the materials of. A component's archive hash goes with the
---- distribution reference it came from: it is upstream's as published,
---- which a patched or modified component's code no longer is.
+--- Formats `rows` as a CycloneDX 1.6 document for `subject` at `version`. Each component's archive hash is attached
+--- to its distribution reference because it is the hash of upstream's published archive, not of a patched or modified
+--- component's code. Returns nil and an error message if formatting fails.
 function bom.cyclonedx(rows: {bom.Row}, subject: string, version: string): string?, string
   local components: mut {Json.Value} = {}
   for _, row in ipairs(rows) do

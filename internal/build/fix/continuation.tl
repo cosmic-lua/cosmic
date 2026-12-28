@@ -1,29 +1,30 @@
---- Where a line that is not the start of a statement begins: the fourth layer of the Teal formatter, between
---- [`internal.build.fix.blocks`] (the lines that begin a body item or end a body) and [`internal.build.fix.layout`] (which writes
---- them).
+--- Computes the starting column for lines that do not begin a statement. This is the fourth layer of the Teal
+--- formatter, between [`internal.build.fix.blocks`] (lines that begin a body item or end a body) and
+--- [`internal.build.fix.layout`] (which writes them).
 ---
 --- A line that continues a statement is indented from the brackets open where it starts:
---- - a line inside a bracket begins two columns past the line that opened the bracket (four in a block header: the
----   condition of an `if`, `elseif`, `while` or `until`, the head of a `for`, and the signature of a
----   function), and a line that continues an entry rather than begins the next goes two further;
---- - a bracket that holds one expression, not a list of entries (a parenthesized expression, an index, a key),
----   gives its lines the one indentation;
---- - a closing bracket that begins a line stands level with the line that opened its bracket;
---- - a parameter list whose first parameter follows its `(` lines the rest up under that one;
---- - an `if` expression is a bracket from its `if` to its `end`: its `then`, `elseif`, `else` and `end` that begin a line
----   are continuation lines, two columns in from the line the `if` is written on and level with each other, as are the
----   condition and the value of an arm that begin a line, and a line that continues one is two further;
---- - outside any bracket a line continues its statement two columns in from the statement, four in a header;
---- - the body of a function written in an expression is indented from the line the `function` is written on, and
----   its `end` returns to that line's indentation, so a function opens wherever its line sits;
---- - a bracket opened in the statement around a function belongs to that statement: the lines of the function's
----   own statements are laid out from the brackets they open.
---- The roles of [`internal.build.fix.roles`] and the tree decide what an entry is; a line break the source did not have is
---- never added.
+--- - A line inside a bracket begins two columns past the line that opened the bracket, or four columns in a block
+---   header (the condition of an `if`, `elseif`, `while` or `until`, the head of a `for`, and the signature of a
+---   function). A line that continues an entry rather than beginning the next goes two columns further.
+--- - A bracket that holds one expression rather than a list of entries (a parenthesized expression, an index or a
+---   key) gives its lines a single indentation.
+--- - A closing bracket that begins a line stands level with the line that opened its bracket.
+--- - A parameter list whose first parameter follows its `(` aligns the remaining parameters under the first.
+--- - An `if` expression is a bracket from its `if` to its `end`. When `then`, `elseif`, `else`, `end`, or an arm's
+---   condition or value begins a line, it is a continuation line two columns in from the `if` line and level with the
+---   others. A line that continues a condition or value goes two columns further.
+--- - Outside any bracket, a line continues its statement two columns in from the statement, or four in a header.
+--- - The body of a function written in an expression is indented from the line the `function` is written on, and its
+---   `end` returns to that line's indentation, so a function opens wherever its line sits.
+--- - A bracket opened in the statement around a function belongs to that statement. The lines of the function's own
+---   statements are laid out from the brackets they open.
 ---
---- A [`Continuation.Cursor`] follows the tokens in the order they are written and tells the column a line beginning
---- with a token takes, from what was written before. It also records how far each token moved from the column it
---- was written at, which a comment that keeps its column moves by.
+--- The roles of [`internal.build.fix.roles`] and the tree decide what an entry is. This layer never adds a line break
+--- that is not in the source.
+---
+--- A [`Continuation.Cursor`] follows tokens in the order they are written and computes the starting column for a line
+--- beginning with a token, based on what was written before. It also records how far each token moved from its source
+--- column; a comment that keeps its column moves by that amount.
 local Ast = require("lang.ast")
 local Blocks = require("internal.build.fix.blocks")
 local Lexer = require("lang.lexer")
@@ -36,7 +37,7 @@ local record Continuation
     close: integer
     --- Whether it holds one expression and no list of entries.
     single: boolean
-    --- Whether it is a parameter list, whose first parameter lines the rest up when it follows the `(`.
+    --- Whether it is a parameter list whose first parameter aligns the remaining parameters when it follows the `(`.
     params: boolean
     --- For a parameter list, whether its first parameter is on the line of the `(`.
     inline: boolean
@@ -92,7 +93,7 @@ local record Continuation
     single: boolean
     --- Whether it is an `if` expression.
     arms: boolean
-    --- The column a parameter list's first parameter is at, once it follows the `(`.
+    --- The column of a parameter list's first parameter, when it follows the `(`.
     mut align: integer?
   end
 
@@ -125,28 +126,28 @@ local record Continuation
     mut rows: mut {integer: integer}
   end
 
-  --- The plan of the tree `listed` holds, a parse without errors.
+  --- Returns the plan for the tree in `listed` (a parse without errors).
   of: function(listed: Nodes.Listed): Plan
 
-  --- A cursor at the start of the file.
+  --- Returns a cursor at the start of the file.
   start: function(plan: Plan, levels: Blocks.Levels): Cursor
 
-  --- The column a line that begins with token `t` takes, given what was written before it.
+  --- Returns the column for a line that begins with token `t`, given what was written before it.
   column: function(cursor: Cursor, t: integer): integer
 
-  --- Notes that token `t` was written at output column `col`, `x` being the column it began at in the source.
-  --- `text` is what was written and `line_start` whether it began its line.
+  --- Records that token `t` was written at output column `col`, from starting column `x` in the source. `text` is the
+  --- written text, and `line_start` is whether it began its line.
   wrote: function(cursor: Cursor, t: integer, col: integer, x: integer, text: string, line_start: boolean)
 
-  --- How far the line that token `t` was written on moved: its first token from the column it began at, or for the
-  --- operand that took the line of an operator that moved, from the column of that operator.
+  --- Returns how far the line containing token `t` moved: the shift of its first token from its source column, or for
+  --- an operand that took the line of a moved operator, from that operator's column.
   row_shift: function(cursor: Cursor, t: integer): integer
 end
 
---- The columns a level is indented, and a line that continues is.
+--- The number of columns to indent a level or a continuation line.
 local STEP <const>: integer = 2
 
---- The indentation a line in a block header is further than the statement.
+--- The extra indentation for a line in a block header relative to its statement.
 local HEADER <const>: integer = 4
 
 --- The kinds of node whose tokens are a block header (the tokens after the keyword up to the `then` or `do` that
@@ -156,7 +157,7 @@ local HEADED <const>: {string: boolean} = { While = true, ForNum = true, ForIn =
 --- The token that closes each bracket.
 local CLOSERS <const>: {string: string} = { ["("] = ")", ["["] = "]", ["{"] = "}", ["if"] = "end" }
 
---- The children of `kids` from the `from`th on.
+--- Returns the children of `kids` starting at index `from`.
 local function rest(kids: {Ast.Node}, from: integer): {Ast.Node}
   local found: mut {Ast.Node} = {}
   for i = from, #kids do
@@ -186,7 +187,7 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
   local swallows: mut {integer: boolean} = {}
   local tables: mut {Continuation.Table} = {}
 
-  --- Whether token `i` is the token `text`.
+  --- Returns true if token `i` has text `text`.
   local function spells(i: integer, text: string): boolean
     return i >= 1 and i <= count and Lexer.text(tokens, i) == text
   end
@@ -202,9 +203,8 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
     end
   end
 
-  --- Records the bracket from `open`, the token `text`, to `close`, whose entries begin with `items`: nothing is
-  --- recorded where the tokens are not the ones the bracket is spelled with (a call written `f{}` or `f""` has
-  --- none).
+  --- Records the bracket from `open` (token `text`) to `close`, with entries beginning at `items`. Does nothing if
+  --- the tokens do not match the bracket spelling (such as a call written `f{}` or `f""`).
   local function bracket(open: integer, close: integer, text: string, items: {Ast.Node}, single: boolean,
                          params: boolean)
     if not spells(open, text) or not spells(close, CLOSERS[text] or "") or close < open then
@@ -221,7 +221,7 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
     end
   end
 
-  --- The children of `kids` whose kind is `kind`.
+  --- Returns the children of `kids` with kind `kind`.
   local function of_kind(kids: {Ast.Node}, kind: string): {Ast.Node}
     local found: mut {Ast.Node} = {}
     for _, kid in ipairs(kids) do
@@ -232,7 +232,7 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
     return found
   end
 
-  --- The body block among `kids`, if there is one.
+  --- Returns the body block among `kids`, or nil if `kids` contains no body block.
   local function body_of(kids: {Ast.Node}): Ast.Node?
     return of_kind(kids, "Block")[1]
   end
@@ -249,7 +249,7 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
         bare[i] = true
       end
     end
-    -- The `must` of `e!` holds no token (an empty range before `e`), and its argument is no sugar.
+    -- The `must` of `e!` holds no token (an empty range before `e`), and its argument is not sugar.
     local bang = kind == "Call" and head ~= nil and head.last < head.first
     if (kind == "Call" or kind == "MethodCall") and kids[2] ~= nil and not bang then
       local callee_end = (head or base).last + (if kind == "Call" then 1 else 3 end)
@@ -287,7 +287,7 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
       bracket(base.first, base.last, "(", { head }, true, false)
     elseif kind == "Fn" or kind == "Method" then
       local params = of_kind(kids, "Param")
-      -- A method's parameters open after its name, and after its type parameters where it has some.
+      -- A method's parameters open after its name, or after its type parameters if it has any.
       local typeparams = of_kind(kids, "TypeParam")
       local last_typeparam = typeparams[#typeparams]
       local open = base.first
@@ -377,8 +377,8 @@ function Continuation.start(plan: Continuation.Plan, levels: Blocks.Levels): Con
   }
 end
 
---- The column of a statement `depth` bodies in: two for each body, counted from the line of the innermost function
---- written in an expression that is open.
+--- Returns the column of a statement nested `depth` bodies deep: two columns per body, counted from the line of the
+--- innermost open function written in an expression.
 local function margin(cursor: Continuation.Cursor, depth: integer): integer
   for i = #cursor.literals, 1, -1 do
     local literal = cursor.literals[i]
@@ -424,8 +424,8 @@ function Continuation.wrote(cursor: Continuation.Cursor, t: integer, col: intege
   end
   cursor.shifts[t] = col - (x - 1)
   cursor.rows[t] = cursor.row
-  -- A token with a line break in it (a long string) leaves the line it ends on, whose bytes are the source's and
-  -- whose indentation is its own.
+  -- A token with a line break (such as a long string) ends on a line whose bytes come from the source and whose
+  -- indentation is its own.
   local last_line = text:match("\n([^\n]*)$")
   if last_line ~= nil then
     cursor.indent = #(last_line:match("^[ \t]*") or "")

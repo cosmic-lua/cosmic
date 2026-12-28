@@ -1,11 +1,11 @@
---- Checks for the tests of [`internal.build.fix.layout`]: a source laid out and held to what holds for any source (no token or
---- comment changes, the tree is the same, laying out what is laid out changes nothing), and the ways a test spoils
---- a laid-out source without changing what it means.
+--- Checks for the [`internal.build.fix.layout`] tests. This module lays out a source, verifies invariants that hold
+--- for any source (no token or comment changes, the tree stays the same, and laying out the result again changes
+--- nothing), and provides helpers that alter a laid-out source without changing its meaning.
 ---
---- What a layout may change, and the checks leave out: the comma of a table that is added or dropped before its
---- `}`, and the break before a binary operator that begins a line, which the layout moves behind the operator.
---- What else it may change is the breaks: it takes none away, and adds one only before a token that
---- [`internal.build.fix.breaks`] names, where a break alone leaves the tree of the source as it was.
+--- The checks ignore two allowed layout changes: a table comma added or dropped before `}`, and a break before a
+--- binary operator that begins a line, which the layout moves after the operator. The layout may also change line
+--- breaks: it removes none, and adds a break only before a token that [`internal.build.fix.breaks`] names, if that
+--- break alone leaves the tree unchanged.
 local Ast = require("lang.ast")
 local Blocks = require("internal.build.fix.blocks")
 local Breaks = require("internal.build.fix.breaks")
@@ -19,34 +19,35 @@ local Roles = require("internal.build.fix.roles")
 local trivia_fixture = require("internal.build.fix.trivia_fixture")
 
 local record Check
-  --- The line structure of `source`: for each token and for each comment whether a break lies before it and
-  --- whether a blank line does, with the break before a binary operator that begins a line counted before the
-  --- operand after it, where the layout puts it.
+  --- Returns the line structure of `source`, recording for each token and comment whether a line break or a blank
+  --- line precedes it. A break before a binary operator that begins a line is counted before the operand after it,
+  --- where the layout puts it.
   breaks_of: function(source: string): string
-  --- `source` laid out, which must succeed with the tokens, comments and tree of `source`, keep its line structure but
-  --- for the breaks it adds (each before a token that [`internal.build.fix.breaks`] names, and each alone leaving the tree as
-  --- it was) and be a fixed point.
+  --- Lays out and returns `source`. Asserts that layout succeeds, preserves the tokens, comments and tree of
+  --- `source`, is a fixed point, and keeps the line structure except for added breaks. Each added break must precede
+  --- a token named by [`internal.build.fix.breaks`] and alone leave the tree unchanged.
   laid: function(source: string): string
   --- Asserts that `source` is laid out as `want`.
   lays: function(source: string, want: string)
   --- Asserts that `source` is refused.
   refuses: function(source: string)
-  --- `source` with the gap between each two neighbours on a line replaced by a draw of spaces and tabs, except
-  --- inside a type, where the gap is the author's own.
+  --- Returns `source` with each gap between neighbours on a line replaced by spaces and tabs chosen from `seed`,
+  --- except inside a type, where the author's gap is kept.
   respaced: function(source: string, seed: integer): string
-  --- `source` with the indentation of each line drawn again, except a line that continues a type (whose spacing is
-  --- the author's); a comment on a line of its own gets that of the code after it, so it stays lined up. A comment
-  --- past the last token is left as it is.
+  --- Returns `source` with each line's indentation redrawn using `seed`, except lines that continue a type (which
+  --- keep the author's spacing). A comment on its own line gets the indentation of the code after it so it stays
+  --- aligned. A comment after the last token is left unchanged.
   reindented: function(source: string, seed: integer): string
-  --- `source` with line breaks moved: some gaps on a line become a break and some breaks a space, each only where
-  --- the tree stays the same. It parses the source once for each gap it moves, so it is for tiny sources.
+  --- Returns `source` with line breaks moved using `seed`: some gaps on a line become breaks and some breaks become
+  --- spaces, each only if the tree stays the same. It parses the source once for each gap it moves, so it is for tiny
+  --- sources.
   rebroken: function(source: string, seed: integer): string
-  --- `source` with every break between two tokens made a space where the tree stays the same: the longest lines
-  --- it can have. It parses the source once for each break, so it is for tiny sources.
+  --- Returns `source` with every line break between two tokens replaced by a space if the tree stays the same,
+  --- producing the longest possible lines. It parses the source once for each break, so it is for tiny sources.
   joined: function(source: string): string
 end
 
---- The next pseudo-random number after `state`, in 0 to 2^31.
+--- Returns the next pseudo-random number after `state`, in 0 to 2^31.
 local function next_state(state: integer): integer
   return (state * 1103515245 + 12345) % 2147483648
 end
@@ -80,8 +81,8 @@ local function parsed_of(source: string): Parser.Parsed, Lexer.Lexed
   return parsed, lexed
 end
 
---- Whether item `i` of `items` is a comma that a layout may add or drop: one on the line of the code before it, with
---- a `}` after it.
+--- Returns true if item `i` of `items` is a comma that a layout may add or drop: a comma on the same line as the
+--- preceding code, followed by `}`.
 local function table_comma(items: {trivia_fixture.Item}, i: integer): boolean
   local item = items[i]
   if item == nil or item.kind ~= "token" or item.text ~= "," or item.newlines > 0 then
@@ -96,8 +97,9 @@ local function table_comma(items: {trivia_fixture.Item}, i: integer): boolean
   return false
 end
 
---- The items of `items` that a layout moves forward: a binary operator that begins a line moves behind the code
---- before it unless a blank line is before it, or a comment ends its line and another lies between it and the code.
+--- Returns the items in `items` that a layout moves forward. A binary operator that begins a line moves after the
+--- preceding code unless a blank line precedes it, or a comment ends its line and another comment lies between it and
+--- the preceding code.
 local function moved_of(items: {trivia_fixture.Item}, operators: {integer: boolean}): {integer: boolean}
   local moved: mut {integer: boolean} = {}
   -- The comments since the last token, and whether the last of them is a trailing one.
@@ -120,9 +122,9 @@ local function moved_of(items: {trivia_fixture.Item}, operators: {integer: boole
   return moved
 end
 
---- The tokens of `source` in order, each with its kind and text, and each comment with the number of tokens before
---- it and its text: a comment before an operator that a layout moves counts the operator among those before it, as
---- the layout writes it.
+--- Returns the tokens of `source` in order (each with its kind and text) and each comment with its text and the count
+--- of preceding tokens. A comment before an operator that the layout moves counts that operator among the preceding
+--- tokens, matching how the layout writes it.
 local function tokens_of(source: string): string
   local parsed, lexed = parsed_of(source)
   local items = trivia_fixture.of(source, lexed.tokens).items
@@ -138,14 +140,14 @@ local function tokens_of(source: string): string
       end
       comments[#comments + 1] = string.format("%d:%s", #tokens + (if moved[next_at] == true then 1 else 0 end), item.text)
     elseif not table_comma(items, i) and item.text ~= ";" then
-      -- A `;` ends a statement and is no part of the tree: the layout deletes it.
+      -- A `;` ends a statement and is not part of the tree. The layout deletes it.
       tokens[#tokens + 1] = item.kind .. ":" .. item.text
     end
   end
   return table.concat(tokens, "\0") .. "\1" .. table.concat(comments, "\0")
 end
 
---- The tree of `source` as text, without positions ([`lang.ast_dump`]); it asserts that `source` parses.
+--- Returns the tree of `source` as text without positions ([`lang.ast_dump`]). Asserts that `source` parses.
 local function shape_of(source: string): string
   local parsed = parsed_of(source)
   local first = parsed.errors[1]
@@ -155,15 +157,15 @@ local function shape_of(source: string): string
   return Dump.dump(parsed.chunk)
 end
 
---- The line structure of one token or comment: whether a break lies before it (`n`) and whether a blank line does
---- (`b`), each `-` where not.
+--- The line structure of one token or comment: `n` if a break precedes it and `b` if a blank line precedes it, with
+--- `-` for each that does not.
 local record Flag
   --- The index of the token, 0 for a comment.
   token: integer
   flag: string
 end
 
---- The flags of the tokens of `source` and of its comments, in order.
+--- Returns the flags for the tokens and comments of `source`, in order.
 local function flags_of(source: string): {Flag}, {Flag}
   local parsed, lexed = parsed_of(source)
   local stream = trivia_fixture.of(source, lexed.tokens)
@@ -173,17 +175,18 @@ local function flags_of(source: string): {Flag}, {Flag}
   local comments: mut {Flag} = {}
   -- Whether the operand after an operator that begins a line is to take its break.
   local owed = false
-  -- The first item the layout keeps: a `;` before it is no part of the tree, and the layout deletes it.
+  -- The first item the layout keeps. A `;` before it is not part of the tree, and the layout deletes it.
   local lead = 1
   while items[lead] ~= nil and items[lead].kind == "token" and items[lead].text == ";" do
     lead = lead + 1
   end
-  -- Whether a `;` the layout deletes had a break before it, and a blank line, which move to the token or comment
-  -- after it on its line ([`internal.build.fix.layout`]'s `without_semicolons`).
+  -- Whether a deleted `;` had a preceding break or blank line. Both move to the next token or comment on its line
+  -- ([`internal.build.fix.layout`]'s `without_semicolons`).
   local semicolon_owes, owed_blank = false, false
   for i, item in ipairs(items) do
     local carried = false
-    -- Whether a run of deleted `;` ends just before the item, which keeps the run's blank line, on its line or not.
+    -- Whether a run of deleted `;` ends just before this item. That item keeps the run's blank line whether or not it
+    -- is on the same line.
     local ran = false
     if item.kind == "token" and item.text == ";" then
       if item.newlines > 0 and not semicolon_owes then
@@ -196,8 +199,8 @@ local function flags_of(source: string): {Flag}, {Flag}
       ran = semicolon_owes
       semicolon_owes = false
     end
-    -- The end of the file is left out: whether a final break precedes it is the file's last newline. So are the
-    -- breaks before the first item kept, which are dropped unless a `#!` line comes first.
+    -- The end of the file is omitted: a break before it is the file's final newline. Breaks before the first kept
+    -- item are also omitted. They are dropped unless a `#!` line comes first.
     if item.kind ~= "eof" and (i > lead or stream.shebang ~= nil) then
       local breaks = (item.newlines > 0 and moved[i] ~= true) or (owed and item.kind == "token") or carried
       local flag = (if breaks then "n" else "-" end) .. (if item.blank or (ran and owed_blank) then "b" else "-" end)
@@ -227,19 +230,19 @@ function Check.breaks_of(source: string): string
   return table.concat(words, " ") .. "|" .. table.concat(more, " ")
 end
 
---- `source` with a break in the gap before token `t`, which has none before it.
+--- Returns `source` with a line break inserted in the gap before token `t`, which has no break before it.
 local function broken_before(source: string, t: integer): string
   local lexed = Lexer.lex(source, "f.tl")
   local before = Lexer.offset(lexed.tokens, t - 1) + #Lexer.text(lexed.tokens, t - 1)
   return source:sub(1, before - 1) .. "\n" .. source:sub(Lexer.offset(lexed.tokens, t))
 end
 
---- Asserts that `got`, the layout of `source`, has the breaks of `source` and no others but the ones the plan of
---- [`internal.build.fix.breaks`] allows, and that each of those alone leaves the tree of `source`.
+--- Asserts that `got` (the layout of `source`) has the same breaks as `source`, except for breaks allowed by
+--- [`internal.build.fix.breaks`]. Also asserts that each added break alone leaves the tree of `source` unchanged.
 local function breaks_added(source: string, got: string)
   local was_tokens, was_comments = flags_of(source)
   local now_tokens, now_comments = flags_of(got)
-  --- Fails with `why` about `source` and its layout `got`.
+  --- Raises an error with `why`, `source`, and its layout `got`.
   local function fail(why: string)
     error(string.format("%q: %s: %q", source, why, got))
   end
@@ -292,9 +295,9 @@ function Check.refuses(source: string)
   assert(got == nil, string.format("%q was laid out as %q", source, tostring(got)))
 end
 
---- For each token, the line on which the statement, member or value that holds it begins: that of the latest token
---- at its depth that begins one. The type of a token keeps the columns of its lines relative to that line, and so does
---- the body of a record, an interface or an enum, relative to the line of its declaration.
+--- Returns, for each token, the starting line of the statement, member or value that holds it: the line of the latest
+--- token at its depth that begins one. A token's type keeps its line columns relative to that line. A record,
+--- interface or enum body keeps its columns relative to its declaration line.
 local function statement_lines(chunk: Ast.Chunk, roled: Roles.Roled): {integer}
   local tokens = chunk.tokens
   local levels = Blocks.of(Nodes.of(chunk))
@@ -348,8 +351,8 @@ function Check.respaced(source: string, seed: integer): string
       elseif continues and item.newlines == 0 and before ~= nil then
         out[#out + 1] = source:sub(before.offset + #before.text, item.offset - 1)
       elseif continues then
-        -- The author's spacing of a type, the columns of its lines among it, taken in with the line its statement
-        -- begins on.
+        -- The author's spacing for a type: its line columns adjusted by the indentation dropped from its statement's
+        -- first line.
         local by = dropped[lines[item.token] or 0] or 0
         out[#out + 1] = ("\n"):rep(item.newlines) .. (" "):rep(math.max(0, item.x - 1 - by))
       elseif item.newlines > 0 then
@@ -374,7 +377,7 @@ function Check.reindented(source: string, seed: integer): string
   local lines = statement_lines(parsed.chunk, roled)
   local stream = trivia_fixture.of(source, lexed.tokens)
   local items = stream.items
-  -- The margin of each item that begins a line, a comment's being that of the first token after it.
+  -- The margin of each item that begins a line. A comment uses the margin of the first token after it.
   local margins: mut {integer: string} = {}
   local state = seed
   local pending: mut {integer} = {}
@@ -445,16 +448,16 @@ function Check.reindented(source: string, seed: integer): string
   return table.concat(out)
 end
 
---- `source` with the gaps between its tokens that `chooses` toggled where the tree stays the same: a gap on a line
---- becomes a break, a single break becomes a space (only that, where `joining` is set).
+--- Returns `source` with each gap between tokens selected by `chooses` toggled if the tree stays the same. An inline
+--- gap becomes a break, and a single break becomes a space. If `joining` is true, only single breaks become spaces.
 local function toggled(source: string, chooses: function(item: trivia_fixture.Item): boolean, joining: boolean): string
   local want = shape_of(source)
   local lexed = Lexer.lex(source, "f.tl")
   local stream = trivia_fixture.of(source, lexed.tokens)
   local items = stream.items
   local shebang = stream.shebang
-  -- For each gap between two tokens, the gap as it stands and whether it may change. A comment keeps its line, and
-  -- so does the token after one.
+  -- For each gap between two tokens, the current gap and whether it may change. A comment keeps its line, and so does
+  -- the token after a comment.
   local gaps: mut {integer: string} = {}
   for i, item in ipairs(items) do
     local before = items[i - 1]

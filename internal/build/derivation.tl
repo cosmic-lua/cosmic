@@ -17,7 +17,8 @@ local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
 
 local record derivation
-  --- Whether [`derivation.inputs`] stopped on a source of the tree it refused, rather than a trouble of the host.
+  --- Whether [`derivation.inputs`] stopped because it refused a source in the tree, rather than because of a host
+  --- failure.
   record Refusal
     mut refused: boolean
   end
@@ -29,9 +30,8 @@ local record derivation
     source_hash: string
     mapped: boolean
   end
-  --- A source to parse: what [`derivation.fresh`] finds of it. `file` is
-  --- the least file with that content, and `mapped` is whether any file
-  --- with it was derived rather than staged.
+  --- A source to parse, returned by [`derivation.fresh`]. `file` is the lexicographically first file with that
+  --- content, and `mapped` is true if any file with that content was derived rather than staged.
   record Fresh
     source_hash: string
     file: string
@@ -44,16 +44,16 @@ local record derivation
     --- Its rows in every other analysis table ([`packed_parses`]).
     rows: string
   end
-  --- A source [`internal.build.parse_derive`]'s `derive` could not parse, and why: the
-  --- message a parse that stops on it gives.
+  --- A source that [`internal.build.parse_derive`]'s `derive` could not parse, along with the error message produced
+  --- when parsing stops on it.
   record Broken
     source_hash: string
     file: string
     message: string
-    --- The source with the fix of every one of its errors written in, where each fix moves no token
-    --- ([`lang.parser`]'s `Repair`): a text of the same length that parses, each other token where it was. The checker
-    --- reads it to tell, in the same run, what it would say once the fixes are made. nil for any other source: after any
-    --- other error the parser's tree is no whole program.
+    --- The source with each error fixed in place, if every fix moves no token ([`lang.parser`]'s `Repair`). The
+    --- result has the same length, parses, and keeps every other token at its original position. The checker reads it
+    --- to report, in the same run, what it would say once those fixes are made. Nil for any other source, because
+    --- after any other error the parser's tree is not a whole program.
     repaired?: string
   end
 end
@@ -62,11 +62,10 @@ local type Source = derivation.Source
 local text = bind.text
 local analysis_tables = analysis_schema.tables
 
---- A doc guide's import path, the same dotted-name convention every
---- `.tl` file gets: [`doc/guides/quickstart.md`] compiles as
---- [`doc.guides.quickstart`], a guide under `doc/guides/internal/` as
---- `doc.guides.internal.<name>`, and a program's own
---- `cmd/<name>/doc/guides/<guide>.md` as `cmd.<name>.doc.guides.<guide>`.
+--- Returns a doc guide's import path using the same dotted-name convention as `.tl` files:
+--- [`doc/guides/quickstart.md`] compiles as [`doc.guides.quickstart`], a guide under `doc/guides/internal/` as
+--- `doc.guides.internal.<name>`, and a program's own `cmd/<name>/doc/guides/<guide>.md` as
+--- `cmd.<name>.doc.guides.<guide>`.
 local function import_path_of_doc(file: string): string
   return (file:gsub("%.md$", ""):gsub("/", "."))
 end
@@ -75,8 +74,7 @@ local insert_derived =
   "INSERT INTO derived (file, path, kind, origin, from_hash, source, " ..
   "source_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, lower(hex(sha256(?6))))"
 
---- The doc guides with no current `derived` row, each extracted into
---- the test module it is.
+--- Extracts each doc guide that has no current `derived` row into its test module.
 local function derive_doc_guides(db: Database, refusal: derivation.Refusal): boolean, string
   local guides, trouble = db:rows(
     "SELECT path, data, sha256 FROM files " ..
@@ -90,8 +88,8 @@ local function derive_doc_guides(db: Database, refusal: derivation.Refusal): boo
   end
   for _, row in ipairs(guides) do
     local file, doc_source, from_hash = row:text(1), row:bytes(2), row:text(3)
-    -- A dot in the name would read as a directory in the module's (`doc.guides.v1.2`), and whether a guide is
-    -- public is told from where its module sits ([`internal.cosmic.symbols`]'s `is_public_guide`).
+    -- A dot in the file name would read as a directory in the module path (`doc.guides.v1.2`), and
+    -- [`internal.cosmic.symbols`]'s `is_public_guide` decides whether a guide is public from where its module sits.
     if file:match("%.[^/]*%.md$") ~= nil then
       refusal.refused = true
       return false, file .. ": a guide's name holds no dot, since it names the module " ..
@@ -112,9 +110,8 @@ local function derive_doc_guides(db: Database, refusal: derivation.Refusal): boo
   return true, ""
 end
 
---- A template's import path, the convention a `.tl` file gets with its
---- extension swapped: `pages/home.tmpl` is `pages.home`, and a
---- directory's own `init.tmpl` is the directory, `pages`.
+--- Returns a template's import path using the same convention as `.tl` files: `pages/home.tmpl` becomes `pages.home`,
+--- and a directory's `init.tmpl` becomes the directory name (`pages`).
 function derivation.template_module(file: string): string
   local stem = file:gsub("%.tmpl$", "")
   if stem:sub(-5) == "/init" then
@@ -123,12 +120,10 @@ function derivation.template_module(file: string): string
   return (stem:gsub("/", "."))
 end
 
---- The templates with no current `derived` row, each compiled to the
---- module it is ([`cosmic.template`]). One it refuses fails the build
---- with its own `file:line:col` reason. What the compiler last did to a
---- template stands while the analyzer does ([`internal.build.importer`]'s
---- `forget_stale_analysis`): [`cosmic.template`] is in its closure. The module is written in the checker's grammar
---- ([`cosmic.template`]'s `Options`).
+--- Compiles each template with no current `derived` row into its module ([`cosmic.template`]). A template it refuses
+--- fails the build with its own `file:line:col` reason. A compiled template remains valid while the analyzer does
+--- ([`internal.build.importer`]'s `forget_stale_analysis`), because [`cosmic.template`] is in its closure. Each
+--- module is written in the checker's grammar ([`cosmic.template`]'s `Options`).
 local function derive_templates(db: Database, refusal: derivation.Refusal): boolean, string
   local templates, trouble = db:rows(
     "SELECT path, CAST(data AS TEXT), sha256 FROM files " ..
@@ -154,10 +149,8 @@ local function derive_templates(db: Database, refusal: derivation.Refusal): bool
   return true, ""
 end
 
---- The syscall table's declaration and the raw process table's, each
---- generated from its header when the header has no current `derived`
---- row. Only cosmic's own tree has the headers; a project gets the
---- declarations from the binary.
+--- Generates the syscall table and raw process table declarations from their headers whenever a header has no current
+--- `derived` row. Only cosmic's own tree has these headers; a project gets the declarations from the binary.
 local function derive_syscalls(db: Database, refusal: derivation.Refusal): boolean, string
   for _, target in ipairs(gen_syscalls.targets) do
     local file = target.target.header
@@ -187,11 +180,9 @@ local function derive_syscalls(db: Database, refusal: derivation.Refusal): boole
   return true, ""
 end
 
---- Two files that one import path would mean. The build refuses
---- rather than letting one shadow the other. Two declaration files of
---- one path (`x.d.tl` and `x/init.d.tl`) are refused as two sources are;
---- a declaration beside a source is a pair, which the build refuses in
---- its own words ([`lang.driver`]'s `pairing`).
+--- Rejects duplicate import paths so one file cannot shadow another. Two declaration files for the same path
+--- (`x.d.tl` and `x/init.d.tl`) are refused like two source files. A declaration beside a source is a pair, which the
+--- build refuses separately ([`lang.driver`]'s `pairing`).
 local function duplicate_import_paths(db: Database, refusal: derivation.Refusal): boolean, string
   local doubled, trouble = db:rows(
     "SELECT path, group_concat(file, ' and ') FROM (SELECT path, file, kind FROM inputs ORDER BY file) " ..
@@ -207,8 +198,8 @@ local function duplicate_import_paths(db: Database, refusal: derivation.Refusal)
   return true, ""
 end
 
---- Every source no parse has seen, in hash order: the one parse each
---- needs ([`internal.build.parse_derive`]'s `derive`).
+--- Returns every source that has not been parsed yet, in hash order, for [`internal.build.parse_derive`]'s `derive`.
+--- Returns nil and an error message if the query fails.
 function derivation.fresh(db: Database): {derivation.Fresh}?, string
   local rows, trouble = db:rows(
     "SELECT source_hash, min(file), source, max(origin <> 'tree') FROM inputs " ..
@@ -225,20 +216,20 @@ function derivation.fresh(db: Database): {derivation.Fresh}?, string
   return out, ""
 end
 
---- The tables a shared parse packs its rows of ([`packed_parses`]): every
---- analysis table but `requires`, which it holds apart.
+--- The tables whose rows a shared parse packs ([`packed_parses`]): every analysis table except `requires`, which is
+--- stored separately.
 local packed_tables: mut {string} = {}
 for _, name in ipairs(analysis_tables) do
   if name ~= "requires" then packed_tables[#packed_tables + 1] = name end
 end
 
---- A list of hashes, as SQLite's `json_each` reads it: each is hex.
+--- Encodes hex `hashes` as a JSON array string for SQLite's `json_each`.
 local function json_list(hashes: {string}): string
   return '["' .. table.concat(hashes, '","') .. '"]'
 end
 
---- How many cells a row of each of `packed_tables` has after its
---- source hash.
+--- Returns the number of cells after the source hash in a row of each table in `packed_tables`. Returns nil and an
+--- error message if a query fails.
 function derivation.table_widths(db: Sqlite.Handle): {string:integer}?, string
   local widths: mut {string:integer} = {}
   for _, name in ipairs(packed_tables) do
@@ -252,13 +243,13 @@ function derivation.table_widths(db: Sqlite.Handle): {string:integer}?, string
   return widths, ""
 end
 
---- The parse each of `sources` has in the tables, as a shared parse
---- holds it ([`derivation.Parse`]), by hash: its `requires` names, and
---- its rows in each of `packed_tables`, in that order, each table as its
---- name, how many cells a row has after the source hash, and how many
---- rows, on a line, then each row's cells -- `i` and an integer ended by
---- `;`, `t` and a text's length, `:` and the text, or `n` for null. A
---- source with no `parsed` row, or a cell of another kind, has none.
+--- Returns the stored parse for each source in `sources`, keyed by hash, as a [`derivation.Parse`]. Returns nil and
+--- an error message if a query fails.
+---
+--- Each entry holds the source's `requires` names and its packed rows for each table in `packed_tables`, in order.
+--- Each table starts with a line giving its name, the number of cells per row after the source hash, and the row
+--- count. Each row's cells follow: `i` and an integer ended by `;`, `t` and the text's length followed by `:` and the
+--- text, or `n` for null. A source with no `parsed` row, or with a cell of another kind, is omitted.
 function derivation.packed_parses(db: Sqlite.Handle,
                                   sources: {Source}): {string:derivation.Parse}?, string
   local widths, widths_trouble = derivation.table_widths(db)
@@ -332,9 +323,9 @@ function derivation.packed_parses(db: Sqlite.Handle,
   return out, ""
 end
 
---- [`packed_parses`]' rows undone, by table, each row its cells after the
---- source hash, for tables `widths` cells wide: nil for what it never
---- writes, or for rows of another width than the tables here have.
+--- Unpacks `rows` produced by [`packed_parses`] into a map by table name, where each row holds its cells after the
+--- source hash. Returns nil if `rows` is not in the format [`packed_parses`] writes, or if any table's width differs
+--- from `widths`.
 function derivation.unpacked_parse(rows: string,
                                    widths: {string:integer}): {string:{{Sqlite.Value}}}?
   local out: mut {string:{{Sqlite.Value}}} = {}
@@ -380,8 +371,8 @@ function derivation.unpacked_parse(rows: string,
   return out
 end
 
---- Writes one shared parse of the source `hash` into the tables, as the
---- parse would have: false where it cannot, having written none of it.
+--- Writes one shared parse of the source `hash` into the tables, as a parse would. Returns false and an error message
+--- if writing fails, leaving nothing written.
 function derivation.put_parse(db: Database, hash: string, requires: {string},
                               rows: {string:{{Sqlite.Value}}}): boolean, string
   local begun, begin_trouble = db:exec("SAVEPOINT shared_parse")
@@ -403,7 +394,7 @@ function derivation.put_parse(db: Database, hash: string, requires: {string},
           marks[#marks + 1] = "?" .. tostring((index + 1))
           values[#values + 1] = cell
         end
-        -- OR REPLACE for `executable` alone: coverage writes a row of its own for a source no parse has
+        -- Use OR REPLACE for `executable` only: coverage writes its own row for a source that has not been parsed
         -- ([`internal.build.coverage.syntax_lines.executable_cached`]).
         local verb = if name == "executable" then "INSERT OR REPLACE INTO " else "INSERT INTO " end
         local ok, why = db:run(verb .. name .. " VALUES (" ..
@@ -424,7 +415,8 @@ function derivation.put_parse(db: Database, hash: string, requires: {string},
   return true, ""
 end
 
---- Every source the tables hold no parse of, in hash order.
+--- Returns every source that has no parse in the tables, in hash order. Returns nil and an error message if the query
+--- fails.
 function derivation.unparsed(db: Database): {Source}?, string
   local rows, trouble = db:rows(
     "SELECT source_hash, max(origin <> 'tree') FROM inputs WHERE kind <> 'vendor' " ..
@@ -438,10 +430,10 @@ function derivation.unparsed(db: Database): {Source}?, string
   return out, ""
 end
 
---- Produces generated inputs and rejects ambiguous import paths before
---- any cached parse or compile can stand for them. The templates are written in the checker's grammar
---- ([`derive_templates`]). `refusal`'s `refused` is set where a failure is the tree's own sources refusing (a template or
---- guide that does not compile, two files of one import path) and not a trouble of the host (a database).
+--- Produces generated inputs and rejects ambiguous import paths before any cached parse or compile can stand for
+--- them. Templates are written in the checker's grammar ([`derive_templates`]). Sets `refusal`'s `refused` if a
+--- failure comes from the tree's own sources (a template or guide that does not compile, or two files with the same
+--- import path) rather than a host failure (such as a database error).
 function derivation.inputs(db: Database, refusal: derivation.Refusal): boolean, string
   for _, step in ipairs({ derive_doc_guides, derive_syscalls }) do
     local ok, trouble = step(db, refusal)

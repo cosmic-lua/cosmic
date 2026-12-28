@@ -1,28 +1,24 @@
---- `cosmic tailscale proxy`: a node of a tailnet in this process
---- ([`cosmic.tailnet`]) and a proxy into it ([`cosmic.tailnet.proxy`]),
---- for a machine where Tailscale is not installed. `cosmic tailscale
---- browse` serves the same and opens a browser with a profile of its own
---- at it. `run` gives a program the proxy's variables, `connect` is a
---- pipe to one port, `forward` gives a tailnet port one of the
---- loopback, and `exec` runs a program on a node where `machine`
---- serves ([`cmd.cosmic.tailnet_run`]). The help page
---- ([`cmd.cosmic.help.tailscale`]) says what each does, and
---- [`cmd/cosmic/tailscale.tl`] loads this module for those commands
---- alone: the others ask the machine's own node.
+--- `cosmic tailscale proxy` runs a tailnet node in this process ([`cosmic.tailnet`]) and a proxy into it
+--- ([`cosmic.tailnet.proxy`]), for a machine where Tailscale is not installed. `cosmic tailscale browse` serves the
+--- same proxy and opens a browser with its own profile using it. `run` gives a program the proxy's environment
+--- variables, `connect` pipes to one port, `forward` forwards a loopback port to a tailnet port, and `exec` runs a
+--- program on a node where `machine` serves ([`cmd.cosmic.tailnet_run`]). The help page
+--- ([`cmd.cosmic.help.tailscale`]) describes each command. [`cmd/cosmic/tailscale.tl`] loads this module only for
+--- those commands; the other commands talk to the machine's own node.
 ---
---- The command line is checked before the node starts: `--listen` is a
---- numeric `host:port` (`[::1]:1080` for IPv6), one off the loopback
---- needs `--password-file`, whose first line (its trailing newline
---- dropped) is 1 to 255 bytes, and `--ephemeral` keeps no `--state`.
---- The state is `$XDG_DATA_HOME/cosmic/tailnet/<hostname>` by default
---- (`~/.local/share/...`), on macOS as on Linux.
+--- The command line is checked before the node starts. `--listen` must be a numeric `host:port` (`[::1]:1080` for
+--- IPv6). A listen address off the loopback requires `--password-file`, whose first line (without its trailing
+--- newline) must be 1 to 255 bytes. `--ephemeral` keeps no `--state`. By default, state lives in
+--- `$XDG_DATA_HOME/cosmic/tailnet/<hostname>` (`~/.local/share/...`) on both macOS and Linux.
 ---
---- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- node that could not join, a tunnel that did not come up, a port that
---- could not be listened at, or a password file or a WireGuard config that
---- could not be read, that holds none, or that its group or others may read; for `browse`, also no browser found, or a managed policy that
---- sets its proxy.
---- Complaints go to standard error as `cosmic: tailscale: ...`.
+--- Exit codes:
+--- - 0: stopped by signal (SIGINT, SIGTERM).
+--- - 2: invalid command line.
+--- - 5: the node could not join, a tunnel did not come up, a port could not be listened on, or a password file or
+---   WireGuard config could not be read, held nothing, or was readable by group or others. For `browse`, also no
+---   browser found or a managed policy that sets the browser's proxy.
+---
+--- Errors go to standard error as `cosmic: tailscale: ...`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
 local type Failure = require("cosmic.failure")
@@ -71,9 +67,9 @@ local record verb
     password?: string
     control_url?: string
     control_key?: Key.Public
-    --- The exit node the proxy carries public hosts through; nil for none.
+    --- The exit node the proxy routes public hosts through, or nil if none.
     exit_node?: string
-    --- For `proxy`: the config of a WireGuard tunnel that the proxy goes through too; nil for none.
+    --- For `proxy`: the WireGuard tunnel config that the proxy also uses, or nil if none.
     wireguard?: Wireguard.Config
     --- For `browse`: the browser's command line up to its own flags
     --- (`open -na "Google Chrome" --args` on macOS); nil for `proxy`.
@@ -89,22 +85,22 @@ local record verb
     read: function(path: string): string?, string
     --- Returns the default state's base directory ([`Fs.data_dir`] of `cosmic`), without creating it.
     data_dir: function(): string?, string
-    --- The hostname given last to a command whose node joined; nil for none.
+    --- Returns the last hostname given to a command whose node joined, or nil if none.
     last: function(): string?
     --- Runs a program for `run` ([`shared.run`]) and returns its exit status.
     launch: function(node: shared.Node, argv: {string}, err: function(line: string)): integer
     --- Joins standard input and output to a port for `connect` ([`shared.connect`]) and returns the exit code.
     join: function(state: string?, host: string, port: integer, err: function(line: string)): integer
-    --- Whether this process is in a `run` ([`shared.inside`]).
+    --- Returns true if this process is inside a `run` ([`shared.inside`]).
     inside: function(): boolean
-    --- Whether the environment names a proxy on this machine that reaches `host` ([`shared.proxied`]).
+    --- Returns true if the environment names a proxy on this machine that reaches `host` ([`shared.proxied`]).
     proxied: function(host: string): boolean
     --- Forwards loopback ports to tailnet ports for `forward` ([`shared.forward`]) and returns the exit code.
     forward: function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
-    --- Runs the program `words` of cosmic on the machine at `port` of `host`
-    --- ([`shared.exec`]): its status.
+    --- Runs the cosmic program `words` on the machine at `port` of `host` ([`shared.exec`]) and returns its exit
+    --- status.
     exec: function(node: shared.Node?, host: string, port: integer, words: {string}, err: function(line: string)): integer
-    --- Serves this machine at `port` of the node until it stops: the exit code.
+    --- Serves this machine at `port` of the node until it stops and returns the exit code.
     machine: function(node: shared.Node, port: integer, err: function(line: string)): integer
     --- Runs `plan` until it stops, writing any failure reason to `err`, and returns the exit code.
     serve: function(plan: verb.Plan, err: function(line: string)): integer
@@ -113,14 +109,14 @@ local record verb
     --- Returns the path to program `name` ([`Proc.find`]), or nil if not found.
     find: function(name: string): string?
     --- Returns the directory where a snap browser may keep files (`~/snap/chromium/common`) for the browser at
-    --- `path`, or nil for any other.
+    --- `path`, or nil if it is not a snap browser.
     snap: function(path: string): string?
-    --- Whether this is macOS.
+    --- Returns true on macOS.
     darwin: function(): boolean
     --- Returns the managed policy file that sets a proxy (which browser flags cannot override) for `domain`
     --- (`com.google.Chrome`), or nil if none does.
     forced: function(domain: string, app: string): string?
-    --- The same on Linux, for the browser at `path`.
+    --- Returns the managed policy file that sets a proxy on Linux for the browser at `path`, or nil if none does.
     policy: function(path: string): string?
   end
   --- The process's own [`Io`].
@@ -192,8 +188,8 @@ local function called(path: string): string
   return (path:gsub("/+$", ""):match("[^/]*$")!:lower():gsub("%.app$", ""))
 end
 
---- Whether the browser of the command line `argv` is Firefox, which takes
---- its own flags. A program may be named by a link (`x-www-browser`).
+--- Returns true if the browser in `argv` is Firefox, which takes its own flags. A program may be named by a link
+--- (`x-www-browser`).
 local function is_firefox(argv: {string}): boolean
   local path = if argv[1] == OPEN then argv[3]! else argv[1]! end
   return called(path):find("^firefox") ~= nil or called(linked(path)):find("^firefox") ~= nil
@@ -243,7 +239,7 @@ function verb.snap_of(path: string, home: string): string?
   if name == nil then
     local text, _ = Fs.read(program, 1 << 16)
     if text ~= nil and text:sub(1, 2) == "#!" then
-      -- A comment that names a snap runs none.
+      -- Strip comments so a comment naming a snap does not match.
       name = text:gsub("\n%s*#[^\n]*", ""):match("/snap/bin/([%w_-]+)")
     end
   end
@@ -318,9 +314,9 @@ function verb.serves(plan: verb.Plan): boolean
   return got ~= nil and got.status == 200 and got.body:find("FindProxyForURL", 1, true) ~= nil
 end
 
---- What a node's process accepts at: `listener`, and the socket of the
---- node of `state` (nil for one that others cannot share). Nil, `listener` closed, where another process
---- holds the node, told on `err`.
+--- Returns the acceptors for a node's process: `listener`, plus the node's socket in `state` (pass nil if other
+--- commands cannot share the node). If another process already holds the node, closes `listener`, writes the error to
+--- `err`, and returns nil.
 function verb.doors(state: string?, listener: Net.Acceptor, err: function(line: string)): {Net.Acceptor}?
   if state == nil then return { listener } end
   local socket, why = shared.listen(state)
@@ -419,7 +415,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     listening = listening,
     limits = { connections = CONNECTIONS },
     on_start = function(): (true) | (nil, Failure)
-      -- Before the node, which may wait for a sign-in.
+      -- Bring the tunnel up before the node, which may wait for a sign-in.
       if tunnel ~= nil then
         local risen, why = tunnel:up()
         if risen == nil then return nil, why end
@@ -478,11 +474,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   return bare.ok
 end
 
---- How long a client that was refused has to read why.
+--- The time a refused client has to read the refusal.
 local REFUSED_NS <const> = Clock.seconds(5)
 
---- Why the peer of `conn`, a connection of `node`'s, may not run programs here; nil where the tailnet's policy grants it
---- [`Machine.CAPABILITY`] at the address that it reached.
+--- Returns the reason the peer of `conn` (a connection on `node`) may not run programs here, or nil if the tailnet's
+--- policy grants the peer [`Machine.CAPABILITY`] at the address it reached.
 local function refusal(node: Router.Node, conn: Net.Conn): string?
   local peer, nobody = conn:peer()
   if peer == nil then return tostring(nobody) end
@@ -495,11 +491,12 @@ local function refusal(node: Router.Node, conn: Net.Conn): string?
   return ("the tailnet's policy does not grant %s to %s (%s) here"):format(Machine.CAPABILITY, who.node.name, who.user.login_name)
 end
 
---- Serves this machine to the peer of `conn` where the policy lets it, and else says why not, to it and on `say`.
+--- Serves this machine to the peer of `conn` if the policy allows it. Otherwise, reports the refusal reason to the
+--- peer and to `say`.
 function verb.admit(node: Router.Node, conn: Net.Conn, say: function(line: string))
   local why = refusal(node, conn)
   if why == nil then
-    -- One that is lost has ended its programs, and has nobody to tell.
+    -- A lost connection has ended its programs and has no peer to notify.
     local _, _ = Machine.serve(conn, conn)
     return
   end
@@ -518,14 +515,13 @@ function verb.admit(node: Router.Node, conn: Net.Conn, say: function(line: strin
   end
 end
 
---- Joins the tailnet and serves this machine ([`verb.admit`]) at `port`
---- until a signal, one for each connection: whoever the tailnet's policy
---- grants it runs programs here as this user. Other commands share the
---- node by its socket, as they share a proxy's.
+--- Joins the tailnet and serves this machine on `port`, calling [`verb.admit`] for each connection until a signal
+--- arrives. Any peer that the tailnet's policy permits runs programs here as this user. Other commands share the node
+--- through its socket, as they share a proxy's node.
 local function machine(of: shared.Node, port: integer, err: function(line: string)): integer
   local say = shared.sayer(err)
   local node = shared.node(of, err)
-  -- The node has read them, and they are no business of the programs'.
+  -- The node has read these variables; do not expose them to child programs.
   for _, name in ipairs({ "TS_AUTHKEY", "TS_AUTH_KEY" }) do
     local _, _ = Env.set(name, nil)
   end
@@ -559,7 +555,8 @@ local function machine(of: shared.Node, port: integer, err: function(line: strin
         verb.admit(node, conn, say)
       end
     end,
-    -- The signal that stops this ends the programs too: each wait for one reads the server's guard.
+    -- The signal that stops the server ends the running programs too. Each wait for a program reads the server's
+    -- guard.
     grace_ns = 0,
     on_error = function(trouble: string)
       err("cosmic: tailscale: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
@@ -679,7 +676,7 @@ local standard: verb.Io = {
   end,
 }
 
---- Why a line is refused, and the exit code.
+--- The reason a command line is refused and its exit code.
 local record Miss
   why: string
   code: integer
@@ -723,7 +720,7 @@ local function browser_of(io: verb.Io, name?: string): {string}?, Miss
   return { path }, { why = "", code = bare.ok }
 end
 
---- Returns the node named by `parsed`, or nil and why the line is refused.
+--- Returns the node named by `parsed`, or nil and the reason the command line is refused.
 local function node_of(io: verb.Io, parsed: Flags.Parsed): shared.Node?, Miss
   local hostname = parsed.values["--hostname"] or io.last() or "cosmic-proxy"
   if not hostname:find("^%w[%w-]*$") or hostname:find("-$") ~= nil or #hostname > 63 then
@@ -778,7 +775,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   local node, astray = node_of(io, parsed)
   if node == nil then return nil, astray end
   local hostname, state, ephemeral = node.hostname, node.state, node.ephemeral == true
-  -- Check the browser before creating a password, so a refused line creates none.
+  -- Check the browser before creating a password, so a refused command line creates no password.
   local browser: {string}? = nil
   local profile: string? = nil
   if browse then
@@ -877,11 +874,10 @@ local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function
   return io.launch(node, { path, table.unpack(words, 2) }, err)
 end
 
---- `cosmic tailscale proxy ...`, or another command that joins a
---- tailnet: checks the line Flags.dispatch read and does what it asks;
---- the exit code as the help page says. `line` is the line, its path `proxy`,
---- `browse`, `run`, `connect`, `forward`, `exec` or `machine`. `io` is what it reads and runs; the
---- process's own when nil.
+--- Runs `cosmic tailscale proxy ...` or another command that joins a tailnet. Checks `line` (as read by
+--- Flags.dispatch), runs the requested command, and returns the exit code described on the help page. `line` has path
+--- `proxy`, `browse`, `run`, `connect`, `forward`, `exec` or `machine`. `io` provides what the command reads and
+--- runs, and defaults to the process's own if nil.
 function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
   -- Each line may repeat a peer's or a file's words.
@@ -931,7 +927,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     if sub == "exec" and (host == nil or host == "" or #parsed.words > 1 or #words == 0) then
       return refuse(complain, "exec takes a host and the words of a cosmic command, such as sh -c 'make test'", sub)
     end
-    -- A node the line names is another than the proxy's, perhaps.
+    -- A node named on the command line may differ from the proxy's node.
     local names_node = parsed.values["--hostname"] ~= nil or parsed.values["--state"] ~= nil or parsed.values["--control-url"] ~= nil or
       parsed.values["--control-key"] ~= nil
     if sub == "exec" and not names_node and to.proxied(host!) then

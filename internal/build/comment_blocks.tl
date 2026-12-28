@@ -1,5 +1,5 @@
---- Finds the indented code blocks of a Teal source's doc comments, and makes of each a chunk whose places are the source's
---- own, for [`internal.build.example_checks`] to compile. It compiles nothing.
+--- Finds indented code blocks in a Teal source's doc comments and turns each into a chunk with the same line and
+--- column positions as the source, for [`internal.build.example_checks`] to compile. It compiles nothing.
 local String = require("cosmic.string")
 
 local record comment_blocks
@@ -7,20 +7,22 @@ local record comment_blocks
   record Block
     --- The line of the source it starts at, counted from 1.
     line: integer
-    --- Its lines, each with spaces in place of what stood before the code, so that a column is one of the source.
+    --- Its lines, with spaces replacing everything before the code so each column matches the source.
     source: string
   end
 end
 
---- What stands of `line` after its `---`, spaces in place of all before, or nil where it is no line of a doc comment.
+--- Returns `line` with its leading whitespace and `---` replaced by spaces, or nil if `line` is not a doc comment
+--- line.
 local function commented(line: string): string?
   local before, after = line:match("^(%s*%-%-%-)(.*)$")
   if before == nil or after == nil or after:sub(1, 1) == "-" then return nil end
   return (" "):rep(#before) .. after
 end
 
---- The indented blocks of the doc comments of `text`, in order. A block starts after a blank comment line, or with its
---- comment, and is each line indented by four spaces or more past the comment's own one, with the blank lines between them.
+--- Returns the indented blocks of the doc comments in `text`, in order. A block starts at the beginning of a comment
+--- or after a blank comment line. It includes consecutive lines indented by four or more spaces past the comment's
+--- own space, along with any blank lines between them.
 function comment_blocks.blocks(text: string): {comment_blocks.Block}
   local out: mut {comment_blocks.Block} = {}
   local open: mut {string} = {}
@@ -62,19 +64,19 @@ function comment_blocks.blocks(text: string): {comment_blocks.Block}
   return out
 end
 
---- Whether a block that does not parse is still meant as Teal, and not as a table, a command or a reply: a line of it
---- starts with `local`.
+--- Returns true if `block` has a line starting with `local`, which marks an unparseable block as meant to be Teal
+--- rather than a table, a command or a reply.
 function comment_blocks.meant(block: comment_blocks.Block): boolean
   return ("\n" .. block.source):find("\n%s*local%s") ~= nil
 end
 
---- The name a module's source returns at its end, which its readers bind it to, or nil.
+--- Returns the name returned at the end of `text` (which readers bind the module to), or nil.
 function comment_blocks.returned(text: string): string?
   return text:match("\nreturn ([%a_][%w_]*)%s*$")
 end
 
---- The `cosmic` modules that the top of `text` requires, by the name each is bound to. A lowercase name is left out: a
---- block writes `node` for a value of its own.
+--- Returns the `cosmic` modules required at the top of `text`, keyed by the name each is bound to. Lowercase names
+--- are left out, because a block writes `node` for a value of its own.
 function comment_blocks.required(text: string): {string: string}
   local out: mut {string: string} = {}
   for name, module in ("\n" .. text):gmatch("\nlocal (%u[%w_]*) = require%(\"(cosmic[%w_.]*)\"%)") do
@@ -83,8 +85,8 @@ function comment_blocks.required(text: string): {string: string}
   return out
 end
 
---- The `require` lines a block leaves out, on one line: for each name it reads and does not declare, the module that
---- `names` gives.
+--- Returns, on one line, the `require` statements that `block` omits: for each name `block` reads without declaring,
+--- the module given in `names`.
 function comment_blocks.implied(block: comment_blocks.Block, names: {string: string}): string
   local found: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -104,7 +106,8 @@ function comment_blocks.implied(block: comment_blocks.Block, names: {string: str
   return table.concat(found, " ")
 end
 
---- `block` as a chunk alone, with `implied` on the line before it: each line and column of the block is the source's.
+--- Returns `block` as a standalone chunk with `implied` on the line before it, preserving each line and column of the
+--- source.
 function comment_blocks.chunk(block: comment_blocks.Block, implied: string): string
   return ("\n"):rep(block.line - 2) .. (if block.line > 1 then implied .. "\n" else "" end) .. block.source .. "\n"
 end

@@ -1,14 +1,12 @@
---- Small ELF executables for the tests of internal.build.core_image and what
---- keys by it: as a linker lays one out, a header, one loaded segment
---- holding the header and the code, then the sections no segment holds
---- -- a DWARF section where one is given -- and the section headers.
+--- Small ELF executables for testing internal.build.core_image and what keys by it. Each matches a linker's layout: a
+--- header, one loaded segment holding the header and code, the sections no segment holds (including a DWARF section
+--- if given), and the section headers.
 
 local record fixture
 end
 
---- A 64-bit little-endian x86-64 executable whose loaded segment holds
---- `text`, carrying a `.debug_str` section holding `debug` where one is
---- given, as a checked core carries its DWARF.
+--- Returns a 64-bit little-endian x86-64 executable whose loaded segment holds `text`. If `debug` is given, it
+--- includes a `.debug_str` section holding `debug`, matching how a checked core carries DWARF.
 function fixture.elf(text: string, debug?: string): string
   local text_at = 64 + 56
   local names = "\0.text\0.shstrtab\0" .. (if debug ~= nil then ".debug_str\0" else "" end)

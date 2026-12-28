@@ -1,25 +1,18 @@
---- Writing the store of a test module's import closure: what a
---- sandboxed worker of a test whose module does not declare `store` is
---- given at o/cosmic.db in the projection's place ([`internal.build.test_sandbox`]),
---- derived from the projection [`internal.build.writer`] writes and kept by
---- `cosmic test` under the build directory's stores/ by its address ([`internal.build.test_key`]), so an
---- edit to a module outside the closure leaves the store as it was. A
---- test's key holds the store by that address
---- ([`internal.build.declared_key`]'s [`closure_store`]), so whatever moves what
---- a store says must move its address: internal/build/closure_store_test.tl
---- changes each row of a projection in turn and holds the address to that.
+--- Writes the store for a test module's import closure. A sandboxed worker for a test that does not declare `store`
+--- receives this store at o/cosmic.db instead of the full projection ([`internal.build.test_sandbox`]). `cosmic test`
+--- derives it from the projection written by [`internal.build.writer`] and caches it under the build directory's
+--- stores/ by its address ([`internal.build.test_key`]), so editing a module outside the closure leaves the store
+--- unchanged. A test's key includes the store by that address ([`internal.build.declared_key`]'s [`closure_store`]),
+--- so any change to a store's contents must change its address. internal/build/closure_store_test.tl mutates each
+--- projection row in turn to verify this.
 ---
---- It is apart from the projection's writer because its code salts
---- every store's address ([`internal.build.test_key`]'s `store_writer`), and that
---- writer's need not. What the writer writes reaches a store only
---- through rows and orderings the address digests
---- ([`closure_store.basis`]): each module's columns, the stored (deflated)
---- source's bytes among them, and each module's own imports, the
---- edges the checker follows from it, names bound, docs, uses, catalog,
---- examples and links in the order the store takes them. The order across
---- modules is this module's (`closed`). So an edit to the writer -- a
---- query of the projection, a table only the projection fills -- moves
---- only the addresses of the stores whose rows it moves.
+--- This module is separate from [`internal.build.writer`] because its code salts every store's address
+--- ([`internal.build.test_key`]'s `store_writer`), while the projection writer's code does not. Data from the
+--- projection writer reaches a store only through rows and orderings digested into the address
+--- ([`closure_store.basis`]): each module's columns (including the stored, deflated source bytes), its imports, the
+--- edges the checker follows from it, bound names, docs, uses, catalog, examples, and links in store order. This
+--- module controls the order across modules (`closed`). As a result, an edit to the projection writer (such as a
+--- projection query or a projection-only table) changes only the addresses of stores whose rows change.
 
 local Clock = require("cosmic.clock")
 local CodeWalk = require("internal.build.code_walk")
@@ -37,86 +30,72 @@ local schema = require("internal.build.schema")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record closure_store
-  --- The `meta` row that names the keys a store withholds from a test, and
-  --- what it holds where the store withholds `image_hash` ([`Store.meta`]
-  --- raises for a key it names).
+  --- The `meta` row that lists the keys a store withholds from a test, and its value when the store withholds
+  --- `image_hash` ([`Store.meta`] raises for any key listed there).
   mut withheld_row: string
   mut withheld_text: string
   mut withheld_names: {string}
 
-  --- What every closure store a projection yields is a function of,
-  --- read once from the projection ([`closure_store.basis`]).
+  --- All projection data that closure stores depend on, read once from the projection ([`closure_store.basis`]).
   ---
-  --- Each module is a line naming its path, kind, file, source hash and
-  --- tests, then the digests of its bytecode (as `string.dump` wrote it,
-  --- however it is stored), of its source as stored
-  --- (deflated, by [`internal.build.writer`]), and of the rows a store carries of
-  --- it: its imports, the edges the checker follows from it
-  --- (`decl_imports`), the names it binds, its docs, uses, catalog,
-  --- examples and links (those it makes), each in the order the store
-  --- takes them within the module (or file). Each declaration is a line
-  --- naming its path and the digests of its source as stored, of its
-  --- docs, of its links, of the names it binds and of its edges, and it
-  --- records the declarations it requires. A digest covers what
-  --- every store holds alike: the `meta` rows it keeps (`closure_meta`).
-  --- The row a store holds only where its closure reads it
-  --- (`gated_meta`) has a digest of its own.
+  --- Each module entry is a line listing its path, kind, file, source hash, and tests, followed by digests of its
+  --- bytecode (as `string.dump` wrote it, regardless of storage format) and its stored source (deflated by
+  --- [`internal.build.writer`]). It also includes digests of the module's store rows: imports, checker edges
+  --- (`decl_imports`), bound names, docs, uses, catalog, examples, and outgoing links, each in store order within the
+  --- module or file. Each declaration entry is a line listing its path and digests of its stored source, docs, links,
+  --- bound names, and edges, along with the declarations it requires. One digest covers the `meta` rows common to
+  --- every store (`closure_meta`). The `gated_meta` row, included only when a closure reads it, has its own digest.
   ---
-  --- What the compiler made of a module is held by what it made, not by
-  --- the compiler's identity ([`internal.build.code_identity`]). That moves
-  --- with every edit to any module a compile or a parse runs, most of
-  --- which change nothing it makes. An edit to the compiler that leaves
-  --- every row of a closure as it was leaves its store and its address
-  --- too.
+  --- Compiler output is tracked by the output itself rather than by the compiler's identity
+  --- ([`internal.build.code_identity`]). The compiler's identity changes on any edit to a module used during
+  --- compilation or parsing, even when the output does not change. Tracking the output means a compiler edit that
+  --- leaves a closure's rows unchanged also leaves its store and address unchanged.
   record Basis
     modules: mut {string:string}
     shared: string
-    --- The digest of the `gated_meta` row, of "" where the projection has
-    --- none. The address and the store hold it only for a closure that
-    --- reads it ([`closure_store.address`]).
+    --- The digest of the `gated_meta` row, or "" if the projection has none. Included in the address and store only
+    --- for a closure that reads it ([`closure_store.address`]).
     image: string
     --- Each module's kind, by path.
     kinds: mut {string:string}
-    --- The modules an example can be paired with -- neither tests nor
-    --- examples -- sorted (see [`internal.build.writer`]'s `insert_examples`).
+    --- Sorted list of modules an example can be paired with (excluding tests and examples; see
+    --- [`internal.build.writer`]'s `insert_examples`).
     pairable: mut {string}
     --- Each declaration's line, by path.
     decls: mut {string:string}
     --- The declarations each declaration requires, by path
     --- ([`required_by`]).
     decl_requires: mut {string:{string}}
-    --- The pure store's ([`closure_store.write`]'s `own`) line of each module,
-    --- by path: what it holds of a module but its bytecode -- the kind, file,
-    --- tests, and the imports, declaration imports and bound names, each by a
-    --- digest. Nothing text-derived: no source, source hash, doc, use, link,
-    --- example, catalog row, place or stub.
+    --- Each module's pure-store line ([`closure_store.write`]'s `own`), by path. It holds everything the pure store
+    --- keeps for a module except its bytecode: the kind, file, tests, and digests of its imports, declaration imports
+    --- and bound names. Nothing text-derived is included: no source, source hash, doc, use, link, example, catalog
+    --- row, place or stub.
     pure: mut {string:string}
-    --- The digest of each module's bytecode with the debug information
-    --- stripped ([`lua_tail.stripped`]), by path: what the pure store holds
-    --- of every module but its test's own, numbered by instruction
-    --- ([`lua_tail.numbered`], a function of it).
+    --- The digest of each module's bytecode with debug information stripped ([`lua_tail.stripped`]), by path. The
+    --- pure store holds this for every module except its test's own module, numbered by instruction
+    --- ([`lua_tail.numbered`], a function of the stripped bytecode).
     stripped: mut {string:string}
-    --- The digest of each module's whole bytecode, debug information
-    --- included (as it was dumped, however it is stored), by path: what the
-    --- pure store holds of its test's own module.
+    --- The digest of each module's whole bytecode, including debug information (as it was dumped, however it is
+    --- stored), by path. The pure store holds this for its test's own module.
     bytecode: mut {string:string}
-    --- A declaration's line in the pure store: its source (a declaration is
-    --- types, with no bytecode to say what it does), the names it binds and
-    --- the edges the checker follows from it; not its docs or links.
+    --- A declaration's line in the pure store: its source (a declaration is types, with no bytecode to say what it
+    --- does), the names it binds and the edges the checker follows from it. Its docs and links are excluded.
     pure_decls: mut {string:string}
-    --- What the pure store holds of a module its test names with `local type` ([`type_requires`]),
-    --- by path: the digest of its stub, inflated so the compressor moves none; none for a module with no stub.
-    --- Empty unless the run holds the pure store.
+    --- The digest of each stub kept by the pure store for a module its test names with `local type`
+    --- ([`type_requires`]), by path. Each stub is inflated before digesting so the compressor changes no digest. A
+    --- module with no stub has no entry, and the map is empty unless the run holds the pure store.
     texts: mut {string:string}
     --- The standard-library modules (`cosmic.*`) each test and example module names with a top-level
-    --- `local type _ = require("cosmic.x")`, by path ([`type_requires`]): what its pure
-    --- store keeps the text of.
+    --- `local type _ = require("cosmic.x")`, by path ([`type_requires`]). The pure store keeps the text of these
+    --- modules.
     type_requires: mut {string:{string}}
-    --- The names each module's stub requires, by path ([`required_by`]): the checker types a stub
-    --- from the stubs of those, so a module a kept stub requires is kept too.
+    --- The names each module's stub requires, by path ([`required_by`]). The checker types a stub from their stubs,
+    --- so any module that a kept stub requires is kept too.
     text_edges: mut {string:{string}}
-    --- Each module with a source, by path, with what a pure store that keeps it holds: its kind, file and tests, the
-    --- digest of its source (inflated, so the compressor moves none) and its imports'. "" where the run holds no pure store: what a store holds of a module whose source it keeps ([`source_kept`]).
+    --- Each module with a source, by path, mapped to what a store holds of a module whose source it keeps
+    --- ([`source_kept`]). In a pure store, the value holds the module's kind, file and tests, plus the digest of its
+    --- source (inflated so the compressor changes no digest) and of its imports. The value is "" if the run holds no
+    --- pure store.
     sources: mut {string:string}
     --- The modules each module requires, by path (the `imports` rows), which [`source_kept`] walks from a
     --- walk's roots.
@@ -124,51 +103,43 @@ local record closure_store
   end
 end
 
---- `value`, bound as TEXT: [`internal.build.bind`]'s `text`, restated rather than
---- required so that what salts a store's address is this module and the
---- schema alone ([`internal.build.test_key`]'s `store_writer`), and an edit to the
---- binds the rest of the build shares moves no address.
+--- Returns `value` bound as TEXT. This restates [`internal.build.bind`]'s `text` rather than requiring it, so only
+--- this module and the schema salt a store's address ([`internal.build.test_key`]'s `store_writer`) and an edit to
+--- the binds the rest of the build shares changes no address.
 local function text(value: string): Sqlite.Value
   return { text = value }
 end
 
---- The `meta` rows of a projection a closure store keeps: none that
---- moves with a module outside the closure. `boot_hash` hashes every
---- file of the tree and `projected` signs every module; `writer` and
---- `written_by` name the projection's writer ([`internal.build.work`]'s
---- `writer_modules`), which holds much of the standard library
---- (cosmic.json among it); `compiled_by` names the
---- importer's. Each left out is found in the tool's own `meta`, the
---- next database [`Store.meta`] searches; what writes a closure store is
---- named in its address instead ([`closure_store.address`]'s `salt`), and
---- a test whose closure reads the compiler's identity is keyed by the
+--- The `meta` rows of a projection that a closure store keeps, excluding any row that changes with a module outside
+--- the closure. `boot_hash` hashes every file of the tree, and `projected` signs every module. `writer` and
+--- `written_by` name the projection's writer ([`internal.build.work`]'s `writer_modules`), which holds much of the
+--- standard library (including cosmic.json), and `compiled_by` names the importer's. Each omitted row is found in the
+--- tool's own `meta`, the next database [`Store.meta`] searches. What writes a closure store is named in its address
+--- instead ([`closure_store.address`]'s `salt`). A test whose closure reads the compiler's identity is keyed by the
 --- tool's ([`internal.build.key_parts`]' `meta_readers`).
 local closure_meta <const> = "('main', 'runtime_basis')"
 
---- The `meta` row a closure store holds only where its import closure holds
---- a module that reads it (`image_hash` in [`internal.build.key_parts`]'
---- `meta_readers`). It is the digest of the core's inputs and the
---- compiler's seed files, so it moves with an edit to any of them: a store
---- that held it for every closure would be written again, and every test
---- run again, for an edit no test of it reads. A worker given none finds no
---- row, and in its place a `withheld_meta` row (`withheld_row`) names it:
---- [`Store.meta`] raises for a key it names, where a nil would read as a row
---- the build never wrote. The marker is the same bytes in every such
---- store, so an edit that moves the row's value moves nothing of it.
+--- The `meta` row a closure store holds only if its import closure includes a module that reads it (`image_hash` in
+--- [`internal.build.key_parts`]' `meta_readers`). It is the digest of the core's inputs and the compiler's seed
+--- files, so it changes with an edit to any of them. A store that held it for every closure would be rewritten, and
+--- every test rerun, for an edit no test in that closure reads. A worker without it finds no row for it, and instead
+--- finds a `withheld_meta` row (`withheld_row`) naming it. [`Store.meta`] raises for any key named there. A nil would
+--- read as a row the build never wrote. The marker has the same bytes in every such store, so an edit that changes
+--- the row's value changes nothing in the store.
 local gated_meta <const> = "image_hash"
 
---- The `meta` row that names the keys a store withholds, and what it holds
---- in a store that withholds `gated_meta`: a list of keys, one a line.
+--- The `meta` row that names the keys a store withholds, and its value in a store that withholds `gated_meta`: a list
+--- of keys, one per line.
 closure_store.withheld_row = "withheld_meta"
 closure_store.withheld_text = gated_meta
 
---- Whether a store of the closure `names` holds the `gated_meta` row.
+--- Returns true if a store for the closure `names` holds the `gated_meta` row.
 local function carries_image(names: {string}): boolean
   return key_parts.reads_meta(names, gated_meta)
 end
 
---- The statement that fills a store's `meta`: the rows of `closure_meta`, and
---- the `gated_meta` row where `image`, else the marker that withholds it.
+--- Returns the SQL statement that fills a store's `meta`: the rows of `closure_meta`, plus the `gated_meta` row if
+--- `image` is true, or the marker that withholds it otherwise.
 local function meta_statement(image: boolean): string
   if image then
     return "INSERT INTO main.meta SELECT * FROM whole.meta WHERE key IN " .. closure_meta ..
@@ -178,22 +149,20 @@ local function meta_statement(image: boolean): string
     " UNION ALL SELECT '" .. closure_store.withheld_row .. "', '" .. closure_store.withheld_text .. "' ORDER BY key"
 end
 
---- The names `source`, a declaration's, requires: each literal name
---- handed to `require` -- `local type t = require("name")`, as a
---- declaration requires another's types -- spelled `require("name")`,
---- `require "name"`, with single quotes, or as a long string
---- (`require [[name]]`). It reads more than a parse would: a name
---- written so in a comment is among them, which only makes a store
---- carry, and its address hold, one declaration more. A declaration
---- cannot require a computed name, since the checker types only a
---- literal one. A spelling it misses fails closed: a store, given a
---- worker in the projection's place, holds only the declarations it
---- carries, so one this leaves out is one no test can read, and a test
---- that types it fails rather than standing. Scanned here rather than taken from the
---- importer's parse, which the projection does not keep of a
---- declaration: a require of [`internal.build.syntax_analyzer`] would salt every store's
---- address with it ([`internal.build.test_key`]'s `store_writer`). [`internal.build.tree_checks`]
---- holds the tree to declarations that require only declarations and modules of the tree (`declarations`).
+--- Returns the module names that declaration `source` requires. It matches each literal name passed to `require`
+--- (such as `local type t = require("name")`, as a declaration requires another's types), spelled `require("name")`,
+--- `require "name"`, with single quotes, or as a long string (`require [[name]]`).
+---
+--- This scan reads more than a parse would. A matching `require` in a comment is included, which only makes a store
+--- carry, and its address hold, one extra declaration. A declaration cannot require a computed name, because the
+--- checker types only a literal name. A spelling this scan misses fails closed: a store given to a worker in place of
+--- the projection holds only the declarations it carries, so no test can read an omitted declaration, and a test that
+--- types it fails rather than passing.
+---
+--- This module scans `source` itself instead of using the importer's parse, which the projection does not keep for
+--- declarations. Requiring [`internal.build.syntax_analyzer`] here would salt every store's address with it
+--- ([`internal.build.test_key`]'s `store_writer`). [`internal.build.tree_checks`] holds the tree to declarations that
+--- require only declarations and modules of the tree (`declarations`).
 function closure_store.required_by(source: string): {string}
   local out: mut {string} = {}
   for _, pattern in ipairs({ "require%s*%(?%s*[\"']([%w_%.]+)[\"']",
@@ -205,10 +174,9 @@ function closure_store.required_by(source: string): {string}
   return out
 end
 
---- `source` less its comments and its long strings, each long string replaced by `""` (the grammar has no
---- long comment), so that what a
---- test spells inside a snippet it checks is no statement of its own. Quoted strings stay, since a
---- `require` names its module in one.
+--- Returns `source` without its comments and long strings, replacing each long string with `""` (the grammar has no
+--- long comment), so what a test writes inside a snippet it checks is not a statement of its own. Quoted strings
+--- stay, because a `require` names its module in a quoted string.
 local function without_long_text(source: string): string
   local out: mut {string} = {}
   local size = #source
@@ -256,13 +224,13 @@ local function without_long_text(source: string): string
   return table.concat(out)
 end
 
---- The standard-library modules (`cosmic.*`) that the test or example `source` names with a top-level
---- `local type _ = require("cosmic.x")` (a `<const>` after the name is allowed), in the order written:
---- the spelling [`cosmic.test`]'s `store` documents for a module a snippet the test type-checks requires.
---- Only those, and not every `require`: a test requires [`cosmic.test`] and the modules it runs by value,
---- which a comment in would run it again for nothing. A statement inside a comment or a long string, such
---- as a snippet the test checks, is none. A `require` after other code on its line is missed, and the test
---- fails naming the module whose stub is withheld.
+--- Returns the standard-library modules (`cosmic.*`) that test or example `source` names with a top-level
+--- `local type _ = require("cosmic.x")` (a `<const>` after the name is allowed), in the order written. This is the
+--- spelling [`cosmic.test`]'s `store` documents for a module required by a snippet the test type-checks. Only those
+--- `require` calls are included, not every `require`: a test requires [`cosmic.test`] and the modules it runs by
+--- value, where a comment edit would otherwise rerun the test for nothing. A statement inside a comment or a long
+--- string, such as a snippet the test checks, is ignored. A `require` after other code on its line is missed, and the
+--- test fails naming the module whose stub is withheld.
 local function type_requires(source: string): {string}
   local out: mut {string} = {}
   for name in ("\n" .. without_long_text(source)):gmatch("\nlocal type [%w_]+[%s<%w>]-=%s*require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
@@ -271,9 +239,8 @@ local function type_requires(source: string): {string}
   return out
 end
 
---- One call of [`grouped`], as `read` lists them: the column `owner` names
---- the rows' group, the `columns` (a space-separated list) are digested,
---- `from` is the table (or table and condition) and `order` the ordering.
+--- Parameters for one call of [`grouped`], as `read` lists them. `owner` names the grouping column, `columns` (a
+--- space-separated list) are digested, `from` is the table (or table and condition) and `order` is the ordering.
 local record Group
   owner: string
   columns: string
@@ -281,11 +248,11 @@ local record Group
   order: string
 end
 
---- The digest of the rows of `from`, the table of a projection `db`
---- holds, by each value of its column `of`: of each row's `columns`,
---- each after its length in bytes (`-` for none), so no two rows spell one line, in `order`. The type of a value is not
---- in it: its column's affinity gives it one, but for a text and a blob of the same bytes, which one writer never puts
---- in one column. `quote` would say it, at twice the time: a run digests some 400,000 rows of cosmic's own tree.
+--- Returns a map from each value of column `of` to the digest of its rows in `from` of projection `db`, ordered by
+--- `order`. Each row's `columns` are prefixed with their length in bytes (`-` for NULL) so no two rows spell the same
+--- line. The digest does not include a value's type: column affinity fixes it except for text and a blob with the
+--- same bytes, which one writer never puts in one column. Using `quote` would include the type, at twice the time. A
+--- run digests about 400,000 rows of cosmic's own tree.
 local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: string,
                        order: string): {string:string}?, string
   local quoted: mut {string} = {}
@@ -304,14 +271,14 @@ local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: s
   return out, ""
 end
 
---- Where the basis of the projection at `whole` is kept: beside it.
+--- Returns the path where the basis of the projection at `whole` is kept, beside `whole`.
 local function memo_path(whole: string): string
   return whole .. ".basis"
 end
 
---- The identity of the code that makes a basis: the digests of the modules that read a source or a chunk for it, and
---- of the Lua whose `string.dump` strips a chunk (`runtime_basis`). What one code found is taken by no other. Nil where the program holds no
---- bytecode of one.
+--- Returns the identity of the code that makes a basis: the digests of the modules that read a source or chunk for
+--- it, and of the Lua whose `string.dump` strips a chunk (`runtime_basis`). A basis made by one code is not used by
+--- any other. Returns nil if the program holds no bytecode for one of those modules.
 local function memo_code(pure?: boolean): string?
   local parts: mut {string} = { if pure == true then "basis-memo-7-pure" else "basis-memo-7" end }
   for _, name in ipairs({ "internal.build.closure_store", "internal.build.lua_tail", "internal.cosmic.library_names" }) do
@@ -323,16 +290,13 @@ local function memo_code(pure?: boolean): string?
   return table.concat(parts, " ")
 end
 
---- What says the projection at `whole` is the file a kept basis was made
---- of: the file's size, inode, modification and change times, and the
---- signature its writer recorded in it ([`internal.build.writer`]'s
---- `projected`). Nil where there is nothing to say it by, and nil too for a
---- file with no signature while it is younger than two seconds: a write
---- inside the tick of the clock that stamped it would leave the rest as
---- they were. The writer moves each projection into place whole, so one of
---- other rows has another signature, and the basis read by the run that
---- wrote it is kept for the next. `now_ns` is
---- the time its age is held against, the clock's where nil.
+--- Returns a token identifying the projection file at `whole` for a kept basis: its size, inode, modification and
+--- change times, and the signature its writer recorded in it ([`internal.build.writer`]'s `projected`). Returns nil
+--- if those values cannot be read, or if the file has no signature and is younger than two seconds. A write inside
+--- the clock tick that stamped an unsigned file would leave the other fields unchanged. The writer moves each
+--- projection into place whole, so a projection with different rows has a different signature, and the basis read by
+--- the run that wrote it is kept for the next run. `now_ns` is the time the file's age is measured against; if nil,
+--- the clock time is used.
 local function memo_token(whole: string, now_ns?: integer): string?
   local st, _ = sys.stat(whole)
   if st == nil then return nil end
@@ -355,14 +319,15 @@ local record Kept
   token: string
 end
 
---- Where a read of a kept basis is, and what it made.
+--- Cursor position and result for reading a kept basis.
 local record Reading
   mut at: integer
   mut kept: Kept?
 end
 
---- The basis kept beside `whole` that the code `code` ([`memo_code`]) made, of this projection or an earlier. Nil where
---- none is, or it is of another code, or its body is not the one written.
+--- Returns the basis kept beside `whole` that `code` ([`memo_code`]) made, for this projection or an earlier one.
+--- Returns nil if no kept basis exists, if it was made by another code, or if its body does not match what was
+--- written.
 local function remembered(whole: string, code: string): Kept?
   local bytes, _ = Fs.read(memo_path(whole))
   if bytes == nil then return nil end
@@ -401,8 +366,7 @@ local function remembered(whole: string, code: string): Kept?
     end
     return out
   end
-  -- The reading raises on a truncated file; `pcall`'s own results are all
-  -- that is taken of it, and what is kept leaves by `reading`.
+  -- Reading raises on a truncated file; `pcall` ignores the error and the parsed result is stored in `reading`.
   local _, _ = pcall(function()
     if next_string() ~= code then return end
     local token, digest = next_string(), next_string()
@@ -426,9 +390,8 @@ local function remembered(whole: string, code: string): Kept?
   return reading.kept
 end
 
---- Keeps `basis`, which the code `code` made, beside `whole` under `token`, written aside and moved into
---- place so that what is there is whole. A failure costs the next run
---- the work it would have saved, and nothing else.
+--- Saves `basis` (made by `code`) beside `whole` under `token`. It is written aside and moved into place so the file
+--- is always whole. A failure costs the next run the work it would have saved, and nothing else.
 local function remember(whole: string, code: string, token: string, basis: closure_store.Basis)
   local parts: mut {string} = {}
   local function put_string(value: string) table.insert(parts, string.pack("<s4", value)) end
@@ -446,7 +409,7 @@ local function remember(whole: string, code: string, token: string, basis: closu
     end
     put_count(size)
   end
-  -- Each map in the order `pairs` has it: a reader takes its rows by name.
+  -- Writes each map in `pairs` order because the reader looks up rows by name.
   put_string(basis.shared)
   put_string(basis.image)
   put_strings(basis.pairable)
@@ -483,10 +446,9 @@ local function remember(whole: string, code: string, token: string, basis: closu
   local _, _ = Fs.remove(aside)
 end
 
---- The basis of the closure stores of the projection at `whole`, read from
---- every row of it. `earlier` is the basis this code made of another projection, or nil: to strip a chunk and to scan a
---- test's source are most of the work, and a module whose chunk or own columns are as they were there takes what was
---- found then.
+--- Returns the basis for the closure stores of the projection at `whole`, read from every row. `earlier` is a basis
+--- built from another projection, or nil. Stripping a chunk and scanning a test's source take most of the work. A
+--- module whose chunk or own columns match `earlier` reuses what `earlier` found.
 local function read_basis(whole: string, pure?: boolean, earlier?: closure_store.Basis): closure_store.Basis?, string
   local opened, trouble = Sqlite.open(whole)
   if opened == nil then return nil, tostring(trouble) end
@@ -498,20 +460,18 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
         "lower(hex(sha256(tests))) || char(9) || lower(hex(sha256(source))), file " ..
         "FROM modules ORDER BY path")
     if rows == nil then return nil, tostring(rows_trouble) end
-    -- The rows `closed` carries of each module, as it carries them: by
-    -- its path, or, for its examples, by its file.
+    -- The rows `closed` carries for each module, keyed by path, or by file for examples.
     local carried: mut {{string:string}} = {}
     local by_file: mut {boolean} = {}
-    -- The links', the names' and the edges' digests, which a
-    -- declaration's line takes too.
+    -- Digests of links, names and edges, which a declaration's line also includes.
     local linked: {string:string} = {}
     local bound: {string:string} = {}
     local edges: {string:string} = {}
     local imports: {string:string} = {}
     local public: {string:string} = {}
     local groups: {Group} = {
-      -- Whether a module is there under the name too: a store leaves out an import of a module its closure does not
-      -- hold, and keeps one of a name that is no module's ([`closed`]).
+      -- Includes whether a module exists under the required name. A store omits an import of a module outside its
+      -- closure, and keeps an import of a name that is not a module ([`closed`]).
       { owner = "path", columns = "requires held", from = "(SELECT path, requires, requires IN (SELECT path FROM modules) " ..
           "AS held FROM imports)", order = "requires" },
       { owner = "path", columns = "requires", from = "decl_imports", order = "requires" },
@@ -566,7 +526,7 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
       kinds = {}, pairable = {}, decls = {}, decl_requires = {},
       pure = {}, stripped = {}, bytecode = {}, pure_decls = {}, texts = {}, text_edges = {}, type_requires = {}, sources = {}, edges = {},
     }
-    -- Each module's own columns, its source's digest among them, which begin its line.
+    -- Each module's own columns, including its source digest, which start its line.
     local own: mut {string:string} = {}
     for _, row in ipairs(rows) do
       own[row:text(1)] = row:text(2) .. "\t"
@@ -588,7 +548,7 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
     for i = 1, 3 do
       kept[i] = assert(carried[i], "the first three groups are read")
     end
-    -- Only for a run that holds the pure store: stripping every chunk is for it alone, and a chunk it refuses
+    -- Only for a run that holds the pure store. Stripping every chunk is only for the pure store, and a refused chunk
     -- would otherwise stop a run that never reads the result.
     local pure_rows: {Sqlite.Row} = {}
     if pure == true then
@@ -596,9 +556,9 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
         "SELECT path, kind, file, lower(hex(sha256(tests))), chunk(bytecode) FROM modules ORDER BY path")
       if found == nil then return nil, tostring(pure_trouble) end
       pure_rows = found
-      -- What the checker reads of a standard-library module is its stub ([`lang.standard_text`]); the
-      -- stub keeps no comment but keeps every token at its source line and column ([`internal.build.syntax_stub`]),
-      -- so these digests move with a module's declared types and with a line added or removed above them.
+      -- The checker reads a standard-library module's stub ([`lang.standard_text`]). A stub drops comments but keeps
+      -- every token at its source line and column ([`internal.build.syntax_stub`]), so these digests change with a
+      -- module's declared types and with any line added or removed above them.
       local stubbed, stubbed_trouble = db:rows(
         "SELECT path, lower(hex(sha256(inflate(source)))), CAST(inflate(source) AS TEXT) FROM stubs ORDER BY path")
       if stubbed == nil then return nil, tostring(stubbed_trouble) end
@@ -623,10 +583,10 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
         end
       end
     end
-    -- The modules a walk of the code that reads module text ([`internal.build.code_walk`]) can keep the source of
-    -- ([`source_kept`]), pure store or full. The pure address holds each source's digest, the columns its row keeps
-    -- beside it and its imports'; the full one holds the
-    -- module's line, which holds its source, so it takes none.
+    -- Modules whose source a walk of code that reads module text ([`internal.build.code_walk`]) can keep
+    -- ([`source_kept`]), for either a pure or full store. The pure address holds each source's digest, the columns
+    -- its row keeps beside it and its imports' digest. The full address already holds the module's line, which
+    -- includes its source, so it stores an empty string.
     local digest = if pure == true then "kind || char(9) || file || char(9) || lower(hex(sha256(tests))) || char(9) || " ..
         "lower(hex(sha256(inflate(source))))" else "''" end
     local hashed, hashed_trouble = db:rows(
@@ -682,17 +642,16 @@ local function read_basis(whole: string, pure?: boolean, earlier?: closure_store
   return basis, ""
 end
 
---- The basis of the closure stores of the projection at `whole`: read
---- from the file beside it where an earlier run kept one of this very
---- file ([`memo_token`]), which saves hashing every row of the
---- projection. Where the projection has moved since, the kept one still saves most of the work ([`read_basis`]).
+--- Returns the basis for the closure stores of the projection at `whole`, or nil and an error message if reading
+--- fails. If an earlier run saved a basis for this exact file beside it ([`memo_token`]), returns that basis instead
+--- of hashing every row of the projection. If the projection has changed since, the saved basis still avoids most of
+--- the work ([`read_basis`]).
 ---
---- `pure` makes it also what [`closure_store.address`] and [`closure_store.write`] take for
---- the pure store (`pure`, `stripped`, `bytecode`, `pure_decls`); without it those are empty.
+--- When `pure` is true, also populates the fields that [`closure_store.address`] and [`closure_store.write`] take for
+--- the pure store (`pure`, `stripped`, `bytecode`, `pure_decls`). Without `pure`, those fields are empty.
 ---
---- `now_ns` is the time the file's age is held against, the clock's where
---- nil: a test of what is kept of a file old enough names a later one,
---- where it would otherwise wait the two seconds out.
+--- `now_ns` is the timestamp used to check the file's age, defaulting to the current clock time. A test for caching
+--- an old-enough file can pass a later timestamp instead of waiting two seconds.
 function closure_store.basis(whole: string, pure?: boolean, now_ns?: integer): closure_store.Basis?, string
   local code = memo_code(pure)
   local token = memo_token(whole, now_ns)
@@ -704,17 +663,15 @@ function closure_store.basis(whole: string, pure?: boolean, now_ns?: integer): c
   return made, ""
 end
 
---- Declarations a module reads by other means than `require`, which a closure store carries beside it: the new
---- checker's declarations of the globals and of the standard library, which [`lang.checker_declarations`]'s `carried`
---- reads by name ([`Store.source`]) for any compile of a project, such as a test's.
+--- Declarations that a module reads without `require`, which a closure store carries beside it. These are the new
+--- checker's declarations of globals and the standard library, which [`lang.checker_declarations`]'s `carried` reads
+--- by name ([`Store.source`]) when compiling a project, such as a test.
 local declared_beside: {string:{string}} = {
   ["lang.checker_declarations"] = { "lang.prelude", "lang.stdlib" },
 }
 
---- The modules of `basis` a closure store for `names` -- an import
---- closure's module names ([`test_inputs.modules`]) -- holds, sorted: each
---- that the projection holds. A name only a declaration provides is none:
---- `declared` returns those.
+--- Returns the sorted module names from `names` (an import closure's module names, [`test_inputs.modules`]) that the
+--- projection in `basis` holds. Names provided only by a declaration are omitted. `declared` returns those.
 local function stored(basis: closure_store.Basis, names: {string}): {string}
   local seen: mut {string:boolean} = {}
   local out: mut {string} = {}
@@ -730,27 +687,20 @@ local function stored(basis: closure_store.Basis, names: {string}): {string}
   return out
 end
 
---- The declarations of `basis` a closure store for `names` holds,
---- sorted: each that `names` holds -- an import closure holds each
---- declaration a module of it requires by value, and each a test module
---- of it requires by `require` or by `local type ... = require`; a
---- non-test module's type-only edges are not followed
---- ([`test_inputs.modules`]) -- and each that one of
---- them requires, directly or not, so a declaration the checker reads
---- to type another's is carried beside it and its edit moves the
---- address too. The core's raw modules (`internal.cosmic.*`) and
---- [`cosmic.sys`] are so carried only by the closures whose wrappers
---- require them, and an edit to one moves only those stores.
+--- Returns the sorted declaration names from `basis` that a closure store for `names` holds. This includes each
+--- declaration in `names` and each declaration they require, directly or indirectly, so any declaration the checker
+--- reads to type another is carried beside it and editing it changes the address. An import closure holds each
+--- declaration a module in it requires by value, and each declaration a test module in it requires by `require` or
+--- `local type ... = require`. A non-test module's type-only edges are not followed ([`test_inputs.modules`]). The
+--- core's raw modules (`internal.cosmic.*`) and [`cosmic.sys`] are carried only by closures whose wrappers require
+--- them, and editing one changes only those stores.
 ---
---- What it carries beyond the closure's names over-approximates the
---- address: an edit to a declaration carried only this way moves an
---- address, and so runs tests, though none may read it: this walk keeps
---- a store whole for the checker.
---- It follows declarations alone: a module of the tree one requires is
---- in `names` already, as a test closure that holds the declaration holds
---- it ([`internal.build.test_inputs`]'s `declared_modules`), and
---- [`internal.build.tree_checks`] (`declarations`) refuses a declaration
---- that requires a name the tree has neither of.
+--- Declarations carried beyond `names` over-approximate the address. Editing a declaration carried only this way
+--- changes the address and runs tests even if no test reads it. This walk keeps a store complete for the checker. It
+--- follows declarations only. Any tree module that a declaration requires is already in `names`, because a test
+--- closure holding the declaration also holds that module ([`internal.build.test_inputs`]'s `declared_modules`).
+--- [`internal.build.tree_checks`] (`declarations`) refuses a declaration that requires a name that is neither a
+--- module nor a declaration in the tree.
 local function declared(basis: closure_store.Basis, names: {string}): {string}
   local roots: mut {string} = {}
   for _, name in ipairs(names) do
@@ -771,11 +721,12 @@ local function declared(basis: closure_store.Basis, names: {string}): {string}
   return out
 end
 
---- The modules of `basis` whose stub the pure store for `names` keeps because its test names them: each of
---- `roots` ([`type_requires`]) that the store holds and has a stub of, and each of those that a kept stub
---- requires, or a declaration it requires does (as internal/cosmic/hash.d.tl requires cosmic.failure), sorted. What the checker reads to type a snippet that requires them
---- ([`lang.standard_text`]), and no more: a module the test imports only otherwise keeps its
---- bytecode, stripped, and no text.
+--- Returns the sorted module names from `basis` whose stubs the pure store for `names` keeps because the test names
+--- them. This includes each module in `roots` ([`type_requires`]) that the store holds and that has a stub, plus any
+--- such module required by a kept stub or by a declaration that a kept stub requires (such as
+--- internal/cosmic/hash.d.tl requiring cosmic.failure). These are the stubs the checker reads to type a snippet that
+--- requires them ([`lang.standard_text`]), and no more. A module that the test imports only in other ways keeps its
+--- stripped bytecode and no text.
 local function text_kept(basis: closure_store.Basis, names: {string}, roots: {string}): {string}
   local held: mut {string:boolean} = {}
   for _, name in ipairs(stored(basis, names)) do
@@ -807,7 +758,7 @@ local function text_kept(basis: closure_store.Basis, names: {string}, roots: {st
   return out
 end
 
---- Whether the test or example whose closure is `names` imports a module that declares it reads `word`
+--- Returns true if the test or example whose closure is `names` imports a module that declares it reads `word`
 --- ([`internal.build.code_walk`]'s `markers`).
 local function declares(names: {string}, word: string): boolean
   local present: mut {string:boolean} = {}
@@ -820,11 +771,11 @@ local function declares(names: {string}, word: string): boolean
   return false
 end
 
---- The modules whose source a store of the closure `names` keeps, pure or full, sorted: those of each walk
---- ([`internal.build.code_walk`]) that a module of `names` declares it reads, the walk taken over the whole projection's
---- imports as the identity takes it of the binary's, so a module a walk reaches by a type alone is kept though the
---- closure leaves it out. A module the walk reaches that the projection holds no source of is left out, as an absent
---- module is of the identity.
+--- Returns the sorted module names whose source a pure or full store for `names` keeps. This includes the modules
+--- reached by each walk ([`internal.build.code_walk`]) that a module in `names` declares it reads. The walk follows
+--- the whole projection's imports, just as the identity walks the binary's imports, so a module reached by a type
+--- alone is kept even when the closure omits it. A reached module with no source in the projection is omitted, just
+--- as an absent module is omitted from the identity.
 local function source_kept(basis: closure_store.Basis, names: {string}): {string}
   local seen: mut {string:boolean} = {}
   local out: mut {string} = {}
@@ -845,10 +796,10 @@ local function source_kept(basis: closure_store.Basis, names: {string}): {string
   return out
 end
 
---- The modules of `basis` the example module `name` could be paired
---- with by its name ([`internal.build.writer`]'s `insert_examples`): each that it
---- is less `_example`, or that it starts with, followed by `_`. Which
---- of them is longest names the module its examples are about.
+--- Returns the modules in `basis` that the example module `name` could be paired with by name
+--- ([`internal.build.writer`]'s `insert_examples`). With `_example` removed from `name`, a module matches if it
+--- equals the result or if the result starts with the module name followed by `_`. The longest match names the module
+--- that `name`'s examples are about.
 local function candidates(basis: closure_store.Basis, name: string): {string}
   local stem = name:sub(1, #name - #"_example")
   local out: mut {string} = {}
@@ -858,16 +809,13 @@ local function candidates(basis: closure_store.Basis, name: string): {string}
   return out
 end
 
---- Each line of a basis by its digest, kept for the life of the process: a
---- test and the examples share most of their modules with the others, and
---- an address digested the whole of each line it names, so the address
---- of every test module in the tree hashed each shared module again:
---- 0.12 s of a run's 0.27. A line's digest stands for it in an address, as
---- `basis.shared` stands for the meta rows: the address moves with any
---- byte of any line, and the memo is by the whole line.
+--- Maps each basis line to its digest for the life of the process. Tests and examples share most of their modules.
+--- Without this map, every test module's address hashes each shared module again (0.12 s of a 0.27 s run). A line's
+--- digest stands for the line in an address, as `basis.shared` stands for the meta rows. The address changes with any
+--- byte of any line, and the cache keys on the whole line.
 local line_digests: mut {string:string} = {}
 
---- The hex SHA-256 of `line`, made once.
+--- Returns the hex SHA-256 digest of `line`, computed once.
 local function digest_of_line(line: string): string
   local digest = line_digests[line]
   if digest == nil then
@@ -877,31 +825,25 @@ local function digest_of_line(line: string): string
   return digest
 end
 
---- The address of the closure store for `names` over `basis`: the
---- digest of everything its bytes follow from -- its modules' lines,
---- the modules each example module among them could be paired with
---- (`candidates`), its declarations' lines (`declared`), the basis's
---- shared digest, the digest of the `gated_meta` row where `names` holds a
---- module that reads it, and `salt`, which names the code that writes it
---- ([`internal.build.test_key`] passes a digest of this module's and internal.build.schema's
---- stripped bytecode, with that of what they require, and nothing of the projection's writer, whose
---- edits leave a store's bytes alone). An edit to a module or a
---- declaration outside the closure moves none of these, and neither
---- does adding or removing one, except a module an example of the
---- closure could be paired with. So neither the address nor the store
---- moves. A key holds the store by its address, so a row the store takes
---- and this leaves out would let a test stand that should run.
+--- Returns the address of the closure store for `names` over `basis`. The address is the digest of everything the
+--- store's bytes depend on: its modules' lines, the modules each example module in `names` could be paired with
+--- (`candidates`), its declarations' lines (`declared`), the basis's shared digest, the `gated_meta` row digest if
+--- `names` holds a module that reads it, and `salt`. `salt` identifies the code that writes the store.
+--- [`internal.build.test_key`] passes a digest of the stripped bytecode of this module, internal.build.schema and
+--- what they require, excluding the projection's writer whose edits do not change a store's bytes. Editing, adding or
+--- removing a module or declaration outside the closure changes none of these, so neither the address nor the store
+--- changes. The one exception is to add or remove a module that an example in the closure could be paired with.
+--- Because a key references the store by its address, any row included in the store but omitted here would let a test
+--- stay cached when it should run.
 ---
---- With `own`, the address of the pure store ([`closure_store.write`]): the
---- digest of what that holds, which is each module's line of `basis.pure`
---- with its bytecode stripped of debug information -- `own`'s, the test's
---- module, with it -- and each declaration's, and the kept stubs. It moves
---- with a module's bytecode and what its rows say. A comment, blank line
---- or moved line moves it only in a module whose stub it keeps, as a
---- stub keeps each token at its line.
+--- With `own`, returns the address of the pure store ([`closure_store.write`]). This is the digest of each module's
+--- line in `basis.pure` (with bytecode stripped of debug information, except for the test's own module `own`, which
+--- keeps it), each declaration's line, and the kept stubs. It changes with a module's bytecode and its row contents.
+--- A comment, blank line or moved line changes the address only in a module whose stub is kept, because a stub keeps
+--- each token at its source line.
 ---
---- With `bare` and no `own`, the address of the full store without its text ([`closure_store.write`]): the full
---- address with a line that says so.
+--- With `bare` and no `own`, returns the address of the full store without its text ([`closure_store.write`]), which
+--- is the full address with a line marking it as bare.
 function closure_store.address(basis: closure_store.Basis, names: {string},
                                salt: string, own?: string, bare?: boolean): string
   if own ~= nil then
@@ -947,35 +889,36 @@ function closure_store.address(basis: closure_store.Basis, names: {string},
   return Hash.hex_sha256(table.concat(lines, "\n"))
 end
 
---- The statements that fill a closure store's fresh schema from the projection attached
---- as `whole`, but for its text-derived rows ([`closed_text`]): of the modules `temp.wanted` names, their rows, the
---- edges among them and the names they bind; the declarations `temp.declared` names
---- (`declared`) and the names they bind; of both,
---- every edge the checker follows (`decl_imports`), which
---- [`internal.build.plans`] reads of a standard-library module on a sealed
---- database ([`internal.build.test_key`]'s `closure_fill`); the stubs of the modules `temp.kept` names; and the `meta`
---- rows `closure_meta` keeps, and with `image` the `gated_meta` row. The zones, CA
---- roots, components and notices are left out: the core, [`cosmic.time`]
---- and [`internal.build.bom`] read those from the tool's own database alone.
+--- Returns the statements that fill a closure store's fresh schema from the projection attached as `whole`, except
+--- for its text-derived rows ([`closed_text`]):
 ---
---- A `pure` store has no source or source hash but of the modules `temp.sourced` names. The bytecode goes in as the
---- projection has it; [`closure_store.write`] strips the debug information of all but the test's own and numbers it by
---- instruction.
+--- - For modules in `temp.wanted`: their rows, the edges among them and the names they bind.
+--- - The declarations in `temp.declared` (`declared`) and the names they bind.
+--- - For both: every edge the checker follows (`decl_imports`), which [`internal.build.plans`] reads for a
+---   standard-library module on a sealed database ([`internal.build.test_key`]'s `closure_fill`).
+--- - The stubs of modules in `temp.kept`.
+--- - The `meta` rows kept by `closure_meta`, plus the `gated_meta` row when `image` is true.
+---
+--- Zones, CA roots, components and notices are omitted, because the core, [`cosmic.time`] and [`internal.build.bom`]
+--- read those only from the tool's own database.
+---
+--- A `pure` store omits source and source hash except for modules in `temp.sourced`. Bytecode is copied as stored in
+--- the projection. [`closure_store.write`] strips debug information from all modules except the test's own and
+--- numbers it by instruction.
 local function closed(image: boolean, pure: boolean): {string}
   local function long(column: string): string
     return if pure then "CASE WHEN path IN temp.sourced THEN " .. column .. " ELSE X'' END" else column end
   end
   local statements: mut {string} = {
     meta_statement(image),
-    -- Every column but the key, which holds the compiler's identity: no
-    -- worker reads a store's keys, and its address holds what the
-    -- compiler made instead ([`Basis`]).
+    -- Copies every column except the key, which holds the compiler's identity. No worker reads a store's keys, and
+    -- the store's address holds what the compiler made instead ([`Basis`]).
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
       "SELECT path, file, kind, " .. long("source_hash") .. ", X'', bytecode, tests, " .. long("source") ..
       " FROM whole.modules WHERE path IN temp.wanted ORDER BY path",
-    -- The modules whose source it keeps ([`source_kept`]) beside the closure's: with
-    -- no bytecode, so that requiring one is refused as kept for its source alone and runs nothing, and a
-    -- worker works out the identity of a walk ([`internal.build.code_identity`]) over the modules the program's does.
+    -- Modules kept for their source beside the closure ([`source_kept`]). They have no bytecode, so requiring one is
+    -- refused as kept for its source alone and runs nothing. A worker computes the identity of a walk
+    -- ([`internal.build.code_identity`]) over the same modules as the program.
     "INSERT INTO main.modules (path, file, kind, source_hash, key, bytecode, tests, source) " ..
       "SELECT path, file, kind, source_hash, X'', X'', tests, source FROM whole.modules " ..
       "WHERE path IN temp.sourced AND path NOT IN temp.wanted ORDER BY path",
@@ -990,32 +933,30 @@ local function closed(image: boolean, pure: boolean): {string}
     "INSERT INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.declared " ..
       "ORDER BY path",
     "INSERT OR IGNORE INTO main.decls SELECT * FROM whole.decls WHERE path IN temp.sourced ORDER BY path",
-    -- The stubs (internal.build.syntax_stub) of its standard-library modules, which a
-    -- checker run in the worker ([`lang.standard_text`]) reads as a
-    -- project's does.
+    -- Stubs (internal.build.syntax_stub) for the store's standard-library modules, which a checker running in the
+    -- worker ([`lang.standard_text`]) reads the same way a project's checker does.
     "INSERT INTO main.stubs SELECT * FROM whole.stubs WHERE path IN temp.kept ORDER BY path",
   }
   if not pure then
-    -- Which of them a public source covers ([`internal.cosmic.symbols`]'s `public_only`): a worker that reads its
-    -- store's docs as a project reads the binary's finds them.
+    -- Modules covered by a public source ([`internal.cosmic.symbols`]'s `public_only`). A worker reading its store's
+    -- docs finds them the same way a project reads the binary's docs.
     statements[#statements + 1] = "INSERT INTO main.public_modules SELECT path FROM whole.public_modules " ..
       "WHERE path IN temp.wanted OR path IN temp.declared ORDER BY path"
   end
   return statements
 end
 
---- The statements that copy the text-derived rows, those of the tables [`withheld_tables`] takes out of any other
---- store. `uses_from` names the table the uses come from: the projection's own, keyed by the referenced symbol first,
---- or [`closure_store.extract`]'s, which a closure finds by source module without scanning the rest.
---- Each table's rows go in by what the address digests of them
---- ([`closure_store.basis`]): the docs, catalog and examples by module
---- (and file) first, then in the projection's order within one, which
---- the address digests; the projection's order across modules, which
---- the projection's writer decides and no digest holds, sets no id.
+--- Returns the statements that copy the text-derived rows from the tables that [`withheld_tables`] removes from other
+--- stores. `uses_from` names the table the uses come from: the projection's own table (keyed by the referenced symbol
+--- first) or [`closure_store.extract`]'s table, which a closure looks up by source module without scanning the rest.
+---
+--- Each table's rows are inserted in the order that the address digests ([`closure_store.basis`]). Docs, catalog and
+--- examples go in by module (and file) first, then in the projection's order within a module, which the address
+--- digests. The projection's order across modules, which the projection's writer decides and no digest holds, sets no
+--- id.
 local function closed_text(uses_from: string): {string}
   return {
-    -- Where its modules declare their types and members (`cosmic lsp` reads
-    -- them of a sealed database too).
+    -- Where the store's modules declare their types and members (`cosmic lsp` reads them from a sealed database too).
     "INSERT INTO main.places SELECT * FROM whole.places WHERE module IN temp.wanted " ..
       "ORDER BY module, ordinal",
     "INSERT INTO main.docs (module, symbol, source_symbol, exported, kind, signature, " ..
@@ -1024,9 +965,8 @@ local function closed_text(uses_from: string): {string}
       "OR module IN temp.declared ORDER BY module, id",
     "INSERT INTO main.uses SELECT * FROM " .. uses_from .. " WHERE from_module IN temp.wanted " ..
       "ORDER BY module, symbol, from_module, line",
-    -- The links its modules and declarations make: one from
-    -- a Markdown, C or Zig file (from_module "") is no module's, so no
-    -- closure's.
+    -- Links made by the store's modules and declarations. A link from a Markdown, C or Zig file (from_module "")
+    -- belongs to no module, so no closure includes it.
     "INSERT INTO main.links SELECT * FROM whole.links WHERE from_module IN temp.wanted " ..
       "OR from_module IN temp.declared " ..
       "ORDER BY module, symbol, path, anchor, from_file, line, column",
@@ -1045,22 +985,24 @@ closure_store.withheld_names = {
   "docs_words", "docs_fts", "catalog_fts", "examples_fts", "docs", "catalog", "examples", "links", "uses", "places",
 }
 
---- The statement that puts, in the place of the table `name` a store withholds, a view of a table that does not exist.
---- Its name is what SQLite prints after "no such table: main.", so a query of `name` still fails, and the failure says what
---- the test is to declare.
+--- Returns the statement that replaces the withheld table `name` with a view of a table that does not exist. SQLite
+--- prints that table's name after "no such table: main.", so querying `name` still fails and the failure tells the
+--- test what to declare.
 function closure_store.withheld_view(name: string): string
   return "CREATE VIEW main." .. name .. " AS SELECT 1 FROM \"" .. name .. ", which this test's store withholds: " ..
     "the test declares `Test.policy { store_text = true }`, or the module that reads it requires " ..
     "internal.build.reads.all\""
 end
 
---- The statements that leave the tables of text-derived rows out of a pure store ([`closure_store.write`]), the
---- virtual tables first. Each moves with a comment, a blank line or a moved line of the module it describes: `docs`,
---- `examples`, `links` and `uses` hold its comments, examples and lines, `docs_words` the words of the comments, `places` the line and column of each name,
---- and `catalog` the lines of the error sites its modules document (its `code` rows, the checker's static data, are
---- of no test that reads module text). `stubs` stays: it holds the rows of the modules a test names
---- ([`text_kept`]) and the sources withheld otherwise fail ([`Store.withheld`]). The `pure_store` row says so to a
---- reader that would otherwise take a missing table for a missing hint ([`internal.cosmic.symbols`]).
+--- Statements that remove the tables of text-derived rows from a pure store ([`closure_store.write`]), dropping
+--- virtual tables first. Each removed table changes with a comment, a blank line or a moved line in the module it
+--- describes. `docs`, `examples`, `links` and `uses` hold comments, examples and lines. `docs_words` holds the words
+--- of the comments. `places` holds the line and column of each name. `catalog` holds the lines of the error sites its
+--- modules document (its `code` rows, the checker's static data, are of no test that reads module text).
+---
+--- `stubs` stays: it holds the rows of the modules a test names ([`text_kept`]). Reading a module's withheld source
+--- still fails ([`Store.withheld`]). The `pure_store` row marks the store as pure for readers that would otherwise
+--- mistake a missing table for a missing hint ([`internal.cosmic.symbols`]).
 local withheld_tables: mut {string} = {
   "DROP TABLE main.docs_words",
   "DROP TABLE main.docs_fts", "DROP TABLE main.catalog_fts", "DROP TABLE main.examples_fts",
@@ -1073,13 +1015,11 @@ for _, name in ipairs(closure_store.withheld_names) do
   withheld_tables[#withheld_tables + 1] = view
 end
 
---- Writes at `path` a database holding the projection's `uses` rows
---- keyed by the module that makes them, for [`closure_store.write`] to
---- find a closure's by that module: the projection's own table is keyed by
---- the symbol referred to, so each closure's selection scans every row.
---- It is an auxiliary of one run's extraction and not a store, so the
---- index costs no store or shipped database any bytes. A function of the
---- projection's rows alone; replaces a file already at `path`.
+--- Writes a database at `path` holding the projection's `uses` rows keyed by the module that makes them.
+--- [`closure_store.write`] uses it to find a closure's rows by source module, because the projection's own table is
+--- keyed by the referenced symbol and would scan every row. This database is an auxiliary for one extraction run and
+--- not a store, so the index adds no bytes to any store or shipped database. Its contents depend only on the
+--- projection's rows, and it replaces any file already at `path`.
 function closure_store.extract(whole: string, path: string): boolean, string
   local _, _ = Fs.remove(path)
   local opened, open_trouble = Sqlite.open(path, { writable = true, create = true })
@@ -1126,40 +1066,33 @@ local function sync(path: string): boolean, string
   return true, ""
 end
 
---- The chunk [`lua_tail.numbered`] made of each module's bytecode, by the module's path and the digest of that
---- bytecode: the same in every pure store that holds the module, and some three times the work of writing the rest
---- of a store where each store numbered its modules again.
+--- Cached chunks produced by [`lua_tail.numbered`] for each module's bytecode, keyed by the module's path and
+--- bytecode digest. The chunk is the same in every pure store that holds the module, and numbering each store's
+--- modules again would take about three times the work of writing the rest of the store.
 local numbered_chunks: mut {string:string} = {}
 
---- Writes at `out` the closure store for `names` (see
---- [`closure_store.address`]) of the projection at `whole`, whose basis
---- is `basis`: what a sandboxed worker of a test whose module's import
---- closure `names` holds is given at o/cosmic.db in the projection's
---- place ([`internal.build.test_sandbox`]), so an edit outside the closure leaves
---- it as it was. Like the projection, a function of its rows alone: a
---- fresh schema, filled in one order, vacuumed, naming neither its
---- address nor the code that wrote it
---- (internal/build/closure_store_test.tl holds two writes of the same rows to
---- the same bytes); and synced before it is moved into place, since a
+--- Writes the closure store for `names` (see [`closure_store.address`]) at `out` from the projection at `whole` with
+--- basis `basis`. A sandboxed worker for a test whose module's import closure is `names` receives this store at
+--- o/cosmic.db in place of the projection ([`internal.build.test_sandbox`]), so an edit outside the closure leaves
+--- the store unchanged. Like the projection, the store is a function of its rows alone: a fresh schema filled in one
+--- order and vacuumed, naming neither its address nor the code that wrote it (internal/build/closure_store_test.tl
+--- holds two writes of the same rows to the same bytes). The file is synced before it is moved into place, because a
 --- store is written once and read as it is from then on.
 ---
---- With `own`, the name of the test module the store is for, it is the
---- pure store instead: nothing in it moves with a comment, a blank line
---- or a moved line but the stubs it keeps, which keep each token at its
---- line. The modules' source and source hash are empty, the
---- stubs, places, docs, uses, links, examples and catalog tables hold no
---- rows, but for the stubs of the standard-library modules the test module names with
---- a top-level `local type _ = require(...)` ([`type_requires`]) and those their stubs require
---- ([`text_kept`]), which the address digests, and every module's bytecode but `own`'s is stripped of its debug
---- information, so a test that reads such a row finds none and fails, and
---- the store's bytes follow from [`closure_store.address`]'s pure address.
---- The stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped
---- bytecode the address digests, so the coverage hook still sees each instruction an imported module runs, which
---- the runner places at the line of the run's own text ([`internal.build.test_hits`]'s `take`).
+--- When `own` (the name of the test module) is given, writes the pure store instead. Nothing in a pure store changes
+--- with a comment, a blank line or a moved line except the stubs it keeps, which keep each token at its line. The
+--- modules' source and source hash are empty. The stubs, places, docs, uses, links, examples and catalog tables hold
+--- no rows, except the stubs of the standard-library modules the test module names with a top-level
+--- `local type _ = require(...)` ([`type_requires`]) and the modules their stubs require ([`text_kept`]), which the
+--- address digests. Every module's bytecode except `own`'s is stripped of its debug information, so a test that reads
+--- such a row finds none and fails, and the store's bytes follow from [`closure_store.address`]'s pure address. The
+--- stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped bytecode that the
+--- address digests, so the coverage hook still sees each instruction an imported module runs and the runner places it
+--- at the line of the run's own text ([`internal.build.test_hits`]'s `take`).
 ---
---- With `bare` and no `own`, it is the full store without its text: the modules, their source, bytecode and stubs as
---- the full store has them, and the tables of text-derived rows left out as the pure store leaves them
---- ([`withheld_tables`]), for a test that starts the program and reads no documentation.
+--- When `bare` is true and `own` is nil, writes the full store without its text: the modules, their source, bytecode
+--- and stubs match the full store, and the tables of text-derived rows are omitted as in the pure store
+--- ([`withheld_tables`]). This is for a test that starts the program and reads no documentation.
 function closure_store.write(whole: string, out: string, names: {string},
                              basis: closure_store.Basis, extraction?: string,
                              own?: string, bare?: boolean): boolean, string
@@ -1213,8 +1146,8 @@ function closure_store.write(whole: string, out: string, names: {string},
         if not ok then return nil, Failure.new(tostring(failure)) end
       end
       if withheld then
-        -- The tables of text-derived rows are left out, not left empty: a query of one fails ("no such table")
-        -- rather than finds nothing, so a test that reads text it was not given cannot pass on an empty result.
+        -- The tables of text-derived rows are dropped rather than left empty: querying one fails ("no such table")
+        -- instead of returning no rows, so a test that reads text it was not given cannot pass on an empty result.
         for _, statement in ipairs(withheld_tables) do
           local ok, failure = db:exec(statement)
           if not ok then return nil, Failure.new(tostring(failure)) end
@@ -1244,11 +1177,9 @@ function closure_store.write(whole: string, out: string, names: {string},
     local _, _ = db:exec("DETACH whole")
     if extraction ~= nil and not withheld then local _, _ = db:exec("DETACH extracted") end
     if not made then return false, tostring(refused) end
-    -- Written aside under `out`'s one fixed `.building` name, which no
-    -- other run writes or sweeps meanwhile: only `cosmic test` writes a
-    -- checkout's stores, and one run of it at a time holds the
-    -- checkout's rebuild lock (internal.build.rebuild_lock), so a `.building`
-    -- that internal.build.test_key's `sweep_stores` finds is one cut short.
+    -- Written to `out`'s fixed `.building` name, which no other run writes or sweeps concurrently. Only `cosmic test`
+    -- writes a checkout's stores, and only one run holds the checkout's rebuild lock (internal.build.rebuild_lock) at
+    -- a time, so any `.building` file that internal.build.test_key's `sweep_stores` finds was cut short.
     local _, _ = Fs.remove(out .. ".building")
     local vacuumed, vacuum_trouble = db:run("VACUUM INTO ?1", { text(out .. ".building") })
     if not vacuumed then return false, tostring(vacuum_trouble) end

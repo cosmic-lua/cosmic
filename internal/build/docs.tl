@@ -1,7 +1,8 @@
---- What the databases say about a symbol, for `cosmic docs` and `cosmic uses` ([`cmd/cosmic/docs.tl`], [`cmd/cosmic/uses.tl`]), as [`cosmic.doc`] reads the shipped
---- `docs`, `uses` and `links` tables, asked of every database the store searches and of a project's own
---- `cosmic.db` when the working directory holds one. What is the tool's alone is here: which databases those are,
---- the tool's verbs as the commands a page shows the options of, and who may require a module of the tree.
+--- Looks up symbol information for `cosmic docs` and `cosmic uses` ([`cmd/cosmic/docs.tl`], [`cmd/cosmic/uses.tl`]).
+--- Uses [`cosmic.doc`] to read the shipped `docs`, `uses` and `links` tables from every database the store searches
+--- and from a project's own `cosmic.db` when the working directory holds one. This module holds what belongs to the
+--- tool alone: which databases to read, the tool's verbs as the commands whose options a page shows, and who may
+--- require a module of the tree.
 
 local build_paths = require("internal.build.paths")
 local Doc = require("cosmic.doc")
@@ -32,9 +33,8 @@ local record docs
     --- the store's own are not among them.
     opened: {Sqlite.Handle}
   end
-  --- What a caller already knows of the project `databases` reads, so it
-  --- looks at none of the project's paths: its build directory, nil
-  --- where it has none, and whether it is cosmic's own tree.
+  --- What a caller already knows about the project for `databases`, so `databases` does not inspect the project's
+  --- paths: the project's build directory (nil if it has none) and whether it is cosmic's own tree.
   record Known
     directory: string?
     own_tree: boolean
@@ -43,9 +43,9 @@ end
 
 local text = bind.text
 
---- What `cosmic docs --json` prints for `words` in `view`: each entry of [`Doc.records`] as a JSON object a line,
---- its absent fields left out, with `stale` true on each where `stale` is set. Nil and a [`Failure`] where a database
---- cannot be read or an entry cannot be encoded; `said` is empty.
+--- Returns what `cosmic docs --json` prints for `words` in `view`, with `said` empty: each entry of [`Doc.records`]
+--- as one JSON object per line, omitting absent fields, with `stale` set to true on each entry if `stale` is set.
+--- Returns nil and a [`Failure`] if a database cannot be read or an entry cannot be encoded.
 function docs.record_lines(view: Doc.View, words: {string}, stale?: boolean): (Doc.Answer) | (nil, Failure)
   local records, trouble = Doc.records(view, words, { stale = stale })
   if records == nil then return nil, trouble end
@@ -72,9 +72,8 @@ function docs.record_lines(view: Doc.View, words: {string}, stale?: boolean): (D
   return { lines = lines, found = records.found, said = "" }
 end
 
---- Says once a process, on stderr, that the projection at `path`, which
---- `other` wrote ([`writer.other_code`]), is read none of. `root` is the
---- project it belongs to, where that is known: the directory to build in.
+--- Logs once per process on stderr that the projection at `path`, written by `other` ([`writer.other_code`]), is not
+--- read. `root` is the project it belongs to (the directory to build in), if known.
 local function tell_other_code(path: string, other: string, root: string?)
   if not require("internal.build.work").first_time("projection other_code " .. other, path) then
     return
@@ -89,8 +88,8 @@ local function tell_other_code(path: string, other: string, root: string?)
       "tool's code may misread it, and using this tool's own databases: " .. remedy)
 end
 
---- Says once a process, on stderr, that the projection at `path` is read
---- none of, which code wrote it being unread for `trouble`.
+--- Logs once per process on stderr that the projection at `path` is not read because reading which code wrote it
+--- failed with `trouble`.
 local function tell_unread_code(path: string, trouble: string)
   if not require("internal.build.work").first_time("projection other_code unread", path) then
     return
@@ -99,8 +98,8 @@ local function tell_unread_code(path: string, trouble: string)
       "and using this tool's own databases")
 end
 
---- The database of a project's documentation at `path`, open, or nil where it cannot be read or other code than this
---- process's wrote it, which is said once. `project` is the project it belongs to, where that is known.
+--- Opens and returns the project's documentation database at `path`. Returns nil if it cannot be read or if code
+--- other than this process's wrote it, logging that once. `project` is the project it belongs to, if known.
 local function project_database(path: string, project: string?): Sqlite.Handle?
   -- The project's own build is best effort: one that cannot be opened
   -- or read (a directory, a file that is not a database, one a build
@@ -110,9 +109,8 @@ local function project_database(path: string, project: string?): Sqlite.Handle?
   if own == nil then return nil end
   local readable, _ = Doc.documented(own)
   if readable ~= nil then
-    -- One written by other code than this process runs is left out
-    -- too, said once: what that code wrote may mean other than this
-    -- code takes it to.
+    -- A database written by code other than what this process runs is also skipped and logged once, because what that
+    -- code wrote may not mean what this code expects.
     local other, other_trouble = require("internal.build.writer").other_code(own, require("internal.build.rebuild").compiled_by())
     if other == nil and other_trouble == "" then return own end
     if other ~= nil then
@@ -125,17 +123,14 @@ local function project_database(path: string, project: string?): Sqlite.Handle?
   return nil
 end
 
---- The databases a lookup reads, in order: the project's own
---- `cosmic.db` when there is one, with the rows kept of the modules
---- its last build has no rows of ([`internal.build.left_rows`]), then every
---- database the store searches. A module found in an earlier one hides the same module in
---- a later one, so a project's build is responsible for its own
---- modules and the binary for the standard library. The project's own
---- is left out where other code than this process's wrote it
---- ([`writer.other_code`]), as where it cannot be read. `store` is the store's databases,
---- [`Store.databases()`] unless the caller hands it others, as a test of databases of its
---- own does. `at` is the project's directory, the working directory when nil. `known` is
---- what the caller knows of the project, which `at` is then not read for.
+--- Returns the databases a lookup reads, in order: the project's own `cosmic.db` if it exists, the kept rows for
+--- modules absent from its last build ([`internal.build.left_rows`]), and then every database the store searches. A
+--- module found in an earlier database hides the same module in a later database, so a project's build is responsible
+--- for its own modules and the binary is responsible for the standard library. The project's own database is skipped
+--- if code other than this process's wrote it ([`writer.other_code`]) or if it cannot be read. `store` defaults to
+--- [`Store.databases()`]; a caller such as a test can pass other databases. `at` is the project's directory and
+--- defaults to the working directory. If `known` is given, `databases` uses what the caller already knows of the
+--- project instead of reading `at`.
 function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known): docs.Sources
   local out: mut {Sqlite.Handle} = {}
   local public: mut {boolean} = {}
@@ -149,9 +144,8 @@ function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known
     local root, root_trouble = Fs.absolute(at or ".")
     assert(root ~= nil, tostring(root_trouble))
     project = root
-    -- A directory with no build directory to have one in has no build of
-    -- its own; one whose build directory cannot be named is looked up in
-    -- the binary's databases too, as a stale build is below.
+    -- A directory with no build directory has no build of its own. If its build directory cannot be named, lookups
+    -- fall back to the binary's databases, as they do for a stale build below.
     local optional, _ = build_paths.optional(root)
     directory = optional
     local standing, tree_trouble = tree.standing(root)
@@ -160,10 +154,11 @@ function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known
   end
   if directory ~= nil then
     local layout = build_paths.under(directory)
-    -- The modules the last build has no rows of come after it, which hides those it holds.
+    -- The kept rows for modules absent from the last build come after the projection, which hides the modules it
+    -- holds.
     for _, path in ipairs({ layout.projection, layout.left }) do
       local own = if assert(Fs.status(path)).exists then project_database(path, project) else nil end
-      -- Where the projection is not read, neither is what is kept beside it, which the same code wrote.
+      -- If the projection is not read, neither are the kept rows beside it, which the same code wrote.
       if own == nil then break end
       out[#out + 1] = own
       public[#public + 1] = false
@@ -181,10 +176,11 @@ function docs.databases(store?: {Sqlite.Handle}, at?: string, known?: docs.Known
   return { handles = out, public = public, opened = opened }
 end
 
---- Who alone may require each module of the tree `db` holds, as [`Doc.Summary`]'s `closed` says it, by module: a
---- module of the `module` kind only, since a guide, a test or a program is required by none, and none the database
---- records as public ([`symbols.public_modules`]); absent for one any module may require. A mark is a hint, not the build's refusal: one that
---- cannot be judged, the database or the module's source not being read, is left off.
+--- Returns, by module name, who alone may require each module in `db`, in the form [`Doc.Summary`]'s `closed` field
+--- uses. Includes only modules of the `module` kind (because a guide, a test or a program is not required) and
+--- excludes modules the database records as public ([`symbols.public_modules`]); modules that any module may require
+--- are absent. A mark is a hint, not the build's refusal: if the database or a module's source cannot be read, that
+--- module cannot be judged and its mark is omitted.
 local function closed_in(db: Sqlite.Handle): {string: string}
   local out: mut {string: string} = {}
   local rows, _ = db:rows("SELECT path, file, kind FROM modules", {})
@@ -200,10 +196,10 @@ local function closed_in(db: Sqlite.Handle): {string: string}
   local recorded = read or {}
   for _, row in ipairs(rows) do
     local module, file = row:text(1), row:text(2)
-    -- What the database records as public any module may require, so it has no mark to judge.
+    -- Any module may require a module the database records as public, so it needs no mark.
     if row:text(3) == "module" and recorded[module] ~= true then
-      -- Only a module of a closed directory is asked, so few sources are inflated. One whose source cannot be read, or
-      -- is not held (a row written without it), cannot be judged, and counts as open, which leaves its mark off.
+      -- Only modules in a closed directory are checked, so few sources are inflated. A module whose source cannot be
+      -- read or is absent (a row written without it) cannot be judged and counts as open, leaving its mark off.
       local for_tree = false
       local reach = positions.reach(file, entries, function(): boolean
         local sources, _ = db:rows(
@@ -225,9 +221,9 @@ local function closed_in(db: Sqlite.Handle): {string: string}
   return out
 end
 
---- [`Doc.view`] over `databases` as the tool asks it: with the tool's verbs for its commands and the modules of
---- a tree marked by who may require them ([`closed_in`]). `public` is which databases, by index, are public
---- sources.
+--- Returns a [`Doc.view`] over `databases` configured for the tool, with the tool's verbs as its commands and the
+--- tree's modules marked by who may require them ([`closed_in`]). `public` indicates which databases, by index, are
+--- public sources.
 function docs.view(databases: {Sqlite.Handle}, public?: {boolean}): Doc.View?, string
   local view, trouble = Doc.view(databases, public)
   if view == nil then

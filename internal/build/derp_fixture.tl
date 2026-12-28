@@ -9,13 +9,12 @@ local Key = require("cosmic.key")
 local Net = require("cosmic.net")
 local Stun = require("cosmic.tailnet.stun")
 
---- What [`derp_fixture.server`] and [`derp_fixture.start_derp`] take.
+--- Options for [`derp_fixture.server`] and [`derp_fixture.start_derp`].
 local record Options
-  --- The ServerInfo JSON it sends: `{"version":2}` where nil.
+  --- The ServerInfo JSON the server sends. Defaults to `{"version":2}`.
   info?: string
-  --- Whether it pings each client once logged in, and tells of peers
-  --- gone: the sender of a packet to a key not here, and every client
-  --- when another leaves.
+  --- Whether the server pings each client after login and sends peer-gone notices: to the sender of a packet
+  --- addressed to an absent key, and to every client when another leaves.
   notices?: boolean
 end
 
@@ -23,13 +22,13 @@ end
 --- SendPacket frames between its clients.
 local class FakeDerp
   secret: Key.Secret
-  --- Where it listens, once [`derp_fixture.start_derp`] started it.
+  --- The listening port, set when [`derp_fixture.start_derp`] starts the server.
   mut port: integer
   info: string
   notices: boolean
   --- Each client's connection by its key.
   clients: mut {string: Net.Conn}
-  --- Whether it leaves each ping unanswered, as one whose network is gone.
+  --- Whether the server leaves each ping unanswered, like a server whose network is gone.
   mut deaf: boolean
   --- Whether it hangs up on each new connection.
   mut refusing: boolean
@@ -42,7 +41,7 @@ local class FakeDerp
   mut head: string
   --- SendPacket frames it read, relayed or not.
   mut sent: integer
-  --- Those it relayed.
+  --- SendPacket frames relayed.
   mut relayed: integer
 
   --- Serves one connection until it ends.
@@ -128,8 +127,8 @@ local record derp_fixture
   type Options = Options
 end
 
---- A server of a new key, for a test that accepts its connections
---- itself and gives each to [`FakeDerp.serve`].
+--- Returns a new DERP server with a fresh key, for a test that accepts connections itself and passes each to
+--- [`FakeDerp.serve`].
 function derp_fixture.server(opts?: Options): FakeDerp
   local o: Options = opts or {}
   return {
@@ -138,8 +137,8 @@ function derp_fixture.server(opts?: Options): FakeDerp
   }
 end
 
---- Starts a DERP server on loopback, each of its tasks by `spawn`, and
---- listening until the first is cancelled.
+--- Starts a DERP server on loopback, spawning each of its tasks with `spawn`, and listens until the first task is
+--- cancelled.
 function derp_fixture.start_derp(spawn: function(f: function()), opts?: Options): FakeDerp
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local server = derp_fixture.server(opts)
@@ -158,7 +157,7 @@ function derp_fixture.start_derp(spawn: function(f: function()), opts?: Options)
   return server
 end
 
---- Starts a STUN server on loopback, its task by `spawn`: its port.
+--- Starts a STUN server on loopback using `spawn` and returns its listening port.
 function derp_fixture.start_stun(spawn: function(f: function())): integer
   local socket = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   spawn(function()
@@ -175,8 +174,7 @@ function derp_fixture.start_stun(spawn: function(f: function())): integer
   return socket.address.port!
 end
 
---- A region of one node on loopback, as control writes it. Its code is
---- `r<id>` where `code` is nil.
+--- Returns a region with one node on loopback, in the format control writes. `code` defaults to `r<id>`.
 function derp_fixture.region(id: integer, derp_port: integer, stun_port: integer, code?: string): Json.Value
   return { RegionID = id, RegionCode = code or ("r" .. tostring(id)), RegionName = "R", Nodes = { {
     Name = tostring(id) .. "a", RegionID = id, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",

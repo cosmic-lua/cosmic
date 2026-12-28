@@ -1,17 +1,19 @@
 --- The rule behind every code the checker emits, as one table of rows and as rows of the build database's `catalog`.
 ---
---- A code is emitted by the lexer, the parser, the scope builder, the generator ([`lang.syntax_codes`] holds the rows of
---- these four), the lowering of declarations ([`lang.declarations`]), the checker's expressions and flow ([`lang.check_codes`])
---- or the build's own refusals ([`lang.build_codes`]). Each module lists its codes, and
---- [`ErrorCatalog.problems`] says where a code has no row, a row names no code, or a row leaves a part of the rule out.
+--- Codes are emitted by the lexer, parser, scope builder, and generator ([`lang.syntax_codes`] holds the rows for
+--- these four), declaration lowering ([`lang.declarations`]), checker expressions and flow ([`lang.check_codes`]),
+--- and build refusals ([`lang.build_codes`]). Each module lists its codes, and [`ErrorCatalog.problems`] reports any
+--- code with no row, any row that names no code, or any row missing part of the rule.
 ---
---- [`ErrorCatalog.insert`] writes a row per code to the `catalog` table ([`internal.build.schema`]) with the kind `code`, the module
---- that emits it as `module` and the code as `symbol`, so that `cosmic docs <code>` ([`cosmic.doc`]) prints the rule,
---- why the language holds it and the fix. The `message` is left NULL: the guidance of an uncaught run-time error
---- ([`cosmic.errors`]) matches that column alone, and a code's words are no message of a running program.
+--- [`ErrorCatalog.insert`] writes one row per code to the `catalog` table ([`internal.build.schema`]) with kind
+--- `code`, the emitting module as `module`, and the code as `symbol`, so `cosmic docs <code>` ([`cosmic.doc`]) prints
+--- the rule, why the language holds it, and the fix. The `message` column is left NULL because guidance for uncaught
+--- run-time errors ([`cosmic.errors`]) matches only that column, and a code's text is not a message from a running
+--- program.
 ---
---- [`internal.build.writer`] writes these rows into the projection after the extracted ones ([`internal.build.importer`]'s
---- [`Result.catalog`]), for every compile: its keys hold the code that compiles, so the rows belong to that compile.
+--- For every compile, [`internal.build.writer`] writes these rows into the projection after the extracted rows
+--- ([`internal.build.importer`]'s [`Result.catalog`]). The compile's keys hold the code that compiles, so the
+--- rows belong to that compile.
 local BuildCodes = require("lang.build_codes")
 local Codes = require("lang.check_codes")
 local Codegen = require("lang.codegen")
@@ -54,29 +56,30 @@ local record ErrorCatalog
     stage: Stage
   end
 
-  --- Every code that can be emitted, in the order the stages run: the lexer's, the parser's own, the scope builder's, the
-  --- declarations', the checker's, the generator's and the build's own. A code a user sees in `(code)` is one
-  --- of these;
-  --- [`lang.relation`]'s `Code` names the reason inside a refusal's message and is no error code. A code two stages emit (`float_key` of the declarations and
-  --- the checker) is listed once, under the first.
+  --- Returns every code that can be emitted, in the order the stages run: the lexer, parser, scope builder,
+  --- declarations, checker, generator and build. A code a user sees in `(code)` is one of these. [`lang.relation`]'s
+  --- `Code` names the reason inside a refusal's message and is not an error code. A code that two stages emit
+  --- (`float_key`, from declarations and the checker) is listed once, under the first stage.
   emitted: function(): {Emitted}
 
-  --- The rows of the codes that can be emitted, in the order of `emitted`; a code with no row has none here.
+  --- Returns the rows for the codes that can be emitted, in the order of `emitted`. A code with no row is omitted.
   rows: function(): {Row}
 
-  --- What is wrong with `rows` as the rows of the codes `emitted`, one line each: a code with no row, a row for a code nothing
-  --- emits, a code with two rows, and a row whose rule, why or fix is empty. Empty where all is well.
+  --- Returns one line for each problem with `rows` against `emitted`: a code with no row, a row for a code nothing
+  --- emits, a code with two rows, and a row whose rule, why or fix is empty. Returns an empty table if there are no
+  --- problems.
   check: function(emitted: {Emitted}, rows: {Row}): {string}
 
-  --- [`ErrorCatalog.check`] of the codes the checker emits and the rows its catalogs hold.
+  --- Returns the result of [`ErrorCatalog.check`] on the codes the checker emits and the rows its catalogs hold.
   problems: function(): {string}
 
-  --- The words of a row as `cosmic docs` shows them under its heading: what emits the code, then its rule, why and fix.
+  --- Returns the text of `row` as `cosmic docs` shows it under its heading: what emits the code, then its rule, why
+  --- and fix.
   text: function(row: Row): string
 
-  --- Writes a row per code to the `catalog` table of `db` (of the attached schema `schema`, "" for the main one), in the
-  --- order of `rows`, and returns how many it wrote. The index of `catalog_fts` is rebuilt by the caller
-  --- ([`internal.build.schema`]'s `rebuild`) once the table is filled.
+  --- Writes a row per code to the `catalog` table of `db` (in the attached schema `schema`, or `""` for the main
+  --- schema) in the order of `rows`, and returns the number of rows written. The caller rebuilds the `catalog_fts`
+  --- index ([`internal.build.schema`]'s `rebuild`) once the table is filled.
   insert: function(db: Sqlite.Handle, schema: string): integer?, string
 end
 
@@ -103,7 +106,7 @@ local function home_of(stage: ErrorCatalog.Stage): Home
   return { module = "lang.build_codes", file = "lang/build_codes.tl" }
 end
 
---- What emits a code, as a row says it.
+--- Returns the label for what emits `row`'s code.
 local function words_of(row: ErrorCatalog.Row): string
   if row.stage == "lexer" then
     return "lexer error"
@@ -154,7 +157,7 @@ function ErrorCatalog.emitted(): {ErrorCatalog.Emitted}
   return out
 end
 
---- A row made of a catalog's.
+--- Returns an [`ErrorCatalog.Row`] for a catalog entry.
 local function row_of(code: string, stage: ErrorCatalog.Stage, rule: string, why: string, fix: string): ErrorCatalog.Row
   local home = home_of(stage)
   return {
@@ -162,7 +165,7 @@ local function row_of(code: string, stage: ErrorCatalog.Stage, rule: string, why
   }
 end
 
---- Every row of the catalogs, with the stage its module emits it in.
+--- Returns every row from the catalogs, with the stage its module emits it in.
 local function all_rows(): {ErrorCatalog.Row}
   local out: mut {ErrorCatalog.Row} = {}
   for _, r in ipairs(SyntaxCodes.lexer) do
@@ -182,7 +185,7 @@ local function all_rows(): {ErrorCatalog.Row}
     declared[tostring(r.code)] = true
     out[#out + 1] = row_of(tostring(r.code), "declarations", r.rule, r.why, r.fix)
   end
-  -- The checker's catalog copies the rows of the codes the declarations also have: theirs is the one row.
+  -- The checker's catalog duplicates rows for codes that declarations also emit; keep only the declarations' row.
   for _, r in ipairs(Codes.catalog) do
     if declared[tostring(r.code)] ~= true then
       out[#out + 1] = row_of(tostring(r.code), "checker", r.rule, r.why, r.fix)

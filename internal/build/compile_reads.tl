@@ -1,54 +1,57 @@
---- What the compile of a module reads of the modules it requires, as a digest: the parts of them its source names, what
---- those parts name in turn, and nothing else. A module's compile is keyed by it ([`internal.build.plans`]), so a
---- function added to a module that a thousand others require, or the type of one that few of them call, compiles again the
---- modules that name it and not the thousand.
+--- Computes a digest of what compiling a module reads from the modules it requires: the parts its source names, what
+--- those parts name in turn, and nothing else. A module's compile is keyed by this digest ([`internal.build.plans`]).
+--- Adding a function to a module that a thousand others require, or changing the type of a function few of them call,
+--- recompiles only the modules that name it and not all thousand.
 ---
---- What names what is read from the tokens and the syntax of each source alone ([`ShapeKey.reads`]), before anything is
---- checked, and errs toward reading more:
+--- Which names reference which parts is read from the tokens and syntax of each source alone ([`ShapeKey.reads`]),
+--- before checking, and errs toward reading more:
 ---
---- - `M.f`, where `M` is bound to a `require`, reads the part `f` of the module; a name that is no part of it (one from an
----   interface its record lists, or one it lacks) and any other use of `M` read the whole module. So a record a module
----   returns is read whole wherever it is the type of a value, whose every field a relation may read.
---- - A part reads the parts of its own module that its declaration names, by the name alone, and the parts of others as a
----   source does. A name none has leads nowhere; a part given that name later is read from then on. Where a name is
----   declared twice, which declarations come before the part is in its digest.
+--- - `M.f`, where `M` is bound to a `require`, reads part `f` of that module. A name that is not a part of the module
+---   (a name from an interface its record lists, or a name it lacks) and any other use of `M` read the whole module.
+---   So a record a module returns is read whole wherever it is the type of a value, whose every field a relation may
+---   read.
+--- - A part reads the parts of its own module that its declaration names (by name alone), and the parts of other
+---   modules in the same way a source does. A name no part has leads nowhere; if a part is given that name later, it
+---   is read from then on. If a name is declared twice, which declarations come before the part is included in its
+---   digest.
 --- - A module the source requires is read for its first part whether or not the source names it.
---- - The first part, the head of the record a module returns, its metamethods and the statements that declare no name, is
----   read with any other.
+--- - The first part (the head of the record a module returns, its metamethods, and statements that declare no name)
+---   is read whenever any other part is read.
 ---
---- The order in which a source requires modules is not read: modules that require one another, as declaration files may, are
---- lowered in one order whichever is asked for first ([`lang.driver`]). The sources of all of them are read with
---- any part of one.
+--- The order in which a source requires modules is not read. Modules that require one another, as declaration files
+--- may, are lowered in one order regardless of which is requested first ([`lang.driver`]). Reading any part of one of
+--- those modules reads the sources of all of them.
 ---
---- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
---- the whole of every module they require.
+--- A declaration file, a module of the program's own standard library and a source that did not parse are read whole,
+--- with the whole of every module they require.
 local GraphDigest = require("internal.build.graph_digest")
 
 local record CompileReads
-  --- What the checker can load by one name, as the walk needs it.
+  --- Source data for a module that the checker can load by one name, as the walk needs it.
   record Source
-    --- What stands for its whole text: its name, and the kind and hash of each source of the name (two where a module has a
-    --- declaration beside it).
+    --- Represents the module's whole text: its name, and the kind and hash of each source for the name (two if a
+    --- module has a declaration beside it).
     line: string
     requires: {string}
-    --- [`ShapeKey.reads`]'s text; "" for a source that is read whole.
+    --- The text from [`ShapeKey.reads`], or "" for a source that is read whole.
     reads: string
   end
 
-  --- The source a name has; nil and "" where there is none, nil and why where it cannot be read.
+  --- Returns the source for `name`. Returns nil and "" if none exists, or nil and an error message if it cannot be
+  --- read.
   type Resolve = function(name: string): Source?, string
 
-  --- What gives the digest of the module of a name: its own source and all it reads. What it makes of a part is kept for
-  --- the next module, so the digests of a tree cost one walk of it.
+  --- Returns a function that computes the digest of a module by name from its own source and everything it reads.
+  --- Intermediate results for each part are cached for later modules, so digesting a tree takes one walk.
   over: function(resolve: Resolve): function(name: string): string?, string
 end
 
---- The modules whose `fill` the build writes into a call of a function that takes a template
---- ([`lang.template_lower`]), which the source with the call does not name. The type of the function's parameter is
---- a member of one of them, so what reads any member of one reads the whole of it.
+--- Modules whose `fill` the build injects into calls to functions taking a template ([`lang.template_lower`]), even
+--- though the calling source does not name them. The function's parameter type is a member of one of these modules,
+--- so anything that reads any member of one reads the whole module.
 ---
---- Each has the parts of other modules, as `module member` or `module *` between tabs, that the function written there may name
---- ([`cosmic.template.codegen`]), which the source does not name either.
+--- Each value lists the tab-separated parts of other modules (`module member` or `module *`) that the injected
+--- function may reference ([`cosmic.template.codegen`]), which the calling source does not name either.
 local FILLS: {string: string} = {
   ["cosmic.template"] = "cosmic.template.slots filled",
   ["cosmic.template.html"] = table.concat({ "cosmic.template.slots *", "cosmic.html SafeHtml", "cosmic.html SafeAttr", "cosmic.html SafeUrl", "cosmic.html SafeUrlPart", "cosmic.html SafeJson", "cosmic.html SafeSelector", "cosmic.html SafeTrigger", "cosmic.html SafeResourceUrl" }, "\t"),
@@ -59,29 +62,30 @@ local node_of = GraphDigest.node
 
 --- A module as the walk holds it.
 local record Held
-  --- The whole of it.
+  --- The whole module.
   whole: Node
-  --- What is read of it with anything else: its first part, or the whole where it is read whole.
+  --- The node read whenever anything from this module is read: its first part, or the whole module if it is read
+  --- whole.
   head: Node
-  --- Its parts, by each name; none for a module that is read whole.
+  --- The module's parts keyed by name; empty for a module that is read whole.
   named: mut {string: mut {Node}}
 end
 
 function CompileReads.over(resolve: CompileReads.Resolve): function(name: string): string?, string
   local modules: mut {string: Held} = {}
-  --- The module a name stands for, once `held` is made.
+  --- Holds the lookup function for a module by name, set once `held` is defined.
   local record Reading
     mut held: function(name: string): Held?, string
   end
   local reading: Reading = { held = function(_: string): Held?, string return nil, "" end }
 
-  --- What the circle each module is in adds to its nodes, by its name.
+  --- The text each module's circle adds to its nodes, keyed by module name.
   local circles: mut {string: string} = {}
   local places: mut {string: integer} = {}
   local stack: mut {string} = {}
   local count = 0
-  --- Finds the circles of `name` and all it requires (Tarjan's), and gives the least place of the stack it leads back to;
-  --- nil where its circle is found.
+  --- Finds the circles of `name` and every module it requires using Tarjan's algorithm. Returns the lowest stack
+  --- index `name` can reach, or nil once its circle is found.
   local function find_circles(name: string): integer?
     if circles[name] ~= nil then return nil end
     local met = places[name]
@@ -91,7 +95,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
     local low = own
     places[name] = own
     stack[#stack + 1] = name
-    -- One that cannot be read is refused where it is read.
+    -- A module that cannot be read is refused when it is read.
     local source, _ = resolve(name)
     if source ~= nil then
       for _, required in ipairs(source.requires) do
@@ -122,18 +126,19 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
     return low
   end
 
-  --- The sources of the modules that the module `name` requires and that require it, and its own; "" for none. Such modules
-  --- are lowered together, in the order of their names ([`lang.driver`]), and an alias of one is lowered where the
-  --- first of them names it, in a body too, which decides what an alias that is too deep or reaches itself is. So the whole
-  --- of each is read with any part of one.
+  --- Returns the sources of `name` and every module that both requires `name` and is required by it, or "" if there
+  --- are none. Such modules are lowered together in name order ([`lang.driver`]). An alias in one of them is lowered
+  --- where the first module in that order names it, including inside a body, which determines when an alias is too
+  --- deep or reaches itself. Because of this, reading any part of one module reads the whole of each.
   local function circle_of(name: string): string
     local _ = find_circles(name)
     return circles[name] or ""
   end
 
-  --- What each `module member` or `module *` met so far reads.
+  --- The nodes read by each `module member` or `module *` entry seen so far.
   local pointed: mut {string: {Node}} = {}
-  --- Adds to `out` the nodes `reads` names, each `module member` or `module *`, between tabs.
+  --- Adds to `out` the nodes named in `reads`, which is a tab-separated list of `module member` or `module *`
+  --- entries.
   local function outside(reads: string, out: mut {Node}): boolean, string
     for one in reads:gmatch("[^\t]+") do
       local nodes = pointed[one]
@@ -155,7 +160,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
     return true, ""
   end
 
-  --- The whole of each module `requires` names.
+  --- Returns the whole node of each module named in `requires`, or nil and an error message if any cannot be read.
   local function wholes(requires: {string}): mut {Node}?, string
     local out: mut {Node} = {}
     for _, name in ipairs(requires) do
@@ -169,7 +174,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
   local function read(name: string): Held?, string
     local source, trouble = resolve(name)
     if source == nil then
-      -- A module there is none of is held as that, so that one added is read.
+      -- Hold a missing module as absent so that adding it later is read.
       if trouble ~= "" then return nil, trouble end
       local none = node_of("none\n" .. name)
       return { whole = none, head = none, named = {} }, ""
@@ -222,7 +227,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
         end
       end
     end
-    -- Its parts are what it leads to, a set, so their order is in its text.
+    -- The parts it leads to form a set, so their order is recorded in its text.
     whole.text = circle .. "whole\n" .. name .. "\n" .. table.concat(ordered, "\n")
     local fills = FILLS[name]
     if fills ~= nil then
@@ -265,7 +270,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(name: string
       local out: mut {Node} = {}
       local ok, why = outside(uses, out)
       if not ok then return nil, why end
-      -- A module it requires and never names is still one there must be.
+      -- A required module that is never referenced must still exist.
       for _, required in ipairs(requires) do
         local held, held_trouble = reading.held(required)
         if held == nil then return nil, held_trouble end

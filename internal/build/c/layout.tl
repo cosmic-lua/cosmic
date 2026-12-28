@@ -34,14 +34,14 @@ end
 
 local type Token = c_tokens.Token
 
---- The token at `position` of `tokens`, a position the caller's loop keeps within them.
+--- Returns the token at `position` in `tokens`. The caller's loop keeps `position` within bounds.
 local function token_at(tokens: {Token}, position: integer): Token
   return (assert(tokens[position], "a position is within the tokens"))
 end
 local lex = c_tokens.lex
 
---- What a token says, whitespace aside: a comment's lines without their
---- indentation or trailing blanks, since moving a comment moves its lines.
+--- Returns a token's text, ignoring indentation and trailing spaces on comment lines because moving a comment moves
+--- its lines.
 local function meaning(t: Token): string
   if t.kind ~= "comment" then return t.text end
   local lines: mut {string} = {}
@@ -51,9 +51,8 @@ local function meaning(t: Token): string
   return table.concat(lines, "\n")
 end
 
---- Whether `a` and `b` are the same C, whitespace aside: the same tokens,
---- in the same order, saying the same things. The first difference when
---- they are not.
+--- Returns true if `a` and `b` are the same C code aside from whitespace: the same tokens, in the same order, saying
+--- the same things. Otherwise returns false and the first difference.
 function layout.same(a: string, b: string): boolean, string
   local function significant(s: string): {Token}
     local out: mut {Token} = {}
@@ -104,8 +103,7 @@ local function lines_of(tokens: {Token}): {Line}
   return out
 end
 
---- The columns a run of indentation takes, a tab to the next multiple
---- of eight.
+--- Returns the column width of `indent`, advancing each tab to the next multiple of eight.
 local function width(indent: string): integer
   local col = 0
   for c in indent:gmatch(".") do
@@ -122,10 +120,9 @@ local function shifted(comment: string, delta: integer): string
   end))
 end
 
---- Whether the brace that `before` precedes opens a list of entries
---- rather than a block of statements. `cast` is what came before the `(`
---- that `before` closes, when it is a `)`: `= (struct t){` is a compound
---- literal's entries, `if (x) {` a block.
+--- Returns true if the brace following `before` opens a list of entries rather than a block of statements. When
+--- `before` is `)`, `cast` is the token before the matching `(`: `= (struct t){` opens a compound literal's entries,
+--- while `if (x) {` opens a block.
 local function opens_entries(before: Token?, before2: Token?, cast: Token?): boolean
   if before == nil then return false end
   local t = before.text
@@ -138,7 +135,7 @@ local function opens_entries(before: Token?, before2: Token?, cast: Token?): boo
   return false
 end
 
---- `source` laid out.
+--- Returns `source` laid out.
 local function laid_out(source: string): string
   local tokens = lex(source)
   -- A definition's name, which takes a space before its parameters: at
@@ -279,11 +276,11 @@ local function laid_out(source: string): string
   return table.concat(out, "\n") .. "\n"
 end
 
---- `source`, a C file, laid out; or nil and why, when the layout would
---- change more than whitespace or is not a fixed point.
+--- Returns the C file `source` laid out. Returns nil and an error message if laying it out would change more than
+--- whitespace or is not a fixed point.
 function layout.rendered(source: string): string?, string
   local out = laid_out(source)
-  -- A file already laid out is a fixed point by what it is, and the same as itself: a whole tree's C is mostly that.
+  -- A file that is already laid out is unchanged and already a fixed point, which is the common case across the tree.
   if out == source then return out, "" end
   local same, difference = layout.same(source, out)
   if not same then

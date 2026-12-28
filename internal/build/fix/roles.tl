@@ -1,15 +1,16 @@
---- What each token of a parsed source is for: the second layer of the Teal formatter, between
---- [`internal.build.fix.trivia`] (the stream of tokens and comments) and [`internal.build.fix.layout`] (which writes them).
+--- Assigns a role to each token of a parsed source. This is the second layer of the Teal formatter, between
+--- [`internal.build.fix.trivia`] (the stream of tokens and comments) and [`internal.build.fix.layout`] (which writes
+--- them).
 ---
---- A role is decided from the syntax tree, never from the tokens next to a token: the `-` of `a - b` and of `-b`
---- are one token kind and two roles, as are the `(` of a call and of a parenthesized expression, the `:` of a type
---- and of a method call, the `<` of a comparison, of an attribute and of a type parameter list. The operator of a
---- node is not recorded on it, so the walk reads it from its place: the token after the left operand of a
---- `Binary`, the first of a `Unary`, the one after the object of a `Field` or a `MethodCall`.
+--- A role is decided from the syntax tree, never from neighbouring tokens. One token kind can have several roles: the
+--- `-` of `a - b` and of `-b`, the `(` of a call and of a parenthesized expression, the `:` of a type and of a method
+--- call, and the `<` of a comparison, an attribute and a type parameter list. A node does not record its operator, so
+--- the walk finds it by position: the token after the left operand of a `Binary`, the first token of a `Unary`, or
+--- the token after the object of a `Field` or a `MethodCall`.
 ---
---- A token that lies in a type (a [`Ast.Type`], a return list or a parameter of a function type) takes the role
---- `word` and belongs to a region, which is the first token of the outermost type that holds it. The layout keeps
---- the author's spacing between two tokens of a region, since a type's spelling is not laid out yet.
+--- A token inside a type (an [`Ast.Type`], a return list or a parameter of a function type) takes the role `word` and
+--- belongs to a region, identified by the first token of the outermost type that holds it. The layout keeps the
+--- author's spacing between two tokens in the same region, because type spelling is not laid out yet.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Nodes = require("internal.build.fix.nodes")
@@ -50,7 +51,7 @@ local record Roles
     -- `{` and `}` of a table with entries: loose inside
     "table_open"
     "table_close"
-    -- `{` and `}` of a table with none: tight inside
+    -- `{` and `}` of a table with no entries: tight inside
     "empty_open"
     "empty_close"
     -- `<` and `>` of an attribute: tight inside
@@ -62,33 +63,34 @@ local record Roles
   end
 
   record Roled
-    --- The role of each token, by the index [`Lexer.Tokens`] numbers them with; the `$EOF$` is a `word`.
+    --- The role of each token, indexed as in [`Lexer.Tokens`]. `$EOF$` has the role `word`.
     roles: {Role}
-    --- For a token in a type, the index of the first token of the outermost type that holds it; 0 for the others.
+    --- The index of the first token of the outermost type that holds each token, or 0 if the token is not in a type.
     regions: {integer}
-    --- The regions that are the body of a record, an interface or an enum, whose every line (the first included) is
-    --- the author's own: the first token of each.
+    --- The first token index of each region that is the body of a record, interface or enum. Every line of these
+    --- bodies, including the first, is kept as the author wrote it.
     bodies: {integer: boolean}
   end
 
-  --- The roles of the tokens of the tree `listed` holds, a parse without errors.
+  --- Returns the token roles for the tree in `listed`, which is a parse without errors.
   of: function(listed: Nodes.Listed): Roled
 
-  --- The role of token `i` of `roled`.
+  --- Returns the role of token `i` in `roled`.
   role: function(roled: Roled, i: integer): Role
 
-  --- The region of token `i` of `roled`.
+  --- Returns the region of token `i` in `roled`.
   region: function(roled: Roled, i: integer): integer
 
-  --- Whether token `i` of `roled` continues the region of the token `previous` (0 for none) before it: the two are in
-  --- one region, or `i` is in the body of a record, interface or enum, which no token before it begins.
+  --- Returns true if token `i` in `roled` continues the region of `previous` (0 if there is no previous token). This
+  --- is true when both tokens are in the same region, or when `i` is in the body of a record, interface or enum
+  --- (which no preceding token begins).
   continues: function(roled: Roled, i: integer, previous: integer): boolean
 
-  --- Whether token `i` of `roled` is in the body of a record, interface or enum.
+  --- Returns true if token `i` in `roled` is in the body of a record, interface or enum.
   in_body: function(roled: Roled, i: integer): boolean
 end
 
---- The role of a token by its text alone, for the tokens whose part the tree does not change; the walk sets the
+--- Roles determined by token text alone, for tokens whose role the tree does not change. The tree walk sets the
 --- others.
 local TEXT_ROLES <const>: {string: Roles.Role} = {
   [","] = "comma", [":"] = "colon", ["?"] = "question", ["."] = "dot", ["("] = "call_open", [")"] = "paren_close",
@@ -104,9 +106,9 @@ local MEMBER_KINDS <const>: {string: boolean} = {
   Error = true, EnumValue = true,
 }
 
---- The first and last token of the members among `kids`, the children of a declaration whose body is kept as the author
---- wrote it (a record or an enum: the alignment of its fields or its values is the author's). Empty for a body with no
---- member or with code in it, which is a method or a class.
+--- Returns the first and last token indices of the members in `kids`, the children of a declaration whose body is
+--- kept as the author wrote it (a record or an enum, where field or value alignment is the author's). Returns an
+--- empty table if the body has no members or contains code (a method or a class).
 local function body_of(kids: {Ast.Node}): {integer}
   local members: mut {Ast.Node} = {}
   local code: mut {string} = {}
@@ -138,17 +140,17 @@ function Roles.of(listed: Nodes.Listed): Roles.Roled
   local set: mut {integer: Roles.Role} = {}
   local region_of: mut {integer: integer} = {}
 
-  --- Gives token `i` the role `role` where it is the token `text`: a parse that recovered, or a `>>` that closes
-  --- two lists of type arguments, leaves a different token there.
+  --- Gives token `i` the role `role` if its text is `text`. A recovered parse, or a `>>` that closes two lists of
+  --- type arguments, leaves a different token at `i`.
   local function mark(i: integer, text: string, role: Roles.Role)
     if i >= 1 and i <= count and Lexer.text(tokens, i) == text then
       set[i] = role
     end
   end
 
-  --- Marks the brackets of an index or a key: `open` and `close` are the tokens of the `[` and the `]`, and the
-  --- key begins at `key`. The brackets of one that begins with a long string stand off it: `wide` is the role of
-  --- its `[`.
+  --- Marks the brackets of an index or key. `open` and `close` are the tokens of the `[` and the `]`, and the key
+  --- begins at `key`. When the key begins with a long string, the brackets stand off from it and `wide` is the role
+  --- of `[`.
   local function mark_brackets(open: integer, close: integer, key: integer, narrow_open: Roles.Role,
                                narrow_close: Roles.Role, wide: Roles.Role)
     if key <= count and Lexer.kind(tokens, key) == "string" and Lexer.text(tokens, key):sub(1, 1) == "[" then
@@ -160,8 +162,10 @@ function Roles.of(listed: Nodes.Listed): Roles.Roled
     end
   end
 
-  --- Notes what the tree says of the tokens of the node `base`, whose children are `kids`, that its children do
-  --- not hold. The node's own fields are not read: its kind, its tokens and the order of its children say it.
+  --- Records the token roles that node `base` (with children `kids`) decides. Most are of its own tokens, which are
+  --- in none of its children. The others are the brackets in a field's name, which is its first child, and the `<`
+  --- and `>` around a list of type parameters. It does not read the node's own fields: the node's kind, tokens and
+  --- child order provide what is needed.
   local function note(base: Ast.Node, kids: {Ast.Node})
     local kind = base.kind
     local head = kids[1]
@@ -211,14 +215,15 @@ function Roles.of(listed: Nodes.Listed): Roles.Roled
 
   -- The children of each declaration whose body is kept, outermost first.
   local bodies: mut {{Ast.Node}} = {}
-  -- By place in the list: whether the node is a type or in one. What is in a type is of the type's region.
+  -- Indexed by position in `listed.nodes`: true if the node is a type or inside a type. A node inside a type belongs
+  -- to that type's region.
   local typed: mut {boolean} = {}
   for at, base in ipairs(listed.nodes) do
     local within = typed[listed.parents[at] or 0] == true
     typed[at] = within or TYPE_KINDS[base.kind] == true
     if within then continue end
     if typed[at] == true then
-      -- The parentheses of a parenthesized type, `(T | U)`, are in no node: take them in.
+      -- The parentheses of a parenthesized type, `(T | U)`, do not belong to any node, so include them.
       local first, last = base.first, base.last
       while first > 1 and last < count and Lexer.text(tokens, first - 1) == "(" and
           Lexer.text(tokens, last + 1) == ")" do
@@ -236,7 +241,7 @@ function Roles.of(listed: Nodes.Listed): Roles.Roled
     end
   end
 
-  -- A body is one region that no type inside it splits, and one inside another is the outer body's.
+  -- A body is a single region that no type inside it splits. A nested body belongs to the outer body's region.
   local verbatim: mut {integer: boolean} = {}
   local held: mut {integer: boolean} = {}
   for _, kids in ipairs(bodies) do

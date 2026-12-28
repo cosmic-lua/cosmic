@@ -1,8 +1,6 @@
---- What cosmic/child_lua_test.tl, cosmic/child_lua_strays_test.tl
---- and cosmic/child_tool_test.tl share:
---- a child that is this program again, past its launcher, running a Lua
---- chunk, the chunk prefixes that build one, and the pid of a child's
---- process on the host. Test support.
+--- Test support shared by cosmic/child_lua_test.tl, cosmic/child_lua_strays_test.tl and cosmic/child_tool_test.tl.
+--- Provides helpers to run this program again past its launcher with a Lua chunk, chunk prefixes for building chunks,
+--- and the host pid of a child's process.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -10,15 +8,13 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 local record child_lua_fixture
-  --- A chunk's prefix: cosmic.fs as `Fs`.
+  --- Chunk prefix that loads cosmic.fs as `Fs`.
   mut FS: string
-  --- A prefix for a chunk that starts a descendant: `again(chunk, opts)`
-  --- starts this program once more, as `lua` does, running `chunk`, with
-  --- the environment of the chunk's process and `opts.process_group`, the
-  --- one option it takes.
-  --- A chunk that leaves one running ends by [`sys.exit`], past the
-  --- collector, whose end of the handle would end it, as a shell's `&`
-  --- leaves it.
+  --- Chunk prefix for a chunk that starts a descendant. Defines `again(chunk, opts)`, which starts this program again
+  --- like `lua` to run `chunk`. `again` passes the chunk process's environment and `opts.process_group`, the only
+  --- option it takes. A chunk that leaves a descendant running exits with [`sys.exit`] to bypass the garbage
+  --- collector, because finalizing the handle ends the descendant. That leaves the descendant running like a shell's
+  --- `&`.
   mut AGAIN: string
 end
 
@@ -43,10 +39,9 @@ local function again(chunk: string, opts?: Child.Options): Child.Handle
 end
 ]]
 
---- This program again, past its launcher ([`Test.cosmic`]),
---- running the Teal chunk `chunk` with `args` as its `...`: the child
---- each test starts, where a shell would need the system's. Its argv and
---- options are for [`Child.run`] or [`Child.start`].
+--- Returns argv and options (via [`Test.cosmic`]) for [`Child.run`] or [`Child.start`] to run this program again past
+--- its launcher, executing the Teal chunk `chunk` with `args` as `...`. Tests start this child instead of relying on
+--- the system's shell.
 function child_lua_fixture.lua(chunk: string, args?: {string}, opts?: Child.Options): Test.Start
   local words: mut {string} = { "-e", chunk }
   for _, word in ipairs(args or {}) do
@@ -55,17 +50,16 @@ function child_lua_fixture.lua(chunk: string, args?: {string}, opts?: Child.Opti
   return Test.cosmic(words, opts)
 end
 
---- A chunk's statement that sleeps `ms` milliseconds.
+--- Returns a chunk statement that sleeps for `ms` milliseconds.
 function child_lua_fixture.sleeping(ms: integer): string
   return 'local _, _ = require("cosmic.clock").sleep(require("cosmic.clock").ms(' .. tostring(ms) .. ')) '
 end
 
---- The pid, in this process's pid namespace, of the process that `pid`
---- names in the pid namespace of `within`, a live child of this process.
---- It is `pid` unless `within` was started in a pid namespace of its own
---- (a `policy` with `isolate`); then the process is found by the last
---- number of its NSpid, and the result is nil if none matches. A process
---- started without one is in the worker's namespace, sandboxed or not.
+--- Returns the pid, in this process's pid namespace, of the process identified by `pid` inside the pid namespace of
+--- `within` (a live child of this process). Returns `pid` unchanged unless `within` was started in its own pid
+--- namespace (a `policy` with `isolate`). In that case, it matches the process by the last number in its NSpid and
+--- returns nil if no process matches. A process started without its own pid namespace shares the worker's namespace,
+--- sandboxed or not.
 function child_lua_fixture.host_pid(within: integer, pid: integer): integer?
   local own, _ = sys.readlink("/proc/self/ns/pid")
   local theirs, _ = sys.readlink("/proc/" .. tostring(within) .. "/ns/pid")

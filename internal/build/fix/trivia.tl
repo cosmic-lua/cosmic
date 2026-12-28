@@ -1,46 +1,48 @@
---- The comments and tokens of a lexed source as one stream in source order, with what lies between each two
---- neighbours: the first layer of the Teal formatter ([`lang.lexer`] keeps comments on the token after them, which a
---- printer cannot walk in order).
+--- Merges the comments and tokens of a lexed source into one stream in source order, with the line structure between
+--- neighbours. This is the first layer of the Teal formatter. It is needed because [`lang.lexer`] attaches comments
+--- to the token after them, which a printer cannot walk in order.
 ---
---- The stream is comments and tokens and ends with the `$EOF$` token, whose text is empty. Whitespace is not an item.
---- What it said is kept as the line structure alone: the line breaks before each item (`newlines`, `blank`), and for a
---- comment whether it trails code (`trailing`) or stands on a line of its own. Columns and spaces within a line are the
---- printer's to choose; the [`Lexer.Comment`] says where a comment began, for the comments that keep their column.
+--- The stream holds comments and tokens and ends with the `$EOF$` token, whose text is empty. Whitespace is not an
+--- item. It is recorded only as line structure: the line breaks before each item (`newlines`, `blank`), and for a
+--- comment, whether it trails code (`trailing`) or stands on its own line. The printer chooses columns and spaces
+--- within a line. [`Lexer.Comment`] records where a comment began, for comments that keep their column.
 ---
---- A line break is `\n`, `\r`, `\r\n` or `\n\r`, each one, as the lexer counts them. The stream does not say which
---- a source used: a printer writes `\n`. The bytes of a token or a comment are untouched, a long string's breaks
---- among them.
+--- A line break is `\n`, `\r`, `\r\n` or `\n\r`, each counted as one break as the lexer counts them. The stream does
+--- not record which sequence the source used, and a printer writes `\n`. The bytes of a token or comment are
+--- untouched, including line breaks inside a long string.
 local Lexer = require("lang.lexer")
 
 local find, sub = string.find, string.sub
 
 local record Trivia
-  --- The items of a source, as columns by the place of the item, so that a token costs no table of its own.
+  --- The items of a source, stored as parallel arrays indexed by item position so a token needs no table of its own.
   record Stream
-    --- The number of the token ([`Lexer.Tokens`]) that each item is, or, for a comment, the token it is kept on: the
-    --- first token after it, the `$EOF$` for a comment past the last. The last item is the `$EOF$` itself.
+    --- The [`Lexer.Tokens`] index of each token item, or for a comment, the token it is attached to (the first token
+    --- after it, or `$EOF$` for a comment after the last token). The last item is `$EOF$` itself.
     token: mut {integer}
-    --- The comment that an item is; nil for a token. A long comment, which the grammar cuts and the lexer refuses, runs
-    --- to its closing bracket.
+    --- The comment for a comment item, or nil for a token. A long comment, which the grammar cuts and the lexer
+    --- refuses, runs to its closing bracket.
     comment: mut {integer: Lexer.Comment}
-    --- The line breaks between the end of the item before and the start of each: 0 on the line where that one ends. The
-    --- first item has the breaks before it, so the `#!` line, when there is one, is line 1.
+    --- The number of line breaks between the end of the previous item and the start of this item, or 0 if this item
+    --- starts on the same line where the previous item ends. For the first item, this counts the breaks before it, so
+    --- a `#!` line (when present) is line 1.
     newlines: mut {integer}
-    --- Whether a line with nothing on it lies before the item: `newlines` is at least 2, or at least 1 where the item
-    --- before ended with a line break of its own or there is none and no `#!` line. Nil where none does.
+    --- True if a blank line precedes the item: `newlines` is at least 2, or at least 1 if the previous item ended
+    --- with its own line break or if there is no previous item and no `#!` line. Nil if no blank line precedes the
+    --- item.
     blank: mut {integer: boolean}
-    --- Whether a comment begins on the line where the token before it ends, or where a trailing comment before it ends.
-    --- Nil for a token and for any other comment, which stands on a line of its own or follows a comment that does (its
-    --- `newlines` is then 0).
+    --- True for a comment that begins on the line where the preceding token or trailing comment ends. Nil for a token
+    --- and for any other comment, which stands on its own line or follows a comment that does (its `newlines` is then
+    --- 0).
     trailing: mut {integer: boolean}
-    --- The `#!` line of the source without its line break, or nil. The lexer skips it, so it is no item;
+    --- The `#!` line of the source without its line break, or nil. The lexer skips it, so it is not an item.
     --- `newlines` of the first item counts from its line.
     shebang: string?
   end
 
-  --- The stream of `source`, which `tokens` is the lexing of ([`Lexer.lex`]). It does not look at the lexer's
-  --- errors: an unterminated long comment is one token to the end of the file, so a caller refuses a source that
-  --- has errors before it uses the stream.
+  --- Returns the stream for `source` from its `tokens` ([`Lexer.lex`]). Does not inspect the lexer's errors: an
+  --- unterminated long comment is one token to the end of the file, so a caller refuses a source with errors before
+  --- using the stream.
   of: function(source: string, tokens: Lexer.Tokens): Stream
 end
 
@@ -48,13 +50,13 @@ local function byte(text: string, at: integer): integer?
   return string.byte(text, at)
 end
 
---- Whether `text` ends in a line break.
+--- Returns true if `text` ends in a line break.
 local function ends_in_break(text: string): boolean
   local last = byte(text, #text)
   return last == 10 or last == 13
 end
 
---- How many line breaks `text` holds.
+--- Returns the number of line breaks in `text`.
 local function breaks_in(text: string): integer
   local count, from = 0, 1
   while true do
@@ -80,8 +82,8 @@ function Trivia.of(source: string, tokens: Lexer.Tokens): Trivia.Stream
   end
 
   local at = 0
-  -- The line the item before ends on, and whether the cursor is at the start of a line there: at the start of the file
-  -- (the `#!` line ends mid-line) and after a token that took its break.
+  -- The line the previous item ends on, and whether the cursor is at the start of that line: true at the start of the
+  -- file (the `#!` line ends mid-line) and after a token that took its line break.
   local line = 1
   local line_start = shebang == nil
   --- Adds the item of `i` that begins on line `y`, and returns its breaks.
@@ -99,7 +101,7 @@ function Trivia.of(source: string, tokens: Lexer.Tokens): Trivia.Stream
   for i = 1, Lexer.count(tokens) do
     local comments = tokens.comments[i]
     if comments ~= nil then
-      -- Whether the item before is a token or a comment that trails one.
+      -- True if the previous item is a token or a comment that trails a token.
       local trails = at > 0
       for _, comment in ipairs(comments) do
         trails = add(i, comment.y) == 0 and trails

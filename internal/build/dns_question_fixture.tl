@@ -1,9 +1,8 @@
---- What a DNS query asks, read from its bytes by hand, for a test that
---- stands in for a name server: nothing of [`cosmic.dns`], so a query
---- that codec would misread is not misread here alike.
+--- Parses the question from raw DNS query bytes by hand, for tests that act as a name server. It does not use
+--- [`cosmic.dns`], so a query that codec would misread is not misread the same way here.
 
 local record dns_question_fixture
-  --- What a DNS query asks, as [`dns_question_fixture.question`] reads it.
+  --- The question parsed from a DNS query by [`dns_question_fixture.question`].
   record Asked
     --- The name, its labels joined by dots.
     name: string
@@ -13,7 +12,7 @@ local record dns_question_fixture
   end
 end
 
---- The question of a DNS `query`: its name, its type and where it ends.
+--- Returns the question from a DNS `query`: its name, its type, and where it ends.
 function dns_question_fixture.question(query: string): dns_question_fixture.Asked
   local labels: mut {string} = {}
   local at = 13

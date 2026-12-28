@@ -1,7 +1,7 @@
---- The identity of the code that compiles ([`internal.build.code_walk`]'s `compile_roots`: the checker, its readers, the
---- plans, the derivation and the template compiler), which every compile is keyed by: an edit to any of it compiles the
---- tree again. A module of its own, apart from the checker, so that a run whose every module a cache holds names the
---- compile without loading the checker's hundred modules.
+--- Computes the identity of the code that compiles ([`internal.build.code_walk`]'s `compile_roots`: the checker, its
+--- readers, the plans, the derivation and the template compiler). Every compile is keyed by this identity, so editing
+--- any of that code recompiles the tree. This lives in its own module, separate from the checker, so a run where
+--- every module is cached can compute the compile identity without loading the checker's hundred modules.
 
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
@@ -13,35 +13,38 @@ local Store = require("cosmic.store")
 local _ = require("internal.build.reads.pipeline")
 
 local record code_identity
-  --- The identity over the modules `read` covers, on the runtime basis `basis` ([`internal.build.identity`]'s `runtime_basis`), as
-  --- [`code_identity.coded`] takes it: what [`internal.build.stamps`] keeps as `stamp_coded`. Each module of the walk is in it by its name and
-  --- its code text ([`internal.build.code_text`]), so that an edit to a comment or to layout moves no compile's key. The basis holds what
-  --- no module does: the pins and patches Lua is built from, and the declarations the checker types a program with
-  --- (lang/prelude.d.tl, lang/stdlib.d.tl), which decide what every compile accepts. Nil and why where the walk
-  --- fails or `read` refuses a module.
+  --- Returns the identity over the modules `read` covers on the runtime basis `basis` ([`internal.build.identity`]'s
+  --- `runtime_basis`), as [`code_identity.coded`] takes it and [`internal.build.stamps`] stores it as `stamp_coded`.
+  --- Each module in the walk is included by its name and code text ([`internal.build.code_text`]), so editing a
+  --- comment or layout does not change any compile key. The basis covers what no module holds: the pins and patches
+  --- Lua is built from, and the declarations the checker types a program with (lang/prelude.d.tl, lang/stdlib.d.tl),
+  --- which decide what every compile accepts. Returns nil and an error message if the walk fails or `read` refuses a
+  --- module.
   code_of: function(read: CodeHash.Reader, basis: string): string?, string
 
-  --- The identity of the code the running binary carries, by its sources: the tool string its compiles are keyed by
-  --- ([`internal.build.importer`]'s `compile`) and a projection records as what compiled it (`compiled_by`). A parse is keyed by the
-  --- part of it a parse runs, and no more ([`internal.build.importer`]'s `analyzer_identity`). `basis` stands in for the basis the
-  --- binary records: a rebuild of cosmic's own tree checks it by the tree's declarations of the language, and the tool
-  --- that wrote this one may have taken the basis by an older definition.
+  --- Returns the identity of the code the running binary carries, computed from its sources. Compiles are keyed by
+  --- this tool string ([`internal.build.importer`]'s `compile`), and a projection records it as `compiled_by`. A
+  --- parse is keyed only by the part of the code that a parse runs ([`internal.build.importer`]'s
+  --- `analyzer_identity`). If given, `basis` overrides the basis recorded in the binary: rebuilding cosmic's own tree
+  --- checks it against the tree's language declarations, whereas the tool that wrote the binary may have used an
+  --- older basis definition.
   coded: function(basis?: string): string
 
-  --- [`code_identity.coded`] from the stamp as the build that wrote the binary's database left it, its bond to the rows
-  --- not checked ([`Stamp.written`]): what tells a settled tool from one to write again
-  --- ([`internal.build.fresh_tool`]'s `unsettled`), and what finds the last good run of a file
-  --- ([`internal.build.run_stamp`]), at a tenth of the cost. No compile is keyed by it.
+  --- Returns [`code_identity.coded`] from the stamp left by the build that wrote the binary's database, without
+  --- checking its bond to the rows ([`Stamp.written`]). This distinguishes a settled tool from one to write again
+  --- ([`internal.build.fresh_tool`]'s `unsettled`) and finds the last good run of a file
+  --- ([`internal.build.run_stamp`]) at a tenth of the cost. No compile is keyed by it.
   coded_as_written: function(): string
 
-  --- [`code_identity.coded`] over the code the working database `db` stages on the runtime basis `basis`, in place of
-  --- the code the running binary carries: the identity of a boot, which runs the tree's own code under a bootstrap
-  --- release that carries another. nil and why where the tree holds none.
+  --- Returns [`code_identity.coded`] over the code staged in the working database `db` on the runtime basis `basis`,
+  --- instead of the code the running binary carries. This is the identity of a boot, which runs the tree's own code
+  --- under a bootstrap release that carries different code. Returns nil and an error message if the tree holds no
+  --- code.
   coded_of: function(db: Sqlite.Handle, basis: string): string?, string
 end
 
---- The identity of the code the running binary carries, which nothing in this process changes: read once, rather than
---- hashing the sources of the checker's closure again for each compile of a process that compiles many trees.
+--- Cached identity of the code the running binary carries, which never changes during this process. Reading it once
+--- avoids re-hashing the sources of the checker's closure for each compile in a process that compiles many trees.
 local record Remembered
   mut code: string?
 end
