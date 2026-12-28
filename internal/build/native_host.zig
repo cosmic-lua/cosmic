@@ -21,7 +21,7 @@ const translator_templates = [_][]const u8{
 };
 
 /// The host itself.
-const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "main" };
+const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image", "main" };
 
 /// How many files the core's C comes in, which compile beside one another.
 const PARTS = 8;
