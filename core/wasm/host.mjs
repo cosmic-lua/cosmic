@@ -1750,6 +1750,7 @@ export class Host {
       if (kind !== 'stream') return told;
       if (open.exits) return {...told, exits: open.exits.pid};
       if (open instanceof PipeEnd) return {...told, side: open.side, pipe: pipes.of(open.pipe)};
+      if (open instanceof Watcher) return {...told, watched: [...open.nodes].map(([id, node]) => [id, nodes.of(node), node.watchers.get(open).whole]), came: [...open.came], last: open.last};
       if (open instanceof Listener) return {...told, port: open.port, most: open.most, waiting: open.waiting.map(one => opens.of(one))};
       const {far} = open.handler ?? {}, within = open === this.stdin || !open.handler || far instanceof Stream;
       return {...told, stdin: open === this.stdin, chunks: (open.chunks ?? [open.chunk]).map(part), unread: open.unread ?? 0, marks: open.marks ?? 0, open: open.open, far: far instanceof Stream ? opens.of(far) : undefined,
@@ -1796,13 +1797,15 @@ export class Host {
     const open = opens.map(one => {
       const {kind, path, flags, at, owner, number, url, offered, endless, rights} = one;
       if (kind !== 'stream') return Object.fromEntries(Object.entries({kind, path, flags, at, owner, number, by: hosts(one.by), rights: rights === undefined ? rights : BigInt(rights), node: node[one.node]}).filter(([, value]) => value !== undefined));
-      const made = one.exits !== undefined ? this.exit(processes.get(one.exits) ?? {status: {}}) : one.side ? new PipeEnd(shared, pipe[one.pipe], one.side) : one.waiting ? new Listener(shared, one.port, one.most)
+      const made = one.exits !== undefined ? this.exit(processes.get(one.exits) ?? {status: {}}) : one.side ? new PipeEnd(shared, pipe[one.pipe], one.side) : one.waiting ? new Listener(shared, one.port, one.most) : one.watched ? new Watcher(shared)
         : Object.assign(one.stdin ? this.stdin : new Stream(this), listed({chunks: one.chunks, unread: one.unread, marks: one.marks, open: one.open, ended: one.ended || one.failed > 0, failed: one.failed}), {offered, endless});
       return Object.assign(made, {flags, holders: 0}, url === undefined ? {} : {url});
     });
-    opens.forEach(({far, waiting}, n) => {
+    opens.forEach(({far, waiting, watched, came, last}, n) => {
       if (far !== undefined) open[n].handler = this.joins(open[far]);
       if (waiting) { open[n].waiting = waiting.map(at => open[at]); shared.ports.set(open[n].port, open[n]); }
+      for (const [id, of, whole] of watched ?? []) { open[n].last = id - 1; open[n].watch(node[of], whole); }
+      if (watched) Object.assign(open[n], {came: new Set(came), last});
     });
     // What came for the program meanwhile, where it still has its input open.
     for (const bytes of typed.chunks) { if (bytes.length > 0) this.stdin.push(bytes); else this.stdin.mark(); }

@@ -891,6 +891,7 @@ computed 137
 within sent before true
 out nil ECONNRESET
 no name, a name, the same file true
+changed /tmp/named
 a child's lock false
 rows 2
 ended 0
