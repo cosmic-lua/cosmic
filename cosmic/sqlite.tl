@@ -1740,13 +1740,50 @@ local function declared(schema: Schema): SchemaTables
   return found
 end
 
+--- What SQLite keeps a statement as, after CREATE and before the name, whatever else was written there. A virtual
+--- table is not here: it makes tables of its own, which are to be checked.
+local MADE_AS <const>: {string} = { "TABLE", "INDEX", "UNIQUE INDEX", "VIEW", "TRIGGER" }
+
+--- Whether `ddl` is, one after another, statements that `handle`'s main database keeps, a table's among them, read from
+--- the texts alone: SQLite keeps each statement as it was written, from the name on. So a program that opens a file
+--- made before runs no DDL. False says nothing: the DDL then has to run to tell.
+local function made_by(handle: Handle, ddl: string): (boolean) | (nil, Failure)
+  local rows, why = handle:rows("SELECT sql, lower(tbl_name) FROM main.sqlite_schema " ..
+      "WHERE typeof(sql) = 'text' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid")
+  if rows == nil then return nil, why end
+  local lower, at, tables = ddl:lower(), 1, 0
+  local seen: mut {string: boolean} = {}
+  for _, row in ipairs(rows) do
+    local made, on = row:text(1), row:text(2)
+    for _, kind in ipairs(MADE_AS) do
+      local head = "CREATE " .. kind .. " "
+      if made:sub(1, #head) == head then
+        local _, before = lower:find("^[%s;]*create%s+" .. kind:lower():gsub(" ", "%%s+") .. "%s+", at)
+        if before ~= nil then
+          local _, unless = lower:find("^if%s+not%s+exists%s+", before + 1)
+          local from = (unless or before) + 1
+          local after = from + #made - #head
+          -- What follows the last bracket, such as STRICT, is a part of the statement.
+          local ends = lower:find("^%s*;", after) or lower:find("^%s*$", after)
+          local own = kind == "TABLE" or kind == "VIEW"
+          if ends ~= nil and ddl:sub(from, after - 1) == made:sub(#head + 1) and (own or seen[on] == true) then
+            at = after
+            seen[on] = true
+            if kind == "TABLE" then tables = tables + 1 end
+          end
+        end
+      end
+    end
+  end
+  return tables > 0 and ddl:find("^[%s;]*$", at) ~= nil
+end
+
 --- Gives `handle`'s database the tables of `schema`, or checks that it
 --- holds them. A database with no schema object at all is new: a
 --- writable handle runs the DDL on it, in one transaction. Then each
 --- table the DDL creates must be in the file with the same columns, in
 --- the same order, of the same declared type, NOT NULL and key.
 local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (true) | (nil, Failure)
-  local wanted = declared(schema)
   local function objects(): (integer) | (nil, Failure)
     local row, why = handle:one("SELECT count(*) FROM main.sqlite_schema")
     if row == nil then return nil, why or Failure.new("sqlite: schema: the count gave no row") end
@@ -1756,6 +1793,8 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
     local count, why = objects()
     if count == nil then return nil, why end
     if count == 0 then
+      -- One that SQLite refuses raises before the file is touched.
+      local _ = declared(schema)
       -- Counted again under the write lock: two processes that open a
       -- new file at once take turns, and the second finds the tables.
       local made, made_why = handle:transact(function(): (true) | (nil, Failure)
@@ -1772,6 +1811,10 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
       if not made then return nil, made_why end
     end
   end
+  local whole, whole_why = made_by(handle, schema.ddl)
+  if whole == nil then return nil, whole_why end
+  if whole then return true end
+  local wanted = declared(schema)
   -- A table made by the same statement has the same columns, so they are read only where one differs.
   local there, there_why = tables_made(handle)
   if there == nil then return nil, there_why end
@@ -2291,8 +2334,9 @@ end
 --- a memory database, to read the tables, and raises when SQLite
 --- refuses it or it creates no table, as [`Sqlite.schema`] does at once.
 --- So the DDL creates and does nothing else: an `ATTACH` in it fails
---- there, and a `BEGIN` fails at the open that runs it on a file. The
---- checker runs the DDL too, and reads the SQL a program sends to a
+--- there, and a `BEGIN` fails at the open that runs it on a file. A file
+--- that keeps the DDL's statements word for word, as one it made does, is
+--- opened with no such run. The checker runs the DDL too, and reads the SQL a program sends to a
 --- handle of the schema's type against it, wherever the handle goes (a
 --- local, a parameter, a field): a table or column it does not create,
 --- or a values list of another length than the SQL binds, is refused
