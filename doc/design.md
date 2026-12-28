@@ -2484,6 +2484,7 @@ with the status `proposed`.
 [`core/wasm/worker_check.mjs`]: ../core/wasm/worker_check.mjs
 [`core/wasm/worker_http.mjs`]: ../core/wasm/worker_http.mjs
 [`core/wasm/worker_stores.mjs`]: ../core/wasm/worker_stores.mjs
+[`core/watch.c`]: ../core/watch.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2495,8 +2496,6 @@ with the status `proposed`.
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
 [`cosmic.directory`]: ../cosmic/directory.tl
-[`cosmic.watch`]: ../cosmic/watch.tl
-[`core/watch.c`]: ../core/watch.c
 [`cosmic.dns`]: ../cosmic/dns.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.errno`]: ../cosmic/errno.tl
@@ -2528,6 +2527,7 @@ with the status `proposed`.
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.volume`]: ../cosmic/volume.tl
+[`cosmic.watch`]: ../cosmic/watch.tl
 [`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl

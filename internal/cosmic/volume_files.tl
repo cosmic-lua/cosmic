@@ -245,22 +245,17 @@ local class VolumeFiles is MountedFiles.Files
     -- the lock of who writes, and waits until that one is through.
     local done, why = self.db:transact(function(): (true) | (nil, Failure)
       for id, whole in pairs(ids) do
-        local row, row_why = self.db:one("SELECT path, kind, changed FROM file WHERE id = ?1", { id })
+        -- Each name that comes to a directory or goes changes its own time; a write to a file there changes the file's.
+        local row, row_why = self.db:one(
+          "SELECT path, changed, (SELECT coalesce(sum(f.changed & 0xffffffff), 0) FROM file f WHERE ?2 AND f.kind <> 'dir' " ..
+            "AND f.directory = CASE d.path WHEN '/' THEN '/' ELSE d.path || '/' END) FROM file d WHERE id = ?1", { id, if whole then 1 else 0 end })
         if row == nil and row_why ~= nil then return nil, row_why end
         local name = if row ~= nil then row:as_text(1) else nil end
         if row == nil or name == nil then
           marks[id] = { name = "", state = "" }
           continue
         end
-        local state = tostring(row:integer(3))
-        if whole and row:text(2) == "dir" then
-          -- Each name that comes or goes changes the directory's own time.
-          local held, held_why = self.db:one(
-            "SELECT coalesce(sum(changed & 0xffffffff), 0) FROM file WHERE directory = ?1 AND kind <> 'dir'", { joined(name, "") })
-          if held == nil then return nil, held_why or Failure.new("a sum gave no row") end
-          state = ("%s %d"):format(state, held:integer(1))
-        end
-        marks[id] = { name = name, state = state }
+        marks[id] = { name = name, state = ("%d %d"):format(row:integer(2), row:integer(3)) }
       end
       return true
     end, if self.snapshot ~= nil then "deferred" else "immediate" end)

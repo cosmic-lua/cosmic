@@ -64,6 +64,7 @@ end
 local class Watcher
   --- The system's queue of changes; -1 once closed. Leave it to the calls of this class.
   mut fd: integer
+  --- What is watched for each path. Leave it to them too.
   places: {Place}
 
   --- Has the system watch what is at `place` now, and the way there. Each part is watched before it is looked at, so
@@ -256,6 +257,8 @@ end
 local record Watch
   --- What is watched, as [`Watch.open`] gives it.
   type Watcher = Watcher
+  --- One path of a [`Watch.Watcher`].
+  type Place = Place
 end
 
 --- Watches each file or directory in `paths`. What changes from now on ends a [`Watch.Watcher.wait`]. Read the files after
