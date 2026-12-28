@@ -482,7 +482,9 @@ local class VolumeFiles is MountedFiles.Files
           if not cut then return nil, cut_why end
           -- A file with no pieces counts too.
           left = left - math.max(db:changes(), 1)
-          if left <= 0 then return db:run("UPDATE file SET changed = ?2 WHERE id = ?1 AND path IS NULL", { id, GOING }) end
+          if left <= 0 then
+            return db:run("UPDATE file SET changed = ?2 WHERE id = ?1 AND path IS NULL", { id, GOING })
+          end
           local gone, gone_why = db:run("DELETE FROM file WHERE id = ?1", { id })
           if not gone then return nil, gone_why end
           next_one = next_one + 1
