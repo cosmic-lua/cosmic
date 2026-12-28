@@ -13,8 +13,8 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- The address `--listen` names: `port` alone is the loopback's, and a
---- host is a numeric IPv4 address or an IPv6 one in brackets.
+--- Returns the address `--listen` names, or nil if `word` is invalid. `port` alone uses the loopback address. A host
+--- must be a numeric IPv4 address or an IPv6 address in brackets.
 local function listen_address(word: string): Net.Address?
   local host, port = word:match("^%[(.+)%]:(%d+)$")
   if host ~= nil and Ip.ipv6(host) == nil then return nil end
@@ -29,7 +29,7 @@ local function listen_address(word: string): Net.Address?
   return Net.tcp(host, number)
 end
 
---- Runs the `cosmic lsp` line read.
+--- Runs the parsed `cosmic lsp` command line.
 local function run(read: verb_spec.Read): integer
   local parsed = read.line
   local refuse = Flags.refuser(Verb, "cosmic lsp", bare.complainer("lsp", bare.err))

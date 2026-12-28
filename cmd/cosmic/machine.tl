@@ -20,8 +20,8 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- Standard input, read only where a read does not wait: the programs of the machine go on meanwhile, and the descriptor,
---- which others may share, keeps its mode.
+--- Standard input, read only when a read does not wait. The machine's programs keep running meanwhile, and the
+--- descriptor, which others may share, keeps its mode.
 local class Requests is Stream.Reader
   input: Stream.Reader
 
@@ -37,15 +37,15 @@ end
 --- The most bytes that a pipe with room takes with no wait, on every system (PIPE_BUF).
 local PIECE <const> = 512
 
---- Standard output, written only where a write does not wait: a client that is slow to read stops no request.
+--- Standard output, written only when a write does not wait, so a slow client stops no request.
 local class Events is Stream.Writer
   output: Stream.Writer
-  --- Whether a signal has come, after which nobody need read.
+  --- Whether a signal has arrived, after which no one needs to read.
   mut over: boolean
 
   function write(self, bytes: string): (true) | (nil, Failure)
     for at = 1, #bytes, PIECE do
-      -- Asked before the wait and after it, as a signal wakes only a wait that has begun.
+      -- Checked before and after the wait, because a signal wakes only a wait that has already begun.
       if not self.over then
         local ready, why = Poll.writable(1)
         if ready == nil then return nil, why end

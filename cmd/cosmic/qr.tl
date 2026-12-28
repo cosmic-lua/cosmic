@@ -1,27 +1,26 @@
---- `cosmic qr`: the QR code of a text, for the ten-second job of showing
---- an address to a phone, as text for the terminal or as an SVG image.
---- [`cosmic.qr`] makes and draws it; this reads the command line and
---- the text and writes what it drew.
+--- `cosmic qr` encodes text as a QR code, drawn as text for the terminal or as an SVG image. Its main use is to show
+--- an address to a phone. [`cosmic.qr`] makes and draws the code. This module reads the command line and the text,
+--- and writes the drawing.
 ---
---- The text drawing assumes light text on a dark terminal; `--invert`
---- suits a light one, and `--color` paints the code black on white
---- with ANSI escapes, so it is clear on either.
+--- The text drawing assumes light text on a dark terminal. `--invert` suits a light terminal. `--color` paints the
+--- code black on white with ANSI escapes, so it is clear on either.
 ---
---- The text is the words, joined by spaces, or, with no words, standard
---- input, less one newline at its end (`echo url | cosmic qr`), since a
---- shell's line is not part of what was meant. An empty text is refused:
---- its code would show nothing.
+--- The text is the words joined by spaces. With no words, it reads standard input without one trailing newline
+--- (`echo url | cosmic qr`), since a shell's line ending is not part of the text. Empty text is refused because its
+--- code would show nothing.
 ---
---- `cosmic qr read [file|-]` reads a code back instead: the text or SVG that
---- `cosmic qr` drew, from the file or standard input ([`Qr.decode_text`]), and
---- prints what it holds with a newline after it.
+--- `cosmic qr read [file|-]` reads a code back. It takes the text or SVG that `cosmic qr` drew, from the file or
+--- standard input ([`Qr.decode_text`]), and prints the decoded text followed by a newline.
 ---
---- Like `cosmic json` it prints no summary: its standard output is the
---- code, or the text read. Exit 0 is ok, 1 a text too large for a code
---- at the level or a drawing that holds no code
---- it can read, 2 a command line it refuses, 5 an input it cannot read or a
---- write that failed. Complaints go to standard error as
---- `cosmic: qr: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Like `cosmic json`, it prints no summary; standard output is only the code or the decoded text. Errors go to
+--- standard error as `cosmic: qr: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+---
+--- Exit codes:
+---
+--- - 0: ok.
+--- - 1: text too large for a code at the level, or a drawing that holds no readable code.
+--- - 2: refused command line.
+--- - 5: unreadable input or failed write.
 
 local Verb = require("cmd.cosmic.help.qr")
 local type Failure = require("cosmic.failure")
@@ -64,8 +63,8 @@ local record Request
   mut reading?: string
 end
 
---- What `qr`'s command `command` (`draw`, typed by no word, or `read`) asks for in the line Flags.dispatch read
---- (`parsed`), or nil and why it is refused.
+--- Returns what `qr`'s `command` (`draw`, with no subcommand word, or `read`) asks for in `parsed` (from
+--- Flags.dispatch), or nil and why it is refused.
 local function arguments(command: string, parsed: Flags.Parsed): Request?, string
   if command == "read" then
     if #parsed.words > 1 then
@@ -91,7 +90,7 @@ local function arguments(command: string, parsed: Flags.Parsed): Request?, strin
       return nil, "-o " .. tostring(request.out) .. " names an SVG image: add --svg to draw one"
     end
   elseif request.out == nil and (first == "-" or first:match("%.svg$") ~= nil) then
-    -- The old `--svg <file>`, by the names it was given: any other name reads as text.
+    -- Catches `--svg <file>` when the first word looks like an output file; any other word reads as text.
     return nil, "--svg takes no file: -o " .. first .. " names the output, and -o - prints a code of all the words"
   else
     for _, name in ipairs({ "--invert", "--ascii", "--color" }) do
@@ -184,12 +183,10 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   return bare.ok
 end
 
---- `cosmic qr [options] [text...]`: prints the code of the text or its
---- SVG, or writes it to a file, or with `read` prints the text of a code drawn,
---- and returns the exit code: 0 ok, 1 a text too large or a drawing it
---- cannot read, 2 a command line it refuses, 5 an input or a write it could not use.
---- `argv` is the command line, `qr` at slot 1. `io` is where text is read and
---- written; the process's own when nil.
+--- Runs `cosmic qr [options] [text...]`. Prints or writes the text's QR code or SVG, or with `read` prints the
+--- decoded text of a drawn code. `argv` is the command line with `qr` at slot 1. `io` is where text is read and
+--- written, defaulting to the process's own when nil. Returns the exit code: 0 ok, 1 for text too large or an
+--- unreadable drawing, 2 for a refused command line, 5 for an input or write failure.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("qr", Verb, argv, function(read: verb_spec.Read): integer

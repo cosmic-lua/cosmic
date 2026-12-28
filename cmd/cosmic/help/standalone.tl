@@ -1,18 +1,17 @@
---- `cosmic --standalone <file.tl> [args...]`: runs one file against this
---- binary's own standard library, with no tree around it -- nothing
---- staged or built, no build directory written, and no staleness
---- check, so it runs the same whatever state the working directory
---- is in. The file may require `cosmic.*` modules only; it is
---- checked and compiled in memory (a clean compile is cached under
---- $XDG_CACHE_HOME/cosmic/standalone), then called as `run` calls
---- one -- its words in `...`, `arg` and the returned function's `argv` --
---- with a record's `main` field standing for a returned function. A run
---- lets a name the file never uses pass.
---- It prints the checker's refusals of a file that does not compile,
---- or, for one that requires a module of its project, that alone,
---- and exits 4, and 5 when it cannot read the file. `cosmic check
---- --standalone <file.tl>` checks the file and does not run it.
---- COSMIC_STANDALONE=1 makes `cosmic <file.tl>` run so.
+--- `cosmic --standalone <file.tl> [args...]`: runs one file against this binary's own standard library, with no tree
+--- around it. Nothing is staged or built, no build directory is written, and no staleness check runs, so the working
+--- directory's state does not affect it.
+---
+--- The file may require `cosmic.*` modules only. It is checked and compiled in memory, and a clean compile is cached
+--- under $XDG_CACHE_HOME/cosmic/standalone. It is then called the same way `run` calls a file, with its arguments in
+--- `...`, `arg` and the returned function's `argv`. A returned record's `main` field stands for a returned function.
+--- A run allows unused names.
+---
+--- If the file does not compile, it prints the checker's errors and exits 4. If the file requires a module of its
+--- project, it prints only that error and exits 4. If it cannot read the file, it exits 5.
+---
+--- `cosmic check --standalone <file.tl>` checks the file without running it. COSMIC_STANDALONE=1 makes
+--- `cosmic <file.tl>` run in standalone mode.
 --- @public
 
 local Flags = require("cosmic.flags")

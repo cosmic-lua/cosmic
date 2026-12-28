@@ -1,6 +1,5 @@
---- Worked examples for [`cosmic.web.sse`], shown by `cosmic docs` under
---- the symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.web.sse`]. `cosmic docs` shows each one under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See the `examples` table in doc/design.md.
 
 local Channel = require("cosmic.channel")
 local Html = require("cosmic.html")
@@ -16,9 +15,8 @@ function Example.html()
   assert(row.event == "order-added" and row.data == "&lt;tr&gt;17&lt;/tr&gt;")
 end
 
---- A hub streaming a topic to a page: the route subscribes, resuming after
---- the browser's `Last-Event-ID`, and an event published later reaches the
---- stream. The app's `hubs` close the stream when the server stops.
+--- A hub streaming a topic to a page. The route subscribes and resumes after the browser's `Last-Event-ID`, and an
+--- event published later reaches the stream. The app's `hubs` close the stream when the server stops.
 function Example.hub()
   local hub = Sse.new_hub({ replay = 16 })
   local app = Web.app{

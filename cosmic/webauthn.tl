@@ -1,19 +1,14 @@
---- WebAuthn (Web Authentication Level 3): passkeys, the relying party's
---- half. A browser makes a key pair on an authenticator (a phone, a
---- laptop's secure enclave, a security key) and proves later that it
---- holds it; the app checks each proof here and keeps the public key.
+--- WebAuthn (Web Authentication Level 3): passkeys, the relying party's half. A browser creates a key pair on an
+--- authenticator (a phone, a laptop's secure enclave, a security key) and later proves it holds the key. The app
+--- checks each proof and keeps the public key.
 ---
 --- A registration has two steps, and so does a login:
 ---
---- 1. [`Webauthn.creation_options`] (or [`Webauthn.request_options`])
----    makes the JSON a page hands to `navigator.credentials.create` (or
----    `.get`), through `PublicKeyCredential.parseCreationOptionsFromJSON`,
----    around a new challenge from [`Webauthn.challenge`] the app keeps
----    for the request that brings the response.
---- 2. [`Webauthn.verify_registration`] (or
----    [`Webauthn.verify_authentication`]) checks the credential's
----    `toJSON()` the page sends back, against that challenge, the app's
----    origin and its relying party id.
+--- 1. [`Webauthn.creation_options`] (or [`Webauthn.request_options`]) builds the JSON a page hands to
+---    `navigator.credentials.create` (or `.get`) through `PublicKeyCredential.parseCreationOptionsFromJSON`. It uses
+---    a new challenge from [`Webauthn.challenge`], which the app keeps for the request that brings the response.
+--- 2. [`Webauthn.verify_registration`] (or [`Webauthn.verify_authentication`]) checks the credential's `toJSON()`
+---    that the page sends back against that challenge, the app's origin and its relying party id.
 ---
 ---     local challenge = Webauthn.challenge()
 ---     local options = Webauthn.creation_options({
@@ -24,31 +19,23 @@
 ---       challenge = challenge, origin = "https://example.com", rp_id = "example.com",
 ---     }))
 ---
---- A credential's public key is one of ES256, EdDSA (Ed25519), RS256 or PS256.
---- No attestation is asked for unless the app asks (`attestation` in
---- [`CreationOptions`]), and of what an authenticator sends only
---- `none` and `packed` are taken: an app here trusts a passkey for what
---- it proves later, not for who made the authenticator. A packed
---- attestation is checked whole all the same: its signature, and where
---- it carries a certificate chain (`x5c`), the attestation certificate's
---- form (WebAuthn section 8.2.1) and, where the app names roots in
---- [`Expected.attestation_anchors`], a chain to one of them. Every function that checks takes the browser's JSON,
---- which is from anyone: what does not check returns nil and a reason,
---- and nothing raises.
+--- A credential's public key is one of ES256, EdDSA (Ed25519), RS256 or PS256. No attestation is requested unless the
+--- app sets `attestation` in [`CreationOptions`]. Only `none` and `packed` attestations are accepted: an app here
+--- trusts a passkey for what it proves later, not for who made the authenticator. A packed attestation is still
+--- checked in full, including its signature. If it carries a certificate chain (`x5c`), the check also verifies
+--- the attestation certificate's form (WebAuthn section 8.2.1) and, if the app sets [`Expected.attestation_anchors`],
+--- a chain to one of those roots. Every verification function takes untrusted JSON from the browser: invalid input
+--- returns nil and a failure, and nothing raises.
 ---
---- What stays the app's to do, with what it keeps:
+--- What the app is responsible for:
 ---
---- - At registration, refuse a credential id already registered to
----   anyone.
---- - At login, find the credential by [`Webauthn.credential_id`] among
----   those it keeps (the user's, where a user was named first), and
----   refuse an id it does not keep.
---- - Keep each credential's new `sign_count` and `backed_up`.
+--- - At registration, refuse a credential id already registered to anyone.
+--- - At login, find the credential by [`Webauthn.credential_id`] among those it keeps (the user's, when a user was
+---   named first), and refuse an id it does not keep.
+--- - Store each credential's updated `sign_count` and `backed_up`.
 ---
---- A response is taken from the one origin the app names, never from a
---- page in another site's frame (`crossOrigin`), and the extensions an
---- authenticator or browser reports are read past and not used: no
---- extension is asked for.
+--- A response is accepted only from the single origin the app names, never from a page in another site's frame
+--- (`crossOrigin`). No extension is requested, and extensions reported by an authenticator or browser are ignored.
 --- @public
 
 local Cbor = require("cosmic.cbor")
@@ -95,7 +82,7 @@ local record Webauthn
     user_handle: Codec.Bytes
     --- Whether it may be synced to the user's other devices.
     backup_eligible: boolean
-    --- Whether it is, as of its last use.
+    --- Whether the passkey is synced, as of its last use.
     mut backed_up: boolean
     --- How the browser says it reaches the authenticator ("internal",
     --- "hybrid", "usb", ...), to hint at in a later request.
@@ -131,9 +118,8 @@ local record Webauthn
     resident_key?: ResidentKey
     --- How long the browser waits, in milliseconds (300000).
     timeout_ms?: integer
-    --- Whether to ask the authenticator for its attestation ("direct"),
-    --- for an app that names [`Expected.attestation_anchors`]; false asks
-    --- for none, and the browser sends none.
+    --- Whether to ask the authenticator for its attestation ("direct"), for an app that sets
+    --- [`Expected.attestation_anchors`]. False asks for none, and the browser sends none.
     attestation?: boolean
   end
 
@@ -141,8 +127,8 @@ local record Webauthn
   record RequestOptions
     --- The relying party id.
     rp_id: string
-    --- The passkeys that may be used; none lets the browser offer any of
-    --- the app's it holds (a passkey login with no user named first).
+    --- The passkeys that may be used. When omitted or empty, the browser may offer any passkey it holds for the app
+    --- (a passkey login with no user named first).
     allow?: {Credential}
     --- "preferred" by default.
     user_verification?: UserVerification
@@ -150,9 +136,8 @@ local record Webauthn
     timeout_ms?: integer
   end
 
-  --- What a check takes: what the response must be bound to. A check
-  --- raises on a `challenge`, `origin` or `rp_id` that is empty, as one
-  --- read from a session that has lost it is.
+  --- What a check takes: what the response must be bound to. A check raises if `challenge`, `origin` or `rp_id` is
+  --- empty, such as one read from a session that has lost it.
   record Expected
     --- The challenge the options were made with.
     challenge: Codec.Bytes
@@ -162,13 +147,10 @@ local record Webauthn
     rp_id: string
     --- Whether the user must have been verified (false).
     user_verification?: boolean
-    --- The roots, as DER, an authenticator's attestation certificate
-    --- must chain to, for an app that admits only authenticators of
-    --- makers it trusts (from the FIDO Metadata Service, say). When
-    --- nil, a chain is checked for its form and signature alone, and a
-    --- self-attestation is taken as before. A chain must be valid now:
-    --- an authenticator's certificate cannot be renewed, so a maker's
-    --- expired one refuses its authenticators. 1 to 4096 roots.
+    --- DER-encoded root certificates that an authenticator's attestation certificate must chain to, for an app that
+    --- admits only trusted makers (for example, from the FIDO Metadata Service). When nil, a chain is checked for its
+    --- form and signature alone, and self-attestation is allowed. A chain must be valid now: an authenticator's
+    --- certificate cannot be renewed, so a maker's expired certificate refuses its authenticators. 1 to 4096 roots.
     attestation_anchors?: {Codec.Bytes}
   end
 
@@ -176,14 +158,14 @@ local record Webauthn
   record Assertion
     --- The credential's new signature counter, to keep.
     sign_count: integer
-    --- Whether it is backed up now, to keep.
+    --- Whether the credential is backed up now, to keep.
     backed_up: boolean
     --- Whether the user was verified.
     user_verified: boolean
   end
 end
 
---- The COSE algorithms taken, best first, and the JOSE ones they are.
+--- Supported COSE algorithms, best first, and their JOSE names.
 local ALGS: {integer: Jose.Algorithm} = { [-8] = "EdDSA", [-7] = "ES256", [-257] = "RS256", [-37] = "PS256" }
 local ALG_ORDER: {integer} = { -8, -7, -257, -37 }
 
@@ -199,12 +181,11 @@ local ED <const> = 0x80
 
 --- The longest credential id WebAuthn allows (section 6.5.1).
 local MAX_ID <const> = 1023
---- The longest response taken, in bytes: past any real one, and so the
---- bound on what decoding it may make.
+--- The longest response accepted, in bytes: larger than any real response, to bound decoding.
 local MAX_ANSWER <const> = 64 * 1024
 
---- A new challenge: 32 bytes from the system's entropy. Keep it for the
---- request that brings the response (in the session), and use it once.
+--- Returns a new challenge: 32 bytes from the system's entropy. Keep it for the request that brings the response (in
+--- the session), and use it once.
 ---
 ---     local challenge = Webauthn.challenge()
 function Webauthn.challenge(): Codec.Bytes
@@ -227,11 +208,9 @@ local function descriptors(list: {Webauthn.Credential}): {Json.Value}
   return Json.array(out)
 end
 
---- The JSON of `PublicKeyCredentialCreationOptions` for a registration
---- under `challenge`, with every byte string base64url, as
---- `PublicKeyCredential.parseCreationOptionsFromJSON` takes it. Raises on
---- options that cannot work: an empty `rp_id`, a `user_id` of no bytes or
---- more than 64.
+--- Returns `PublicKeyCredentialCreationOptions` JSON for a registration under `challenge`, as
+--- `PublicKeyCredential.parseCreationOptionsFromJSON` takes it. Every byte string is base64url. Raises if `rp_id` is
+--- empty, or if `user_id` is empty or longer than 64 bytes.
 ---
 ---     local options = Webauthn.creation_options({ rp_id = "example.com", rp_name = "Example",
 ---       user_id = handle, user_name = "ada" }, Webauthn.challenge())
@@ -263,9 +242,8 @@ function Webauthn.creation_options(opts: Webauthn.CreationOptions, challenge: Co
   }
 end
 
---- The JSON of `PublicKeyCredentialRequestOptions` for a login under
---- `challenge`, as `PublicKeyCredential.parseRequestOptionsFromJSON`
---- takes it. Raises on an empty `rp_id`.
+--- Returns `PublicKeyCredentialRequestOptions` JSON for login under `challenge`, as
+--- `PublicKeyCredential.parseRequestOptionsFromJSON` takes it. Raises on an empty `rp_id`.
 ---
 ---     local options = Webauthn.request_options({ rp_id = "example.com" }, Webauthn.challenge())
 function Webauthn.request_options(opts: Webauthn.RequestOptions, challenge: Codec.Bytes): {string: Json.Value}
@@ -324,8 +302,8 @@ local function answer_of(answer: {string: Json.Value}): Answer?, string
   return { id = raw, response = response, client_data = client_data }, ""
 end
 
---- Whether `client_data` is of `kind`, for the challenge and origin
---- `expected` names (WebAuthn section 7.1 steps 7 to 10), or why not.
+--- Checks whether `client_data` is of `kind` and matches the challenge and origin in `expected` (WebAuthn section 7.1
+--- steps 7 to 10). Returns true, or false and the reason it does not.
 local function check_client_data(client_data: string, kind: string, expected: Webauthn.Expected): boolean, string
   -- An empty challenge, as a lost session leaves, would match a
   -- response's empty one.
@@ -343,8 +321,8 @@ local function check_client_data(client_data: string, kind: string, expected: We
   if text(data, "origin") ~= expected.origin then
     return false, ("webauthn: the answer is not from origin %s"):format(expected.origin)
   end
-  -- A page framed by another site responds with crossOrigin true. Such a
-  -- page is refused for good: no option names the frames to take.
+  -- A page framed by another site responds with crossOrigin true. Such a page is always refused because no option
+  -- lists allowed frames.
   local cross = data["crossOrigin"]
   if cross ~= nil and cross ~= false then
     return false, "webauthn: the answer is from a page in another site's frame"
@@ -363,8 +341,8 @@ local record AuthData
   mut cose?: Cbor.Item
 end
 
---- `data`, authenticator data, read and checked against `expected`'s
---- relying party and the flags it requires; or why not.
+--- Parses authenticator `data` and checks it against `expected`'s relying party and required flags.
+--- Returns the parsed data, or nil and a reason.
 local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, string
   if #data < 37 then return nil, "webauthn: the authenticator data is too short" end
   if data:sub(1, 32) ~= Hash.sha256(expected.rp_id) then
@@ -430,8 +408,8 @@ local record Public
   alg: integer
 end
 
---- The key the COSE_Key `cose` is (RFC 9053 section 7, RFC 8230), as
---- [`cosmic.jose`] checks with, or why not.
+--- Converts the COSE_Key `cose` (RFC 9053 section 7, RFC 8230) to a public key for [`cosmic.jose`], or returns nil
+--- and a reason.
 local function cose_key(cose: Cbor.Item): Public?, string
   if cose.kind ~= "map" then return nil, "webauthn: the public key is not a COSE key" end
   local kty, alg = label_int(cose, 1), label_int(cose, 3)
@@ -485,8 +463,7 @@ local function raw_ecdsa(der: string): string?
   return table.concat(parts)
 end
 
---- Whether `signature`, as WebAuthn spells one of `alg` (DER for
---- ES256), is one of `message` under `key`.
+--- Returns whether `signature` (DER-encoded for ES256, as WebAuthn uses) verifies `message` under `key` with `alg`.
 local function checks(key: Jose.Jwk, alg: integer, message: string, signature: string): boolean
   if alg == -7 then
     local raw = raw_ecdsa(signature)
@@ -521,9 +498,8 @@ local function subject_value(cert: X509.Certificate, oid: string): string?
   return nil
 end
 
---- Why the attestation certificate `cert` is not of the form WebAuthn
---- section 8.2.1 asks of a packed attestation for the credential of
---- `aaguid`, or nil when it is.
+--- Checks that attestation certificate `cert` matches WebAuthn section 8.2.1 for a packed attestation of `aaguid`.
+--- Returns a refusal reason, or nil when valid.
 local function attestation_form(cert: X509.Certificate, aaguid: string): string?
   if cert.version ~= 3 then return "is not X.509 v3" end
   -- C, O, OU "Authenticator Attestation" and CN.
@@ -548,11 +524,9 @@ local function attestation_form(cert: X509.Certificate, aaguid: string): string?
   return nil
 end
 
---- Why the packed attestation `statement`, which holds `x5c`, does not
---- check for the authenticator data `data` (of the credential of
---- `aaguid`) and the client data hash `hash`, or nil when it does: its
---- signature under the attestation certificate's key, that
---- certificate's form, and its chain to `anchors` where given.
+--- Verifies the packed attestation `statement` holding `x5c` against authenticator `data` (for `aaguid`) and client
+--- data `hash`. Checks the signature under the attestation certificate's key, the certificate's form, and its chain
+--- to `anchors` when given. Returns a refusal reason, or nil when valid.
 local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, hash: string, aaguid: string,
                            anchors?: {string}): string?
   local items = x5c.items or {}
@@ -602,10 +576,8 @@ local function strings(object: {string: Json.Value}, name: string): {string}
   return out
 end
 
---- The passkey the credential's JSON `answer` (its `toJSON()`, a
---- `RegistrationResponseJSON`) registers for `user_handle`, checked
---- against `expected` as WebAuthn section 7.1 says; nil and why when it
---- does not check.
+--- Verifies the registration response `answer` (the credential's `toJSON()`, a `RegistrationResponseJSON`) against
+--- `expected` per WebAuthn section 7.1. Returns the registered passkey for `user_handle`, or nil and a failure.
 ---
 ---     local credential = assert(Webauthn.verify_registration(answer, handle, {
 ---       challenge = challenge, origin = "https://example.com", rp_id = "example.com",
@@ -693,8 +665,8 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
   }
 end
 
---- The credential id the JSON `answer` of a login names, raw bytes, to
---- look the passkey up by; nil and why for one that names none.
+--- Returns the raw credential id from a login response `answer` to look up the passkey, or nil and a failure if
+--- `answer` has none.
 ---
 ---     local id = assert(Webauthn.credential_id(answer))
 function Webauthn.credential_id(answer: {string: Json.Value}): (Codec.Bytes) | (nil, Failure)
@@ -703,12 +675,10 @@ function Webauthn.credential_id(answer: {string: Json.Value}): (Codec.Bytes) | (
   return a.id
 end
 
---- Whether the credential's JSON `answer` of a login (an
---- `AuthenticationResponseJSON`) is a proof by `credential`, checked
---- against `expected` as WebAuthn section 7.2 says: what changed of the
---- credential, to keep, or nil and why. A signature counter that did not
---- move up, where either it or the kept one is not 0, is refused: the
---- authenticator may have been cloned.
+--- Verifies that a login `answer` (an `AuthenticationResponseJSON`) is proof by `credential` against `expected`, as
+--- WebAuthn section 7.2 specifies. Returns what changed on the credential to keep, or nil and a failure. Fails if the
+--- signature counter does not increase when either the new or kept counter is not 0, because the authenticator may
+--- have been cloned.
 ---
 ---     local assertion = assert(Webauthn.verify_authentication(answer, credential, expected))
 ---     credential.sign_count = assertion.sign_count

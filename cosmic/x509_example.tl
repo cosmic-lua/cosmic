@@ -1,16 +1,15 @@
---- Worked examples for [`cosmic.x509`], shown by `cosmic docs` under the
---- symbol each one demonstrates and run by `cosmic test` like any
---- other test -- see doc/design.md's `examples` table.
+--- Worked examples for [`cosmic.x509`]. `cosmic docs` shows each one under the symbol it demonstrates, and
+--- `cosmic test` runs them like any other test. See doc/design.md's `examples` table.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local X509 = require("cosmic.x509")
 
---- A moment the certificates are valid at, so the examples hold in any year. A
---- program leaves `at_ns` out, for now: with a fixed one, no certificate expires.
+--- A timestamp when these certificates are valid, so the examples pass in any year. A real program omits `at_ns` to
+--- check against the current time; with a fixed timestamp, no certificate expires.
 local AT_NS <const> = Clock.seconds(1893456000)
 
---- A root of P-256.
+--- A P-256 root certificate.
 local ROOT <const> = [[
 -----BEGIN CERTIFICATE-----
 MIIBPzCB5aADAgECAgEBMAoGCCqGSM49BAMCMA8xDTALBgNVBAMMBHJvb3QwHhcN
@@ -41,10 +40,8 @@ A22VNfw=
 local record Example
 end
 
---- A signed message checked: first the chain, up to the one root the
---- protocol names and for the host expected, then the signature under the leaf's
---- key. A signature that comes raw (R then S), as JWS has it, is made DER
---- first.
+--- Checks a signed message: first verify the chain up to the one root the protocol names for the expected host, then
+--- verify the signature under the leaf's key. Convert a raw signature (R then S, as in JWS) to DER first.
 function Example.verify()
   local chain = assert(X509.pem_chain(LEAF))
   local root = assert(assert(X509.pem_chain(ROOT))[1])

@@ -1,18 +1,19 @@
---- `cosmic wireguard proxy <file>`: a WireGuard tunnel in this process
---- ([`cosmic.wireguard`]) and a proxy into it ([`cosmic.net.proxy`]),
---- for a machine with no root or no WireGuard. The help page
---- ([`cmd.cosmic.help.wireguard`]) says what it does.
+--- `cosmic wireguard proxy <file>`: a WireGuard tunnel in this process ([`cosmic.wireguard`]) and a proxy into it
+--- ([`cosmic.net.proxy`]), for a machine with no root or no WireGuard. The help page ([`cmd.cosmic.help.wireguard`])
+--- says what it does.
 ---
---- The command line, the config and the password are read before anything
---- starts. The config holds a private key: no complaint quotes it, and the
---- file is refused where its group or others may read it.
+--- The command line, the config and the password are read before anything starts. The config holds a private key. No
+--- error message quotes it, and the file is refused if group or others can read it.
 ---
---- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- file it could not read or refuses, a tunnel or a port that did not
---- come up, or a certificate that the relay could not get or keep.
---- Complaints go to standard error as `cosmic: wireguard: ...`.
---- Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`. `cosmic wireguard relay`
---- is [`cmd.cosmic.wireguard_relay`]'s, with the same exit codes.
+--- Exit codes:
+---
+--- - 0: stopped by SIGINT or SIGTERM.
+--- - 2: refused command line.
+--- - 5: unreadable or refused file, tunnel or port that failed to come up, or a certificate the relay could not get
+---   or keep.
+---
+--- Errors go to standard error as `cosmic: wireguard: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- `cosmic wireguard relay` lives in [`cmd.cosmic.wireguard_relay`] and uses the same exit codes.
 
 local Verb = require("cmd.cosmic.help.wireguard")
 local type Failure = require("cosmic.failure")
@@ -39,31 +40,30 @@ local record verb
     at: ProxyLine.At
     password?: string
   end
-  --- What `run` reads and runs: what a test stands in for.
+  --- What `run` reads and runs. A test supplies its own.
   record Io
     --- Writes to standard output: a help page.
     out: function(text: string): boolean, string
     --- Where a complaint line goes, without its newline.
     err: function(line: string)
-    --- Reads a file that holds a secret whole ([`ProxyLine.secret`]).
+    --- Reads a whole file that holds a secret ([`ProxyLine.secret`]).
     read: function(path: string): string?, string
-    --- Runs the plan until it stops, saying why on `err` where it failed:
-    --- the exit code.
+    --- Runs `plan` until it stops and returns the exit code. On failure, writes the reason to `err`.
     serve: function(plan: verb.Plan, err: function(line: string)): integer
     --- As `serve`, for a relay's plan.
     relay: function(plan: WireguardRelay.Plan, err: function(line: string)): integer
   end
 end
 
---- The most clients served at once, as `cosmic tailscale proxy`'s.
+--- The most clients served at once, matching `cosmic tailscale proxy`.
 local CONNECTIONS <const> = 128
---- The longest a tunnel may go with no byte: an ssh session is left open for days.
+--- The longest a tunnel may stay idle. An ssh session can stay open for days.
 local IDLE_NS <const> = Clock.hours(7 * 24)
 
---- Brings the tunnel up and serves the proxy until a signal stops it.
---- `on_ready` is given the address the proxy listens at, and the server.
+--- Brings the tunnel up and serves the proxy until a signal stops it. Calls `on_ready` with the address the proxy
+--- listens on and the server.
 function verb.serve(plan: verb.Plan, err: function(line: string), on_ready?: function(at: Net.Address, server: Net.Server)): integer
-  -- What a peer's name server or a client wrote may be in a line.
+  -- A line may contain text from a peer's name server or a client.
   local function say(line: string)
     err("cosmic: wireguard: " .. bare.escape((line:gsub("^wireguard: ", "")), { strict_utf8 = true }))
   end
@@ -122,9 +122,9 @@ local standard: verb.Io = {
   end,
 }
 
---- Runs the line Flags.dispatch read (`read`): the exit code, as the module's header says.
+--- Runs the line Flags.dispatch read (`read`) and returns the exit code described in the module header.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
-  -- Each line may repeat a file's words.
+  -- Each line may contain text from a file.
   local function err(said: string) to.err(TerminalText.lines(said)) end
   local complain = bare.complainer("wireguard", err)
   local parsed = read.line
@@ -172,9 +172,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return to.serve({ config = config, at = at, password = password }, err)
 end
 
---- `cosmic wireguard ...`: the exit code, as the module's header
---- says. `argv` is the command line, `wireguard` at slot 1. `io` is what it
---- reads and runs; the process's own when nil.
+--- Runs `cosmic wireguard ...` and returns the exit code described in the module header. `argv` is the command line
+--- with `wireguard` at slot 1. `io` supplies what the command reads and runs; when nil, the command uses the
+--- process's own.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("wireguard", Verb, argv, function(read: verb_spec.Read): integer

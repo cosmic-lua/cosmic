@@ -61,36 +61,34 @@ local record shared
     control_key?: Key.Public
     --- The exit node it reaches the internet through; nil for none.
     exit_node?: string
-    --- Whether its hostname is kept as the default of later commands once
-    --- it has joined: one given, at its default state.
+    --- Whether to save the hostname as the default for later commands once the node joins (true when the hostname is
+    --- given with the default state).
     kept?: boolean
   end
-  --- A port of this machine's loopback that `forward` joins to one of the
-  --- tailnet's.
+  --- A local loopback port that `forward` connects to a tailnet port.
   record Route
-    --- The port here; 0 for one the kernel chooses.
+    --- The local port, or 0 for a kernel-chosen port.
     at: integer
     host: string
     port: integer
   end
   --- One command's hold of a node, as [`shared.hold`] makes it.
   interface Held
-    --- Finds the node, waiting until it is up: whether there is one.
-    --- Where that takes longer than `timeout_ns` (nil for no limit),
-    --- false, and the search goes on.
+    --- Finds the node, waits until it is up, and returns true if a node is ready. If this takes longer than
+    --- `timeout_ns` (nil for no limit), returns false while the search continues.
     take: function(Held, timeout_ns?: integer): boolean
-    --- Connects through the node, found again where its process ended.
+    --- Connects through the node, finding it again if its process ended.
     reach: function(Held, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
-    --- Whether the process it goes through has an exit node carry public
-    --- hosts now ([`NetProxy.carries_out`]); nil where that does not answer.
+    --- Returns whether the node's process currently routes public hosts through an exit node
+    --- ([`NetProxy.carries_out`]), or nil if it does not respond.
     carries: function(Held): boolean?
-    --- Lets the node go, ending one started here.
+    --- Releases the node, stopping it if this process started it.
     close: function(Held)
     --- Whether another process runs the node.
     mut borrowed: boolean
-    --- Whether a node it went through had an exit node carry public hosts.
+    --- Whether a node this hold used had an exit node routing public hosts.
     mut carried: boolean
-    --- Why the last [`take`] found none.
+    --- Why the last [`take`] found no node.
     mut why: string
   end
   --- What `run` needs of a node: [`Tailnet.Node`], or a test's.
@@ -100,8 +98,7 @@ local record shared
   end
   --- Makes a node, not joined yet.
   type Make = function(of: shared.Node, err: function(line: string)): Joining
-  --- The longest a tunnel of the node's own user may go with no byte: an
-  --- ssh session is left open for days.
+  --- The maximum idle time for a tunnel belonging to the node's user; an ssh session can stay open for days.
   idle_ns: integer
 end
 
@@ -110,15 +107,15 @@ local CONNECT_NS <const> = Clock.seconds(30)
 
 shared.idle_ns = Clock.hours(7 * 24)
 
---- The file that keeps the last hostname given; nil where there is no
---- data directory. No node's state has its name: a hostname holds no dot.
+--- Returns the path to the file storing the last given hostname, or nil if there is no data directory. No node state
+--- can collide with it because a hostname contains no dot.
 local function last_path(): string?
   local dir, _ = Fs.data_dir("cosmic", { make = false })
   if dir == nil then return nil end
   return dir .. "/tailnet/last.hostname"
 end
 
---- The hostname [`shared.remember`] kept; nil for none.
+--- Returns the hostname saved by [`shared.remember`], or nil if none.
 function shared.last(): string?
   local path = last_path()
   local text = if path ~= nil then Fs.read(path, 256) else nil end
@@ -126,14 +123,13 @@ function shared.last(): string?
   return text:match("^%w[%w-]*")
 end
 
---- Keeps `hostname` as the default of later commands: a convenience, so
---- a failure is let go.
+--- Saves `hostname` as the default for later commands. Ignores write failures because this is only a convenience.
 function shared.remember(hostname: string)
   local path = last_path()
   if path ~= nil then local _, _ = Fs.write(path, hostname .. "\n") end
 end
 
---- The address of the socket the node's running process listens at.
+--- Returns the address of the socket that the node's running process listens on.
 function shared.socket(state: string): Net.Address
   return Net.unix(state .. "/proxy.sock")
 end
@@ -148,7 +144,7 @@ local class Claim is Net.Acceptor
     return self.listener:accept(wait_ns)
   end
 
-  --- The socket first: whoever has the lock next makes its own.
+  --- Closes the socket before releasing the lock, so the next holder can create its own socket.
   function close(self): (true) | (nil, Failure)
     local lock = self.lock
     if lock == nil then return true end
@@ -164,13 +160,13 @@ local class Claim is Net.Acceptor
   end
 end
 
---- Whether `conn` was accepted at the node's socket, so from its own user.
+--- Returns whether `conn` was accepted on the node's socket (and so came from the node's own user).
 function shared.is_own(conn: Net.Conn): boolean
   local at, _ = conn:address()
   return at ~= nil and at.kind == "unix"
 end
 
---- Whether a process runs the node of `state` now.
+--- Returns whether a process is currently running the node in `state`.
 function shared.running(state: string): boolean
   local conn, _ = Net.connect(shared.socket(state), { timeout_ns = Clock.seconds(3) })
   if conn == nil then return false end
@@ -178,9 +174,8 @@ function shared.running(state: string): boolean
   return true
 end
 
---- Waits until the process that holds the node of `state` serves its
---- socket, which it does once the node is up, telling `err` where that
---- takes long: true, or false and why ("cancelled", or it has ended).
+--- Waits until the process holding the node in `state` serves its socket (once the node is up), reporting to `err` if
+--- it takes long. Returns true, or false and why ("cancelled", or that it has ended).
 function shared.up(state: string, err: function(line: string)): boolean, Failure
   local conn, why = Net.connect(shared.socket(state), { timeout_ns = Clock.seconds(3) })
   if conn == nil then return false, why end
@@ -204,18 +199,17 @@ function shared.up(state: string, err: function(line: string)): boolean, Failure
   return true, Failure.new("")
 end
 
---- What [`shared.lock`] says where a process holds the node.
+--- The message [`shared.lock`] returns when a process holds the node.
 local HELD <const> = "a process holds this node"
 
---- Whether `why` is [`shared.lock`]'s where a process holds the node.
+--- Returns whether `why` is the failure from [`shared.lock`] when a process holds the node.
 function shared.taken(why: Failure): boolean
   return why.errno == sys.EAGAIN
 end
 
---- Holds the node of `state` for this process, the directory made where it
---- is missing: the descriptor whose closing lets it go, or nil and why
---- ([`shared.taken`] where a process holds the node). The hold is a lock
---- on the file `lock` in it, which the holder's end lets go however it ends.
+--- Locks the node in `state` for this process, creating `state` if it is missing. Returns the lock file descriptor
+--- (close it to release), or nil and a failure (matching [`shared.taken`] if a process holds the node). The lock is
+--- on `lock` inside `state` and is released however the holder exits.
 function shared.lock(state: string): (integer) | (nil, Failure)
   local made, why = Fs.mkdirs(state, 448)
   if made ~= nil then made, why = Fs.private_dir(state) end
@@ -234,9 +228,8 @@ function shared.lock(state: string): (integer) | (nil, Failure)
   return fd
 end
 
---- Listens at the node's socket, holding the node ([`shared.lock`], whose
---- failures are its own): a socket file alone cannot tell a holder from
---- what one left.
+--- Locks the node with [`shared.lock`] and listens on its socket, returning any lock failure directly. A socket file
+--- alone cannot distinguish a live holder from a stale file.
 function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
   local fd, unlocked = shared.lock(state)
   if fd == nil then return nil, unlocked end
@@ -249,15 +242,15 @@ function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
   return claim
 end
 
---- Says a line on `err` as this verb's, escaped: it may quote what
---- control, a client or a peer sent.
+--- Returns a function that writes escaped lines to `err` with this verb's prefix, because lines may quote text from
+--- control, a client or a peer.
 function shared.sayer(err: function(line: string)): function(line: string)
   return function(line: string)
     err("cosmic: tailscale: " .. bare.escape(line, { strict_utf8 = true }))
   end
 end
 
---- A node as every command starts one: its sign-in URL and its log on `err`.
+--- Creates a node as commands start one, writing its sign-in URL and log to `err`.
 function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   local say = shared.sayer(err)
   return Tailnet.new{
@@ -272,8 +265,8 @@ function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
   }
 end
 
---- Serves `serve` at `listener`, each connection in a task of its own,
---- until the returned function is called, which ends them all.
+--- Accepts connections on `listener` and runs `serve` for each in its own task. Calling the returned function stops
+--- accepting and ends all active tasks.
 local function accepting(listener: Net.Acceptor, serve: function(conn: Net.Conn)): function()
   local stopped = false
   local open: mut {Poll.Task: boolean} = {}
@@ -282,7 +275,7 @@ local function accepting(listener: Net.Acceptor, serve: function(conn: Net.Conn)
       local conn, why = listener:accept()
       if conn == nil then
         if stopped or why.kind == "cancelled" then return end
-        -- No descriptor left, say: one may close meanwhile.
+        -- A transient error (such as no descriptors left) may clear once another connection closes.
         local slept, _ = Clock.sleep(Clock.ms(100))
         if not slept then return end
       else
@@ -312,11 +305,10 @@ local function accepting(listener: Net.Acceptor, serve: function(conn: Net.Conn)
   end
 end
 
---- The variable that names the proxy of the `run` a program is in, as
---- `port:password`: what `connect` goes through there.
+--- The environment variable holding the enclosing `run`'s proxy as `port:password`, which `connect` uses.
 local INSIDE <const> = "COSMIC_TAILSCALE_RUN"
 
---- The dial through the proxy of the `run` this process is in; nil for none.
+--- Returns a dial function through the enclosing `run`'s proxy, or nil if not inside a `run`.
 local function inner(): NetProxy.Dial?
   local port, password = (Env.get(INSIDE) or ""):match("^(%d+):(%x+)$")
   local number = math.tointeger(tonumber(port))
@@ -324,21 +316,20 @@ local function inner(): NetProxy.Dial?
   return NetProxy.through(Net.tcp("127.0.0.1", number), password)
 end
 
---- Whether this process is in a `run`, whose proxy `connect` can use.
+--- Returns whether this process is inside a `run` whose proxy `connect` can use.
 function shared.inside(): boolean
   return inner() ~= nil
 end
 
---- `text` as one word of a shell; bare where it can be, as not every
---- rsync reads quotes in `RSYNC_RSH`.
+--- Quotes `text` as a single shell word, leaving it bare when possible because not every rsync parses quotes in
+--- `RSYNC_RSH`.
 local function quoted(text: string): string
   if text:find("^[%w/._+-]+$") ~= nil then return text end
   return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
---- The configuration OpenSSH is given in a `run`: the user's and the
---- machine's, then `connect` of the cosmic at `program` for a host they
---- give no way to.
+--- Returns the OpenSSH config used in a `run`. It includes the user's and system's configs, then falls back to
+--- `connect` via `program` for hosts they do not configure.
 function shared.ssh_config(program: string): string
   return table.concat({
     -- `-F` leaves both of these out.
@@ -354,10 +345,8 @@ end
 --- The programs of OpenSSH that take `-F`.
 local OPENSSH <const>: {string: boolean} = { ssh = true, scp = true, sftp = true }
 
---- `argv` with OpenSSH's configuration read from `config`, where it is a
---- program of OpenSSH, and in `env` what has git and rsync do the same
---- unless it names their ssh already. A `-F` of the user's comes later
---- and wins.
+--- Returns `argv` with OpenSSH configured to read `config` if it is an OpenSSH program, and updates `env` so git and
+--- rsync do the same unless their ssh is already set. Any `-F` from the user comes later and wins.
 function shared.with_ssh(argv: {string}, env: mut {string: string}, config: string): {string}
   local ssh = "ssh -F " .. quoted(config)
   if env["GIT_SSH_COMMAND"] == nil and env["GIT_SSH"] == nil then env["GIT_SSH_COMMAND"] = ssh end
@@ -366,9 +355,8 @@ function shared.with_ssh(argv: {string}, env: mut {string: string}, config: stri
   return { argv[1]!, "-F", config, table.unpack(argv, 2) }
 end
 
---- Serves a proxy over `dial` for the one program `argv`, and runs it to
---- its end with the proxy's variables: its status, as [`run`] gives it.
---- `on_start` is given the program once it runs. Runs in a task.
+--- Serves a proxy over `dial` for `argv`, runs it with the proxy's environment variables, and returns its exit status
+--- as [`run`] does. Calls `on_start` with the child handle once it starts. Runs in a task.
 function shared.launch(dial: NetProxy.Dial, argv: {string}, err: function(line: string),
                        on_start?: function(child: Child.Handle)): integer
   local status: integer = bare.undone
@@ -409,7 +397,7 @@ function shared.launch(dial: NetProxy.Dial, argv: {string}, err: function(line: 
   else
     err("cosmic: tailscale: ssh has no way into the tailnet: could not write its configuration")
   end
-  -- In this process's group: the terminal's foreground, whose Ctrl-C it gets itself.
+  -- Keep the child in this process's foreground process group so it receives Ctrl-C directly.
   local started, unstarted = Child.start(command, { timeout_ns = Child.FOREVER, env = env, process_group = false })
   if started == nil then
     err("cosmic: tailscale: " .. tostring(unstarted))
@@ -429,22 +417,21 @@ function shared.launch(dial: NetProxy.Dial, argv: {string}, err: function(line: 
   return status
 end
 
---- The node of one `run`: another process's, reached by its socket, or
---- one this run started, which other commands share.
+--- A `run`'s node: either another process's node reached over its socket, or a node started by this run and shared
+--- with other commands.
 local class Hold is shared.Held
   of: shared.Node
   err: function(line: string)
   make: shared.Make
-  --- The way to the node; nil before the first [`take`], and while a
-  --- later one is made.
+  --- The dial function to the node; nil before the first [`take`] and while a later one runs.
   mut dial?: NetProxy.Dial
   mut node?: shared.Joining
   mut stop_sharing?: function()
   --- The [`take`] under way, which each caller waits for.
   mut taking?: Poll.Task
 
-  --- Finds the node's process and waits until it is up, or else starts
-  --- the node here: whether there is a node, and why not in `why`.
+  --- Finds the node's process and waits until it is up, or starts the node in this process. Returns whether a node is
+  --- ready, setting `why` on failure.
   function find(self): boolean
     local state = self.of.state
     local listener: Net.Acceptor? = nil
@@ -488,7 +475,7 @@ local class Hold is shared.Held
     local dial = Router.new({ Router.tailnet{ node = node } }):dialer()
     self.dial, self.borrowed = dial, false
     if listener ~= nil then
-      -- Once the node is up: until then a command that shares it waits.
+      -- Start accepting only once the node is up, so sharing commands wait until then.
       self.stop_sharing = accepting(listener, function(conn: Net.Conn)
         NetProxy.serve(conn, { dial = dial, timeouts = { idle_ns = shared.idle_ns } })
       end)
@@ -496,7 +483,7 @@ local class Hold is shared.Held
     return true
   end
 
-  --- [`find`], once for all who ask meanwhile.
+  --- Runs [`find`] once and shares its result with any concurrent callers.
   function take(self, timeout_ns?: integer): boolean
     local task = self.taking
     if task == nil then
@@ -511,8 +498,8 @@ local class Hold is shared.Held
     return self.dial ~= nil
   end
 
-  --- Connects through the node. Where the process that ran it has ended,
-  --- the node is found again, or started here, and asked once more.
+  --- Connects through the node. If the process running the node has ended, finds or starts the node again and retries
+  --- once.
   function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local dial, borrowed = self.dial, self.borrowed
     if dial ~= nil then
@@ -548,8 +535,8 @@ local class Hold is shared.Held
   end
 end
 
---- A hold of the node `of`, which nothing has looked for yet. `make`
---- stands in for a test's node. Each of its calls runs in a task.
+--- Returns a hold for the node `of` without looking for it yet. `make` overrides node creation for tests. Each method
+--- on the hold runs in a task.
 function shared.hold(of: shared.Node, err: function(line: string),
                      make?: shared.Make): shared.Held
   local hold: Hold = { of = of, err = err, make = make or shared.node, dial = nil, borrowed = false, carried = false, node = nil,
@@ -557,11 +544,9 @@ function shared.hold(of: shared.Node, err: function(line: string),
   return hold
 end
 
---- Dials through `hold` for a program whose other connections go out by
---- the machine's own network ([`NetProxy.or_direct`]). Once a node has had an
---- exit node carry its public hosts, one that has none leaves them
---- unreached: the process that ran the first has ended, or was started
---- again without.
+--- Returns a dial function through `hold` for a program whose other connections use the machine's own network
+--- ([`NetProxy.or_direct`]). Once a node has routed public hosts through an exit node, a replacement node without one
+--- fails public hosts, because the original process ended or restarted without an exit node.
 function shared.way(hold: shared.Held): NetProxy.Dial
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local conn, why = hold:reach(host, port, timeout_ns)
@@ -579,12 +564,10 @@ function shared.way(hold: shared.Held): NetProxy.Dial
   end
 end
 
---- Runs `argv`, `argv[1]` the program's path, with the proxy's variables
---- until it ends: its status, 128 and the signal's number where one
---- ended it. The node is the one a process already runs, or one started
---- here, which other commands share while the program runs. A SIGHUP or
---- SIGTERM is passed to the program; a SIGINT is not, as a terminal
---- gives it to the program itself. `make` stands in for a test's node.
+--- Runs `argv` (`argv[1]` is the program's path) with the proxy's variables until it ends. Returns its exit status,
+--- or 128 plus the signal number if a signal ended it. Uses a node another process already runs, or starts one that
+--- other commands share while the program runs. Passes SIGHUP and SIGTERM to the program, but not SIGINT, because a
+--- terminal sends SIGINT to the program itself. `make` stands in for a test's node.
 function shared.run(of: shared.Node, argv: {string}, err: function(line: string),
                     make?: shared.Make): integer
   local guard, unguarded = Signal.guard()
@@ -626,11 +609,9 @@ function shared.run(of: shared.Node, argv: {string}, err: function(line: string)
   return status
 end
 
---- Listens at each of `routes` on the loopback and joins each connection
---- to its port of the tailnet, until a signal: 0 then, 5 where the node
---- could not join or a port could not be listened at. The node is found
---- as [`shared.run`] finds it. `on_ready` is given where it listens,
---- in order, once connections are taken.
+--- Listens on the loopback for each route in `routes` and joins each connection to its tailnet port until a signal
+--- arrives. Returns 0 on a signal, or 5 if the node cannot join or listening on a port fails. Finds the node the same
+--- way [`shared.run`] does. Calls `on_ready` with the listening addresses, in order, once it accepts connections.
 function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(line: string),
                         make?: shared.Make, on_ready?: function(at: {Net.Address})): integer
   local say = shared.sayer(err)
@@ -645,7 +626,7 @@ function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(l
     local listeners: mut {Net.Listener} = {}
     local stops: mut {function()} = {}
     local working = Poll.spawn(function()
-      -- Before the node is looked for, so a port in use is found before a sign-in.
+      -- Listen before looking for the node, so a port in use fails before sign-in.
       for _, route in ipairs(routes) do
         local listener, why = Net.listen(Net.tcp("127.0.0.1", route.at))
         if listener == nil then
@@ -697,10 +678,9 @@ function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(l
   return status
 end
 
---- Joins `io` (standard input and output) to `port` of `host` through
---- the process that runs the node of `state`, or the `run` this process
---- is in where nil: 0 once both sides have ended, 5 where the connection
---- failed or no process runs the node.
+--- Joins `io` (standard input and output) to `port` on `host` through the process running the node for `state`, or
+--- the `run` this process is in when `state` is nil. Returns 0 once both sides end, or 5 if the connection fails or
+--- no process runs the node.
 function shared.connect(state: string?, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
   local here = io or pipe.standard_io(0, 1)
   local status: integer = bare.undone
