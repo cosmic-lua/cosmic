@@ -2,8 +2,9 @@
 //! core that build.zig's `wasmCore` puts together, translated to C by
 //! WebAssembly's own wasm2c, with the host that runs it
 //! (core/native). `bin/zig build native-host` builds it for this
-//! machine and macOS, and writes the C beside it, for Xcode to build for a
-//! phone, whose headers zig has not.
+//! machine and macOS, as a program and as the library that an app links, with
+//! host.h, and writes the C beside it, for Xcode to build for a phone, whose
+//! headers zig has not.
 
 const std = @import("std");
 const vendor_libs = @import("vendor_libs.zig");
@@ -20,8 +21,8 @@ const translator_templates = [_][]const u8{
     "wasm2c_simd_source_declarations",      "wasm2c_source_declarations", "wasm2c_source_includes",
 };
 
-/// The host itself.
-const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image", "main" };
+/// The host itself, without the program around it (main.c).
+const host_sources = [_][]const u8{ "memory", "policy", "locks", "files", "calls", "host", "network", "watch", "image" };
 
 /// How many files the core's C comes in, which compile beside one another.
 const PARTS = 8;
@@ -93,6 +94,7 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
     identify.addFileArg(b.path("core/native/core.h"));
     const id = identify.addOutputFileArg("core_id.c");
     step.dependOn(&b.addInstallFile(id, "native/source/core_id.c").step);
+    step.dependOn(&b.addInstallFile(b.path("core/native/host.h"), "native/host.h").step);
 
     for (vendor_libs.targets) |t| {
         // Each of macOS, and the Linux that this machine is.
@@ -107,7 +109,12 @@ pub fn add(b: *std.Build, core: std.Build.LazyPath, tool: std.Build.ResolvedTarg
             mod.addCSourceFile(.{ .file = b.path(b.fmt("vendor/wabt/wasm2c/wasm-rt-{s}.c", .{name})), .flags = &(runtime_flags ++ [_][]const u8{"-w"}) });
         mod.addCSourceFile(.{ .file = id, .flags = &runtime_flags });
         for (host_sources) |name| mod.addCSourceFile(.{ .file = b.path(b.fmt("core/native/{s}.c", .{name})), .flags = runtime_flags ++ own_c });
-        const exe = b.addExecutable(.{ .name = "cosmic-host", .root_module = mod });
+        const library = b.addLibrary(.{ .name = "cosmic-host", .linkage = .static, .root_module = mod });
+        step.dependOn(&b.addInstallFile(library.getEmittedBin(), b.fmt("native/{s}/libcosmic-host.a", .{t.name})).step);
+        const main = b.createModule(.{ .target = target, .optimize = .fast, .link_libc = true, .strip = false, .sanitize_c = .off });
+        main.addCSourceFile(.{ .file = b.path("core/native/main.c"), .flags = runtime_flags ++ own_c });
+        main.linkLibrary(library);
+        const exe = b.addExecutable(.{ .name = "cosmic-host", .root_module = main });
         step.dependOn(&b.addInstallFile(exe.getEmittedBin(), b.fmt("native/{s}/cosmic-host", .{t.name})).step);
     }
 }
