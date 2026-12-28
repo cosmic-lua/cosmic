@@ -25,9 +25,11 @@
 --- What is not told:
 ---
 --- - A write through a memory map, a change that another machine makes on a network file system, and one through another
----   name of a file (a hard link) in a watched directory.
+---   name of a file (a hard link) in a watched directory or through a link that is a name there.
 --- - A volume that is mounted over a path later, or taken from it: watch once the volumes are mounted.
---- - That a directory was removed, for as long as another program on Linux has it as its current directory.
+--- - On Linux, that a directory was removed, and what is made at its name after that, for as long as a program has the old
+---   one open or as its current directory.
+--- - On macOS, a write to a file in a watched directory that this user may not read.
 ---
 --- [`Watch.open`] fails for the files of a [`cosmic.directory`], whose program tells of a change by a stream of its own; in a
 --- sandbox without `isolate` file, which shows more names than it grants (ENOSYS): a test on Linux declares the grant
@@ -66,21 +68,25 @@ local class Watcher
   mut fd: integer
   --- What is watched for each path. Leave it to them too.
   places: {Place}
+  --- Whether a task looks at what changed, which can wait for a volume.
+  mut looking: boolean
+  --- Whether it is to be closed as that task is through.
+  mut ended: boolean
 
   --- Has the system watch what is at `place` now, and the way there. Each part is watched before it is looked at, so
   --- a change after the look is told.
   function hold(self, place: Place): (true) | (nil, Failure)
     local held: mut {integer: boolean} = {}
-    --- Watches `path`: false where nothing is there.
-    local function add(path: string, whole: boolean): (boolean) | (nil, Failure)
+    --- Watches `path`, and returns its number: 0 where nothing is there, or it may not be watched and is not `needed`.
+    local function add(path: string, whole: boolean, needed: boolean): (integer) | (nil, Failure)
       local id, why, errno = sys.watch_add(self.fd, path, whole)
       if id ~= nil then
         held[id] = whole or held[id] == true
-        return true
+        return id
       end
-      if errno == sys.ENOENT or errno == sys.ENOTDIR then return false end
-      -- A directory on the way that this user may pass but not read.
-      if errno == sys.EACCES and not whole then return true end
+      if errno == sys.ENOENT or errno == sys.ENOTDIR or (errno == sys.EACCES and not needed) then
+        return 0
+      end
       return nil, Failure.of_errno(errno, why, place.name)
     end
     --- True where the whole path was followed, and false where that has to begin again.
@@ -100,22 +106,19 @@ local class Watcher
           continue
         end
         local path = above .. "/" .. part
-        local added, add_why = add(path, false)
+        -- One on the way may be a directory that this user may pass but not read.
+        local added, add_why = add(path, false, false)
         if added == nil then return nil, add_why end
-        local st: sys.Stat? = nil
-        if added then
-          local there, why, errno = sys.lstat(path)
-          if there == nil and errno ~= sys.ENOENT and errno ~= sys.ENOTDIR then
-            return nil, Failure.of_errno(errno, why, place.name)
-          end
-          st = there
+        local st, why, errno = sys.lstat(path)
+        if st == nil and errno ~= sys.ENOENT and errno ~= sys.ENOTDIR then
+          return nil, Failure.of_errno(errno, why, place.name)
         end
         if st == nil then
-          local waits, wait_why = add(if above == "" then "/" else above end, true)
+          local waits, wait_why = add(if above == "" then "/" else above end, true, true)
           if waits == nil then return nil, wait_why end
           local came, _, _ = sys.lstat(path)
           place.missing = true
-          return waits and came == nil
+          return waits ~= 0 and came == nil
         end
         if st.kind == "link" then
           links = links + 1
@@ -138,15 +141,16 @@ local class Watcher
         end
       end
       local path = if above == "" then "/" else above end
-      local added, add_why = add(path, true)
+      local added, add_why = add(path, true, true)
       if added == nil then return nil, add_why end
-      if not added then return false end
+      if added == 0 then return false end
       place.missing = false
-      if sys.WATCH_FILES_APART == 0 then return true end
+      -- A volume, whose numbers are above the system's, tells of the files in a directory.
+      if sys.WATCH_FILES_APART == 0 or added > 0xffffffff then return true end
       local names, _, _ = sys.readdir(path)
       for name, kind in pairs(names or {}) do
         if kind == "file" then
-          local file, file_why = add(above .. "/" .. name, true)
+          local file, file_why = add(above .. "/" .. name, true, false)
           if file == nil then return nil, file_why end
         end
       end
@@ -160,13 +164,11 @@ local class Watcher
     end
     -- What was watched before stays so where this failed.
     if done == nil then
-      for id, whole in pairs(before) do
-        held[id] = whole or held[id] == true
-      end
+      self:let_go(held)
+      return nil, why
     end
     place.held = held
     self:let_go(before)
-    if done == nil then return nil, why end
     place.stale = false
     return true
   end
@@ -217,21 +219,30 @@ local class Watcher
   end
 
   --- Waits until something changes, at most `timeout_ns` nanoseconds (no limit when nil), and returns the paths that
-  --- did, as [`Watch.open`] was given them. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
+  --- did, as [`Watch.open`] was given them. Where another program is writing in a volume, this first waits until that one is
+  --- through, also past `timeout_ns`. In a task of [`Poll.run`] the other tasks run meanwhile. Nil and a Failure of
   --- kind "timeout" once the time is over, "cancelled" once the task is cancelled, and "closed" once this is closed; or one of the
   --- system, where a file that came may not be watched: the next wait tries again. One task at a time waits.
   function wait(self, timeout_ns?: integer): ({string}) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "watch", "timeout_ns", 2)
     local ends = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+    -- Whether the time is over, so that this look is the last.
+    local over = false
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if self.fd < 0 then return nil, Failure.closed("the watch is closed") end
+      self.looking = true
       local changed, why = self:look()
+      self.looking = false
+      if self.ended then self:close() end
+      if changed ~= nil and #changed > 0 then return changed end
+      if task_cancelled() or self.fd < 0 then continue end
       if changed == nil then return nil, why end
-      if #changed > 0 then return changed end
+      if over then return nil, Failure.timeout() end
       local left = if ends ~= nil then math.max(ends - Clock.monotonic_ns(), 0) else nil end
       local ready, wait_why = Poll.readable(self.fd, left)
       if ready == nil then return nil, wait_why end
+      over = left == 0
     end
   end
 
@@ -239,6 +250,11 @@ local class Watcher
   function close(self)
     local fd = self.fd
     if fd < 0 then return end
+    -- The task that looks closes it once it is through.
+    if self.looking then
+      self.ended = true
+      return
+    end
     for _, place in ipairs(self.places) do
       local before = place.held
       place.held = {}
@@ -278,7 +294,7 @@ function Watch.open(paths: {string}): (Watch.Watcher) | (nil, Failure)
   end
   local fd, why, errno = sys.watch_open()
   if fd == nil then return nil, Failure.of_errno(errno, why) end
-  local watcher: Watch.Watcher = { fd = fd, places = places }
+  local watcher: Watch.Watcher = { fd = fd, places = places, looking = false, ended = false }
   for _, place in ipairs(places) do
     local held, hold_why = watcher:hold(place)
     if held == nil then

@@ -293,12 +293,74 @@ local function test_what_cannot_be_watched(tmp: string)
   end)
 end
 
+--- A volume that is closed is told, and the watch goes on with what the disk has there.
+local function test_a_volume_that_is_closed_first(tmp: string)
+  local other <close> = assert(Volume.open(tmp .. "/other.db"))
+  assert(other:mount(tmp .. "/other"))
+  for _, alone in ipairs({ false, true }) do
+    if alone then assert(other:close()) end
+    local volume = assert(Volume.open(tmp .. "/v.db"))
+    assert(volume:mount(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/file", "a"))
+    local watch = assert(Watch.open({ tmp .. "/v/file" }))
+    assert(volume:close())
+    told(watch, tmp .. "/v/file", "the volume's end")
+    assert(Fs.mkdirs(tmp .. "/v"))
+    assert(Fs.write(tmp .. "/v/file", "b"))
+    told(watch, tmp .. "/v/file", "a file of the disk")
+    watch:close()
+    assert(Fs.remove_tree(tmp .. "/v"))
+  end
+end
+
+--- A look waits for who writes in a volume. Its watch can be closed then, and its task cancelled.
+local function test_ends_of_a_look_that_waits(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  local writer <close> = assert(Sqlite.open(tmp .. "/v.db", { writable = true }))
+  Poll.run(function()
+    for _, how in ipairs({ "cancelled", "closed" }) do
+      local watch = assert(Watch.open({ tmp .. "/v" }))
+      assert(Fs.write(tmp .. "/v/file", how))
+      assert(writer:exec("BEGIN IMMEDIATE"))
+      local kind = ""
+      local waiting = Poll.spawn(function()
+        local _, why = watch:wait()
+        kind = if why ~= nil then why.kind else "" end
+      end)
+      assert(Clock.sleep(Clock.ms(20)))
+      if how == "closed" then watch:close() else waiting:cancel() end
+      assert(writer:exec("COMMIT"))
+      assert(waiting:join(LONG))
+      if how == "cancelled" then
+        assert(kind == how, kind)
+        -- What it did not say is told by the next one.
+        assert(assert(watch:wait(LONG))[1] == tmp .. "/v")
+        watch:close()
+      end
+      assert(watch.fd == -1)
+    end
+  end)
+end
+
+local function test_a_volume_whose_database_moved(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/d"))
+  local volume <close> = assert(Volume.open(tmp .. "/d/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.rename(tmp .. "/d", tmp .. "/e"))
+  local watch, why = Watch.open({ tmp .. "/v" })
+  assert(watch == nil and why.errno == 5, tostring(why))
+end
+
 --- The descriptors of a watch go with it.
 local function test_a_closed_watch_leaves_no_descriptor(tmp: string)
+  local volume <close> = assert(Volume.open(tmp .. "/v.db"))
+  assert(volume:mount(tmp .. "/v"))
+  assert(Fs.write(tmp .. "/v/file", ""))
   assert(Fs.write(tmp .. "/file", ""))
   local first = assert(sys.dup(0))
   assert(sys.close(first))
-  local watch = assert(Watch.open({ tmp .. "/file", tmp }))
+  local watch = assert(Watch.open({ tmp .. "/file", tmp .. "/v/file", tmp }))
   assert(Fs.write(tmp .. "/file", "a"))
   assert(watch:wait(LONG))
   watch:close()

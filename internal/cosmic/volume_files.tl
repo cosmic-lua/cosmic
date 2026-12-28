@@ -432,7 +432,7 @@ local class VolumeFiles is MountedFiles.Files
   --- Deletes the files that lost their name long enough ago, but for those that a program has open.
   function sweep(self, at: integer): (string, integer) | (nil)
     local db = self.db
-    local before = if self.locks == nil then at + 1 else at - UNNAMED_FOR end
+    local before = if self.locks == nil then math.maxinteger else at - UNNAMED_FOR end
     local rows, why = db:rows("SELECT id FROM file WHERE path IS NULL AND changed < ?1", { before })
     if rows == nil then return broken(why) end
     for _, row in ipairs(rows) do
@@ -732,9 +732,11 @@ local record Module
   type Files = Files
   type VolumeFiles = VolumeFiles
   EBUSY: integer
+  EIO: integer
 end
 
 Module.EBUSY = EBUSY
+Module.EIO = EIO
 
 --- The files of `db`, which is the file `source` or in memory, with the other fields as given.
 function Module.new(db: Files, device: integer, source: string?, log: string?, snapshot?: integer, key?: string): VolumeFiles

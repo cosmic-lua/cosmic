@@ -220,7 +220,7 @@ local absent_on_failure: {string: boolean} = {
 
 --- The calls that release a resource passed to them.
 local releases: {string: boolean} = {
-  free = true, realloc = true, fclose = true, closedir = true, close = true,
+  free = true, realloc = true, fclose = true, closedir = true, close = true, cosmic_close_file = true,
   sqlite3_finalize = true, sqlite3_close = true, sqlite3_close_v2 = true,
 }
 

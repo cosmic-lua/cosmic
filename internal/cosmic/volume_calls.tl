@@ -51,10 +51,12 @@ local record Queue
   watched: mut {integer: Watched}
   mut last: integer
   --- The volumes whose last commits are in a file that the queue tells of, by its number there.
-  logs: mut {integer: mut {Files: boolean}}
+  mut logs: mut {integer: mut {Files: boolean}}
   --- The volumes that are heard, and of them those that changed since they were looked at.
   heard: mut {Files: boolean}
-  mut woken: mut {Files: boolean}
+  woken: mut {Files: boolean}
+  --- The numbers that were not read yet.
+  mut came: mut {integer}
 end
 
 --- The numbers past which no descriptor and no watch of the system is.
@@ -597,7 +599,15 @@ end
 
 local function calls_close(fd: integer): (true) | (false, string, integer)
   local open = opened[fd]
-  queues[fd] = nil
+  local queue = queues[fd]
+  if queue ~= nil then
+    local logs = queue.logs
+    queue.logs = {}
+    for id in pairs(logs) do
+      local _, _ = sys.watch_remove(fd, id)
+    end
+    queues[fd] = nil
+  end
   if open == nil then return real.close(fd) end
   opened[fd] = nil
   local _, _ = real.close(fd)
@@ -1143,7 +1153,11 @@ local function hear(fd: integer, queue: Queue, files: Files): (true) | (nil, str
   local log = files.log
   if log ~= nil then
     local id, why, errno = sys.watch_add(fd, log, true)
-    if id == nil then return nil, why, errno end
+    if id == nil then
+      -- Who watches would take ENOENT for a change of the path that is watched.
+      if errno == sys.ENOENT or errno == sys.ENOTDIR then return nil, refused(volume_files.EIO) end
+      return nil, why, errno
+    end
     local those = queue.logs[id] or {}
     those[files] = true
     queue.logs[id] = those
@@ -1167,7 +1181,7 @@ local function calls_watch_add(fd: integer, path: string, whole: boolean): (inte
   local files, node = at.files, at.node
   if files == nil then return real.watch_add(fd, at.path, whole) end
   if node == nil then return nil, refused(sys.ENOENT) end
-  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {} }
+  local queue: Queue = queues[fd] or { watched = {}, last = WATCHED_FROM, logs = {}, heard = {}, woken = {}, came = {} }
   queues[fd] = queue
   -- Heard before the mark is taken, so that no change comes in between.
   local heard, hear_why, hear_errno = hear(fd, queue, files)
@@ -1202,7 +1216,7 @@ local function calls_watch_remove(fd: integer, id: integer): (true) | (false, st
 end
 
 --- Adds to `ids` what changed of `files` since their marks were taken.
-local function compare(queue: Queue, files: Files, ids: mut {integer})
+local function compare(queue: Queue, files: Files, ids: mut {integer}): (true) | (nil, string, integer)
   local asked: mut {integer: boolean} = {}
   local numbers: mut {integer: integer} = {}
   for number, one in pairs(queue.watched) do
@@ -1211,19 +1225,19 @@ local function compare(queue: Queue, files: Files, ids: mut {integer})
       numbers[one.id] = number
     end
   end
-  local marks, _, _ = files:marks(asked)
+  local marks, why, errno = files:marks(asked)
+  if marks == nil then return nil, why, errno end
   for id, number in pairs(numbers) do
-    local mark = if marks ~= nil then marks[id] else nil end
-    local one = queue.watched[number]
+    local mark, one = marks[id]!, queue.watched[number]
     if one == nil then continue end
-    -- Where the marks cannot be read, who watches looks at the path again, and is told why.
-    if mark == nil or mark.name ~= one.mark.name then
+    if mark.name ~= one.mark.name then
       ids[#ids + 1] = -number
     elseif one.whole and mark.state ~= one.mark.state then
       ids[#ids + 1] = number
     end
-    if mark ~= nil then one.mark = mark end
+    one.mark = mark
   end
+  return true
 end
 
 local function calls_watch_read(fd: integer): ({integer}) | (nil, string, integer)
@@ -1231,9 +1245,10 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
   local queue = queues[fd]
   if got == nil then return nil, why, errno end
   if queue == nil then return got end
-  local ids: mut {integer} = {}
-  for i, id in ipairs(got) do
-    ids[i] = id
+  -- They stay for the next read where this one fails.
+  local ids = queue.came
+  for _, id in ipairs(got) do
+    ids[#ids + 1] = id
   end
   local at = 1
   while true do
@@ -1246,9 +1261,16 @@ local function calls_watch_read(fd: integer): ({integer}) | (nil, string, intege
     end
     -- A volume can lie in another, whose change is then one of its log.
     local files = next(queue.woken)
-    if files == nil then return ids end
+    if files == nil then
+      queue.came = {}
+      return ids
+    end
     queue.woken[files] = nil
-    compare(queue, files, ids)
+    local compared, compare_why, compare_errno = compare(queue, files, ids)
+    if not compared then
+      if queue.heard[files] == true then queue.woken[files] = true end
+      return nil, compare_why, compare_errno
+    end
   end
 end
 
@@ -1781,7 +1803,7 @@ function VolumeCalls.unmount(files: Files, directory?: string): boolean
     end
     if not stays then enter(nil) end
   end
-  if #mounts == 0 and next(opened) == nil then
+  if #mounts == 0 and next(opened) == nil and next(queues) == nil then
     uninstall()
     Mounts.now = nil
   end
@@ -1798,6 +1820,30 @@ function VolumeCalls.close(files: Files)
     local one = opened[fd]
     opened[fd] = nil
     if one ~= nil then local _, _, _ = release(one) end
+  end
+  -- Who watches is told that they are gone.
+  for fd, queue in pairs(queues) do
+    if queue.heard[files] ~= true then continue end
+    queue.heard[files], queue.woken[files] = nil, nil
+    local ended: mut {integer} = {}
+    for number, one in pairs(queue.watched) do
+      if one.files == files then ended[#ended + 1] = number end
+    end
+    for _, number in ipairs(ended) do
+      queue.watched[number] = nil
+      queue.came[#queue.came + 1] = -number
+    end
+    for id, those in pairs(queue.logs) do
+      those[files] = nil
+      if next(those) == nil then ended[#ended + 1] = id end
+    end
+    for _, id in ipairs(ended) do
+      if queue.logs[id] ~= nil then
+        queue.logs[id] = nil
+        local _, _ = sys.watch_remove(fd, id)
+      end
+    end
+    Poll.answer(fd, sys.POLLIN)
   end
 end
 

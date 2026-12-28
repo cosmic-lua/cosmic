@@ -24,6 +24,7 @@
 #include "check.h"
 #include "fail.h"
 #include "lauxlib.h"
+#include "sqlite.h"
 #include "syscalls.h"
 
 /* The most reads of one `watch_read`, so that a program that never stops
@@ -70,7 +71,7 @@ COSMIC_SYSCALL(watch_add, 3) {
   EV_SET(&change, (uintptr_t)id, EVFILT_VNODE, EV_ADD | EV_CLEAR, notes, 0, NULL);
   if (kevent(queue, &change, 1, NULL, 0, NULL) != 0) {
     int number = errno;
-    close(id);
+    cosmic_close_file(id);
     return cosmic_fail(L, number);
   }
 #endif
@@ -85,9 +86,13 @@ COSMIC_SYSCALL(watch_remove, 2) {
 #if defined(__linux__)
   if (inotify_rm_watch(queue, (int)id) != 0) return cosmic_fail_effect(L, errno);
 #else
-  (void)queue;
   cosmic_argfd(L, 2, id);
-  if (close((int)id) != 0) return cosmic_fail_effect(L, errno);
+  /* A file that SQLite holds a lock on keeps its descriptor
+   * (cosmic_close_file), so that the queue is told by itself. */
+  struct kevent change;
+  EV_SET(&change, (uintptr_t)id, EVFILT_VNODE, EV_DELETE, 0, 0, NULL);
+  (void)kevent(queue, &change, 1, NULL, 0, NULL);
+  if (cosmic_close_file((int)id) != 0) return cosmic_fail_effect(L, errno);
 #endif
   return cosmic_ok(L);
 }
